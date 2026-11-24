@@ -47,7 +47,8 @@ container. It belongs to the session: it keeps running when you switch to anothe
 you're viewing. You can switch between them with the [terminal tab shortcuts](/docs/using/keyboard-shortcuts/#terminal).
 When the tab you're viewing closes, Farhelm shows the nearest open tab to its left, or the session's main terminal if
 there is none. Farhelm remembers what you were viewing when you switch sessions. If that tab closes while you're away,
-the session opens on its main terminal.
+or its host reports that it cannot be opened, the session opens on its main terminal. A tab that cannot be opened stays
+in the tab strip; choose it to see why, with a **Reconnect** button to try again.
 Stopping or deleting the session closes it, and deleting a session with shell tabs open always asks first. Closing a tab yourself asks you to confirm first, since it ends whatever is running in it; press Enter
 to confirm, or **Cancel** to keep it open. You can skip that question with
 [Skip session confirmations](/docs/using/stop-restart-resume/#stop-or-delete) under **Sessions** in settings.
@@ -71,8 +72,7 @@ control characters, such as Ctrl-C, still reach the program.
 To give the agent a screenshot or a file, paste it into the terminal. Farhelm uploads it to the session's host and types
 its path at the prompt, so it works the same on a remote host as on your Mac. Dropping a file onto the terminal does the
 same. If you leave the session before an upload finishes, a notice names the files and says whether any of them reached
-the host. On Linux, a file you copy in a file manager pastes as text, usually its path on your machine, instead of being
-uploaded; pasted screenshots and other images still upload.
+the host.
 
 To hand the agent a long piece of text as a file instead, press Cmd+Shift+V on a Mac (or choose **Edit > Paste via File
 Upload**), or Ctrl+Alt+V on Linux. Farhelm uploads the text on your clipboard to the session's host as a file and types
@@ -167,8 +167,8 @@ host reports that the session's terminal is gone, a card offers **Restart** or *
 [After a reboot](/docs/using/stop-restart-resume/#after-a-reboot). What keeps running during an outage is covered in
 [What survives what](/docs/how-it-works/what-survives-what/).
 
-A terminal that stops and will not come back by itself, because your window fell too far behind its output or the
-connection was refused, keeps its last screen under a red line that says why, with a **Reconnect** button that attaches
+A terminal that stops and will not come back by itself, because your window fell too far behind its output, the
+connection was refused, or the host could not open a shell tab, keeps its last screen under a red line that says why, with a **Reconnect** button that attaches
 it again.
 
 ## Next
