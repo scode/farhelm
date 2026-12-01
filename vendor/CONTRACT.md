@@ -1,0 +1,15 @@
++++
+summary = "Vendored, patched upstream trees (alacritty_terminal, vte, GPUI crates, gpui-agent) and their patch layers."
+implements = ["terminal-core","desktop-chrome-and-ui"]
++++
+
+# Vendored crates: what their consumers get
+
+The patched upstream trees under `vendor/` (the terminal crates `alacritty_terminal` and `vte`, the GPUI crates and the
+gpui-agent bridge) are consumed through the root `Cargo.toml`, which swaps the patched crates.io trees in with
+`[patch.crates-io]`. What each patch changes is in `vendor/README.md`; the rules for changing the trees are in this
+module's `INTERNALS.md`.
+
+## Summary
+
+No rules yet.
