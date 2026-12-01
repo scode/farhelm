@@ -24,8 +24,8 @@ reply, so they never touch the helm.
 As a result, these regressions would pass every test: Verdict::HostAdd or HostAddAccepted hardcoding tailscale: false
 (approvals.rs:788-791, agent_requests.rs:3686-3689); answer_approval's Tailscale guard (approvals.rs:779-784) refusing
 valid destinations; ParsedAgentVerb::parse dropping a valid Tailscale request. The test's doc says 'the reply is the
-agent's only way to learn that the user unticked Tailscale', but only the unticked direction is pinned. SPEC.md
-'Agent-spawned sessions' requires the command to say 'when the user approved it as a Tailscale host'.
+agent's only way to learn that the user unticked Tailscale', but only the unticked direction is pinned. R-5VGK6 (in the
+old spec's words) requires the command to say 'when the user approved it as a Tailscale host'.
 
 Fix: in the same test (or a sibling), answer a card with {destination: user@dev, tailscale: true} (and ideally a card
 requested without --tailscale, answered with tailscale: true). Assert 204 and HostAddAccepted { tailscale: true }.

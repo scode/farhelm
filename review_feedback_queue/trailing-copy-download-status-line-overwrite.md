@@ -15,7 +15,7 @@ leaving no status until it ends.
 The copy reuses the download's single status line (download.rs `SENTENCE_ID`, now pub(super), and `show`, which replaces
 whatever the line said and cancels its fade). FileLinks keeps several downloads and one copy in flight independently
 (files.rs `downloads` and `copying`), and each completion calls `show` with no regard to what the line currently
-reports. SPEC.md, "Terminal experience", file-path bullet: a copy's "Copy failed:" with the reason "stays until the next
+reports. R-NY7J3 and R-9XT34 (the file-path rules): a copy's "Copy failed:" with the reason "stays until the next
 click", and a save's failure "stays until the next click or download there"; an earlier save completing is neither, yet
 it removes the copy's failure. Concurrent saves already shared the line before this commit, but the copy adds a second,
 independently timed operation whose failure is the only explanation the user gets. Verify by reading copy.rs

@@ -34,11 +34,11 @@ Location:
 
 be7cfc065c changes hook_settings::row (hook_settings.rs:28-34, 63-67 at be7cfc065c) to capture `!checked` in an
 ActionFrame keyed per agent and to call on_toggle only with a snapshot whose when_shown has fired, because 'A refusal
-can reverse the switch during a keyboard redraw' (its comment) and SPEC_impl.md says 'GPUI can draw a dirty frame before
-dispatching a key, so a handler for a newly drawn frame may have to refuse the press' and that the shown-value rule
-'starts at the control that asks the question or sends the request directly'. The trust switch drawn above it shares the
-same mechanics: it is a configured::Configured switch whose shown() is the optimistic draft value while saving and the
-known value after a refusal (configured.rs:103-111 at tip), and its toggle goes through the same
+can reverse the switch during a keyboard redraw' (its comment) and R-TS3VJ says 'GPUI can draw a dirty frame before
+dispatching a key, so a handler for a newly drawn frame may have to refuse the press' and R-DT3YT that the shown-value
+rule 'starts at the control that asks the question or sends the request directly'. The trust switch drawn above it
+shares the same mechanics: it is a configured::Configured switch whose shown() is the optimistic draft value while
+saving and the known value after a refusal (configured.rs:103-111 at tip), and its toggle goes through the same
 SettingsDialog::toggle_configured (settings.rs:1234-1267 at tip). But agent_trust::block (agent_trust.rs:424-465 at tip;
 unchanged in this respect by later range commits 571096872, 02cded84 and 3610a80a) still passes on_toggle straight to
 Checkbox::on_toggle with .checked(trust.state.shown()), so the handler toggles to the negation of whatever its own,
@@ -64,7 +64,7 @@ consequence.
 
 Confidence: confirmed (source-established) - the trust switch's state (Configured), toggle path (toggle_configured) and
 Checkbox wiring are the same code the hook switch used before be7cfc065c; the dirty-frame-before-dispatch premise is the
-one SPEC_impl.md states and the commit's own hook test exercises. Not executed for the trust switch in this review.
+one R-TS3VJ states and the commit's own hook test exercises. Not executed for the trust switch in this review.
 
 proposed_drop: none
 

@@ -40,11 +40,11 @@ selection_summary says it keeps the ID 'when it can distinguish registrations wi
 recent_custom_agent_uses_its_current_name_in_both_layouts says 'The visible name distinguishes recent agents before
 selection', but visible text never shows the ID in the empty-field layout. Display names need not be unique:
 CustomAgent::validate (farhelm-proto custom_agents.rs:25-35) checks only non-empty and presentation-safe characters, and
-git grep found no helm-side uniqueness check. SPEC.md 'Recent setups': 'When the empty command field's keyboard
-highlight is on that row, Enter also launches it through the ordinary Launch path.' Route: register agents a and b both
-named 'Code'; launch each once; open New; two recent rows read 'Code'; Enter on the highlighted row launches whichever
-registration it holds. Fix: draw the ID beside the name in visible text whenever another registration or recent row
-shares the display name, as selection_summary already does for speech.
+git grep found no helm-side uniqueness check. R-Q6GC6: 'When the empty command field's keyboard highlight is on that
+row, Enter also launches it through the ordinary Launch path.' Route: register agents a and b both named 'Code'; launch
+each once; open New; two recent rows read 'Code'; Enter on the highlighted row launches whichever registration it holds.
+Fix: draw the ID beside the name in visible text whenever another registration or recent row shares the display name, as
+selection_summary already does for speech.
 
 Suggested bucket: other. Duplicate names are a user choice, both programs are the user's own registrations, and the ID
 is available on hover; it degrades identification rather than causing loss. It would move up only if the destructive

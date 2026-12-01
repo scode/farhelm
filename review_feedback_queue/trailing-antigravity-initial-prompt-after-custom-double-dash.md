@@ -6,8 +6,8 @@ Reviewed commit: 06138dd5c3bd19fe5ed85e378e5162d3f77e821d
 
 An Antigravity launch whose Custom permission words end in `-- <operands>` and that carries an initial prompt (fresh or
 named start) hands the prompt to agy after the `--`, so agy reads `--prompt-interactive=<text>` as a literal operand
-instead of the interactive prompt option. The user's first message is not delivered as Farhelm promises (SPEC.md:
-"Initial prompts work for both fresh and named starts"). The commit fixed exactly this placement for the conversation
+instead of the interactive prompt option. The user's first message is not delivered as Farhelm promises (R-Q3RE3:
+"initial prompts work for both fresh and named starts"). The commit fixed exactly this placement for the conversation
 selector and trust option but left the third Farhelm-owned option on the wrong side.
 
 ## Details

@@ -35,9 +35,9 @@ comment was the target of the clone site's cross-reference at agent_requests.rs:
 `source = request.source_session_id.as_str()`, both unescaped. That reference now points nowhere, and next to the
 escaped create line it reads as if clone were the missed case.
 
-On the escaping itself: SPEC_impl.md, "Session IDs in logs", says "Safe escaping by the configured logging formatter
-also satisfies the requirement without a separate escaping helper at each call site ... do not add duplicate escaping or
-new infrastructure where the logger already provides it." The helm logs through tracing-subscriber 0.3.23's default fmt
+On the escaping itself: R-RJVZX (session IDs in logs) says "Safe escaping by the configured logging formatter also
+satisfies the rule, without a separate escaping helper at each call site. Do not add duplicate escaping or new
+infrastructure where the logger already provides it." The helm logs through tracing-subscriber 0.3.23's default fmt
 formatter (crates/farhelm/src/main.rs:2788, crates/farhelm-desktop/src/lib.rs:486). Its DefaultVisitor::record_str
 (tracing-subscriber-0.3.23/src/fmt/format/mod.rs:1264-1273) writes every non-message `&str` field through
 `record_debug(field, &value)`, i.e. `str`'s Debug, which quotes the value and escapes newlines, other controls and
@@ -63,5 +63,5 @@ Rust's documented escape_debug behavior for Cf characters, which I did not check
 
 proposed_drop: none (low value; the commissioner may fold it into a broader logging-escape cleanup).
 
-possible_cover: SPEC_impl.md "Session IDs in logs" (the rule it drifts from); the archived outcome
+possible_cover: R-RJVZX (the rule it drifts from); the archived outcome
 `helm-agent-create-dispatch-logs-asking-session-unescaped.md` that this commit closed asked for the create change.

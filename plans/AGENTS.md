@@ -8,7 +8,9 @@ executors finish, and the maintainer reads each landed plan's report afterwards,
 follow-up. Only a blocked plan waits on the maintainer before anything moves.
 
 NOTE: A plan is not a design document or a spec. It is the instructions for an unattended run that builds the work as a
-stack of PRs. SPEC.md and SPEC_impl.md stay authoritative over anything a plan says.
+stack of PRs. The module spec tree (`AGENTS.md`, "Farhelm agent instructions") stays authoritative over anything a plan
+says: a plan changes a rule only through a spec edit it carries as an explicit step, approved at planning when the rule
+needs the maintainer (`.agents/spec-compliance-review.md`, "Rules that need the maintainer").
 
 After a compaction or resume, re-read this file, every file in your role's reading list, and every phase file and other
 instruction file that governs work still unfinished (your plan's goal file included) before your next action
@@ -181,6 +183,13 @@ are exempt from a plan file's own rule against delegating its work, and they are
 monitor uses sub-agents the same way for its independent review of what is about to land and for the cold read of a
 Blocked question it writes.
 
+The spec-compliance review (`.agents/spec-compliance-review.md`) is required at all three stages and runs the same way,
+as a fresh-context, read-only sub-agent on the calling session's own model, exempt and not routed through galaxy-brain
+like the checks above: the planner runs it on every drafted plan (`plans/.agents/planning.md`, "The spec-compliance
+review at planning"), the executor on any PR that edits a spec file and on the whole stack before delivery
+(`plans/.agents/executing.md`, "Executing one plan", steps 8 and 11), and the monitor on each plan after its careful
+rebase (`plans/.agents/landing.md`, "A landing round", step 2). A plan's goal file cannot waive it.
+
 ## Flows and reading lists
 
 Each role in this section lists every file to read in full before its first action; a file that a listed file depends on
@@ -197,6 +206,8 @@ Before the clean-main boundary's starting check, read these in full:
 - `plans/.agents/queue.md`
 - `plans/.agents/outside-files.md`
 - `plans/.agents/executing.md` (the goal file must match how an executor sets up, blocks and closes)
+- `.agents/spec-compliance-review.md` (the mandatory review of every drafted plan, and what the goal file records from
+  it)
 - `releasing/.agents/changelog.md`, "Format" and "Plans' release notes", and `releasing/EDITORIAL_GUIDANCE.md` (every
   plan's release note question)
 - `AGENTS.md`, "Talking to the user", "Agent scratch space", "TODO.md and FLAKES.md" and "Tests and validation" (root)
@@ -239,6 +250,8 @@ Before step 1 of `plans/.agents/executing.md`, "Executing one plan" (reading the
 - `.agents/careful-rebase.md`
 - `.agents/validation.md`
 - `.agents/test-evidence.md`
+- `.agents/spec-compliance-review.md` (the review steps 8 and 11 run, and what a finding that needs the maintainer
+  means)
 - the `scode-build-goal` skill's "Placing the files" section, which `plans/.agents/outside-files.md` derives the
   watchdog status file's directory from
 
@@ -278,6 +291,7 @@ Before reading the monitor log, read these in full:
 - `.agents/careful-rebase.md`
 - `.agents/validation.md`
 - `.agents/test-evidence.md`
+- `.agents/spec-compliance-review.md` (the review each plan gets after its careful rebase)
 - the `jjstack` skill
 
 Re-read this list at every round boundary; every other instruction file read during the previous round counts as unread
@@ -362,9 +376,23 @@ The prompt tells the sub-agent to read these in full before reading the diffs:
 - `AGENTS.md`, if its harness did not load it
 - `plans/.agents/landing.md`, "A landing round" (the paragraph that opens the round's review)
 - `.agents/careful-rebase.md`
-- `SPEC.md` and `SPEC_impl.md`, where the diffs touch what they specify
+- `.agents/spec-compliance-review.md`
+- what `scripts/spec-for --diff <base>..<head>` lists as must-read for each plan's stack and for what main gained since
+  that stack's base (the monitor gives the commands, with git commit ids)
 
 Fence: read-only and independent; the monitor reconciles any disagreement.
+
+### Spec-compliance review (sub-agent of the planner, the executor and the landing monitor, `.agents/spec-compliance-review.md`)
+
+The prompt gives the inputs that file's "Inputs" section names and tells the sub-agent to read these in full before
+reading what it checks:
+
+- `AGENTS.md`, if its harness did not load it
+- `.agents/spec-compliance-review.md`
+- everything the `scripts/spec-for` command in the prompt lists as must-read
+
+Fence: read-only; findings go to the file the caller names; it asks the maintainer nothing, and a finding that needs the
+maintainer goes back to the calling flow (the planning questions page, or a block).
 
 ## Old section names
 

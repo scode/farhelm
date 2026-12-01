@@ -111,7 +111,8 @@ second clippy run on floating stable is needed.
   recorder's own tests are listed below.
 - `python3 scripts/check-agents-md.py` and `python3 scripts/check-agents-md.py --self-test` (includes both Claude
   instruction-file names in the repository inventory and mixed-case specification pointers)
-- `python3 -B scripts/test-spec-for.py` (the module spec tree's routing tool and its structural checks)
+- `python3 -B scripts/spec-for check` (the module spec tree's structural checks on the real tree) and
+  `python3 -B scripts/test-spec-for.py` (the routing tool's and the checks' self-test)
 - `cd website && bun install --frozen-lockfile && bun run build`, and `cd website/feedback-tests && node --test`
 - `node --test website/scripts/release-notes.test.mjs` after installing website dependencies
 - `python3 releasing/generate-workflow.py --check` with pinned cargo-dist 0.32.0 (the generated release workflow and its

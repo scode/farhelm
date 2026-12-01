@@ -34,11 +34,11 @@ not publish the page as a snippet or anywhere else unless the maintainer asks.
 Assume every report and Landing section was written by whatever agent or model ran the work and is likely opaque,
 compressed, or full of internal mumbo jumbo. The agent running the review flow is presumed to be strong at speaking to
 humans. Do not echo or lightly paraphrase unclear report text: investigate what the report is actually talking about
-(read the plan file, the linked PR diffs, `SPEC.md`, or the touched code whenever a summary, leftover, or decision point
-is unclear) until you genuinely understand it, then restate it as clearly as possible (`AGENTS.md`, "Talking to the
-user"). Start from user-facing, high-level terms — what someone using Farhelm sees, does, or risks, and what real choice
-is on the table — and introduce technical details only as needed to make the concrete consequence or tradeoff clear.
-This applies to both the review page and the one-at-a-time walkthrough.
+(read the plan file, the linked PR diffs, the rules `scripts/spec-for` lists for them, or the touched code whenever a
+summary, leftover, or decision point is unclear) until you genuinely understand it, then restate it as clearly as
+possible (`AGENTS.md`, "Talking to the user"). Start from user-facing, high-level terms — what someone using Farhelm
+sees, does, or risks, and what real choice is on the table — and introduce technical details only as needed to make the
+concrete consequence or tradeoff clear. This applies to both the review page and the one-at-a-time walkthrough.
 
 The page holds every report in `REPORTS.md`, oldest first, cut down to what the maintainer can act on; they made this
 concise form the default on 2026-10-23. Each report gets, in this order: its PRs and summary line; one or two sentences

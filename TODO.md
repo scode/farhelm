@@ -81,14 +81,13 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 - **Drift tests: isolate Codex's `--no-daemon` in the process-tree check.** The base drift case now checks that a shell
   command Codex runs stays inside the session's process tree, but only for Farhelm's default launch, whose hook flags
-  already keep Codex off its shared background server as a side effect (SPEC_impl.md, "Codex without the shared
-  server"); so a Codex that ignored `--no-daemon` would still pass, and only the argument's presence is checked. A check
-  that rests on `--no-daemon` alone needs a Codex launch with hooks off and no other `-c` overrides (the trust and
-  effort choices are overrides too), which means answering Codex's own workspace trust dialog (the drift trust answerer
-  does not recognise it today), plus a negative control without `--no-daemon` against a shared server started in a
-  private `CODEX_HOME`, so the real one is never touched; that control must also confirm that a `!` shell-mode command
-  (which the probe uses) reaches the shared server when one is in use. Left out of `drift-base-isolation-and-turns`
-  under its complexity fallback.
+  already keep Codex off its shared background server as a side effect (R-ZW5KV); so a Codex that ignored `--no-daemon`
+  would still pass, and only the argument's presence is checked. A check that rests on `--no-daemon` alone needs a Codex
+  launch with hooks off and no other `-c` overrides (the trust and effort choices are overrides too), which means
+  answering Codex's own workspace trust dialog (the drift trust answerer does not recognise it today), plus a negative
+  control without `--no-daemon` against a shared server started in a private `CODEX_HOME`, so the real one is never
+  touched; that control must also confirm that a `!` shell-mode command (which the probe uses) reaches the shared server
+  when one is in use. Left out of `drift-base-isolation-and-turns` under its complexity fallback.
 
 - **Review the two-lane desktop channel before moving more commands.** Check how the shared queue limit, per-lane
   watchdog and operation keys interact, and verify the boundaries in `Work::lane()`. Connecting N hosts and opening
@@ -412,8 +411,8 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   permission or trust question that appears in that window, or right after the agent starts, can receive the message and
   its Enter as its answer. Re-enabling means fixing that gap or deciding to accept it, then setting
   `AGENT_PROMPTS_ENABLED` in `crates/farhelm-helm/src/agent_requests.rs` to true, unhiding the CLI verb, restoring its
-  agent instructions and docs, un-ignoring the end-to-end delivery tests, and writing a new changelog fragment. SPEC.md,
-  Agent-spawned sessions, keeps the design.
+  agent instructions and docs, un-ignoring the end-to-end delivery tests, and writing a new changelog fragment. The
+  design is kept as history in `spec-lore/crates/farhelm-helm/src/agent_requests/HISTORY.md` (R-FYSVC).
 
 - **Support Kimi Code.** Add Moonshot's Kimi Code CLI as an agent type: terminal launches with guarded and YOLO
   permission flags, model, effort and prompt choices once their command-line contracts are verified, a harness mark and
@@ -475,7 +474,7 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   back buffer of its own, keeping each line at the size it was shown at (the terminal's current size, not reflowed by a
   later resize), so scrolling never depends on the supervisor re-reading its emulator. Two constraints decide whether
   that works. Flow control skips screen frames while a client is behind but still sends every line that scrolled off as
-  history, which is how it never loses output (SPEC.md), so a buffer fed only by the frames the client saw would have
+  history, which is how it never loses output (R-4RN86), so a buffer fed only by the frames the client saw would have
   gaps; and a client attaching to a terminal that already has output has no local history to show. Both need an answer
   before the shape is settled. Related to, but not the same as, the grid stream's binary encoding (grid-binary-stream,
   landed 2026-11-09), which kept the split and changed how the same lines are encoded.
@@ -532,8 +531,8 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   closed set of typed kinds rather than free-form strings, so a later edit cannot leak a session title or path by
   accident, and name controls by Farhelm's own labels, never by page content or peer-supplied values. Requests are
   logged by route shape, not by the ids, paths or names inside them. The checkbox reveals the exact log text that will
-  be sent before Send, keeping the dialog's existing contract that what it shows is the whole submission. A SPEC.md
-  "Feedback" update has to state this promise.
+  be sent before Send, keeping the dialog's existing contract that what it shows is the whole submission. An update to
+  the feedback rules (`CONTRACT/feedback-announcements-help.md`) has to state this promise.
 
   Shape: an in-memory ring buffer per window (last few hundred events or about 10 to 15 minutes, to be tuned), never
   written to disk and never sent anywhere until the box is ticked. This covers the "only noticed afterwards" case as
@@ -551,31 +550,28 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
     half.
   - Who can read it. Whoever can see that private repository can read every included log, which is one more reason the
     privacy rules above must hold without exception.
-  - The helm side has no file logging yet (stderr only, per SPEC_impl.md), so helm-side timing for a report would have
-    to come from an in-memory buffer as well, or wait for file logging.
+  - The helm side has no file logging yet (stderr only, per R-AC1JV and R-R9AQJ), so helm-side timing for a report would
+    have to come from an in-memory buffer as well, or wait for file logging.
 
 ## Doc todo
 
 - Tell users that a working-copy (checkout) root must be a location only they can write: Farhelm is not designed for
-  roots shared with or writable by other local accounts, and does not check. SPEC.md's fresh-checkout section states the
-  rule.
+  roots shared with or writable by other local accounts, and does not check. R-DAM8Y states the rule.
 - Tell users that closing, exiting, or deleting a terminal tab also stops services the tab shell's startup files started
   there first (an `ssh-agent`, an editor daemon, a detached tmux server), and that services the agent's launch started
   first are not affected. A tmux autostart guarded by `TMUX` fires during the agent's launch, and one that execs tmux
   keeps the agent from starting. Likewise, a personal tmux server or an ssh ControlMaster that the agent is the first to
   start ends with Stop, Restart, Replace or Delete, and one a command in a tab is the first to start ends when the tab
   closes or the session is deleted, each with everything the user later ran in it or through it, including from outside
-  Farhelm. SPEC.md's session view section and "Ownership during cleanup and provisioning" state the rules.
+  Farhelm. R-1S92G and R-XEDC6 state the rules.
 - Tell users what Stop, Restart, Delete and closing a tab can and cannot kill on a Mac, and on a Linux host whose
   supervisor runs without a usable systemd user manager. There, a background process that has detached from the
   session's terminal is found only through an environment marker, so one that hides or overwrites its environment
   survives: non-dumpable and setuid programs, and daemons that rewrite their process title, such as nginx with default
   settings or Postgres started through `pg_ctl`. Servers kept in the foreground under the agent are still stopped. Point
-  Mac users at running such servers in the foreground, or stopping them themselves. SPEC.md's lifecycle operations
-  section states the rule.
+  Mac users at running such servers in the foreground, or stopping them themselves. R-EWWP0 states the rule.
 - Tell users that bash and zsh are the supported login shells on every host: agents and terminal tabs start through the
-  login shell, and other shells, csh and tcsh included, may fail to launch them. SPEC.md's supported user environments
-  section states the rule.
+  login shell, and other shells, csh and tcsh included, may fail to launch them. R-3EAYV states the rule.
 
 ## Tricky bugs
 
@@ -665,7 +661,7 @@ are not.
 
 - **Let an agent delete its own session.** `farhelm agent delete` refuses a session's own id (plan
   `agent-delete-and-prompt`), because the request holds a lock keyed by the asking session that the delete would wait
-  on, and the session's credential is revoked mid-request; SPEC.md declines `farhelm agent replace` for the same reason.
+  on, and the session's credential is revoked mid-request; R-RAFEN declines `farhelm agent replace` for the same reason.
   Allowing it needs a shape where the helm answers first and deletes afterwards. Decided 2026-10-16 while planning agent
   deletion.
 
@@ -727,16 +723,16 @@ are not.
   or a full disk, not a mode Farhelm adapts to. What is left is the implementation, not the decision.
 
   Today there are two fallbacks. A Linux supervisor that finds no usable user manager uses the same sweep macOS uses,
-  with the weaker cleanup guarantee SPEC.md's lifecycle operations section describes; a definite "no usable manager"
-  answer is cached for the supervisor's lifetime, while a probe that times out is retried a minute later. And since
-  #1279, a launch that meets a slow user manager still starts, just without a scope, so that session relies on the sweep
-  for good while later launches check again. Both go. A launch or tab open on Linux that cannot get its scope fails
-  visibly instead of starting unscoped, and a supervisor that once found the manager unusable checks again rather than
-  keeping that verdict. The code saving is small, since the sweep itself is shared with macOS and only the `/proc`
-  reader is Linux-specific. The real gain is that a Linux host stops flip-flopping between systemd and no systemd: scope
-  use is decided per launch and per tab against a cached verdict, so one session can mix scoped and unscoped processes,
-  and a stale "no usable manager" verdict can make cleanup skip a scope that does exist. That mixing breeds edge cases
-  like these two, found in review-feedback triage on 2026-10-02 and folded into this entry rather than fixed separately:
+  with the weaker cleanup guarantee R-VWAAM and R-EWWP0 describe; a definite "no usable manager" answer is cached for
+  the supervisor's lifetime, while a probe that times out is retried a minute later. And since #1279, a launch that
+  meets a slow user manager still starts, just without a scope, so that session relies on the sweep for good while later
+  launches check again. Both go. A launch or tab open on Linux that cannot get its scope fails visibly instead of
+  starting unscoped, and a supervisor that once found the manager unusable checks again rather than keeping that
+  verdict. The code saving is small, since the sweep itself is shared with macOS and only the `/proc` reader is
+  Linux-specific. The real gain is that a Linux host stops flip-flopping between systemd and no systemd: scope use is
+  decided per launch and per tab against a cached verdict, so one session can mix scoped and unscoped processes, and a
+  stale "no usable manager" verdict can make cleanup skip a scope that does exist. That mixing breeds edge cases like
+  these two, found in review-feedback triage on 2026-10-02 and folded into this entry rather than fixed separately:
   - Delete skips a tab's scope (`delete-skips-scoped-tab-on-stale-verdict.md`). An agent launched without a scope
     because systemd was briefly unreachable, a terminal tab later opened inside one, and a supervisor whose first
     systemd check after a restart failed: Delete then never checks the tab's scope and reports success, and a process
@@ -762,17 +758,17 @@ are not.
   Once the fallback is gone, also assess what the process sweep still has to do on Linux (to look into, not decided,
   2026-10-05). With every launch and tab in a scope, the walk from the process numbers of a session's terminals (their
   hosts' children) has no Linux reason left, since its stated purpose is hosts without tab scopes, and dropping it there
-  removes the short process-number reuse race SPEC_impl.md currently accepts as an interim measure. Whether the
+  removes the short process-number reuse race R-AZJV7 currently accepts as an interim measure. Whether the
   environment-marker sweep should stay as a backstop, for processes that left the scope but kept the session marker (an
   agent running `systemd-run --user --scope`, say), is part of the assessment.
 
 - **Decide what process cleanup promises on macOS.** macOS offers Farhelm no equivalent of a cgroup scope. launchd
   tracks a job by its process group, which `setsid` escapes, and the kernel's coalitions, the closest analogue, are as
   far as we know private API (not verified). So Stop and Delete there rely on the walk down from the terminal's process
-  and the environment marker, with the residuals SPEC.md's lifecycle section lists. Work out what Farhelm should promise
-  and do on macOS, and how much of that machinery earns its keep: for example whether the walk from the terminals'
-  process numbers is worth it, and whether the short process-number reuse races SPEC_impl.md accepted on 2026-10-05 as
-  an interim measure should stay accepted for good.
+  and the environment marker, with the residuals R-VWAAM and R-EWWP0 list. Work out what Farhelm should promise and do
+  on macOS, and how much of that machinery earns its keep: for example whether the walk from the terminals' process
+  numbers is worth it, and whether the short process-number reuse races R-AZJV7 accepted on 2026-10-05 as an interim
+  measure should stay accepted for good.
 
 - **Goose foreground ownership.** Keep the basic Goose reporter for now; it does not distinguish a native or shelled-out
   child that inherits the reporter from the foreground conversation. The stricter database-backed implementation is
@@ -797,21 +793,20 @@ are not.
 - Reconsider agent parent/child relationships: either remove them or make them useful. Current parent tracking is
   optional, and fleet `agent create`/`clone` do not record the asking session, so the parent filter cannot reliably
   answer which sessions an agent created. This is largely unused complexity today; assess whether useful tracking is
-  worth keeping before extending it. The current limitation is explicitly accepted in SPEC.md.
+  worth keeping before extending it. The current limitation is explicitly accepted in R-TD0NZ.
 
 - Close the read side of what attached hosts can learn about the fleet. Acting across hosts already needs the user's
   approval (or the requesting host's "run farhelm commands without asking" setting), but any attached host can still
   read the fleet-wide session and host listings and, through an approved spawn that applies a template, any template's
-  full contents including command lines, and through an approved clone any session's command line; SPEC.md's Local
-  authority section accepts that only until this lands. The end state: only explicitly trusted environments may
-  interrogate other hosts' session and template data. Preserve the eventual ability for agents to orchestrate sessions
-  across hosts through an explicitly authorized launch policy, potentially trusted templates, without a card for every
-  step.
+  full contents including command lines, and through an approved clone any session's command line; R-18NTD and R-R09QX
+  accept that only until this lands. The end state: only explicitly trusted environments may interrogate other hosts'
+  session and template data. Preserve the eventual ability for agents to orchestrate sessions across hosts through an
+  explicitly authorized launch policy, potentially trusted templates, without a card for every step.
 
 - Make agent hook installation an explicit step surfaced to the user: tell them which hooks Farhelm installs for which
   agents, and have them accept specific hooks, so Codex launches no longer need `--dangerously-bypass-hook-trust` and
   its `-c` overrides. Today that bypass lets unreviewed hooks in the user's Codex config home and in a trusted
-  workspace's `.codex/` run; SPEC_impl.md accepts it only until this step exists.
+  workspace's `.codex/` run; R-TNYV2 accepts it only until this step exists.
 
 - Use the per-host yolo safe / sensitive setting (from the Near term entry "Guard against yolo launches on sensitive
   hosts") to decide which hosts appear red in the session list. The launch warnings this entry originally also proposed
@@ -845,8 +840,8 @@ are not.
   replacement is check-and-ask: on connect, compare the reported identity with the stored one; equal or empty means
   record and proceed, different means freeze and ask. The races it stops defending against need a retarget or a second
   first-contact to land within one handshake of another, and even then the consequence is a wrong identity the next
-  connect flags as a mismatch, not a merge nobody sees. SPEC_impl.md's "structurally impossible at the storage layer"
-  and "SCHEMA invariant" paragraphs under Helm internals would be rewritten to say the check is a check. Write-up:
+  connect flags as a mismatch, not a merge nobody sees. R-W3F3H ("structurally impossible at the storage layer") and
+  R-PHTF0 ("a schema invariant") would be rewritten to say the check is a check. Write-up:
   https://claude.ai/code/artifact/c3d3a74b-ae55-45c7-b3ca-fe30f9f97432
 
 - Replace `install.sh`'s park/journal/rollback with plain idempotency. The floor to keep: re-running the installer from
@@ -895,15 +890,16 @@ are not.
 - **Consider allowing exactly one UI attached to the helm.** A single GUI attached to the helm is the supported user
   surface, and several concurrent GUIs (browser tabs, the desktop app, other devices) are best effort. Consider going
   further and refusing a second concurrent UI outright, for simplicity: races between clients would stop being possible
-  rather than merely unsupported. Part of deciding is what replaces today's multi-client machinery that SPEC.md's
-  session view section specifies (one attached client per session, takeover with a displaced snapshot and take-control
-  action), including how moving between devices would work, and that agents acting through fleet operations are not a UI
-  and would still act concurrently. Came up in review-feedback triage on 2026-10-01.
+  rather than merely unsupported. Part of deciding is what replaces today's multi-client machinery that
+  `CONTRACT/terminal-core.md` specifies (one attached client per session, takeover with a displaced snapshot and
+  take-control action), including how moving between devices would work, and that agents acting through fleet operations
+  are not a UI and would still act concurrently. Came up in review-feedback triage on 2026-10-01.
 
 - **Inject commands into agents from the UI.** A button such as "stop all work and restart" could send a message to a
   running agent. `farhelm agent prompt` holds the delivery path for Claude and Codex but is turned off for now (see
   "Re-assess letting agents prompt running sessions", Mid term); a UI button and delivery to other agents remain
-  separate work. See SPEC.md, Agent-spawned sessions.
+  separate work. See R-JWP00, and the design kept in `spec-lore/crates/farhelm-helm/src/agent_requests/HISTORY.md`
+  (R-FYSVC).
 
 - **Make copying work out of the box with Codex.** Since Codex 0.157 its fullscreen interface captures the mouse, so a
   plain drag in its prompt box highlights text without copying it; the drag-copy hint plan only explains this to the
@@ -919,10 +915,10 @@ are not.
 - **Fix Mac window restoration across display scales.** On a Mac whose displays use different scaling (for example a
   Retina laptop and a non-Retina monitor), the desktop app can reopen at the wrong size or position and save that wrong
   geometry again on close. The saved size is converted with the new window's scale and the position through the current
-  scale (`crates/farhelm-ui/src/desktop/window_state.rs`). SPEC_impl.md's desktop window-persistence paragraph already
-  says a real macOS display check is still needed. This needs work and verification on a real Mac with mixed-scale
-  displays; do not fix it blind. Deferred in review-feedback triage on 2026-10-11
-  (`window-restoration-uses-wrong-display-scale-macos.md`).
+  scale (`crates/farhelm-ui/src/desktop/window_state.rs`). The desktop window-persistence rules
+  (`crates/farhelm-desktop/INTERNALS.md`, R-YG515 and R-19MF7) do not yet cover mixed-scale displays. This needs work
+  and verification on a real Mac with mixed-scale displays; do not fix it blind. Deferred in review-feedback triage on
+  2026-10-11 (`window-restoration-uses-wrong-display-scale-macos.md`).
 
 - **Let the Mac's supervisor outlive the desktop app.** The local supervisor now keeps running after the app quits, but
   the helm lives in the app, so until the app is reopened the agents' `farhelm` commands that need it (`farhelm spawn`,
@@ -953,8 +949,8 @@ are not.
   only add detail to a conversation already named, so the session may stay on A until the next `/new` or a restart.
   Possible fixes: keep every report as its own file and apply them in order, so a refused report never replaces another
   (the plan ruled out only a capped queue, which would evict reports during a long outage); keep a slot per reporting
-  process; or have the hook check its own process chain before writing. The accepted gap is recorded in SPEC_impl.md's
-  "Report files". Found 2026-10-05 reviewing the `hook-report-files` plan's report.
+  process; or have the hook check its own process chain before writing. The accepted gap is recorded in R-H7ARM. Found
+  2026-10-05 reviewing the `hook-report-files` plan's report.
 
 - **Investigate harness-native notifications.** Claude Code and Codex can raise desktop notifications themselves, by
   writing terminal escape codes that a supporting terminal turns into a system notification. Claude Code picks the
@@ -980,8 +976,8 @@ are not.
   and how it is created and selected are all TBD.
 
 - **Make the session list scale past its 500-session ceiling.** Each host lists at most 500 sessions and the helm's list
-  across hosts at most 500, by design (SPEC.md, "The list is served and rendered WHOLE"), and the `session-limit-notice`
-  plan only tells the user through the rail bell when a ceiling is hit. If people do run that many sessions, make the
-  list scale instead. Recorded by the maintainer on 2026-11-18 while planning that notice.
+  across hosts at most 500, by design (R-H5R6G, R-39S32), and the `session-limit-notice` plan only tells the user
+  through the rail bell when a ceiling is hit. If people do run that many sessions, make the list scale instead.
+  Recorded by the maintainer on 2026-11-18 while planning that notice.
 
 ## Unbucketized

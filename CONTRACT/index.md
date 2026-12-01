@@ -43,14 +43,9 @@ tag = "permanent"
 reason = "stays in ."
 
 [[owns]]
-path = "SPEC_impl.md"
-tag = "permanent"
-reason = "stays in .; the cutover deletes SPEC_impl.md and its change must drop this claim"
-
-[[owns]]
 path = "SPEC.md"
 tag = "permanent"
-reason = "stays in .; becomes the one-paragraph stub at the cutover"
+reason = "stays in .; the stub pointing at the module spec tree"
 
 [[owns]]
 path = "THIRD_PARTY_NOTICES.md"

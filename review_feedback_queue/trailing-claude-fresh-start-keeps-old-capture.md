@@ -8,8 +8,8 @@ When Restart starts Claude fresh (its reported transcript was missing), Farhelm 
 never-saved conversation. If the new Claude cannot report its own conversation, the user then works in a conversation
 Farhelm never learns about. The next Restart (including the interrupted-session card's Restart after a reboot) checks
 the old missing file again and silently starts yet another blank Claude, below the previous run's scrollback, so it
-looks like a continuation. SPEC.md says a run whose report never arrived has Restart unavailable with a reason, and that
-a Restart that silently loses the conversation is a bug. Before this change the same Restart failed visibly
+looks like a continuation. R-S249S says a run whose report never arrived has Restart unavailable with a reason, and
+R-3XDE5 that a Restart that silently loses the conversation is a bug. Before this change the same Restart failed visibly
 (`claude --resume` of an id that never existed).
 
 ## Details
@@ -21,12 +21,12 @@ withdraws or marks the capture. The restart offer is not gated on the hook switc
 path; `unavailable_reason` takes kind, launch kind, ended, persistent hook setup), so Restart stays offered. The named
 path already handles the analogous problem by clearing the capture when the new launch has no ordinary reporter
 (`AgentHooks::silences`, agent_kind/mod.rs:2934; `custom_reporting() == Some(false)`; `reporter_failed`), and the fresh
-path applies none of these. SPEC_impl.md, "Restart when Claude saved nothing", says: "The old capture is kept: the next
-Restart checks the same missing file and starts fresh again, so the stale ID is harmless, while clearing it would leave
-Restart unavailable whenever the new run cannot report." That premise holds only when the new run reported or saved
-nothing. When the new run has real but unreported turns, the stale capture turns SPEC.md's outcome ("A launch whose
-harness cannot report, or whose report never arrived, has no captured identity and cannot be restarted: Restart says
-why") into a silent fresh start.
+path applies none of these. R-XV9Y4 (in the old spec's words) says: "The old capture is kept: the next Restart checks
+the same missing file and starts fresh again, so the stale ID is harmless, while clearing it would leave Restart
+unavailable whenever the new run cannot report." That premise holds only when the new run reported or saved nothing.
+When the new run has real but unreported turns, the stale capture turns R-S249S's outcome ("A launch whose harness
+cannot report, or whose report never arrived, has no captured identity and cannot be restarted: Restart says why") into
+a silent fresh start.
 
 Established route: Claude session captured `claude:{X, file}` before any prompt; the supervisor is later started with
 FARHELM_AGENT_HOOKS excluding claude (sessions survive a supervisor restart, and `silences(Claude)` is then true);
@@ -36,7 +36,7 @@ resumed and nothing says so. Other plausible routes are unverified: Claude's own
 command-line `--settings` hook, a command launch's Restart with adding `--settings` (hook_refusal), and a runtime hook
 failure. Fix options: on a Start-phase relaunch, clear the capture (or mark it consumed) when the launch is known not to
 report, using the same predicate as the named path; or record that a fresh start consumed the capture so a later Restart
-with it unreplaced is refused with the not-captured reason. Then reconcile the SPEC_impl sentence with SPEC.md.
+with it unreplaced is refused with the not-captured reason. Then reconcile R-XV9Y4 with R-S249S.
 
 Reviewer revision notes: Revision (turn 2): re-checked against source; the route is narrowed to the one established from
 code, and the other routes are labelled unverified. The rest is unchanged.
@@ -54,9 +54,8 @@ code, and the other routes are labelled unverified. The rest is unchanged.
 - Confidence: confirmed from source for capture retention and the FARHELM_AGENT_HOOKS route; likely for the other
   routes, whose unverified premise is that Claude, under those settings, fails to deliver the command-line hook.
 - possible_cover: none known.
-- proposed_drop: none. SPEC_impl.md "Restart when Claude saved nothing" keeps the capture deliberately, but on the
-  stated premise that the stale id is harmless, which this route contradicts, and against SPEC.md's rule for runs whose
-  report never arrived.
+- proposed_drop: none. R-XV9Y4 keeps the capture deliberately, but on the stated premise that the stale id is harmless,
+  which this route contradicts, and against R-S249S, the rule for runs whose report never arrived.
 
 ### Provenance
 

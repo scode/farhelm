@@ -43,8 +43,9 @@ review surfaces bucket uncertainty to the maintainer under `review_feedback_queu
 Review landed product code, product tests and their helpers and fixtures, and executable maintainer tooling, including
 build, validation, provisioning and release scripts. Include build and runtime configuration that determines how that
 code behaves or what is shipped, such as dependency manifests, lockfiles and CI workflows. Also review changes to the
-current product specifications, `SPEC.md` and `SPEC_impl.md`, including product contracts with those names in
-subdirectories.
+module spec tree (its spec files, the manifests in their front matter and the shared contracts), judged for soundness as
+`.agents/spec-compliance-review.md`, "Checks beyond the verdicts", judges spec edits, and changes to the separate
+subdirectory contracts, such as `crates/terminal-host/SPEC.md`.
 
 Repository workflow metadata is not a review target: plans and their reports, the review feedback queue, triage and
 decision ledgers, TODO and flake records, agent instructions, historical records, and similar descriptions of how work
@@ -80,11 +81,12 @@ triage, fixes, or execution of triage outcomes.
    groups. Include the surrounding code and specification context needed to judge them. A net diff between the endpoints
    is not sufficient: it can hide changes introduced and later reverted within the range. Use the pinned revisions
    rather than an unrelated or dirty working tree. Give each reviewer the two full hashes, the complete commit list, its
-   assigned scope, and the instructions in `review_feedback_queue/.agents/recording.md`, "Running an agent review that
-   feeds this queue". Also tell each reviewer to record every proposed drop of a finding in its findings log, whatever
-   bucket it suggests, with the proposed basis and whatever text it cites; a drop mentioned only in prose is not
-   recorded. The skill's findings log and progress files are required and stay in the agent scratch space; they are not
-   the report files the queue's reviewer instructions forbid.
+   assigned scope, the `scripts/spec-for` command that routes that scope, and the instructions in
+   `review_feedback_queue/.agents/recording.md`, "Running an agent review that feeds this queue". Also tell each
+   reviewer to record every proposed drop of a finding in its findings log, whatever bucket it suggests, with the
+   proposed basis and whatever text it cites; a drop mentioned only in prose is not recorded. The skill's findings log
+   and progress files are required and stay in the agent scratch space; they are not the report files the queue's
+   reviewer instructions forbid.
 3. Run the groups under `persistent-review`, including concurrent launches, immediate findings logs, delivery audits,
    same-session continuation and later-turn synthesis. Monitor them as described under "Monitoring reviewers" below.
    Keep the skill's manifests, logs and completion evidence in the session's agent scratch space. Each reviewer's

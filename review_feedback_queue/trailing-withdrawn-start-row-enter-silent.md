@@ -23,8 +23,8 @@ reproduced.
 
 Reviewer's suggested bucket kept. FILTER.md's "Rare, self-correcting glitches" filter was considered and not applied: in
 Replace with the follow-up Enter replaces and deletes the source session with a draft the user did not finish, a
-state-changing consequence outside the filter's boundary. SPEC_impl.md's when_shown paragraph permits refusing the press
-but not omitting SPEC.md's message. No coverage source covers it.
+state-changing consequence outside the filter's boundary. R-TS3VJ (the when_shown rule) permits refusing the press but
+not omitting R-WHFSN's message. No coverage source covers it.
 
 ### Reviewer record
 
@@ -39,19 +39,19 @@ with `None`, unshown. An Enter before that frame is presented compares the shown
 (`!matches!(self.draft.mode, Mode::RestartWith(_))`). The new tests pin the silent behavior:
 `assert_narrowing_drops_enter` in crates/gui/farhelm-gui/src/launcher/search_view_tests.rs (added at ~1293-1309) narrows
 the window, sends Enter, checks nothing was sent, and then expects a second Enter to send the create/replace with the
-template never applied. SPEC.md (launcher search, lines ~1245-1247 at tip) says: "If an explicitly highlighted choice
-disappears before Enter, or a clicked row has already disappeared, the field shows 'That choice is no longer available;
-choose a current result', keeps the query and clears the highlight. That Enter applies no choice and launches nothing.
-The same rule applies to the empty field's recent setups and templates." The narrowing case meets the premise (an
-explicitly highlighted start row disappears before Enter), but the message is never shown. The nonempty-query path
-(search.rs:346-352) and stale start rows (`RecentRefusal::Stale` in search/start.rs) do call `refuse_stale_choice`.
-SPEC_impl.md's `when_shown` rule allows refusing a press on an unpresented frame, but it does not override SPEC.md's
-required explanation for this case. Verify by reading search.rs:319-344 and the test helper. Fix: when the shown frame
-held `Some(row)` and the current `row` differs (in particular, is `None` after narrowing), call
-`self.refuse_stale_choice(None, window, cx)` instead of returning silently. Keep the silent consume only for the plain
-unpresented-no-change case. Update `assert_narrowing_drops_enter` to expect the STALE_ROW refusal after the first Enter.
-The folder field's analogous silent consume (folder_list.rs:221-245) is not covered by that SPEC sentence, which names
-search results and the empty field's recent setups and templates, so it is not part of this finding.
+template never applied. R-WHFSN (launcher search) says: "If an explicitly highlighted choice disappears before Enter, or
+a clicked row has already disappeared, the field shows 'That choice is no longer available; choose a current result',
+keeps the query and clears the highlight. That Enter applies no choice and launches nothing. The same rule applies to
+the empty field's recent setups and templates." The narrowing case meets the premise (an explicitly highlighted start
+row disappears before Enter), but the message is never shown. The nonempty-query path (search.rs:346-352) and stale
+start rows (`RecentRefusal::Stale` in search/start.rs) do call `refuse_stale_choice`. R-TS3VJ, the `when_shown` rule,
+allows refusing a press on an unpresented frame, but it does not override R-WHFSN's required explanation for this case.
+Verify by reading search.rs:319-344 and the test helper. Fix: when the shown frame held `Some(row)` and the current
+`row` differs (in particular, is `None` after narrowing), call `self.refuse_stale_choice(None, window, cx)` instead of
+returning silently. Keep the silent consume only for the plain unpresented-no-change case. Update
+`assert_narrowing_drops_enter` to expect the STALE_ROW refusal after the first Enter. The folder field's analogous
+silent consume (folder_list.rs:221-245) is not covered by that SPEC sentence, which names search results and the empty
+field's recent setups and templates, so it is not part of this finding.
 
 Suggested bucket: other. The harm needs the user to press Enter again without noticing that the column and highlight
 went away; the second Enter acts on a correctly displayed frame, so the established consequence is a spec mismatch plus
@@ -62,5 +62,5 @@ Confidence: confirmed (source-established; behavior is pinned by the commit's ow
 
 proposed_drop: none
 
-possible_cover: SPEC_impl.md's when_shown paragraph (~line 1001: "a handler for a newly drawn frame may have to refuse
-the press") permits refusing, but not omitting the SPEC.md message.
+possible_cover: R-TS3VJ, the when_shown rule ("a handler for a newly drawn frame may have to refuse the press") permits
+refusing, but not omitting R-WHFSN's message.

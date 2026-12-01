@@ -1,8 +1,8 @@
 # Planning
 
-How plans are written and put on the queue: the todo planning flow, plan to implement TODO items, and scheduling triage
-outcomes through the planning system. The planner reads it before the clean-main starting check of any of these flows
-(`plans/AGENTS.md`, "Flows and reading lists").
+How plans are written and put on the queue: the todo planning flow, plan to implement TODO items with its mandatory
+spec-compliance review, and scheduling triage outcomes through the planning system. The planner reads it before the
+clean-main starting check of any of these flows (`plans/AGENTS.md`, "Flows and reading lists").
 
 > NOTE: In an unattended run (plan executor, landing monitor, delegate), an instruction here to ask, confirm with, or
 > propose to the maintainer follows `AGENTS.md`, "Unattended runs".
@@ -30,14 +30,19 @@ a short label and a one-to-two sentence summary.
   Write the body fragment as `page.html` in a private page directory inside your scratch directory, and follow the skill
   for serving it and waiting for submissions. Do not run the legacy picker server.
 - When the maintainer submits, run "plan to implement" (`plans/.agents/planning.md`, "Planning: "plan to implement
-  <TODO items>"") on exactly the selected entries, mapped back through the saved keys. A free-text instruction for an
-  entry also selects it, as the old picker's comment box did; a question or request for elaboration is answered on the
-  page before treating it as a planning request. The submission is the request, so do not ask for confirmation. Carry
-  its instructions into planning and finish the picker using the skill's completion procedure before opening the
-  planning questions page. The picker asks nothing about release notes; that question is on the planning questions page,
-  one per plan.
+  <TODO items>""), with its mandatory spec-compliance review, on exactly the selected entries, mapped back through the
+  saved keys. A free-text instruction for an entry also selects it, as the old picker's comment box did; a question or
+  request for elaboration is answered on the page before treating it as a planning request. The submission is the
+  request, so do not ask for confirmation. Carry its instructions into planning and finish the picker using the skill's
+  completion procedure before opening the planning questions page. The picker asks nothing about release notes; that
+  question is on the planning questions page, one per plan.
 
 ## Planning: "plan to implement <TODO items>"
+
+NOTE: Every plan gets the spec-compliance review before its up-front questions go to the maintainer, with no exception
+for small, urgent or "obviously compliant" work (`plans/.agents/planning.md`, "The spec-compliance review at planning").
+A plan that breaks a rule or quietly makes one false costs a paragraph to fix here and a rebuilt stack once an executor
+has built it.
 
 That request, or anything like it, starts the planning flow. Each named TODO entry gets its own plan, including when the
 request identifies entries in bulk ("all the items in the near term bucket"). When some entries are very closely
@@ -54,6 +59,9 @@ For each plan, run `scode-build-goal` with the entry's text (and whatever the ma
 with these overrides on top of the skill's own rules:
 
 - No-workhorse mode.
+- Run the spec-compliance review on the drafted plan before asking the up-front questions, and again on the written goal
+  file when the answers changed the planned behavior (`plans/.agents/planning.md`, "The spec-compliance review at
+  planning").
 - Ask the up-front questions using the `interactive-artifact` skill (`plans/.agents/planning.md`, "Asking the up-front
   questions on a local page"), never as a prose batch in conversation, a published snippet, or one question at a time
   through a question tool.
@@ -78,7 +86,13 @@ with these overrides on top of the skill's own rules:
   `farhelm-plan-<slug>-watchdog.json` in the parent directory of the executing checkout, never in the record's
   directory, whatever the skill's default of "next to the working log" would give.
 - The delegation paragraph names the sub-agents `plans/AGENTS.md`, "Sub-agents this file requires", lists as exempt from
-  the no-delegation demand.
+  the no-delegation demand, the spec-compliance review among them.
+- The goal file has a `## Spec compliance` section, placed after the goal's own sections and before `## Release note`.
+  It records the review's must-honor and must-change lists, with each must-change rule's ID, current text and approved
+  new text, and the answers to the planning checklist of concerns. Each spec edit on the must-change list is an explicit
+  step in the plan, in the PR whose code makes the old rule false. The section demands the execution-time review
+  (`plans/.agents/executing.md`, "Executing one plan", steps 8 and 11) and says that a rule change it does not list, if
+  it needs the maintainer, is a block.
 - Stack and PRs: the stack's base is `main@origin`, or the plan's own open PRs when it resumes, never another plan's
   PRs; set up per `plans/.agents/executing.md`, "Executing one plan". Bookmarks are `plan/<slug>/<nn>-<short-name>`. PRs
   stay drafts; the executor never marks one ready and never merges. Within a run, a PR that needs correcting is
@@ -139,6 +153,41 @@ after the final rebase. A `--base` violation on a line or report the PR did not 
 `jjstack` once they do. If the merge is refused because main moved, rebase, check again, and retry. A plan that only
 lives in a working copy does not exist as far as an executor is concerned, because executors only read plans from main.
 
+## The spec-compliance review at planning
+
+NOTE: This review is mandatory for every plan, triage scheduling included, and it comes before the up-front questions.
+The maintainer wants it prominent here above all: a problem caught in a plan costs a paragraph, and one caught during
+execution costs a rebuilt stack. It checks the plan against the module spec tree and nothing else; the review gate the
+goal file picks for its PRs still runs.
+
+For each plan:
+
+1. Find the rules before designing. Run `scripts/spec-for` on the paths the work will plausibly change, and
+   `scripts/spec-for --part <part>` for each product part whose promises it can affect (`scripts/spec-for --map` lists
+   the parts). Read the must-read lists in full and the detail sections of the rules the work touches, and design the
+   plan within them.
+2. Answer the planning checklist of concerns: the trigger rules in the root INTERNALS, which are the authority, and the
+   path-independent concerns in `.agents/spec-compliance-review.md`, "Checks beyond the verdicts". For each "yes", name
+   the contract you opened.
+3. Draft the plan, then have a fresh-context sub-agent review the draft per `.agents/spec-compliance-review.md`, with
+   the planning inputs its "Inputs" section names: the TODO entry or triage outcome verbatim, the draft, and the
+   maintainer's answers so far, but not your own view of compliance; the exact `scripts/spec-for` commands of step 1;
+   `scripts/spec-for --map`; and `scripts/spec-for check --warnings` and `scripts/spec-for check --list-open-questions`.
+   It writes its findings to a file in your scratch directory.
+4. Act on every finding by its outcome tag. A "fix in this work" finding changes the draft: a violation designed out, a
+   stale or missing rule's edit added as a step, a manifest fix for a rule that was not routed added as a step. A rule
+   change tagged as needing the maintainer becomes a question on the planning questions page
+   (`plans/.agents/planning.md`, "Asking the up-front questions on a local page"); you never settle it yourself. A
+   finding you think is wrong is answered with evidence on the page or in your log, not dropped silently. An incomplete
+   outcome is not a pass: supply or fix what it names and run the review again before the up-front questions go out.
+5. Write the goal file's `## Spec compliance` section as the overrides in `plans/.agents/planning.md`, "Planning: "plan
+   to implement <TODO items>"", describe.
+6. When the maintainer's answers changed what the plan builds (another behavior, a rule change approved with other
+   wording, a step added or dropped), run the review again on the written goal file, with the answers among its inputs,
+   before the planning PR. A new finding that needs the maintainer goes back on the page.
+
+Say in the closing summary which plans change rules, and which of those changes the maintainer approved.
+
 ## Asking the up-front questions on a local page
 
 Every planning flow in this file asks its up-front questions using the `interactive-artifact` skill; load and follow it
@@ -152,6 +201,11 @@ answers. Here's what it needs:
   wait mechanism to collect answers.
 - Facts that are not questions (the delegation mode, where the plan files go) are stated on the page or in chat, not
   asked.
+- Every rule change the spec-compliance review says needs the maintainer is a question in its plan's box
+  (`.agents/spec-compliance-review.md`, "Rules that need the maintainer"): what the change means for someone using
+  Farhelm, then the rule's ID and current text quoted, then the proposed new text, with a choice to approve it, to keep
+  the rule (and drop or reshape the work that needed the change), and the free-text field for other wording. The goal
+  file records the approved text word for word.
 - Every plan's box carries a release note question, even when the plan has nothing else to ask; it is the maintainer's
   one chance to write the plan's highlight in the release notes before the release (`releasing/.agents/changelog.md`,
   "Plans' release notes", and "Highlights and the full list"). Show your proposed entry as page text, written for
@@ -198,7 +252,9 @@ Plan them as in the TODO flow (`plans/.agents/planning.md`, "Planning: "plan to 
 `scode-build-goal` overrides, except:
 
 - The decisions are already recorded in `TRIAGE_OUTCOMES.md`, so the up-front questions cover only what the ledger
-  leaves open for unattended execution, not the outcomes themselves, plus the release note question every plan gets.
+  leaves open for unattended execution, not the outcomes themselves, plus the release note question every plan gets and
+  every rule change the spec-compliance review says needs the maintainer whose new wording the outcome's Decision does
+  not already settle.
 - There are no TODO entries to remove; the outcome's own PR records its execution in the ledger, as
   `review_feedback_queue/.agents/execute-outcomes.md`, "Execute triage outcomes", requires.
 - The planning PR carries the plan files, their `INDEX.md` lines, and the `` planned in `plans/queue/<slug>.md` ``

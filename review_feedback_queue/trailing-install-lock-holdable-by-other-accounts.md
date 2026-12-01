@@ -51,12 +51,12 @@ permission on the home and read permission on `~/Applications` can `open(O_RDONL
 `flock(LOCK_EX)` on it. The user's installer then reports busy after its five-second wait, and the uninstall command and
 update checks refuse (callers: installation/install.rs:208, installation/mod.rs:645,
 farhelm/src/uninstall/locks.rs:170). The commit's own reasoning for the file ("A read-only descriptor can take the same
-exclusive lock as the installer") applies to the folder as well. SPEC.md's threat-model paragraph ("Farhelm is not
-designed for install directories that other local accounts can write to ... assume no other account can create or
-replace entries in them") is about write access, not read, so it does not obviously accept this. A fix would need a lock
-object only the user can open, for example a 0600 lock file in a private per-user directory taken alongside the folder
-lock (older tools only check the folder, so the folder lock must stay), or a documented acceptance in SPEC.md. Verify by
-reading lock_installation and the open(2)/flock(2) permission rules.
+exclusive lock as the installer") applies to the folder as well. R-ZATXP, the threat-model rule (in the old spec's
+words, "Farhelm is not designed for install directories that other local accounts can write to ... assume no other
+account can create or replace entries in them") is about write access, not read, so it does not obviously accept this. A
+fix would need a lock object only the user can open, for example a 0600 lock file in a private per-user directory taken
+alongside the folder lock (older tools only check the folder, so the folder lock must stay), or a documented acceptance
+in the spec. Verify by reading lock_installation and the open(2)/flock(2) permission rules.
 
 Suggested bucket: other. It is a local denial of service by another account on the same Mac: nothing is lost or exposed,
 and the user can recover once the other account's process ends. Showing that cross-account interference with installs
@@ -84,17 +84,16 @@ earlier release in that configuration.
 `OpenOptions`, which applies only when `open` creates the file; its doc comment says so ("Restrict newly created
 fallback files"). `lock_installation` (mod.rs:222-229) reuses an existing `~/Applications/.farhelm-install.lock` without
 checking or tightening its mode. The file has existed since 0ae92a2a7 (first shipped in v0.32.0), was created with the
-default 0666 & umask (normally 0644), and is never deleted (SPEC_impl.md near line 7902: "a fixed lock file in
-`~/Applications` that is never deleted"). The commit's own comment says why mode matters: "A read-only descriptor can
-take the same exclusive lock as the installer", and flock on Linux and macOS accepts a read-only descriptor. So on an
-upgraded machine, another account that can traverse the home and `~/Applications` (macOS creates homes 0755 by default,
-and a `create_dir`-made `~/Applications` is 0755 under the usual umask) can open the old 0644 file and hold an exclusive
-flock, so every install, update check and uninstall refuses or waits out its timeout. The new test
-`a_new_fallback_lock_file_is_private` (mod.rs:767-776) checks only a fresh directory. Fix: after opening, if the file is
-owned by the current uid and `mode & 0o077 != 0`, `fchmod` it to 0600 (refuse if another uid owns it), and add a test
-that starts from a pre-existing 0644 file. SPEC.md's "Confirmed 2026-10-10" paragraph under the install-directory rules
-asks only for good permission practice on files Farhelm creates, which includes this file, created by an earlier
-release.
+default 0666 & umask (normally 0644), and is never deleted (R-B7QRR: "a fixed lock file in `~/Applications` that is
+never deleted"). The commit's own comment says why mode matters: "A read-only descriptor can take the same exclusive
+lock as the installer", and flock on Linux and macOS accepts a read-only descriptor. So on an upgraded machine, another
+account that can traverse the home and `~/Applications` (macOS creates homes 0755 by default, and a `create_dir`-made
+`~/Applications` is 0755 under the usual umask) can open the old 0644 file and hold an exclusive flock, so every
+install, update check and uninstall refuses or waits out its timeout. The new test `a_new_fallback_lock_file_is_private`
+(mod.rs:767-776) checks only a fresh directory. Fix: after opening, if the file is owned by the current uid and
+`mode & 0o077 != 0`, `fchmod` it to 0600 (refuse if another uid owns it), and add a test that starts from a pre-existing
+0644 file. R-2CQ24 (the old "Confirmed 2026-10-10" paragraph under the install-directory rules) asks only for good
+permission practice on files Farhelm creates, which includes this file, created by an earlier release.
 
 Suggested bucket: other. Another local account can block installs and uninstalls (a local denial of service) only on
 volumes that need the fallback lock, and no data or credential is exposed. Showing that cross-account interference

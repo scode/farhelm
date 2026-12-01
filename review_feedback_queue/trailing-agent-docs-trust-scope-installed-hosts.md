@@ -24,9 +24,9 @@ reproduced.
 
 Reviewer's suggested bucket kept. This concerns website prose, which the trailing review does not take as a review
 target; it is recorded because it is an incomplete part of an in-scope change (571096872e fixed the same wording in
-Settings and SPEC.md). Considered for `highest` as a documentation error touching a trust setting: kept in `other`
-because the Settings help shown next to the switch, where the user opts in, is correct, and the docs understate rather
-than hide where trust applies on the user's own persistent hosts. No coverage source covers it.
+Settings and the product spec, now R-DAWVX). Considered for `highest` as a documentation error touching a trust setting:
+kept in `other` because the Settings help shown next to the switch, where the user opts in, is correct, and the docs
+understate rather than hide where trust applies on the user's own persistent hosts. No coverage source covers it.
 
 ### Reviewer record
 
@@ -40,9 +40,9 @@ website/src/content/docs/docs/using/start-a-session.mdx:384 says 'On installed h
 host**, trust follows **Settings → Agents**', which reads 'installed host' as excluding Add-host sandboxes. The code
 decides by ownership only: crates/farhelm-helm/src/workspace_trust.rs:30-37 (TrustDestination::for_host: session-owned
 -> Disposable, everything else -> HostSettings) and :125-128 (HostSettings consults the switch), so an Add-host
-Tensorlake host follows the switch. The commit's own SPEC.md:1883 and agent_trust.rs TRUST_LAUNCHES now say exactly
-this; the docs pages were not updated. Fix: reword each agent page to 'on hosts that follow Settings (local, SSH and
-hosts you create with Add host)' or link to the Workspace trust section's definition.
+Tensorlake host follows the switch. The commit's own spec text (now R-DAWVX) and agent_trust.rs TRUST_LAUNCHES now say
+exactly this; the docs pages were not updated. Fix: reword each agent page to 'on hosts that follow Settings (local, SSH
+and hosts you create with Add host)' or link to the Workspace trust section's definition.
 
 Suggested bucket: other. It is a scope misdescription of an opt-in switch, and the Settings help itself (the text shown
 next to the switch the user turns on) is now correct; it would move up only if a reader relied on the docs page alone to
