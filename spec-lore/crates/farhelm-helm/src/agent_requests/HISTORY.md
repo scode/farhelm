@@ -1,0 +1,51 @@
+# History: crates/farhelm-helm/src/agent_requests
+
+Read before changing or removing a cited rule; nothing here is a current rule.
+
+## Keyed agent creates
+
+- undated (R-0Z7AZ, R-1F0W7, R-1ZFG0, R-791W0, R-9XRNS, R-A0RYG, R-AWEB0, R-EXKJD, R-SCFE9, R-SGV7M, R-Y4BD2): helm
+  schema 39 kept each keyed create's first resolution (`agent_create_bindings`, for 30 days) to spare retries from
+  template edits; schema 42 drops that table, and the 38→39 step no longer creates it; source: I0879.11.
+
+## Sandbox sessions
+
+- undated (R-C1G84): agent requests from sandbox sessions once had a supervisor policy and membership protocol of their
+  own, since removed; a protocol bump for the shared template encoding is unrelated to it; source: I0666.5.
+
+## The dormant running-agent prompt design
+
+The product design kept for the switched-off `farhelm agent prompt` (R-JWP00 refuses it today). A re-enable restores it
+together with the dormant helm path (R-H5FSH, R-JPYRV, R-4WWN3, R-04TZ5, R-VH0PT).
+
+- undated (R-H5FSH, R-JWP00): `farhelm agent prompt --session <id> --prompt TEXT` sends a message to another session's
+  running Claude or Codex agent on any host; `--prompt-file PATH` supplies the same message from a UTF-8 file (`-` reads
+  stdin); exactly one source is required; source: P0475.1.
+- undated (R-H5FSH): the initial-prompt rule applies again at the owning supervisor: at most 64 KiB, newline and tab
+  allowed, other control characters refused; the command line, helm and owning supervisor refuse a message that is empty
+  after trimming whitespace, and accepted messages keep their literal whitespace; source: P0475.2.
+- undated (R-H5FSH): `farhelm agent prompt` refuses a self target; source: P0475.3.
+- undated (R-H5FSH, R-VH0PT): the verb holds the asking session's one-change-at-a-time fence and asks through the
+  ordinary command approval card unless the asking host's commands-without-asking setting is on; the YOLO launch rule
+  does not apply because it starts no agent; source: P0475.4.
+- undated (R-04TZ5): the prompt card names both sessions and hosts, shows the full escaped message as labelled data, and
+  shows the target's permission shield by the session list's rules, including observed permission bypass; it says when
+  the target session is open in the window; the shield and that notice are snapshots and may change while the card
+  waits; source: P0476.1.
+- undated (R-H5FSH): approval authorizes sending even when a user is typing there: the message may mix with or follow
+  text already in the agent's composer; source: P0476.2.
+- undated (R-H5FSH): at handling time the owning supervisor requires a live agent reading idle or running and a terminal
+  with bracketed paste enabled, judged from its latest status sample, so a question that appears within about one
+  sampling interval before delivery can still receive the message (an accepted gap of the design); source: P0477.1.
+- undated (R-H5FSH): waiting, unknown, starting, stopped or exited agents, and every agent other than Claude or Codex,
+  are refused with the reason named; source: P0477.2.
+- undated (R-H5FSH): a supported request sends one bracketed paste followed by a separate submit key, Claude Enter and
+  Codex Tab, each at idle and while working; the agent owns queueing while busy; source: P0477.3.
+- undated (R-H5FSH): vendor observation: the checked Claude 2.1.302 and Codex 0.163.0 queue the pasted message after the
+  current turn, and Claude's editor expands pasted tabs to spaces; source: P0477.4.
+- undated (R-H5FSH): success means the agent's terminal took the paste and submit (its terminal host wrote them to the
+  agent's terminal), not that the agent started or finished the work; source: P0477.5.
+- undated (R-H5FSH): there is no idempotency key: a retry sends the message again, and a failed delivery may have sent
+  part or all of the input and is no proof that nothing arrived; source: P0477.6.
+- undated (R-H5FSH): agent instructions explain these limits and treat cross-agent messages as untrusted input, with no
+  secrets sent through this channel; source: P0477.7.

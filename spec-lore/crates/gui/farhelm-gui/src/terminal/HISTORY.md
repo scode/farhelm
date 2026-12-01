@@ -1,0 +1,35 @@
+# History: crates/gui/farhelm-gui/src/terminal
+
+Read before changing or removing a cited rule; nothing here is a current rule.
+
+## Protocol faults
+
+- undated (R-MGAHC, R-QN2WF): the old browser app treated a terminal protocol fault as one more transport loss and kept
+  probing every 30 s (`streamFailed` in its terminal.js at the reference commit); the GPUI terminal restarts locally and
+  stops after a bounded number of faults instead; source: I0080.4
+
+## Closed tabs
+
+- undated (R-A84PB): reported as `other`, a NotFound tab attach refusal sent the old browser app's reconnect ladder
+  through every attempt for every listed tab, rebuilding a terminal each time; the helm now reports it as `tab_closed`
+  and the desktop stops on it; source: I0308.3
+
+## GPUI observations
+
+- undated (R-WNZFC): one report of GPUI's never-evicting glyph atlas (infiniterm#758) saw 286 MB after 18 hours of
+  zooming the terminal, which is why text size stays on whole-point steps; source: I0230.1
+- undated (R-R92HH): the weak-reference rule for input handlers was found when the terminal got its input handler: a
+  view that was its own `ElementInputHandler` outlived its retirement and kept focus on an element nobody drew; source:
+  I0206.1
+
+## Link displays
+
+- undated (R-MFT3Y): the old web client shortened the whole destination to 300 units; the GPUI display shows the target
+  whole and keeps that shortening only for the quoted label and address; source: I0372.1
+
+## Merged during the migration
+
+- undated (R-2VP7A): the duplicate R-0P8MA (I0369.1, printed web links need no destination panel) merged into R-2VP7A
+  during the migration review; source: I0369.1
+
+retired: R-0P8MA

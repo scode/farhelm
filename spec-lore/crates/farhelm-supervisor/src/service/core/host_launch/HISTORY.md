@@ -1,0 +1,20 @@
+# History: crates/farhelm-supervisor/src/service/core/host_launch
+
+Read before changing or removing a cited rule; nothing here is a current rule.
+
+## Decisions
+
+- undated (R-TTSY5): the startup retry of failed Restart cleanup after a session's deletion was approved as an exception
+  to the rule against start-up sweeps (R-7NVTN); the source calls it approved but says neither when nor by whom; source:
+  I0022.1
+- 2026-11-02 (R-KTME5): the terminal-host goal said a Restart seeds its history "from the old emulator"; the maintainer
+  approved narrowing that to a running runtime only, so a host that died while the supervisor ran gives no seed and the
+  new terminal starts empty; source: I0260.9, I0260.8.
+- 2026-11-02 (R-SC37A): superseding an earlier generation's agent host at reload, once a later launch is confirmed, was
+  decided during the terminal host's design; source: I0260.23.
+
+## Earlier behavior
+
+- undated (R-C1KZ2, R-0QARV, R-DJRXS): until 2026-11 a host's child got `TERM_PROGRAM=tmux`, the private tmux server's
+  version, and a placeholder `TMUX` that held a login shell's tmux autostart back. A host started then keeps that
+  environment until its agent is restarted, so long-lived hosts can still show it; source: I0257.11.

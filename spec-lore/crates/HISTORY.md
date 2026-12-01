@@ -1,0 +1,34 @@
+# History: crates
+
+History behind the rules of the `crates/` module and the shared contracts under `crates/SHARED/`. Read before changing
+or removing a cited rule; nothing here is a current rule.
+
+## Agent relay
+
+- undated (R-3Y589, R-5910C, R-96PYD, R-J8027, R-PKF9T): protocol 73 changed how the supervisor picks the helm
+  connection for an agent request. Until then it picked the one holding a terminal attachment to the asking session,
+  reasoning that this was the helm the user was looking at and would stay correct if several helms per supervisor were
+  ever supported. Both halves were wrong: the UI attaches only the session on screen, so an agent in any other session
+  was refused with "no helm is attached to this session" while its helm was connected; a monitor session that launches
+  and deletes other sessions in the background could not use agent commands at all, and switching the UI away from a
+  session broke its agent's commands within seconds; source: I0337.1
+- undated (R-56C4C, R-87DJZ, R-8K281, R-JMKA8, R-PR9D0): an earlier rule that only the supervisor emits the Unavailable
+  and Timeout kinds was too narrow and was replaced; source: I0340.5
+- undated (R-9972H, R-HPPNW, R-MBTTZ, R-VS22Y, R-XKS48): bug: the full rendering of a legal near-frame-limit listing in
+  a wrong-shape error pushed the agent's reply frame past the protocol limit, whereupon the size backstop replaced the
+  whole outcome with a bare `Internal` and lost the mutation vocabulary; it also carried a session's raw invocation and
+  cwd into an agent-facing error chain; source: I0342.6
+- undated (R-76B1T, R-EQS6E): session-lifetime reservation of request keys reverses the July 2026 keep-forever decision,
+  which protected against a retry racing Delete and re-creating the session. The maintainer chose session lifetime
+  because a key that outlives its session protects nothing, losing a reply and then deleting and retrying is rare, and
+  an agent's fresh request still needs the user's approval; source: I0355.1
+
+## Test support
+
+- undated (R-20YJ5): plan-era statement: later milestones would extend the fake agent with fake on-disk records for
+  status heuristics, conversation capture and resume. That was done; the fixture's record scripts (claude-record,
+  codex-record and others) exist; source: I0809.3
+- undated (R-1W173): an automated real-Claude leg of the spawn suite created a jj workspace and spawned into it, gated
+  off in CI and enabled with FARHELM_REAL_AGENT=1. It was the Playwright e2e/tests/spawn.spec.ts, deleted with the
+  browser interface (commit 6ef88c9a4); real-agent coverage is now the opt-in drift suite
+  (`docs/harness-drift-tests.md`); source: I0809.6

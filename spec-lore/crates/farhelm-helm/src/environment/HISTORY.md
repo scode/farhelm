@@ -1,0 +1,28 @@
+# History: crates/farhelm-helm/src/environment
+
+Read before changing or removing a cited rule; nothing here is a current rule.
+
+## Decisions
+
+- 2026-11-18 (R-ZSD2A): the maintainer decided that the helm accepts a seal reported by a session-owned environment's
+  supervisor as authority to destroy that environment, including after a restart, although a process inside the
+  environment can cause its supervisor to report one; source: I0622.2.
+- undated (R-G3FTE): earlier releases captured the boot `environment.d` proxy file, credentials included, in Podman
+  software images; the maintainer chose not to force rebuilding those images, so they keep the file until a Rebuild;
+  source: I0613.3.
+
+## Retired designs
+
+- undated (R-CEJ97): the checkout-confinement browser adapter and supervisor checks belonged to the retired
+  supervisor-outside container model and were removed with its terminal access; source: I0375.2.
+- undated (R-VV5QV, R-9WQ9W, R-V1376): recipe tunnels used to be separate SSH forwards, which could leave a local SSH
+  forwarded channel open after the gateway's sandbox session ended; carrying the bytes inside the existing supervisor
+  protocol avoids that extra channel lifetime; source: I0682.4.
+- undated (R-JXS9S): the provider trait replaced a Tensorlake-only status source; source: I0593.1.
+
+## Schema
+
+- undated (R-9C2HG): helm schema 71 added the `tensorlake_recipes` table; source: I0646.1.
+- undated (R-TKV17): helm schema 89 added `hosts.environment_sealed_at`; source: I0623.1.
+- undated (R-1JPG5, R-GVT14): bindings began recording the Podman place's machine ID and UID; bindings already sent
+  before that keep a null place identity; source: I0590.5.

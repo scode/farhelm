@@ -1,0 +1,63 @@
+# History: crates/farhelm-helm/src/provisioning
+
+Read before changing or removing a cited rule; nothing here is a current rule.
+
+## Automatic remote-host updates
+
+- undated (R-4VKET, R-V7QP7): helm schema 68 added `preferences.auto_update_remote_hosts` with an original policy that
+  required a saved true; schema 91 cleared earlier false choices to enroll upgraded installations in automatic updates;
+  source: I0481.3.
+
+## Payload sources
+
+- undated (R-XK3WH, R-T4J80, R-GJFFP, R-0RBHE, R-TNAMC, R-6RJWV): payload embedding was reversed. The earlier posture
+  was "provisioning must work with no third-party downloads", with every target's binaries embedded in the helm's
+  distribution. Bundling every target's binaries inside every platform's own artifact cost tens of MB per download and
+  coupled a payload's presence to whichever platform happened to embed it; a download keeps the size cost where it
+  belongs, paid once by the host actually being provisioned; source: I0797.2.
+- undated (R-XK3WH, R-16YFG, R-0RBHE): the old spec tagged these rules with the archived plans' decision labels: D2 for
+  payloads no longer embedded and this build's own release as the only download source, D13 for the release-shaped build
+  (`FARHELM_RELEASE_BUILD`) and a developer build's default of no payloads. The release mirror setting
+  (`--release-base-url` / `FARHELM_RELEASE_BASE_URL`) was removed; source: I0797.1, I0704.5, I0797.5.
+
+## Protocol skew
+
+- 2026-09-01 (R-36WYV, R-DMXPN, R-Z1TY7): the wrong-protocol hello outcome was originally misclassified as a transport
+  failure, which is how update-on-skew shipped broken until the first real cross-protocol update attempt on that date;
+  source: I0788.4.
+
+## The Linux supervisor unit
+
+- undated (R-689M8, R-JDFW5, R-K9ZR5): before the explicit 90-second bounds, Update's restart had only the 30-second
+  command bound, and uninstall's whole stop step had 70 seconds shared with stopping the terminal hosts, so a supervisor
+  still inside systemd's grace could fail either step at the helm (Update past about 30 seconds of stopping, uninstall
+  past roughly 65); source: I0795.4.
+- undated (R-88BF2, R-TR2ZQ): while `farhelm helm setup` existed, the reach check refused a host whose
+  `farhelm-supervisor.service` began with setup's managed-by marker, and the unit write and removal repeated that test
+  in their own shell commands; all of that went with the command; source: I0779.2.
+
+## The bundled tmux
+
+- undated (R-01CAY, R-3MZ0B, R-5E7BP, R-J9J9M, R-TP5QY, R-XSPRK): earlier releases' Linux provisioning required a host
+  tmux at or above a version floor (3.7c at the end) and, on most hosts, installed a private static build as
+  `~/.local/lib/farhelm/tmux` to meet it. That directory holds the host's `farhelm` too, so it comes first on the unit's
+  `PATH` and on the `PATH` a session starts with (`LaunchSpec.farhelm_bin_dir`), and a `tmux` typed in a session ran
+  that copy rather than the host's own; source: I0793.1.
+
+## launchd observations
+
+- undated (R-6CS4N, R-GGEHB, R-KXYW8, R-PRQAD): on the tested SSH-only Mac, the job was absent at the first post-reboot
+  SSH observation and throughout a further 30-second observation window; explicit setup recovery started it again;
+  source: I0771.3.
+- undated (R-5Z512, R-AVG5J, R-NX6ZY, R-W7X1E): `launchctl bootout` returns as soon as it has sent SIGTERM, and launchd
+  keeps listing the job for a while after. Measured over SSH on macOS 26 and 27 with a throwaway job, it was still
+  listed right after every successful bootout, even when the process exited at once, and gone 0.2 to 2.6 seconds later;
+  launchd killed a process that ignored SIGTERM about five seconds after bootout, which is launchd's default
+  `ExitTimeOut`. A single check right after bootout failed an uninstall's first attempt; source: I0772.4.
+- undated (R-WV8T7, R-2XVNQ, R-37XPM, R-EM0JJ, R-JYVAC, R-W7X1E): launchd records any `ExitTimeOut` larger than 60 as 60
+  (observed on macOS 26 and 27); source: I0773.7.
+
+## Testing
+
+- undated (R-NK9MM, R-SVF5R, R-V1DGV): provisioning used to be gated to `ID=ubuntu`; the retired gate existed to forbid
+  exactly the case, a helm installing onto a different distribution, that the CentOS test now covers; source: I0813.5.

@@ -1,0 +1,56 @@
+# History: crates/gui/farhelm-gui/src/layers
+
+Read before changing or removing a cited rule; nothing here is a current rule.
+
+## Decisions
+
+- 2026-11-14 (R-6MZVY): the maintainer decided that the initial announcement batch, refused because the user typed or
+  clicked first, stays unseen until a later window start or reset (dated in `layers.rs`'s module docs; the old spec gave
+  no date); source: I0099.23.
+- 2026-11-15 (R-GZTRS): the foundations owner chose to draw the launch pill above every dialog but the raised tunnel
+  consent dialog (rung 3), departing from the old app's element-order split (dated in `layers.rs`'s ladder); source:
+  I0101.9.
+- 2026-11-15 (R-JTDP4): the foundations owner decided that the raised tunnel warning's veil stays under the approval
+  cards (rung 4), so the product's "remain usable" wins over the old app's blocking backdrop (dated in `layers.rs`'s
+  ladder); source: I0103.3.
+
+## The old app's z-order
+
+- undated (R-GZTRS): each rung of the ladder names what the old app drew there and at what z-index, taken from the
+  ladder comment at `.header-confirm` in the old `app.css` at reference commit `24bc0580`, which `layers.rs`'s module
+  docs cite by line: row menus at 20, header questions at 30 and modal backdrops at 40 (rung 2); the progress pill at
+  40, level with the dialogs (rung 3); the tunnel consent dialog and its backdrop at 50, over the cards (rungs 4 and 7);
+  the approval cards at 45 (rung 5); `.launch-sequence-indicator` at 50 (rung 8); `.farhelm-tooltip` at 50 (rung 9);
+  source: I0104.2, I0105.1 to I0113.1.
+- undated (R-GZTRS, R-8WQ97): in the old app the dialogs sat at z-index 40 beside the old launch pills, except the
+  tunnel consent dialog at 50, which was always above them. Among the 40s element order decided: the launcher, the quick
+  switcher, the templates dialog, the checkout trash dialog and the Hosts panel's dialogs sat under the pills, and
+  Delete, Stop, Rename and the app bar's dialogs (Settings and the help menu's) covered them; source: I0101.8.
+- undated (R-4PRNS, R-JTDP4, R-XNZ0F): the old app drew the tunnel warning above the cards: its dialog sat at 50, above
+  the cards at 45 (`.tunnel-consent-backdrop`); its backdrop sat at 50 with it and blocked every card while it was up;
+  it would have drawn a dialog opened over the warning at 40, under it, and the old hosts dialog a card opened sat at
+  40; source: I0103.2, I0103.6.
+
+## How the port compared with the old app
+
+- undated (R-AVV1M, R-VVCRW, R-GQFTN): short help and help in paragraphs are the old app's two hover help forms
+  (paragraphs were its `data-tooltip-paragraphs`); card help is its `data-kind="card"`, at `min(310px, 100vw - 8px)`;
+  source: I0115.1, I0115.2, I0115.3.
+- undated (R-T05PQ): the launch pill's place copies the old `.launch-progress-pill`, fixed 20 pixels above the window's
+  bottom; source: I0101.6.
+- undated (R-8JZA6, R-D37B0): the old app landed focus quietly in a few host flows, keeping the ring but showing no
+  help, and hid pointer help when the window lost focus; source: I0116.5, I0116.6.
+- undated (R-T4VDT): the old app measured help from the border box and closed it on scroll; following the target is a
+  deliberate difference; source: I0123.3.
+- undated (R-B73XR): GPUI Kit Input's right-click menu was turned off because the old app's release builds had no
+  right-click menu on text; source: I0124.4.
+
+## Corrections at the spec split
+
+- undated (R-MRDFC): the old spec said "SPEC.md has no menu opened at a pointer position"; the product does have one (a
+  right press on a session row opens its actions menu at the pointer), still anchored to the row's ⋯ button; source:
+  I0099.1.
+- undated (R-3G09N): the old spec listed `DropdownMenu` among the Kit types banned by `disallowed-types`; it is banned
+  through its `dropdown_menu` methods instead, and the clippy file bans more than the old spec listed; source: I0124.1.
+- undated (R-48FS7): the old spec said the notice center was enforced only by the review gate; the clippy file also bans
+  GPUI Kit's notification APIs; source: I0181.1.

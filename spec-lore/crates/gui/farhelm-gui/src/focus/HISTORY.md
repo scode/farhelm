@@ -1,0 +1,36 @@
+# History: crates/gui/farhelm-gui/src/focus
+
+Read before changing or removing a cited rule; nothing here is a current rule.
+
+## Decisions
+
+- 2026-11-13 (R-MC09V): which controls Tab reaches per platform (macOS following the system Keyboard navigation setting,
+  read on every press; Linux reaching every control) was settled for the GPUI migration; source: I0091.7.
+
+## Findings
+
+- undated (R-TQE7R): desktop-integration testing found the dead keys (focus on an undrawn home, where Tab, Escape and
+  every binding stopped working) with New as home; source: I0090.3.
+- undated (R-RP3S2): in the GPUI prototype, the Mac Edit-menu work made GPUI Kit Root's `ctrl-c` binding active, and it
+  swallowed Ctrl+C on Linux, so programs never got ^C; source: I0211.2.
+- undated (R-WXCAY): the old spec filed the help-below-the-fold gap under the GPUI traps, though it is a Farhelm gap;
+  source: I0205.1.
+- undated (R-RQADB): the old spec said no way to scroll a layer's start into view existed; by the frozen revision the
+  select's list already revealed its own start through `focus::reveal_control`, so the rule names that mechanism and
+  keeps the archive confirmation as the open shortfall; source: I0094.4.
+
+## How the port compared with the old app
+
+- undated (R-WXCAY): the old app had nothing that made a control and its help one block to scroll to: the switch was the
+  focused `<input>` inside its label, the help a sibling paragraph tied to it only by `aria-describedby` (the old
+  Settings source at the reference commit), and the stylesheet set `scroll-margin` only on the answers of two scrolling
+  questions (the launch notices' YOLO buttons and the global trash confirmation's answer row). What showed the help
+  there was probably WebKit's own focus scroll, which, as far as is known, centers a control that lies wholly out of
+  view instead of moving it the least distance, and so takes a last control's body to its end; that has not been checked
+  in WebKit; source: I0205.2.
+- undated (R-QA2VK, R-HS3P1): the focus ring follows the old app's `:focus-visible`, whose ring stayed through pointer
+  movement; the old scripted menu focus matched `:focus-visible`, and the old tooltip script told that focus apart
+  (`menu-focus.js` and `tooltip.js` at `24bc0580`); source: I0093.1, I0093.4.
+- undated (R-WRNKE, R-QCGPR, R-R9P8N): on macOS no click focuses a button, as in WebKit; on Linux only a primary press
+  does, the app's own decision since no old app shipped there; the old terminal focused itself on every mousedown; a
+  click on a web page's background left nothing focused; source: I0091.2, I0091.3, I0091.6.

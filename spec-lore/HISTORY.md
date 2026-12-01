@@ -1,0 +1,731 @@
+# History: root
+
+Dated decisions, retired designs, migrations and vendor observations behind the root module's rules: the root
+`INTERNALS.md`, the product parts under `CONTRACT/` and the shared contracts under `SHARED/`. Read before changing or
+removing a cited rule; nothing here is a current rule.
+
+The first part of "Maintainer-confirmed decisions" dates each subsection of the old product spec's section of that name;
+where a later entry describes one of those decisions at more length, it repeats the date.
+
+## Maintainer-confirmed decisions
+
+- 2026-09-07 (R-4DGJ9, R-F64VS, R-SMCM7, R-Y07XH): the old product spec's maintainer-confirmed decisions section, its
+  introduction included, was confirmed with the maintainer as a whole. Many decisions in it carry later dates of their
+  own; the entries below date each subsection's decisions by the date the text gives them and keep 2026-09-07 only for
+  those it does not date; source: P0586-P0588
+- 2026-09-07 (R-DCCV6): the host-isolation boundary under "Healthy local filesystems", which the text does not date, was
+  part of the section confirmed as a whole; the subsection's other decisions are dated later, so this paragraph may be
+  later too; source: P0591
+- 2026-09-19 (R-DCCV6): the text records the healthy-filesystem assumption under "Healthy local filesystems" (each
+  host's local filesystem is assumed healthy, with host isolation as the boundary) as confirmed with the maintainer on
+  this date (the section was confirmed as a whole on 2026-09-07); source: P0589
+- 2026-10-11 (R-DCCV6): the text records the denial-of-service override of the host-isolation boundary under "Healthy
+  local filesystems" as confirmed with the maintainer on this date (the section was confirmed as a whole on 2026-09-07);
+  source: P0592
+- 2026-11-04 (R-DCCV6): the text records the full-disk extension under "Healthy local filesystems" (the
+  healthy-filesystem allowance extended to a full disk, including the loss of durable state such as a Resume offer,
+  amending the 2026-09-19 decision) as confirmed with the maintainer on this date (the section was confirmed as a whole
+  on 2026-09-07); source: P0590
+- 2026-10-14 (R-45469, R-4884P, R-5BT61, R-5Z6TC): the text records the decisions under "Power-loss durability of
+  terminal file downloads and checkouts" as confirmed with the maintainer on this date (the section was confirmed as a
+  whole on 2026-09-07); source: P0593
+- 2026-09-07 (R-09A25, R-1QVQG, R-790N1, R-AHFM9, R-AJH9F, R-C77XD, R-N7GHQ, R-NX4XQ, R-R1GH5, R-R4XDT, R-R9RPJ,
+  R-RKE1Q, R-T7TZV, R-V1P6N): the decisions under "Waiting between operations on one host" that the text does not date
+  were part of the section confirmed as a whole; the subsection opens with a decision dated 2026-09-28, so these may be
+  later too; source: P0595-P0604
+- 2026-09-28 (R-EMX7P, R-F39XV): the text records the queueing of management operations and registration edits under
+  "Waiting between operations on one host" as confirmed with the maintainer on this date (the section was confirmed as a
+  whole on 2026-09-07); source: P0594
+- 2026-09-07 (R-F7JYD): the boundary under "Slow hosts" (work that is long even on a healthy host), which the text does
+  not date, was part of the section confirmed as a whole; the subsection opens with a decision dated 2026-10-01, so it
+  may be later too; source: P0606
+- 2026-10-01 (R-2N1JJ): the text records the slow-host decision under "Slow hosts" (a slow host is slow) as confirmed
+  with the maintainer on this date (the section was confirmed as a whole on 2026-09-07); source: P0605
+- 2026-10-01 (R-039HR): the text records the decisions under "Paths that are not valid UTF-8" (such paths are
+  unsupported and refused) as confirmed with the maintainer on this date (the section was confirmed as a whole on
+  2026-09-07); source: P0607
+- 2026-09-07 (R-0ASFV, R-XH7Z4): the decisions under "Evidence after resumability is withdrawn" were part of the section
+  confirmed as a whole; source: P0608
+- 2026-09-07 (R-254X4, R-EMQZT, R-KJ9BA, R-WP6AH, R-ZBSXP): the decisions under "Desktop Quit" were part of the section
+  confirmed as a whole; source: P0609
+- 2026-09-07 (R-Q86B5): the decisions under "Provisioning download sanity limit" were part of the section confirmed as a
+  whole; source: P0610
+- 2026-10-01 (R-77V0C, R-AZHTV): the text records the decisions under "Provisioning transfers time out only on stalls"
+  as confirmed with the maintainer on this date (the section was confirmed as a whole on 2026-09-07); source: P0611
+- 2026-09-07 (R-QV14R): the decisions under "Partial deletion" were part of the section confirmed as a whole; source:
+  P0612
+- 2026-09-07 (R-J2AWW): the decisions under "Terminal-tab working directory" were part of the section confirmed as a
+  whole; source: P0613
+- 2026-09-07 (R-TD0NZ, R-FP4NW): the decisions under "Optional parent metadata" were part of the section confirmed as a
+  whole; source: P0614
+- 2026-09-07 (R-0H0EZ, R-0H1RR, R-0QNVS, R-0RC7R, R-0YRVA, R-0Z07M, R-19PR4, R-27AG8, R-2XF7D, R-313KE, R-3B3G0,
+  R-45WQF, R-6ECXQ, R-778KG, R-7SH56, R-8A4M7, R-8HYVR, R-9E7MH, R-A0W0N, R-A4AXM, R-ADKGZ, R-APDPJ, R-ARS4Z, R-AZ03K,
+  R-BNK7N, R-CEJ97, R-CFVNN, R-CNTV1, R-CNX5B, R-CWJ7Q, R-D683N, R-DJ308, R-DNXMR, R-EAJQB, R-EC0HD, R-ESEV3, R-G5AX6,
+  R-GCBXV, R-GMYWK, R-H5CYA, R-HH78C, R-HKQQ0, R-JB4S7, R-KKFCJ, R-KWVGX, R-MJRF6, R-R6CE3, R-RQ73C, R-S1AE1, R-S51VJ,
+  R-S6JK2, R-TCVAF, R-TV9YX, R-VJVZW, R-W0PQ8, R-XJNJ2, R-XNR62, R-Y88XN, R-YKTFS, R-YQE0R, R-ZKWC6): the decisions
+  under "Container sessions" were part of the section confirmed as a whole; source: P0615-P0626
+- 2026-09-07 (R-1ZSRD, R-217GB, R-6BR2C, R-TS670, R-YMZW6): the decisions under "Retired containerized sessions" were
+  part of the section confirmed as a whole; source: P0627-P0628
+- 2026-09-07 (R-0FQEB, R-0T985, R-18NTD, R-19TKQ, R-2AJ7R, R-2GEDF, R-2YMN1, R-3C1FE, R-4BWD2, R-4DZPF, R-4NRBB,
+  R-51PNZ, R-53E06, R-569FE, R-6QGPK, R-6WGM2, R-70868, R-8HR8Y, R-A0TVB, R-B9R0S, R-BBQHE, R-BDRZG, R-BEJTJ, R-BN9KY,
+  R-C772H, R-D3VYB, R-DBDD3, R-DBW0W, R-E5YEC, R-EQS6E, R-M5KBT, R-NM54E, R-P137J, R-R09QX, R-S1HJ8, R-SDDRG, R-V3N05,
+  R-X4TWQ, R-XH6XQ, R-Z0J91): the decisions under "Local authority and trust between hosts" that the text does not date
+  were part of the section confirmed as a whole; the subsection also holds decisions dated 2026-09-28 to 2026-11-12, so
+  some of these may be later too; source: P0629-P0636, P0638.1, P0638.4, P0638.5, P0639-P0644, P0646
+- 2026-09-28 (R-DQY5W): the text records the decision under "Local authority and trust between hosts" that command lines
+  are not secret from agents as confirmed with the maintainer on this date (the section was confirmed as a whole on
+  2026-09-07); source: P0645
+- 2026-10-10 (R-07RYQ, R-ZTSHZ): the text records the escaping of host-supplied text under "Local authority and trust
+  between hosts" as confirmed with the maintainer on this date (the section was confirmed as a whole on 2026-09-07);
+  source: P0637
+- 2026-10-18 (R-E25N5, R-TYWK4): the text records the open-after-download decision under "Local authority and trust
+  between hosts" (only an explicit Cmd-click opens, checked against the shared list) as confirmed with the maintainer on
+  this date (the section was confirmed as a whole on 2026-09-07); source: P0638.2, P0638.3
+- 2026-11-12 (R-6ZMAP, R-E25N5): the text records the amendment under "Local authority and trust between hosts" that
+  added image types to the default open list and exempted them from the settings warning as made at the maintainer's
+  request on this date (the section was confirmed as a whole on 2026-09-07); source: P0638.3, P0638.6, P0638.7
+- 2026-09-28 (R-1X954): the text records the decision under "Client hardening" as confirmed with the maintainer on this
+  date (the section was confirmed as a whole on 2026-09-07); source: P0647
+- 2026-10-02 (R-8EG9Z): the text records the decision under "Losing the connection to the helm" that the desktop app
+  never involves a user-visible credential as decided on this date and still in force (the section was confirmed as a
+  whole on 2026-09-07); source: P0658
+- 2026-11-12 (R-2N7QS, R-8BYNK, R-97RYH, R-E2H8W, R-EYM56, R-F15FJ, R-HTCR3, R-J5DDH, R-K4T2F, R-KD04V, R-PT9X1,
+  R-RPC8S, R-SWM7Z, R-TQH4R, R-YDC47, R-ZN7G5): the text records the decision under "Losing the connection to the helm"
+  as decided by the maintainer on this date, and the paragraphs after it, up to the separately dated credential
+  paragraph, spell out the window reset it calls for (the section was confirmed as a whole on 2026-09-07); source:
+  P0648-P0657
+- 2026-09-07 (R-C4076, R-D1QPV, R-EJJ1R, R-W3QEM): the decisions under "One GUI at a time" that the text does not date
+  were part of the section confirmed as a whole; the subsection also holds decisions dated 2026-10-10 to 2026-11-26, so
+  some of these may be later too; source: P0661, P0662, P0669
+- 2026-10-10 (R-5NHH8, R-G9KB0, R-MJERP, R-YT23K): the text records the decisions under "One GUI at a time" about input
+  that arrives before the screen updates as confirmed with the maintainer on this date (the section was confirmed as a
+  whole on 2026-09-07); source: P0665
+- 2026-10-21 (R-TSDZ2): the text records the last-write-wins exception under "One GUI at a time" as confirmed with the
+  maintainer on this date (the section was confirmed as a whole on 2026-09-07); source: P0663
+- 2026-10-22 (R-9VCZC, R-ZAXXN): the text records the default for a failed GUI save under "One GUI at a time" as decided
+  on this date (the section was confirmed as a whole on 2026-09-07); source: P0664
+- 2026-10-26 (R-2SRFP, R-C8Q6V): the text records the decision under "One GUI at a time" that GUI convenience state may
+  lag as decided on this date (the section was confirmed as a whole on 2026-09-07); source: P0666
+- 2026-11-12 (R-3CSGD, R-8TQGA, R-D7EJM, R-H8XBP, R-HCTK3, R-JF0J0): the text records the one-UI-at-a-time seat under
+  "One GUI at a time" as decided by the maintainer on this date, replacing the best-effort support for several GUIs
+  confirmed 2026-10-01, with the following paragraph on why the seat is enforced today (the section was confirmed as a
+  whole on 2026-09-07); source: P0659, P0660
+- 2026-11-21 (R-NX2GG, R-XRNS6): the text records the decision under "One GUI at a time" about controls still shown
+  after their target changed as decided on this date (the section was confirmed as a whole on 2026-09-07); source: P0667
+- 2026-11-26 (R-P2EH0, R-QH32R): the text records the arrow-key highlight exception under "One GUI at a time" as decided
+  on this date (the section was confirmed as a whole on 2026-09-07); source: P0668
+- 2026-09-07 (R-0S4WZ, R-15NM7, R-18PXT, R-6AS5M, R-B37QE, R-CD77R, R-CZJE4, R-DA72H, R-FEC0R, R-FW951, R-P0WHH,
+  R-T4KQ6, R-YKTKW): the decisions under "Remote input, session defaults, and availability" that the text does not date
+  were part of the section confirmed as a whole; the subsection also holds decisions dated 2026-10-01 to 2026-10-11, so
+  some of these may be later too; source: P0670-P0674
+- 2026-10-01 (R-HHDYN, R-RZ399): the text records the decision under "Remote input, session defaults, and availability"
+  that removing the host is the remedy for a host that only crowds the views as confirmed with the maintainer on this
+  date (the section was confirmed as a whole on 2026-09-07); source: P0675
+- 2026-10-10 (R-JY959, R-NE2D6): the text records the two accepted effects of a hostile host under "Remote input,
+  session defaults, and availability" as confirmed with the maintainer on this date (the section was confirmed as a
+  whole on 2026-09-07); source: P0677
+- 2026-10-11 (R-S4PS3, R-ZHA8A): the text records the denial-of-service acceptance under "Remote input, session
+  defaults, and availability", with the hint-refresh spacing kept as a mitigation, as confirmed with the maintainer on
+  this date (the section was confirmed as a whole on 2026-09-07); source: P0676
+- 2026-09-07 (R-1X8AN, R-5ZTSZ, R-690V3, R-69EG5, R-8FMG8, R-8P7CR, R-8X4A5, R-AQTS5, R-E9WDY, R-FKDYP, R-H1T6N,
+  R-JWNW2, R-NGMQG, R-SQK2W, R-TC54G, R-ZATXP): the decisions under "Ownership during cleanup and provisioning" that the
+  text does not date were part of the section confirmed as a whole; the subsection also holds decisions dated 2026-09-28
+  to 2026-11-10, so some of these may be later too; source: P0678.3, P0679, P0681-P0683, P0685, P0686
+- 2026-09-28 (R-6GBV1, R-EQ4P1, R-X38E6): the text dates the rule under "Ownership during cleanup and provisioning" that
+  the process keeping a terminal and its socket are an implementation detail, not an interface, to its confirmation on
+  this date for the private tmux server earlier releases used (the section was confirmed as a whole on 2026-09-07);
+  source: P0678.1, P0678.2, P0678.4
+- 2026-10-10 (R-2CQ24, R-Y02XN): the text records the file-permission decision under "Ownership during cleanup and
+  provisioning" as confirmed with the maintainer on this date (the section was confirmed as a whole on 2026-09-07);
+  source: P0684
+- 2026-10-22 (R-XEDC6, R-XV11R): the text records the decision under "Ownership during cleanup and provisioning" that a
+  per-user shared program belongs to whichever started it first as confirmed with the maintainer on this date (the
+  section was confirmed as a whole on 2026-09-07); source: P0680.1, P0680.2
+- 2026-10-23 (R-91B8Y): the text records the decision under "Ownership during cleanup and provisioning" that the named
+  buttons are examples as confirmed with the maintainer on this date (the section was confirmed as a whole on
+  2026-09-07); source: P0680.3
+- 2026-11-10 (R-XV11R): the text records the decision under "Ownership during cleanup and provisioning" that tmux pane
+  jobs moved outside the session's groups may survive on scoped hosts as a decision of this date (the section was
+  confirmed as a whole on 2026-09-07); source: P0680.2
+- 2026-09-07 (R-SGY7M, R-T1YQK, R-WACKN): the decisions under "First-class harnesses" that the text does not date were
+  part of the section confirmed as a whole; the subsection opens with a decision dated 2026-10-01, so these may be later
+  too; source: P0688-P0689
+- 2026-10-01 (R-RW2D3, R-X67KB): the text records the first-class harness decision under "First-class harnesses" as
+  confirmed with the maintainer on this date (the section was confirmed as a whole on 2026-09-07); source: P0687
+- 2026-09-07 (R-1664T, R-17698, R-1DB87, R-3EAYV, R-6HYTC, R-8VFFN, R-9AFPY, R-CVWH9, R-D1FSJ, R-GKP1N, R-GN80N,
+  R-GX5EV, R-J5SR4, R-K0SBY, R-KX694, R-Q2R2Z, R-REZPK, R-RRYM6, R-S63TE, R-VE1SC, R-XQ4XS): the decisions under
+  "Supported user environments" that the text does not date were part of the section confirmed as a whole; the
+  subsection also holds decisions dated 2026-09-28 to 2026-10-22, so some of these may be later too; source:
+  P0691-P0698, P0701, P0702
+- 2026-09-28 (R-3EAYV): the text records the supported login shells under "Supported user environments" (bash and zsh,
+  with Bash required for command launches, resume commands and wrapper prefixes, and the selected shell on PATH) as
+  confirmed with the maintainer on this date (the section was confirmed as a whole on 2026-09-07); source: P0690
+- 2026-10-10 (R-EF0DR, R-RKENV): the text records the refusal of unsupported configurations under "Supported user
+  environments" (with a clear message, including the `$` program path and the `:` program folder refusals) as confirmed
+  with the maintainer on this date (the section was confirmed as a whole on 2026-09-07); source: P0700
+- 2026-10-11 (R-469DZ, R-CAKMB, R-K281D, R-NCW8M, R-QQNRA): the text records Farhelm's dedicated ownership of managed
+  checkouts under "Supported user environments" as confirmed with the maintainer on this date (the section was confirmed
+  as a whole on 2026-09-07); source: P0703.1, P0703.2, P0703.3, P0703.5, P0703.6
+- 2026-10-14 (R-4MRGE): the text records the trust in the user's own configuration for copyable commands under
+  "Supported user environments" as confirmed with the maintainer on this date (the section was confirmed as a whole on
+  2026-09-07); source: P0699
+- 2026-10-21 (R-AT4SS): the text records the acceptance under "Supported user environments" that the foreign-replacement
+  guard does not extend inside `.farhelm-spares` as made on this date (the section was confirmed as a whole on
+  2026-09-07); source: P0703.4
+- 2026-10-22 (R-CNXHS): the text records the decision under "Supported user environments" that a checkout root reachable
+  from more than one host is unsupported as confirmed with the maintainer on this date (the section was confirmed as a
+  whole on 2026-09-07); source: P0704
+- 2026-09-07 (R-AK428, R-BC7FK, R-EGY13): the decisions under "Supported host setup" that the text does not date were
+  part of the section confirmed as a whole; the subsection also holds decisions dated 2026-09-28 to 2026-10-14, so these
+  may be later too; source: P0709
+- 2026-09-28 (R-CAMDZ, R-HNJRC, R-JHYJ3, R-PQN2N, R-TXR86): the text records the supported setup path under "Supported
+  host setup" as confirmed with the maintainer on this date (the section was confirmed as a whole on 2026-09-07);
+  source: P0705
+- 2026-10-10 (R-5MX6K, R-7FE3N): the text records the `simple` service type decision under "Supported host setup" as
+  confirmed with the maintainer on this date (the section was confirmed as a whole on 2026-09-07); source: P0708
+- 2026-10-11 (R-FSTTT): the text records the decision under "Supported host setup" that switching to a best-effort setup
+  during a panel run is best effort as confirmed with the maintainer on this date (the section was confirmed as a whole
+  on 2026-09-07); source: P0707
+- 2026-10-14 (R-8PRTJ): the text records the hand-edit exception under "Supported host setup" as confirmed with the
+  maintainer on this date (the section was confirmed as a whole on 2026-09-07); source: P0706
+- 2026-09-07 (R-07M6A, R-3YWFV, R-4AQ0Y, R-52R0D, R-7J8AC, R-DCB7K, R-DKVDX, R-FK99M, R-FT86W, R-G8EEG, R-GYJQN,
+  R-H8QAW, R-HZP4G, R-JJ8B8, R-K25S1, R-Q1FGJ, R-XY671): the decisions under "Upgrade compatibility and client scale"
+  that the text does not date were part of the section confirmed as a whole; the subsection also holds a decision dated
+  2026-11-08, so some of these may be later too; source: P0710.1, P0710.3, P0711-P0717
+- 2026-11-08 (R-W79B6): the text attributes the decision under "Upgrade compatibility and client scale" that a
+  schema-version bump alone is not worth raising as potential data loss to the maintainer on this date (the section was
+  confirmed as a whole on 2026-09-07); source: P0710.2
+- 2026-09-28 (R-CH45P): confirmed when files left behind are not a leak; source: I0016.1
+- 2026-10-05 (R-AZJV7): decided the interim acceptance of process-number reuse inside a short, bounded window; source:
+  I0458.1
+- 2026-10-10 (R-JZ3D1, R-Z9TZJ): decided that development tooling assumes a single-user machine, may signal a process
+  number recorded in the same run, and may recognise its own files by naming convention, with the agent-screen capture
+  tool still skipping author-name parts shorter than three characters; source: I0815.1, I0815.2, I0815.3, I0815.4
+- 2026-10-11 (R-6HKFY): decided that a checkout runs one harness or tooling command at a time; source: I0816.1
+- 2026-10-11 (R-DCCV6, R-S4PS3, R-ZHA8A, R-1A2AX): confirmed that denial of service of the helm or the desktop app by a
+  malicious or arbitrarily broken host is accepted outright, superseding the host-isolation availability guarantee for
+  such hosts; the existing hint-refresh spacing was kept as a mitigation, and the old implementation spec's
+  supervisor-nonresponse examples were written not to narrow the acceptance; source: P0676.1, P0676.2, P0592.1, I0015.1
+- 2026-10-20 (R-NVVVC, R-7NVTN): confirmed cleanup on quit as the default fix for leftovers, with start-up sweeps, crash
+  sweeps and inter-process locking only by approval; source: I0017.1, I0017.2, I0017.3
+
+## Durability and upgrades
+
+- 2026-10-10 (R-XJFA6, R-5CAC5): confirmed that the cleanup and resume rules cover single ordinary failures, accepting
+  the listed outcomes of an exactly timed supervisor crash or two coinciding rare faults when they are of the "the
+  process on the remote host got killed" kind, while lasting damage such as a corrupted database stays never accepted;
+  source: P0229.1, P0229.2
+- 2026-10-14 (R-45469, R-4884P, R-5Z6TC, R-5BT61): confirmed that files saved by downloading a file path from a
+  session's terminal, and managed checkouts, need not survive a power loss or system crash, even right after an
+  operation reports success; the same decision limited the exemption to those two, left critical state under its
+  existing contracts and kept the prohibitions on lasting damage; source: P0593.1, P0593.2, P0593.3, P0593.4
+- 2026-11-08 (R-W79B6): the maintainer decided that a schema-version bump on its own, where older releases merely refuse
+  the newer data and nothing is lost, is not worth raising as potential data loss; source: P0710.2
+
+## Cleanup on quit
+
+- 2026-10-20 (R-NVVVC): a plan to reclaim the partial files that a desktop download interrupted by Quit leaves in
+  Downloads grew a per-download lock, then blocked over directories written by older builds that the lock could not
+  classify, when the app could have removed its own downloads' staging directories as it quit. This led to the
+  cleanup-on-quit rule; source: I0018.2
+- 2026-10-11, 2026-10-24, 2026-10-31 (R-7NVTN, R-1172X, R-RNNTW, R-5CNBG): the approvals of the installer's start-up
+  sweep of a killed run's leftovers, the supervisor's start-up sweep of unknown or superseded launch marks, and the
+  desktop app's `desktop-supervisor.json` ownership marker are recorded in
+  `spec-lore/crates/farhelm-supervisor/src/installation/HISTORY.md`; source: I0736.11, I0747.6, I0745.5.
+
+## Process cleanup
+
+- 2026-09-28 (R-EWWP0, R-3MGAF, R-MMTRR): confirmed that on launches and tabs without a scope, a detached process that
+  hides or overwrites its environment (a non-dumpable `ssh-agent`, a setuid program, a daemon that rewrites its process
+  title) survives Stop and Delete, that a create retried after a crash that lost the terminal may launch again beside
+  the first attempt's detached processes, and that these are accepted limits of such hosts; source: P0225.2, P0225.3,
+  P0225.4
+- 2026-09-28 (R-A2RY0, R-TMNM3, R-M2CHK, R-WJ1HG): confirmed that an operation whose cleanup Farhelm cannot confirm
+  fails visibly instead of reporting success, judged under every mechanism used, with processes Farhelm cannot identify
+  not failing it and a Podman stop it cannot confirm falling back to process cleanup; source: P0228.1, P0228.2, P0228.3,
+  P0228.4
+- 2026-10-22 (R-XEDC6, R-XV11R): confirmed that a per-user shared program (the user's tmux server, an ssh ControlMaster)
+  belongs to whichever agent or tab started it first and ends with it, and that Farhelm does not sort a shared server's
+  work from the user's; source: P0680.1, P0680.2
+- 2026-10-23 (R-91B8Y): confirmed that the buttons named for shared programs are examples: whatever tears down an agent
+  or tab as the user sees it ends what it started first; source: P0680.3
+- 2026-11-08 (R-YQ043, R-V41AF): confirmed scope-only cleanup for scoped launches and tabs, trading the machine-wide
+  sweep for cost, and the conditions under which the sweep is omitted; source: P0224.2, I0456.27
+- 2026-11-10 (R-WYGMZ, R-XV11R): decided that on scoped hosts, jobs a user-run tmux moves out of the session's scopes
+  may survive lifecycle cleanup while the tmux server inside the scope ends; source: P0224.4, I0456.28, P0680.2
+
+## Security
+
+- 2026-09-28 (R-1X954): confirmed that the desktop app is held to a high bar, with proportionate hardening wanted;
+  source: P0647.1
+- 2026-10-01 (R-R70J7): confirmed that the user's SSH config governs reaching and authenticating to a host only, and
+  that Farhelm's own ssh connections disable forwarding and override remote and local commands; source: P0560.3
+- 2026-10-02 (R-8EG9Z): decided that the desktop app never involves a user-visible credential, later restated as still
+  in force; source: P0658.1
+- 2026-10-10 (R-07RYQ, R-ZTSHZ): confirmed that host-supplied text shown outside a terminal is escaped, and that
+  compared identity labels also show spaces visibly; source: P0637.1, P0637.2
+- 2026-10-10 (R-2CQ24, R-Y02XN): confirmed good permission practice for files Farhelm creates, without defence in depth
+  against a broad umask; source: P0684.1, P0684.2
+- 2026-10-14 (R-4MRGE): confirmed that copyable commands trust the user's own host names, SSH destinations and state
+  directory path, never remote-supplied text; source: P0699.1
+
+## Destructive consent
+
+- 2026-10-01 (R-MSEN9, R-9BG71, R-SBZ3E, R-7KJS4): the maintainer confirmed that a destructive confirmation authorizes
+  only what the prompt the user answered said would happen, including a prompt reworded while open, enforced by a
+  precondition the supervisor checks, with a refusal changing nothing and a tab opened before the click accepted as
+  closed with the others; source: P0221.1, P0221.2, P0221.3, P0221.4.
+- 2026-10-26 (R-C8Q6V, R-2SRFP): the maintainer decided that GUI convenience state may lag behind a delayed helm reply
+  or an agent or command-line change, and that only what a destructive action or a launch is shown and fenced against
+  has to be current; source: P0666.1, P0666.2.
+- 2026-11-14 (R-1PRZX): the maintainer decided that the desktop app follows the helm when Skip session confirmations is
+  turned off, rather than restoring confirmations before the helm has saved the choice; source: P0528.9.
+
+## Keyboard focus rulebook
+
+- 2026-11-10 (R-S0XCJ, R-1AA63, R-2805S, R-RBT5F, R-8E0C9, R-6V6DF, R-V4P1S, R-JEQ5E, R-DJG9G, R-P7CB7, R-GF2M4,
+  R-54J4H, R-Y35VV, R-2A0B1, R-AMC9A, R-1V053, R-QTNR6, R-R9CNH, R-7MQW1, R-KE5VJ, R-RVVD7, R-CAC7H, R-YNKQ8, R-4PAGG,
+  R-VHSJ2, R-9K1CK, R-REG31, R-RPNXY, R-M8STH, R-FSJA7, R-1Q5TH, R-QSX65, R-CQBAQ, R-K8WN2, R-JM7S7, R-DK175, R-KR9GC,
+  R-ZQ9X6, R-WNTDZ, R-9GM3R, R-N1BTB, R-G9FHQ, R-8Y6EZ, R-714H9, R-ZGVYP, R-ER4E9, R-SDZ3R, R-W4PPP, R-A06TZ, R-HHRNV,
+  R-R6TZG, R-R42A3): the maintainer confirmed the whole keyboard focus rulebook after a walk through thirty concrete
+  scenarios; the rulebook took precedence over older focus wording elsewhere in the old product spec (R-ZQNZD); source:
+  P0378-P0409 dated stamps, P0375.1, P0376.1, P0376.2.
+- 2026-11-10 (R-ZQNZD): before that confirmation, focus had been decided one bug at a time, mostly in code that ran when
+  something finished later (async completion paths), and each fix answered only the case in front of it; source: P0377.1
+- 2026-11-10 (R-V4P1S, R-DJG9G, R-QTNR6, R-S0XCJ, R-GF2M4, R-Y35VV): walkthrough cases that settled disputed points came
+  out of that walk and were kept as acceptance cases because each one had gone wrong before; they are now folded into
+  the rules they test; source: P0402.1, P0403.1-P0409.1.
+
+retired: R-29880
+
+retired: R-XCPP2
+
+retired: R-NGQYG
+
+retired: R-DKMNM
+
+retired: R-6H2SJ
+
+retired: R-5743Y
+
+retired: R-976QA
+
+- 2026-11-21 (R-V4P1S): decided the exception that a Replace whose source is still the selected session selects its
+  replacement when it finishes, even after the user moved on; source: P0380.1.
+- 2026-10-17 (R-2J825): the maintainer accepted races between two input means within tens of milliseconds, with the firm
+  bound that a race never runs a command or destructive action the user did not activate on a visibly focused control;
+  source: P0399.1, P0399.2.
+- undated (R-W4PPP): the keyboard-reach rule read "in every engine Farhelm ships on, WebKit included", from the webview
+  app on WebKit; the GPUI desktop app links no WebKit, so the rule names the platforms it ships on (macOS and Linux);
+  source: P0400.1.
+- undated (R-K8WN2): the list of dialogs without the empty-space click rule names "the host update confirmation",
+  although host Update starts without a confirmation; the entry is kept as stated and names no dialog today; Rename, tab
+  close and the interrupted card's Replace question were checked and still lack the rule; source: P0391.2.
+
+## Input that arrives before the screen catches up
+
+- 2026-10-10 (R-5NHH8, R-G9KB0, R-MJERP, R-YT23K): the maintainer confirmed that early input in the sub-second window
+  before a redraw, or in a hidden dialog, may be carried out as delivered; that by default an action uses the frame the
+  user was shown and is ignored when that frame is unshown or its target out of view; that a Cancel and submit arriving
+  together may still submit; and that guards the spec names explicitly still hold; source: P0665.1, P0665.2, P0665.3,
+  P0665.4, I0130.1
+- 2026-11-21 (R-NX2GG, R-XRNS6): the maintainer decided that a control still shown after its target changed may be used
+  when the helm refuses what is no longer valid or the result is trivially undone, and that a key or click may act
+  before a frame shows a background update, except for destructive confirmations and session-retiring launches; source:
+  P0667.1, P0667.2
+- 2026-11-26 (R-P2EH0, R-QH32R): the maintainer decided, as an exception to the 2026-10-10 out-of-view rule (R-G9KB0),
+  that Enter acts on an arrow-key highlight even when it has scrolled out of view, with scrolling changing nothing else;
+  source: P0668.1, P0668.2
+
+## Helm and topology
+
+- 2026-11-12 (R-01SVB, R-CVX6K, R-SDEVM): when the GUI moved to a native app on macOS and Linux, the maintainer decided
+  that Farhelm serves no browser UI ("a large part of the point is to drop the entire browser mess") and that a remote
+  helm is not offered now, while keeping the helm concept ("we DO still want to keep the 'helm' concept ... we may still
+  support running a remote helm"). The standalone helm, started without the app by `farhelm helm run` or through the
+  systemd units `farhelm helm setup` wrote on a Linux machine, served no UI and was removed together with both commands;
+  decided on 2026-11-13 and confirmed on 2026-11-16; source: P0015.1-P0015.4
+- undated (R-6G602): an earlier `farhelm helm setup` command wrote systemd user units for a helm on Linux machines; that
+  command was removed. Units it left behind still exist on some machines, which is why the uninstall rule names them;
+  source: P0105.3
+- undated (R-8FMG8): earlier releases had a `farhelm helm setup` command that wrote the supervisor unit, marking it
+  `# managed-by: farhelm helm setup`; that command was removed, and provisioning treats such units like its own; source:
+  P0685.3
+
+## Losing the connection to the helm
+
+- 2026-11-12 (R-E2H8W, R-PT9X1, R-RPC8S, R-J5DDH, R-SWM7Z, R-2N7QS, R-YDC47, R-TQH4R, R-F15FJ, R-KD04V, R-8BYNK,
+  R-ZN7G5, R-K4T2F, R-97RYH, R-EYM56, R-HTCR3): the maintainer decided that the window and its helm behave as if joined
+  by an infallible, ordered stream, in their words: "We need an abstraction that works as if there's an infallible,
+  ordered stream between the UI and the Helm. If that is actually failing, that needs some kind of UI reset ... so that
+  we don't spread complexity all over the place."; and that any break resets the whole window the same way: inert while
+  reconnecting to the same helm, rebuilt from the helm's report, one generic notice, the selection and chosen terminals
+  kept, everything else started over, duplicates around a reset accepted, a refused credential ending on Retry, and the
+  app exiting only when its helm has ended. The paragraph that follows the decision in the text, undated, adds that a
+  started action is still never lost silently (the generic notice reports it when the connection breaks first) and that
+  terminal streams and file transfers travel on their own connections, so their failures alone do not reset the window;
+  source: P0648.1, P0648.2, P0649.1, P0650.1, P0651.1, P0652.1, P0652.2, P0652.3, P0653.1, P0653.2, P0653.3, P0654.1,
+  P0655.1, P0656.1, P0657.1-P0657.3
+
+## One GUI at a time
+
+- 2026-11-12 (R-JF0J0, R-D7EJM, R-H8XBP, R-HCTK3, R-8TQGA, R-3CSGD): the maintainer decided that a helm accepts one UI
+  at a time and enforces it through the seat, replacing the best-effort support for several GUIs at once that had been
+  confirmed on 2026-10-01; that a displaced window goes inert until the user takes the seat back, that only the helm's
+  word counts as a takeover, that agent approvals follow the seat, and that seat enforcement, but not the single-UI
+  assumption, may be deferred if it gets complicated. The paragraph that follows the decision in the text, undated,
+  explains that with the helm embedded in the app a second UI cannot arise today, so the seat is enforced for a future
+  remote helm and exercised by the test harness; source: P0659.1, P0659.2, P0659.3, P0659.4, P0659.5, P0659.6, P0660.1
+
+## Hosts and host entries
+
+- 2026-09-28 (R-EMX7P, R-F39XV): the maintainer confirmed that session-management operations on one host may wait for
+  one another, and that editing a host's registration may wait for an install or update on that host; source: P0594.1,
+  P0594.2
+- 2026-10-01 (R-RZ399, R-HHDYN): the maintainer confirmed that removing the host is the general remedy for a host that
+  only crowds or clutters what the helm and GUI show, while a host must still never compromise the helm, corrupt its
+  state or affect other hosts; source: P0675.1, P0675.2
+- 2026-10-10 (R-MXNY1, R-N4JZD, R-T9NMW, R-NQMYN, R-505C2): the maintainer confirmed that a host entry is one logical
+  host whose approvals, settings and confirmed operations follow it across destination and identity changes, with agent
+  host edits and removals refused when the destination changed, and settings kept across a destination change, while
+  adopting a new identity still resets the permissions and the New dialog's defaults stay tied to the install the user
+  saw; source: P0045.1, P0045.2, P0045.3, P0045.4, P0045.5
+- 2026-10-10 (R-NE2D6, R-JY959): the maintainer confirmed two accepted effects of a hostile host: a terminal slowed or a
+  viewer's memory exhausted through the bundled terminal library, and a supervisor filling the helm's log; source:
+  P0677.1, P0677.2
+
+## Host setup and provisioning
+
+- 2026-09-28 (R-PQN2N, R-HNJRC, R-CAMDZ, R-JHYJ3, R-TXR86): the maintainer confirmed the hosts panel's setup, Update and
+  uninstall as the supported way to manage a remote supervisor, every other setup as best effort, the desktop-app Mac
+  refusal without a workaround, setup owning its layout, and steps judged by the results their commands report; source:
+  P0705.1, P0705.2, P0705.3, P0705.4, P0705.5
+- 2026-10-01 (R-AZHTV): the maintainer confirmed that provisioning payload transfers have no fixed overall time limit
+  and time out only on stalls, as an exception to the slow-host rule; source: P0611.1
+- 2026-10-10 (R-7FE3N, R-5MX6K): the maintainer confirmed that Farhelm's units use the `simple` service type with one
+  start command, and that setup and uninstall refuse a unit changed to another type, best effort; source: P0708.1,
+  P0708.2
+- 2026-10-11 (R-FSTTT): the maintainer confirmed that switching a host to a best-effort setup during a panel run is best
+  effort too; source: P0707.1
+- 2026-10-14 (R-8PRTJ): the maintainer confirmed that hand-editing a Farhelm service unit or launchd plist voids the
+  ownership and refusal guarantees for it; source: P0706.1
+- 2026-11-11 (R-YWC78): when uninstall's tmux step was removed, the maintainer accepted that an earlier release's
+  private tmux server that outlived a supervisor stopped before uninstall keeps running; source: P0028.4, I0780.5
+
+## Local install and uninstall
+
+- 2026-09-28 (R-JWE42): the maintainer confirmed that the installer and `farhelm uninstall` must always leave a correct,
+  defined state when a run is interrupted at any point or two runs overlap; source: P0114.1
+- 2026-10-11 (R-FTED3): confirmed that `farhelm uninstall --dry-run` blockers are ownership, recognition and ambiguity
+  refusals, not predictions about locks held at preview time; source: P0104.3
+- 2026-10-11 (R-1Y4MZ): confirmed by the maintainer that a run killed between two adjacent atomic writes may leave state
+  that rerunning the same command repairs, and that this is an accepted stopped-partway state; source: P0116.1
+- 2026-11-15 (R-8QWNH): the maintainer decided to defer Linux installation and updates for the desktop app beyond the
+  GPUI migration; source: P0085.3
+
+## Managed checkouts
+
+- 2026-10-11 (R-CAKMB, R-NCW8M, R-469DZ, R-K281D, R-QQNRA): the maintainer confirmed Farhelm's dedicated ownership of
+  its managed checkouts, checkout roots, trash and spare container; that out-of-band manipulation of those paths
+  (snapshot restores, kernel-level overrides, uncommon filesystems such as FAT) is unsupported and not defended against;
+  that the foreign-replacement guard covers ordinary replacement but not its own check-then-move window; that the
+  acceptance does not reach the state directory, the installation or the other ownership checks; and that ordinary
+  reboots and remounts on btrfs, NFS and overlayfs stay supported; source: P0703.1, P0703.2, P0703.3, P0703.5, P0703.6.
+- 2026-10-21 (R-AT4SS): the maintainer accepted that the foreign-replacement guard does not extend inside
+  `.farhelm-spares`, so Farhelm may adopt and delete anything there it did not put there; source: P0703.4, P0189.5.
+- 2026-10-22 (R-CNXHS): the maintainer confirmed that a checkout root reachable from more than one host is unsupported
+  and not detected; source: P0704.1.
+- 2026-10-22 (R-WW17C): the maintainer confirmed that a checkout recorded and still observed without a creation time is
+  unconfirmed: Delete releases it unarchived with a notice, the trash never deletes it, and its agent trust is the
+  user's opt-in; source: P0193.3.
+- undated (R-CNYS2): the implementation spec's statement of where checkout settings are made (Settings for the default
+  folder and all-hosts command, host settings for each host's folder, per-host commands command-line only) was the same
+  promise as the product spec's and was folded into R-CNYS2; its pre-minted ID R-ZP6WB was never used; source: I0703.3.
+
+retired: R-ZP6WB
+
+## Sessions list and session view
+
+- 2026-11-15 (R-269TH): decided that the helm keeps the open session in every list reply while it exists and marks a
+  reply cut before reaching it, so a filtered reply without the open session and without the mark means it was deleted
+  elsewhere; source: P0351.6
+- 2026-11-16 (R-G6GBH, R-PB3GC): decided that opening any session marks it seen, stale and ended sessions included,
+  reversing the earlier rule under which automatic seen marking skipped stale and ended sessions; retired containerized
+  sessions stay excluded because the helm refuses to mark them; source: P0317.2, P0317.3
+- undated (R-FK99M): recorded as a maintainer-confirmed upgrade-compatibility decision that a retained legacy last
+  selection counts as one visit until visit history exists; source: P0712.2
+
+## Deleting sessions
+
+- 2026-09-28 (R-0H21T, R-74JV4, R-CP3RF): confirmed that archiving a checkout never blocks deleting its session, and
+  that a Delete which leaves a checkout unarchived is never silent, in the notices bell when Delete or Replace already
+  timed out; source: P0203.1, P0203.2, P0203.3
+- undated (R-1N89H, R-QV14R): recorded as a maintainer-confirmed decision that partial deletion is accepted without
+  rollback, for Delete only and not for removing attachment files during Stop; source: P0612.1
+- undated (R-69EG5, R-5ZTSZ, R-NGMQG, R-FKDYP): recorded as a maintainer-confirmed decision that a viewer's state after
+  a failed Delete may be either reconnected or detached, with the cleanup failure kept visible and no agent restarted;
+  source: P0681.1, P0681.2, P0681.3
+
+## Restart and resume
+
+- 2026-10-03 (R-75ND8, R-3XDE5): the maintainer confirmed that Restart always means the conversation is preserved: when
+  Farhelm knows it cannot resume, Restart is unavailable instead of starting fresh or running another command; source:
+  P0213.1, P0213.2.
+- 2026-11-26 (R-KFY26, R-75ND8, R-8DKG3): the maintainer's decision amended the 2026-10-03 rule that Restart always
+  preserves the conversation (R-75ND8): when the transcript file Claude reported does not exist once the old agent has
+  stopped, Restart runs the session's start command (Restart with, the replacement's) instead of failing to resume;
+  R-8DKG3 states the same outcome from the side of Claude's transcript check; source: P0213.1, P0213.3, P0436.5.
+- 2026-10-14 (R-BPTZ2, R-Q6EV7, R-J0AV3): confirmed the brief window after a replaced conversation, that a conversation
+  never learned long term is a defect, and that resuming a recorded conversation after tracking silently stopped is an
+  accepted consequence; source: P0429.1-P0429.3.
+- 2026-11-04 (R-GC9N8): confirmed that a conversation learned just before an OS crash or power loss may be forgotten;
+  source: P0430.1.
+- 2026-10-01 (R-H4XZZ, R-C7SQB, R-K9YVJ, R-7ST9B, R-XAP08, R-JY2D3, R-S249S, R-5JTFV, R-AHMF8, R-TMZS8, R-SMPC8):
+  confirmed that Farhelm identifies an agent's conversation only from the harness's own explicit report; identities
+  captured by scanning in older builds stay usable (R-SMPC8); source: P0433.3-P0433.5, P0433.7-P0433.13, P0433.15 dated
+  stamps.
+- 2026-10-01 (R-WZ2W2, R-HR0F4, R-RA2K6): confirmed with the rule that Farhelm identifies an agent's conversation only
+  from the harness's own explicit report: Goose named starts and the named Goose Restart with, the Grok hook file and
+  Antigravity plugin folder belonging to Farhelm, and a reporting credential not proving Codex's foreground
+  conversation; source: P0433.6, P0433.14, P0433.16 dated stamps.
+- 2026-10-22 (R-F0MC1, R-8C92G): the maintainer confirmed two accepted exceptions to Restart resuming exactly the
+  session's own conversation: a native Goose sub-agent or a nested Goose run inheriting the reporter can replace the
+  Resume target, and a child Pi that loads Farhelm's reporter can replace or withdraw it; source: P0443.1, P0443.2.
+- undated (R-3VMY2): the old product spec's acceptance scenarios 9 and 10 were folded into R-3VMY2, whose detail states
+  their conditions; their own rule IDs were retired; source: P0582.1, P0583.1
+
+retired: R-VJTJ3
+
+retired: R-M5WZD
+
+## Launch templates
+
+- 2026-10-10 (R-MHSFN, R-GAE06): the maintainer confirmed that a template's session name, launch command and resume
+  command cannot contain control or invisible formatting characters, refused from the GUI, the CLI or an agent alike,
+  with a template saved earlier still launching but refusing any saved change until fixed; source: P0054.1, P0054.2
+- 2026-10-11 (R-MHSFN): that rule was extended; the old product spec does not say what the extension added; source:
+  P0054.1
+- 2026-10-21 (R-TSDZ2): the maintainer confirmed one exception to the rule that a GUI write never undoes an agent's or
+  the command line's change: GUI saves of launch templates and of number-key bindings stay last-write-wins, with the
+  overwrites that causes accepted; source: P0663.1, I0148.3
+- undated (R-MVFNJ): the template list's missing-name error for a chosen template deleted while the list is open was
+  described as matching the retired webview app; source: P0420.6
+
+## Settings and shared preferences
+
+- 2026-10-22 (R-ZAXXN, R-9VCZC): the maintainer decided the default for a failed GUI save: report it, discard the
+  attempted change, start the next view or save from what the helm reports, and never retry or replay it automatically;
+  source: P0664.1, P0664.2
+- 2026-11-13 (R-4CR8M): the maintainer decided that appearance is a helm preference rather than a per-device one; on the
+  move, the old app's per-device choice was not carried over, so everyone starts at System; source: P0268.2, P0268.3
+- 2026-11-13 (R-HMEQP): the maintainer decided that the sidebar width is a helm preference shared by every client; on
+  the move to the desktop app, the sidebar width starts at the default: the desktop app carries over no width an earlier
+  app remembered; source: P0269.3, P0269.4
+- 2026-11-13 (R-XJ4F9): decided that the sound switches are helm preferences shared by every client rather than
+  per-device ones; source: P0305.3, P0268.46
+
+## Desktop app chrome
+
+- 2026-11-13 (R-NHE74): the maintainer decided that the desktop app's open-source notices live in an Open-Source Notices
+  window opened from the Mac app menu, showing the command line's notices plus the embedded fonts' license; source:
+  P0414.1, I0190.3.
+- undated (R-KGYTX): a second Linux launch that cannot reach the open app refuses at the app lock "as before": the
+  refusal predates the hand-off that brings the open app's window forward; source: P0017.1.
+- undated (R-7WYCK): the hover-text timing rule was written for "the web and desktop clients"; the web client is gone,
+  so the rule now names only the desktop app; source: P0295.1.
+
+## Terminal
+
+- 2026-08-19 (R-69Y1W): ESC CR verified as the newline binding Claude Code and Codex honor in place of submit, so
+  Shift+Enter inserts a newline in both (a vendor observation); source: P0346.3
+- 2026-09-28 (R-6GBV1, R-EQ4P1, R-X38E6): the maintainer confirmed that the process keeping a terminal and its socket
+  are an implementation detail, not an interface; the rule was confirmed for the private tmux server earlier releases
+  used and carried over to terminal hosts; source: P0678.1, P0678.5
+- 2026-10-02 (R-Y5AV7): accepted that the Linux text size chord takes over Ctrl+Shift+− (Ctrl+_) inside the terminal;
+  source: P0347.5
+- 2026-11-04 (R-MJMRJ): accepted that extreme cumulative resizes on a quiet terminal can exhaust its recovery journal
+  without a save, as the one exception to the flow-control guarantees; source: P0356.3
+- 2026-11-13 (R-174A5): decided that Cmd/Ctrl with = or − and no Shift are not app shortcuts and there is no interface
+  zoom; source: P0347.4
+- 2026-11-13 (R-0VDWM): the maintainer decided that terminal text size is a helm preference rather than a per-device
+  one; source: P0347.7
+- 2026-11-15 (R-PG5C8): decided to accept the race in which a just-displaced window's reconnect briefly takes a terminal
+  from the new seat holder; source: P0360.2
+- 2026-11-21 (R-PT2FR, R-GC548): decided that terminal fidelity targets what common agent CLIs and shells use, with the
+  listed rare xterm divergences accepted, and that the cursor keeps the theme's color when a program sets its own;
+  source: P0343.1, P0343.2
+
+## Attachments, file links and downloads
+
+- 2026-10-10 (R-ZG8YS): confirmed that the attachment failure guarantee covers Farhelm's own failures and crashes, and
+  that an attachment surviving a power loss or system crash right after its upload is best effort; source: P0374.1
+- 2026-10-17 (R-7NSYZ): confirmed that file disclosures and transfer messages need not render names differing only by
+  leading or trailing spaces, other Unicode spaces or lookalike letters differently; source: P0365.13
+- 2026-10-18 (R-TYWK4, R-E25N5): confirmed that a plain click on a terminal file path only downloads, and that only an
+  explicit Cmd-click (Ctrl-click off macOS) in the desktop app also opens the completed save with the default app,
+  checked by the helm against a shared user-chosen list of final extensions that then defaulted to .md, .txt and .json;
+  source: P0638.2, P0638.3
+- 2026-11-12 (R-6ZMAP, R-BTDV3, R-E25N5, R-EDXZZ): at the maintainer's request the default list of file types to open,
+  originally .md, .txt and .json (confirmed 2026-10-18), gained the image types .png, .jpg, .jpeg, .gif, .webp, .bmp and
+  .avif (amending the 2026-10-18 decision), and those default image types were exempted from the prominent warning
+  beside the file types field, which until then warned for every listed type outside md, txt, json and log; source:
+  P0638.3, P0638.6, P0638.7
+
+## Notifications and alerts
+
+- 2026-11-27 (R-VVY0N): confirmed that turning ntfy alerts on is deliberately not expected to affect agents already
+  waiting: the first observation after waiting alerts are saved on is a quiet baseline; source: P0325.3
+
+## Harnesses and agent integration
+
+- 2026-10-01 (R-X67KB, R-RW2D3): confirmed Claude Code and Codex as the first-class harnesses, whose clear activity
+  reading gaps are defects, and that integration features for every other harness are intentionally partial, an
+  allowance that stops short of lost user work, launch or run failures, effects on other sessions, hosts or the helm,
+  and security consequences; source: P0687.1, P0687.2
+- 2026-11-27 (R-ZWYMS): confirmed that turning on Ask agents to notify when blocked affects only sessions started or
+  restarted afterwards, not existing sessions, whether waiting or not; source: P0451.5
+
+## Agent CLI
+
+- 2026-09-28 (R-DQY5W): the maintainer confirmed that command lines are not secret from agents under the read-side
+  acceptance: an agent may obtain any template's command line and resume command and any readable session's command
+  line, until the read side is closed; source: P0645.1
+- undated (R-9XRNS): a keyed agent create or clone has been matched on its target by the request as the agent sent it
+  since protocol 43; source: I0879.1
+- undated (R-53E06, R-A0TVB, R-4DZPF, R-18PXT, R-JWP00, R-WXA72): the old product spec's maintainer-confirmed
+  restatements of the environment-agent scope, of the ordinary rules inside an environment and of the always-asking
+  new-environment card, its second statement that the agent manual treats fleet metadata as data, its pointer to the
+  turned-off agent prompt under session creation, and its acceptance scenario 7 (an agent creates a `jj workspace` and
+  spawns a child, which appears after its card is approved) were folded into the rules they restate; their pre-minted
+  IDs were never used; source: P0636.1, P0636.3, P0636.5, P0671.1, P0136.5, P0580.1
+
+retired: R-JA388
+
+retired: R-X339P
+
+retired: R-1P8EC
+
+retired: R-Y90Y9
+
+retired: R-EWDZA
+
+retired: R-A39DB
+
+## Old terminals (tmux)
+
+- undated (R-50DKM, R-5CZA6, R-6A0P2, R-7DM9B, R-8B666, R-CXH62, R-XF4C5): releases from before terminal hosts ran each
+  terminal (the agent's and each tab's) in the host's private tmux server, and later releases kept those old terminals
+  running beside terminal hosts, with a loud band on such a session and an old-terminal warning asking the user to move
+  them; source: P0353.1
+- undated (R-9CVRV, R-D9GZB, R-E26TS, R-FHRGM): earlier releases gave a session in which something still ran in an old
+  terminal the old-terminal warning, asking for it to be restarted, replaced, stopped or deleted as soon as possible,
+  because an upcoming release would forcibly terminate old terminals; that release has shipped; source: P0331.1
+- undated (R-V41AF): earlier releases ran sessions in tmux terminals, and an earlier release's Restart could move a
+  session out of one into a terminal host, leaving tabs that nothing lists any more. That is why Delete keeps the
+  machine-wide sweep for a session restarted at least once; source: P0224.5
+- undated (R-01CAY, R-5E7BP, R-NBRP6): earlier releases installed their own tmux build as ~/.local/lib/farhelm/tmux,
+  first on the PATH sessions start with, so a `tmux` typed in a session on such a host ran Farhelm's copy; releases
+  before 0.18.0 could also put a copy beside `farhelm` in a shared folder such as ~/.local/bin, as 0.18.0's release
+  notes said. This is why provisioning's removal step exists; source: P0024.2
+
+## Retired designs
+
+- undated (R-5HAG9): the old Dioxus UI's terminal island and its JavaScript were removed with that UI; source: I0003.3
+- undated (R-7TM3J): the old browser app had a phone-width Templates layout (list or editor, with a back link); it has
+  no place in the desktop app, whose window is never that narrow; source: P0129.20
+- undated (R-236HN, R-M8TK3, R-Y6P3D): the attention list replaced the required-update banner and the optional-update
+  card that earlier releases showed; source: P0303.4
+- undated (R-C0PHS, R-DWECQ): an earlier rule asked only the helm displaying the session, which refused every agent in
+  an undisplayed session and reported a connected helm as missing; source: P0471.3
+- undated (R-5T1E8, R-CR8M2, R-FYSVC, R-JWP00): `farhelm agent prompt` was turned off before it ever shipped; source:
+  P0474.3
+- undated (R-BA5NJ, R-N1E3P): the CLI selectors `--trust` (create, spawn, template writes), `--profile`, `--profile-id`
+  and `farhelm agent restart --mode` were removed in earlier releases; `--trust` is no longer accepted, and the other
+  three are refused with a message naming what replaced them; source: P0499.17
+- undated (R-1ZSRD, R-6BR2C, R-TS670, R-YMZW6): the earlier experimental containerized-session model, whose supervisor
+  stayed outside the container and bind-mounted a host checkout, is retired; its launcher switch and account-selection
+  flow are gone; source: P0627.1
+- undated (R-GP73S): the host setup and removal confirmation choices and turning the session-confirmation opt-out on
+  used to fail silently; they now revert and show an adjacent error; source: P0528.16
+- undated (R-84SW3): the session header's Clone, Restart with… and Replace with… returning to Sessions match the old
+  app; the interrupted card's Replace with… took the same path there, and the sidebar-and-session-view area applied it
+  to the new app on 2026-11-17; source: P0261.5, P0261.4
+- undated (R-63H9W): `FARHELM_RELEASE_BASE_URL` was the release mirror setting of the standalone helm, which was
+  removed; the installer ignores it because a mirror that was safe for the helm, which verifies signatures, would not be
+  safe for the installer's download, which does not; source: P0098.3
+- undated (R-3WWNF, R-QGM1Z): agent launches once carried a per-launch workspace trust choice, with a remembered value
+  and a trust value saved in recent setups; it was replaced by the destination policy and the per-agent Settings
+  switches, and the old values are neither read nor written; source: P0125.39, P0125.41
+- undated (R-EFR1A): older installers (the v0.27.0 installer kept as `scripts/fixtures/install-v0.27.0.sh`) staged the
+  Terminal link under `.farhelm-link.<pid>` before renaming it into place; the current installer creates the link
+  directly, and the name stays reserved; source: P0101.1 for the reservation; the staging and the current installer's
+  behavior come from the code (that fixture and the installer), read during the migration
+
+## Migrations
+
+- undated (R-0VDWM): when terminal text size became a helm preference, the old app's per-device size was not carried
+  over, so everyone starts at 14 points; source: P0347.8
+- undated (R-JM5AR): on upgrading to per-host-entry storage, viewer state (pins, membership, seen, mutes, notification
+  marks) the helm could not attribute to one host started fresh; source: P0312.2
+- undated (R-6PJ1J, R-78B0E, R-JW1F1, R-MHZA5, R-W7PNN): an upgrade recorded YOLO on saved agent launches with no
+  recorded permission mode, and preserved their start and resume commands; source: P0145.3
+- undated (R-H7DBX, R-XAK2B, R-XMAS1): at the launch-kinds upgrade, a session created from structured choices became an
+  agent launch; its stored commands were Farhelm-composed and never contained a bare `--`, so the upgrade placed
+  `{farhelm_args}` exactly where the previous release appended Farhelm's arguments; source: P0455.2
+- 2026-10-03 (R-XAK2B): confirmed that every session from before launch kinds that was not created from structured
+  choices (one created from a profile or a typed command) stays a legacy session rather than being converted; source:
+  P0455.3
+- undated (R-TJR3D): profiles were removed outright at the upgrade, built-in and stored alike, with no conversion into
+  templates; with them went the remembered default profile and every session's profile snapshot; source: P0456.1
+- 2026-10-03 (R-TJR3D): confirmed that downgrading across the profile removal and launch-kinds change is not supported,
+  as the release that made the change said in its release notes; source: P0456.2
+- undated (R-XY671, R-VQKYV, R-K8HYX, R-BTSG5): the entry-bound session identity migration was accepted as one-way.
+  Pins, seen state, notification marks and the shared last selection survived only where migration could attribute their
+  old bare ID to one cached entry; unattributable state started fresh. Agent host IDs and the meaning of discovery's
+  caller and own-row markers changed with discovery schema version 7. An approval card waiting during the update could
+  get no answer. Existing sessions kept running, and supervisors from older releases stayed compatible through their
+  normal update path; source: P0711.1
+- undated (R-6W088, R-97ZB5, R-E1GAQ, R-EY4Z6, R-FTXSA, R-GFN9V, R-AZYTS, R-K80C8, R-NE68J, R-Q21HW, R-YD6ZS, R-YM73E,
+  R-ZZF7A): compatibility breaks were decided in sequence: the required hook `--vendor` discriminator, the spawn
+  credential, restart-mode removal, profile removal (sessions JSON envelope v4), launch kinds (v5); asking the user
+  before agent actions (protocol 41) retired three more (the YOLO confirmation flags, helm-less `--inherit-agent`, and
+  supervisor-reserved `--inherit-agent` keys); source: I0838.14
+
+## Release signing
+
+- undated (R-KP123, R-RKPP6): the key that previous releases were signed with was held as the `MINISIGN_SECRET_KEY`
+  repository secret; that secret has been deleted, so no workflow can read it; source: I0802.4
+
+## Release site
+
+- undated (R-H8H0A): releases from the time Farhelm bundled tmux list two more archives in their `SHA256SUMS`,
+  `tmux-x86_64-unknown-linux-musl` and `tmux-aarch64-unknown-linux-musl`; the rule keeps them as "some older releases"
+  because the frozen text dated them only relative to an unnamed release; source: I0798.1
+
+## Vendor observations
+
+- undated (R-3RSJY): in Claude Code 2.1.310 a native sub-agent completed through `SubagentStop`, while `Stop` carried
+  the parent's conversation; the evidence behind subscribing to `Stop` but not `SubagentStop`; source: P0437.9
+- undated (R-C9DAM): Claude Code 2.1.296 on Linux passes the entire BROWSER value as an executable name rather than a
+  command template; source: P0485.3
+- undated (R-5QE7A, R-9V221, R-SQ07F, R-XW9NN): Muse 1.4.14 fires `SessionStart` at the first prompt, with source
+  `startup` or `resume`, and a source-less `Stop` at turn end; `/clear` and `/new` change the UUID but defer
+  `SessionStart` until the next prompt. In the observed same-process reminder runs, native children emitted marked
+  `SubagentStart` and `SubagentStop` events while the subscribed `SessionStart` and `Stop` named the parent; that
+  observation does not cover every possible Muse child; source: P0438.3
+- undated (R-H80P0): the Muse 1.4.14 hooks printed nothing on the terminal on success or failure, which is why no
+  vendor-output exception was documented for Muse; source: P0452.3
+- undated (R-3325K, R-4TKCD, R-J9N9H): the first-record (explicit user input) check was verified with Antigravity CLI
+  1.5.13; source: P0444.3
+- undated (R-X27CD): OMP 18.2.4 persists a new conversation eagerly, so after `/new` the fresh conversation can be
+  resumable at once instead of waiting for a first assistant message; source: P0447.7
+- undated (R-A4311): the fixed-width 256-byte title slot that the OMP pre-resume check skips was observed in OMP 18.2.4,
+  which rewrites it in place; source: I0452.5.
+
+## Rationale, long form
+
+- undated (R-FE45V, R-W0T59, R-WW17C): on supported setups such as btrfs subvolumes (Fedora's default /home), NFS,
+  overlayfs and some device-mapper configurations, the device number is assigned when the filesystem is mounted and can
+  change across an ordinary reboot or remount while the folder is untouched. A check comparing device numbers would then
+  refuse the user's own folder as replaced and permanently break the operation it guards, while inode plus creation time
+  still detects a folder actually replaced at the same path; source: P0193.2

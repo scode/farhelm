@@ -1,0 +1,31 @@
+# History: crates/farhelm-desktop
+
+Read before changing or removing a cited rule; nothing here is a current rule.
+
+## The desktop binary
+
+- undated (R-9ET1B): until the GPUI app was wired in, the `farhelm-desktop` binary ran the bootstrap without a window;
+  at the spec split it opens the GUI window (`crates/farhelm-desktop/src/lib.rs` calls `farhelm_gui::bootstrap::run`);
+  source: I0030.4.
+- undated (R-9ZXFW): the payload directory, the ensure-hosts file and the devbuild flag were once set by flags of
+  command-line commands that have since been removed; they live on as `HelmArgs` fields the desktop app fills in;
+  source: I0704.3.
+
+## The local supervisor
+
+- undated (R-XQ8JT, R-SKQ6W, R-M2ZZ2): bug: a successor supervisor started while the old one's threads were still
+  exiting (its main thread already read as a zombie) came up read-only and never served; this is why a stopped
+  supervisor counts as gone only once every thread has finished; source: I0746.9.
+- undated (R-MPHND): the app once passed `--exit-on-stdin-close` to the supervisor it started; source: I0745.3.
+
+## The saved window frame
+
+- undated (R-TFCB6, R-YG515, R-19MF7, R-345Y1, R-CXWY8, R-BPZK4, R-3P5K0, R-6M63Z, R-M9CM3, R-DQP79, R-K703W, R-R7VWC,
+  R-RHD38, R-YS429): the old Dioxus/Tao app stored the window frame in physical pixels (record version 2) and saved
+  global positions; the GPUI app's record (version 3) is in logical pixels; source: I0725.3.
+- undated (R-CXWY8): checking the fit against the displays' full bounds rather than their work areas kept what the old
+  app did; source: I0725.6.
+- undated (R-19MF7): the old app, which saved global positions, put a window back on the secondary display it was last
+  moved to; reopening on the primary display is a regression from it; source: I0725.8.
+- undated (R-345Y1): the old app wrote the frame once, when the window closed; GPUI's 200 ms quit budget ruled that out,
+  so the frame is written once the window settles; source: I0725.14.
