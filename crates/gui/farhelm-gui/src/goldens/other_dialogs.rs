@@ -282,7 +282,8 @@ fn press_bell_b(_: &Entity<SessionList>, state: &SceneState, window: &mut Window
 
 /// The Announcements dialog as the `?` menu's history opens it: two shown announcements, newest first, the first with a
 /// detail line, two paragraphs and a labelled link, the second plain. The old app's announcements dialog was never
-/// captured as a reference scene, so SPEC.md and the old code are this picture's reference.
+/// captured as a reference scene, so CONTRACT/feedback-announcements-help.md and the old code are this picture's
+/// reference.
 pub(super) fn announcements_dialog_setup(state: &SceneState, window: &mut Window, cx: &mut App) {
     let (mut helm, handle, events) = FakeHelm::new();
     let connection = session::start(handle, events, None, cx);
@@ -389,9 +390,9 @@ pub(super) fn feedback_dialog_reuse_setup(state: &SceneState, window: &mut Windo
 
 /// The Keyboard shortcuts overview as the `?` menu opens it, in this platform's forms (Linux, where the goldens run),
 /// over a preference row with ⚡ on `deploy` and number keys 1 and 0 assigned, so both kinds of template row show. The
-/// old app's overview was never captured as a reference scene, so SPEC.md and the old code are this picture's
-/// reference. The opener is the scene's ring handle, which stands in for the `?` button; the fake and the connection
-/// are kept for the scene's life, like the feedback dialog's.
+/// old app's overview was never captured as a reference scene, so CONTRACT/desktop-chrome-and-ui.md and the old code
+/// are this picture's reference. The opener is the scene's ring handle, which stands in for the `?` button; the fake
+/// and the connection are kept for the scene's life, like the feedback dialog's.
 pub(super) fn keyboard_shortcuts_dialog_setup(
     state: &SceneState,
     window: &mut Window,

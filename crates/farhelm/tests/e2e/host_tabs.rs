@@ -269,7 +269,7 @@ fn carries_markers(pid: u32) -> bool {
 /// Why: every tab runs in a host of its own (the plan's PR 18). The size
 /// keeps a tab's first attach from repainting a torn frame (BUGS_BURNDOWN.md
 /// issue 4); the record is how Delete and a restarted supervisor find the
-/// host; and SPEC.md's one viewer per session must hold across all
+/// host; and R-CQ5K5's one viewer per session must hold across all
 /// of a session's terminals. Spec: opening a tab of a created host agent's
 /// session succeeds and the session lists that one tab; its runtime
 /// is not the agent's, its host is at the agent's size, and the tab's
@@ -404,7 +404,7 @@ async fn a_host_tab_beside_a_host_agent_opens_attaches_and_closes() {
 /// A tab whose shell is dead by the time the open would reply is refused
 /// with the shell's last words from the emulator, and leaves nothing.
 ///
-/// Why: SPEC.md's every-failed-operation rule: a broken
+/// Why: R-0GZCQ's every-failed-operation rule: a broken
 /// login shell must read as a refused open with its own complaint, never a
 /// "successful" tab holding a corpse, and the refusal must not leave a host
 /// (which outlives its program) or a record behind. The settle gate makes
@@ -543,7 +543,7 @@ async fn an_open_that_fails_after_its_shell_started_leaves_nothing() {
 /// A host tab whose shell exits is reaped promptly, driven by its host's
 /// exit, with the ticker's own interval far away.
 ///
-/// Why: SPEC.md reaps a tab whose process exits, and a host tab must not
+/// Why: R-X6VMT reaps a tab whose process exits, and a host tab must not
 /// wait for a tick to be reaped (the goal: the exit event drives the reap,
 /// no polling). Spec: on
 /// a served supervisor whose ticker interval is ten minutes, a host tab whose
@@ -590,7 +590,7 @@ async fn an_exited_host_tab_is_reaped_on_its_hosts_exit() {
 /// After an orderly stop and a restart, a host tab is listed again and
 /// attaches with the screen it had, and keeps working.
 ///
-/// Why: tabs survive supervisor restarts (SPEC.md: only a reboot erases
+/// Why: tabs survive supervisor restarts (R-W8CDF: only a reboot erases
 /// them), and a host tab has no window marker to be rediscovered by: the
 /// restarted supervisor must find it by its record and tag, recover its
 /// terminal, and drive it, or every update would strand open tab shells.

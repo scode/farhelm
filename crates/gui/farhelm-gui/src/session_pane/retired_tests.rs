@@ -47,9 +47,9 @@ fn has_id(main: &mut MainWindow, id: &str) -> bool {
 
 // ---- The view ------------------------------------------------------------------------------------------------------
 
-/// SPEC.md: retired containerized sessions "offer no terminal or tab access", and the old view drew a card with the
-/// reason where the terminal would be; an attach would meet a terminal nothing serves. SPEC.md, "Where focus rests",
-/// rests focus on the card that stands where a terminal would be. Specified: with retired a open at startup, the pane
+/// R-BNSTJ: retired containerized sessions "offer no terminal or tab access", and the old view drew a card with the
+/// reason where the terminal would be; an attach would meet a terminal nothing serves. R-KE5VJ and R-RVVD7
+/// rest focus on the card that stands where a terminal would be. Specified: with retired a open at startup, the pane
 /// opens no stream and draws no terminal and no tab strip; the card, named by the retired reason, sits between the top
 /// row and the details bar and holds focus.
 #[gpui::test]

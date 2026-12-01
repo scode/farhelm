@@ -151,9 +151,9 @@ fn cancel_help(cx: &mut VisualTestContext) -> Option<String> {
 
 // ---- When each asks, and what each sends ---------------------------------------------------------------------------
 
-/// SPEC.md, "Lifecycle operations": Stop asks only "With tabs open", and the old row never asked just because the agent
+/// R-94YRK: Stop asks only "With tabs open", and the old row never asked just because the agent
 /// was alive; and the request carries what the click showed, so that the supervisor refuses a tab the user did not see
-/// or an agent the command line restarted ("Confirmed 2026-10-01"). Specified: a running row and an ended row without
+/// or an agent the command line restarted (R-9BG71). Specified: a running row and an ended row without
 /// tabs stop on the click, asking nothing; a running row with one tab asks "Stop the agent and close 1 terminal tab?"
 /// with its title quoted, focus on Confirm and Cancel's help "Cancel: keep the agent and terminal tabs running" (the
 /// old row's); an ended row with two tabs asks "Close 2 terminal tabs?"; the four Stops carry, in order, no tabs shown
@@ -217,7 +217,7 @@ fn stop_asks_only_about_tabs_and_carries_what_its_row_showed(cx: &mut TestAppCon
     );
 }
 
-/// SPEC.md: "Replace keeps its confirmation whatever the agent is doing", unlike Delete, which goes ahead on a row with
+/// R-9H18Q: Replace keeps its confirmation whatever the agent is doing, unlike Delete, which goes ahead on a row with
 /// nothing alive; and the source's removal carries Delete's precondition for what the question showed. Cancel must send
 /// nothing. Specified: Replace on a running row asks with the old consequence and the quoted title, focus on Confirm
 /// and Cancel's help "Cancel: keep this session as it is" (the old row's), and Cancel sends nothing; asked again and
@@ -272,7 +272,7 @@ fn replace_always_asks_and_carries_the_delete_guard_of_its_row(cx: &mut TestAppC
     );
 }
 
-/// SPEC.md: with **Skip session confirmations** on, row Stop and row Replace each run "on the first click through the
+/// R-CR7XB: with **Skip session confirmations** on, row Stop and row Replace each run "on the first click through the
 /// ordinary action path, with consent from the state shown by that render", under the same guards. Specified: with the
 /// preference on, Stop on a running row with a tab and Replace on an ended row with a tab open no question, and send a
 /// Stop authorizing the tabs and a Replace guarded by the ended agent.
@@ -292,12 +292,12 @@ fn skipped_confirmations_stop_and_replace_on_the_click_with_their_rows_guards(
     );
 }
 
-/// The prompt's guarantee at the real Stop and Replace questions (SPEC_impl.md, "Questions: the prompt"): whatever
-/// runs acts on the state the question froze when it opened, even after the session changed under it, and only the
-/// first of two answers delivered with no redraw between them runs. Each question here is opened on a running row,
-/// then the helm pushes that row with its agent ended and no tabs, which would have given other preconditions.
-/// Specified: Stop's Cancel then Confirm sends nothing; Stop's Confirm then Cancel sends the Stop of the row as asked
-/// (tabs shown, a live agent); the same two orders on Replace send nothing, then the Replace with no flag.
+/// The prompt's guarantee at the real Stop and Replace questions (R-CYFE7): whatever runs acts on the state the
+/// question froze when it opened, even after the session changed under it, and only the first of two answers delivered
+/// with no redraw between them runs. Each question here is opened on a running row, then the helm pushes that row with
+/// its agent ended and no tabs, which would have given other preconditions. Specified: Stop's Cancel then Confirm sends
+/// nothing; Stop's Confirm then Cancel sends the Stop of the row as asked (tabs shown, a live agent); the same two
+/// orders on Replace send nothing, then the Replace with no flag.
 #[gpui::test]
 fn an_answer_sends_the_preconditions_its_question_was_drawn_from(cx: &mut TestAppContext) {
     let rows = [
@@ -362,13 +362,13 @@ fn an_answer_sends_the_preconditions_its_question_was_drawn_from(cx: &mut TestAp
 
 // ---- While a Stop or a Replace runs --------------------------------------------------------------------------------
 
-/// SPEC.md: "A Stop shows a spinner and **Stopping…** on its row", and "Each session excludes its own competing
-/// actions … Opening the session remains possible" while other sessions act normally. Unlike Delete's, a Stop's row
+/// R-2VNK1: "A Stop shows a spinner and "Stopping…" on the session's row", and R-DEXZZ: each session excludes its own
+/// competing actions, but "opening it stays possible", while other sessions act normally. Unlike Delete's, a Stop's row
 /// keeps its title, since the session stays. Specified: with a's Stop sent and unanswered, a's row paints "Stopping…"
 /// and its title; in a's menu, Rename, Clone, Replace with…, Replace, Stop and Delete each ignore a click (the menu
-/// stays open; SPEC.md names Clone among what a pending request refuses); b's Replace still asks; a click on a's row
-/// opens a; nothing but the opening's preference write and seen mark is sent. Once the Stop is answered, "Stopping…"
-/// is gone and a's Replace asks again.
+/// stays open; R-DEXZZ names Clone among what a pending request refuses); b's Replace still asks; a click on a's row
+/// opens a; nothing but the opening's preference write and seen mark is sent. Once the Stop is answered, "Stopping…" is
+/// gone and a's Replace asks again.
 #[gpui::test]
 fn a_pending_stop_shows_beside_the_title_and_refuses_only_its_own_sessions_actions(
     cx: &mut TestAppContext,
@@ -551,7 +551,7 @@ fn a_stops_reply_alone_frees_its_sessions_clone(cx: &mut TestAppContext) {
     assert!(launcher_drawn(cx), "Clone opened the launcher");
 }
 
-/// SPEC.md: "After about two seconds waiting for the reply, the sidebar … share a spinner, the host and elapsed
+/// R-4WWSV: "After about two seconds waiting for the reply, the sidebar … share a spinner, the host and elapsed
 /// seconds, updated about once a second. The status disappears on the reply." The old `LaunchProgress` showed nothing
 /// before two whole seconds, so a quick reply adds no height to the row. Time is the executor's clock, moved by the
 /// test. Specified: with a's Replace confirmed and unanswered, nothing shows 1.9 seconds in; at two seconds the row says
@@ -594,7 +594,7 @@ fn a_replace_says_after_two_seconds_how_long_it_has_waited(cx: &mut TestAppConte
     );
 }
 
-/// SPEC.md, "Session list": "Pending Stop batches do not delay automatic selection", and only Deletes hold it back; a
+/// R-Y9ZAR: pending Stop batches do not delay automatic selection, and only Deletes hold it back; a
 /// selection that went away while a Stop or Replace of another session runs must not wait for them. Specified: with b
 /// open and a Stop of a and a Replace of c in flight, a pushed complete listing without b opens a, the first of the
 /// newest (b was the only visit). Both requests are left unanswered, and the store is asked that they are still in
@@ -623,7 +623,7 @@ fn a_pending_stop_or_replace_holds_no_automatic_choice_back(cx: &mut TestAppCont
 
 // ---- What a settled Stop or Replace leaves -------------------------------------------------------------------------
 
-/// SPEC.md: "A failure or partial result appears on the source session's row", and the old app kept it there, named by
+/// R-FYHV7: "a failure or partial result shows on the source row", and the old app kept it there, named by
 /// its operation ("Stop: …", "Replace: …"), until the next operation on the session started; the open menu covers the
 /// row's copy, so the menu shows it too. Only the helm's marker asks the YOLO question, never its words (which can
 /// quote a supervisor), so a refusal without the marker shows the same way even when its words speak of YOLO.
@@ -742,7 +742,7 @@ fn a_refusal_stays_on_its_own_row_whatever_another_rows_stops_do(cx: &mut TestAp
     assert_eq!(lines(cx), (None, b_busy), "a's next Stop clears a's alone");
 }
 
-/// SPEC.md, "Lifecycle operations": "A tab that cannot be closed does not prevent the other tabs from closing; the reply
+/// R-PHXYW: "A tab that cannot be closed does not stop Stop from closing the others; the reply
 /// names the failed tabs and the client shows that notice", which the old app put in the row's one slot as "Stop: …"
 /// until the next operation. The completion notes it in the operation store's slot for the session, which must give it
 /// up when any next operation of the session starts, not only a Stop. Specified: a Stop answered with a notice shows
@@ -841,17 +841,17 @@ fn the_helm_replaces_a_with_n(
     test_support::settle(cx);
 }
 
-/// SPEC.md: "A completed Replace opens its replacement only if the source is still selected", and "If the user has not
-/// moved on, the result may take focus" ("Who may move focus"): the user sat and waited for this one. The reply must
-/// move focus itself: the replacement's terminal only becoming home would leave focus on whatever control held it. So a
-/// control holds focus when the reply lands, with no input since Confirm: b's menu button, focused before the question
-/// was asked (its menu opened and closed), which is where closing the question returns focus. The question is asked
-/// through the list's own Replace, as the menu's item asks it, so that its opener is that button. The reply's
-/// `delete_notice` is the source's Delete reporting, and the source's row is gone, so it shows in the list's Delete
-/// notice band as an ordinary Delete's notice does, unprefixed, and not on the replacement's row (which once stood in
-/// for the band). Specified: focus on b's button, a's Replace asked and confirmed with Enter, focus back on b's button;
-/// the helm removes a and lists n; the reply opens n, whose terminal takes focus, the band shows the notice's words,
-/// and n's row shows no line.
+/// R-WPQ75: "A completed Replace opens its replacement only if the source is still selected", and R-DJG9G: "If the user
+/// has not moved on, a result may take focus": the user sat and waited for this one. The reply must move focus itself:
+/// the replacement's terminal only becoming home would leave focus on whatever control held it. So a control holds
+/// focus when the reply lands, with no input since Confirm: b's menu button, focused before the question was asked (its
+/// menu opened and closed), which is where closing the question returns focus. The question is asked through the list's
+/// own Replace, as the menu's item asks it, so that its opener is that button. The reply's `delete_notice` is the
+/// source's Delete reporting, and the source's row is gone, so it shows in the list's Delete notice band as an ordinary
+/// Delete's notice does, unprefixed, and not on the replacement's row (which once stood in for the band). Specified:
+/// focus on b's button, a's Replace asked and confirmed with Enter, focus back on b's button; the helm removes a and
+/// lists n; the reply opens n, whose terminal takes focus, the band shows the notice's words, and n's row shows no
+/// line.
 #[gpui::test]
 fn a_replace_of_the_open_session_opens_its_replacement_and_focuses_it(cx: &mut TestAppContext) {
     replace_the_open_session_from_bs_button(cx, Confirm::Enter);
@@ -965,7 +965,7 @@ fn a_replace_refused_after_its_source_went_lets_the_selection_move_on(cx: &mut T
 
 /// The helm lists the replacement before it removes the source and answers, so the user can Stop it meanwhile. When the
 /// notice went on the replacement's row it had to be dropped then (a note under that Stop would have outlived it), so
-/// the one outcome SPEC.md says is never silent went unseen. The band belongs to no session's operations, so nothing
+/// the one outcome R-74JV4 says is never silent went unseen. The band belongs to no session's operations, so nothing
 /// running anywhere keeps the notice out of it. Specified: with a's Replace sent and n listed without tabs, n's Stop is
 /// sent; the Replace's reply carries a delete notice, which the band shows at once; once n's Stop succeeds, the band
 /// still shows it and n's row shows no line.
@@ -1003,7 +1003,7 @@ fn a_replaces_delete_notice_shows_in_the_band_while_the_replacement_has_work_run
     assert_eq!(label_of(cx, "session-outcome-n"), None);
 }
 
-/// SPEC.md, "Who may move focus": "Once the user has moved on, the result moves no focus". The replacement still opens,
+/// R-V4P1S: "Once the user has moved on, a later result moves no focus". The replacement still opens,
 /// since its source is still the open session, but focus stays where the user put it. Focus is put on a control (b's
 /// menu button) so the difference shows: a terminal that took focus away from a control would be the result moving it.
 /// Specified: with a's Replace sent, the user opens b's menu and closes it with Escape, leaving focus on b's menu
@@ -1023,8 +1023,8 @@ fn a_replace_after_the_user_moved_on_opens_its_replacement_without_focus(cx: &mu
     assert_eq!(focused_id(cx).as_deref(), Some("session-menu-b"));
 }
 
-/// SPEC.md: a completed Replace whose source is no longer selected "appears in the list and the user stays where they
-/// are". Specified: with a's Replace sent, the user opens b; the pushed removal and the reply leave b open, with n
+/// R-WPQ75: a completed Replace whose source is no longer selected "just appears in the list", and the user stays where
+/// they are. Specified: with a's Replace sent, the user opens b; the pushed removal and the reply leave b open, with n
 /// listed.
 #[gpui::test]
 fn a_replace_after_the_user_opened_another_session_leaves_them_there(cx: &mut TestAppContext) {
@@ -1050,9 +1050,9 @@ pub(crate) fn node_bounds(cx: &mut VisualTestContext, id: &str) -> gpui::Bounds<
         .bounds
 }
 
-/// SPEC.md, "Creation": the GUI answers the helm's YOLO refusal "with a prominent confirmation, shown with the control
-/// or surface that started the launch", and "a plain Replace's question, which arrives after its reply, takes focus
-/// only if the user has not moved on since answering Replace", on Cancel. The question's words and answers are the
+/// R-1QBY8: the GUI answers the helm's YOLO refusal with a prominent confirmation, "shown with the control or surface
+/// that started the launch", and R-V6G9Y: "a plain Replace's question, which arrives after its reply, takes focus only
+/// if the user has not moved on since answering Replace", on Cancel. The question's words and answers are the
 /// launcher's and tested there; this pins where it shows and that the helm's command-line sentence does not. Specified:
 /// with a's Replace confirmed from its row's menu and nothing touched since, a YOLO refusal draws the question inside
 /// a's row, focus on Cancel; no "Replace: …" line shows on a's row, and nothing more is sent.
@@ -1088,7 +1088,7 @@ fn the_question_names_the_sources_host(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md: the GUI "retries with the override only when the user confirms", and the retry is the same Replace (the
+/// R-1QBY8: the GUI "retries with the override only when the user confirms", and the retry is the same Replace (the
 /// source and the Delete guard the user's Replace question froze; that the frozen guard survives the source coming back
 /// to life is [`nothing_alive_guard_survives`]'s). Exactly once: a second Replace would be refused for a source the
 /// first already removed, after creating a second replacement. Its success follows Replace's own rule. Specified: on an
@@ -1253,7 +1253,7 @@ fn in_row(cx: &mut VisualTestContext, id: &str, key: &str) -> Option<gpui::Bound
 }
 
 /// The old `replace.spec.ts` case "plain Replace preserves two sources' YOLO questions and answers independently".
-/// SPEC.md keeps a plain Replace's YOLO question "with the control or surface that started the launch", and a session
+/// R-1QBY8 keeps a plain Replace's YOLO question "with the control or surface that started the launch", and a session
 /// has one Replace in flight at most, so two sessions' Replaces may both be refused and wait at once; the replace
 /// module keeps one question per session for that reason. An answer that reached the other question, or a refusal that
 /// replaced or closed it, would replace the wrong session or lose the other's. Replace uses the ordered lane, so a's
@@ -1516,13 +1516,12 @@ fn a_sidebar_replace_keeps_its_confirmed_nothing_alive_answer_when_told_not_to_a
     nothing_alive_guard_survives(cx, ReplaceFrom::Row, Consent::StopAsking);
 }
 
-/// SPEC.md, "Lifecycle operations": "an open lifecycle confirmation or a pending request refuses another lifecycle
-/// action", and the YOLO question is the Replace's confirmation. A Stop or Delete meanwhile would also take the session's
-/// key, so the answer's Replace would be refused and only logged after the question closed. Specified: with a's YOLO
-/// question open in its row, a's menu draws Rename, Clone, Replace with…, Replace, Stop and Delete unavailable (a click
-/// on each leaves the menu open), and a click on each of the open session's header's Stop, Restart and its caret,
-/// Replace and its caret, Clone and Delete (a is open) opens nothing; nothing is sent. Once the question is cancelled,
-/// a's menu Stop sends a's Stop.
+/// R-DEXZZ: an open lifecycle confirmation or a pending request refuses another lifecycle action, and the YOLO question
+/// is the Replace's confirmation. A Stop or Delete meanwhile would also take the session's key, so the answer's Replace
+/// would be refused and only logged after the question closed. Specified: with a's YOLO question open in its row, a's
+/// menu draws Rename, Clone, Replace with…, Replace, Stop and Delete unavailable (a click on each leaves the menu
+/// open), and a click on each of the open session's header's Stop, Restart and its caret, Replace and its caret, Clone
+/// and Delete (a is open) opens nothing; nothing is sent. Once the question is cancelled, a's menu Stop sends a's Stop.
 #[gpui::test]
 fn an_open_yolo_question_refuses_the_sessions_other_lifecycle_actions(cx: &mut TestAppContext) {
     let (mut fake, cx, id) = replacing_the_open_session(cx);
@@ -1630,12 +1629,11 @@ fn a_reset_drops_the_question(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md, "Opening and closing": "Closing something the user opened returns focus to where it was before it
-/// opened", and Cancel starts nothing; and a closed question must give its row back the height it took, since nothing
-/// shows there any more. The question arrived where the Replace question had left focus, a's menu button, so that is
-/// where Cancel returns it. Specified: a's row is as tall after the refused Replace's question is cancelled as before
-/// the Replace was asked; Cancel sent nothing, the question went, a's row shows no line, and focus is back on a's menu
-/// button.
+/// R-DK175: "Closing something the user opened returns focus to where it was before it opened", and Cancel starts
+/// nothing; and a closed question must give its row back the height it took, since nothing shows there any more. The
+/// question arrived where the Replace question had left focus, a's menu button, so that is where Cancel returns it.
+/// Specified: a's row is as tall after the refused Replace's question is cancelled as before the Replace was asked;
+/// Cancel sent nothing, the question went, a's row shows no line, and focus is back on a's menu button.
 #[gpui::test]
 fn cancel_drops_the_question_and_gives_focus_back_to_the_rows_button(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 0), (session("b"), 0)], false));
@@ -1687,7 +1685,7 @@ fn a_yolo_question_after_the_user_moved_on_waits_without_focus(cx: &mut TestAppC
     assert_eq!(focused_id(cx).as_deref(), Some("session-menu-b"));
 }
 
-/// SPEC.md: the confirmation is "scrolled into view". A wheel scroll is not moving on (only key presses and clicks
+/// R-1QBY8: the confirmation is "scrolled into view". A wheel scroll is not moving on (only key presses and clicks
 /// are), so a user who scrolled the list while the Replace was out still gets the question with focus, and a focused
 /// control the list scrolled away would leave Cancel off screen. Specified: with 200 idle sessions, s000's Replace from
 /// its row's menu is out while the list is scrolled far down (s001 no longer drawn); the YOLO refusal moves focus to

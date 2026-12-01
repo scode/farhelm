@@ -7,8 +7,8 @@
 //! hosts so that it can run with no supervisor at all, typically after the
 //! supervisor has stopped. A newer helm runs it on a remote host whose
 //! installed `farhelm` may be older than the helm, so the command line and
-//! its exit status are a surface every later release keeps (SPEC_impl.md,
-//! "Terminal host", the plan's D-20); the per-host lines it writes to stderr
+//! its exit status are a surface every later release keeps (R-Y439T, the
+//! plan's D-20); the per-host lines it writes to stderr
 //! are for people and logs, not for parsing.
 //!
 //! The run has three phases, all within one deadline:

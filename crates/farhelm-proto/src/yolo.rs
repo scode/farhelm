@@ -6,7 +6,7 @@
 //! unspecified agent permissions and custom flags require the same gate.
 //! Plain shell sessions have no permission mode and do not
 //! trigger this gate. A command launch uses the user's assertion. Farhelm never
-//! reads a command line to decide or second-guess it (SPEC.md, Creation).
+//! reads a command line to decide or second-guess it (R-Z3TQ4).
 //!
 //! The `env`-prefix helpers below are not classification: they serve the
 //! supervisor's injection for legacy sessions, the one place a command line
@@ -22,7 +22,7 @@ use crate::{LaunchPermission, LaunchSelection};
 /// Only a legacy session's launch is ever read this way: the supervisor's
 /// injection for sessions from before launch kinds looks past the prefix,
 /// and wraps Goose, Pi and OMP launches in exactly this shape to pass their
-/// reporter controls (SPEC.md keeps that path for legacy sessions alone).
+/// reporter controls (R-XMAS1 keeps that path for legacy sessions alone).
 /// Option-bearing `env` commands have parsing rules of their own and are
 /// deliberately not interpreted: callers decide what an unknown shape means
 /// for them. `env` is recognized by [`is_env_program`].

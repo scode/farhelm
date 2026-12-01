@@ -193,7 +193,7 @@ fn letter(key: &str, kc: u32) -> (GridInput, bool) {
 
 // ---- Attaching -----------------------------------------------------------------------------------------------------
 
-/// Opening a session shows its agent's terminal (SPEC.md, "Session view"), and only that one: a pane that attached
+/// Opening a session shows its agent's terminal (R-SXBM3, R-5H8MK), and only that one: a pane that attached
 /// every listed session, or attached before the selection settled, would hold terminals nobody is looking at. The
 /// startup choice is automatic, and its terminal is home, so with nothing else holding focus it takes focus. Specified:
 /// with a and b listed and a last visited, the pane opens exactly one stream, for a's agent terminal (no tab), and that
@@ -261,13 +261,13 @@ fn switching_while_the_first_stream_attaches_closes_it(cx: &mut TestAppContext) 
 }
 
 /// The old `sidebar.spec.ts` case "filtering out the active session preserves its terminal and restores its selected
-/// row", which held the very terminal element across a filter and back. SPEC.md: "Hiding the selected session changes
-/// neither that selection nor its open terminal". Here the terminal's identity is its stream: a pane that rebuilt the
-/// terminal when the list stopped drawing its row would open a second stream and replay the screen, and one that let
-/// go of it would close the first. `carried_tests.rs` pins that the terminal stays drawn; this pins that it is the same
-/// one. Specified: with a open and live, Waiting (which matches neither session, the helm carrying a outside the list)
-/// leaves a's row undrawn and a selected; All and the helm's listing of a and b then draw a's row selected again; across
-/// both, the pane opened no other stream and a's stream stayed attached.
+/// row", which held the very terminal element across a filter and back. R-MQ0PF: "hiding the selected session changes
+/// neither selection nor its terminal", and R-KFDYW: "the main pane stays put". Here the terminal's identity is its
+/// stream: a pane that rebuilt the terminal when the list stopped drawing its row would open a second stream and replay
+/// the screen, and one that let go of it would close the first. `carried_tests.rs` pins that the terminal stays drawn;
+/// this pins that it is the same one. Specified: with a open and live, Waiting (which matches neither session, the helm
+/// carrying a outside the list) leaves a's row undrawn and a selected; All and the helm's listing of a and b then draw
+/// a's row selected again; across both, the pane opened no other stream and a's stream stayed attached.
 #[gpui::test]
 fn a_filter_that_hides_the_open_session_keeps_its_stream_and_reselects_its_row(
     cx: &mut TestAppContext,
@@ -306,7 +306,7 @@ fn a_filter_that_hides_the_open_session_keeps_its_stream_and_reselects_its_row(
 
 // ---- Focus ---------------------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Where focus rests": "Choosing a session, including the one already selected, focuses its terminal", taking
+/// R-CAC7H: "Choosing a session, including the one already selected, focuses its terminal", taking
 /// focus from whatever holds it. The click rule is set so that a press on a row focuses the row, as on Linux: focus is
 /// then on a control, which home alone never takes it from, so only the choice can move it to the terminal.
 /// Specified: a click on b's row focuses b's terminal; once live, a typed letter reaches b's program and nothing
@@ -397,7 +397,7 @@ fn open_with_field(cx: &mut TestAppContext) -> (Fleet<'_>, TextInputState) {
     (fleet, field)
 }
 
-/// SPEC.md, "Cases that settled disputed points": "The user selects a session and, before its terminal finishes
+/// A case R-QTNR6 settles: "The user selects a session and, before its terminal finishes
 /// loading, types in the session filter. The filter keeps focus when the terminal arrives." The terminal arriving is
 /// the moment a later focus move would be tempting, and the user has moved on by then. Specified: after a click on b's
 /// row, a click on the field and two letters typed there before b's terminal is live, the terminal going live leaves
@@ -421,7 +421,7 @@ fn a_click_then_typing_elsewhere_before_the_terminal_is_live_keeps_focus_there(
     assert_eq!(text.as_ref(), "abc", "every letter landed in the field");
 }
 
-/// SPEC.md, "Where focus rests": the terminal is home, and "The terminal never takes focus from a control that holds
+/// R-S0XCJ, R-QTNR6: the terminal is home, and "The terminal never takes focus from a control that holds
 /// it", whatever made the selection move. Only the user's own choice takes focus; a session the selection rules open
 /// because the open one went away must not pull focus out of a field the user is typing in. Specified: with the field
 /// focused and a open, a complete listing pushed without a opens b and attaches its terminal, and a letter typed then
@@ -451,7 +451,7 @@ fn an_automatic_choice_never_takes_focus_from_a_control(cx: &mut TestAppContext)
     assert_eq!(text.as_ref(), "x");
 }
 
-/// SPEC.md, "Cases that settled disputed points": "The user's session is deleted from the command line or by an agent
+/// A case R-S0XCJ settles: "The user's session is deleted from the command line or by an agent
 /// while they type in it. The next session is selected and its terminal takes the rest of their typing (the terminal is
 /// home)." Specified: with a's terminal live and typed into, a complete listing pushed without a opens b, closes a's
 /// stream and attaches b's, whose terminal holds focus; once live, a typed letter reaches b's program.
@@ -554,8 +554,8 @@ fn a_question_keeps_the_keyboard_while_the_terminal_goes_live(
     assert_eq!(fleet.deletes_and_replaces(), [] as [String; 0]);
 }
 
-/// A replay completing is automatic: nothing the user did moved focus then, so it must not move it either (SPEC.md,
-/// "Where focus rests": the terminal "never takes focus from a control that holds it"). A question the user opened
+/// A replay completing is automatic: nothing the user did moved focus then, so it must not move it either (R-QTNR6:
+/// the terminal "never takes focus from a control that holds it"). A question the user opened
 /// while the terminal was still catching up owns the keyboard, and an Enter meant for it must not reach the agent
 /// (old `terminal-replay-rename.spec.ts`, "replay reveal preserves a header delete question's keyboard ownership").
 /// Specified: with a's terminal still attaching, a click on the header's Delete focuses the question's confirm button,
@@ -881,7 +881,7 @@ fn a_first_launch_over_an_empty_fleet_ends_on_the_new_sessions_terminal(cx: &mut
     );
 }
 
-/// SPEC.md, "Creation": when a launch does not open its session because the user moved on, "the selected session and
+/// R-PZA4M: when a launch does not open its session because the user moved on, "the selected session and
 /// its remembered selection stay as they were, and focus, panels, menus and dialogs stay as the user left them", and
 /// the Started report shows "including when a filter or Hosts hides the new row". Over an empty fleet "as they were"
 /// is nothing selected, which the list's own rule (pick a session whenever rows exist and nothing is open) would break
@@ -930,7 +930,7 @@ impl Fleet<'_> {
 
 // ---- The Delete shortcut ------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Desktop window chrome": the session shortcuts "work from terminal focus without sending their chord to the
+/// R-SSWX3: the session shortcuts "work from terminal focus without sending their chord to the
 /// program", and Delete keeps its ordinary confirmation there. The terminal is where focus usually is, so this is the
 /// shortcut's common case; the key table names the chord an app shortcut, which is what lets the binding take it before
 /// the terminal does. Specified: with a's terminal live and focused, the chord asks the Delete question and the program
@@ -974,7 +974,7 @@ fn the_delete_shortcut_from_a_focused_terminal_asks_and_never_reaches_the_progra
 }
 
 /// The old `session-action-shortcuts.spec.ts` case "browser Delete chord honors skipped confirmations and deletes the
-/// open session". The chord is the header's Delete "with its ordinary confirmation" (SPEC.md, "Desktop window chrome"),
+/// open session". The chord is the header's Delete "with its ordinary confirmation" (R-X3S14),
 /// and Skip session confirmations is part of that: a chord that still asked would make the setting useless from the
 /// terminal, where the user's hands are. Specified: with Skip on and a's terminal live and focused, the chord sends
 /// exactly one Delete, of a, opens no question and reaches the program with nothing; a's row stays drawn while the
@@ -1033,7 +1033,7 @@ fn the_delete_shortcut_with_questions_skipped_deletes_the_open_session_at_once(
 }
 
 /// The exception to the case above: a session with an open terminal tab asks even with Skip session confirmations on
-/// (SPEC.md, "Lifecycle operations"). On a Mac the Delete chord, ⌘W, is the chord terminal emulators close a tab with,
+/// (R-PAD9D). On a Mac the Delete chord, ⌘W, is the chord terminal emulators close a tab with,
 /// so it is the one most easily pressed by accident. Specified: with Skip on (asserted as the premise), a's agent
 /// terminal live and focused and a listing one shell tab, the chord opens the Delete question, sends no Delete and
 /// reaches the program with nothing; with focus on the question's Confirm, Enter then sends a's Delete.
@@ -1096,7 +1096,7 @@ fn the_delete_shortcut_asks_with_questions_skipped_while_tabs_are_open(cx: &mut 
 }
 
 /// The modal half of the old `session-action-shortcuts.spec.ts` case "browser Delete chord yields to a visible modal
-/// and an ordinary text field" (the text field half is `actions_tests.rs`'s): SPEC.md, "A visible modal keeps keyboard
+/// and an ordinary text field" (the text field half is `actions_tests.rs`'s): R-QZBPF, "A visible modal keeps keyboard
 /// ownership". A chord that reached the header from under a dialog would ask, or with questions skipped delete, behind
 /// the dialog the user is working in. The session list's tests pin an open menu; this pins a dialog over a live
 /// terminal. Specified, under the Linux click rule: with a's terminal live, a click on the Settings gear opens
@@ -1260,7 +1260,7 @@ impl Fleet<'_> {
     }
 }
 
-/// SPEC.md, "Lifecycle operations": from the moment a Delete is committed until the helm answers, "a scrim over its
+/// R-GDF5Z: from the moment a Delete is committed until the helm answers, "a scrim over its
 /// terminal says it again", as an expected wait. Without it a user watching the terminal sees nothing happen for the
 /// seconds an agent takes to stop. The scrim must not take the terminal's keys or presses: the old overlay took no
 /// pointer events, and focus belongs where the user left it. Specified: once a's Delete is confirmed, the scrim is
@@ -1332,7 +1332,7 @@ fn a_pending_shell_delete_names_the_shell_on_all_three_surfaces(cx: &mut TestApp
     assert_eq!(fleet.painted_count(STOPPING), 0);
 }
 
-/// SPEC.md: "The terminal's own 'Detached' notice, which the delete itself causes, is held back meanwhile". The Delete
+/// R-GDF5Z: "The terminal's own 'Detached' notice, which the Delete itself causes, is held back meanwhile". The Delete
 /// kills the agent and detaches the viewer, and both would otherwise show as failures (an exit line, the "Session
 /// unavailable" reconnect card) under a Delete that is going exactly as asked. Specified: with a's Delete in flight,
 /// the agent ended by signal 15 and the viewer detached with `other`, the terminal's stream is reconnecting (the
@@ -1353,7 +1353,7 @@ fn the_terminal_holds_back_what_the_delete_does_to_it(cx: &mut TestAppContext) {
     assert!(fleet.drawn("terminal-delete-scrim"));
 }
 
-/// SPEC.md: "if the delete fails, the row and header come back with the refusal shown, and a held notice appears". A
+/// R-GDF5Z: "If the Delete fails, the row and header come back with the refusal shown, and a held notice appears". A
 /// Delete can fail after it has killed the agent, and then what it did to the terminal is real and stays: the user
 /// needs to see that the agent is gone and the terminal is not live. Specified: with a's Delete in flight and the
 /// agent killed and detached as above, a refusal takes the scrim away and the held exit line appears in the frame the
@@ -1391,7 +1391,7 @@ fn a_refused_delete_shows_the_notices_it_held(cx: &mut TestAppContext) {
 }
 
 /// A Delete that succeeds removes its session, and the selection rules open the next one once it has settled
-/// (SPEC.md, "Session list"). Nothing of the deleted session's hold may reach the next terminal: its own exit and
+/// (R-Y9ZAR). Nothing of the deleted session's hold may reach the next terminal: its own exit and
 /// detach are real news. Specified: after a's Delete, a's death and detach, a pushed listing without a and the
 /// helm's success, b is open and its stream attached; once live, no scrim is drawn, and b's own agent ending and its
 /// viewer detaching show the exit line and the reconnect card ("Session unavailable — reconnecting"), with no red band.
@@ -1709,7 +1709,7 @@ fn a_full_notice_stack_reveals_the_latest_upload_without_hiding_the_pane(cx: &mu
     );
 }
 
-/// The hold and the scrim belong to the open session's own Delete: SPEC.md lets Deletes of other sessions run while
+/// The hold and the scrim belong to the open session's own Delete: R-NJQ00 lets Deletes of other sessions run while
 /// the user works in this one, and what happens to this one's agent then is real news. Specified: with a open and
 /// live, b's Delete confirmed from its row and unanswered, a's agent ending and its viewer detaching show the exit line
 /// and the reconnect card, and no scrim and no red band are drawn.
@@ -2050,11 +2050,11 @@ fn a_suspend_from_this_window_holds_back_the_reconnect_card(cx: &mut TestAppCont
 
 // ---- Resets --------------------------------------------------------------------------------------------------------
 
-/// SPEC_impl.md, "One failure path: the reset": nothing made for an old connection outlives it, and SPEC.md, "Losing
-/// the connection to the helm", keeps the selection by id. So the terminal attached under the old UI session goes, and
-/// the session the snapshot builds attaches the same selection again, under a new lease, with its own terminal home.
-/// Specified: with b open and live, a break closes b's stream and opens nothing; the reconnect's snapshot, still
-/// listing b, opens one new stream for b, and once it is live a typed letter reaches it and not the old one.
+/// R-PFA82: nothing made for an old connection outlives it, and R-TQH4R keeps the selection by id. So the terminal
+/// attached under the old UI session goes, and the session the snapshot builds attaches the same selection again, under
+/// a new lease, with its own terminal home. Specified: with b open and live, a break closes b's stream and opens
+/// nothing; the reconnect's snapshot, still listing b, opens one new stream for b, and once it is live a typed letter
+/// reaches it and not the old one.
 #[gpui::test]
 fn a_reset_reattaches_the_surviving_selection(cx: &mut TestAppContext) {
     let snapshot = || {

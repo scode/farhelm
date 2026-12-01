@@ -1,7 +1,7 @@
 //! Settings sequences explicit saves while each form owns its draft, command and outcome text, and holds a close until
 //! the work out settles.
 //!
-//! SPEC.md, "Settings": the helm is a presumed low-latency, ordinarily reliable remote, so nothing here lets someone
+//! R-V4FJX: the helm is a presumed low-latency, ordinarily reliable remote, so nothing here lets someone
 //! move on before a helm round trip settles. Here's the TLDR of the mechanics:
 //!
 //! - **One save loop** ([`SaveLoop`]): a page Save or the close question's Save sends the drafts it approved one at a
@@ -400,8 +400,8 @@ pub(super) struct PageAction {
     approved: Vec<ApprovedEdit>,
 }
 
-/// One Save press, scoped to a page or to closing Settings: the approved drafts still to send, one at a time. SPEC.md,
-/// "Settings": the helm is a presumed low-latency remote, so the loop simply waits for each save before sending the
+/// One Save press, scoped to a page or to closing Settings: the approved drafts still to send, one at a time. R-V4FJX:
+/// the helm is a presumed low-latency remote, so the loop simply waits for each save before sending the
 /// next, and a close waits for the whole loop. There is no follow-up batch and no watch over saves already out; a
 /// close asked during the loop waits for it ([`PendingClose`]).
 pub(super) struct SaveLoop {
@@ -578,7 +578,7 @@ impl SettingsDialog {
     /// The current page has only one Save even when it holds several fields, as Checkouts does. Its identity
     /// survives the first field settling so keyboard focus stays on Save until the loop ends.
     ///
-    /// The buttons act only on what they were shown offering (SPEC.md, "One GUI at a time"): each press carries the
+    /// The buttons act only on what they were shown offering (R-G9KB0): each press carries the
     /// page and the draft versions captured for this footer ([`PageAction`]), used only once the window has presented
     /// it ([`prompt::ActionFrame`]), and the buttons' element ids name the page, so a pointer press held across a page
     /// change cannot finish as a click on the next page's Save. With nothing to offer, the snapshot is cleared.
@@ -674,7 +674,7 @@ impl SettingsDialog {
     }
 
     /// Send the next approved draft that is still loaded, or finish the loop. A draft changed since its approval is
-    /// left in Settings for a fresh action (SPEC.md, "Settings"); a close Save shows its page. One that a Test or Clear
+    /// left in Settings for a fresh action (R-7HPJ6); a close Save shows its page. One that a Test or Clear
     /// now holds stops the loop and shows its page, since its save could not start.
     fn advance_loop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         while let Some(save_loop) = &mut self.save_loop {
@@ -759,7 +759,7 @@ impl SettingsDialog {
     }
 
     /// Every approved draft was sent. A close Save closes Settings, unless a credential it saved missed hosts (shown on
-    /// the Credentials overview instead), a draft that changed meanwhile still needs its own action (SPEC.md: "New or
+    /// the Credentials overview instead), a draft that changed meanwhile still needs its own action (R-7HPJ6: "New or
     /// changed drafts stay in Settings for a fresh action"), or work started meanwhile (a switch's save, a Test) is
     /// still out, whose outcome a close would drop unseen; Settings then stays open, as for a newer draft.
     fn finish_loop(&mut self, window: &mut Window, cx: &mut Context<Self>) {

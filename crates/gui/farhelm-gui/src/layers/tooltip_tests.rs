@@ -26,7 +26,7 @@ impl Render for TooltipOnly {
 /// The driver record of a frame showing `help` as a tooltip near the top-left corner of a 1000 by 800 window, laid out
 /// with the real text system and the bundled fonts in a headless app (no renderer, which layout does not need). Line
 /// counts and widths are the point of the tests below, and GPUI's test text system gives every character the same
-/// advance (SPEC_impl.md, "GPUI cookbook: traps"), so it would wrap these words at made-up places.
+/// advance (R-VE9DD), so it would wrap these words at made-up places.
 fn tooltip_frame(help: layers::Help) -> Vec<gpui::DriverNode> {
     use std::sync::Arc;
 
@@ -96,9 +96,9 @@ fn long_help() -> String {
         .repeat(8)
 }
 
-/// Why this matters: SPEC.md's "Session list" gives the agent mark and the permission shield one hover text (the agent,
-/// what its launch's permission means, the stored command), and the permission's meaning ends in the caveat that the
-/// agent's own rules can loosen it. In the short tooltip, 280 pixels wide and cut at eight lines, a guarded Codex
+/// Why this matters: CONTRACT/session-status-row.md gives the agent mark and the permission shield one hover text (the
+/// agent, what its launch's permission means, the stored command), and the permission's meaning ends in the caveat that
+/// the agent's own rules can loosen it. In the short tooltip, 280 pixels wide and cut at eight lines, a guarded Codex
 /// launch's help stopped inside that caveat. The old app drew such help as paragraphs on a wider card with no line
 /// clamp, and this pins that port.
 ///

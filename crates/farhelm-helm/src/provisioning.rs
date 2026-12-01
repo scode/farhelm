@@ -3099,7 +3099,7 @@ mod tests {
     /// connection actor. Run on the request's task, a dropped request
     /// between the two left a saved host with no actor, missing from the host
     /// list and never dialed until something unrelated re-read the registry
-    /// (SPEC_impl.md "Who owns an accepted action"). Specified: with the
+    /// (R-S6GA7). Specified: with the
     /// registration held after the save, dropping the probe request still
     /// ends with the host's actor running and the host connected.
     #[farhelm_testtrace::test]
@@ -3971,7 +3971,7 @@ mod tests {
     /// Why it matters: Update installs this helm's own build, so on a newer
     /// host it was a downgrade. An older supervisor refuses a database written
     /// with a newer schema and its unit keeps restarting, leaving the host
-    /// unreachable until the newer build is reinstalled by hand (SPEC.md:
+    /// unreachable until the newer build is reinstalled by hand (R-V0PFN:
     /// Update never downgrades a host). Specified: a plan against a host
     /// reporting a newer build, on the current protocol or a skewed one, is
     /// refused with both versions in the message; a plan made while the
@@ -4078,7 +4078,7 @@ mod tests {
     /// the lock before spawning the run that clears the mark, all on the
     /// request's task. A dropped request in that window left the host refusing
     /// every later setup or update as busy until the helm restarted
-    /// (SPEC_impl.md "Who owns an accepted action"). An Update's confirmation
+    /// (R-S6GA7). An Update's confirmation
     /// no longer waits for the lock
     /// (`a_manual_update_confirmation_refuses_at_once_while_the_host_lock_is_held`),
     /// so an uninstall's, which still does, carries this case. Update keeps the
@@ -7498,8 +7498,7 @@ master.touch()
     /// Why it matters: the run lasts minutes, and every session write-back and
     /// refresh commit for the host takes the cache-write lock, so a run that
     /// held that lock froze the host's session list and hung replies to
-    /// session operations that had already happened (SPEC.md "Waiting between
-    /// operations on one host"). Specified: while a confirmed run is blocked in
+    /// session operations that had already happened (R-1QVQG). Specified: while a confirmed run is blocked in
     /// its backend, the host's cache-write lock is available at once.
     #[farhelm_testtrace::test]
     async fn a_running_update_leaves_the_cache_write_lock_free() {
@@ -7552,8 +7551,7 @@ master.touch()
     ///
     /// Why it matters: a run can sit in a throttled download or stalled upload
     /// for a long time, and removal waiting behind it made "Remove host" hang
-    /// (SPEC.md "Waiting between operations on one host": removal responds
-    /// promptly, if only to refuse). The registered executable path is
+    /// (R-09A25: removal responds promptly, if only to refuse). The registered executable path is
     /// absolute because update planning refuses relative `remote_farhelm`.
     #[farhelm_testtrace::test]
     async fn removal_refuses_during_a_run_and_purges_after_it() {
@@ -8922,7 +8920,7 @@ if gate.exists():
     /// answering may not be the one whose sessions were just checked, and
     /// uninstall removes files.
     ///
-    /// Spec (SPEC_impl.md): the probe must report exactly the recorded
+    /// Spec (R-G0382): the probe must report exactly the recorded
     /// identity, a missing one included. A connected identityless host whose
     /// probe reports an identity is refused without acting on the host; the
     /// same host whose probe also reports none plans as before. The refusal
@@ -9037,7 +9035,7 @@ if gate.exists():
     }
 
     /// Why this matters: the session check at planning can go stale while
-    /// the confirmation sits on screen, and SPEC.md requires it to hold at
+    /// the confirmation sits on screen, and R-SJSYW requires it to hold at
     /// confirmation, before anything is removed.
     ///
     /// Spec: a session that starts between planning and confirmation fails
@@ -10387,7 +10385,7 @@ if gate.exists():
     /// exists, and provisioning used to run it on the user's shared
     /// directories (the systemd user-unit directory, a registered binary's
     /// bin directory, possibly `$HOME`), turning a private `0700` directory
-    /// world-readable. SPEC.md lets provisioning enforce modes only on
+    /// world-readable. R-AQTS5 lets provisioning enforce modes only on
     /// directories dedicated to Farhelm. For both executor branches (the
     /// remote one's shell command runs locally here): an existing shared
     /// directory keeps its mode, a missing one is created with the plan's
@@ -10789,7 +10787,7 @@ if gate.exists():
     /// removal, which deletes the `farhelm` that stops them, must still
     /// finish. The step runs the
     /// installed `farhelm`'s stop command, whose exit status 0 is the only
-    /// proof (SPEC_impl.md, "Terminal host"); an older `farhelm` that lacks
+    /// proof (R-MAH6H); an older `farhelm` that lacks
     /// the command answers 2, which must not read as success. An empty
     /// `hosts` still runs the command: the command's contract has callers
     /// decide by whether `hosts` exists and judges its contents itself.

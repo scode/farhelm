@@ -4,7 +4,7 @@
 //! (`farhelm-grid-model`). [`TerminalView`] owns that model, because a terminal's grid is bulk data streamed for this
 //! one attachment, not shared store state. It is deliberately uncached and notifies itself: a terminal's inputs are its
 //! whole grid, which cannot go through the cache wrapper's computed-inputs comparison, and the terminal is the one
-//! view that must redraw on every output it shows (SPEC_impl.md, "The store, and how views redraw"). Every change goes
+//! view that must redraw on every output it shows (R-WZMRH). Every change goes
 //! through a method here that decides whether the screen changed and notifies, so a missed notification cannot leave a
 //! stale grid on screen.
 //!
@@ -69,7 +69,7 @@ enum SelectionModifier {
 }
 
 impl SelectionModifier {
-    /// Option on macOS and Shift on Linux, as specified for terminal selection in SPEC.md.
+    /// Option on macOS and Shift on Linux, as R-D132T specifies for terminal selection.
     fn for_platform(platform: Platform) -> Self {
         match platform {
             Platform::Mac => Self::Option,
@@ -95,7 +95,7 @@ impl SelectionModifier {
 
 /// The terminal's text size in whole points, within the old app's range.
 ///
-/// Only whole sizes from 9 to 28 ever reach the text system (SPEC_impl.md's glyph-atlas rule): GPUI never evicts a
+/// Only whole sizes from 9 to 28 ever reach the text system (R-WNZFC, the glyph-atlas rule): GPUI never evicts a
 /// rasterized glyph, so each distinct size a terminal is drawn at stays in memory for the app's life, and a bounded set
 /// of sizes bounds what zooming adds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -310,7 +310,7 @@ enum ShownRow {
 }
 
 /// The notice line's words above history that recovery lost part of (`TRIMMED_TEXT` in grid-terminal.js at the
-/// reference commit; SPEC.md, "Terminal experience").
+/// reference commit; R-RVW58).
 pub(crate) const TRIMMED_TEXT: &str = "Some earlier output could not be recovered";
 
 /// The local selection's opacity over the terminal's white (`SELECTION_COLOR`, `rgba(255, 255, 255, 0.3)`, in

@@ -213,12 +213,12 @@ pub(crate) fn push_registry_failure(helm: &mut FakeHelm, order: &[&str]) {
 
 // ---- Reads ---------------------------------------------------------------------------------------------------------
 
-/// Why this matters: SPEC.md has the count event-driven, with no poll for idle hosts, and the old app read a host only
-/// on its connection's first sight, its trash epoch moving, or a new connection; a read on every push would load every
-/// host's supervisor whenever any session changed. Specified: on the first snapshot each connected host is read once,
-/// without sizes, on its connection, and the unreachable host not at all; once answered, a push that leaves every epoch
-/// alone reads nothing; a push that moves `build-box`'s epoch reads `build-box` alone; a new connection of the local
-/// host reads it again.
+/// Why this matters: R-HHXP7 and R-BYVTG have the count event-driven, with no poll for idle hosts, and the old app read
+/// a host only on its connection's first sight, its trash epoch moving, or a new connection; a read on every push would
+/// load every host's supervisor whenever any session changed. Specified: on the first snapshot each connected host is
+/// read once, without sizes, on its connection, and the unreachable host not at all; once answered, a push that leaves
+/// every epoch alone reads nothing; a push that moves `build-box`'s epoch reads `build-box` alone; a new connection of
+/// the local host reads it again.
 #[gpui::test]
 fn reads_follow_each_hosts_connection_and_trash_epoch_only(cx: &mut TestAppContext) {
     let (mut helm, _, cx) = open_button(cx, vec![hosts(&[local(), remote(), down()])]);
@@ -281,11 +281,11 @@ fn reads_follow_each_hosts_connection_and_trash_epoch_only(cx: &mut TestAppConte
     );
 }
 
-/// Why this matters: SPEC.md: "The window rechecks only hosts that last reported active removal, every few seconds
-/// until they report completion; no poll runs for idle hosts." Specified, with the local host freeing space and
-/// `build-box` idle: nothing is read before the recheck is due; at three seconds the local host alone is read; a
-/// listing still reporting removal is rechecked three seconds later; one that no longer reports it rights the can, and
-/// nine more seconds read nothing.
+/// Why this matters: R-HHXP7: "The window rechecks only hosts that last reported active removal, every few seconds, and
+/// idle hosts are not polled"; "a listing that reports completion ends the rechecks". Specified, with the local host
+/// freeing space and `build-box` idle: nothing is read before the recheck is due; at three seconds the local host alone
+/// is read; a listing still reporting removal is rechecked three seconds later; one that no longer reports it rights
+/// the can, and nine more seconds read nothing.
 #[gpui::test]
 fn only_a_host_freeing_space_is_rechecked_until_it_reports_completion(cx: &mut TestAppContext) {
     let (mut helm, button, cx) = open_button(cx, vec![hosts(&[local(), remote()])]);
@@ -341,9 +341,9 @@ fn only_a_host_freeing_space_is_rechecked_until_it_reports_completion(cx: &mut T
     assert!(take(&mut helm).is_empty(), "no recheck for an idle host");
 }
 
-/// Why this matters: SPEC.md: "A failed read retains the last removal report rather than implying that removal
-/// finished". A timeout spends the full host-wait bound, so the app waits for fresh evidence before asking again
-/// (the other-dialogs area's coordinator's decision of 2026-11-15). Specified, with the local host freeing space: its
+/// Why this matters: R-P4KQX: "A failed trash read keeps the last removal report instead of implying removal finished".
+/// A timeout spends the full host-wait bound, so the app waits for fresh evidence before asking again (the
+/// other-dialogs area's coordinator's decision of 2026-11-15). Specified, with the local host freeing space: its
 /// recheck read answered with a failure keeps the can over, and well past the recheck interval nothing more is read;
 /// once the helm pushes the host's moved trash epoch, the host is read again.
 #[gpui::test]
@@ -385,7 +385,7 @@ fn a_failed_recheck_ends_the_rechecks_until_the_trash_epoch_moves(cx: &mut TestA
     );
 }
 
-/// Why this matters: the trash reads are this window's own state, which SPEC_impl.md has a reset drop with everything
+/// Why this matters: the trash reads are this window's own state, which R-PFA82 has a reset drop with everything
 /// else the UI session held; a listing or removal report carried into the new session would show the old connection's
 /// trash as current. Specified: with the local host's listing in and its removal reported, a broken and reopened channel
 /// reads each connected host once for the new session, and until those answer nothing is counted and the can is
@@ -542,11 +542,11 @@ fn a_staged_hosts_trash_is_never_read_and_never_deleted_from(cx: &mut TestAppCon
 // ---- The can -------------------------------------------------------------------------------------------------------
 
 /// Why this matters: the can is how the user sees, without opening anything, whether archived checkouts take space on
-/// reachable hosts (SPEC.md: "an outline can when empty and an open-lid can and count when it holds checkouts on
-/// reachable hosts"), and an unread host must not make a partial count look complete. Specified: before any answer
-/// the button names a known count with hosts unchecked, can outlined; with both hosts' listings empty it is "empty";
-/// with three checkouts across them the can is open and named "3 archived checkouts"; an unreachable host's archives
-/// are never counted.
+/// reachable hosts (R-G6BXJ: "Trash shows an outline can when empty, and an open-lid can with a count when it holds
+/// checkouts on reachable hosts"), and an unread host must not make a partial count look complete. Specified: before
+/// any answer the button names a known count with hosts unchecked, can outlined; with both hosts' listings empty it is
+/// "empty"; with three checkouts across them the can is open and named "3 archived checkouts"; an unreachable host's
+/// archives are never counted.
 #[gpui::test]
 fn the_can_is_outlined_when_empty_and_open_with_a_count_when_full(cx: &mut TestAppContext) {
     let (mut helm, button, cx) = open_button(cx, vec![hosts(&[local(), remote(), down()])]);
@@ -584,7 +584,7 @@ fn the_can_is_outlined_when_empty_and_open_with_a_count_when_full(cx: &mut TestA
     assert!(count, "the count is drawn beside the can");
 }
 
-/// Why this matters: SPEC.md has the can turn upside down and bob while space is freed, but stand still, upside down,
+/// Why this matters: R-G5X23 has the can turn upside down and bob while space is freed, but stand still, upside down,
 /// under Reduce Motion, and the ticker caps animation at ten ticks a second. Specified: the bob's steps over one second
 /// are the old keyframes' (up three pixels and back, eight steps). Turning on reduced motion while the can is lifted
 /// sets it down, still upside down, and leaves the ticker's count still.
@@ -628,11 +628,11 @@ fn the_can_bobs_while_space_is_freed_and_stands_still_under_reduced_motion(
     );
 }
 
-/// Why this matters: SPEC.md, "Managed checkouts": "The session list's header places Trash, Templates and New in that
-/// order", and "Session list" makes them compact icon buttons beside the title, which the heading draws as one
-/// right-aligned group of 24-pixel controls. Specified, in the main window over one connected host holding one archived
-/// checkout: the Trash button is drawn right of the order title and left of Templates, as high as Templates (24
-/// pixels) with its top level with Templates', and named for what the trash holds.
+/// Why this matters: R-Y1W84: "The session list header places Trash, Templates and New in that order", and
+/// R-E2SJQ makes them compact icon buttons beside the title, which the heading draws as one right-aligned group of
+/// 24-pixel controls. Specified, in the main window over one connected host holding one archived checkout: the Trash
+/// button is drawn right of the order title and left of Templates, as high as Templates (24 pixels) with its top level
+/// with Templates', and named for what the trash holds.
 #[gpui::test]
 fn the_list_heading_places_trash_before_templates(cx: &mut TestAppContext) {
     let (mut helm, _connection) = started(cx);
@@ -680,7 +680,7 @@ fn the_list_heading_places_trash_before_templates(cx: &mut TestAppContext) {
 
 /// Why this matters: the operation store's two cross-area sets decide what a launch and a host registry change wait
 /// for, and `operations.rs` asks the PR that adds a kind of work to pin its answers in its own tests. A trash delete
-/// neither starts a session nor changes the registry, so neither side may refuse while one runs (SPEC.md: "Trash
+/// neither starts a session nor changes the registry, so neither side may refuse while one runs (R-1BFZ9: "Trash
 /// deletes do not block other actions"). Specified: `Work::TrashDelete` is in neither set.
 #[test]
 fn a_trash_delete_neither_creates_a_session_nor_changes_the_registry() {

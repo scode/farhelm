@@ -131,11 +131,11 @@ fn the_entrance_curve_is_css_ease_out() {
     }
 }
 
-/// SPEC.md's quick-launch pill appears with a short fade, the old `launch-sequence-enter 200ms ease-out`. The fade must
-/// end where the element would be without it, or the pill stays see-through. Specified: an element drawn through
-/// `entrance` starts transparent, is about two thirds of the way in at half the time (the curve's 0.68, give or take
-/// the test clock's jitter, against 0.5 for a linear fade), and ends at exactly its own opacity: fully opaque for an
-/// element that sets none, half for one that sets half.
+/// The quick-launch pill (R-CST41, R-20AN9) appears with a short fade, the old `launch-sequence-enter 200ms ease-out`.
+/// The fade must end where the element would be without it, or the pill stays see-through. Specified: an element drawn
+/// through `entrance` starts transparent, is about two thirds of the way in at half the time (the curve's 0.68, give or
+/// take the test clock's jitter, against 0.5 for a linear fade), and ends at exactly its own opacity: fully opaque for
+/// an element that sets none, half for one that sets half.
 #[gpui::test]
 fn an_entrance_fades_in_on_the_old_curve_and_ends_at_the_elements_own_opacity(
     cx: &mut TestAppContext,
@@ -185,7 +185,7 @@ fn an_entrance_fades_in_on_the_old_curve_and_ends_at_the_elements_own_opacity(
     );
 }
 
-/// SPEC.md: the pill's entrance never loops, and SPEC_impl.md allows GPUI's animation only for one-shot transitions,
+/// R-CST41: the pill's entrance never loops, and R-3Z621 allows GPUI's animation only for one-shot transitions,
 /// because an animation that keeps asking for frames redraws the window at the display's rate for as long as it is
 /// drawn. Specified: once the entrance's time has passed, the frame it asked for draws it opaque and it asks for no
 /// further frame; a later redraw, long after, draws it opaque again without starting over and still asks for none.
@@ -427,7 +427,7 @@ fn last_border_alpha(seen: &Rc<RefCell<Vec<gpui::StyleRefinement>>>) -> f32 {
         .map_or(f32::NAN, |color| color.a)
 }
 
-/// SPEC.md: the escalation banner "slides down", the old `translateY(-12px)` to 0 over 200 ms. GPUI cannot transform a
+/// R-2456G: the escalation banner "slides down", the old `translateY(-12px)` to 0 over 200 ms. GPUI cannot transform a
 /// quad, so the slide is a `top` offset. Specified: drawn through `slide_down`, an element starts 12 pixels up, is
 /// part way down at half the time, and ends at 0 asking for no further frame.
 #[gpui::test]
@@ -490,7 +490,7 @@ fn under_reduced_motion_the_banner_does_not_slide(cx: &mut TestAppContext) {
     assert_eq!(next_frame(cx), 0, "the original slide has elapsed");
 }
 
-/// SPEC.md: the permission control's thick red outline "fades after about two and a half seconds", and "Reduced motion
+/// R-2456G: the permission control's thick red outline "fades after about two and a half seconds", and "Reduced motion
 /// replaces slide and fade with a static outline while the banner is shown". Specified: drawn through `outline_fade`,
 /// an element's border starts fully colored, is part transparent at half the time, and ends transparent.
 #[gpui::test]

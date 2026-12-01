@@ -64,12 +64,12 @@ fn reasons(warning: &Option<LinkWarning>) -> Vec<WarningReason> {
 
 use WarningReason::{Credentials, Disguised, Hidden, Incomplete, Mismatch};
 
-/// A web address anywhere in a label is a claim about where the link goes, also when the label wraps: prose before
-/// it, a ticket number glued to it or a scheme-less host don't make it descriptive text (SPEC.md's terminal links
-/// paragraph). This replaces the old rule that a label was an address only when the whole of it looked like one, under
-/// which a spoof could hide behind one word. Spec: each label, soft-wrapped over two rows of one explicit hyperlink,
-/// warns from either row against another site, quoting the address it mentions and the whole label with the wrap
-/// joined; against the address it names, it is quiet.
+/// A web address anywhere in a label is a claim about where the link goes, also when the label wraps: prose before it,
+/// a ticket number glued to it or a scheme-less host don't make it descriptive text (R-4880G). This replaces the old
+/// rule that a label was an address only when the whole of it looked like one, under which a spoof could hide behind
+/// one word. Spec: each label, soft-wrapped over two rows of one explicit hyperlink, warns from either row against
+/// another site, quoting the address it mentions and the whole label with the wrap joined; against the address it
+/// names, it is quiet.
 #[test]
 fn a_wrapped_program_label_warns_on_an_address_anywhere_in_it() {
     let columns = 20;
@@ -171,7 +171,7 @@ fn quoting_an_address_keeps_the_original_label_in_mismatch_warnings() {
 /// would show no warning while the bare row names another place. Spec: `<https://example.test/>` above
 /// `https://other.test/`, one explicit hyperlink to `https://example.test/` on two hard rows, warns from both rows,
 /// naming `https://other.test/`. The old answer for the first row, quiet, came from judging that row alone; the label is
-/// now judged whole from every row (SPEC.md), so both rows show the same warning.
+/// now judged whole from every row (R-CS2FZ), so both rows show the same warning.
 #[test]
 fn a_bare_address_row_beside_a_bracketed_one_keeps_its_claim() {
     let bracketed = "<https://example.test/>";
@@ -701,7 +701,7 @@ fn concealing_a_program_link_suffix_rechecks_the_visible_label() {
 }
 
 /// A row that shows nothing of the hyperlink ends the visible label walk, and it is no evidence of hidden text: that is
-/// how conceal always worked, and text too faint to read works the same (an accepted gap, SPEC.md). It stays in the
+/// how conceal always worked, and text too faint to read works the same (an accepted gap, R-6KVKF). It stays in the
 /// evidence boundary so revealing it can extend the link, and another visible row carrying the same tag beyond it stays
 /// outside the comparison. Spec: for each way of putting text out of sight, `https://example.test/x` above an
 /// out-of-sight row and `unrelated`, one explicit hyperlink to that address, is quiet from row 0.
@@ -1189,7 +1189,7 @@ fn same_hover_on_every_row(grid: &GridModel, rows: usize) -> Option<LinkWarning>
     first
 }
 
-/// How a hyperlink continued over rows is read, row by row of SPEC.md's examples: a soft wrap always joins; a row that
+/// How a hyperlink continued over rows is read (R-6P3VV), row by row: a soft wrap always joins; a row that
 /// starts with an address (after punctuation only) is a new item, so the break before it separates like a space; any
 /// other break joins, so a host or path a program broke over rows is judged whole. A label that mismatches read that
 /// way warns only if it also mismatches with every break joined. These are the cases that decided the rule: each one

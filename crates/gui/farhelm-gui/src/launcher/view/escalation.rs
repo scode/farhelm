@@ -1,13 +1,14 @@
 //! The permission-escalation banner: the red band across the top of the launcher when an agent switch made the shown
 //! permission more dangerous by itself, with Undo and Dismiss, and the permission control's red outline beside it.
 //!
-//! SPEC.md, "Creation": "When an agent switch automatically makes the shown permission more dangerous, a red banner
+//! R-2456G: "When an agent switch automatically makes the shown permission more dangerous, a red banner
 //! slides down across the top of the launcher, naming both modes and explaining that the new agent does not support the
 //! previous mode. Undo restores the draft before the switch; dismiss closes the banner. The banner lasts about eight
 //! seconds, paused while hovered or focused, and is announced to screen readers. The permission control gets a thick red
-//! outline that fades after about two and a half seconds. Reduced motion replaces slide and fade with a static outline
-//! while the banner is shown." Ported from the old launcher's `.permission-escalation-banner` (`list/create_form.rs`
-//! and `assets/app.css` at reference commit `24bc0580`). Here's the TLDR:
+//! outline that fades after about two and a half seconds. Under reduced motion the banner does not slide, and the
+//! outline stays, without fading, for as long as the banner shows." Ported from the old launcher's
+//! `.permission-escalation-banner` (`list/create_form.rs` and `assets/app.css` at reference commit `24bc0580`). Here's
+//! the TLDR:
 //!
 //! - **What raises it** is the draft's to say ([`Edit::escalation`], and a template batch's, judged once per batch):
 //!   only an agent switch the user did not aim at the permission, and only a move to a more dangerous group. The view
@@ -18,8 +19,8 @@
 //!   its time running out take it away.
 //! - **Its time** is eight seconds of being shown, counted by a ticker deadline. Hovering it, or focus on its Undo or
 //!   Dismiss, stops the count; the rest of the eight seconds resumes when both end. Unlike the old one it does not stop
-//!   while the window is inactive: the ticker's deadlines fire on time whether or not the window is active (SPEC_impl.md,
-//!   "Animation time: the ticker"; a recorded deviation).
+//!   while the window is inactive: the ticker's deadlines fire on time whether or not the window is active (R-2HHWP; a
+//!   recorded deviation).
 //! - **Its motion** goes through the component layer's one-shot transitions, keyed on the banner's generation, so a new
 //!   banner plays both again: the slide down, and the outline's fade. Under reduced motion there is no slide, and the
 //!   outline stays, unfaded, for as long as the banner shows.

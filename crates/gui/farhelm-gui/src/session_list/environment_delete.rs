@@ -1,13 +1,12 @@
 //! The Delete of a session in a disposable environment (a Tensorlake sandbox or a Podman container Farhelm made for
 //! it): which of its two Deletes a click asks, what each question says and sends, and how the helm's answer settles.
 //!
-//! SPEC.md, "Sandbox sessions" and "Container sessions": only the Farhelm inside the environment knows which sessions it
-//! holds, so no Delete decides from this window's list that a session is the last. Ported from the old app at the
-//! reference commit `24bc0580`: `sandbox_sessions.rs` (`DeleteScope`, `delete_scope`), `api/sandbox_sessions.rs`
-//! (`delete_in_environment` and its reply classes), the row's and the header's environment Delete questions in
-//! `list/row.rs` and `session_view.rs`, and `list/view.rs` (`admit_delete`, `unasked_follow_up`, `delete_kept_text`).
-//! The words are the provider's ([`crate::environment_ui::ProviderUi`]); nothing here names a provider. Here's the
-//! TLDR of the rules:
+//! R-CNY1E: only the Farhelm inside the environment knows which sessions it holds, so no Delete decides from this
+//! window's list that a session is the last. Ported from the old app at the reference commit `24bc0580`:
+//! `sandbox_sessions.rs` (`DeleteScope`, `delete_scope`), `api/sandbox_sessions.rs` (`delete_in_environment` and its
+//! reply classes), the row's and the header's environment Delete questions in `list/row.rs` and `session_view.rs`, and
+//! `list/view.rs` (`admit_delete`, `unasked_follow_up`, `delete_kept_text`). The words are the provider's
+//! ([`crate::environment_ui::ProviderUi`]); nothing here names a provider. Here's the TLDR of the rules:
 //!
 //! - **Two lanes** ([`Lane`]). The session lane asks the environment's own Farhelm to delete this session and, if no
 //!   other session remains, to seal the environment, which the helm then destroys
@@ -29,7 +28,7 @@
 //!   "unasked" (next rule); the reverse, a whole-lane answer becoming a session Delete, cannot happen, and neither can
 //!   the whole lane without its own answer.
 //! - **Always asked.** Neither question is ever skipped, whatever Skip session confirmations says and even for a
-//!   session with nothing alive (SPEC.md: "Delete's confirmations are never skipped"). Each states its lane's
+//!   session with nothing alive (R-KZ5JW: an environment session's Delete is never skipped). Each states its lane's
 //!   consequence and then the environment's own name (" sandbox: <name>"), then the session's quoted title, and no
 //!   managed-checkout line, since an environment's checkouts go with it or are discarded. The row menu's and the
 //!   header's Delete help name the lane a click would ask in ([`help`]).
@@ -48,14 +47,14 @@
 //!   store's [`Settled::user_moved_on`]), and only the helm's own marker does that, never its words. Any other refusal
 //!   stays on the session's key, which the row and the header show as any Delete refusal.
 //! - **No trash cue.** An environment Delete never archives a checkout, so it never plays the archive cue, and the
-//!   whole lane's reply carries no notice to show (SPEC.md: whole-environment deletion "produces no archive cue or
+//!   whole lane's reply carries no notice to show (R-0KDNY: whole-sandbox deletion "shows no archive cue or
 //!   not-archived notice").
 //!
-//! The 20-second bound changed three things the old app did, as SPEC.md now says (decided by the GPUI migration's
-//! orchestrator on 2026-11-16): a session-lane Delete still unanswered at the bound does not offer the whole lane at
-//! once (the next click does, once the host reads not connected); a success after the bound shows no "stays" count;
-//! and a whole-lane failure after the bound reaches only the helm's log. While the environment stays connected but its
-//! Farhelm does not answer, Hosts' Delete sandbox is the way out.
+//! The 20-second bound changed three things the old app did, as CONTRACT/environments-sandbox-sessions.md now says
+//! (decided by the GPUI migration's orchestrator on 2026-11-16): a session-lane Delete still unanswered at the bound
+//! does not offer the whole lane at once (the next click does, once the host reads not connected); a success after the
+//! bound shows no "stays" count; and a whole-lane failure after the bound reaches only the helm's log. While the
+//! environment stays connected but its Farhelm does not answer, Hosts' Delete sandbox is the way out.
 //!
 //! NOTE: An "unasked" answer that arrives after the user moved on opens nothing: the helm's words stay on the row, as a
 //! refusal does, and the next click picks its lane from the hosts read again. Nothing remembers the answer, so if the

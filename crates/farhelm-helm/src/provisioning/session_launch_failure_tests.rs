@@ -452,8 +452,8 @@ async fn cold_container_launch_success_establishes_real_task_and_session_premise
     f.commands.assert_ownership_accounted().await;
 }
 
-/// A cold container launch's progress says SPEC.md's container words
-/// ("Container sessions"): **Preparing <recipe> on <host>…**, **Creating a
+/// A cold container launch's progress says R-778KG's container words:
+/// **Preparing <recipe> on <host>…**, **Creating a
 /// <recipe> container on <host>…** and **Starting Farhelm in the container…**,
 /// with the place host named as Hosts shows it (its alias, not its
 /// destination), under the step ids every provider shares. Why: the

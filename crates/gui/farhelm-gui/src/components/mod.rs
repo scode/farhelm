@@ -1,6 +1,6 @@
 //! The component layer: every control the GUI draws, built so that the old app's coverage rules hold by construction.
 //!
-//! SPEC_impl.md, "The component layer and theme": a control's constructor takes its label, its hover help and its
+//! R-NJES0: a control's constructor takes its label, its hover help and its
 //! accessibility role, so a control without them does not compile. The old app checked "every control has hover help"
 //! with a browser test that walked the page; here the type does it, and the test bridge reads the same role and label
 //! to find controls. Colors come only from theme tokens ([`crate::theme`]), and hover help is drawn by the layer
@@ -11,7 +11,7 @@
 //! builds). Buttons, the select and the dialog frame are plain GPUI, which matches the old stylesheet's
 //! control tiers exactly and keeps Kit's own focus and overlay machinery out of them (Kit's `Select` draws its own
 //! dropdown, which only the layer manager may). Outside this module Kit appears
-//! only where SPEC_impl.md allows it: its `Root` around the window (the bootstrap and the screenshot goldens) and the
+//! only where R-BN6N3 allows it: its `Root` around the window (the bootstrap and the screenshot goldens) and the
 //! projection of Farhelm's tokens onto Kit's theme (the theme module), which Kit's input reads.
 //!
 //! Some modules here draw no control. Drawing-only pieces such as `pulse`, `menu_separator`, `spinner`, `status_card`
@@ -140,7 +140,7 @@ pub(crate) fn capitalize_validation(mut reason: String) -> String {
 /// What a control says when the user hovers it, moves keyboard focus onto it, or asks assistive technology about it.
 ///
 /// Every control has one: the layer manager shows it as a tooltip on hover and on keyboard focus ([`with_hover_help`]),
-/// and it doubles as the control's accessible description. SPEC_impl.md lets a control that already shows its
+/// and it doubles as the control's accessible description. R-XWXS5 lets a control that already shows its
 /// explanation beside itself (a menu item with a description line) count that text as its hover help instead. That
 /// form is not built: [`MenuItem`], the first control to draw such a description, takes a tooltip as well and makes its
 /// description line its accessible description.
@@ -149,7 +149,7 @@ pub(crate) fn capitalize_validation(mut reason: String) -> String {
 /// ([`HoverHelp::sentence`]), or several such sentences as paragraphs ([`HoverHelp::paragraphs`], for help such as the
 /// agent mark's and the permission shield's, which runs past the short tooltip's eight lines). A host value goes in
 /// only as a sentence. Help formatted from [`HostText::raw`](crate::host_text::HostText::raw) would reach the screen
-/// unescaped and with its direction unisolated, which SPEC_impl.md, "Host-supplied text", rules out; `tooltip` takes
+/// unescaped and with its direction unisolated, which R-95RYK rules out; `tooltip` takes
 /// any string, so that is held by review rather than by the type, as for a dialog's title. Rich help that is not
 /// words, the session row's summary card, is a view of the caller's on a card of fixed width ([`HoverHelp::card`]).
 ///
@@ -185,10 +185,10 @@ impl HoverHelp {
     }
 
     /// Help in paragraphs, one per sentence, for help whose closing sentences must stay visible (the agent mark's and
-    /// the permission shield's, as SPEC.md's "Session list" describes them: the agent, what its permission means and
-    /// the caveat after it, the stored command). The tooltip is the old app's paragraph help: up to 440 pixels wide
-    /// rather than 280, a blank line's gap between paragraphs, and no eight-line cut ([`Help::Paragraphs`] has the
-    /// old values and where they come from).
+    /// the permission shield's, as CONTRACT/session-status-row.md describes them: the agent, what its permission means
+    /// and the caveat after it, the stored command). The tooltip is the old app's paragraph help: up to 440 pixels wide
+    /// rather than 280, a blank line's gap between paragraphs, and no eight-line cut ([`Help::Paragraphs`] has the old
+    /// values and where they come from).
     ///
     /// Each paragraph is drawn as a [`HostSentence`] is anywhere: one labelled node under its own id, host values
     /// escaped, so the ids must differ from each other. An app-only paragraph is a sentence with only
@@ -423,8 +423,7 @@ pub(crate) type Handler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 ///
 /// The held key is the case that matters most. The key handler skips a held key's repeats, but GPUI arms its click on
 /// a repeat too, so without this filter a held Enter that answered one question would answer the next question its
-/// focus landed on when the key came up, which SPEC.md rules out ("Repeated or composing Enter cannot answer the new
-/// question").
+/// focus landed on when the key came up, which R-9K1CK rules out.
 ///
 /// A screen reader's activation and the test bridge's `click` arrive as pointer presses and releases and still run
 /// `handler`; do not narrow the filter further to catch them. A mouse click whose release had its default prevented is
@@ -447,10 +446,10 @@ pub(crate) fn activate_on_click<E: StatefulInteractiveElement>(
 /// Make Enter and Space activate `element`, the focused control, the way a click does: the key rule the buttons and
 /// menu items share, so they cannot drift apart on it. (The checkbox takes Space only, as a native checkbox did.)
 ///
-/// A held key does not repeat the activation and a modified key (Shift+Enter, say) is not an activation: SPEC.md,
-/// "Repeated or composing Enter cannot answer the new question", whose case is a held Enter that confirmed a question
-/// and would otherwise answer the next one too. The key stops at the control that handled it, so the same press does
-/// not also reach an action bound further up. A disabled control passes `None` and handles no keys.
+/// A held key does not repeat the activation and a modified key (Shift+Enter, say) is not an activation: R-9K1CK, whose
+/// case is a held Enter that confirmed a question and would otherwise answer the next one too. The key stops at the
+/// control that handled it, so the same press does not also reach an action bound further up. A disabled control passes
+/// `None` and handles no keys.
 pub(crate) fn activate_on_enter_or_space<E: InteractiveElement>(
     element: E,
     handler: Option<Handler>,
@@ -477,7 +476,7 @@ pub(crate) type MainAction = Rc<dyn Fn(&mut Window, &mut App)>;
 /// and then runs that action, so a launcher's Enter launches from any of its choices. The segments and chips of a
 /// button group, plain radios, the checkbox and the closed select all go through here, and so do an area's own
 /// controls through [`on_enter_choice`], so they cannot drift apart on it. It is the old launcher's `enter_choice`
-/// (`launch_controls.rs` at reference commit `24bc0580`), which SPEC.md's launcher describes control by control.
+/// (`launch_controls.rs` at reference commit `24bc0580`), which R-YPHS5 describes control by control.
 ///
 /// `apply` is what the choice under focus means: choosing a segment or a tab. A control that shows a value rather than
 /// a pending choice (a radio, a checkbox, a closed select) passes a no-op, so the action runs with the values shown,
@@ -498,7 +497,7 @@ pub(crate) type MainAction = Rc<dyn Fn(&mut Window, &mut App)>;
 /// `enter_choice` ignored modifiers and launched on it.
 ///
 /// A held Enter is the rule's too, and it does nothing but stop there: a held key's repeats neither run the action
-/// again nor reach what holds the control (SPEC.md: "A held Enter never launches"). A composing Enter cannot reach
+/// again nor reach what holds the control (R-9RDJC: "A held Enter never launches"). A composing Enter cannot reach
 /// these controls at all, since none of them has an input handler for an input method to compose into.
 pub(crate) fn enter_choice(
     event: &KeyDownEvent,
@@ -524,7 +523,7 @@ pub(crate) fn enter_choice(
 /// Give an area's own choice control the choice controls' Enter rule ([`enter_choice`]): a plain Enter while it has
 /// focus runs `apply` and then `main`, a held Enter does nothing, and a modified Enter or any other key goes on to the
 /// element's other key listeners. It is for the launcher's Agent and Command tabs, which the launcher draws itself
-/// (SPEC_impl.md, "The component layer and theme"); this layer's controls take the rule through their `on_enter`
+/// (R-XBXJ6); this layer's controls take the rule through their `on_enter`
 /// builders. As with [`enter_choice`], `apply` must write the owner's state directly, because `main` reads it right
 /// after; a choice sent through `window.dispatch_action` would reach `main` too late.
 ///
@@ -600,12 +599,12 @@ fn focus_ring(insets: Edges<Pixels>, ink: theme::Token) -> Div {
 /// they cannot drift apart.
 ///
 /// Use it for a stop that is a place for focus to rest rather than a region to scroll: a session pane's interrupted
-/// card, which is home while it shows (SPEC.md, "Where focus rests"). The handle is the caller's, made with
+/// card, which is home while it shows (R-KE5VJ). The handle is the caller's, made with
 /// `.tab_stop(true)`, because such a stop must be able to be home before it is first drawn: the pane makes the card
 /// home ([`focus::set_home`]) as it learns the card is to show, and a handle kept in the stop's element state would not
 /// exist until the card's first frame. Focus reaches it once a frame draws it, since the coordinator gives no focus to
 /// a home the frame on screen does not draw. Use [`scroll_stop`] instead for a region whose content scrolls and holds
-/// nothing focusable (SPEC.md, "Reaching everything by keyboard"), whose handle is its own, or [`scroll_stop_on`] for
+/// nothing focusable (R-A06TZ), whose handle is its own, or [`scroll_stop_on`] for
 /// such a region that is also where focus rests.
 ///
 /// It makes nothing focusable but `focus` and draws nothing focusable inside the stop. Controls the caller draws inside
@@ -719,8 +718,7 @@ pub(crate) fn scroll_stop_on(
 /// would refuse its keys anyway, since they are its own only while it holds focus itself): without it, a question's
 /// text scrolled above view stays there while one of its answers holds focus, and a long dialog body stays where it
 /// is while a control near its top does. Every dialog's body takes it, as do, among others, the notices given their
-/// stop and an anchored question's card (SPEC_impl.md, "The component layer and theme", has the rule and its
-/// exceptions).
+/// stop and an anchored question's card (R-4QMTF has the rule and its exceptions).
 ///
 /// Only those four keys, and only unmodified: a narrower port than WebKit, which also scrolled on Up and Down from a
 /// focused button. The arrows are left out because some controls pass them on rather than stopping them (a closed

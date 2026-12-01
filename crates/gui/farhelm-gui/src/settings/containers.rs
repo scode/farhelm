@@ -2,9 +2,9 @@
 //! **Containers not on this helm**, the containers this helm owns that no completed session on it holds, each with a
 //! confirmed Delete.
 //!
-//! SPEC.md, "Container sessions" ("Settings → Containers shows probe status per host and a refreshable **Containers not
-//! on this helm** list with confirmed Delete and retryable failure"); SPEC_impl.md, "Podman places, creation and
-//! images". Ported from the old app's `ContainersSettings` (`containers_settings.rs`, with the routes in
+//! R-DNXMR ("Settings → Containers shows probe status per host and a refreshable **Containers not on this helm** list
+//! with confirmed Delete and retryable failure"); `crates/farhelm-helm/src/environment/INTERNALS.md` (Podman places,
+//! creation and images). Ported from the old app's `ContainersSettings` (`containers_settings.rs`, with the routes in
 //! `api/environments.rs`) and its look from the `.host-settings-section` and `.recipe-row` rules in `app.css`, all at
 //! reference commit `24bc0580`. Here's the TLDR of its rules:
 //!
@@ -307,7 +307,7 @@ impl Containers {
             Tier::Neutral,
         ))
         .loud()
-        // Deleting a container cannot be undone (SPEC.md, "Opening and closing": focus starts on Cancel then).
+        // Deleting a container cannot be undone (R-4PAGG: focus starts on Cancel then).
         .starts_on_cancel();
         self.question = Some(prompt::ask_inline(
             question,

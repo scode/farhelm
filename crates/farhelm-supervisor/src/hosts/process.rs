@@ -442,8 +442,7 @@ pub enum TerminateError {
 /// each signal, so a pid that changed hands while it was being checked is
 /// never signalled. The pid could still pass to another process between the
 /// last check and a signal, the same short window the session sweep accepts
-/// (SPEC_impl.md, "Process-number reuse inside a short window is
-/// accepted"); SIGCONT follows SIGTERM without a check of its own.
+/// (R-AZJV7); SIGCONT follows SIGTERM without a check of its own.
 ///
 /// `socket` is compared, made absolute, with the command line's last
 /// argument, byte for byte; pass the path the host was started with (a

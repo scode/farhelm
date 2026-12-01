@@ -1,10 +1,10 @@
 //! The host menu's connection remedies: Retry, which tries a host's connection again now, and Adopt, which accepts the
 //! identity a reinstalled or replaced host reports.
 //!
-//! SPEC.md, "Topology": "If a destination turns out to present a different identity than recorded ... the helm says so
-//! and asks whether to adopt the new host or fix the destination — it never silently merges", adopting "resets all five
-//! permissions to asking", and an entry that reaches a machine another entry holds asks the user "to remove that entry
-//! or change this one's destination and then press Retry". Ported from the old app's `on_retry` and `on_adopt`
+//! R-NEN0F: "If a destination presents a different identity than recorded, the helm says so and asks whether to adopt
+//! the new host or fix the destination; it never silently merges", adopting "resets all five permissions to asking"
+//! (R-NQMYN), and an entry that reaches a machine another entry holds asks the user "to remove that entry or change
+//! this one's destination and then press Retry" (R-JWFRY). Ported from the old app's `on_retry` and `on_adopt`
 //! (`hosts.rs`) and `retry_host` and `adopt_host` (`api.rs`), at reference commit `24bc0580`. Here's the TLDR of its
 //! rules:
 //!

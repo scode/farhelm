@@ -96,16 +96,16 @@ pub(crate) enum TeardownError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CheckoutDisposition {
     /// Move it into its root's trash, where the user can get it back
-    /// (SPEC.md "Managed checkouts"): every ordinary Delete.
+    /// (R-08S7B): every ordinary Delete.
     Archive,
     /// Remove it without offering it back: a Delete of one session in a
-    /// disposable environment that keeps the environment (SPEC.md, "Sandbox
-    /// sessions"). Moved into the trash by the same checked rename an
-    /// archive uses, so every safety check still decides whether the folder
-    /// moves, with its removal journaled in the same transaction that
-    /// removes the session, so no committed state (and no trash listing, and
-    /// no crash) ever offers it back as an ordinary archive; the rename and
-    /// queueing on the trash remover follow under the same admission.
+    /// disposable environment that keeps the environment (R-NZZMZ). Moved
+    /// into the trash by the same checked rename an archive uses, so every
+    /// safety check still decides whether the folder moves, with its removal
+    /// journaled in the same transaction that removes the session, so no
+    /// committed state (and no trash listing, and no crash) ever offers it
+    /// back as an ordinary archive; the rename and queueing on the trash
+    /// remover follow under the same admission.
     Discard,
     /// Leave it unarchived and say nothing: the last session of an
     /// environment that is about to be destroyed with everything in it.
@@ -653,7 +653,7 @@ impl Supervisor {
             // including the failure to LIST them: an unreadable directory is not evidence
             // there was nothing in it.
             remove_launch_artifacts_for_session(&self.state_dir, session_id).await?;
-            // SPEC.md: "attachment files are removed when their
+            // R-A24HN: "attachment files are removed when their
             // session is deleted". DETACHED here (an atomic
             // rename into the reserved quarantine directory) and
             // actually removed after the row is gone, which is
@@ -689,7 +689,7 @@ impl Supervisor {
                         // window): an explicit Delete retires the record
                         // without moving the unknown directory — no
                         // rename, no adoption. The user is told, not just
-                        // the log (SPEC.md "Managed checkouts": Delete
+                        // the log (R-74JV4: Delete
                         // names the preserved path), and a path that could
                         // not be checked is reported as such rather than
                         // read as absent.
@@ -739,7 +739,7 @@ impl Supervisor {
                         let registry = self.store.working_copy_rows().await.map_err(|e| {
                             format!("reading the registry for the reference check: {e:#}")
                         })?;
-                        // Archiving never blocks Delete (SPEC.md "Managed checkouts", confirmed
+                        // Archiving never blocks Delete (R-0H21T, confirmed
                         // 2026-09-28). When the checkout cannot be archived safely, for any reason,
                         // the session is still deleted: the checkout is released from Farhelm's
                         // management, its folder stays where it is, and the reply carries a notice
@@ -939,8 +939,8 @@ impl Supervisor {
         // and runs AFTER `attachments` is released. It is unbounded (a
         // session's uploaded files can be large and many), and that guard
         // serializes attach, input, resize and output flow control for every
-        // session on the host, which must never wait on a Delete (SPEC.md
-        // "Waiting between operations on one host"). Nothing here can race an
+        // session on the host, which must never wait on a Delete (R-R9RPJ).
+        // Nothing here can race an
         // `Attach`: the row and the map entry are already gone.
         if let Some(gate) = self.seams.faults.deleted_session_cleanup_gate() {
             gate().await;
@@ -1050,7 +1050,7 @@ impl Supervisor {
     ///
     /// `Err` carries what the user is told, not a failure of the Delete: the
     /// caller releases the checkout and completes the Delete with a notice
-    /// (SPEC.md "Managed checkouts": archiving never blocks deleting its
+    /// (R-0H21T: archiving never blocks deleting its
     /// session). Every safety check that used to fail the Delete still
     /// decides whether the folder is MOVED: the move happens only when the
     /// root and the checkout still match what was recorded and no other
@@ -1479,9 +1479,9 @@ mod tests {
     /// Why it matters: that guard serializes attach, input, resize and output
     /// flow control for every session on the host, and the file removal is
     /// unbounded, so doing it under the guard froze every other session's
-    /// terminal for as long as a large deletion took (SPEC.md "Waiting between
-    /// operations on one host"). Specified: when Delete reaches its file
-    /// cleanup the guard is already free, and the Delete then completes.
+    /// terminal for as long as a large deletion took (R-R9RPJ). Specified:
+    /// when Delete reaches its file cleanup the guard is already free, and
+    /// the Delete then completes.
     #[farhelm_testtrace::test]
     async fn delete_releases_the_attachments_guard_before_removing_files() {
         let id = uuid::Uuid::new_v4().to_string();
@@ -1585,7 +1585,7 @@ mod tests {
     /// daemon the process sweep cannot see; a manager that stopped answering
     /// (both the startup probe and the one re-probe failed) is no evidence
     /// the scope is gone, so reporting a clean stop would hide survivors
-    /// (SPEC.md "Lifecycle operations"). Specified: with both probes negative
+    /// (R-TMNM3). Specified: with both probes negative
     /// and a recorded scope, `stop_live_agent` returns a sweep failure.
     #[farhelm_testtrace::test]
     async fn stop_refuses_when_a_recorded_scope_cannot_be_checked() {
@@ -1609,8 +1609,8 @@ mod tests {
     /// scope is gone.
     ///
     /// Why it matters: a still-loaded scope may hold a daemon the process sweep
-    /// cannot see, so reporting a clean stop would hide survivors; SPEC.md's
-    /// Lifecycle operations (confirmed 2026-09-28) makes such an operation fail
+    /// cannot see, so reporting a clean stop would hide survivors; R-A2RY0
+    /// (confirmed 2026-09-28) makes such an operation fail
     /// visibly, as Delete already did. Specified: with a scope manager whose
     /// kills never confirm, `stop_live_agent` returns a sweep failure.
     #[farhelm_testtrace::test]
@@ -2391,8 +2391,8 @@ mod tests {
     ///
     /// Why it matters: the final transaction re-proves a missing source before dropping its record,
     /// and the filesystem can change in between (the folder reappears, the root is unmounted).
-    /// Failing there would make an archive outcome block Delete after all, which SPEC.md "Managed
-    /// checkouts" rules out. Specified: settling the last reference to an allocated checkout whose
+    /// Failing there would make an archive outcome block Delete after all, which R-0H21T rules out.
+    /// Specified: settling the last reference to an allocated checkout whose
     /// folder is present (the state a reappeared folder leaves) deletes the session and the record,
     /// leaves the folder untouched, and reports the path as released late.
     #[farhelm_testtrace::test]
@@ -2909,7 +2909,7 @@ mod tests {
         let result = sup
             .teardown_session(&entry, "s-swap", test_admission(&sup).await)
             .await;
-        // Archiving never blocks Delete (SPEC.md "Managed checkouts"):
+        // Archiving never blocks Delete (R-0H21T):
         // the session goes, the checkout is released, and the reply names
         // the folder left in place. What must never happen is the move.
         let Ok(farhelm_proto::SessionDeleteOutcome {
@@ -2947,8 +2947,8 @@ mod tests {
     /// still name the candidate it leaves untouched, without adopting its inode
     /// or treating that diagnostic path as authority to archive unknown content.
     ///
-    /// The name goes into the Delete's own notice as well as the log: SPEC.md
-    /// "Managed checkouts" makes the user, who deleted the session from
+    /// The name goes into the Delete's own notice as well as the log: R-74JV4
+    /// makes the user, who deleted the session from
     /// the UI and never sees the supervisor log, the one who must learn a
     /// folder was left behind.
     #[farhelm_testtrace::test]
@@ -3207,8 +3207,8 @@ mod tests {
     /// checkout, and never blocks the Delete either.
     ///
     /// Why it matters: a removed, recreated or symlink-swapped root used to
-    /// make every Delete (and restart) of the session fail forever. SPEC.md
-    /// "Managed checkouts" makes archiving never block Delete; the
+    /// make every Delete (and restart) of the session fail forever. R-0H21T
+    /// makes archiving never block Delete; the
     /// safety that remains is that the checkout, wherever it now lives, is
     /// neither moved nor treated as gone. Specified: the delete succeeds with
     /// a notice, the checkout's record is released, and the real checkout
@@ -3261,7 +3261,7 @@ mod tests {
                 .get("missing-origin")
                 .cloned()
                 .unwrap();
-            // Archiving never blocks Delete (SPEC.md "Managed checkouts"): a replaced root
+            // Archiving never blocks Delete (R-0H21T): a replaced root
             // completes the delete with a notice and releases the checkout. What must never happen
             // is treating the checkout as gone and touching it, wherever it now lives.
             let Ok(farhelm_proto::SessionDeleteOutcome {
@@ -3621,8 +3621,8 @@ mod tests {
     /// Delete with a notice that does not claim the folder stayed put.
     ///
     /// Why it matters: this failure used to keep the session and its journal
-    /// for a retry that could repeat the failure forever; SPEC.md "Fresh
-    /// GitHub checkouts" makes archiving never block Delete. Because the
+    /// for a retry that could repeat the failure forever; R-0H21T makes
+    /// archiving never block Delete. Because the
     /// rename already happened, the notice must name the archive destination the folder may be at,
     /// not claim it stayed put. Specified, for either failing parent barrier: the
     /// delete succeeds with such a notice, the checkout is released, and the
@@ -3714,7 +3714,7 @@ mod tests {
             let result = sup
                 .teardown_session(&entry, "sync-origin", test_admission(&sup).await)
                 .await;
-            // Archiving never blocks Delete (SPEC.md "Managed checkouts"). The rename has already
+            // Archiving never blocks Delete (R-0H21T). The rename has already
             // happened when the durability barrier fails, so the notice must not claim the folder
             // stayed put.
             let Ok(farhelm_proto::SessionDeleteOutcome {

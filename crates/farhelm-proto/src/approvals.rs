@@ -1,6 +1,6 @@
 //! The helm's pending approvals: acting `farhelm` commands from inside a
-//! session that wait for the user's answer in the GUI (SPEC.md, Agent-spawned
-//! sessions).
+//! session that wait for the user's answer in the GUI
+//! (`CONTRACT/agent-cli-approvals.md`).
 //!
 //! These types are the REST contract between the helm, which holds the
 //! requests and decides, and the GUI, which shows one card per request and
@@ -25,7 +25,7 @@ use crate::launcher::TemplateFields;
 ///
 /// Nine minutes rather than ten so that an agent whose shell commands are
 /// cut off at ten minutes (Claude Code's tool timeout) still sees the answer
-/// rather than a killed command (SPEC.md). Both ends of the agent relay read
+/// rather than a killed command (R-DKHMF). Both ends of the agent relay read
 /// this one value: the helm expires the request at this bound, and the
 /// supervisor's relay budget for a verb that may wait is this plus its
 /// ordinary answer budget, so the helm's own expiry answer always arrives
@@ -40,8 +40,7 @@ pub const APPROVAL_WAIT: std::time::Duration = std::time::Duration::from_secs(9 
 /// recipe's first launch on a host builds its image). The relay's budget
 /// starts when it forwards the request, so approval time and launch time come
 /// out of one span; a launch still running when it ends is reported as an
-/// unknown outcome while the helm's launch task carries on (SPEC.md, "Agents
-/// and environments").
+/// unknown outcome while the helm's launch task carries on (R-J2P84).
 pub const ENVIRONMENT_LAUNCH_WAIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
 /// `GET /api/approvals`: every request waiting for the user, oldest first.
@@ -226,7 +225,7 @@ pub enum ApprovalAction {
     },
     /// A new session in a NEW disposable environment: `farhelm agent create
     /// --recipe`, a create applying a recipe template, or `farhelm agent clone`
-    /// of a sandbox or container session (SPEC.md, "Agents and environments").
+    /// of a sandbox or container session (`CONTRACT/agent-cli-environments.md`).
     ///
     /// Its Allow is also the creation confirmation the launcher would show,
     /// so it always needs the user's own Allow ([`Self::requires_direct_allow`])
@@ -364,7 +363,7 @@ impl ApprovalAction {
     /// chose, and a wrapper-bearing template becomes trusted by later
     /// launches only after this card. And a change to a host itself (add,
     /// edit or remove): the maintainer decided that an agent's changes to hosts are
-    /// never approved automatically (SPEC.md, Agent-spawned sessions). A UI
+    /// never approved automatically (R-P0GA9). A UI
     /// must offer only Allow and Deny for such a card, and the helm refuses
     /// an Always allow answer to one.
     pub fn requires_direct_allow(&self) -> bool {
@@ -651,7 +650,7 @@ mod tests {
 
     /// Spec: an agent's request for a new sandbox or container travels under
     /// its own kind tag, which a UI from before it cannot decode, and always
-    /// needs a direct Allow (SPEC.md, "Agents and environments").
+    /// needs a direct Allow (R-YKJJ5, R-4DZPF).
     ///
     /// Why: the card is the creation confirmation for a new machine, and for
     /// Tensorlake a bill. An older UI that decoded it as an ordinary launch

@@ -2,15 +2,15 @@
 //! "✓ Copied" for a moment afterwards. The old details bar's directory and command line (`.header-copy`,
 //! `session_view.rs` and `app.css` at reference commit `24bc0580`).
 //!
-//! SPEC.md, "Terminal experience": "Directory and command line are muted click-to-copy buttons that take the width
-//! their values need and ellipsize before the session name or host when the bar runs out of room; a click confirms
-//! locally for about 1.5 seconds." Here's the TLDR of how it behaves:
+//! R-2RQ74: "Directory and command line are muted click-to-copy buttons that ellipsize before name or host when short
+//! of room; a click confirms locally for about 1.5 seconds", and "The fields take the width their values need." Here's
+//! the TLDR of how it behaves:
 //!
 //! - **It looks like its value.** No fill and no edge, the quiet ink, the value in the monospace face, cut with an
 //!   ellipsis on one line once its row runs out of room. It shrinks three times as fast as an ordinary item beside it
 //!   (`flex: 0 3 auto`, the old field's). That alone does not keep a row's other parts whole: flex shrinking is
 //!   weighted by each item's width, so beside a field a long title still gives up some of its own. A row that must
-//!   give up the fields' width first (SPEC.md's details bar) puts them in a box of their own that gets only the room
+//!   give up the fields' width first (R-2RQ74's details bar) puts them in a box of their own that gets only the room
 //!   the rest leaves (`session_pane::details`); the factor then only splits the cut between the fields. Under the
 //!   pointer (as GPUI's hover reads it: not after a key press, and not under a layer that covers the field) or keyboard
 //!   focus it takes the control hover fill and the primary ink, and shows a clipboard glyph before the value.

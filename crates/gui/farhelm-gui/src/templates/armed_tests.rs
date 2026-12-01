@@ -307,11 +307,11 @@ fn assert_ended(main: &mut Main<'_>, why: &str) {
     assert!(!main.pill_drawn(), "{why}: the pill is gone");
 }
 
-/// SPEC.md: the prefix works from a focused terminal, which "counts as the terminal, not as a text field", and while
-/// armed "typed characters never reach the terminal's program". A sequence key that leaked would type into the agent.
-/// Specified: from the open session's terminal the prefix shows the pill and sends nothing; letters, a bare digit,
-/// Space and Backspace then build the sequence (a digit with no word queues its key, Space queues the word) and none
-/// reaches the program.
+/// R-NJ651 and R-HMNHB: the prefix works from a focused terminal, which "counts as the terminal, not as a text field",
+/// and while armed "typed characters never reach the terminal's program". A sequence key that leaked would type into
+/// the agent. Specified: from the open session's terminal the prefix shows the pill and sends nothing; letters, a bare
+/// digit, Space and Backspace then build the sequence (a digit with no word queues its key, Space queues the word) and
+/// none reaches the program.
 #[gpui::test]
 fn the_prefix_from_a_terminal_arms_a_sequence_that_takes_every_key(cx: &mut TestAppContext) {
     let mut main = open_main(cx, true);
@@ -359,9 +359,9 @@ fn a_composed_commit_during_quick_launch_stays_out_of_the_terminal(cx: &mut Test
     assert_eq!(main.program_input(), 1);
 }
 
-/// With no session open the pill sits over the main area, and the prefix must work from there too (SPEC.md: "the main
-/// area with no session open"). Specified: over an empty fleet the prefix arms a sequence whose pill is centered on
-/// the main pane, within a pixel.
+/// With no session open the pill sits over the main area, and the prefix must work from there too (R-CST41: "centered
+/// over the main area when no session is open"). Specified: over an empty fleet the prefix arms a sequence whose pill
+/// is centered on the main pane, within a pixel.
 #[gpui::test]
 fn the_prefix_with_no_session_open_centers_the_pill_on_the_main_area(cx: &mut TestAppContext) {
     let mut main = open_main(cx, false);
@@ -377,7 +377,7 @@ fn the_prefix_with_no_session_open_centers_the_pill_on_the_main_area(cx: &mut Te
     );
 }
 
-/// SPEC.md: "Text fields outside the session launcher keep their normal Cut or text-direction key". On Linux the prefix
+/// R-NJ651: "Text fields outside the session launcher keep their normal Cut or text-direction key". On Linux the prefix
 /// is a chord GPUI Kit's field binds to nothing, so without the text field's own row it would arm a sequence while the
 /// user is typing in a filter. Specified: with a Kit field focused, the prefix runs no `BeginSequence` and leaves the
 /// field's text alone; on a button beside it, the prefix runs it.
@@ -427,7 +427,7 @@ fn a_text_field_keeps_the_prefix(cx: &mut TestAppContext) {
     assert_eq!(begun.get(), 1, "outside a text field the prefix begins");
 }
 
-/// SPEC.md: "Escape cancels and is consumed". Escape reaching the terminal would send ESC to the agent, which in some
+/// R-APRGK: "Escape cancels and is consumed". Escape reaching the terminal would send ESC to the agent, which in some
 /// harnesses interrupts its turn. Specified: Escape ends the sequence (no capture, no pill) and the program is sent
 /// nothing; the next key goes to the program as usual.
 #[gpui::test]
@@ -450,12 +450,13 @@ fn next_frame(cx: &mut VisualTestContext) -> usize {
     waiting
 }
 
-/// SPEC.md: the pill comes in with "a short fade ... switched off under reduced motion, never looping". The entrance is
-/// keyed so each armed sequence fades once: a fade that restarted on every typed key would flicker, and one that never
-/// ran again would leave the second sequence without its cue. Showing the pill asks for one ordinary redraw either way,
-/// so a running fade is told apart by asking again on the frame after it. Specified: just after arming, a second frame
-/// is still asked for (the fade runs); once the fade is over, a typed key asks for no frame beyond its own redraw (no
-/// restart); a new sequence after a cancel fades again; with motion reduced, nothing is asked for after the first frame.
+/// R-CST41: the pill comes in with a short fade, switched off under reduced motion, never looping (whether it fades is
+/// that rule's open question). The entrance is keyed so each armed sequence fades once: a fade that restarted on every
+/// typed key would flicker, and one that never ran again would leave the second sequence without its cue. Showing the
+/// pill asks for one ordinary redraw either way, so a running fade is told apart by asking again on the frame after it.
+/// Specified: just after arming, a second frame is still asked for (the fade runs); once the fade is over, a typed key
+/// asks for no frame beyond its own redraw (no restart); a new sequence after a cancel fades again; with motion
+/// reduced, nothing is asked for after the first frame.
 #[gpui::test]
 fn the_pill_fades_in_once_per_sequence(cx: &mut TestAppContext) {
     let mut main = open_main(cx, true);
@@ -497,7 +498,7 @@ fn the_pill_fades_in_once_per_sequence(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md: "Non-sequence keys, including arrows, other chords and Shift+Enter, cancel and reach their normal target".
+/// R-APRGK: "Non-sequence keys, including arrows, other chords and Shift+Enter, cancel and reach their normal target".
 /// A cancelling key that was swallowed would lose the user's keystroke. Specified: an arrow ends the sequence and is
 /// sent to the program, once; so is Shift+Enter on a new sequence.
 #[gpui::test]
@@ -511,11 +512,11 @@ fn a_non_sequence_key_cancels_and_reaches_the_program(cx: &mut TestAppContext) {
     }
 }
 
-/// SPEC.md: "Meta, Control and Shift on their own do not cancel", and "Repeated held keys add nothing". The user holds
-/// Shift for a capital or Ctrl+Shift for a number chord, so a lone modifier must not end the sequence; and a held digit
-/// that queued its template on every repeat would launch it many times. Specified: modifier changes alone keep the
-/// sequence armed and unchanged; a digit held for two repeats queues once; a held prefix (the arming press's own
-/// repeats) changes nothing; a fresh prefix ends the sequence without reaching the program.
+/// R-APRGK: "Meta, Control and Shift on their own do not cancel", and R-22S0V: "Repeated held keys add nothing". The
+/// user holds Shift for a capital or Ctrl+Shift for a number chord, so a lone modifier must not end the sequence; and a
+/// held digit that queued its template on every repeat would launch it many times. Specified: modifier changes alone
+/// keep the sequence armed and unchanged; a digit held for two repeats queues once; a held prefix (the arming press's
+/// own repeats) changes nothing; a fresh prefix ends the sequence without reaching the program.
 #[gpui::test]
 fn modifiers_alone_and_held_repeats_change_nothing(cx: &mut TestAppContext) {
     let mut main = open_main(cx, true);
@@ -544,7 +545,7 @@ fn modifiers_alone_and_held_repeats_change_nothing(cx: &mut TestAppContext) {
     assert_eq!(main.program_input(), 0, "nothing reached the program");
 }
 
-/// SPEC.md: "a click, switching windows or opening a dialog cancels". A sequence left armed after the user clicked
+/// R-APRGK: "a click, switching windows or opening a dialog cancels". A sequence left armed after the user clicked
 /// elsewhere or left the window would take the next keys they type somewhere else. Specified: a press in the window
 /// ends the sequence; so does the window going inactive.
 #[gpui::test]
@@ -565,9 +566,9 @@ fn a_press_or_the_window_going_inactive_cancels(cx: &mut TestAppContext) {
     assert_ended(&mut main, "after the window went inactive");
 }
 
-/// SPEC.md: other visible dialogs keep the keyboard, and opening one cancels (the launcher is the one dialog the prefix
-/// works in, tested in `dispatch_tests`). Specified: with a dialog open the prefix arms nothing; a dialog that
-/// opens while a sequence is armed ends it at the next key, and the sequence does not take that key.
+/// R-NJ651 and R-APRGK: other visible dialogs keep the keyboard, and opening one cancels (the launcher is the one
+/// dialog the prefix works in, tested in `dispatch_tests`). Specified: with a dialog open the prefix arms nothing; a
+/// dialog that opens while a sequence is armed ends it at the next key, and the sequence does not take that key.
 #[gpui::test]
 fn a_dialog_keeps_the_keyboard_from_the_prefix_and_an_armed_sequence(cx: &mut TestAppContext) {
     let mut main = open_main(cx, true);
@@ -592,12 +593,12 @@ fn a_dialog_keeps_the_keyboard_from_the_prefix_and_an_armed_sequence(cx: &mut Te
     assert_ended(&mut main, "after a key with a dialog open");
 }
 
-/// SPEC.md: the pill shows "queued entries as chips and the word in progress", and "a list below the pill shows at most
-/// five matching template names, exact matches before prefixes"; names are host text; Tab completes against the
-/// current templates and does nothing while they are unavailable. Specified: number key 1, ⚡ and an unbound 9 show as
-/// `my-codex`, `webbuilder` and "Unbound key 9"; the word `web` lists `web` then the first four prefix matches (one
-/// escaped, `web-e` and `other-web` absent) under the pill without moving it; Tab queues `web`; with the templates
-/// unavailable, Tab leaves `webb` as typed.
+/// R-CST41 and R-RJXBB: the pill shows "queued entries as chips and the word in progress", and "a list below the pill
+/// shows at most five matching template names, exact matches before prefixes"; names are host text; Tab completes
+/// against the current templates and does nothing while they are unavailable. Specified: number key 1, ⚡ and an unbound
+/// 9 show as `my-codex`, `webbuilder` and "Unbound key 9"; the word `web` lists `web` then the first four prefix
+/// matches (one escaped, `web-e` and `other-web` absent) under the pill without moving it; Tab queues `web`; with the
+/// templates unavailable, Tab leaves `webb` as typed.
 #[gpui::test]
 fn the_pill_shows_chips_the_word_and_its_candidates(cx: &mut TestAppContext) {
     let mut main = open_main(cx, true);
@@ -650,9 +651,9 @@ fn the_pill_shows_chips_the_word_and_its_candidates(cx: &mut TestAppContext) {
     assert_eq!(main.state().1, "webb", "Tab did nothing while unavailable");
 }
 
-/// SPEC.md: "Bindings refresh when the prefix starts; Enter captures the bound names currently shown in the pill". A
-/// binding moved by an agent while the user types must not change what the chip says or what Enter launches. Specified:
-/// number key 1 rebound after the prefix still shows the name it had when the prefix was pressed.
+/// R-BK6BT: "Bindings refresh when the prefix starts", and "Enter captures the bound names currently shown in the
+/// pill". A binding moved by an agent while the user types must not change what the chip says or what Enter launches.
+/// Specified: number key 1 rebound after the prefix still shows the name it had when the prefix was pressed.
 #[gpui::test]
 fn bindings_are_copied_when_the_prefix_starts(cx: &mut TestAppContext) {
     let mut main = open_main(cx, true);
@@ -667,9 +668,9 @@ fn bindings_are_copied_when_the_prefix_starts(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md: "Enter with nothing queued cancels without opening anything", and Enter ends the sequence whatever it then
-/// does. Specified: Enter on an empty sequence ends it, opens no layer, sends the helm nothing and never reaches the
-/// program; Enter on a resolved one ends it too and never reaches the program (what it then launches or opens is the
+/// R-BK6BT: "Enter with nothing queued cancels and opens nothing", and Enter ends the sequence whatever it then does.
+/// Specified: Enter on an empty sequence ends it, opens no layer, sends the helm nothing and never reaches the program;
+/// Enter on a resolved one ends it too and never reaches the program (what it then launches or opens is the
 /// dispatcher's, tested in `dispatch_tests`).
 #[gpui::test]
 fn enter_ends_the_sequence(cx: &mut TestAppContext) {
@@ -686,8 +687,8 @@ fn enter_ends_the_sequence(cx: &mut TestAppContext) {
     assert_eq!(main.program_input(), 0, "Enter never reached the program");
 }
 
-/// SPEC.md: "An unbound key opens Templates at Enter with the binding hint outside the launcher". Specified: Enter on a
-/// sequence holding the unbound key 9 ends it and opens the Templates dialog with the number-key hint.
+/// R-KQ634: "An unbound key in a sequence opens Templates with a hint at Enter outside the launcher". Specified: Enter
+/// on a sequence holding the unbound key 9 ends it and opens the Templates dialog with the number-key hint.
 #[gpui::test]
 fn enter_with_an_unbound_key_opens_templates_with_its_hint(cx: &mut TestAppContext) {
     let mut main = open_main(cx, true);
@@ -704,9 +705,8 @@ fn enter_with_an_unbound_key_opens_templates_with_its_hint(cx: &mut TestAppConte
     assert!(text.contains("Give a template a number key"), "{text:?}");
 }
 
-/// SPEC.md, "Losing the connection to the helm": an armed sequence starts over after a reset. A capture that outlived
-/// it would go on eating keys behind the inert window. Specified: a reset (the window displaced) ends the sequence and
-/// leaves nothing in the slot.
+/// R-KD04V: an armed sequence starts over after a reset. A capture that outlived it would go on eating keys behind the
+/// inert window. Specified: a reset (the window displaced) ends the sequence and leaves nothing in the slot.
 #[gpui::test]
 fn a_reset_disarms_the_sequence(cx: &mut TestAppContext) {
     let mut main = open_main(cx, true);
@@ -717,7 +717,7 @@ fn a_reset_disarms_the_sequence(cx: &mut TestAppContext) {
 }
 
 /// Inside the launcher the pill says "apply" and sits at the bottom of the main area so it does not cover the launcher
-/// (SPEC.md). Its view is shown directly here, so its place can be measured against a known area; arming it from the
+/// (R-CST41). Its view is shown directly here, so its place can be measured against a known area; arming it from the
 /// launcher is tested in `dispatch_tests`, and its place over a real session pane below. Specified: with no session
 /// selected, the launcher form's pill paints "Apply sequence:" and "Enter apply", with its bottom edge 14 pixels above
 /// the anchor's.

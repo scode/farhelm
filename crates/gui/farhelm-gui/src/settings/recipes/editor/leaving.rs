@@ -2,7 +2,7 @@
 //! Cancel ask while the draft has unsaved changes (and that closing Add host asks for its embedded editor), and Delete
 //! with its confirmation.
 //!
-//! SPEC.md, "Topology" (the Recipes paragraphs: "Leaving it with unsaved changes by its own Back or Cancel asks whether
+//! R-H6N07 and R-TCEW9 (the recipe editor: "Leaving it with unsaved changes by its own Back or Cancel asks whether
 //! to save, discard or keep editing. Closing Settings includes the recipe draft in the dialog's unsaved-changes
 //! question. Delete asks for confirmation in the pinned footer"). Closing Settings is therefore not this module's
 //! question: the Settings dialog asks one question about every unsaved draft and saves the recipe through the editor's
@@ -13,20 +13,20 @@
 //! - **The editor owns its leaving.** Back and Cancel call [`Editor::leave`] for a return to the list. Add host's
 //!   dismissal hook calls [`Editor::dismissal`] for a close; Settings no longer does. Where a departure goes is the
 //!   host's ([`super::Host`]): the section's ([`super::super::Recipes::depart`]), or Add host's.
-//! - **Leaving opens over the host dialog.** Keep editing, Discard and Save stay visible even during a long edit.
-//!   An unanswered inline Delete confirmation stays in the footer behind the question, and Keep editing returns to it.
-//!   Only Save takes it away, once the save starts ([`Editor::started`]), because the newer answer wins (SPEC.md,
-//!   "Opening and closing"). Settings' own close question and a custom agent's Delete follow the same rule. Discard
-//!   leaves the editor, and the confirmation goes with it.
+//! - **Leaving opens over the host dialog.** Keep editing, Discard and Save stay visible even during a long edit. An
+//!   unanswered inline Delete confirmation stays in the footer behind the question, and Keep editing returns to it.
+//!   Only Save takes it away, once the save starts ([`Editor::started`]), because the newer answer wins (R-2805S).
+//!   Settings' own close question and a custom agent's Delete follow the same rule. Discard leaves the editor, and the
+//!   confirmation goes with it.
 //! - **Save finishes the leave.** Save in the question saves as Save does, and the done answer completes the departure
 //!   it was asked for; a refused save keeps the editor open with the helm's words, as any refused save does. Discard
 //!   leaves at once. The question goes when it is answered, so a refused save shows the ordinary answers again under
 //!   its words.
 //! - **Nothing leaves while a save is out.** Back and Cancel are unavailable while a save or a delete is out, as in the
-//!   old editor, and a close of Add host during a save stays and asks nothing (SPEC.md, "Settings": waiting for the
-//!   helm's round trip is accepted), as Add host's own dismissal does while it is busy. So the question is never asked
-//!   over a save already out, and always offers Keep editing, Discard and Save. A close while a delete is out closes at
-//!   once: the recipe is going, and the delete goes on as a save does. Both are recorded in
+//!   old editor, and a close of Add host during a save stays and asks nothing (R-32JTB: waiting for the helm's round
+//!   trip is accepted), as Add host's own dismissal does while it is busy. So the question is never asked over a save
+//!   already out, and always offers Keep editing, Discard and Save. A close while a delete is out closes at once: the
+//!   recipe is going, and the delete goes on as a save does. Both are recorded in
 //!   `docs/gpui/parity/settings-and-hosts.md`, "Deviations".
 //! - **Delete is the recipe's own work.** `DELETE /api/tensorlake/recipes/<name>`, under the recipe's key, as Save. A
 //!   done answer closes the editor; the helm has pushed the recipe gone. A refusal the helm gives at once (the recipe in
@@ -238,8 +238,8 @@ impl Editor {
                 answer("Delete", "Delete this recipe", Tier::Danger),
             )
         };
-        // SPEC.md, "Opening and closing": a risky action that cannot be undone starts on Cancel. Deleting cancels the
-        // recipe's builds and deletes its snapshots and images, which only a billed rebuild brings back.
+        // R-4PAGG: a risky action that cannot be undone starts on Cancel. Deleting cancels the recipe's builds and
+        // deletes its snapshots and images, which only a billed rebuild brings back.
         let question = Question::new(words, confirm, name).starts_on_cancel();
         let editor = cx.weak_entity();
         let inline = prompt::ask_inline(

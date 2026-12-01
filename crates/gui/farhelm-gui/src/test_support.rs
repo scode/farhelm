@@ -10,7 +10,7 @@
 //! [`check_invariants`] is the hook every test step calls: the focus coordinator's rules (with a dialog open, focus is
 //! inside the topmost one; with a home set, something holds focus) and the layer manager's (every open popover's anchor
 //! was drawn, and a popover that never takes focus does not hold it). GPUI cannot hold two focused elements in one
-//! window, so "exactly one" needs only the "at least one" half, which the rules give wherever SPEC.md requires it.
+//! window, so "exactly one" needs only the "at least one" half, which the rules give wherever R-8GH0R requires it.
 //!
 //! For behavior tests, [`open`] is the harness: a window built the way the app builds its own, and step helpers
 //! ([`keys`], [`press`], [`release`], [`click`], [`redraw`], [`advance`], [`settle`]) that each end with [`check`],
@@ -267,7 +267,7 @@ pub fn keys(cx: &mut VisualTestContext, keystrokes: &str) {
 /// the Edit menu so test setup can replace multi-line text on either platform.
 ///
 /// Do not replace this with a keystroke: Linux text fields have no Select All key (Ctrl+A moves to the line's start,
-/// SPEC.md, "Desktop window chrome"), so a test pressing it there would quietly type at the start instead of replacing.
+/// R-SM9VF), so a test pressing it there would quietly type at the start instead of replacing.
 pub(crate) fn select_all_text(cx: &mut VisualTestContext) {
     show_next_frame(cx);
     cx.update(|window, cx| {
@@ -550,8 +550,8 @@ pub(crate) fn current(
     cx.update(|cx| connection.read(cx).session().cloned())
 }
 
-/// The quiet-point consistency check (SPEC_impl.md, "What is pushed"): the current session's store must equal a fresh
-/// decode of `expected`, the whole state the helm holds now.
+/// The quiet-point consistency check: the current session's store must equal a fresh decode of `expected`, the whole
+/// state the helm holds now.
 pub(crate) fn check_store(
     connection: &Entity<Connection>,
     expected: &[CollectionState],

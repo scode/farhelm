@@ -1,7 +1,7 @@
 //! The session list header's Trash button, the archived-checkout reads behind its count, and the Trash dialog it opens.
 //!
-//! SPEC.md, "Managed checkouts" (the trash paragraphs, which also have the session list's header place Trash before
-//! Templates and New) and "Session list" (Trash with its count among the compact icon buttons beside the title). Ported
+//! `CONTRACT/checkouts-trash.md` (whose R-Y1W84 also has the session list's header place Trash before Templates and
+//! New) and R-E2SJQ (Trash with its count among the compact icon buttons beside the title). Ported
 //! from the old app's `list/trash.rs` at reference commit `24bc0580` (`TrashControl` and `HostTrashReader`); the dialog
 //! is [`dialog`], and the plain rules both use are [`listing`]. Here's the TLDR of how it behaves:
 //!
@@ -17,7 +17,7 @@
 //!   be read, nothing is read or dropped.
 //! - **Only hosts freeing space are rechecked.** A host whose last listing reported active removal is read again every
 //!   [`RECHECK`] ([`ticker::after`]) until a successful listing says removal ended. A failed read keeps the last
-//!   report, so an outage never looks like the space was freed (SPEC.md: "A failed read retains the last removal
+//!   report, so an outage never looks like the space was freed (R-P4KQX: "A failed trash read keeps the last removal
 //!   report"), and ends the rechecks until the host's trash epoch moves or it reconnects ([`TrashButton::listed`] says
 //!   why).
 //! - **The can.** An outline can when empty, an open-lid can and the count when reachable hosts hold checkouts. While
@@ -45,8 +45,8 @@
 //! NOTE: Deviations from the old button, both from what the GPUI app does not have: the old button was disabled while
 //! the page's launch-and-registry lock was held, a lock this app does not have (launches here are each on a key of their
 //! own), so the button is always available and the per-host guard is the host's own key instead; and the old app read
-//! every host again, without sizes, when the dialog closed, which nothing in SPEC.md asks for and is not done here. A
-//! failed read also ends a host's rechecks, where the old page kept polling and retried the read after half a second
+//! every host again, without sizes, when the dialog closed, which no rule asks for and is not done here. A failed read
+//! also ends a host's rechecks, where the old page kept polling and retried the read after half a second
 //! ([`TrashButton::listed`] says why).
 
 pub(crate) mod cue;
@@ -104,7 +104,7 @@ pub(crate) enum Refused {
 
 impl Refused {
     /// The line the dialog shows. A busy refusal gives the operation store's shared reason after a lead-in naming what
-    /// did not happen (SPEC_impl.md, "Work that finishes later"); that reason is in the past tense because the line
+    /// did not happen (R-NFHE1); that reason is in the past tense because the line
     /// stays after the work in the way has finished. A stale connection keeps the old dispatch's words for a frozen
     /// selection that is no longer current (`refuse` in `list/trash.rs` at reference commit `24bc0580`, which showed
     /// them only to the rail's Retry).
@@ -185,7 +185,7 @@ struct Kept {
     /// Each connected host's trash, by registry id.
     hosts: HashMap<i64, HostTrash>,
     /// Each host's cleanup outcomes the dialog keeps showing, by registry id. Kept across disconnection and a failed
-    /// registry read; dropped once a successful registry read no longer lists the host (SPEC.md).
+    /// registry read; dropped once a successful registry read no longer lists the host (R-4D4AN).
     notices: HashMap<i64, Vec<Notice>>,
     /// How many reads this session has sent: the source of every read's number ([`HostTrash::serial`]). One counter
     /// for all hosts, never restarted while the session lasts, so a host's entry made again for a new connection never
@@ -335,7 +335,7 @@ impl TrashButton {
 
     /// The answer to read `serial` of `host`: kept if it is the host's newest. A listing replaces what was kept and
     /// says whether removal is active, and a host still reporting removal is rechecked after [`RECHECK`]. A failure
-    /// replaces the listing with its words, keeps the last removal report (SPEC.md: "A failed read retains the last
+    /// replaces the listing with its words, keeps the last removal report (R-P4KQX: "A failed trash read keeps the last
     /// removal report") and schedules no recheck: the host is read again when its trash epoch moves, on a new
     /// connection, or when the dialog opens.
     ///
@@ -503,15 +503,15 @@ impl TrashButton {
             Dialog {
                 view: dialog.clone().into(),
                 container: cx.focus_handle(),
-                // The footer's Close (SPEC.md: "Initial focus stays on footer Close").
+                // The footer's Close (R-D9SQ8: "Trash's initial focus is footer Close").
                 start,
                 subject: None,
                 // The dialog has no one main action for Enter on its empty space.
                 main_action: None,
-                // SPEC.md's list of dialogs that keep focus on an empty click does not name the trash.
+                // R-K8WN2's list of dialogs that keep focus on an empty click does not name the trash.
                 keeps_focus_on_empty_click: false,
                 returns_to,
-                // Close and Escape stay available during a request (SPEC.md); an open question goes first, as the old
+                // Close and Escape stay available during a request (R-RDTK2); an open question goes first, as the old
                 // band did ([`TrashDialog::dismissed`]).
                 on_dismiss: Some(TrashDialog::dismiss_hook(dialog.downgrade())),
                 placement: layers::DialogPlacement::Centered,
@@ -560,11 +560,11 @@ impl TrashButton {
         }
     }
 
-    /// Send a confirmed delete's frozen `batches`, one request per host, each host progressing on its own (SPEC.md:
-    /// "sends one request per host with its frozen IDs; the hosts progress independently"). The batches are what the
+    /// Send a confirmed delete's frozen `batches`, one request per host, each host progressing on its own (R-3Q9K1:
+    /// "sends one request per host with frozen IDs"; "The hosts progress independently"). The batches are what the
     /// question showed, never a selection made again now. They go out only while the registry is read, no other trash
     /// delete of this window's runs (the trash control prevents overlapping deletes of its own), and every host is
-    /// still on the connection its batch was listed on, with its own key free (SPEC.md puts bulk cleanup under the
+    /// still on the connection its batch was listed on, with its own key free (R-HVZFM puts bulk cleanup under the
     /// host-listing and operation guards, and the old dispatch rechecked them when pressed); otherwise nothing is sent,
     /// as the old dispatch refused a frozen selection whose host had reconnected (the reconnect's read then shows the
     /// host's trash afresh). Only batches that went out close the dialog, as the old one stayed open on a refused

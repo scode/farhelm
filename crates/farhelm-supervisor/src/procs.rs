@@ -20,7 +20,7 @@
 //! module existed the sweep read `/proc` inline, so on
 //! macOS every enumeration failed with "reading /proc: No such file or
 //! directory" and, since the sweep fails CLOSED by design, stop and delete
-//! failed with it (SPEC_impl.md recorded the Mac variant as deferred; this
+//! failed with it (the old spec recorded the Mac variant as deferred; this
 //! is it).
 //!
 //! # Contracts that hold on every platform

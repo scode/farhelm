@@ -201,11 +201,12 @@ fn answer_queries(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
 
 // ---- The start and the reset -----------------------------------------------------------------------------------------
 
-/// SPEC.md: "the state loaded when the window starts or resets makes no sound". A window that rang for what was already
-/// waiting when it opened would ring at every start and every reconnect. Ported from the old spec's "first read only
-/// records existing attention". Specified: a start snapshot holding a waiting session and a pending approval plays
-/// nothing; a new approval then plays the approval sound and a session that starts waiting the waiting sound; after a
-/// reset, a snapshot holding a newly waiting session and a new approval plays nothing, and a later edge plays again.
+/// R-J5VZS: "Initial session and approval state is silent", whether the window has just started or has reset. A window
+/// that rang for what was already waiting when it opened would ring at every start and every reconnect. Ported from the
+/// old spec's "first read only records existing attention". Specified: a start snapshot holding a waiting session and a
+/// pending approval plays nothing; a new approval then plays the approval sound and a session that starts waiting the
+/// waiting sound; after a reset, a snapshot holding a newly waiting session and a new approval plays nothing, and a
+/// later edge plays again.
 #[gpui::test]
 fn the_start_and_a_reset_record_what_is_there_silently(cx: &mut TestAppContext) {
     let rows = [in_state("a", "waiting"), in_state("b", "running")];
@@ -268,7 +269,7 @@ fn the_start_and_a_reset_record_what_is_there_silently(cx: &mut TestAppContext) 
 
 // ---- The quiet session -----------------------------------------------------------------------------------------------
 
-/// SPEC.md: "The open session stays quiet while its window is active". The user is looking at it, so a sound would only
+/// R-KTGQA: "The open session stays quiet while its window is active". The user is looking at it, so a sound would only
 /// interrupt; once the window is not active the same edges must ring again. Ported from the old spec's "active open
 /// session is quiet for waiting and its approval". Specified, with `a` open: in an active window, `a` starting to wait
 /// and its own approval request play nothing, while `b` starting to wait plays the waiting sound; in an inactive window,
@@ -383,16 +384,16 @@ fn a_session_becoming_blocked_rings_the_waiting_sound(cx: &mut TestAppContext) {
 
 // ---- The sidebar's view ----------------------------------------------------------------------------------------------
 
-/// SPEC.md: "Status sounds follow the sidebar's current host selector and filters; changing that view silently records
-/// its existing statuses. New approval requests sound regardless of those filters, because their cards are always
-/// shown." A sessions listing pushed for a new filter shows sessions this client never saw change, and it arrives before
-/// the query's reply, so ringing for it would ring on every filter click. Ported from the old spec's "status sounds
-/// follow the current view", "new view keeps later status transitions" and "status segments seed sounds silently and
-/// do not filter approval bells". Specified, starting under All with `a` running and `b` idle: Waiting's listing,
-/// holding `c` waiting, plays nothing while its query is unanswered, but a new request from `a`, which Waiting hides,
-/// plays the approval sound; the query's answer plays nothing; `d` starting to wait in that view then plays the waiting
-/// sound; All's listing again, where `a` began waiting while hidden, plays nothing, and `a` running and waiting again
-/// then plays the waiting sound.
+/// R-J5VZS, R-2KP80: "status sounds follow the sidebar's host selector and filters, and changing that view silently
+/// records statuses"; "New approval requests sound regardless of the sidebar's host selector and filters", because
+/// "approval cards are always shown". A sessions listing pushed for a new filter shows sessions this client never saw
+/// change, and it arrives before the query's reply, so ringing for it would ring on every filter click. Ported from the
+/// old spec's "status sounds follow the current view", "new view keeps later status transitions" and "status segments
+/// seed sounds silently and do not filter approval bells". Specified, starting under All with `a` running and `b` idle:
+/// Waiting's listing, holding `c` waiting, plays nothing while its query is unanswered, but a new request from `a`,
+/// which Waiting hides, plays the approval sound; the query's answer plays nothing; `d` starting to wait in that view
+/// then plays the waiting sound; All's listing again, where `a` began waiting while hidden, plays nothing, and `a`
+/// running and waiting again then plays the waiting sound.
 #[gpui::test]
 fn a_view_change_records_the_new_views_statuses_silently(cx: &mut TestAppContext) {
     let rows = [in_state("a", "running"), in_state("b", "idle")];

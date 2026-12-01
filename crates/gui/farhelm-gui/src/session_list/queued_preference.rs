@@ -7,8 +7,8 @@
 //! the key frees; the newest choice per field wins, and fields queued together go out one after the other. This ports
 //! the old app's per-field latest-wins writer (`api.rs`'s `PreferenceWrites` at reference commit `24bc0580`), which
 //! ran fields concurrently. The migration's orchestrator decided on 2026-11-16 that these choices queue rather than
-//! drop, after the milestone M2 parity review held the drop against SPEC.md's "An action the user started is still
-//! never lost silently" ("Losing the connection to the helm").
+//! drop, after the milestone M2 parity review held the drop against R-97RYH's "An action the user started is never lost
+//! silently".
 //!
 //! The queue merges choices before the operation store admits them, so it changes no store rule: the store still admits
 //! one request per key and supersedes nothing in flight, and Settings keeps its accepted refusal of a press while a
@@ -16,15 +16,15 @@
 //! records the two rules side by side as a deviation.
 //!
 //! **What the field shows**: the queued choice, else the one in flight, else what the helm stores. A refused write is
-//! logged and shows nothing, so the field goes back to the stored value at once (SPEC.md, "Errors and diagnostics");
-//! it is never resent (SPEC.md, "One GUI at a time"), but a choice queued behind it is still sent, as the old writer
+//! logged and shows nothing, so the field goes back to the stored value at once (R-D9AFP);
+//! it is never resent (R-9VCZC), but a choice queued behind it is still sent, as the old writer
 //! sent a newer choice whatever the earlier one's outcome.
 //!
 //! **When the queue sends.** Each field observes the current UI session's operation store from its first choice on, so
 //! another feature's write settling frees the key for it. GPUI runs that observer when the store's update flushes,
 //! after the completion has settled the field's own draft; the field's own completion also tries to send, so a choice
 //! queued behind its own write does not depend on that ordering. A reset retires the store, and a choice queued under
-//! it is never sent, as the reset drops every pending save (SPEC_impl.md, "One failure path: the reset").
+//! it is never sent, as the reset drops every pending save (R-XC6EG).
 
 use std::fmt::Debug;
 

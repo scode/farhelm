@@ -1,8 +1,8 @@
 //! Bulk Stop, Delete and Restart/Replace of the marked sessions shown ([`super::marking`]), the question Stop and
 //! Delete ask, and the line any bulk action leaves on a row it skipped.
 //!
-//! SPEC.md, "Session list" (the batch and bulk question paragraphs) and "Lifecycle operations" (Skip session
-//! confirmations). Ported from the old app's `list/lifecycle.rs` (`admit_batch`, `run_paced`, `DeleteSnapshot`,
+//! CONTRACT/session-list.md (the batch rules), CONTRACT/destructive-consent.md (the bulk question) and R-CR7XB (Skip
+//! session confirmations). Ported from the old app's `list/lifecycle.rs` (`admit_batch`, `run_paced`, `DeleteSnapshot`,
 //! `DialogCopy`, `row_consequence`, `reconcile`, `DeleteDialog`) and its integration in `list/view.rs` (`bulk_run`,
 //! `bulk_lifecycle`, the confirm and cancel callbacks, the question's reconciling on each listing) at reference commit
 //! `24bc0580`. Here's the TLDR of the rules:
@@ -32,10 +32,10 @@
 //!   the old question's Cancel did (to the bar's pressed Stop or Delete while it draws no ⋯), and Confirm then sends it
 //!   to "N marked", which stays while the batch runs. A question that closes because every target is proven gone
 //!   closes before the frame that drops the bar, so focus goes to the ⋯ still on screen, and once the ⋯ goes the focus
-//!   coordinator's recovery sends it to the open session's terminal (SPEC.md, "Where focus rests"), whatever held
+//!   coordinator's recovery sends it to the open session's terminal (R-S0XCJ), whatever held
 //!   focus when the question opened; the old app focused the order's title. A question a marked menu opened by a
 //!   right press or Shift+F10 asked returns focus instead to what held it before that menu opened (usually the
-//!   terminal), as closing the menu itself does (SPEC.md: closing something returns focus to where it was before it
+//!   terminal), as closing the menu itself does (R-DK175: closing something returns focus to where it was before it
 //!   opened). The menu is closed before the question opens, which puts focus back there, so the question names no
 //!   control and returns to its opener; Confirm still goes to "N marked", and an opener that went while the question
 //!   was open recovers as above. The question's text is a keyboard scroll stop named "Sessions affected", the old
@@ -115,10 +115,9 @@
 //! - **A 504 stops the environment's queue.** The helm's 504 at its bound settles that row quietly, its Delete still
 //!   running, and every row still queued for that host is not sent but left [`AFTER_CARRIES_ON`]'s line, so nothing
 //!   goes into an environment whose Farhelm is still busy (decided by the GPUI migration's orchestrator on 2026-11-16;
-//!   the old app waited up to nine minutes for each reply instead). This departs from SPEC.md, "Sandbox sessions" ("A
-//!   refusal or a missing answer partway through leaves that row with its reason"): the row that met the 504 shows no
-//!   reason, and SPEC.md does not yet say that the rest are not sent. Its wording is to be revised to match the
-//!   decision.
+//!   the old app waited up to nine minutes for each reply instead). This departs from R-V1F7P ("A refusal or missing
+//!   answer partway through a bulk Delete leaves that row with its reason"): the row that met the 504 shows no reason,
+//!   and R-V1F7P does not yet say that the rest are not sent. Its wording is to be revised to match the decision.
 //! - **Being deleted.** A session whose environment is being deleted is left out of the question and the batch, with
 //!   the reason on its row ([`not_started`]), and the bar's Stop and Delete are drawn unavailable while every mark each
 //!   would act on is such a session ([`DrawnAction::all_being_deleted`]).
@@ -436,13 +435,13 @@ impl How {
     const REPLACE: &'static str = "Replace";
 
     /// What `row` gets, with Skip session confirmations as `skipped`, or `None` for a row the batch must not Replace
-    /// unasked. Never a Replace of a session that can resume: SPEC.md, "Lifecycle operations", makes Restart the one way
-    /// a conversation survives. A Replace with confirmations skipped carries the drawn row's own guard, as the row's
-    /// Replace does then. With confirmations on, the row's own Replace would ask, so the batch replaces only a row
-    /// showing nothing alive, and with that guard. Anything else (a terminal tab still open, or a live agent beside a
-    /// missing terminal) gets `None`: the helm creates the replacement before it removes the source, so a guard
-    /// refusing that removal would leave two sessions rather than none, and the row's own Replace question is where
-    /// ending what still runs is authorized.
+    /// unasked. Never a Replace of a session that can resume: R-3XDE5 makes Restart the one way a conversation
+    /// survives. A Replace with confirmations skipped carries the drawn row's own guard, as the row's Replace does
+    /// then. With confirmations on, the row's own Replace would ask, so the batch replaces only a row showing nothing
+    /// alive, and with that guard. Anything else (a terminal tab still open, or a live agent beside a missing terminal)
+    /// gets `None`: the helm creates the replacement before it removes the source, so a guard refusing that removal
+    /// would leave two sessions rather than none, and the row's own Replace question is where ending what still runs is
+    /// authorized.
     fn of(row: &SessionRow, skipped: bool) -> Option<How> {
         if restart::offered(row) {
             return Some(How::Restart {

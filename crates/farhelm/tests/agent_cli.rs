@@ -813,7 +813,7 @@ fn templates_json_and_table_list_what_each_template_sets() {
 /// transcript means by "the fourth column".
 ///
 /// A cached row from an unreachable host is indistinguishable from a live
-/// one without the `(stale)` mark SPEC.md requires.
+/// one without a `(stale)` mark.
 #[farhelm_testtrace::test]
 fn sessions_prints_the_marked_table_with_staleness() {
     let temp = farhelm_teststate::tempdir().unwrap();
@@ -1666,7 +1666,7 @@ fn delete_transmits_consent_reports_notices_and_keeps_lost_outcomes_unknown() {
     assert!(String::from_utf8(lost.stderr).unwrap().contains("outcome"));
 }
 /// Spec: a rename confirmation is sanitized through the SAME cell-escaping
-/// the listing tables use — SPEC_impl.md's contract for every dynamic cell
+/// the listing tables use — R-GAA80's contract for every dynamic cell
 /// this CLI ever prints, extended here to the lifecycle confirmations —
 /// and its quoted TITLE field is additionally escaped so the quotes really
 /// do delimit it.
@@ -1821,7 +1821,7 @@ fn rename_without_consequential_selectors_is_refused_before_sending() {
 ///
 /// `title` is a positional argument, and clap reads a separate
 /// leading-hyphen word as a flag, even though the supervisor itself places no
-/// such restriction on a title (SPEC.md's only rename refusal is a control
+/// such restriction on a title (R-EGXWB's only rename refusal is a control
 /// character). `--` and `=` are the spellings that carry such a title, so
 /// this pins that they still reach the wire unchanged. Had either been
 /// refused, the CLI would exit before ever opening a socket, and
@@ -2559,7 +2559,7 @@ fn prompt_confirmation_escapes_the_target() {
 /// destination host is no longer required here: a copy of a sandbox or
 /// container session takes none, and only the helm knows which kind of
 /// source it is, so the helm refuses an ordinary source without `--host`
-/// (SPEC.md, "Agents and environments").
+/// (R-PQX7A).
 #[farhelm_testtrace::test]
 fn clone_without_source_is_refused_before_sending() {
     let temp = farhelm_teststate::tempdir().unwrap();
@@ -2719,13 +2719,12 @@ fn create_with_the_removed_profile_flag_is_refused_before_anything_is_sent() {
 /// is refused naming the flags; and an unknown `--agent` is refused listing
 /// the agent types. Nothing is sent and nothing reaches stdout.
 ///
-/// Why: SPEC_impl.md's compatibility rule has a retired spelling refused
-/// with its replacement named, so an agent following older instructions
-/// learns the new form; and SPEC.md refuses a contradicted or repeated
-/// command flag rather than resolving it by order. A MISSING assertion is
-/// the helm's refusal, not clap's, because a template may supply it
-/// (`farhelm-helm`'s `agent_launch` tests). No mock supervisor runs, so a
-/// regression into sending would fail differently.
+/// Why: R-8H7F9 has a retired spelling refused with its replacement named, so
+/// an agent following older instructions learns the new form; and R-P4V7C
+/// refuses a contradicted or repeated command flag rather than resolving it by
+/// order. A MISSING assertion is the helm's refusal, not clap's, because a
+/// template may supply it (`farhelm-helm`'s `agent_launch` tests). No mock
+/// supervisor runs, so a regression into sending would fail differently.
 #[farhelm_testtrace::test]
 fn create_refuses_retired_and_malformed_launch_flags() {
     let temp = farhelm_teststate::tempdir().unwrap();
@@ -2980,7 +2979,7 @@ fn a_session_reply_to_a_creating_verb_is_refused() {
 /// rather than as a field, and prints one confirmation line naming the
 /// template; `--template` is refused before anything is sent.
 ///
-/// Why: SPEC.md gives template writes `farhelm agent create`'s flags plus
+/// Why: R-62JFN gives template writes `farhelm agent create`'s flags plus
 /// `--cwd`, `--title`, `--title-kind` and `--host`, never `--template`: a template built
 /// from other templates would copy command text the agent never saw into
 /// one it wrote. The host travels by name so the helm, not the agent,
@@ -3087,7 +3086,7 @@ fn a_template_create_sends_its_fields_and_refuses_template() {
 /// carrying only the fields its flags give, and `template delete NAME` one
 /// `TemplateDelete`; each prints one confirmation line naming the template.
 ///
-/// Why: an edit sets only what it is given (SPEC.md), so a flag the CLI
+/// Why: an edit sets only what it is given (R-FVC4K), so a flag the CLI
 /// filled in on its own would overwrite a field the agent never meant to
 /// touch, possibly one whose text the listing withholds. The create test
 /// covers the shared field flags; this pins the other two verbs' wiring.

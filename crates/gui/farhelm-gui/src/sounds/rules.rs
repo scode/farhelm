@@ -1,6 +1,6 @@
 //! The status-sound rules: one observation of the fleet in, at most one sound out.
 //!
-//! SPEC.md, "Status", the sounds paragraph, ported from the old app's `detectEvents` and `chooseSound`
+//! CONTRACT/notifications-alerts.md, the sounds rules, ported from the old app's `detectEvents` and `chooseSound`
 //! (`assets/sounds.js`) and the history its Rust side kept between reads (`History`, `StatusScope` in `sounds.rs`).
 //!
 //! Here's the TLDR of the decision. An observation is compared with the one before it and yields events: every
@@ -16,7 +16,7 @@
 //!   and approvals without a sound.
 //! - A change of the sidebar's view (its host selector or status filter) records the new view's statuses without a
 //!   sound, because sessions entering the view were not seen changing. Approval requests are not filtered by the view
-//!   (SPEC.md: "because their cards are always shown"), so a new one in the same observation still rings.
+//!   (R-2KP80: "approval cards are always shown"), so a new one in the same observation still rings.
 //! - A session that disappears raises nothing; only status edges of visible sessions do.
 //!
 //! A new SSH question can ring even in the first snapshot. It is a host request with a deadline, independent of
@@ -112,7 +112,7 @@ impl Switches {
 }
 
 impl Default for Switches {
-    /// SPEC.md's defaults, which an unset preference means: waiting and approval on, turn finished off.
+    /// R-5SAXR's defaults, which an unset preference means: waiting and approval on, turn finished off.
     fn default() -> Switches {
         Switches {
             approval: true,
@@ -336,8 +336,9 @@ mod tests {
 
     use Status::{Idle, Other, Running, Waiting};
 
-    /// SPEC.md: "the state loaded when the window starts or resets makes no sound". A window that opens onto a waiting
-    /// session and a pending approval must not ring for either, and must still ring for an approval that arrives later.
+    /// R-J5VZS: "Initial session and approval state is silent", whether the window has just started or has reset. A
+    /// window that opens onto a waiting session and a pending approval must not ring for either, and must still ring
+    /// for an approval that arrives later.
     #[test]
     fn first_observation_records_existing_attention_silently() {
         let mut rules = SoundRules::new();
@@ -412,7 +413,7 @@ mod tests {
         assert_eq!(rules.observe(obs(&[], &[("a", "s")])), None);
     }
 
-    /// SPEC.md: new approval requests sound regardless of the sidebar's filters. A request from a session the view
+    /// R-2KP80: new approval requests sound regardless of the sidebar's filters. A request from a session the view
     /// does not list still rings.
     #[test]
     fn approvals_ring_for_sessions_outside_the_view() {
@@ -421,9 +422,10 @@ mod tests {
         assert_eq!(rules.observe(ask), Some(Sound::Approval));
     }
 
-    /// SPEC.md: changing the sidebar's view silently records its existing statuses, but approvals are not filtered.
-    /// Ported from the old spec's status-segment and host-selector cases: a newly visible waiting session is quiet on
-    /// the change, an approval in the same observation still rings, and later edges inside the new view ring again.
+    /// R-J5VZS, R-2KP80: changing the sidebar's view silently records its existing statuses, but approvals are not
+    /// filtered. Ported from the old spec's status-segment and host-selector cases: a newly visible waiting session is
+    /// quiet on the change, an approval in the same observation still rings, and later edges inside the new view ring
+    /// again.
     #[test]
     fn a_view_change_records_statuses_silently_but_judges_approvals() {
         let mut rules = after(obs(&[("s", Running)], &[]));
@@ -455,7 +457,7 @@ mod tests {
         assert_eq!(rules.observe(waiting), Some(Sound::Waiting));
     }
 
-    /// SPEC.md: the open session stays quiet while its window is active. Its waiting and its own approval request
+    /// R-KTGQA: the open session stays quiet while its window is active. Its waiting and its own approval request
     /// are quiet, and once another session is the quiet one, the first session's next edge rings. Ported from the old
     /// spec's "active open session is quiet" case.
     #[test]
@@ -475,7 +477,7 @@ mod tests {
         assert_eq!(rules.observe(moved(Waiting)), Some(Sound::Waiting));
     }
 
-    /// SPEC.md: each observation plays only its most urgent enabled, non-quiet event. Specifies the priority, and
+    /// R-Q0QA2: each observation plays only its most urgent enabled, non-quiet event. Specifies the priority, and
     /// that a quiet or disabled event never hides a less urgent audible one (the old `chooseSound`).
     #[test]
     fn priority_skips_quiet_and_disabled_events() {
@@ -586,7 +588,7 @@ mod tests {
         assert_eq!(rules.observe(at("third", true)), Some(Sound::SshSignIn));
     }
 
-    /// The defaults are SPEC.md's: waiting and approval on, turn finished off. A running-to-idle edge under the
+    /// The defaults are R-5SAXR's: waiting and approval on, turn finished off. A running-to-idle edge under the
     /// default switches is therefore silent.
     #[test]
     fn turn_finished_is_off_by_default() {
@@ -604,7 +606,7 @@ mod tests {
     }
 
     /// The switches are the helm's shared preference row, and a helm that never stored a choice (every helm at the
-    /// switch to the new app) must get SPEC.md's defaults rather than everything off. Specified: no row and an empty
+    /// switch to the new app) must get R-5SAXR's defaults rather than everything off. Specified: no row and an empty
     /// row read as the defaults; each stored field wins over its default, in both directions.
     #[test]
     fn the_preference_row_reads_unset_fields_as_the_defaults() {

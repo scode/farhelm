@@ -1,6 +1,6 @@
 //! The sidebar: the app header above the session list, at the width the user chose, with the divider that changes it.
 //!
-//! SPEC.md, "Session list" (the resize paragraph) and "Desktop window chrome" (the app bar). Ported from the old app's
+//! `CONTRACT/desktop-chrome-and-ui.md` (the resize, R-HMEQP, and the app bar, R-SJJ3S). Ported from the old app's
 //! `.app-sidebar` column, its `app_bar.rs` and the `sidebar-width.js` script with its `.sidebar-resize-handle`, at the
 //! reference commit. The column is, top to bottom, the app header ([`header`]: the wordmark and the version readout,
 //! across the whole sidebar, the host rail's column included) and the session list, whose own row holds the host rail
@@ -24,7 +24,7 @@
 //!   reply); a second press meanwhile steps from the held width, not the stale one. Only the latest write's reply drops
 //!   the hold, so an earlier reply cannot pull the sidebar back. A refused write drops it too, and the sidebar shows
 //!   what the helm stores. This hold is one of the two exceptions to the store rule that views keep no copy of shared
-//!   state (SPEC_impl.md, "The store, and how views redraw", decided by the migration's orchestrator on 2026-11-14; the
+//!   state (R-H800G, R-Z9VG6, decided by the migration's orchestrator on 2026-11-14; the
 //!   terminal text size's step is the other, held the same way), and it must stay that narrow: only the width the user
 //!   is moving, only until its write's reply. The helm refuses a width outside the range rather than clamping it, which
 //!   is why every width is clamped before it is sent.
@@ -34,8 +34,8 @@
 //!   the main pane, so the session list beside the rail keeps its width ([`shown_width`], the old `shownWidth`). In a
 //!   window too narrow for that, the sidebar grows only as far as leaves the pane its floor, and the session list gives
 //!   up the rest; collapsing gives the width back. The width preference, the divider's value, a drag, a step and a
-//!   double-click all keep working on the stored width, whatever the rail does (SPEC.md: "The stored resize width and its
-//!   range keep their meaning, independent of rail expansion"), so a drag moves the shown edge by as much as the
+//!   double-click all keep working on the stored width, whatever the rail does (R-629FX: "The stored resize width and
+//!   its range keep their meaning independent of rail expansion"), so a drag moves the shown edge by as much as the
 //!   pointer moves while there is room.
 //!
 //! The drag and the hold belong to the UI session ([`PerSession`]): a reset forgets both, and the sidebar draws what
@@ -92,7 +92,7 @@ pub fn default_width() -> u32 {
 pub const STEP: u32 = 10;
 
 /// The main pane's floor (`.app-main`'s `min-width`): a window too narrow for the sidebar and this much scrolls
-/// sideways instead of crushing the pane (SPEC.md: "The main pane keeps its 320px floor; a narrower window scrolls
+/// sideways instead of crushing the pane (R-3WZ1J: "The main pane keeps a 320px floor; a narrower window scrolls
 /// horizontally").
 pub const MAIN_PANE_MIN_WIDTH: Pixels = px(320.);
 
@@ -145,7 +145,7 @@ struct Current {
     /// The drag in progress, if one is.
     drag: Option<Drag>,
     /// The width this window last sent and the number it was sent under, shown until the helm replies to it: the store
-    /// rule's one exception (SPEC_impl.md, "The store, and how views redraw").
+    /// rule's one exception (R-Z9VG6).
     held: Option<(u64, u32)>,
     /// How many widths this UI session sent; the last one's number.
     sent: u64,
@@ -352,8 +352,8 @@ impl Sidebar {
     /// The app header, for the main view to draw across the window's top above both panes, when the macOS window is too
     /// narrow for the sidebar and the pane side by side; `None` otherwise, when the sidebar's own column draws it.
     ///
-    /// SPEC.md, "Desktop window chrome": "In narrow macOS windows, the app-level row stays fixed above both scrolling
-    /// panes so horizontal scrolling cannot move application controls underneath native window buttons." The panes
+    /// R-M3ANW: "In narrow macOS windows the app-level row stays fixed above both scrolling panes so horizontal
+    /// scrolling cannot move controls under the native window buttons." The panes
     /// scroll sideways once the window cannot fit both, so a header inside the sidebar's column would slide under the
     /// traffic lights. The cutoff is the old app's `sidebar-narrow-window` class (`window width <= sidebar width + 321`
     /// in `assets/sidebar-width.js` at reference commit `24bc0580`): the pane's floor and the sidebar's 1-pixel edge.

@@ -1,19 +1,18 @@
 //! Quick-launch sequences: what an armed Cmd+X (Ctrl+Shift+X on Linux) sequence holds, how each key changes it, what
 //! its pill shows, and what Enter resolves it to. No GPUI types.
 //!
-//! SPEC.md, "Creation", "Quick-launch sequences" is the authority; SPEC_impl.md, "Launch templates", adds the
-//! resolution order and the captured bindings. Ported from the old app's `launch_sequence.rs` (`SequenceState`,
-//! `matching_template_names`, `match_typed_word`, `capture_sequence_bindings` and the two resolvers), the sequence
-//! refusals in `list/view.rs`, and the armed branch of `assets/template-shortcuts.js` at reference commit `24bc0580`.
-//! The old app split this state between a JS keyboard listener and Rust, and needed hidden relays, press snapshots and
-//! generation fences to keep the two in step; the GPUI app takes keys in order on one thread, so none of that survives
-//! here.
+//! `CONTRACT/templates-quick-launch.md`, is the authority; R-S2VJ4 and R-H3AH3 add the resolution order and the
+//! captured bindings. Ported from the old app's `launch_sequence.rs` (`SequenceState`, `matching_template_names`,
+//! `match_typed_word`, `capture_sequence_bindings` and the two resolvers), the sequence refusals in `list/view.rs`, and
+//! the armed branch of `assets/template-shortcuts.js` at reference commit `24bc0580`. The old app split this state
+//! between a JS keyboard listener and Rust, and needed hidden relays, press snapshots and generation fences to keep the
+//! two in step; the GPUI app takes keys in order on one thread, so none of that survives here.
 //!
 //! Here's the TLDR of the model:
 //!
-//! - A [`Sequence`] starts when the prefix is accepted, with its own copy of the ⚡ mark and the number keys (SPEC.md:
-//!   "Bindings refresh when the prefix starts; Enter captures the bound names currently shown in the pill"). Because
-//!   the copy is the sequence's own, the names the pill shows and the names Enter resolves are the same by
+//! - A [`Sequence`] starts when the prefix is accepted, with its own copy of the ⚡ mark and the number keys (R-BK6BT:
+//!   "Bindings refresh when the prefix starts", and "Enter captures the bound names currently shown in the pill").
+//!   Because the copy is the sequence's own, the names the pill shows and the names Enter resolves are the same by
 //!   construction: a key moved elsewhere while the sequence is armed cannot change what Enter launches. The bindings
 //!   are the only thing it copies: template names are read from the store each time they are needed (Tab, the
 //!   candidates, Enter) and passed in, so there is no second list of templates to go stale.
@@ -32,7 +31,7 @@ use super::Hint;
 use super::shortcuts::{Bindings, Unread};
 use super::summary::Part;
 
-/// The most candidates the list under the pill shows (SPEC.md: "at most five matching template names"). It caps only
+/// The most candidates the list under the pill shows (R-RJXBB: "at most five matching template names"). It caps only
 /// the display: a word is ambiguous by every name that matches it, shown or not.
 pub const CANDIDATE_LIMIT: usize = 5;
 
@@ -43,9 +42,9 @@ pub const CANDIDATE_LIMIT: usize = 5;
 /// One key the GPUI layer has already classified as belonging to the armed sequence. Tab and Enter are not inputs:
 /// both need the store's template names, so they are [`Sequence::tab`] and [`Sequence::enter`].
 ///
-/// A number key's identity is physical (SPEC.md: "Matching uses the physical digit key, independent of the printed
-/// character"), so the number variants carry the digit as [`super::shortcuts::KEYS`] spells it, which is also how the
-/// bindings map spells it; only the printed character extends a word.
+/// A number key's identity is physical (R-1SFYJ: "Number shortcuts match the physical digit key regardless of the
+/// printed character"), so the number variants carry the digit as [`super::shortcuts::KEYS`] spells it, which is also
+/// how the bindings map spells it; only the printed character extends a word.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Input {
     /// A printable character, Shift capitals included, as [`printable`] admits it.
@@ -88,9 +87,9 @@ pub enum Entry {
     /// The ⚡ mark, resolved through the sequence's copy of the mark.
     Mark,
     /// A word as typed, queued by Space, a chord or Enter, or the full name Tab completed it to. The two are one entry
-    /// because Enter resolves both by the same matching rules (SPEC_impl.md: "Typed references, including Tab's
-    /// completed spelling, still use the matching rules at Enter"), so a completed name is not an exact-name reference;
-    /// the old app queued both the same way.
+    /// because Enter resolves both by the same matching rules (R-S2VJ4: "Typed references keep the entered word, or
+    /// Tab's full name, apart from exact-name references"), so a completed name is not an exact-name reference; the old
+    /// app queued both the same way.
     Word(String),
 }
 
@@ -134,9 +133,8 @@ impl Sequence {
         &self.word
     }
 
-    /// Apply one key (SPEC.md, "Quick-launch sequences"). A chord queues any unfinished word before its own reference,
-    /// so the queue keeps the order the user typed. Backspace removes one Unicode scalar from the unfinished word and
-    /// never a queued entry.
+    /// Apply one key (R-93XYS). A chord queues any unfinished word before its own reference, so the queue keeps the
+    /// order the user typed. Backspace removes one Unicode scalar from the unfinished word and never a queued entry.
     pub fn input(&mut self, input: Input) {
         match input {
             Input::Character(c) => self.word.push(c),
@@ -214,7 +212,7 @@ impl Sequence {
     ///
     /// The unfinished word is queued first. Resolution is all or nothing, and its order decides which problem a mixed
     /// sequence reports: every typed word is resolved first, so an unknown or ambiguous word wins over a key anywhere
-    /// in the sequence (SPEC.md); then the number keys and ⚡ are read from the sequence's own copy of the bindings,
+    /// in the sequence (R-G97KT); then the number keys and ⚡ are read from the sequence's own copy of the bindings,
     /// where a bound name that is no longer a template refuses the sequence rather than letting anything else stand in
     /// for it, as the old dispatcher did before it fell back to the binding hint; then a reference shown as unbound
     /// refuses it, even if a binding has appeared since. Within each step the first problem in queue order is the one
@@ -303,9 +301,9 @@ pub enum Chip<'a> {
 /// What Enter resolved a sequence to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
-    /// Nothing was queued: SPEC.md, "Enter with nothing queued cancels without opening anything".
+    /// Nothing was queued: R-BK6BT, "Enter with nothing queued cancels and opens nothing".
     Nothing,
-    /// Apply these templates, by name, in this order, later ones winning (SPEC.md). Never empty; duplicates are kept,
+    /// Apply these templates, by name, in this order, later ones winning (R-KP0KP). Never empty; duplicates are kept,
     /// because queuing a template twice applies it twice. Every name was in the slice given to [`Sequence::enter`].
     Apply(Vec<String>),
     /// The sequence is refused as a whole; nothing in it applies.
@@ -315,7 +313,7 @@ pub enum Outcome {
 /// Why a template shortcut was refused: a sequence's refusals from [`Sequence::enter`], the same ones for a single
 /// shortcut's reference (`super::dispatch`), and a failed template read. The fields hold raw names and words.
 ///
-/// Where it is shown depends on where the shortcut was pressed (SPEC.md). Outside the launcher, [`Refusal::hint`] says
+/// Where it is shown depends on where the shortcut was pressed (R-S4VRW). Outside the launcher, [`Refusal::hint`] says
 /// whether it opens Templates with a binding hint, and otherwise New opens showing [`Refusal::sentence`]. Inside the
 /// launcher nothing opens and [`Refusal::launcher_sentence`] is shown above the search box.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -496,7 +494,7 @@ fn host(text: &str) -> Part {
 /// in Unicode lowercase, then names it is a lowercase prefix of, catalog order within each tier and each name once.
 /// Empty for an empty word. Uncapped, so ambiguity is decided over all of them; [`Sequence::view`] caps the display.
 ///
-/// Lowercase is Rust's `str::to_lowercase`, as SPEC.md says, not full case folding: "STRASSE" does not match "Straße",
+/// Lowercase is Rust's `str::to_lowercase`, as R-P0EZP says, not full case folding: "STRASSE" does not match "Straße",
 /// and "istan" does not match "İstanbul", whose lowercase starts with "i" and a combining dot.
 pub fn matching_names<'a, S: AsRef<str>>(word: &str, names: &'a [S]) -> Vec<&'a str> {
     if word.is_empty() {

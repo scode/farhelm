@@ -1,7 +1,7 @@
 //! A session's Stop as the session list runs it: whether to ask, what the question says, the preconditions the request
 //! carries, and what the row shows while it runs and once it has settled.
 //!
-//! SPEC.md, "Lifecycle operations": Stop ends the agent and its whole process tree, then closes the session's terminal
+//! R-B6ZV0: Stop ends the agent and its whole process tree, then closes the session's terminal
 //! tabs; the session stays, its agent terminal still viewable. Ported from the old app's `stop_consequence`
 //! (`status.rs`), the row's Stop question and `.stop-progress` (`list/row.rs`), and `stop_session` (`api.rs`) at the
 //! reference commit. Here's the TLDR of the rules:
@@ -11,9 +11,8 @@
 //!   question too. "Agent ended" changes the wording and a precondition, not whether it asks.
 //! - **The preconditions are what the row showed.** The request refuses a tab the click did not show
 //!   (`refuse_if_tabs_open` when the row listed none) and an agent that is alive again after the row showed it ended
-//!   (`refuse_if_agent_running`), both frozen from the row the question, or the skipped click, was drawn from (SPEC.md,
-//!   "Confirmed 2026-10-01"). A question that named tabs authorizes closing every tab, one opened since included
-//!   (accepted there).
+//!   (`refuse_if_agent_running`), both frozen from the row the question, or the skipped click, was drawn from
+//!   (R-9BG71). A question that named tabs authorizes closing every tab, one opened since included (accepted there).
 //! - **A pending Stop is an expected wait, beside the title.** The row shows the spinner and "Stopping…" before its
 //!   title, which stays, unlike Delete's, since the session stays too.
 //! - **What the reply says stays on the row.** A refusal shows as "Stop: <the helm's words>", and a success whose reply

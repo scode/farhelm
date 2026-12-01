@@ -15,7 +15,7 @@
 //! Update failed, which sends that Update again ([`super::update::rerun`]); Update on a remote host, which updates it
 //! without asking (the same request); Settings, which opens the host settings dialog ([`super::settings`]); on the
 //! helm's own machine the greyed Update with the reason it is greyed, this platform's way to update it
-//! ([`Update::description`]), which sends nothing (SPEC.md, "Session list"), as is a failed Update's Re-run there; in
+//! ([`Update::description`]), which sends nothing (R-TSR6T), as is a failed Update's Re-run there; in
 //! the installed desktop app, where the app's updater runs, that machine's Update is live instead, "Check for a newer
 //! Farhelm and install it", and asks the updater to check now ([`crate::desktop::updates::check_now`]), whose progress
 //! and outcome show beside the version readout, so the menu just closes, as the old one did; and on an SSH host, behind
@@ -26,7 +26,7 @@
 //!
 //! [`open_menu`] is the entry point. The Hosts panel's row toggle calls it, and so does the host rail's avatar menu,
 //! with its own anchor and focus handle. Focus goes back to that control on every platform, also where a click leaves a
-//! button unfocused (macOS), as the old app returned it there (SPEC.md, "Opening and closing"): the menu and the
+//! button unfocused (macOS), as the old app returned it there (R-DK175): the menu and the
 //! settings dialog opened from it both name the control as where their closing returns focus
 //! ([`focus::ReturnTo::Control`]), so nothing focuses it before the menu opens. When the control is no longer drawn,
 //! focus goes back to what held it before the menu opened, or, when that was the control itself (a click focuses it on

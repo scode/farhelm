@@ -159,10 +159,9 @@
 //! their entries have equal `id` and `uri`, including across messages. The grid
 //! client also joins generated ids with equal targets when the pieces directly
 //! continue on one row or across a soft wrap; explicit ids stay separate from
-//! generated ones. SPEC_impl.md explains this spelling dependency and the
-//! mismatch check's safety argument. The client treats `uri` as data and
-//! opens only what the existing link-scheme
-//! rules allow (`terminal-links.js`). An absent `links` is an empty one.
+//! generated ones (R-4F29C). The client treats `uri` as data and opens only
+//! what the existing link-scheme rules allow (`terminal-links.js`). An absent
+//! `links` is an empty one.
 //!
 //! The sender must fit every message in [`GRID_MAX_MESSAGE`], and a row
 //! cannot be split across messages. A row's runs alone always fit (a
@@ -230,7 +229,7 @@
 //!
 //! Rows that scroll off the screen always reach the client as `history` (or
 //! after a `history_reset`), even while screen frames are being skipped:
-//! history is never silently lost (SPEC.md: flow control never drops output).
+//! history is never silently lost (R-N4AZ5: flow control never drops output).
 //!
 //! ## `clipboard`: live only
 //!
@@ -242,7 +241,7 @@
 //! [`GRID_MAX_MESSAGE`] once encoded), split only at character boundaries,
 //! all naming the same target, the last with `last: true`. The whole write is
 //! at most [`GRID_MAX_CLIPBOARD_BYTES`]; the sender drops a larger one. For
-//! `target: "clipboard"`, the client copies the text when the last part arrives (SPEC.md
+//! `target: "clipboard"`, the client copies the text when the last part arrives (R-FARNY
 //! says a program's OSC 52 writes are honored). Reads are never answered: there is no
 //! clipboard-read message, so a program cannot read what the user copied.
 //!

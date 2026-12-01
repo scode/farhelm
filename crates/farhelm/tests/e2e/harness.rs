@@ -1041,7 +1041,7 @@ pub(crate) struct Harness {
     pub(crate) client: Arc<SupervisorClient>,
     /// Shared so tests can open additional connections to the same
     /// supervisor (`second_client`) — cross-connection enforcement is
-    /// exactly what some SPEC.md rules are about.
+    /// exactly what some rules of the module spec tree are about.
     pub(crate) sup: Arc<Supervisor>,
     // Read in tests (socket paths).
     //
@@ -1522,7 +1522,7 @@ pub(crate) const RESUMABLE_TEST_CONVERSATION: &str = "conv-test";
 /// Create a session running `invocation` that Restart can resume, and return
 /// the create reply.
 ///
-/// Restart only ever resumes a captured conversation (SPEC.md), so tests of
+/// Restart only ever resumes a captured conversation (R-3XDE5), so tests of
 /// restart mechanics need a session that offers Resume without depending on
 /// a real agent's report. The session is a command launch declaring Goose
 /// that runs `invocation` under `sh -c 'exec …'`; its resume command runs
@@ -1890,7 +1890,7 @@ pub(crate) async fn supervisor_on(state_dir: &std::path::Path) -> anyhow::Result
 /// The first supervisor records a scoped launch, and the restarted one gets
 /// a fresh manager whose first probe can run out its 15-second bound on a
 /// loaded runner. A later Delete then refuses the recorded scope it cannot
-/// check, as it must (SPEC.md "Lifecycle operations"). A create retry asks
+/// check, as it must (R-TMNM3, R-A2RY0). A create retry asks
 /// the same manager whether the reserved launch's scope exists. This
 /// failed `create_idempotency` on loaded Tensorlake shards and
 /// `containerized_sessions` in a release gate (FLAKES_ARCHIVE.md, 2026-11-09 and

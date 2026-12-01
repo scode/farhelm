@@ -563,8 +563,7 @@ pub(crate) mod tests {
     /// The advice is the point for the common cause: an install or update
     /// interrupted between committing its binaries and publishing their record
     /// leaves exactly this mismatch, and a refusal without it reads like
-    /// tampering (SPEC.md "Operator prerequisites and failure behavior": a
-    /// refusal says how to handle it).
+    /// tampering (R-K6457: a refusal says how to handle it).
     #[test]
     fn mismatched_flat_digest_refuses() {
         let fixture = Fixture::new();

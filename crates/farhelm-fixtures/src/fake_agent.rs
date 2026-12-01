@@ -187,13 +187,13 @@ pub enum Script {
     /// Echoes one rc-file-sourced environment variable
     /// ([`RC_MARKER_VAR`]) at startup, then behaves like [`Script::Basic`].
     ///
-    /// The fixture for SPEC.md's "the environment is evaluated at each
-    /// launch: edit your rc files and the next launch or restart sees the
-    /// change" (PLAN_M3.md acceptance 9). A test points the launch at a
-    /// private `HOME` whose rc files export that variable, rewrites them
-    /// between launches, and reads the two different values back off this
-    /// script's own output — no test-process environment is touched at any
-    /// point (see `SupervisorSeams::launch_env`).
+    /// The fixture for R-G7PC5's "The session environment is evaluated at
+    /// each launch: rc-file edits apply to the next launch or Restart"
+    /// (PLAN_M3.md acceptance 9). A test points the launch at a private
+    /// `HOME` whose rc files export that variable, rewrites them between
+    /// launches, and reads the two different values back off this script's
+    /// own output — no test-process environment is touched at any point
+    /// (see `SupervisorSeams::launch_env`).
     EnvEcho,
     /// Print a transcript file line by line, then hold a chosen shape on
     /// screen forever (or exit). The staging fixture for the README hero
@@ -522,7 +522,7 @@ pub const AGENT_RELAY_ERROR_MARKER: &str = "CLONE-ERROR:";
 /// first ` in ` (see [`clone_request`] for which side of that separator
 /// wins and why). The `in <directory>` suffix is what a test uses to aim a
 /// clone at a directory the target does not have, which is the create
-/// refusal SPEC.md's agent section requires to arrive verbatim.
+/// refusal R-K5YDV requires to arrive verbatim.
 ///
 /// Checkout tests instead send `$farhelm create checkout <JSON>` with repo,
 /// host, title and key fields. That structured fixture input drives the same
@@ -1772,7 +1772,7 @@ fn basic() -> anyhow::Result<()> {
         }
         // `busy` makes the agent look like it is working, for tests of
         // behavior that depends on the activity status (Restart asks for
-        // confirmation only then; SPEC.md, Lifecycle operations). A static
+        // confirmation only then; R-ZHVGQ). A static
         // screen reads idle after a few samples, so something has to keep
         // redrawing. That something is a child shell rather than a thread:
         // this loop holds the stdout lock for its lifetime. It rewrites a
@@ -1824,7 +1824,7 @@ fn basic() -> anyhow::Result<()> {
 /// full-screen agent (claude, chiefly) rather than just an app that
 /// happens to draw on the alternate screen: claude's own SIGTERM handling
 /// leaves the alternate buffer before exiting, so a stopped agent's pane
-/// ends up back on the primary screen — the state SPEC.md describes for
+/// ends up back on the primary screen — the state R-7BF1B describes for
 /// a stopped full-screen program (its last frame is gone; the pane shows
 /// what the terminal itself still holds). Without this handler,
 /// `altscreen` under the default SIGTERM disposition would die

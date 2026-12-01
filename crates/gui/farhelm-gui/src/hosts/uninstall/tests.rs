@@ -207,18 +207,18 @@ const NOTICE: &str = "Farhelm was removed from build-box; its data remains in /h
 
 // ---- The whole path --------------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Topology": the helm "plans the removal over SSH and shows it before touching the host ... Nothing changes
-/// until the user confirms. Setup and uninstall planning show their action in the folded row while the helm prepares a
-/// dialog ... Confirming closes the dialog, and the running row expands once to show the helm's steps ... Success
-/// removes the host from the list ... and the window that confirmed shows a one-line removal notice. Its hover text
-/// names the kept data directory, a copy control copies that path, and × dismisses the notice." This is the whole
-/// path, the old "uninstall-remote-host" and "uninstall-progress-inline" cases. Specified: `build-box`'s menu offers
-/// Uninstall ("Remove Farhelm from this host, keeping its data"); choosing it sends the plan request without a body under
-/// the host's key, the row reading "Uninstalling…" with no step list; the plan opens "Uninstall Farhelm · build-box"
-/// with its kept note and focus on Uninstall; Uninstall closes it and sends the plan's id; with the run pushed the row
-/// reads "Uninstalling: 1 of 6 steps done, now Remove the systemd user unit" and opens on "Uninstall provisioning
-/// Running"; once the registry drops the host the panel shows the notice, "Removed from build-box · data kept" on screen
-/// and the full sentence as its name, Copy puts the kept path on the clipboard, and × hides it.
+/// R-D9RM5, R-ZCG2R and R-8E8F5: the helm plans the removal over SSH and shows it before touching the host, changing
+/// nothing until confirmed; planning shows in the folded row; "Confirming closes the dialog, and the running row
+/// expands once to show the helm's steps"; success removes the host from the list, and "The window that confirmed shows
+/// the notice; its hover text names the kept data directory, a copy control copies that path, and × dismisses it." This
+/// is the whole path, the old "uninstall-remote-host" and "uninstall-progress-inline" cases. Specified: `build-box`'s
+/// menu offers Uninstall ("Remove Farhelm from this host, keeping its data"); choosing it sends the plan request
+/// without a body under the host's key, the row reading "Uninstalling…" with no step list; the plan opens "Uninstall
+/// Farhelm · build-box" with its kept note and focus on Uninstall; Uninstall closes it and sends the plan's id; with
+/// the run pushed the row reads "Uninstalling: 1 of 6 steps done, now Remove the systemd user unit" and opens on
+/// "Uninstall provisioning Running"; once the registry drops the host the panel shows the notice, "Removed from
+/// build-box · data kept" on screen and the full sentence as its name, Copy puts the kept path on the clipboard, and ×
+/// hides it.
 #[gpui::test]
 fn the_menus_uninstall_plans_asks_runs_and_leaves_a_notice(cx: &mut TestAppContext) {
     let (mut helm, cx) = panel(cx);
@@ -300,7 +300,7 @@ fn the_menus_uninstall_plans_asks_runs_and_leaves_a_notice(cx: &mut TestAppConte
     );
 }
 
-/// SPEC.md: "Nothing changes until the user confirms", and closing a question returns focus to where it was. The old
+/// R-D9RM5: uninstall "changes nothing until confirmed", and closing a question returns focus to where it was. The old
 /// case dismissed the plan by Cancel and by the header's ×, sending nothing either way. Specified: Cancel closes the
 /// confirmation, sends nothing, owes no notice, and returns focus to `build-box`'s menu toggle; the host is still
 /// listed, and the registry dropping it later (a Remove from the command line, say) shows no notice.
@@ -321,8 +321,8 @@ fn cancel_sends_nothing_and_owes_no_notice(cx: &mut TestAppContext) {
 
 // ---- Refusals --------------------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Topology": uninstall refuses, naming them, while the host has sessions or tabs, a host it cannot check, a
-/// foreign supervisor path and a symlinked lib directory, and "when the host list already
+/// R-SJSYW and R-X4H7J: uninstall refuses, naming them, while the host has sessions or tabs, a host it cannot check, a
+/// foreign supervisor path and a symlinked lib directory, and (R-RZVT2) "when the host list already
 /// shows incompatible versions, an unverified or changed identity, or two entries reaching the same machine, uninstall's
 /// refusal also explains the remedy and offers Remove". The helm words every refusal and marks the ones that offer
 /// Remove; the GUI's part is to show the words in the host refusal dialog and Remove exactly for the marker (the old
@@ -371,7 +371,7 @@ fn a_refused_plan_opens_the_refusal_dialog_with_remove_only_when_marked(cx: &mut
     );
 }
 
-/// SPEC.md, "Keyboard focus": a result that arrives after the user moved on opens no dialog and shows where it belongs
+/// R-V4P1S: a result that arrives after the user moved on opens no dialog and shows where it belongs
 /// (the goal's "No queue for results that arrive later"). Specified: after Uninstall and a key press, a refused plan
 /// opens nothing and stays under `build-box`'s row; a plan that arrives after the next press opens no confirmation
 /// either, and the row says to choose Uninstall again ([`MOVED_ON`]).
@@ -528,13 +528,13 @@ fn a_refusal_after_the_host_vanished_still_opens_and_takes_the_notice_back(
 
 // ---- A failed run ----------------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Topology": "A run that fails partway keeps the host listed with its steps showing what is left, and
-/// choosing uninstall again continues from there." The notice belongs to a run that removed the host, so a failed run
-/// withdraws it, and a continuation, confirmed while the row still shows the failed run, owes a new one that the old
-/// failure must not withdraw (the old app's `superseded_run`). Specified: a failed run opens the row on "Uninstall
-/// provisioning Failed" and keeps Uninstall available in the menu; a continuation confirmed over the failed run, with
-/// another change pushed while the store still shows that failure, then its run pushed and accepted, shows the notice
-/// once the host is gone.
+/// R-C8FF5: "A partly failed uninstall keeps the host listed", and "The host's steps show what is left, and choosing
+/// uninstall again continues from there." The notice belongs to a run that removed the host, so a failed run withdraws
+/// it, and a continuation, confirmed while the row still shows the failed run, owes a new one that the old failure must
+/// not withdraw (the old app's `superseded_run`). Specified: a failed run opens the row on "Uninstall provisioning
+/// Failed" and keeps Uninstall available in the menu; a continuation confirmed over the failed run, with another change
+/// pushed while the store still shows that failure, then its run pushed and accepted, shows the notice once the host is
+/// gone.
 #[gpui::test]
 fn a_failed_run_withdraws_the_notice_and_uninstall_continues_it(cx: &mut TestAppContext) {
     let (mut helm, cx) = panel(cx);
@@ -613,11 +613,11 @@ fn a_host_gone_after_a_failed_run_shows_no_notice(cx: &mut TestAppContext) {
 
 // ---- A reset ---------------------------------------------------------------------------------------------------------
 
-/// SPEC_impl.md, "One failure path: the reset": a reset drops everything that came from the helm, and the old app's
-/// reload forgot its notices too. The notices live in an app global, which a reset does not clear by itself, so they
-/// are tagged with the UI session's operation store; this pins that tag. Specified: a shown notice is gone once the
-/// channel breaks and the helm connects again; and a notice owed over a confirmation accepted before a reset is not
-/// shown when the new UI session's registry no longer lists the host.
+/// R-XC6EG: a reset drops everything that came from the helm, and the old app's reload forgot its notices too. The
+/// notices live in an app global, which a reset does not clear by itself, so they are tagged with the UI session's
+/// operation store; this pins that tag. Specified: a shown notice is gone once the channel breaks and the helm connects
+/// again; and a notice owed over a confirmation accepted before a reset is not shown when the new UI session's registry
+/// no longer lists the host.
 #[gpui::test]
 fn a_reset_forgets_a_shown_notice_and_an_owed_one(cx: &mut TestAppContext) {
     let (mut helm, cx) = panel(cx);

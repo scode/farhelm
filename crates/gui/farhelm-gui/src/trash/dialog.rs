@@ -1,8 +1,8 @@
 //! The Trash dialog: archived checkouts grouped by host, newest first, each with its own immediate Delete.
 //!
-//! SPEC.md, "Managed checkouts" (the trash paragraphs). Ported from the dialog half of the old app's `list/trash.rs`
-//! and its `.checkout-trash-*` and `.trash-*` rules in `app.css`, at reference commit `24bc0580`. Here's the TLDR of its
-//! rules:
+//! `CONTRACT/checkouts-trash.md` (the Trash dialog and deleting from the trash). Ported from the dialog half of the old
+//! app's `list/trash.rs` and its `.checkout-trash-*` and `.trash-*` rules in `app.css`, at reference commit `24bc0580`.
+//! Here's the TLDR of its rules:
 //!
 //! - **What it shows.** Every registered host in the registry's order, with a section for each host that has
 //!   something to say: its archives (the host lists them newest first), each with its repository, archive time and
@@ -27,8 +27,8 @@
 //!   band is inside its card, under its header; the global one in the frame's bounded region above the footer's actions
 //!   ([`DialogFrame::notices`]), which scrolls on its own and is drawn only while that question is open. Page Up,
 //!   Page Down, Home and End scroll that region from an answer inside it ([`DialogFrame::notices_stop`]), so a warning
-//!   taller than the region stays readable by keyboard (SPEC.md: "its own bounded, keyboard-scrollable region directly above the footer"). Focus starts on
-//!   Delete permanently (SPEC.md, "Opening and closing": permanent trash deletion starts on its confirming answer),
+//!   taller than the region stays readable by keyboard (R-SD38R: "a bounded keyboard-scrollable region above the
+//!   footer"). Focus starts on Delete permanently (R-YNKQ8: permanent trash deletion starts on its confirming answer),
 //!   scrolled into view by the focus coordinator; Cancel or Escape on the question returns focus to the button that
 //!   asked it, Delete all for the global one. That button is drawn busy rather than disabled while it is unavailable (a
 //!   re-read under the question, say), so it can still take focus back. Delete all waits until every reachable host's
@@ -36,17 +36,18 @@
 //!   once and sends one request per host with its frozen IDs ([`TrashButton::delete_batches`]). A confirmation the
 //!   guards refuse when pressed (another trash delete of this window's running, a host reconnected or busy, the
 //!   registry unreadable) sends nothing, leaves the dialog open and says why above the footer's actions
-//!   ([`super::Refused`]), until another question opens or an entry's own Delete goes out (SPEC.md, "Errors and
-//!   diagnostics": a failed operation surfaces its error). The settle pause does not hold these buttons: a question stands between them and a delete.
+//!   ([`super::Refused`]), until another question opens or an entry's own Delete goes out (R-0GZCQ: a failed
+//!   operation surfaces its error). The settle pause does not hold these buttons: a question stands between them and a
+//!   delete.
 //! - **An open question holds the rest of the dialog,** as the old band did: the entries' own Deletes are unavailable,
 //!   and Close, the header's close and Escape dismiss the question first, returning focus to the button that asked it,
 //!   rather than closing the dialog ([`TrashDialog::dismissed`]). The other Delete all buttons stay available, as in
 //!   the old dialog: one asks its own question in place of the open one. A host's question opening or closing moves the
 //!   rows under it, so either restarts the settle pause.
 //! - **Focus.** It starts on the footer's Close, and Tab goes header close, the archive list's controls (or, while none
-//!   of them is available, the list's own stop, "Archived checkouts"), then the footer's Close and Delete all (SPEC.md,
-//!   "Initial focus stays on footer Close"). Close, the header's close and Escape are never unavailable, and closing
-//!   never cancels a delete the helm took.
+//!   of them is available, the list's own stop, "Archived checkouts"), then the footer's Close and Delete all
+//!   (R-D9SQ8). Close, the header's close and Escape are never unavailable, and closing never cancels a delete the helm
+//!   took.
 //!
 //! NOTE: Deviations from the old dialog, recorded in the parity file: the old dialog stacked its footer's actions as
 //! full-width rows at phone widths, which the app's 720 by 560 minimum window never reaches, so that is not ported; the
@@ -116,7 +117,7 @@ pub(crate) struct TrashDialog {
     asked_by: Option<Option<i64>>,
     /// Why the last confirmation sent nothing ([`TrashButton::delete_batches`]), shown in the frame's notices region
     /// above the footer's actions, which the frame keeps in view whatever the body's scroll. The old band said nothing
-    /// in this case; SPEC.md does not allow a silent refusal. Cleared when the next question opens or an entry's own
+    /// in this case; R-0GZCQ does not allow a silent refusal. Cleared when the next question opens or an entry's own
     /// Delete goes out, so it never sits beside a delete that did start; it lives no longer than the dialog.
     refused: Option<Refused>,
     /// Set right after the layer opens.
@@ -215,7 +216,7 @@ impl TrashDialog {
             confirmation(&batches),
             &mark,
             move |targets: Vec<Target>, window, cx| {
-                // SPEC.md: "Confirming a bulk delete closes the dialog immediately and sends one request per host". A
+                // R-3Q9K1: "Confirming a bulk trash delete closes the dialog and sends one request per host". A
                 // confirmation the guards refuse sends nothing and leaves the dialog open on what changed, saying why.
                 match button.update(cx, |button, cx| button.delete_batches(targets, cx)) {
                     Ok(Ok(())) => {
@@ -589,8 +590,8 @@ impl Render for TrashDialog {
             ))
             .width(px(WIDTH))
             // The old list was a stop of its own under this name, so the archives stay keyboard-scrollable while every
-            // action in them is unavailable (SPEC.md, "Reaching everything by keyboard": a region holding nothing
-            // focusable gets its own tab stop).
+            // action in them is unavailable (R-A06TZ: a region holding nothing focusable gets its own tab
+            // stop).
             .scroll_stop("Archived checkouts")
             .close(
                 "Close trash",
@@ -812,7 +813,7 @@ fn band(palette: &Palette) -> gpui::Div {
 
 /// The confirmation for `batches`, frozen with their targets, in the prompt's plain look inside the dialog's own band:
 /// the old band's words, its first line as the question's title as the old band had no heading of its own; then
-/// Cancel and Delete permanently, where focus starts (SPEC.md, "Opening and closing").
+/// Cancel and Delete permanently, where focus starts (R-YNKQ8).
 fn confirmation(batches: &[Batch]) -> Question<Vec<Target>> {
     let targets = batches.iter().map(|batch| batch.target.clone()).collect();
     let mut lines = listing::confirmation_text(batches).into_iter();

@@ -3,8 +3,9 @@
 //! signed checksums and its installer, then runs that installer in the
 //! background, and publishes what it is doing for the app bar to show.
 //!
-//! SPEC.md "Installation and updates" is the behavior; SPEC_impl.md "The
-//! desktop app's updater" is the design and its reasons. In short:
+//! `CONTRACT/app-updates.md` is the behavior; this module's `CONTRACT.md`
+//! and `INTERNALS.md` (`crates/farhelm-desktop/src/updater/`) are the design
+//! and its reasons. In short:
 //!
 //! - It runs only in an app that `install.sh` installed and can update
 //!   ([`active_bundle`]). Anywhere else nothing starts, which is also what
@@ -45,9 +46,8 @@ use sha2::Digest as _;
 mod advisories;
 use advisories::Advisories;
 
-/// The one origin every release is published on, in the layout SPEC_impl.md
-/// "Verification chain (D3)" fixes: `/latest`, and each release under
-/// `/v<version>/`.
+/// The one origin every release is published on, in the layout R-H8H0A fixes:
+/// `/latest`, and each release under `/v<version>/`.
 const SITE_URL: &str = "https://get.farhelm.io";
 
 /// Release tests can select a stable candidate before `/latest` names it.
@@ -94,7 +94,7 @@ const VERSION_PIN_ENV: &str = "FARHELM_VERSION";
 /// `SHA256SUMS`, so it checks every archive against signed hashes and fetches
 /// no checksums of its own. With [`VERSION_PIN_ENV`] it is the installer's
 /// whole interface to this updater, a permanent contract with every future
-/// release's `install.sh` (SPEC_impl.md, "The desktop app's updater").
+/// release's `install.sh` (R-92E25).
 const SUMS_FILE_ENV: &str = "FARHELM_INSTALL_SUMS_FILE";
 
 /// What this app read under the installation lock when it decided to
@@ -192,7 +192,7 @@ fn newer_installed(installed: Option<&str>, running: &str) -> bool {
 /// The bundle's `Contents` directory when this app should run an updater,
 /// `None` when it should not.
 ///
-/// All three conditions come from SPEC_impl.md: the running program is the
+/// All three conditions come from R-PVVC8: the running program is the
 /// main program of `<home>/Applications/Farhelm.app` (both sides
 /// canonicalized, so a symlinked path to the same bundle still counts and a
 /// copy elsewhere does not), that bundle has `Contents/Versions/` (the
@@ -374,8 +374,8 @@ fn relaunch_command(
 /// automatic-updates setting. The worker thread lives as long as the
 /// process; quitting simply ends it, and an installer it started keeps
 /// running to completion on its own, which the installer is built to
-/// survive (SPEC.md: an update stopped at any point leaves a launchable
-/// app).
+/// survive (R-6F174; R-DGQCS: an update stopped at any point leaves a
+/// launchable app).
 pub fn start(state_path: PathBuf) -> Option<UpdaterHandle> {
     let running = env!("CARGO_PKG_VERSION");
     let current_exe = std::env::current_exe().ok()?;
@@ -531,10 +531,10 @@ pub(crate) struct Deps {
 
 /// How the sidebar's version readout presents the updater's state.
 ///
-/// Pure, so every state's look and words are tested without a component
-/// tree. `update_ready` turns the readout red with an up-arrow (SPEC.md
-/// "Installation and updates"). Activity also drives the inline progress and
-/// outcome, whose expiry belongs to the component; the hover wording persists.
+/// Pure, so every state's look and words are tested without a component tree.
+/// `update_ready` turns the readout red with an up-arrow (R-NR7SZ). Activity
+/// also drives the inline progress and outcome, whose expiry belongs to the
+/// component; the hover wording persists.
 pub fn readout(state: &UpdaterState) -> farhelm_gui::update_readout::Readout {
     let mut readout = activity_readout(state);
     let mut warnings = Vec::new();
@@ -1053,7 +1053,7 @@ impl Engine {
         let snapshot = match (self.deps.snapshot)() {
             Ok(snapshot) => snapshot,
             // Every way out below still reads the release advisories first
-            // (SPEC.md: every update check does), so a withdrawal reaches the
+            // (R-K3BGZ: every update check does), so a withdrawal reaches the
             // user even while installing has to wait.
             Err(InstallLockError::Busy) => {
                 tracing::info!(
@@ -1106,7 +1106,7 @@ impl Engine {
             tracing::info!("updater: the installation is unfinished ({kind:?}); not updating");
             // Paused installing, not paused learning: a withdrawal of the
             // running version, or of one waiting for a restart, must still
-            // reach the user (SPEC.md: every update check reads the signed
+            // reach the user (R-YNAR0: every update check reads the signed
             // release advisories), and the restart offer of a withdrawn one
             // must still go away.
             self.refresh_advisories();
@@ -1223,8 +1223,7 @@ impl Engine {
             if error.downcast_ref::<UnverifiableRelease>().is_some() {
                 // Nothing was run. Kept, and published whether or not a
                 // user is watching: an app that cannot verify its updates
-                // has stopped updating, and must say so (SPEC.md,
-                // "Installation and updates").
+                // has stopped updating, and must say so (R-VJ0SC).
                 tracing::warn!("updater: refusing Farhelm {latest}: {error:#}");
                 self.set_needs_reinstall(Some(ReinstallReason::Verification));
                 return CheckResult::VerificationFailed(format!(
@@ -2690,7 +2689,7 @@ mod tests {
     /// installation; and a record that is there but cannot be read is shown
     /// as a failed check rather than taken for "no installation".
     ///
-    /// Why: SPEC.md has every update check read the advisories, and a
+    /// Why: R-K3BGZ has every update check read the advisories, and a
     /// stopped Terminal install can hold the lock for as long as it is
     /// stopped. Taking an unreadable record for an absent one stopped every
     /// update without a word (a record left with the wrong owner by an
@@ -2746,7 +2745,7 @@ mod tests {
     /// unfinished still learns that the running version was withdrawn, and
     /// shows it, while installing nothing.
     ///
-    /// Why: SPEC.md has every update check read the advisories, and a
+    /// Why: R-K3BGZ has every update check read the advisories, and a
     /// withdrawal of the running version (or of one waiting for a restart)
     /// is exactly what a user must not miss while the installation waits to
     /// be finished; returning before the read hid it until the user fixed
@@ -2979,7 +2978,7 @@ mod tests {
     ///
     /// Why: an app that cannot verify its updates has stopped updating, so it
     /// needs persistent reinstall advice beyond an ordinary failed-check
-    /// notice (SPEC.md, "Installation and updates"). A notice that never cleared would cry
+    /// notice (R-VJ0SC). A notice that never cleared would cry
     /// wolf after a fixed release; one a network blip set would be wrong.
     #[farhelm_testtrace::test]
     fn an_unverifiable_release_leaves_a_lasting_reinstall_notice() {

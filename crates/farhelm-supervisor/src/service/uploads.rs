@@ -582,7 +582,7 @@ async fn upload_transfer(
                         .await;
                     }
                     DiskStage::Failed(reason) => {
-                        // A full disk lands here (SPEC_impl.md's no-cap
+                        // A full disk lands here (R-61HN9's no-cap
                         // policy: ENOSPC is a failed upload with nothing
                         // published, never a truncated file), and so does
                         // a write that outlived its bound.
@@ -806,7 +806,7 @@ async fn fail_upload(
 /// Not tidiness: a client that sent its chunks and its commit back to back
 /// has a `req_id` outstanding, and a transfer that ended with that commit
 /// still queued would leave the request unanswered forever — its paste
-/// would hang rather than fail, which is the one outcome SPEC.md's
+/// would hang rather than fail, which is the one outcome R-EDBS2's
 /// "upload failures must be visible" rules out.
 ///
 /// The receiver is CLOSED first, and that ordering is load-bearing rather

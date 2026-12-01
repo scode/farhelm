@@ -992,7 +992,7 @@ impl Podman {
                     continue;
                 }
                 // --no-prune: without it Podman also deletes the image's dangling parents, and one can be the user's
-                // own untagged recipe base (SPEC.md: user-owned base images are retained).
+                // own untagged recipe base (R-APDPJ: user-owned base images are retained).
                 self.require(
                     target,
                     vec![

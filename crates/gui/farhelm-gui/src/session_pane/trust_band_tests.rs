@@ -385,7 +385,7 @@ fn every_condition_withdraws_the_band_on_its_own() {
     }
 }
 
-/// SPEC.md: the band "takes layout space rather than covering the question, is announced without taking focus", and
+/// R-1SNM2: the band "takes layout space rather than covering the question, is announced without taking focus", and
 /// says why Farhelm does not answer for the user; and it waits for trust known off (the old `claude-trust.spec.ts`,
 /// "Claude trust hint preserves the terminal and opens the opt-in caveats", its first part). Specified: with `a` at the
 /// question, the band reads Claude's trust once and shows nothing until the answer; answered off, it shows as a status
@@ -500,11 +500,11 @@ fn closing_settings_reads_trust_again(cx: &mut TestAppContext) {
     assert!(trust.shows(), "trust is off again");
 }
 
-/// SPEC.md: "A change made elsewhere updates the hint band as it happens". Trust is not pushed, so the band reads it
-/// again on the ticker's 30-second clock while it shows (the migration's orchestrator's decision of 2026-11-16), and
-/// only then, so a hidden band costs no reads. Specified: with the band showing, one clock period later it reads
-/// Claude's trust with no Settings close; an answer of on, as if turned on elsewhere, takes it away; and with the band
-/// gone, another period sends no read.
+/// R-436ME: "A change made in another window or client updates the hint band as it happens". Trust is not pushed, so
+/// the band reads it again on the ticker's 30-second clock while it shows (the migration's orchestrator's decision of
+/// 2026-11-16), and only then, so a hidden band costs no reads. Specified: with the band showing, one clock period
+/// later it reads Claude's trust with no Settings close; an answer of on, as if turned on elsewhere, takes it away; and
+/// with the band gone, another period sends no read.
 #[gpui::test]
 fn a_tick_reads_trust_again_while_the_band_shows(cx: &mut TestAppContext) {
     let mut trust = open(cx);
@@ -553,10 +553,11 @@ fn only_the_newest_trust_read_counts(cx: &mut TestAppContext) {
 
 // ---- × and Don't show again ----------------------------------------------------------------------------------------
 
-/// SPEC.md: "× hides only the current occurrence, until the question leaves the screen" (the old `claude-trust.spec.ts`,
-/// "Claude trust hint preserves the terminal and opens the opt-in caveats", its × part). Switching sessions must not
-/// bring a hidden band back, and a new occurrence must not stay hidden. Specified: × hides the band and sends nothing;
-/// opening `b` and `a` again keeps it hidden; a push of `a` with the question gone, then back, shows the band again.
+/// R-FX96Y: "× hides only the current occurrence, until the question leaves the screen" (the old
+/// `claude-trust.spec.ts`, "Claude trust hint preserves the terminal and opens the opt-in caveats", its × part).
+/// Switching sessions must not bring a hidden band back, and a new occurrence must not stay hidden. Specified: × hides
+/// the band and sends nothing; opening `b` and `a` again keeps it hidden; a push of `a` with the question gone, then
+/// back, shows the band again.
 #[gpui::test]
 fn hide_lasts_until_the_question_leaves(cx: &mut TestAppContext) {
     let mut trust = open(cx);
@@ -579,7 +580,7 @@ fn hide_lasts_until_the_question_leaves(cx: &mut TestAppContext) {
     assert!(trust.shows(), "a new occurrence");
 }
 
-/// SPEC.md: "Don't show again stores a shared dismissal, reversible beside the switch" (the old `claude-trust.spec.ts`,
+/// R-FX96Y: "Don't show again stores a shared dismissal, reversible beside the switch" (the old `claude-trust.spec.ts`,
 /// "Claude trust hint preserves the terminal and opens the opt-in caveats", its last part). Specified: Don't show again
 /// hides the band at once and sends `claude_trust_hint_dismissed: true` alone, with a read of Claude's trust; with the
 /// dismissal stored the band stays away, and the helm storing it unset again (Settings' switch) brings the band back.
@@ -611,7 +612,7 @@ fn dont_show_again_stores_the_shared_dismissal(cx: &mut TestAppContext) {
 /// band shows only what the helm stores: the old band had to discard a Settings choice the helm then refused (the old
 /// `claude-trust.spec.ts`, "Claude trust band discards a newer Settings overlay after its origin closes"; a press of
 /// the switch while the band's save is out is the operation store's and Settings' own tests'). Specified: with the
-/// band's dismissal stored, Settings' hint switch saves "show"; Close waits for that save (SPEC.md, "Settings"), and
+/// band's dismissal stored, Settings' hint switch saves "show"; Close waits for that save (R-NR1D5), and
 /// the helm refusing it keeps Settings open; after Settings closes, the band stays away with no failure line.
 #[gpui::test]
 fn the_band_follows_only_the_stored_dismissal(cx: &mut TestAppContext) {
@@ -665,16 +666,15 @@ fn the_band_follows_only_the_stored_dismissal(cx: &mut TestAppContext) {
     assert_eq!(trust.parts(), (false, false));
 }
 
-/// SPEC.md: "A failed Don't show again save restores the band with an adjacent error while that session is still
-/// shown; leaving the session drops the error. If the corrective settings read also fails, only the save error appears
+/// R-0G3BT: "A failed Don't show again save restores the band with an adjacent error while that session is still shown;
+/// leaving the session drops the error. If the corrective settings read also fails, only the save error appears, ...
 /// until trust is known to be off again" (the old `claude-trust.spec.ts`, "Claude trust hint reports refused dismissal
 /// only while its session is shown"). Specified: a refused save with its read refused too shows only the failure line,
 /// with the old words; a read answering off brings back the explanation beside the line; opening `b` and `a` again
 /// drops the line; a second refusal brings it back, and a press that the helm stores takes it away with the band; a
 /// refusal that lands after the user opened `b` shows on neither session, and `a` opened again shows the band without
-/// the line.
-/// A dismissal pushed from elsewhere retires an existing error and prevents a refusal that arrives later
-/// from showing when the user re-enables the hint.
+/// the line. A dismissal pushed from elsewhere retires an existing error and prevents a refusal that arrives later from
+/// showing when the user re-enables the hint.
 #[gpui::test]
 fn a_refused_dont_show_again_says_so_only_while_its_session_is_open(cx: &mut TestAppContext) {
     let mut trust = open(cx);
@@ -935,16 +935,16 @@ fn claude_command_and_legacy_launches_have_no_trust_hint() {
     }
 }
 
-/// SPEC.md: "Codex and Muse show the same nonmodal discovery hint ... The hint names the agent, offers Settings at its
-/// switch in Agent trust and Don't show again, and has an occurrence-only ×. Each shared dismissal is independent" (the
-/// old `workspace-trust.spec.ts`, "${name} trust hint stays scoped to its managed agent terminal and own dismissal", its
-/// band half; the gates every agent's band shares are tested on Claude's above). Specified for `agent`,
-/// with `other` the other flag-based agent: with `a` at `agent`'s question and its trust read off, the band shows the
-/// expected explanation and a Settings button; Settings opens with focus on `agent`'s switch once its read
-/// answers, and closing it reads `agent`'s trust again; × hides the band and stores nothing, `a` pushed at `other`'s
-/// question shows `other`'s band, and `a` pushed at `agent`'s question again shows the band, a new occurrence; Don't
-/// show again sends `agent`'s dismissal field alone, and with it stored the band stays away while `a` pushed at
-/// `other`'s question shows `other`'s.
+/// R-AB9VF, R-RR75A, R-YP0AY: Codex and Muse "show the same nonmodal discovery hint as Claude's band"; "The hint names
+/// the agent and offers Settings at its switch, Don't show again, and an occurrence-only ×"; and "Each agent's hint
+/// dismissal is shared, independent of the others" (the old `workspace-trust.spec.ts`, "${name} trust hint stays scoped
+/// to its managed agent terminal and own dismissal", its band half; the gates every agent's band shares are tested on
+/// Claude's above). Specified for `agent`, with `other` the other flag-based agent: with `a` at `agent`'s question and
+/// its trust read off, the band shows the expected explanation and a Settings button; Settings opens with focus on
+/// `agent`'s switch once its read answers, and closing it reads `agent`'s trust again; × hides the band and stores
+/// nothing, `a` pushed at `other`'s question shows `other`'s band, and `a` pushed at `agent`'s question again shows the
+/// band, a new occurrence; Don't show again sends `agent`'s dismissal field alone, and with it stored the band stays
+/// away while `a` pushed at `other`'s question shows `other`'s.
 fn a_flag_agents_band_is_its_own(cx: &mut TestAppContext, agent: Agent, other: Agent, copy: &str) {
     let row: SessionRow = serde_json::from_value((agent.asking)("a").entry().value).unwrap();
     assert!(row.info.working_copy.is_none(), "premise: plain directory");
@@ -1039,12 +1039,12 @@ fn antigravitys_band_shows_in_an_ordinary_directory(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md: "Pi has a switch but no hint band", and a session whose launch names no harness must not borrow Codex's
-/// switch or dismissal from the neutral question flag (the old `workspace-trust.spec.ts`, "Pi and command launches do
-/// not borrow a workspace trust hint"). Specified: with `a` a Pi launch and `b` a command launch declaring Codex, both
-/// at the workspace-trust question in a managed checkout, opening either sends no read of any agent's trust and `a`,
-/// whose agent terminal is live, shows no band; `b` pushed as the fixture's Codex launch at the same question then
-/// sends a read, so the silence was the launch's doing.
+/// R-0KRD4: "Pi has a trust switch but no hint band", and a session whose launch names no harness must not borrow
+/// Codex's switch or dismissal from the neutral question flag (the old `workspace-trust.spec.ts`, "Pi and command
+/// launches do not borrow a workspace trust hint"). Specified: with `a` a Pi launch and `b` a command launch declaring
+/// Codex, both at the workspace-trust question in a managed checkout, opening either sends no read of any agent's trust
+/// and `a`, whose agent terminal is live, shows no band; `b` pushed as the fixture's Codex launch at the same question
+/// then sends a read, so the silence was the launch's doing.
 #[gpui::test]
 fn pi_and_command_launches_borrow_no_band(cx: &mut TestAppContext) {
     let pi = session("a")

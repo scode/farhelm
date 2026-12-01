@@ -1,9 +1,9 @@
 //! The archive cue: the Trash button's can wiggles when this window's session Delete moved a checkout into the trash.
 //!
-//! SPEC.md, "Managed checkouts": "Only the client that issued a session Delete plays an archive cue, and only when the
-//! host confirms that a checkout moved: the row's dashed outline flies into the trash, which then wiggles briefly.
-//! Reduced motion skips both parts." Ported from the old app's `finish_row_cue` in `list/trash.rs` at reference commit
-//! `24bc0580`. Here's the TLDR:
+//! R-Z7E2H: only the client that issued a session Delete plays an archive cue, and only when the host confirms that a
+//! checkout moved; the trash then wiggles briefly, and reduced motion skips the cue (whether the row's dashed outline
+//! first flies into the trash is that rule's open question). Ported from the old app's `finish_row_cue` in
+//! `list/trash.rs` at reference commit `24bc0580`. Here's the TLDR:
 //!
 //! - **Only this window's confirmed archive.** The session Delete's completion hands its reply to [`archived`], and only
 //!   a reply that says a checkout was archived plays the cue. A bare Delete (no checkout), a refused or failed Delete,

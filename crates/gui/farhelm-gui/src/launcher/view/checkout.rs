@@ -1,7 +1,7 @@
 //! The launcher's managed-checkout destination: the Where row's Folder or Managed checkout choice, the repository field
 //! with its suggestions, and the Folder line that shows where the checkout will go.
 //!
-//! SPEC.md, "Managed checkouts" (the launcher parts) and SPEC_impl.md, "Checkout configuration". Ported
+//! `CONTRACT/checkouts.md` (the launcher parts) and `crates/farhelm-helm/src/launches/CONTRACT.md`. Ported
 //! from the old launcher's `DestinationTypeControl` (`launch_controls.rs`), `github_checkout.rs` and the destination and
 //! preview parts of `list/create_form.rs`, at reference commit `24bc0580`, with their words. What the user chose lives
 //! in the draft ([`crate::launcher::draft::Checkout`]); what the helm said about it lives here. Here's the TLDR:
@@ -14,8 +14,8 @@
 //!   Enter in the repository field accepts the highlighted choice without launching.
 //! - **The preview** (`POST /api/github-checkout-preview`) is asked for whenever what it answers for changes: the host,
 //!   its connection and installation, the repository (or choosing it again), the checkout's name, the agent choices and
-//!   the configuration revision last observed (SPEC.md: "Host, installation, destination, title, agent choice and
-//!   observed configuration changes invalidate an undispatched preview"). Launch waits for it
+//!   the configuration revision last observed (R-ZN25R: "Host, installation, destination, title, agent or observed
+//!   configuration changes invalidate an undispatched checkout preview"). Launch waits for it
 //!   ([`super::super::request::Preview`]).
 //! - **Latest wins, one read at a time**, for the preview, as the folder check does (`latest`): an answer counts only
 //!   while the launcher still asks what it was asked, so a late answer can neither bring back an old destination nor
@@ -34,11 +34,11 @@
 //!   numbering instead (the last bullet).
 //! - **A lost race.** A create the helm proves it never accepted (another create took the previewed folder, or the
 //!   preview went stale) comes back with "nothing was accepted" after the helm's words, and a new preview is asked for;
-//!   nothing is sent again until the user presses Launch (SPEC.md: "it never submits automatically or silently chooses
-//!   another directory").
+//!   nothing is sent again until the user presses Launch (R-3AJV4: "never auto-submitting or picking another
+//!   directory").
 //! - **No checkout folder.** When the host's launch history reports no effective checkout folder, the shared
 //!   explicit-save field for the default folder shows above the repository field (`settings::checkout_field`); a save
-//!   rechecks the folder and refreshes the preview without reopening the launcher (SPEC.md, "Managed checkouts").
+//!   rechecks the folder and refreshes the preview without reopening the launcher (R-HMS9P).
 //! - **Launches that wait for the preview.** The YOLO question's "Start guarded session instead" changes the
 //!   permission, which makes the preview stale, and a quick launch (a launch template's shortcut, started without
 //!   showing the launcher) has not asked for its preview yet. Instead of refusing, either waits for the preview and
@@ -114,7 +114,7 @@ struct PreviewKey {
     /// How many times a repository was chosen, so choosing the same one again asks again.
     chosen: u64,
     title: String,
-    /// The agent choices as the draft holds them: SPEC.md lists "agent choice" among what invalidates a preview.
+    /// The agent choices as the draft holds them: R-ZN25R lists "agent" changes among what invalidates a preview.
     agent: (Tab, AgentChoices, CommandChoices),
     /// The configuration revision last observed when this was asked.
     revision: Option<i64>,
@@ -441,7 +441,7 @@ impl Launcher {
     /// A preview answered: settle the launch waiting for one, if there is one. It waits for one preview only, the one
     /// due when it was armed; anything else that asked for a new preview meanwhile (the host reconnecting, a numbered
     /// name moving on after a taken folder, a newer configuration revision, a save in the inline setup) drops it, since
-    /// its folder is one the user has not seen yet (SPEC.md: Launch "never submits automatically or silently chooses
+    /// its folder is one the user has not seen yet (R-3AJV4: Launch re-previews, "never auto-submitting or picking
     /// another directory"), as does a failed preview. A ready one starts it with its mark, if its launcher is still
     /// showing or was never shown. A failed preview for the held wake also brings back the launch refusal alert,
     /// using the failure from that preview. A superseded preview comes back for a new choice.
@@ -581,8 +581,8 @@ impl Launcher {
     }
 
     /// Ask for the preview `key` answers for, if it is still current and no preview is out (then the answer sends
-    /// it). The preview is a read: it creates and reserves nothing (SPEC.md: "Preview creates no directory and reserves
-    /// nothing").
+    /// it). The preview is a read: it creates and reserves nothing (R-7WKAX: "A checkout preview creates no directory
+    /// and reserves nothing").
     fn send_preview(&mut self, key: PreviewKey, cx: &mut Context<Self>) {
         let Ok(path) = ApiPath::api(&["github-checkout-preview"]) else {
             return;
@@ -955,9 +955,10 @@ impl Launcher {
     }
 
     /// The inline checkout-folder field, while the chosen host needs a checkout folder set up: the shared explicit-save
-    /// field over the default folder (SPEC.md: "When the selected installed host has no checkout folder in effect, the
-    /// launcher's managed-checkout destination offers the same explicit-save field"). Made the first time it shows.
-    /// A successful save or a value found changed after refusal refreshes the checkout-folder answer and preview.
+    /// field over the default folder (R-HMS9P: "When the installed host has no checkout folder in effect, the
+    /// managed-checkout destination offers an explicit-save folder field that sets the default", the same as in
+    /// Settings). Made the first time it shows. A successful save or a value found changed after refusal refreshes the
+    /// checkout-folder answer and preview.
     fn setup_field(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let needs_root = self.needs_root(cx);
         if needs_root != Some(true) {
@@ -1150,7 +1151,7 @@ impl Launcher {
         Some(HostText::from_host(words))
     }
 
-    /// The name field's placeholder: the folder name an unnamed managed checkout gets, once previewed (SPEC.md:
+    /// The name field's placeholder: the folder name an unnamed managed checkout gets, once previewed (R-W6DDZ:
     /// "Whenever a checkout launch is unnamed, the name field shows the `repo-N` it will get as placeholder text").
     pub(super) fn checkout_name_placeholder(&self, cx: &App) -> String {
         if self.draft.checkout.is_none() || !self.draft.checkout_title().is_empty() {

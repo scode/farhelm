@@ -1,8 +1,8 @@
 //! Tests of the launcher's draft model, without a window.
 //!
-//! The oracle is SPEC.md ("Creation", "Lifecycle operations") and the old app's own draft tests at reference commit
-//! `24bc0580` (`create_form/draft.rs`, `launch_composer.rs`), where they tested behavior rather than the old form's
-//! wiring.
+//! The oracle is `CONTRACT/launcher-composer.md` and `CONTRACT/sessions-lifecycle.md` and the old app's own draft tests
+//! at reference commit `24bc0580` (`create_form/draft.rs`, `launch_composer.rs`), where they tested behavior rather
+//! than the old form's wiring.
 
 use farhelm_proto::launcher::LaunchCatalogModel;
 use farhelm_proto::ui_channel::SessionRow;
@@ -164,7 +164,7 @@ fn custom_agent_choices_round_trip_through_a_saved_setup() {
 // Tabs and New
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// SPEC.md: "switching tabs keeps each tab's draft". Each tab's fields survive a visit to the other, and neither is
+/// R-RCSSY: "switching keeps each tab's draft". Each tab's fields survive a visit to the other, and neither is
 /// copied into the other (old `tabs_retain_independent_requests_and_one_time_inputs`).
 #[test]
 fn each_tab_keeps_its_own_draft_across_switches() {
@@ -182,7 +182,7 @@ fn each_tab_keeps_its_own_draft_across_switches() {
 }
 
 /// New opens on the Agent tab with no agent type, and the remembered permission is a passive default, never a
-/// deliberate choice (SPEC.md: "New normally preselects no harness or model"). Custom is never remembered.
+/// deliberate choice (R-7TR73: "New normally preselects no harness or model"). Custom is never remembered.
 #[test]
 fn new_starts_with_no_agent_and_a_passive_remembered_permission() {
     let draft = LaunchDraft::new(Some(1), "~".into(), remembered_permission(Some("yolo")));
@@ -206,7 +206,7 @@ fn new_starts_with_no_agent_and_a_passive_remembered_permission() {
 // Agent switches and the escalation banner
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// The red banner (SPEC.md, "Creation") appears when an agent switch makes the shown permission more dangerous:
+/// The red banner (R-2456G) appears when an agent switch makes the shown permission more dangerous:
 /// Codex's Guarded becomes Pi's only mode, YOLO. It names both modes and the agent, and its Undo is the whole draft
 /// from before the switch.
 #[test]
@@ -270,7 +270,7 @@ fn a_cross_agent_model_pick_can_raise_the_banner() {
 }
 
 /// Choosing the first agent raises the banner only over a permission chosen deliberately before it: a remembered
-/// value alone does not (SPEC.md: "a displayed default or a remembered permission alone does not").
+/// value alone does not (R-5RZZ4: "a displayed default or a remembered permission alone does not").
 #[test]
 fn the_first_agent_escalates_only_a_deliberate_choice() {
     let mut remembered = LaunchDraft::new(Some(1), "~".into(), Some(LaunchPermission::Guarded));
@@ -495,7 +495,7 @@ fn a_default_yolo_does_not_follow_to_the_next_agent() {
 }
 
 /// Switching agent types loads the new type's remembered wrapper prefix; choosing the same type again keeps whatever
-/// the user typed (SPEC.md: "Switching agent types loads the new type's remembered prefix").
+/// the user typed (R-KQFHG: "Switching agent types or custom agents loads the new agent's remembered prefix").
 #[test]
 fn an_agent_switch_loads_its_remembered_wrapper() {
     let remembered = vec!["nice".to_owned(), "-n".to_owned(), "5".to_owned()];
@@ -559,8 +559,8 @@ fn each_custom_agent_loads_its_own_remembered_wrapper() {
 }
 
 /// Custom flags belong to the agent they were written for: switching agents drops them, and so does choosing another
-/// permission, while their text is kept as typed even when it does not parse (SPEC.md: "Changing agent type clears
-/// custom and its words").
+/// permission, while their text is kept as typed even when it does not parse (R-P2C21: "Changing agent type clears
+/// Custom and its words").
 #[test]
 fn custom_flags_stay_with_their_agent_and_their_choice() {
     let mut draft = new_draft();
@@ -579,7 +579,7 @@ fn custom_flags_stay_with_their_agent_and_their_choice() {
 }
 
 /// Within one agent type a catalog model clears an effort it does not offer; a model of another type, picked from the
-/// full list, switches the type on purpose (SPEC.md). A typed custom id never switches the type and is owned by it, so
+/// full list, switches the type on purpose (R-98DHP). A typed custom id never switches the type and is owned by it, so
 /// a later switch clears it.
 #[test]
 fn model_choices_follow_their_owning_agent() {
@@ -692,7 +692,7 @@ fn reset_choices_returns_to_the_remembered_permission() {
 // Destination
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Working directory": "Changing the host re-seeds a folder the user has not typed or picked in that draft".
+/// R-QNDMB: "Changing the host re-seeds a folder the user has not typed or picked in that draft".
 #[test]
 fn a_host_change_reseeds_only_an_untouched_folder() {
     let mut draft = new_draft();
@@ -729,7 +729,7 @@ fn a_host_change_reseeds_only_an_untouched_folder() {
 // ---------------------------------------------------------------------------------------------------------------------
 
 /// Clone carries the source's stored launch verbatim, on the Agent tab for an agent launch, as deliberate choices,
-/// with its folder and title untouched and the prompt and conversation empty (SPEC.md, "Clone").
+/// with its folder and title untouched and the prompt and conversation empty (R-YXP5M, R-EFS5P).
 #[test]
 fn clone_seeds_an_agent_launch_verbatim() {
     let mut stored = selection(LaunchHarness::Codex);
@@ -818,7 +818,7 @@ fn restart_with_refuses_to_switch_agents() {
 }
 
 /// The banner's Undo restores the draft exactly as it was before the switch, the custom model's owner included, so a
-/// later agent switch clears that model as it would have without the detour (SPEC.md: "Undo restores the draft before
+/// later agent switch clears that model as it would have without the detour (R-2456G: "Undo restores the draft before
 /// the switch").
 #[test]
 fn undo_after_a_cross_agent_model_pick_restores_the_draft_exactly() {
@@ -891,7 +891,7 @@ fn clone_seeds_command_and_legacy_launches_on_the_command_tab() {
     assert!(legacy.agent.permissions_explicit);
 }
 
-/// Which fields each mode holds fixed (SPEC.md, "Restart with" and "Replace with"): New and Clone none, Replace with
+/// Which fields each mode holds fixed (R-2YBBH and R-8885F): New and Clone none, Replace with
 /// the host and destination (it replaces what runs in the session, in place), Restart with launch kind, agent type,
 /// host, destination, name and prompt.
 #[test]
@@ -923,7 +923,7 @@ fn each_mode_holds_its_own_fields() {
 
 /// Restart with is offered for an agent launch with a stored resume command, and for a command launch that declared an
 /// agent type and opted into Resume; not for Cursor or OpenCode (no stored resume command), a command launch without
-/// Resume, or a launch from before launch kinds (SPEC.md, "Restart with").
+/// Resume, or a launch from before launch kinds (R-0B625, R-GAJC1).
 #[test]
 fn restart_with_is_offered_only_for_a_resumable_launch() {
     assert!(RestartBaseline::of(&agent_launch(selection(LaunchHarness::Codex), true)).is_some());
@@ -1039,9 +1039,9 @@ fn pending_new() -> LaunchDraft {
 
 /// New's folder default is decided once: New starts waiting for it with its untouched folder, the first settlement
 /// seeds the folder and ends the wait, and a later one changes nothing. A folder the user typed waits for nothing and
-/// is kept when the default settles. A read that failed settles on `~`, marked unread. Why: SPEC.md, "Working
-/// directory": New seeds the host's last plain folder, and "a refresh of the recent setups never rewrites an open
-/// draft's folder" (old `folder_default_follows_precedence_once_per_opening_or_host_change`).
+/// is kept when the default settles. A read that failed settles on `~`, marked unread. Why: R-FB2G4: New seeds the
+/// host's last plain folder, and R-QNDMB: "a recent-setups refresh never rewrites an open draft's folder" (old
+/// `folder_default_follows_precedence_once_per_opening_or_host_change`).
 #[test]
 fn new_waits_for_its_folder_default_once() {
     let mut draft = pending_new();
@@ -1081,9 +1081,9 @@ fn new_waits_for_its_folder_default_once() {
 
 /// A host change makes the new host's default pending again; picking the host already chosen does not. A Clone
 /// starts settled on its source's folder and waits only once the user moves it to another host; Replace with and
-/// Restart with never wait. Why: SPEC.md, "Changing the host re-seeds a folder the user has not typed or picked", and
-/// Restart with "never uses or updates the per-host folder default" (old `folder_default_follows_precedence_...`'s
-/// Clone and source rows).
+/// Restart with never wait. Why: R-QNDMB, "Changing the host re-seeds a folder the user has not typed or picked", and
+/// R-QV5GD: Restart with "never uses or updates the per-host folder default" (old
+/// `folder_default_follows_precedence_...`'s Clone and source rows).
 #[test]
 fn a_host_change_rearms_the_folder_default_where_the_destination_is_free() {
     let mut draft = pending_new();
@@ -1149,10 +1149,10 @@ fn host_one(identity: &str) -> farhelm_proto::ui_channel::HostView {
 }
 
 /// A folder taken from host 1's history while it named installation `a` refuses Launch once the row names `b`, or is
-/// gone, and an explicit choice of the host, a typed folder, or a managed checkout ends the refusal. Why: SPEC.md,
-/// "Working directory": a path on two installations can hold different work, so a folder taken on one must not launch
-/// on the other (old `remembered_destination_survives_only_same_install_reconnections` and
-/// `destination-authority.spec.ts`, "applied … retains installation authority through Launch").
+/// gone, and an explicit choice of the host, a typed folder, or a managed checkout ends the refusal. Why: R-YX48Z and
+/// R-EJQPF: a path on two installations can hold different work, so a folder taken on one must not launch on the other
+/// (old `remembered_destination_survives_only_same_install_reconnections` and `destination-authority.spec.ts`, "applied
+/// … retains installation authority through Launch").
 #[test]
 fn a_history_folder_stays_on_its_installation() {
     let mut draft = new_draft();
@@ -1228,12 +1228,12 @@ fn a_default_from_a_retargeted_installation_is_decided_again() {
 // The initial prompt across prefills
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// SPEC.md keeps the initial prompt a one-time message: recent setups do not carry it, so taking one must leave the
-/// message the user typed alone (the old templates spec's "initial prompt survives a recent but clears on Clone and
-/// Replace prefills"). Losing the message on a recent would discard typing. The case's other half, a prompt not leaking
-/// into the next Clone or Replace with, needs no test here: the old form was one persistent draft that each prefill
-/// had to clear, while every GPUI opening builds a new draft from a session, which carries no prompt. Specified: a
-/// Codex draft's typed prompt survives `restore_recent` of a Claude setup.
+/// R-P62NG and R-EY9J7 keep the initial prompt a one-time message: recent setups do not carry it, so taking one must
+/// leave the message the user typed alone (the old templates spec's "initial prompt survives a recent but clears on
+/// Clone and Replace prefills"). Losing the message on a recent would discard typing. The case's other half, a prompt
+/// not leaking into the next Clone or Replace with, needs no test here: the old form was one persistent draft that each
+/// prefill had to clear, while every GPUI opening builds a new draft from a session, which carries no prompt.
+/// Specified: a Codex draft's typed prompt survives `restore_recent` of a Claude setup.
 #[test]
 fn a_recent_setup_keeps_the_typed_prompt() {
     let mut draft = new_draft();

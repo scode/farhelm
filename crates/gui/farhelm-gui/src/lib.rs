@@ -1,22 +1,23 @@
 //! Farhelm's GPUI desktop GUI: its views and the app-wide foundations they build on.
 //!
-//! SPEC_impl.md, "GUI architecture", is the rulebook for everything here: each app-wide concern has one owner module,
-//! one rule, and a mechanism that makes going around it fail (a lint in `crates/gui/clippy.toml`, a type, or a test).
-//! This crate never depends on the helm crate; everything it knows about the helm will arrive over the helm's API.
+//! R-1CA9Z and the module specs under this crate are the rulebook for everything here: each app-wide concern has one
+//! owner module, one rule, and a mechanism that makes going around it fail (a lint in `crates/gui/clippy.toml`, a type,
+//! or a test). This crate never depends on the helm crate; everything it knows about the helm will arrive over the
+//! helm's API.
 //!
 //! The foundations land in phases. Built so far:
 //!
 //! - [`bootstrap`]: installs all app-wide state before any window opens, then opens the main window.
 //! - [`theme`]: the old stylesheet's tokens and the appearance choice; the only place colors are built.
 //! - [`components`]: the controls, each requiring a label, hover help and an accessibility role.
-//! - [`focus`]: the focus coordinator, the only code that moves focus (SPEC.md, "Keyboard focus").
+//! - [`focus`]: the focus coordinator, the only code that moves focus (R-J71VR).
 //! - [`layers`]: the layer manager, the one owner of overlays: dialogs, popovers and the tooltip.
 //! - [`prompt`]: the one way to ask a question, frozen at the moment it opens.
 //! - [`actions`]: the app's actions and their keys, declared in one place, and which keys a focused terminal keeps
 //!   from its program.
 //! - [`host_text`]: host-supplied text, escaped and direction-isolated wherever the GUI shows it.
-//! - [`session`]: the connection to the helm and the resettable UI-session owner (SPEC_impl.md, "One failure path:
-//!   the reset"); [`store`]: the one copy of what the helm pushed, which views read when they draw;
+//! - [`session`]: the connection to the helm and the resettable UI-session owner (R-XC6EG,
+//!   R-PFA82); [`store`]: the one copy of what the helm pushed, which views read when they draw;
 //!   [`local_state`]: the selected session's id, the one piece of window state that survives a reset.
 //! - [`session_list`]: the sidebar's session list and the selection rules; [`session_pane`]: the pane beside it.
 //! - [`approvals`]: agent approval cards, the requests an agent's `farhelm` command waits on until the user answers.
@@ -129,7 +130,7 @@ mod whats_new;
 /// The license notices for the code this crate links from `farhelm-grid-model` and `farhelm-input-mapping`, verbatim.
 ///
 /// Both crates carry ports of xterm.js and VS Code code (MIT), whose copyright and permission notices must travel with
-/// every binary that contains them, however small the part (SPEC_impl.md, "Dependencies and licenses"). This crate is
+/// every binary that contains them, however small the part (R-973H7, R-WTHDF). This crate is
 /// where the desktop app first links them, so the notices are embedded here and the desktop binary prints them
 /// (`farhelm-desktop --licenses`). The maintainer decided on 2026-11-13 that the notices live in an "Open-Source
 /// Notices" window opened from the app menu, which shows the same text.

@@ -75,7 +75,7 @@ fn a_spinner_moves_one_step_per_tick_and_comes_round_after_eight(cx: &mut TestAp
     }
 }
 
-/// SPEC.md asks for no motion under the operating system's reduced-motion setting, and the old stylesheet's
+/// R-38TP3 and R-1M6XG ask for no motion under the operating system's reduced-motion setting, and the old stylesheet's
 /// `prefers-reduced-motion` rule set the spinner's animation to `none`: the glyph stays where it starts and the words
 /// beside it say what is happening. Specified: under reduced motion a held turn stays at step 0 over a second in an
 /// active window, and never redraws its holder.
@@ -89,7 +89,7 @@ fn a_spinner_stands_still_under_reduced_motion(cx: &mut TestAppContext) {
 }
 
 /// A turn keeps the ticker's timer firing ten times a second, so views drop theirs once nothing spins or their window
-/// goes inactive (SPEC_impl.md, "Animation time: the ticker"). A turn that outlived its handle would not redraw the
+/// goes inactive (R-YHQG8). A turn that outlived its handle would not redraw the
 /// view, since the subscription that redraws it goes with the handle, but it would keep the timer firing ten times a
 /// second for as long as the app runs, which only the tick count shows. Specified: while held, the turn redraws its
 /// holder; once the holder drops it and one tick has let the loop find nobody left, a second passes with no redraw and

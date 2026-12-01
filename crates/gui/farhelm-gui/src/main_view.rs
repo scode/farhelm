@@ -3,15 +3,15 @@
 //!
 //! The window is live only while the UI channel is connected. In every other state (connecting, reconnecting after a
 //! break, displaced by another window, refused, or the helm gone) it shows that state instead of anything from the
-//! helm, which is what makes it inert (SPEC.md, "Losing the connection to the helm" and "One GUI at a time"): the
-//! session that held helm state was retired, so there is nothing stale to draw or act on.
+//! helm, which is what makes it inert (R-RPC8S and R-D7EJM): the session that held helm state was retired, so there is
+//! nothing stale to draw or act on.
 //!
 //! The open session's Delete and Rename shortcuts ([`DeleteSession`], [`RenameSession`]), the quick switcher's
 //! ([`QuickSwitcher`]) and the template list's ([`TemplateList`], the switcher in its templates-only mode) are handled
 //! on the window's ground, so they reach the session pane's header (Delete) and the session list (Rename, the switcher)
 //! from wherever focus is on the page (a row, the terminal), and those decide what they do. From inside a dialog or
 //! menu they reach these handlers too, because `root::wrap` draws the overlay inside the ground, and each refuses while
-//! a layer that holds the keyboard is open (`layers::focus_layer_open`), which is SPEC.md's "A visible modal keeps
+//! a layer that holds the keyboard is open (`layers::focus_layer_open`), which is R-QZBPF's "a visible modal keeps
 //! keyboard ownership". A popover that takes no focus, such as a terminal link's destination display, does not count:
 //! it owns no keys.
 //!
@@ -24,7 +24,7 @@
 //!
 //! The main view also keeps the theme following the helm's stored appearance, beside the operating system's: it holds
 //! the subscription for the window's life, and the Settings area decides what a change does
-//! ([`settings::follow_stored_appearance`]). Together they give SPEC.md's rule ("System follows each device's current
+//! ([`settings::follow_stored_appearance`]). Together they give R-0TGP5 ("System follows each device's current
 //! appearance ... an explicit choice overrides it"); the theme module decides how a choice and the system resolve to
 //! a palette.
 //!
@@ -40,9 +40,9 @@
 //! and the number keys ([`TemplateNumberKey`]) are handled on the ground for the same reason, and the templates module's
 //! dispatcher decides what they do.
 //!
-//! The main view also keeps the owner of the dialogs SPEC.md opens by themselves when the window starts or resets, the
-//! first batch of announcements and upgrade highlights ([`welcome::StartDialogs`]), for the window's life; it is made
-//! after the session pane, so the ordinary home is set before an automatic dialog opens. It keeps the
+//! The main view also keeps the owner of the dialogs that open by themselves when the window starts or resets (R-ZQ22V,
+//! R-MQ7CY), the first batch of announcements and upgrade highlights ([`welcome::StartDialogs`]), for the window's
+//! life; it is made after the session pane, so the ordinary home is set before an automatic dialog opens. It keeps the
 //! status sounds' owner ([`sounds::StatusSounds`]) for the window's life the same way, over the sidebar's session list,
 //! whose query tells it when the sidebar's view changes.
 //!
@@ -173,7 +173,7 @@ impl MainView {
         &self.session_list
     }
 
-    /// Whether a session shortcut must leave the key alone: a dialog, menu or question holds the keyboard (SPEC.md: "A
+    /// Whether a session shortcut must leave the key alone: a dialog, menu or question holds the keyboard (R-QZBPF: "a
     /// visible modal keeps keyboard ownership"), or the shown terminal has marked text from an input method, which
     /// GPUI's key-down does not flag (`actions.rs`, "Shortcuts that act once per press"). The overlay is drawn inside
     /// the ground, so a key pressed in a layer reaches these handlers too, and this is what refuses it there.
@@ -182,11 +182,12 @@ impl MainView {
             || self.session_pane.read(cx).terminal_is_composing(window, cx)
     }
 
-    /// The Delete shortcut on `platform`: on a Mac, Cmd+W closes the open session's shown shell tab when one is shown,
-    /// as a terminal emulator's Cmd+W closes a tab, and deletes the session only from its main terminal or while a card
-    /// covers the terminals (SPEC.md, "Session view"); on Linux, Ctrl+Shift+Backspace always deletes, since closing a tab has its own chord there
-    /// ([`CloseTerminalTab`]). Deleting goes through the header's Delete, with its question and busy rules. The platform
-    /// is a parameter, not the build's, so the tests, which run on Linux, can drive the Mac's path.
+    /// The Delete shortcut on `platform`: on a Mac, Cmd+W closes the open session's shown shell tab when one is shown
+    /// (R-453WA), as a terminal emulator's Cmd+W closes a tab, and deletes the session only from its main terminal
+    /// (R-X3S14) or while a card covers the terminals (R-M0DN7); on Linux, Ctrl+Shift+Backspace always deletes, since
+    /// closing a tab has its own chord there ([`CloseTerminalTab`]). Deleting goes through the header's Delete, with
+    /// its question and busy rules.
+    /// The platform is a parameter, not the build's, so the tests, which run on Linux, can drive the Mac's path.
     pub(crate) fn delete_or_close_tab(
         &mut self,
         platform: Platform,
@@ -319,7 +320,7 @@ impl Render for MainView {
             inert(&state, cx)
         };
         let ground = session_list::pin_drag::catch_sweep_escape(div(), &self.session_list)
-            // The open session's header Delete, with its ordinary question (SPEC.md, "Desktop window chrome"), unless a
+            // The open session's header Delete, with its ordinary question (R-X3S14), unless a
             // dialog, menu or question keeps the keyboard (a popover that never takes focus, such as a terminal link's
             // destination display, does not). Taken whatever the header does with it, as a once-per-press
             // shortcut's handler must be (`actions.rs`).
@@ -364,7 +365,7 @@ impl Render for MainView {
             })
             // Taken whatever New does with it, as a once-per-press shortcut's handler must be (`actions.rs`). New
             // itself refuses while a dialog or menu is open, a launch is pending or a host change is in flight
-            // (SPEC.md: "unless a modal is open or New is disabled"); through the list, so that an accepted New
+            // (R-VM3S6: "unless a modal is open or New is disabled"); through the list, so that an accepted New
             // leaves the Hosts panel for Sessions, as the heading's New and the switcher's row do.
             .on_action(move |_: &NewSession, window, cx| {
                 session_list::open_new(&new_list, None, window, cx);
@@ -381,8 +382,8 @@ impl Render for MainView {
             .on_action(cx.listener(|main, _: &BeginSequence, window, cx| {
                 templates::begin_sequence(main.pane_anchor.clone(), window, cx)
             }))
-            // The terminal text size shortcut works wherever focus is while a terminal is open (SPEC.md, "Terminal
-            // experience"); the terminal area steps every open terminal together.
+            // The terminal text size shortcut works wherever focus is while a terminal is open (R-WQ1JJ); the
+            // terminal area steps every open terminal together.
             .on_action(|_: &crate::actions::IncreaseTerminalTextSize, _, cx| {
                 if crate::terminal::text_size::any_terminal_open(cx) {
                     crate::terminal::text_size::step(1, cx);
@@ -479,7 +480,7 @@ fn inert(state: &ChannelState, cx: &App) -> AnyElement {
         ),
         ChannelState::HelmEnded => ("The helm stopped.".into(), None),
     };
-    // SPEC.md, "Desktop window chrome": startup screens keep their content clear of the native controls. In the macOS
+    // R-7V291: startup screens keep their content clear of the native controls. In the macOS
     // window a strip of the title band runs across the screen's top, as tall as the band, as the old window's startup
     // pages kept 48 pixels there (`padding-top: 48px`); unlike the old padding the strip also moves the window, which
     // with the app owning the title bar's drag would otherwise have no place to be grabbed until the helm connects.
@@ -573,7 +574,7 @@ fn open_launcher_banner(notice: &Notice, help: &'static str) -> Banner {
 ///
 /// The old app had no connection-lost notice, so this copies the nearest one it had: the red detach banner its
 /// terminal painted when the view lost its session to another client (`.banner` with its "Take control" button,
-/// `.banner-reclaim`, in the stylesheet at `24bc0580`). SPEC_impl.md, "Notices", asks for an existing style.
+/// `.banner-reclaim`, in the stylesheet at `24bc0580`). R-M97AP asks for an existing style.
 /// Like that banner, the text runs first and the button follows it rather than being pushed to the far edge. Visible to
 /// the crate so the goldens can pin it.
 pub(crate) fn banner(notice: Notice) -> AnyElement {
@@ -583,7 +584,7 @@ pub(crate) fn banner(notice: Notice) -> AnyElement {
         Notice::ConnectionLost
         | Notice::UpgradeHighlightsOptOutFailed
         | Notice::LateAnswer { .. } => Banner::new(notice.text()),
-        // SPEC.md, "Creation": a refused launch the user had moved on from is offered by a notice, "and the launcher
+        // R-1ZYR9, R-JEQ5E: a refused launch the user had moved on from is offered by a notice, "and the launcher
         // returns when the user opens that notice".
         Notice::LaunchNotStarted => open_launcher_banner(
             &notice,

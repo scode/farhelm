@@ -139,16 +139,16 @@ fn hold(key: OpKey, command: Command, cx: &mut VisualTestContext) {
 
 // ---- The menu's Update ----------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Topology": "the user's Update click ... is the authorization: no plan is shown for confirmation", and the
-/// row "stays folded and shows `Updating…` until a progress snapshot is available, then shows the current step,
-/// completed-step count, and client-measured elapsed time inline"; failure "still expands the row". This is the
+/// R-WXT75: "an Update click ... authorizes the update without a confirmation prompt", and (R-0JGEP) the row "stays
+/// folded and shows `Updating…` until a progress snapshot is available. Then it shows the current step, the
+/// completed-step count and client-measured elapsed time inline"; failure "expands the row" (R-7RRYK). This is the
 /// Update's whole path through the one-use plan the helm keeps. Specified: `build-box`'s menu starts on Retry and
 /// offers Update ("Install the newer Farhelm version"); choosing it closes the menu and sends `POST
 /// /api/hosts/2/update` without a body under the host's key, the row reading "Updating…"; the plan's reply sends the
 /// same route with `{"probe_id": "u-1"}`, still "Updating…"; with the run pushed and the request accepted, the status
 /// counts "Updating: 1 of 3 steps done" with the running step, no question or dialog opened, focus is on the row's
-/// toggle, and the row shows no steps (folded) until Details is turned on ("global details alone control disclosure
-/// while update progress stays inline"); once the run fails, the row opens on "Update provisioning Failed" with Details
+/// toggle, and the row shows no steps (folded) until Details is turned on (global details alone control disclosure,
+/// while update progress stays inline); once the run fails, the row opens on "Update provisioning Failed" with Details
 /// off.
 #[gpui::test]
 fn the_menus_update_plans_then_confirms_under_the_hosts_key(cx: &mut TestAppContext) {
@@ -208,14 +208,14 @@ fn the_menus_update_plans_then_confirms_under_the_hosts_key(cx: &mut TestAppCont
     );
 }
 
-/// SPEC.md, "Topology": Update refuses a host on a newer build "with both versions named", a newer database schema and
-/// a supervisor below the upgrade floor with its manual remedy; the old app showed each such refusal in its host refusal
-/// dialog. The helm words each, so the dialog shows its words whatever they are. Specified: a 409 to the plan request
-/// opens "Update host · build-box" with "Farhelm refused this action", the full destination `dev@build-box` and the
-/// helm's words, focus on Close; no confirming request goes out; the row, whose last Update completed, neither shows
-/// the refusal nor opens on that run, as in the old app, which kept a refusal it showed in its dialog alone; Close closes
-/// it with focus back on the row's toggle. Opened again, Enter with focus on the dialog itself (its container) closes it
-/// too, Close being its Enter action as in the old dialog.
+/// R-V0PFN, R-XFK4F and R-KFY6N: Update refuses a host on a newer build "with both versions named", a newer database
+/// schema and a supervisor below the upgrade floor with its manual remedy; the old app showed each such refusal in its
+/// host refusal dialog. The helm words each, so the dialog shows its words whatever they are. Specified: a 409 to the
+/// plan request opens "Update host · build-box" with "Farhelm refused this action", the full destination
+/// `dev@build-box` and the helm's words, focus on Close; no confirming request goes out; the row, whose last Update
+/// completed, neither shows the refusal nor opens on that run, as in the old app, which kept a refusal it showed in its
+/// dialog alone; Close closes it with focus back on the row's toggle. Opened again, Enter with focus on the dialog
+/// itself (its container) closes it too, Close being its Enter action as in the old dialog.
 #[gpui::test]
 fn a_refused_plan_opens_the_refusal_dialog_naming_the_host(cx: &mut TestAppContext) {
     let completed = update_run(RunStatus::Completed);
@@ -363,7 +363,7 @@ fn refusal_remove_waits_for_its_changed_confirmation_choice_to_be_shown(cx: &mut
     one_command(&mut helm, Method::Delete, "/api/hosts/2");
 }
 
-/// SPEC.md, "Keyboard focus": a result that arrives after the user moved on opens no dialog and shows where it belongs
+/// R-V4P1S: a result that arrives after the user moved on opens no dialog and shows where it belongs
 /// (the goal's "No queue for results that arrive later"). The layer manager refuses a dialog for a mark the user has
 /// moved on from, so this guards the plumbing on Update's side: the refusal dialog opens through the mark taken at the
 /// press, never through a fresh one taken when the reply arrives, which would open it over whatever the user turned to.
@@ -500,7 +500,7 @@ fn update_names_distinguish_a_container_from_an_ssh_host() {
     assert_ne!(super::accessible_name(&alias), container_name);
 }
 
-/// SPEC.md, "Session list": a remote host with an older build shows "an outlined `↑ Update` button" beside its words, and
+/// R-B6TC1: a remote host with an older build shows "an outlined `↑ Update` button" beside its words, and
 /// "inline progress replaces it"; the old button moved focus to the row's menu toggle, since the progress takes its
 /// place. Specified: `build-box` (old build) and `gpu-1` (older protocol) draw Update buttons that name their hosts;
 /// the local host, a current host and a newer one draw none; pressing `build-box`'s sends its plan request, the button
@@ -570,7 +570,7 @@ fn the_hover_names_both_builds_the_urgency_and_the_action() {
 
 // ---- Update all -----------------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Topology": Update all "makes the same authorized Update request for each remote host whose individual
+/// R-67TBP: Update all "makes the same authorized Update request for each remote host whose individual
 /// Update action is available at the click. A host already busy with setup or another run is skipped rather than
 /// queued ...; the local host is excluded. Each remote host keeps its own validation, progress, and result". Specified:
 /// over the local host, `build-box` (old), `gpu-1` with a setup running, a current host with a save in flight and a

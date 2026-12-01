@@ -2354,7 +2354,7 @@ async fn lifecycle_resume_replaces_a_pre_suspension_connected_actor() {
 ///
 /// Only the busy refusal carries the host-busy marker: a launch waking its
 /// host waits out a refusal with the marker and gives up at once on any other
-/// (SPEC_impl.md, "Tensorlake hosts"), so a marker on the vendor failure or on
+/// (R-A4G88), so a marker on the vendor failure or on
 /// the not-an-environment refusal would have it wait for nothing.
 #[farhelm_testtrace::test]
 async fn lifecycle_refusal_releases_the_hold_and_busy_hosts_do_not_mutate() {

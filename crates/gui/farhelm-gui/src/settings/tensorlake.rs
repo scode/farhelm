@@ -1,21 +1,21 @@
 //! Settings → Tensorlake: the helm's Tensorlake account, for hosts and sessions that are Tensorlake sandboxes.
 //!
-//! SPEC.md, "Session list" (the paragraph that starts "The **Tensorlake** section holds the helm's Tensorlake
-//! account"); SPEC_impl.md, "Tensorlake account". Ported from the old app's `TensorlakeSettings`
+//! `CONTRACT/tensorlake-hosts.md` (the Tensorlake section of Settings, R-DA67P to R-V9CHH);
+//! `crates/farhelm-helm/src/tensorlake/CONTRACT.md`. Ported from the old app's `TensorlakeSettings`
 //! (`tensorlake_settings.rs`) and its look from the `.tensorlake-experimental`, `.host-settings-section` and
 //! `.host-settings-section-title` rules in `app.css`, all at reference commit `24bc0580`, with the old words. Here's
 //! the TLDR of its rules:
 //!
 //! - **The warning comes first, always.** The maintainer's EXPERIMENTAL warning heads the section, above the API key
 //!   every Tensorlake user has to set up, so nobody starts without seeing it, and it is drawn whether or not the
-//!   account read answers (SPEC.md: "it shows whether or not the section's settings load"). Its words are the
-//!   maintainer's, reproduced exactly (2026-11-04); change them only on their say.
+//!   account read answers (R-DA67P: it is "shown whether or not its settings load"). Its words are the maintainer's,
+//!   reproduced exactly (2026-11-04); change them only on their say.
 //! - **The key form is the shared one.** The section draws its own copy of the Tensorlake API key form over the
 //!   opening's account ([`super::tensorlake_key`]), so a Save or Clear here shows in Credentials at once and each keeps
 //!   its own typed key.
 //! - **The create-without-asking switch shows only what the helm stored.** It can authorize billed sandboxes without a
-//!   question, so, as in the old section, it never shows a choice the helm has not acknowledged (SPEC.md: it "saves
-//!   only when the helm acknowledges it and shows only the stored choice"): during its save it keeps showing the
+//!   question, so, as in the old section, it never shows a choice the helm has not acknowledged (R-TCJM8: it "saves
+//!   only on helm acknowledgement" and "shows only the stored choice"): during its save it keeps showing the
 //!   stored choice, a done save's answer becomes the account's, and a refusal leaves the stored choice with the helm's
 //!   words under the switch. It is unavailable until the account read answers, and stays so after a failed read until
 //!   Retry loading answers, since an off switch drawn then would be a guess. Its save names only its own field, under
@@ -67,9 +67,9 @@ pub(super) const ASK_HELP: &str = "Adding a Tensorlake host or launching a recip
                         running, so Farhelm asks first. This skips that question. \"Set up new hosts without asking\" \
                         under Hosts never does.";
 
-/// The note under the switch about Tensorlake's own idle suspend and the sessions' fixed timeout (SPEC.md: "on
-/// Tensorlake's Usage Credits plan Tensorlake suspends an ordinary host sandbox after 24 hours without a connection
-/// from Farhelm"), the old words.
+/// The note under the switch about Tensorlake's own idle suspend and the sessions' fixed timeout (R-V9CHH: "on the
+/// Usage Credits plan Tensorlake suspends an ordinary host sandbox after 24 hours without a Farhelm connection"), the
+/// old words.
 pub(super) const USAGE_CREDITS_NOTE: &str = "On Tensorlake's Usage Credits plan, Tensorlake suspends a sandbox after \
                                              24 hours without a connection from Farhelm, for example while this \
                                              helm's machine is asleep. Sandbox sessions instead have a fixed \

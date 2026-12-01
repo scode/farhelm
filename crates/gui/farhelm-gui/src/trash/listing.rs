@@ -80,7 +80,7 @@ pub(crate) struct HostTrash {
 
 /// A cleanup outcome the dialog keeps showing for a host until something settles it: a refusal the host gave for one
 /// checkout, or a delete whose answer was not a cleanup report at all (the helm refused it, timed out on the host, or
-/// sent something unreadable). SPEC.md: "Refusals the helm reports remain visible on the next dialog opening".
+/// sent something unreadable). R-WC0GZ: "Trash refusals the helm reports stay visible on the next dialog opening".
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Notice {
     /// The checkouts the outcome is about: the one a refusal names, or the ones an unconfirmed delete sent that no later
@@ -201,9 +201,8 @@ pub(crate) fn folders(listing: &CheckoutTrashListing) -> Vec<String> {
 
 /// What one delete request cleans on one host: the one checkout an entry's Delete or Retry names, or every ID a host
 /// listed when its confirmation opened. Frozen then, with the connection it was listed on, so the helm refuses it if the
-/// host reconnected since (SPEC_impl.md, "Archived-checkout trash": a single-entry delete "freezes only that checkout's
-/// ID and its host incarnation at click time", and "Confirmations freeze deduplicated IDs and observed host
-/// incarnations").
+/// host reconnected since (R-TJJMT: a single-entry delete "freezes only that ID and host incarnation"; R-HYK37:
+/// confirmations "freeze the deduplicated IDs and observed host incarnations").
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Target {
     pub host: i64,
@@ -371,7 +370,7 @@ pub(crate) struct Snapshot {
     /// Every registered host, in the registry's order.
     pub hosts: Vec<HostSnapshot>,
     /// Whether a trash delete of this window's is in flight. One at a time: the trash control prevents overlapping
-    /// deletes of its own (SPEC.md), so every entry's Delete waits for it.
+    /// deletes of its own (R-1BFZ9), so every entry's Delete waits for it.
     pub delete_in_flight: bool,
     /// The registered host that delete runs on, when the registry still lists it.
     pub deleting: Option<i64>,
@@ -439,8 +438,8 @@ impl HostSnapshot {
 
     /// The checkout `id` as the notices panel's Retry now would clean it now, or `None` while it may not (the old
     /// `retry_target`): the listing comes from a host that reports retained removal records, the checkout is listed with
-    /// a failed cleanup (`stuck`), and the entry's own guards allow it ([`HostSnapshot::entry_target`]). SPEC.md: Retry
-    /// now "is unavailable without a current connected host listing showing that same checkout stuck".
+    /// a failed cleanup (`stuck`), and the entry's own guards allow it ([`HostSnapshot::entry_target`]). R-8P5AM:
+    /// Retry now is "unavailable without a current connected listing showing that checkout stuck".
     pub(crate) fn retry_target(&self, id: &str) -> Option<Target> {
         let listing = self.listed()?;
         let stuck = listing.reports_retired
@@ -524,7 +523,7 @@ impl Snapshot {
     }
 
     /// What the global Delete all would delete now, one batch per reachable host holding something, or `None` while it
-    /// must wait (SPEC.md: "The global action skips unreachable hosts and waits until every reachable host can be
+    /// must wait (R-ADFJ2: "The global action skips unreachable hosts and waits until every reachable host can be
     /// read"): the registry unread, a reachable host's listing not settled or over the batch limit, a reachable host
     /// holding something whose own key is busy, or nothing anywhere. Unreachable hosts are skipped, never waited for.
     pub(crate) fn global_batches(&self) -> Option<Vec<Batch>> {

@@ -152,7 +152,7 @@ fn the_test_clock_starts_where_the_fixtures_expect(cx: &mut TestAppContext) {
     assert_eq!(now, Some(TEST_NOW));
 }
 
-/// SPEC.md, "Status": a row shows how long ago the session was last active as a short age "with the full timestamp
+/// R-ECEWD, R-7X9TB: a row shows how long ago the session was last active as a short age "with the full timestamp
 /// available on the row", falls back to the creation time when the helm sends no activity stamp, and shows "no age at
 /// all" when neither exists. Specified: with the app's zone pinned two hours east of UTC, a session last active two
 /// minutes ago (23:57:58 UTC) paints `2m`, and is named and helped by its local time, `Last activity 2025-07-02
@@ -182,11 +182,10 @@ fn a_rows_age_shows_its_bucket_and_its_timestamp_as_hover_help(cx: &mut TestAppC
     );
 }
 
-/// An age is only right if it moves on by itself, and SPEC_impl.md, "Animation time: the ticker", gives that job to the
-/// ticker's one 30-second clock, in an inactive window too, since a window behind others is still on screen. Without
-/// it the list would show a stale age until something else redrew it. Specified: in an inactive window, with an idle
-/// row (no pulse) 59 minutes 40 seconds old, 29 seconds redraw the list not once; the 30th second redraws it, and it
-/// then paints `1h`.
+/// An age is only right if it moves on by itself, and R-6JJR1 gives that job to the ticker's one 30-second clock, in an
+/// inactive window too, since a window behind others is still on screen. Without it the list would show a stale age
+/// until something else redrew it. Specified: in an inactive window, with an idle row (no pulse) 59 minutes 40 seconds
+/// old, 29 seconds redraw the list not once; the 30th second redraws it, and it then paints `1h`.
 #[gpui::test]
 fn an_age_moves_on_when_the_clock_ticks_even_in_an_inactive_window(cx: &mut TestAppContext) {
     let row = session("a")
@@ -219,7 +218,7 @@ fn an_age_moves_on_when_the_clock_ticks_even_in_an_inactive_window(cx: &mut Test
 
 // ---- The last line -----------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Session list": the last line is the host's name, `:`, then the working directory, and "without either a
+/// R-Y12FT: the last line is the host's name, `:`, then the working directory, and "without either a
 /// registry match or a supplied host name it shows only the directory, rather than inventing a local identity or a
 /// dangling separator". A row with no directory is the mirror case, and one with neither has nothing to say. With no
 /// host list read, the host's name is the one the helm sent. Specified: a row with both paints `buildbox`, `:` and its
@@ -274,7 +273,7 @@ fn the_last_lines_parts_are_none_when_empty() {
 
 // ---- Ended rows ------------------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Status": an exit the supervisor did not witness shows its code only when the terminal kept it, "and an
+/// R-RSKP3: an exit the supervisor did not witness shows its code only when the terminal kept it, "and an
 /// explicit unknown otherwise — never a guess", and the noncompact row keeps the complete ended wording visible. The old
 /// app said so on the sidebar alone, keeping plain `Exited` elsewhere. Specified: an exit with no code paints
 /// `Exited (code unknown)`; with a stop annotation its sentence is named `Exited (code unknown) — stopped by user`; an
@@ -308,7 +307,7 @@ fn an_exit_without_a_code_says_the_code_is_unknown_on_the_row(cx: &mut TestAppCo
 
 // ---- Statuses the helm pushes ---------------------------------------------------------------------------------------
 
-/// SPEC.md, "Status": an unclassified status is plumbing, not a status, so a session the supervisor has not classified
+/// R-3RDST: an unclassified status is plumbing, not a status, so a session the supervisor has not classified
 /// yet (one just created) shows none, rather than a guess that the next push contradicts. The old `terminal.spec.ts`
 /// case "create-shows-no-badge-until-a-status-is-classified" (reference commit `24bc0580`) pinned the row's half; the
 /// details bar's half is `details_tests.rs`'s. The live dot is also the row's seen toggle, so drawing none means
@@ -467,13 +466,13 @@ fn each_host_state_names_its_cause() {
     );
 }
 
-/// SPEC.md, "Session list": sessions on an unreachable host stay in the list "with a neutral cause mark such as
-/// `Waiting for supervisor` or `Host needs update`, rather than vanishing". The cause belongs to the stale row alone: a
-/// row on the same host that the helm does not mark stale names none. Specified: a stale running row on an unreachable
-/// host draws a status mark `Waiting for supervisor` on its line under the title, with hover help `Waiting for
-/// supervisor: this is the session's last-known state`; a stale exited row on a host the registry lacks paints its ended
-/// words and `Host removed` on that same line; a row on the unreachable host that is not stale draws no cause and
-/// no line between its title and its last line.
+/// R-MYHGM: sessions on an unreachable host stay listed "with a neutral cause mark, rather than vanishing", such as
+/// `Waiting for supervisor` or `Host needs update`. The cause belongs to the stale row alone: a row on the same host
+/// that the helm does not mark stale names none. Specified: a stale running row on an unreachable host draws a status
+/// mark `Waiting for supervisor` on its line under the title, with hover help `Waiting for supervisor: this is the
+/// session's last-known state`; a stale exited row on a host the registry lacks paints its ended words and `Host
+/// removed` on that same line; a row on the unreachable host that is not stale draws no cause and no line between its
+/// title and its last line.
 #[gpui::test]
 fn a_stale_row_names_its_cause_with_hover_help(cx: &mut TestAppContext) {
     let rows = [

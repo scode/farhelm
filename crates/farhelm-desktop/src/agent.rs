@@ -3,9 +3,9 @@
 //! fleet before its helm serves.
 //!
 //! NOTE: Debug builds only, and never shipped (farhelm-gui refuses the feature in an optimized build). An ordinary build
-//! keeps the helm's address and credential in memory, unreachable from outside the process (SPEC.md, "Security", "Client
-//! to helm"); this module exists so that a bridge run can seed sessions and read state through the same API the GUI
-//! uses, without a second way in.
+//! keeps the helm's address and credential in memory, unreachable from outside the process (R-0RTR8, R-G4T33); this
+//! module exists so that a bridge run can seed sessions and read state through the same API the GUI uses, without a
+//! second way in.
 //!
 //! The harness (`scripts/gui-agent.py`, docs/gui-agent.md) names a file in its private run directory through
 //! `FARHELM_DESKTOP_AGENT_HELM_FILE`, and, for a staged run with remote hosts, the ensure-hosts file it wrote through

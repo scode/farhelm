@@ -1,27 +1,26 @@
 //! Drafts: what the user typed into an editor over pushed state, kept apart from what the helm pushes.
 //!
-//! SPEC_impl.md, "Drafts". An editor opens on a value from the store (a session's title, a template's fields, a
-//! preference) and the helm keeps pushing changes while it is open: the command line renames the session, an agent
-//! edits the template. A [`Draft`] records whether
-//! the user touched its field. Until they do, it follows pushed changes; once they have, a pushed change never
-//! overwrites what they typed. The old app got there by freezing the seed when the editor opened (`rename.rs` at
-//! reference commit `24bc0580`), which also stopped an untouched field from following; following is the rule now.
+//! The store's draft rules (R-67WK1 on). An editor opens on a value from the store (a session's title, a template's
+//! fields, a preference) and the helm keeps pushing changes while it is open: the command line renames the session, an
+//! agent edits the template. A [`Draft`] records whether the user touched its field. Until they do, it follows pushed
+//! changes; once they have, a pushed change never overwrites what they typed. The old app got there by freezing the
+//! seed when the editor opened (`rename.rs` at reference commit `24bc0580`), which also stopped an untouched field from
+//! following; following is the rule now.
 //!
 //! Saving keeps today's API semantics: the draft's value goes to the helm exactly as it stands, through the route's
 //! own [`Command`] constructor, and nothing here validates it. The save runs as an operation ([`crate::operations`]),
 //! so it outlives the editor's view, and [`save`] settles the draft before the editor's own completion runs, so no
 //! editor can forget to. A failed save is reported and never retried or treated as saved: the draft keeps its text
-//! and its touched mark, and holds the refusal for the editor to show. That is the Rename editor's rule (SPEC.md: "a
-//! refusal leaves its draft and error visible for correction"). A compare-on-save editor discards the refused edit
+//! and its touched mark, and holds the refusal for the editor to show. That is the Rename editor's rule (R-XRY0V: "a
+//! refusal leaves the draft and error visible for correction"). A compare-on-save editor discards the refused edit
 //! and loads the stored value again, keeping the refusal visible.
 //!
 //! An untouched draft holds the raw value it was loaded with, so saving it untouched sends back the helm's own bytes,
-//! hidden characters included; an escaped presentation never becomes a saved value (SPEC_impl.md, "Host-supplied
-//! text").
+//! hidden characters included; an escaped presentation never becomes a saved value (R-3K9DF).
 //!
 //! Drafts live in the editor that owns them and do not survive a reset: the reset closes every dialog (the layer
 //! manager's `close_all`) and drops the UI session's operations, so neither the draft nor its pending save reaches the
-//! rebuilt window (SPEC_impl.md, "One failure path: the reset").
+//! rebuilt window (R-PFA82).
 //!
 //! A [`Draft`] is framework-free and holds no text field. A text field over a draft is a [`DraftInput`], which binds
 //! the two so no editor wires them by hand: it mirrors the field's edits into the draft (putting the field back when a
@@ -41,8 +40,8 @@
 //! [`DraftInput::reload`] to take a fresh read with the field locked, and [`DraftInput::discard`] to drop a refused edit;
 //! the first such editor, the checkout settings field (`settings/checkout_field.rs`), keeps its own read generation and
 //! lock, which a second editor would follow or move here. Partial saves are not built:
-//! they are used only where the API already supports them or where SPEC.md's "a GUI write must not undo a change an
-//! agent or the command line made" needs them, and the first editor with such a route adds them here.
+//! they are used only where the API already supports them or where R-P63VN's "a GUI write does not undo an agent's or
+//! the command line's change" needs them, and the first editor with such a route adds them here.
 
 use farhelm_helm_client::PathError;
 use gpui::{AnyWindowHandle, App, Context, Subscription, Window};
@@ -411,10 +410,10 @@ mod tests {
         assert!(draft.edit("typed".to_owned()));
     }
 
-    /// A failed save must not be treated as saved: SPEC.md's Rename rule keeps the draft and its error visible for
-    /// correction, and an accepted save (202) has not taken effect yet. Specified: a refusal keeps the value and the
-    /// touched mark and records the helm's words; an accepted save keeps the value and the mark; a done save clears the
-    /// mark.
+    /// A failed save must not be treated as saved (R-68T9A): R-XRY0V, the Rename rule, keeps the draft and its error
+    /// visible for correction, and an accepted save (202) has not taken effect yet. Specified: a refusal keeps the
+    /// value and the touched mark and records the helm's words; an accepted save keeps the value and the mark; a done
+    /// save clears the mark.
     #[test]
     fn only_a_done_save_counts_as_saved() {
         let mut draft = Draft::load("old".to_owned());

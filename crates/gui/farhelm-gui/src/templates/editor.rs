@@ -1,6 +1,6 @@
 //! The template editor: the right-hand pane of the Templates dialog, where one template is opened, edited and saved.
 //!
-//! SPEC.md, "Launch templates" (the editor sentences): "The editor shows only fields the template sets, with labeled
+//! R-TPMHP and R-1RSBF (the editor rules): "The editor shows only fields the template sets, with labeled
 //! controls and explicit add/remove actions"; "Saving is explicit; Save is greyed out and does nothing while there are
 //! no unsaved changes, and keeps keyboard focus after saving". Ported from the old app's `FieldEditor`, `Choice`,
 //! `NameKindControl` and the editor half of `TemplatesDialog` (`list/templates.rs` at reference commit `24bc0580`),
@@ -16,12 +16,12 @@
 //!   switch and a dropped workspace-trust field show as unsaved. The leave question asks only about edits the user made
 //!   since opening or saving that Save would store, so those automatic changes alone never interrupt a departure.
 //! - **The draft is the template as loaded.** It does not follow a change pushed while it is open: the save writes the
-//!   whole template, last write wins (SPEC.md, "One GUI at a time", confirmed 2026-10-21), and the editor never takes
-//!   a pushed value into a field. The text fields are plain inputs over the draft, as the launcher's are; the drafts
-//!   foundation's bound field ([`crate::drafts::DraftInput`]) follows a push only when its editor hands it one, and a
-//!   whole-template save is not its one-field save, so nothing here would make it follow.
+//!   whole template, last write wins (R-TSDZ2), and the editor never takes a pushed value into a field. The text fields
+//!   are plain inputs over the draft, as the launcher's are; the drafts foundation's bound field
+//!   ([`crate::drafts::DraftInput`]) follows a push only when its editor hands it one, and a whole-template save is not
+//!   its one-field save, so nothing here would make it follow.
 //! - **Text fields.** One input per text field the draft sets, made when the field appears and dropped when it goes,
-//!   so removing a field and adding it again starts from its starting value (SPEC.md: "removing and adding the field
+//!   so removing a field and adding it again starts from its starting value (R-FFS9P: "removing and adding the field
 //!   replaces it"). A field whose stored text holds characters an input cannot show or keep ([`Field::read_only`]) is
 //!   shown escaped and read-only, and the raw value goes on being saved untouched; the escaped form never reaches the
 //!   draft.
@@ -37,21 +37,21 @@
 //!   crate sends a command's changes, then its reply), so the list already holds a template just saved, which closes
 //!   the old dialog's gap where a reload could still lack it. While the helm reports the collection unavailable, or
 //!   before its first snapshot, a new name cannot be proven free and is refused.
-//! - **Renaming.** Saving a stored template under a changed name saves it under the new name, gives the new name the
-//!   ⚡ mark if the old one held it, moves the old name's number key to the new name, then deletes the old name (SPEC.md:
-//!   "a rename saves that draft under the new name and then deletes the old one"; "Renaming repoints the mark before
-//!   deleting the old name"; "Rename keeps a key"). Each step is its own write, on its own key, started when the step
-//!   before it has settled; a step that fails stops the rename with the old dialog's words for it, and the old template
-//!   stays, so nothing is lost; the copy under the new name stays too, and saving the draft again is refused as a taken
-//!   name, as in the old dialog (the user opens the new name, or renames the draft back). The whole rename counts as one
-//!   save for Save's busy state and the dialog's.
+//! - **Renaming.** Saving a stored template under a changed name saves it under the new name, gives the new name the ⚡
+//!   mark if the old one held it, moves the old name's number key to the new name, then deletes the old name (R-TSDZ2:
+//!   "a rename saves that draft under the new name and then deletes the old one"; R-ERVXQ: "The rename repoints the
+//!   mark before deleting the old name"; R-NE523: "Renaming a template keeps its key"). Each step is its own write, on
+//!   its own key, started when the step before it has settled; a step that fails stops the rename with the old dialog's
+//!   words for it, and the old template stays, so nothing is lost; the copy under the new name stays too, and saving
+//!   the draft again is refused as a taken name, as in the old dialog (the user opens the new name, or renames the
+//!   draft back). The whole rename counts as one save for Save's busy state and the dialog's.
 //! - **Duplicate** (stored templates only) opens an unsaved copy of the template as it was opened or last saved, not of
 //!   unsaved edits, named by [`duplicate_name`] over the stored names, as a new template that needs Save.
-//! - **Delete** (stored templates only) sends `DELETE /api/templates/{name}` at once, unsaved edits or not (SPEC.md:
-//!   "Delete takes effect immediately"). Its label is decided from the stored template when the footer is drawn: one
-//!   that fails today's save rules says "Delete permanently", since Undo restores through the ordinary save, which the
-//!   helm would refuse. The press carries out the kind its label said ([`DeleteKind`]). Once the helm has deleted it,
-//!   the dialog drops the editor and offers Undo ([`Ended::Deleted`]); a refusal is said in the status line.
+//! - **Delete** (stored templates only) sends `DELETE /api/templates/{name}` at once, unsaved edits or not (R-F116A:
+//!   "Template Delete is immediate"). Its label is decided from the stored template when the footer is drawn: one that
+//!   fails today's save rules says "Delete permanently", since Undo restores through the ordinary save, which the helm
+//!   would refuse. The press carries out the kind its label said ([`DeleteKind`]). Once the helm has deleted it, the
+//!   dialog drops the editor and offers Undo ([`Ended::Deleted`]); a refusal is said in the status line.
 
 use std::collections::HashMap;
 
@@ -179,7 +179,7 @@ pub(super) enum Ended {
 
 /// Which Delete the footer offers for the stored template, decided when it is drawn: an ordinary one, which offers
 /// Undo, or "Delete permanently" for a stored template that fails today's save rules, whose Undo the helm would refuse.
-/// The press carries out the kind its label said (SPEC.md: "The label the user saw decides"), never one worked out
+/// The press carries out the kind its label said (R-NNAQK: "The label the user saw decides"), never one worked out
 /// again when the press is handled: a GPUI handler belongs to the frame that drew it, so it holds the drawn kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DeleteKind {
@@ -489,7 +489,7 @@ impl Editor {
     }
 
     /// Choose the "Switches launcher to" value. It never clears a field: one that no longer fits stays visible and
-    /// refuses saving (SPEC.md), and the add menu closes, as the old control closed it.
+    /// refuses saving (R-BKGDB), and the add menu closes, as the old control closed it.
     fn choose_kind(
         &mut self,
         kind: Option<farhelm_proto::launcher::LauncherKind>,
@@ -787,7 +787,7 @@ impl Editor {
     }
 
     /// Delete the stored template this editor holds, as the footer's `kind` of Delete said. The stored template as the
-    /// store holds it now is the copy Undo restores (SPEC.md, "One GUI at a time": "Undo of a delete restores the copy
+    /// store holds it now is the copy Undo restores (R-TSDZ2: "Undo of a delete restores the copy
     /// the Templates dialog had loaded rather than the one deleted"). See the module docs.
     pub(super) fn delete(
         &mut self,
@@ -932,10 +932,10 @@ impl Editor {
 
     /// Go on with the rename of `old` to `new` (already saved under `new`) from the first step at or after `step` that
     /// has something to do, in the old dialog's order: give `new` the ⚡ mark if `old` holds it, move `old`'s number key
-    /// to `new` (the whole map, written as the list writes it), then delete `old` (SPEC.md: "Renaming repoints the mark
-    /// before deleting the old name"; "Rename keeps a key"). Each step is read from the store as it stands when the step
-    /// before it settles, which already holds that step's result, and each is work on its own key. A step that cannot
-    /// go on stops the rename with its own words, and the old template stays.
+    /// to `new` (the whole map, written as the list writes it), then delete `old` (R-ERVXQ: "The rename repoints the
+    /// mark before deleting the old name"; R-NE523: "Renaming a template keeps its key"). Each step is read from the
+    /// store as it stands when the step before it settles, which already holds that step's result, and each is work on
+    /// its own key. A step that cannot go on stops the rename with its own words, and the old template stays.
     fn rename_from(
         &mut self,
         old: String,
@@ -1501,9 +1501,9 @@ pub(super) fn spec(which: Text, fields: &TemplateFields) -> TextSpec {
     }
 }
 
-/// A text input for `which`, subscribed so the user's edits reach the editor, with its [`TextSpec`]'s placeholder.
-/// The prompt is the growing box, four rows at the start (SPEC.md: "a multiline box that grows with its text up to a
-/// cap and then scrolls"); every other input is one line.
+/// A text input for `which`, subscribed so the user's edits reach the editor, with its [`TextSpec`]'s placeholder. The
+/// prompt is the growing box, four rows at the start (R-FFS9P: "The box grows with its text up to a cap and then
+/// scrolls"); every other input is one line.
 fn make_input(
     which: Text,
     fields: &TemplateFields,

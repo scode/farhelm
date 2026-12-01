@@ -2,7 +2,7 @@
 //! the notes it draws under the destination controls it shares with the template editor
 //! (`crate::launcher::destination_rows`, which holds the rules for which environments to offer).
 //!
-//! SPEC.md, "Creation" (the Runs on bullet) and "Container sessions". Ported from the old app's
+//! R-W2PMD, R-2D97P and `CONTRACT/environments-containers.md`. Ported from the old app's
 //! `use_environment_places` (`environment_ui.rs`) and the launcher's use of `PlacementPicker` in
 //! `list/create_form.rs`, at reference commit `24bc0580`. Here's the TLDR:
 //!
@@ -12,11 +12,11 @@
 //! - **Nothing copied.** The recipes, the recipe places and each host's Podman check are pushed, so the rows read the
 //!   store while they draw. Besides the account read below, the one thing sent is a background Podman check of every
 //!   container host as the launcher opens, or as a quick launch prepares one out of sight ([`check_container_hosts`],
-//!   SPEC.md: "Opening the launcher refreshes probes in the background"), through the GUI's one way of asking for them
-//!   (`crate::settings::check_container_hosts`), whose outcomes arrive through the push. A host's state is its pushed
-//!   check, as in Settings → Containers once a host has a result. A host that can hold containers but has no result yet
-//!   is listed, disabled with the helm's "needs a Podman check", until the check its opening asked for answers; one the
-//!   helm cannot route a check to carries none, and says it cannot run containers.
+//!   R-CNTV1: "opening the launcher refreshes the probes in the background"), through the GUI's one way of asking for
+//!   them (`crate::settings::check_container_hosts`), whose outcomes arrive through the push. A host's state is its
+//!   pushed check, as in Settings → Containers once a host has a result. A host that can hold containers but has no
+//!   result yet is listed, disabled with the helm's "needs a Podman check", until the check its opening asked for
+//!   answers; one the helm cannot route a check to carries none, and says it cannot run containers.
 //! - **New sandbox and the account.** The launcher reads the Tensorlake account once as it opens ([`read_account`]);
 //!   New sandbox's menu row, recipe options and registration note take their rules from [`ProviderUi`]'s
 //!   `launch_place`, `recipe_pickable`, `recipe_listing`, `recipe_refusal` and `registration_note`.
@@ -49,10 +49,9 @@ use crate::session;
 use crate::theme::{self, metrics};
 
 /// Ask the helm to check every host that can hold containers, in the background, as the launcher opens or a quick
-/// launch prepares one out of sight (SPEC.md, "Container sessions": "Opening the launcher refreshes probes in the
-/// background"). Each answer only says the check was asked for; its outcome reaches the Container host select through
-/// the pushed hosts. A refusal is only logged: the host then keeps the reason of its last check, as Settings → Recipes
-/// does.
+/// launch prepares one out of sight (R-CNTV1: "opening the launcher refreshes the probes in the background"). Each
+/// answer only says the check was asked for; its outcome reaches the Container host select through the pushed hosts. A
+/// refusal is only logged: the host then keeps the reason of its last check, as Settings → Recipes does.
 pub(super) fn check_container_hosts(cx: &mut App) {
     let hosts = container_host_ids(cx);
     crate::settings::check_container_hosts(hosts, cx, |host, reason, _| {
@@ -211,10 +210,10 @@ impl Launcher {
         )
     }
 
-    /// The quiet note under Container host, for a provider whose places build the recipe (SPEC.md: "the note says whether the
-    /// recipe is ready there or builds on first launch"): the place's own reason first, then the recipe place's as the
-    /// helm pushes it, building, ready on the host, or building on first launch, and "Checking build status…" before
-    /// the place's state has arrived. Its words are the provider's ([`ProviderUi::launch_place_note`]).
+    /// The quiet note under Container host, for a provider whose places build the recipe (R-2D97P: "the note says
+    /// whether the recipe is ready there or builds on first launch"): the place's own reason first, then the recipe
+    /// place's as the helm pushes it, building, ready on the host, or building on first launch, and "Checking build
+    /// status…" before the place's state has arrived. Its words are the provider's ([`ProviderUi::launch_place_note`]).
     ///
     /// No note while the chosen container host is no longer listed, as the old `PlacementPicker` drew none without a
     /// listed place; otherwise it would say "Checking build status…" about a host that is gone. The Container host
@@ -277,12 +276,12 @@ impl Launcher {
     /// command as the helm wrote it in the shared [`CommandWell`], as Settings → Tensorlake shows it: host text shown
     /// escaped, with a Copy (`launcher-registration-command-copy`) that copies it byte for byte. The sentences are a
     /// labelled node, since plain text is not in the accessibility tree. Copy is an ordinary button, so it keeps the
-    /// focus rules of every button (SPEC.md, "Keyboard focus"), and a copy moves no focus.
+    /// focus rules of every button (`CONTRACT/keyboard-focus.md`), and a copy moves no focus.
     ///
-    /// It shows with no recipe chosen too (the catalog lists none New sandbox can start from, say), as SPEC.md
-    /// says ("whether or not a recipe is chosen") and as the old launcher did: it drew it for any new environment,
-    /// its `recipe().is_some()` being true for the empty name its switch entered with (`create_form.rs` at the
-    /// reference commit), and the command does not depend on the recipe.
+    /// It shows with no recipe chosen too (the catalog lists none New sandbox can start from, say), as R-DHHS2 says
+    /// ("whether or not a recipe is chosen") and as the old launcher did: it drew it for any new environment, its
+    /// `recipe().is_some()` being true for the empty name its switch entered with (`create_form.rs` at the reference
+    /// commit), and the command does not depend on the recipe.
     pub(super) fn registration_note(&self, palette: &theme::Palette) -> Option<AnyElement> {
         let target = self.draft.target.as_ref()?;
         let note = ProviderUi(target.provider()).registration_note(self.account.settings().ok())?;

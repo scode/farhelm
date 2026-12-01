@@ -67,10 +67,9 @@ fn each_yolo_launch_gets_its_own_reason() {
     );
 }
 
-/// SPEC.md: "an explicit YOLO choice on an agent that offers guarded mode also offers starting the same launch guarded
-/// instead". Offering it for anything else would quietly change a launch the user did not choose YOLO for. Specified:
-/// The composer offers Guarded for an explicit YOLO choice on Codex. Its
-/// other draft states and commands have no alternative here.
+/// R-F8ZQN: "An explicit YOLO choice on an agent with a guarded mode also offers launching guarded instead". Offering
+/// it for anything else would quietly change a launch the user did not choose YOLO for. Specified: The composer offers
+/// Guarded for an explicit YOLO choice on Codex. Its other draft states and commands have no alternative here.
 #[test]
 fn only_an_explicit_yolo_choice_offers_guarded() {
     let chosen = selection(LaunchHarness::Codex, Some(LaunchPermission::Yolo));
@@ -117,11 +116,10 @@ pub(crate) fn refuse_for_yolo(helm: &mut FakeHelm, cx: &mut VisualTestContext, i
     settle(cx);
 }
 
-/// SPEC.md, "Creation": the GUI answers the helm's YOLO refusal "with a prominent confirmation, shown with the control
-/// or surface that started the launch", that names the host and says why; "Cancel keeps initial focus"; the helm's own
-/// sentence, written for the command line, is not shown. Specified: after the refusal the launcher is back with the
-/// question, focus on Cancel, its one-off answer "Start YOLO session anyway", the asserted command's reason, and no
-/// "Not launched." alert.
+/// R-1QBY8: the GUI answers the helm's YOLO refusal "with a prominent confirmation at the starting control", that names
+/// the host and says why; R-4PAGG: it starts on Cancel; the helm's own sentence, written for the command line, is not
+/// shown. Specified: after the refusal the launcher is back with the question, focus on Cancel, its one-off answer
+/// "Start YOLO session anyway", the asserted command's reason, and no "Not launched." alert.
 #[gpui::test]
 fn a_yolo_refusal_asks_the_question_with_cancel_focused(cx: &mut gpui::TestAppContext) {
     let (mut helm, cx, create) = launched_with(cx, yolo_command_draft());
@@ -165,8 +163,9 @@ fn the_custom_command_yolo_question_explains_the_declaration(cx: &mut gpui::Test
     );
 }
 
-/// The one-off answer launches the same draft with consent (SPEC.md: it "retries with the override only when the user
-/// confirms"). Specified: "Start YOLO session anyway" sends one create carrying `confirm_yolo`, and the launcher hides.
+/// The one-off answer launches the same draft with consent (R-1QBY8: Farhelm "retries with the override only when the
+/// user confirms"). Specified: "Start YOLO session anyway" sends one create carrying `confirm_yolo`, and the launcher
+/// hides.
 #[gpui::test]
 fn the_one_off_answer_launches_with_consent(cx: &mut gpui::TestAppContext) {
     let (mut helm, cx, create) = launched_with(cx, yolo_command_draft());
@@ -180,10 +179,10 @@ fn the_one_off_answer_launches_with_consent(cx: &mut gpui::TestAppContext) {
     assert!(!any_open(cx), "the launcher hid again");
 }
 
-/// SPEC.md: the permanent answer "first sets the host to start YOLO sessions without asking, exactly as its settings
-/// would, and then retries with the override". Specified: it sends the host settings' own write for host1, and only
-/// once that is answered a create with `confirm_yolo`; the launcher has hidden again, and focus is where the launcher's
-/// close returned it the first time.
+/// R-W3WBW: the permanent answer "first sets the host to start YOLO sessions without asking, then retries", setting the
+/// host "exactly as its settings would". Specified: it sends the host settings' own write for host1, and only once that
+/// is answered a create with `confirm_yolo`; the launcher has hidden again, and focus is where the launcher's close
+/// returned it the first time.
 ///
 /// The focus check guards an ordering the code does not state. The answer's success closes the question after the
 /// retry has already closed the launcher, and the question would return focus for the click that ran it, into the
@@ -221,7 +220,7 @@ fn the_permanent_answer_stops_asking_then_launches(cx: &mut gpui::TestAppContext
     );
 }
 
-/// SPEC.md: "if changing that setting fails, nothing is started and the confirmation stays up with the reason". And
+/// R-W3WBW: "if the setting fails, nothing starts", and "the confirmation stays up with the reason". And
 /// while the write is out, Escape must not close the launcher under it, or the write's success would start a session
 /// the user dismissed. Specified: Escape during the write leaves the launcher open; a refused write sends no create and
 /// keeps the question up, saying it could not stop asking for host1, why, and that nothing started. A plain Launch then
@@ -281,11 +280,11 @@ fn a_failed_stop_asking_starts_nothing_and_keeps_the_question(cx: &mut gpui::Tes
     assert_eq!(name_of(cx, "yolo-stop-asking-failed"), None);
 }
 
-/// SPEC.md: the guarded answer starts "the same launch guarded instead, without YOLO confirmation", and it comes before
-/// the YOLO answers. Specified: for Codex with YOLO chosen, the first extra answer is "Start guarded session instead",
-/// and it sends exactly one create with Guarded permissions and no consent, and no host write. Why: the guarded answer
-/// chooses a different launch rather than turning off future YOLO questions ("the YOLO question can launch guarded and
-/// remember that permission", `e2e/tests/yolo-guard.spec.ts` at `24bc0580`, its no-host-write half).
+/// R-F8ZQN: the guarded answer "starts the same launch guarded, without YOLO confirmation", and R-V6G9Y: it comes
+/// before the YOLO answers. Specified: for Codex with YOLO chosen, the first extra answer is "Start guarded session
+/// instead", and it sends exactly one create with Guarded permissions and no consent, and no host write. Why: the
+/// guarded answer chooses a different launch rather than turning off future YOLO questions ("the YOLO question can
+/// launch guarded and remember that permission", `e2e/tests/yolo-guard.spec.ts` at `24bc0580`, its no-host-write half).
 #[gpui::test]
 fn the_guarded_answer_launches_guarded_without_consent(cx: &mut gpui::TestAppContext) {
     let (mut helm, cx, create) = launched_with(cx, yolo_codex_draft());
@@ -480,7 +479,7 @@ fn a_permanent_answer_with_save_as_template_open_shows_the_launch_refusal(
     }));
 }
 
-/// SPEC.md, "Creation": a launch opens its session only if the user "has pressed no key or pointer button anywhere in
+/// R-C6E1B: a launch opens its session only if the user "has pressed no key or pointer button anywhere in
 /// the page since their last answer to it". For the permanent answer that answer is its press, not the host write's
 /// reply, so a click made while the write is out counts. Specified: after "Start, and don't ask again", a click on the
 /// Folder row during the write, then the write's and the create's success: the new session b is not opened.
@@ -593,7 +592,7 @@ fn replace_question(
     (helm, cx, retries)
 }
 
-/// SPEC.md, "Creation": for a plain Replace the GUI answers the helm's YOLO refusal with the same confirmation, "shown
+/// R-1QBY8: for a plain Replace the GUI answers the helm's YOLO refusal with the same confirmation, "shown
 /// with the control or surface that started the launch" (the sidebar's row, header or card). This command fixture
 /// has no Guarded choice. Cancel takes focus when the user has not moved on. Specified:
 /// the question opens focused on Cancel, says the command was asserted YOLO, offers the permanent answer first among
@@ -619,9 +618,9 @@ fn the_plain_replace_question_offers_no_guarded_answer_and_retries(cx: &mut gpui
     assert_eq!(retries.count.get(), 1, "the one-off answer retried once");
 }
 
-/// SPEC.md: the permanent answer "first sets the host to start YOLO sessions without asking ... and then retries with
-/// the override"; for a plain Replace the retry is the sidebar's own. Specified: the permanent answer sends the host
-/// settings' write for host1, asks for no retry until it is answered, then exactly one.
+/// R-W3WBW: the permanent answer "first sets the host to start YOLO sessions without asking, then retries"; for a plain
+/// Replace the retry is the sidebar's own. Specified: the permanent answer sends the host settings' write for host1,
+/// asks for no retry until it is answered, then exactly one.
 #[gpui::test]
 fn the_plain_replace_permanent_answer_writes_then_retries(cx: &mut gpui::TestAppContext) {
     let (mut helm, cx, retries) = replace_question(cx, false);
@@ -642,7 +641,7 @@ fn the_plain_replace_permanent_answer_writes_then_retries(cx: &mut gpui::TestApp
     assert_eq!(retries.count.get(), 1, "one retry after the write");
 }
 
-/// SPEC.md: "a plain Replace's question, which arrives after its reply, takes focus only if the user has not moved on
+/// R-V6G9Y: "a plain Replace's question, which arrives after its reply, takes focus only if the user has not moved on
 /// since answering Replace". Taking focus then would pull the user out of whatever they went on to. Specified: with a
 /// key pressed after the answer to Replace, the question shows but focus does not go to its Cancel.
 #[gpui::test]

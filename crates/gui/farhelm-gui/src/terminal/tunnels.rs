@@ -1,14 +1,13 @@
 //! A remote session's localhost tunnels: what the Mac app's terminal offers for a loopback link, and how a Cmd-click
 //! opens one.
 //!
-//! SPEC.md's localhost-tunnel paragraph ("In the Mac app, a loopback link in a remote session's terminal offers
-//! Cmd-click to tunnel and open it in the browser") and the Security section's tunnel warning. Ported from the old
-//! app's `tunnels.rs` and `terminal-links.js` (`tunnelTarget`, `shouldTunnel`, the hint in `showLinkTarget`) at
-//! reference commit `24bc0580`. Here's the TLDR of the mechanics:
+//! R-EAST9 ("In the Mac app, a loopback link in a remote session's terminal offers Cmd-click to tunnel and open it")
+//! and R-NM54E's tunnel warning. Ported from the old app's `tunnels.rs` and `terminal-links.js` (`tunnelTarget`,
+//! `shouldTunnel`, the hint in `showLinkTarget`) at reference commit `24bc0580`. Here's the TLDR of the mechanics:
 //!
 //! - **What the helm says.** [`Tunnels`] holds the session's tunnel snapshot, `GET /api/sessions/{id}/tunnels`: whether
 //!   the session's host is remote (`available`), the host's name, and the open listeners. It is not pushed state, so it
-//!   is read with an ordinary GET (SPEC_impl.md, "What is pushed"): as a session on a remote host opens, so its pill
+//!   is read with an ordinary GET (R-SHJD9): as a session on a remote host opens, so its pill
 //!   lists its tunnels at once ([`Tunnels::stale`]); the first time the pointer rests on a loopback link on a Mac, for
 //!   any other session ([`Tunnels::request`]), again on the next such hover after a read that failed with nothing to
 //!   show ([`Tunnels::rearm`]); after each of this terminal's own tunnel commands; and whenever the shared consent
@@ -35,13 +34,13 @@
 //! - **Failures** show in one notice ([`Tunnels::notice`], a line per failure), drawn under the top row, or inside
 //!   the list while it is open, which would otherwise cover it. The last read's failure stays until a read succeeds;
 //!   the last action's failures stay until the next open or close starts, and no read, failed or not, puts them away
-//!   (SPEC.md: "refreshing the list does not dismiss a close failure"). Dismiss clears both. A declined warning shows
+//!   (R-14Z7Z: "refreshing the list does not dismiss a close failure"). Dismiss clears both. A declined warning shows
 //!   nothing.
 //! - **Settings' switch** asks the same warning through [`ask_consent`] and saves the same preference, and so does an
 //!   approval card's Tunnel and open ([`ask_consent_about`]), whose warning goes with the card's request.
 //!
 //! The list takes focus as it opens, on Close all. Tab and Shift-Tab walk its controls and go on out of it, which closes
-//! it without moving focus back; Escape closes it and returns focus to the pill (SPEC.md).
+//! it without moving focus back; Escape closes it and returns focus to the pill (R-Z7T07).
 
 use farhelm_grid_model::tunnel_port;
 use farhelm_helm_client::{ApiPath, Method};
@@ -124,7 +123,7 @@ pub(crate) struct Tunnels {
     /// Why the last read failed, until a read succeeds or the notice is dismissed.
     read_error: Option<HostText>,
     /// Why the last tunnel action failed, a line per failure (Close all's failed tunnels each get one), until
-    /// dismissed or the next action starts. A read, successful or not, leaves these alone (SPEC.md: "refreshing the
+    /// dismissed or the next action starts. A read, successful or not, leaves these alone (R-14Z7Z: "refreshing the
     /// list does not dismiss a close failure").
     failures: Vec<HostText>,
     /// The shared consent as it was when the last read was sent: a read is due again once it changes
@@ -572,12 +571,12 @@ impl Tunnels {
         });
         self.list = layers::open_popover(
             Popover::menu(view, cx.focus_handle(), anchor, start)
-                // The pill, not what held focus before: a click on the pill leaves it unfocused on macOS, and SPEC.md
+                // The pill, not what held focus before: a click on the pill leaves it unfocused on macOS, and R-Z7T07
                 // returns focus to the pill when Escape closes the list. Naming it also gives the list its place in the
                 // page's Tab order, right after the pill.
                 .returns_to(focus::ReturnTo::Control(self.pill_focus.clone()))
-                // SPEC.md: "Tab follows its ordinary controls and leaving the list closes it without reclaiming
-                // focus", where a menu would hold Tab.
+                // R-Z7T07: "Tab moves through its controls, and leaving the list closes it without reclaiming focus",
+                // where a menu would hold Tab.
                 .tab_through(),
             &mark,
             window,
@@ -672,7 +671,7 @@ fn allow_then_open(tunnels: WeakEntity<Tunnels>, url: String, cx: &mut App) {
     });
 }
 
-/// Settings' way into the tunnel warning, for its switch (SPEC.md: tunnels stay off "until they accept the warning"):
+/// Settings' way into the tunnel warning, for its switch (R-Z0J91: tunnels stay off "until they accept the warning"):
 /// ask the warning now, unless the user moved on since `mark`, and on Allow save the shared consent and tell `done`
 /// whether it was stored. Cancel, Escape and closing the question save nothing and call nothing. Focus returns to what
 /// held it when the question opened (the switch). Turning tunnels off needs no warning and is Settings' own save.
@@ -710,8 +709,8 @@ pub(crate) fn ask_consent_about(
     warning
 }
 
-/// The security warning asked before the first tunnel opens, whose Allow acts on `frozen`: SPEC.md's Security
-/// section's consequences in the old dialog's words. The old dialog's third paragraph, about links from other
+/// The security warning asked before the first tunnel opens, whose Allow acts on `frozen`: R-NM54E's
+/// consequences in the old dialog's words. The old dialog's third paragraph, about links from other
 /// `127.0.0.1` pages into the standalone helm, is left out: it was about the browser interface, which is gone. Focus
 /// starts on Cancel, since Allow widens what a remote page can do on this Mac.
 pub(crate) fn consent_question<T: Clone + 'static>(frozen: T) -> Question<T> {
@@ -844,7 +843,7 @@ pub(crate) struct TunnelPill {
     pub(crate) shrink_floor: Option<Pixels>,
 }
 
-/// The pill for the session's open tunnels, for the top row's left region: `None` while there are none (SPEC.md: "No
+/// The pill for the session's open tunnels, for the top row's left region: `None` while there are none (R-SGXW9: "No
 /// pill appears when no listeners remain"). One tunnel shows its mapping, the host cut short before either port;
 /// several show their count. Its hover help and accessible name carry the mapping in full. Pressing it opens or closes
 /// the list. A button, so its presses stay its own inside the Mac's title band.

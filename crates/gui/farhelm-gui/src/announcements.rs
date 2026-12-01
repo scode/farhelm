@@ -1,9 +1,9 @@
 //! The Announcements dialog: updates and information from Farhelm, shown from the helm's announcement queue.
 //!
-//! SPEC.md, "Announcements". The helm keeps the queue (pending entries and the history of what it has shown) and pushes
-//! it as one entry of the `Announcements` collection; this module only presents it. Ported from the old app's
-//! `announcements.rs` (`AnnouncementsDialog`) and the stylesheet's `.announcements-*` and `.announcement` rules at
-//! reference commit `24bc0580`. Here's the TLDR of how it behaves:
+//! `CONTRACT/feedback-announcements-help.md`, announcements. The helm keeps the queue (pending entries and the history
+//! of what it has shown) and pushes it as one entry of the `Announcements` collection; this module only presents it.
+//! Ported from the old app's `announcements.rs` (`AnnouncementsDialog`) and the stylesheet's `.announcements-*` and
+//! `.announcement` rules at reference commit `24bc0580`. Here's the TLDR of how it behaves:
 //!
 //! - **One dialog for pending announcements and history.** It shows announcements newest first, with each title, detail
 //!   line, its plain-text body (blank lines separate paragraphs; nothing is ever read as markup) and its optional
@@ -24,7 +24,7 @@
 //!   Escape, Enter on the dialog itself) records exactly the entries it showed with one keyless
 //!   `POST /api/announcements/shown`; a failed write still closes it and leaves them pending. A reset closes it without
 //!   recording anything, so the next UI session shows the same entries again. Closing it returns focus home, since it
-//!   has no opener (SPEC.md: "closing an automatic batch restores ordinary initial focus").
+//!   has no opener (R-Q3A03: "closing an automatic batch restores initial focus").
 //! - **A keyboard stop when nothing in the body is focusable.** A long announcement without a link holds nothing Tab
 //!   reaches, so the body takes a stop of its own, named "Announcement content" as the old region was
 //!   (`DialogFrame::scroll_stop`).
@@ -91,7 +91,7 @@ pub(crate) fn has_history(cx: &App) -> bool {
 }
 
 /// Open the history of shown announcements, from the `?` menu: newest shown first, writing nothing. `opener` is the `?`
-/// button, where closing returns focus (SPEC.md: "Closing this history view returns focus to Help"); `mark` is the
+/// button, where closing returns focus (R-Q3A03: "Closing the history view returns focus to Help"); `mark` is the
 /// [`Mark`] taken in the menu item's click handler. Opens nothing when the history is empty, the user has moved on
 /// since `mark` or the window is inert. Returns the dialog's layer.
 pub fn open_history(
@@ -117,7 +117,7 @@ pub fn open_history(
 /// per UI session. Nothing opens when the user has moved on since the window-start `mark`.
 ///
 /// Opens nothing when nothing is pending, and nothing when the store holds no queue, which means the helm could not
-/// read it: SPEC.md has that failure "logged silently and retried only at a later window start or reset". Closing the
+/// read it: R-MVTNR has that failure "logged silently and retried at a later window start or reset". Closing the
 /// batch returns focus home before running `after`, which can open the next startup dialog.
 pub(crate) fn open_pending(
     mark: &Mark,
@@ -282,7 +282,7 @@ fn open(
 ///
 /// `entries` is a copy of the store's queue taken at opening, an exception to the rule that a view reads shared state
 /// from the store when it draws. A pending batch must record exactly the entries its dialog showed when it is
-/// dismissed (SPEC.md: "dismissal records only the entries that dialog showed"), so what is drawn cannot follow later
+/// dismissed (R-ZVVKE: "Dismissal records only the entries that dialog showed"), so what is drawn cannot follow later
 /// pushes. The history uses the same dialog: an announcement the helm pushes while this history is open appears at
 /// its next opening.
 struct AnnouncementsDialog {

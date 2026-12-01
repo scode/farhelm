@@ -3,7 +3,7 @@
 //!
 //! The only route in the helm that moves a body of unbounded size, and the
 //! only one whose failure modes are interesting enough to need their own
-//! module. Everything here exists to keep one promise from SPEC.md: an
+//! module. Everything here exists to keep one promise, R-EDBS2: an
 //! upload that fails must SAY so. The worst available outcome is a transfer
 //! that publishes on the host while the caller is told it failed, or a
 //! caller left waiting on a transfer nobody is still working on.
@@ -828,7 +828,7 @@ mod tests {
     /// whatever else it decides at commit — must pass through this route
     /// untouched: its status class from `ErrorKind`, its message verbatim.
     /// The helm has no business rewording a commit refusal, and a locally
-    /// invented "upload failed" would strip exactly the detail SPEC.md
+    /// invented "upload failed" would strip exactly the detail R-EDBS2
     /// requires the user to see.
     ///
     /// Both mismatch directions are exercised because their sentinels are
@@ -1728,7 +1728,7 @@ mod tests {
     }
 
     /// An absent `?filename=` must forward as the empty proposal —
-    /// SPEC.md/`ControlMsg::BeginUpload`'s "names are never a refusal"
+    /// R-9A5T9/`ControlMsg::BeginUpload`'s "names are never a refusal"
     /// contract — never a locally-invented default name and never a
     /// refusal. A present-but-empty `?filename=` shares the same decode
     /// (see `UploadQuery`'s own docs), so only the absent case needs its

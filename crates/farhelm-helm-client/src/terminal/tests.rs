@@ -145,12 +145,12 @@ async fn replay(socket: &mut WebSocketStream<TcpStream>) {
 /// The lease is how the supervisor tells this stream's own reattach (replaced quietly) from an attach under another
 /// lease, so every attach must carry the same one; and a takeover notice must be answered by attaching again, since in
 /// the single-UI app its only source is a window that was just displaced reconnecting a terminal before its Displaced
-/// notice arrived, and stopping would leave the window that holds the seat without its terminal (SPEC_impl.md, "The
-/// seat: one UI per helm"). Pinned on the wire: every attach (the first, a reconnect after a drop, the reattach after
-/// a takeover, and take-control after a stall) goes to the one terminal route with the same lease; a reconnect asks
-/// for the latest size; a takeover shows the GUI the ladder's first wait and its attempt, as a `replaced` detach
-/// does, and never a `Detached`; and a stall stops the stream until take-control. Every attach is the ordinary one
-/// because the app is single-UI.
+/// notice arrived, and stopping would leave the window that holds the seat without its terminal (R-PG5C8, R-ESV2F).
+/// Pinned on the wire: every attach (the first, a reconnect after a drop, the reattach after a takeover, and
+/// take-control after a stall) goes to the one terminal route with the same lease; a reconnect asks for the latest
+/// size; a takeover shows the GUI the ladder's first wait and its attempt, as a `replaced` detach does, and never a
+/// `Detached`; and a stall stops the stream until take-control. Every attach is the ordinary one because the app is
+/// single-UI.
 #[tokio::test]
 async fn every_attach_takes_the_one_route_and_a_takeover_reattaches() {
     tokio::time::timeout(Duration::from_secs(60), async {
@@ -410,15 +410,14 @@ async fn until_event(events: &mut TerminalEvents, wanted: TerminalEvent) {
     while next_event(events).await != wanted {}
 }
 
-/// Which detach codes stop the stream is the whole reconnect policy (SPEC.md, "Terminal experience"): a closed tab or
-/// a stall waits for the user, because reattaching would chase a tab that is gone or walk back into the wedge that
-/// stalled it. `other` carries trouble that keeps recovering (a lost supervisor, an unreachable host) and `replaced`
-/// is a newer attach under this stream's own lease, so they wait their rung and reattach. `taken_over` does the same,
-/// through the same path: in the single-UI app its only source is a window that was just displaced reconnecting a
-/// terminal before its Displaced notice arrived, and the window that holds the seat takes the terminal back by
-/// attaching again (SPEC_impl.md, "The seat: one UI per helm"). Pinned per code, on the wire: a stopping code shows
-/// `Detached`; every other shows the ladder's first wait and then attaches again with the very query it first
-/// attached with, so the same lease and size.
+/// Which detach codes stop the stream is the whole reconnect policy (R-NVPBC): a closed tab or a stall waits for the
+/// user, because reattaching would chase a tab that is gone or walk back into the wedge that stalled it. `other`
+/// carries trouble that keeps recovering (a lost supervisor, an unreachable host) and `replaced` is a newer attach
+/// under this stream's own lease, so they wait their rung and reattach. `taken_over` does the same, through the same
+/// path: in the single-UI app its only source is a window that was just displaced reconnecting a terminal before its
+/// Displaced notice arrived, and the window that holds the seat takes the terminal back by attaching again (R-PG5C8).
+/// Pinned per code, on the wire: a stopping code shows `Detached`; every other shows the ladder's first wait and then
+/// attaches again with the very query it first attached with, so the same lease and size.
 #[tokio::test]
 async fn each_detach_code_stops_or_reattaches_as_the_policy_says() {
     tokio::time::timeout(Duration::from_secs(60), async {
@@ -647,7 +646,7 @@ async fn dropping_the_event_feed_ends_the_stream() {
 /// The helm's answer to a ping.
 const PONG: &str = r#"{"type":"pong"}"#;
 
-/// A slow GUI must slow the stream, not break it (SPEC.md's slow viewer is the supervisor's to detect). Two mechanisms
+/// A slow GUI must slow the stream, not break it (R-FA3JX's slow viewer is the supervisor's to detect). Two mechanisms
 /// make that true and each has a failure this test would show: the event queue is bounded, so a caller that stops
 /// reading stops the stream reading its socket (an unbounded queue would hold the whole flood); and the stream's
 /// watchdog is paused while it waits on the caller, so the caller's delay is not charged to the link (without the
@@ -778,9 +777,9 @@ async fn only_an_attachment_that_answered_a_ping_reconnects_at_once() {
     .expect("the stream test finished in time");
 }
 
-/// A terminal that recovered must retry promptly the next time (SPEC.md: retained terminals retry promptly), so a
-/// successful attachment starts the ladder over. The ladder's second rung is an hour, so without the reset the second
-/// `other` detach would show attempt 2 and wait it; with it every outage starts at attempt 1 and its 100 ms.
+/// A terminal that recovered must retry promptly the next time (R-FCWQN), so a successful attachment starts the ladder
+/// over. The ladder's second rung is an hour, so without the reset the second `other` detach would show attempt 2 and
+/// wait it; with it every outage starts at attempt 1 and its 100 ms.
 #[tokio::test]
 async fn a_successful_attachment_starts_the_ladder_over() {
     tokio::time::timeout(Duration::from_secs(60), async {
@@ -1029,11 +1028,11 @@ async fn a_reattach_the_helm_accepts_and_never_answers_is_a_failed_attempt() {
     .expect("the stream test finished in time");
 }
 
-/// Old `terminal-reconnect.spec.ts`, "background-probes-recover-without-a-click". Why: SPEC.md, "Terminal experience",
-/// has a terminal whose network comes back overnight "simply there again": past the bounded retries, a probe that
-/// finds the helm must attach by itself, with nobody pressing Reconnect now, and the recovered terminal must retry
-/// promptly the next time rather than resume probing every 30 s. The probes past the sixth rung are reached here over
-/// real sockets, each retry failing as a real connection that drops during its handshake.
+/// Old `terminal-reconnect.spec.ts`, "background-probes-recover-without-a-click". Why: R-QX3VH has a terminal whose
+/// network comes back overnight "there again": past the bounded retries, a probe that finds the helm must attach by
+/// itself, with nobody pressing Reconnect now, and the recovered terminal must retry promptly the next time rather than
+/// resume probing every 30 s. The probes past the sixth rung are reached here over real sockets, each retry failing as
+/// a real connection that drops during its handshake.
 ///
 /// Spec: on a ladder of six 5 ms retries and a 20 ms probe, after a live attachment drops and six reattaches fail,
 /// the GUI is shown attempt 7 waiting and then in flight as a probe; that probe's attach replays and becomes

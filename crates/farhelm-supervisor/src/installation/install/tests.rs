@@ -1031,7 +1031,7 @@ fn reinstalling_the_same_version_reuses_its_folder() {
 /// cut-short file from a power loss would be) replaces that folder, and a
 /// damaged copy something still runs is refused rather than replaced.
 ///
-/// Why: a rerun is how an installation is finished or repaired (SPEC.md),
+/// Why: a rerun is how an installation is finished or repaired (R-T36TS),
 /// and keeping the folder because a `farhelm` exists would report success
 /// over a version that cannot start (#2662, ported into the locked work).
 /// The refusal is the design's rule that a version is deleted only under

@@ -1,7 +1,7 @@
 //! The host rail foot's `?` button and the Help menu it opens beside itself.
 //!
-//! SPEC.md, "Feedback": "The host rail's foot has a **?** button below the settings gear. It opens a small menu", with
-//! its items in a fixed order. Ported from the old app's `app_bar.rs` at reference commit `24bc0580`: `BarMenuItem` for
+//! R-QDVED: "The host rail's foot has a **?** button below the settings gear", whose small menu holds its items in a
+//! fixed order. Ported from the old app's `app_bar.rs` at reference commit `24bc0580`: `BarMenuItem` for
 //! each item's label, description and hover help, `help_menu_items` for the order, and `BarMenuToggle` and
 //! `BarMenuFlyout` for the toggle and the flyout beside the rail. Here's the TLDR of how it behaves:
 //!
@@ -25,11 +25,11 @@
 //!   its opener, so closing returns focus to Help. Check for updates asks the updater
 //!   ([`crate::desktop::updates::check_now`]).
 //! - **Keyboard shortcuts** opens the overview ([`crate::shortcuts::open_from_menu`]) with the `?` button as its
-//!   opener, so closing it returns focus there, as SPEC.md's Keyboard shortcuts paragraph asks.
+//!   opener, so closing it returns focus there, as R-N66ZJ asks.
 //! - **Conditional items.** Check for updates is drawn only while an updater runs ([`crate::desktop::updates::runs`]),
-//!   last, as SPEC.md says. On Linux, which has no menu bar, the menu also offers Open-Source Notices, which dispatches
+//!   last, as R-CZ05J says. On Linux, which has no menu bar, the menu also offers Open-Source Notices, which dispatches
 //!   the same action as the Mac app menu's item (the maintainer decided on 2026-11-13 that the notices live in that
-//!   window, and the GPUI migration's orchestrator put the Linux item in this menu). SPEC.md does not place it, so it
+//!   window, and the GPUI migration's orchestrator put the Linux item in this menu). R-6SWP4 does not place it, so it
 //!   comes last.
 //! - **Announcements** appears directly after Release notes once this helm has shown an announcement (the pushed
 //!   queue's history is not empty, read when the menu draws) and opens that history
@@ -75,14 +75,14 @@ const PANEL_WIDTH: f32 = 246.;
 /// old `HelpIcon`'s comment).
 const GLYPH: f32 = 16.;
 
-/// The docs site Documentation opens (SPEC.md, "Feedback").
+/// The docs site Documentation opens (R-5RMR8).
 const DOCS_URL: &str = "https://farhelm.io/docs/";
 
-/// The project's Discord invite, shared with the README and the website's header (SPEC.md, "Feedback"), and with the
-/// feedback dialog's own Chat on Discord link, which SPEC.md has open the same invite.
+/// The project's Discord invite, shared with the README and the website's header (R-5RMR8), and with the
+/// feedback dialog's own Chat on Discord link, which R-CASHR has open the same invite.
 pub(crate) const DISCORD_URL: &str = "https://discord.gg/G3bukxTjXR";
 
-/// The general release notes page Release notes opens, whether or not an update is waiting (SPEC.md, "Feedback").
+/// The general release notes page Release notes opens, whether or not an update is waiting (R-5RMR8).
 const RELEASE_NOTES_URL: &str = "https://farhelm.io/docs/release-notes/";
 
 /// One item the Help menu can offer. The order of [`items`] is the menu's; the variants are listed in it too.
@@ -100,7 +100,7 @@ enum Item {
     Announcements,
     /// The introduction and first actions in a dialog.
     Welcome,
-    /// Offered only while an updater runs (SPEC.md, "Installation and updates").
+    /// Offered only while an updater runs (R-CZ05J).
     CheckForUpdates,
     /// Linux only: the app menu's notices window, which Linux has no menu bar to reach.
     OpenSourceNotices,
@@ -199,7 +199,7 @@ impl Item {
     }
 }
 
-/// The items the menu offers, in order: the fixed ones in SPEC.md's order, Send feedback first and Welcome last among
+/// The items the menu offers, in order: the fixed ones in R-QDVED's order, Send feedback first and Welcome last among
 /// them, with Announcements directly after Release notes once this helm has shown one (`announced`), then Check for
 /// updates when an updater runs (`updater`), then Open-Source Notices on Linux (`linux`). Parameters rather than
 /// lookups, so the order is tested for every combination on any platform.
@@ -245,7 +245,7 @@ pub struct HelpButton {
     /// other way (Escape, a press outside, a reset) needs no bookkeeping here.
     menu: Option<LayerId>,
     /// The host rail's expansion, the session list's, read as the button draws: expanded, the button is a row with its
-    /// "Help" label beside the glyph (SPEC.md, "Session list": expanded, "the foot controls show labels").
+    /// "Help" label beside the glyph (R-S9E1X: expanded, "the foot controls show labels").
     rail: Entity<Expansion>,
 }
 

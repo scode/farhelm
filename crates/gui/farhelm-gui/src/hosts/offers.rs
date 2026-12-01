@@ -13,7 +13,7 @@
 //! - The old "pending plan" (a setup confirmation on screen) is dropped: the open question's dialog holds the frozen
 //!   plan and blocks the menu while it is open, so the menu never has to know about it.
 //! - The automatic local setup and its `can_retry_local_setup` fact are dropped: the panel never installs a supervisor
-//!   on the helm's own machine (SPEC.md, "Topology"), and the migration's orchestrator settled on 2026-11-14 that the
+//!   on the helm's own machine (R-8E43S), and the migration's orchestrator settled on 2026-11-14 that the
 //!   local host without a supervisor offers no install.
 //! - The `confirmation_may_open` output, which made Settings on every host wait for another host's confirmation, is
 //!   dropped with the old modal queue it existed for. A host's own Settings still waits for that host's own work.
@@ -79,7 +79,7 @@ impl HostKind {
 
     /// Whether the panel's Update can update this host: the GUI's side of the helm's own rule. The helm refuses to
     /// update its own machine, which is updated outside the panel (the installer again on macOS, a newer install on
-    /// Linux), so that row's Update is shown greyed and never sends anything (SPEC.md, "Session list").
+    /// Linux), so that row's Update is shown greyed and never sends anything (R-TSR6T).
     pub(crate) fn updates_from_panel(self) -> bool {
         match self {
             HostKind::Ssh | HostKind::Tensorlake | HostKind::Podman => true,
@@ -88,7 +88,7 @@ impl HostKind {
     }
 
     /// Whether removing the host only forgets its entry, which the menu's Remove does: an SSH host, whose supervisor and
-    /// sessions keep running (SPEC.md, "Topology"). Removing a Tensorlake host deletes its sandbox and removing a
+    /// sessions keep running (R-NJ35R). Removing a Tensorlake host deletes its sandbox and removing a
     /// container host deletes its container, so theirs is a different command with its own question
     /// ([`HostKind::provider`], Delete sandbox or Delete container). The helm's own machine is never removed.
     pub(crate) fn removal_only_forgets(self) -> bool {
@@ -133,8 +133,9 @@ impl HostKind {
     }
 
     /// Whether the desktop app's own updater updates this host: the helm's own machine, which in the desktop app is the
-    /// machine the app runs on, so a newer release the app installs is that machine's update (SPEC.md, "Session list":
-    /// "there the local row always offers Update, and choosing it checks for a newer release and installs it").
+    /// machine the app runs on, so a newer release the app installs is that machine's update (R-TSR6T: "in the
+    /// installed desktop app the local row always offers Update, and choosing it checks for a newer release and
+    /// installs it").
     pub(crate) fn updates_with_the_app(self) -> bool {
         match self {
             HostKind::Local => true,
@@ -144,7 +145,7 @@ impl HostKind {
         }
     }
 
-    /// Whether the panel's Uninstall removes Farhelm from the host: an SSH host only (SPEC.md, "Topology"). The helm's
+    /// Whether the panel's Uninstall removes Farhelm from the host: an SSH host only (R-GW9SV, R-KA1G1). The helm's
     /// own machine is uninstalled with `farhelm uninstall` there, and a Tensorlake sandbox or a container goes with its
     /// machine (Delete sandbox); the helm refuses an uninstall plan for each of those, and the menu offers none.
     pub(crate) fn uninstalls_from_panel(self) -> bool {
@@ -225,7 +226,7 @@ pub(crate) enum Locality {
     Environment(ProviderKind),
 }
 
-/// Whether `host` is the helm's own machine with no supervisor running there: the state SPEC.md ("Topology") answers by
+/// Whether `host` is the helm's own machine with no supervisor running there: the state R-8E43S answers by
 /// telling the user to reopen Farhelm, rather than with an install, and in which the row offers no Update.
 pub(crate) fn needs_app_supervisor(host: &HostView) -> bool {
     HostKind::of(host).starts_with_the_app()
@@ -237,7 +238,7 @@ pub(crate) fn needs_app_supervisor(host: &HostView) -> bool {
 
 /// Whether the host runs a newer Farhelm than the helm: connected with a build the helm calls newer, or refused at the
 /// handshake with the higher protocol. Such a host reads "Too new" and is never offered Update, which would install
-/// the helm's older build over it (SPEC.md: Update never downgrades a host).
+/// the helm's older build over it (R-V0PFN: Update never downgrades a host).
 pub(crate) fn runs_newer_version(state: &HostStateView) -> bool {
     match state {
         HostStateView::Connected { newer_version, .. } => *newer_version,
@@ -321,7 +322,7 @@ pub(crate) struct Offers {
 
 /// The identity an Adopt would accept: the one a mismatched host reports, raw, exactly as the helm compares it, and
 /// `None` in every other phase. An unverified host reports no identity, so there is nothing to adopt there, and the
-/// helm refuses the verb (SPEC.md, "Topology": the helm "asks whether to adopt the new host or fix the destination").
+/// helm refuses the verb (R-NEN0F: the helm "asks whether to adopt the new host or fix the destination").
 /// Ported from the old app's `adoptable`.
 pub(crate) fn adoptable(state: &HostStateView) -> Option<&str> {
     match state {
@@ -432,8 +433,7 @@ impl Rerun {
 pub(crate) enum Update {
     /// The panel can update the host.
     Available,
-    /// The host is the helm's own machine: the item shows, greyed, and choosing it sends nothing (SPEC.md, "Session
-    /// list").
+    /// The host is the helm's own machine: the item shows, greyed, and choosing it sends nothing (R-TSR6T).
     Greyed,
     /// The host is the helm's own machine in a desktop app whose updater runs: choosing it asks that updater to check
     /// for a newer release and install it, and sends nothing to the helm ([`menu_offers`]).
@@ -453,7 +453,7 @@ impl Update {
     /// The item's description line: what Update does, or for the greyed item how this machine is updated instead on
     /// `platform` (the build's own, [`crate::actions::THIS_PLATFORM`], which tests vary). macOS has a desktop installer
     /// to run again; Linux has none, so there the line says to install a newer Farhelm, as the migration's orchestrator
-    /// decided on 2026-11-17 (SPEC.md, "Session list").
+    /// decided on 2026-11-17 (R-TSR6T).
     pub(crate) fn description(self, platform: Platform) -> &'static str {
         match (self, platform) {
             (Update::Available, _) => "Install the newer Farhelm version",
@@ -579,9 +579,9 @@ pub(crate) fn offers(
 
 /// What `host`'s actions menu offers: [`offers`], except that in a desktop app whose updater runs (`app_updater`, the
 /// updater's own answer, `desktop::updates::runs`) the helm's own machine's Update is [`Update::CheckForRelease`],
-/// offered and available whatever the panel's rules say about that host (SPEC.md, "Session list": "there the local row
-/// always offers Update"), as the old app offered it while setup was missing, a run was going on or work was in flight:
-/// the check plans nothing on the host, and the updater serializes checks itself.
+/// offered and available whatever the panel's rules say about that host (R-TSR6T: "in the installed desktop app the
+/// local row always offers Update"), as the old app offered it while setup was missing, a run was going on or work was
+/// in flight: the check plans nothing on the host, and the updater serializes checks itself.
 ///
 /// Kept apart from [`offers`] because the inline Update and Update all ask that one: they are the panel's Update of
 /// remote hosts, which the app's check never is. A failed Update's rerun on the helm's own machine stays greyed here

@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Prove that every GUI lint ban still fires, by linting a crate that commits one violation per ban.
 
-The GUI crates' bans live in `crates/gui/clippy.toml` (SPEC_impl.md, "GUI architecture", "How the rules are
-enforced"). Clippy matches a banned path by name, so a GPUI or GPUI Kit upgrade that moves or renames an item turns its
-ban into a silent no-op: nothing warns that the path no longer refers to anything the GUI could call. This check closes
-that gap from both ends:
+The GUI crates' bans live in `crates/gui/clippy.toml` (R-WRGZB). Clippy matches a banned path by name, so a GPUI or GPUI
+Kit upgrade that moves or renames an item turns its ban into a silent no-op: nothing warns that the path no longer
+refers to anything the GUI could call. This check closes that gap from both ends:
 
 - `crates/gui/lint-demo` holds one demo function per ban, each starting with an `// expect: <lint> [<path>]` line. The
   script runs clippy on that crate with its `violations` feature and requires, for every expect line, a diagnostic of

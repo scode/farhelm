@@ -33,7 +33,7 @@
 //!
 //! ## What the new host starts with
 //!
-//! SPEC.md ("Lifecycle operations") promises that Restart keeps whatever
+//! R-TK73X and R-YHMHC promise that Restart keeps whatever
 //! scrollback the terminal retained and does not repaint the previous run's
 //! visible frame. A new host has neither by itself, so it is seeded with an initial snapshot holding the old
 //! emulator's history above a blank screen in default modes, at the old
@@ -49,7 +49,7 @@
 //! gone, or it had no terminal) restarts with an empty terminal; so does one
 //! whose host ended while
 //! the supervisor ran (its runtime has ended, and only a running runtime
-//! gives a seed: the main session's DECISION, recorded in SPEC_impl).
+//! gives a seed: the main session's DECISION, R-KTME5).
 //!
 //! ## Viewers
 //!
@@ -447,8 +447,8 @@ impl Supervisor {
     /// gone), then asks the runtime for the seed (`HostTerminal::history_seed`,
     /// encoded on the blocking pool). A host that is gone gives none: its
     /// runtime has ended, and the new terminal starts empty, as after a
-    /// supervisor restart (the main session's DECISION, logged with the
-    /// reasons in SPEC_impl's "Restarting a host agent"). The old runtime is
+    /// supervisor restart (the main session's DECISION; R-KTME5 gives the
+    /// reasons). The old runtime is
     /// still on the session map while the seed is encoded, so an orderly stop
     /// that begins meanwhile cancels the encode as it closes every runtime;
     /// a seed missing while the supervisor is stopping refuses the Restart,

@@ -1,7 +1,7 @@
 //! The supervisor's own heartbeat: one periodic task, started by `serve`,
 //! that advances the work nobody should have to ask for — activity
-//! sampling, conversation capture, and the dead-tab reap (SPEC.md's
-//! "a tab whose process exits is reaped automatically"; listing paths are
+//! sampling, conversation capture, and the dead-tab reap (R-X6VMT's "A tab
+//! whose process exits on its own is reaped silently"; listing paths are
 //! reads that must not carry the side effect).
 //!
 //! The reap also has an event to ride, so that an exited tab does not wait
@@ -27,7 +27,7 @@
 //!
 //! # The sampling rule
 //!
-//! SPEC.md is unambiguous that wrong status is cosmetic and that status
+//! R-4MQ7F is unambiguous that wrong status is cosmetic and that status
 //! detection "must never gate or delay interaction with the terminal".
 //! Two things make that structural here rather than a promise:
 //!
@@ -464,9 +464,8 @@ pub(crate) struct ActivitySample {
     ///
     /// The sampler never waits for that claim: Stop, Restart and Delete hold
     /// it for seconds, and the sample pass is serial, so waiting would freeze
-    /// status for every session on the host (SPEC.md "Waiting between
-    /// operations on one host"). The observation is parked here instead and
-    /// completed by a later pass once the claim is free, which then does the
+    /// status for every session on the host (R-1QVQG). The observation is
+    /// parked here instead and completed by a later pass once the claim is free, which then does the
     /// same current-run check and key reservation an immediate write does.
     /// Run-scoped on purpose: [`ActivitySample::replacement`] does not carry
     /// it, so an unverified observation of an old run dies with that run.
@@ -562,7 +561,7 @@ impl ActivitySample {
     /// exactly the noise that would report an idle agent as working. What
     /// this can miss in exchange is output that lands and is overwritten
     /// entirely between two samples; that costs one sample of decay on a
-    /// status SPEC.md already calls cosmetic.
+    /// status R-4MQ7F already calls cosmetic.
     ///
     /// Takes no clock, deliberately: everything the classifier needs is a
     /// count of this session's own observations (see the type's docs), and
@@ -1808,11 +1807,11 @@ pub(crate) const REAP_BUDGET_PER_TICK: usize = 4;
 
 /// Start the automatic close of every tab whose shell has exited (or whose
 /// host ended under it, or whose earlier close could not confirm its host
-/// ended: `HostTab::reap_due`): the enforcement half of SPEC.md's "a tab
-/// whose process exits is reaped automatically" (the listing paths hide
-/// exited tabs; this is what actually removes them). It lives on the ticker
-/// rather than the listing paths deliberately: listings are reads and stay
-/// side-effect-free.
+/// ended: `HostTab::reap_due`): the enforcement half of R-X6VMT's "A tab
+/// whose process exits on its own is reaped silently" (the listing paths
+/// hide exited tabs; this is what actually removes them). It lives on the
+/// ticker rather than the listing paths deliberately: listings are reads
+/// and stay side-effect-free.
 ///
 /// Driven by the host's exit event, not a poll: the tab's runtime announces
 /// its processed exit record on the supervisor's liveness notifier, which
@@ -2662,9 +2661,8 @@ mod tests {
     ///
     /// Why it matters: the reap runs inside the serial sample pass, so a
     /// waiting close froze status for every session on the host for as long
-    /// as one session's Stop, Restart or Delete ran (SPEC.md "Waiting between
-    /// operations on one host"). Specified: with the claim held elsewhere the
-    /// pass returns within the bound and the tab survives it; once the claim
+    /// as one session's Stop, Restart or Delete ran (R-1QVQG). Specified:
+    /// with the claim held elsewhere the pass returns within the bound and the tab survives it; once the claim
     /// is free the next pass removes it.
     #[farhelm_testtrace::test]
     async fn exited_tab_reap_skips_a_session_whose_lifecycle_claim_is_busy() {
@@ -4484,8 +4482,8 @@ mod tests {
     ///
     /// Why it matters: the sample pass walks every session serially, and
     /// Stop, Restart and Delete hold the claim for seconds. Waiting here froze
-    /// status for every session on the host whenever one of them ran (SPEC.md
-    /// "Waiting between operations on one host"). Specified: with the claim
+    /// status for every session on the host whenever one of them ran
+    /// (R-1QVQG). Specified: with the claim
     /// held elsewhere, the call returns without writing or advancing anything
     /// and leaves the start deferred; once the claim is free, the ordinary
     /// retry call records it as a fresh start, durably and in memory.
@@ -4992,8 +4990,8 @@ mod tests {
     /// certainly-correct live answer for a marginally fresher durable one.
     /// Propagating the error would let a broken row — or a database on a
     /// full disk — stop the pass that classifies every session's status,
-    /// turning a cosmetic sort key into an outage of the thing SPEC.md
-    /// actually promises.
+    /// turning a cosmetic sort key into an outage of the thing
+    /// `CONTRACT/session-status-row.md` actually promises.
     ///
     /// The failure is injected by removing the column the write names,
     /// through a second connection to the same file. That is not a
@@ -5448,7 +5446,7 @@ mod tests {
         oneshot::channel()
     }
 
-    /// SPEC.md's status rule, at the one place it can actually be
+    /// R-4MQ7F's status rule, at the one place it can actually be
     /// violated: a saturated SAMPLER must not delay a request.
     ///
     /// The regression this pins is subtle and was shipped once. The
@@ -5459,7 +5457,7 @@ mod tests {
     /// have, and a request that parks inside `handle_control` parks
     /// `handle_connection`'s read loop, which is the loop that dispatches
     /// keystrokes. Status detection would then be delaying terminal input,
-    /// which SPEC.md forbids outright.
+    /// which R-4MQ7F forbids outright.
     ///
     /// Exhausting the sampler's limiter and then driving a real request
     /// through `handle_control` is the smallest thing that tells the two

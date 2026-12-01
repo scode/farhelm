@@ -1,7 +1,7 @@
 //! The Settings dialog: the helm's shared choices, grouped in sections, opened from the gear at the foot of the host
 //! rail.
 //!
-//! SPEC.md, "Session list" (the paragraph that starts "The gear at the foot of the host rail opens a settings dialog").
+//! `CONTRACT/settings-and-preferences.md` (from R-AP3N5: the rail's gear opens Settings).
 //! Ported from the old app's `settings.rs` (`SettingsDialog`) with its header from `hosts/settings_dialog.rs`
 //! (`HostDialogHeader`) and its layout from the `.app-settings-*` and `.host-dialog-framed` rules in `app.css`, all at
 //! reference commit `24bc0580`. Here's the TLDR of its rules:
@@ -13,22 +13,22 @@
 //!   the frame or its close controls (`.app-settings-dialog[aria-label="Settings"]`).
 //! - **The sections.** A list of section buttons on the left, each with its icon and full label and the solid selection
 //!   fill on the one shown, and the shown section beside it under a heading of the same name. Only the sections this
-//!   build has are listed, in SPEC.md's order ([`Section::all`]), and App only while the desktop app's updater runs
+//!   build has are listed, in R-AP3N5's order ([`Section::all`]), and App only while the desktop app's updater runs
 //!   ([`Section::listed`]). Each section's state lives in the dialog for as long as it is open, so a hidden section
 //!   keeps its pending saves, failure lines and unsaved text (Checkouts' fields); only the shown one is drawn, so Tab
 //!   never reaches a hidden control.
 //! - **Opening and closing.** [`open`] is the gear's entry point. It opens at Sessions with focus on its first switch
-//!   (SPEC.md: "The gear always opens sessions and focuses its first switch"). [`open_at_agent_trust`] is a trust
-//!   hint's. It opens the agent's own page and puts focus on its trust switch once the switch can take it. Escape, the
-//!   header's close control and the footer's Close check the same drafts. The close question names changes even on
-//!   hidden pages. Saving from it waits for acknowledged writes before closing. Closing returns focus to the gear
-//!   and sets [`Closings`], so the trust hint band can read the current trust setting.
+//!   (R-7GS15: "The gear always opens the Sessions section and focuses its first switch"). [`open_at_agent_trust`] is
+//!   a trust hint's. It opens the agent's own page and puts focus on its trust switch once the switch can take it.
+//!   Escape, the header's close control and the footer's Close check the same drafts. The close question names changes
+//!   even on hidden pages. Saving from it waits for acknowledged writes before closing. Closing returns focus to the
+//!   gear and sets [`Closings`], so the trust hint band can read the current trust setting.
 //! - **Saving a choice.** Every switch here, Appearance's choice and Terminal's link choice save one field of the
 //!   helm's preference row at once, with [`crate::drafts::save`] under [`OpKey::preferences`]. The workspace trust
 //!   switches and Checkouts' spare switch save the same way through their own routes ([`configured`]). While the save
 //!   is in flight the control shows the value being saved (its draft); otherwise it shows what the helm stores, so a
 //!   refused save shows the stored value again, with the failure line under the control until its next save starts
-//!   (SPEC.md: "A failed save restores the last known value and shows an adjacent error"). Nothing is optimistic,
+//!   (R-GP73S: a failed save restores the last known value and shows an adjacent error). Nothing is optimistic,
 //!   queued, retried or read back. Checkouts' folder and post-clone command are the exception: each is a text field the
 //!   user saves explicitly, a [`CheckoutField`] of its own. It discards a refused draft and reads back after either
 //!   a done or refused save ([`checkout_field`]). So are Notifications' ntfy alerts: a form the user saves
@@ -199,12 +199,12 @@ const SOUNDS_LABEL: &str = "Sounds";
 const SOUNDS_HELP: &str = "The session open in an active window stays quiet.";
 
 /// Open Settings at Sessions with focus on its first switch, on top of everything else in `window`: the gear's entry
-/// point (SPEC.md: "The gear always opens sessions and focuses its first switch").
+/// point (R-7GS15: "The gear always opens the Sessions section and focuses its first switch").
 ///
 /// `opener` is the gear's focus handle and `mark` the [`Mark`] taken in its click handler. Settings names the gear as
 /// where closing returns focus ([`ReturnTo::Control`]), so it goes back there on every platform, also where a click
-/// leaves a button unfocused (macOS): the old app returned focus to the gear explicitly (`RETURN_FOCUS`), and SPEC.md
-/// has "Escape and either close control return focus to the gear". Nothing opens when the user has moved on since
+/// leaves a button unfocused (macOS): the old app returned focus to the gear explicitly (`RETURN_FOCUS`), and R-JAXZF
+/// returns focus to the control that opened Settings. Nothing opens when the user has moved on since
 /// `mark` or the window is inert.
 ///
 /// Returns the dialog's layer, or `None` when nothing opened.
@@ -263,7 +263,7 @@ fn open_dialog(
             // toggled a choice (`settings.spec.ts`, "settings gap keeps focus while text and container Enter keep their
             // own behavior").
             main_action: None,
-            // SPEC.md lists the dialogs that share the Settings installer among those that keep focus on the control in
+            // R-K8WN2 lists the dialogs that share the Settings installer among those that keep focus on the control in
             // use, and the old Settings did (`DialogFocus::remembered`, whose gap rule is on).
             keeps_focus_on_empty_click: true,
             returns_to: ReturnTo::Control(opener.clone()),
@@ -317,7 +317,7 @@ impl gpui::Global for Closings {}
 /// an available switch. A key or click after `mark`, including a click that leaves focus in place, ends the handover.
 /// When the read fails, the dialog keeps focus and shows the failure beside the switch.
 ///
-/// NOTE: Trust is not pushed. A hint band that shows only while its agent's trust is off (SPEC.md) does not learn from
+/// NOTE: Trust is not pushed. A hint band that shows only while its agent's trust is off (R-WKF9D) does not learn from
 /// this function that the user turned trust on in Settings: it returns only the layer. As the old band did, the
 /// session view's band reads trust again when Settings closes, by observing [`Closings`].
 pub fn open_at_agent_trust(
@@ -652,8 +652,8 @@ impl Section {
     }
 
     /// Whether the dialog lists this section in this app: every section in [`Section::all`], except App, which only a
-    /// desktop app whose updater runs has (SPEC.md: "followed by **App** only in a desktop app whose updater is
-    /// active"). The updater's own answer decides, so no platform or build is checked here.
+    /// desktop app whose updater runs has (R-AP3N5: "App shows only with an active updater"). The updater's own answer
+    /// decides, so no platform or build is checked here.
     fn listed(&self, cx: &App) -> bool {
         match self {
             Section::App => crate::desktop::updates::runs(cx),
@@ -783,7 +783,7 @@ pub(crate) struct SettingsDialog {
     /// What the page footer's Save and Discard were last drawn offering, with whether the window has shown it, and
     /// whether Discard was drawn and Save busy ([`SettingsDialog::page_answers`]).
     page_frame: crate::prompt::ActionFrame<editing::PageAction, (bool, bool)>,
-    /// A Close or Escape waiting for work to settle before it asks or closes (SPEC.md, "Settings").
+    /// A Close or Escape waiting for work to settle before it asks or closes (R-NR1D5).
     close_waiting: Option<editing::PendingClose>,
     /// The window the dialog is drawn in, for completions that arrive with no window at hand.
     window: AnyWindowHandle,
@@ -830,7 +830,7 @@ pub(crate) struct SettingsDialog {
     /// The Credentials section, made the first time it is shown in this opening; it reads the catalog then and each
     /// time it is shown again.
     credentials: Option<Entity<credentials::Credentials>>,
-    /// What this opening knows of the Tensorlake account, shared by every Tensorlake API key form in it (SPEC.md: a
+    /// What this opening knows of the Tensorlake account, shared by every Tensorlake API key form in it (R-1TKV9: a
     /// save or clear in either form updates both); made with the first section that draws one, which reads it then.
     tensorlake: Option<Entity<TensorlakeAccount>>,
     /// The Tensorlake section, made the first time it is shown in this opening, over the shared account above, which

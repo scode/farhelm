@@ -337,7 +337,7 @@ impl LaunchHarness {
     /// while the selection keeps the text the user typed.
     ///
     /// OpenCode accepts a bare Zen model name as well as its `opencode/`
-    /// spelling (SPEC.md), but its catalog entries are listed only under the
+    /// spelling (R-DZD9X), but its catalog entries are listed only under the
     /// provider-qualified form. Several bare Zen names (`gpt-6-luna`, for
     /// one) are also catalog entries of another harness, so comparing the
     /// typed text read an OpenCode launch of `gpt-6-luna` as a Codex model:

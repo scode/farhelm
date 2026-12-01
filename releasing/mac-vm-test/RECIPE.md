@@ -34,7 +34,7 @@ can be tested, but that run cannot prevent its initial exposure to users. This r
 promotion. Capture `/latest` at the time the update path is selected, not only when the run starts.
 
 Read the release's changelog fragments and protocol/schema changes to draft the addendum. The baseline below tests one
-previous stable; SPEC.md requires clean upgrades from **every** stable release at or above the candidate's upgrade
+previous stable; R-Q1FGJ requires clean upgrades from **every** stable release at or above the candidate's upgrade
 floor. `UPGRADE_FLOOR` in `brick_test.py` defines that baseline and the portable unit suite checks its agreement with
 the shared Rust constant. For this pre-promotion gate, the range ends at the promoted stable named by `/latest`; an
 intervening unpromoted tag is not another installed stable baseline merely because it exists. A passing previous-stable
@@ -359,11 +359,12 @@ a tier into them.
 
 The supervisor is disposable; its sessions live in terminal hosts, outside the supervisor, and must survive app or
 supervisor restarts. A baseline older than v0.34.0, the first release with terminal hosts, ran its sessions in old
-terminals, which the upgrade ends (SPEC.md, “Terminal experience”): expect those sessions interrupted, to be continued
-with Restart. That includes the remote command of step 3, so for such a baseline the continuity checks of steps 7 and 8
-(and the harness's `remote-update` and `reopen` checks) cannot pass: report that failure as this known limit, not as a
-release regression. For lifecycle details, read [SPEC.md](../../SPEC.md), “Durability and resume” and “Lifecycle
-operations.” Do not reboot the guests during a continuity check: a host reboot legitimately ends its sessions.
+terminals, which the upgrade ends (R-50DKM): expect those sessions interrupted, to be continued with Restart. That
+includes the remote command of step 3, so for such a baseline the continuity checks of steps 7 and 8 (and the harness's
+`remote-update` and `reopen` checks) cannot pass: report that failure as this known limit, not as a release regression.
+For lifecycle details, read [CONTRACT/durability-and-upgrades.md](../../CONTRACT/durability-and-upgrades.md) and
+[CONTRACT/sessions-lifecycle.md](../../CONTRACT/sessions-lifecycle.md). Do not reboot the guests during a continuity
+check: a host reboot legitimately ends its sessions.
 
 ## Select the upgrade path
 
@@ -415,7 +416,7 @@ Latest endpoint observation and intended update path:
 Changes from changelog fragments/release notes:
 Protocol/schema changes and upgrade risks:
 Extra hands-on checks (action, expected result, evidence):
-Feature data agreed not to survive this upgrade (SPEC.md, Upgrade compatibility):
+Feature data agreed not to survive this upgrade (R-JPMV3):
 Unresolved questions or missing test environment:
 Required permission scopes and approvals (no credential contents):
 ```

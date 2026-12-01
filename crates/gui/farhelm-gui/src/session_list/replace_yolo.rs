@@ -2,12 +2,11 @@
 //! question, drawn where that Replace was asked (the source's row, or the open session's header or interrupted card),
 //! then the saved launch with consent or a newly composed guarded replacement.
 //!
-//! SPEC.md, "Creation", the YOLO paragraph: the GUI answers that refusal "with a prominent confirmation, shown with the
-//! control or surface that started the launch and scrolled into view", and "a plain Replace's question, which arrives
-//! after its reply, takes focus only if the user has not moved on since answering Replace". The question itself (its
-//! words, its answers, the permanent answer's host write) is the launcher's, asked through
-//! [`entry::ask_yolo_for_replace`]; what is kept here is where it shows and what its answer sends. Here's the TLDR of
-//! the rules:
+//! R-1QBY8: the GUI answers that refusal with a prominent confirmation, "shown with the control or surface that started
+//! the launch, scrolled into view", and R-V6G9Y: "a plain Replace's question, which arrives after its reply, takes
+//! focus only if the user has not moved on" since answering Replace. The question itself (its words, its answers, the
+//! permanent answer's host write) is the launcher's, asked through [`entry::ask_yolo_for_replace`]; what is kept here
+//! is where it shows and what its answer sends. Here's the TLDR of the rules:
 //!
 //! - **When.** Only a refusal carrying [`HelmMarker::YoloConfirmation`] asks, never one read from its words, which the
 //!   helm writes for the command line (`super::replace::settle_sent`). The store's record of that refusal is forgotten once
@@ -29,11 +28,11 @@
 //!   guarded launch in the Replace-with body. Success opens the replacement under Replace's own rule, counting
 //!   "moved on" from that answer's press rather than from the original Replace (`super::replace`).
 //! - **While it is open** ([`open`]), the session's other lifecycle actions (Stop, Restart, Replace, Delete and Rename)
-//!   are refused and drawn unavailable, as for any open lifecycle confirmation (SPEC.md: "an open lifecycle
-//!   confirmation or a pending request refuses another lifecycle action"; `super::menu::refused`). That also keeps the
-//!   permanent answer's host write from meeting a second Replace of the session, and the answer's Replace from meeting
-//!   a Stop or Delete on the session's key. Open is the prompt's own `Inline::is_open`, never whether an entry is kept
-//!   here: a question dropped unanswered stays open for any clone.
+//!   are refused and drawn unavailable, as for any open lifecycle confirmation (R-DEXZZ: an open lifecycle confirmation
+//!   or a pending request refuses another lifecycle action; `super::menu::refused`). That also keeps the permanent
+//!   answer's host write from meeting a second Replace of the session, and the answer's Replace from meeting a Stop or
+//!   Delete on the session's key. Open is the prompt's own `Inline::is_open`, never whether an entry is kept here: a
+//!   question dropped unanswered stays open for any clone.
 //! - **One UI session, and pruned once closed.** The questions are kept with the UI session they were asked under and
 //!   are neither drawn nor open under another; the next question asked after a reset, or the list's next frame, starts
 //!   the map over. A reset drops the host write's reply, so a question in flight then would otherwise stay open,
@@ -140,10 +139,10 @@ fn update(cx: &mut App, change: impl FnOnce(&mut HashMap<String, Asked>)) {
 
 /// `key`'s question for drawing on `surface`, if it shows there: where it was asked, except that a question asked from
 /// the header or the interrupted card shows at the source's row while the source is not the open session, since both
-/// are drawn only for the open session and the question must never be shown nowhere (SPEC.md: "A failure or partial
-/// result appears on the source session's row"). The header and the card are one place, the open session's pane,
-/// which draws the question in the card while it shows the card and below the top row otherwise, never both. So a
-/// question shows in exactly one place, and only while it is open, so a surface's spacing around it goes with it.
+/// are drawn only for the open session and the question must never be shown nowhere (R-FYHV7: "a failure or partial
+/// result shows on the source row"). The header and the card are one place, the open session's pane, which draws the
+/// question in the card while it shows the card and below the top row otherwise, never both. So a question shows in
+/// exactly one place, and only while it is open, so a surface's spacing around it goes with it.
 pub(crate) fn shown(key: &str, surface: Surface, cx: &App) -> Option<Inline<YoloAsk>> {
     let asked = asked(key, cx)?;
     let open = local_state::selected(cx).as_deref() == Some(key);

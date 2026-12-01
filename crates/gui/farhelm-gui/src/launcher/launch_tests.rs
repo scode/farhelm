@@ -212,11 +212,11 @@ fn notice_posted(cx: &mut VisualTestContext) -> bool {
     cx.update(|_, cx| notices::posted(cx).contains(&Notice::LaunchNotStarted))
 }
 
-/// SPEC.md, "Creation": "one intended create yields one session or a clear error", and "After submitting a launch ...
-/// the launcher hides while the request is pending". This is the submit path every New and Clone goes through, so its
-/// body is the contract with the helm's create route. Specified: a press of Launch on a complete Command tab draft sends
-/// one `POST /api/sessions` carrying the draft's host, folder and command as the shared client body, and the launcher's
-/// dialog closes at once, before any reply.
+/// R-VQ08N: one intended create "yields one session or a clear error", and R-S5F31: "A submitted launch hides the
+/// launcher while pending". This is the submit path every New and Clone goes through, so its body is the contract with
+/// the helm's create route. Specified: a press of Launch on a complete Command tab draft sends one `POST /api/sessions`
+/// carrying the draft's host, folder and command as the shared client body, and the launcher's dialog closes at once,
+/// before any reply.
 #[gpui::test]
 fn launching_sends_one_create_and_hides_the_launcher(cx: &mut gpui::TestAppContext) {
     let (_helm, _cx, create) = launched(cx);
@@ -227,10 +227,11 @@ fn launching_sends_one_create_and_hides_the_launcher(cx: &mut gpui::TestAppConte
     assert_eq!(body["confirm_yolo"], json!(false));
 }
 
-/// SPEC.md, "Creation": "A successful New or Clone opens its session only while the submitted launcher opening is
+/// R-C6E1B: "A successful New or Clone opens its session only while the submitted launcher opening is
 /// still current and the user has pressed no key or pointer button anywhere in the page since their last answer to
-/// it", and then "ordinary sidebar selection applies". The new row can already be in the sidebar while the Create
-/// reply is pending. Selection still follows the reply, which identifies the session that the user's press created.
+/// it", and then (R-9DXX9) "ordinary sidebar selection" applies. The new row can already be in the sidebar while the
+/// Create reply is pending. Selection still follows the reply, which identifies the session that the user's press
+/// created.
 #[gpui::test]
 fn a_launch_the_user_waited_for_opens_its_session(cx: &mut gpui::TestAppContext) {
     let (mut helm, cx, create) = launched(cx);
@@ -270,7 +271,7 @@ fn a_launch_the_user_waited_for_opens_its_session(cx: &mut gpui::TestAppContext)
     assert!(!any_open(cx), "nothing reopened over it");
 }
 
-/// SPEC.md, "Creation": "Otherwise the session appears in the sidebar, the selected session and its remembered
+/// R-PZA4M: "The session appears in the sidebar; the selected session and its remembered
 /// selection stay as they were, and focus, panels, menus and dialogs stay as the user left them." This is what lets a
 /// user keep working while a launch is out. Specified: a key press after Launch, then the reply naming b: the selection
 /// stays where it was and nothing opens.
@@ -289,11 +290,11 @@ fn a_launch_the_user_moved_on_from_moves_nothing(cx: &mut gpui::TestAppContext) 
     assert!(!any_open(cx), "nothing opened");
 }
 
-/// SPEC.md, "Creation": "A failure or follow-up question restores the same launcher with its draft if the user has not
-/// moved on since submitting it", and every refused launch "shows as a bordered alert with a warning icon beside
-/// Launch, starting "Not launched." before the refusal's own words". The draft must survive, or a refusal costs the
-/// user everything they typed. Specified: the helm refuses the create; the same launcher returns with its command and
-/// the helm's words after "Not launched."; an edit takes the alert away.
+/// R-1ZYR9: "A failed launch or follow-up question restores the same launcher and draft if the user has not moved on",
+/// and every refused launch shows an alert with a warning icon beside Launch, starting "Not launched." before the
+/// refusal's own words (R-Q8HQG). The draft must survive, or a refusal costs the user everything they typed. Specified:
+/// the helm refuses the create; the same launcher returns with its command and the helm's words after "Not launched.";
+/// an edit takes the alert away.
 #[gpui::test]
 fn a_refused_launch_brings_the_launcher_back_with_the_helms_words(cx: &mut gpui::TestAppContext) {
     let (mut helm, cx, create) = launched(cx);
@@ -391,11 +392,10 @@ fn after_the_host_moved(cx: &mut gpui::TestAppContext, status: u16) -> Option<St
     shown_refusal(cx)
 }
 
-/// SPEC.md, "Creation": after a refusal the user moved on from, "a notice offers it, and the launcher returns when the
-/// user opens that notice"; "Keyboard focus": "A launch that fails after the user moved on shows a notice, and clicking
-/// it brings back the launcher with its draft and error". Reopening by itself would take focus from whatever the user
-/// went on to. Specified: a key press after Launch, then a refusal: nothing opens and the notice shows; its Open
-/// launcher brings the launcher back with the refusal, and the notice goes.
+/// R-1ZYR9: after a refusal the user moved on from, "a notice offers it"; R-JEQ5E: "A launch that fails after the user
+/// moved on shows a notice; clicking it brings back the launcher with its draft and error". Reopening by itself would
+/// take focus from whatever the user went on to. Specified: a key press after Launch, then a refusal: nothing opens and
+/// the notice shows; its Open launcher brings the launcher back with the refusal, and the notice goes.
 #[gpui::test]
 fn a_refusal_the_user_moved_on_from_waits_behind_a_notice(cx: &mut gpui::TestAppContext) {
     let (mut helm, cx, create) = launched(cx);
@@ -421,7 +421,7 @@ fn a_refusal_the_user_moved_on_from_waits_behind_a_notice(cx: &mut gpui::TestApp
     assert!(!notice_posted(cx), "the notice went with it");
 }
 
-/// SPEC.md, "Creation": "A held Enter never launches". A single-line field reports Enter on every auto-repeat, so
+/// R-9RDJC: "A held Enter never launches". A single-line field reports Enter on every auto-repeat, so
 /// without the launcher's own check a key held down from an earlier dialog would launch the moment the launcher
 /// opened. Specified: focus in the Name field; a held Enter there sends nothing and leaves the launcher open; a fresh
 /// Enter launches.
@@ -447,7 +447,7 @@ fn a_held_enter_in_a_field_never_launches(cx: &mut gpui::TestAppContext) {
     assert_eq!(creates(&mut helm, cx).len(), 1, "a fresh Enter launches");
 }
 
-/// SPEC.md, "Creation": "A held Enter never launches". The host button handles its own Enter, so inject only the
+/// R-9RDJC: "A held Enter never launches". The host button handles its own Enter, so inject only the
 /// repeat with the list closed. An earlier fresh key would hide a broken repeat guard behind a launch already in flight.
 #[gpui::test]
 fn a_held_enter_on_the_closed_host_button_never_launches(cx: &mut gpui::TestAppContext) {
@@ -602,7 +602,7 @@ pub(crate) fn start_host_change(cx: &mut VisualTestContext, change: HostChange) 
     path
 }
 
-/// SPEC.md, "Creation": "Launches and changes to the host registry still exclude each other." A launch that picked
+/// R-0762X: "Launches and host-registry changes exclude each other." A launch that picked
 /// its host while the registry was changing could aim at an entry the change is about to rewrite, which is why the old
 /// app held one token for both. Each kind of change counts: a new host's probe (the migration's orchestrator decided
 /// it counts, though the old token left it out) and setup, and a host's removal. Specified: for each, while it is in
@@ -727,7 +727,7 @@ pub(super) fn times_out_after_moving_on(
     assert_eq!(shown_refusal(cx).as_deref(), Some(TIMED_OUT));
 }
 
-/// SPEC_impl.md, "The UI channel": a bounded command answers "the host timed out" while the work carries on, so a
+/// R-JEEEJ: a bounded command answers "that the host timed out while the work continues", so a
 /// timed-out create may still start a session. Calling it "Not launched." would invite a second launch of the same
 /// draft; the old app waited without a deadline and never had to say this. Specified: the helm answers the create with
 /// a 504 and no marker; the launcher comes back with the helm's words alone, no "Not launched." lead, and its draft.
@@ -797,13 +797,13 @@ fn painted(cx: &mut VisualTestContext, text: &str) -> bool {
         .any(|line| line == text)
 }
 
-/// SPEC.md, "Creation": "after about two seconds, a small pending pill appears at the bottom of the window with a
-/// spinner, Launching ..., the captured host's name, the session name when supplied, and elapsed seconds", announced
-/// once, not every second, and gone when the launcher returns (the old `launch-progress.spec.ts` case "launcher status
-/// waits two seconds, counts up and ends on a real refusal"). Without it a slow launch hides the launcher with no sign
-/// that anything is happening. Specified: a launch of "slow" on host1 shows nothing for 1.9 seconds; at 2.1 seconds the
-/// pill is a status named "Launching “slow” on host1…" painting "2 s", and a second later "3 s" under the same name; a
-/// refusal then takes it down and brings the launcher back with the refusal.
+/// R-E733N: after about two seconds, a small pill at the bottom of the window shows a spinner, Launching ..., the
+/// captured host's name, the session name when supplied, and elapsed seconds, announced once, not every second, and
+/// gone when the launcher returns (the old `launch-progress.spec.ts` case "launcher status waits two seconds, counts up
+/// and ends on a real refusal"). Without it a slow launch hides the launcher with no sign that anything is happening.
+/// Specified: a launch of "slow" on host1 shows nothing for 1.9 seconds; at 2.1 seconds the pill is a status named
+/// "Launching “slow” on host1…" painting "2 s", and a second later "3 s" under the same name; a refusal then takes it
+/// down and brings the launcher back with the refusal.
 #[gpui::test]
 fn a_slow_launch_shows_its_progress_pill_after_two_seconds(cx: &mut gpui::TestAppContext) {
     let mut draft = command_draft();
@@ -853,8 +853,8 @@ fn a_quick_reply_shows_no_progress_pill(cx: &mut gpui::TestAppContext) {
     assert_eq!(name_of(cx, "launch-progress"), None);
 }
 
-/// SPEC.md, "Creation": when a successful New does not open its session because the user moved on, "the row appears,
-/// nothing else moves, and a display-only pill says Started “name” for about four seconds"; a launch that opens its
+/// R-PZA4M and R-KYPFG: when a successful New does not open its session because the user moved on, the row appears,
+/// nothing else moves, and a display-only pill says Started “name” for about four seconds; a launch that opens its
 /// session needs no report. Specified: after a key press while the create is out, its success leaves the selection
 /// alone and shows a status named "Started “made”", gone four seconds later; a success the user waited for opens the
 /// session and shows no report.
@@ -905,7 +905,7 @@ pub(crate) fn is_status(cx: &mut VisualTestContext, id: &str) -> bool {
 }
 
 /// The seconds must move on in a window behind others too, since the wait is the user's time, while the spinner stops
-/// there (SPEC_impl.md, "Animation time: the ticker": a looping animation runs only in the active window; a count of
+/// there (R-YHQG8 and R-43P5B: a looping animation runs only in the active window; a count of
 /// seconds runs on the ticker's once-a-second clock regardless). Without the clock the count would freeze until
 /// something else redrew the pill. Specified: with the pill up and the window deactivated, a second's advance redraws
 /// the pill, which then paints "3 s".
@@ -933,7 +933,7 @@ fn the_progress_pill_counts_in_an_inactive_window(cx: &mut gpui::TestAppContext)
 }
 
 /// A slow launch that succeeds while the user is elsewhere hands the one launch pill from its progress to its report,
-/// and neither keeps New busy (SPEC.md, "Creation": the report "does not keep the launcher or its draft busy").
+/// and neither keeps New busy (R-KYPFG: the report "does not keep the launcher or its draft busy").
 /// Specified: with the progress pill up and a key pressed meanwhile, the success replaces it with "Started “made”", and
 /// New opens while the report shows.
 #[gpui::test]

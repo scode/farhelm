@@ -6,8 +6,8 @@
 //! `.menu-danger` rules at the reference commit. Here's the TLDR of how it behaves:
 //!
 //! - **The highlight tracks focus.** Inside a menu, focus paints the accent fill, and the pointer moves focus onto the
-//!   item it moves over ([`focus::highlight`]), so the pointer and the arrow keys share one highlight (SPEC.md,
-//!   "Things changing underneath": "A menu has one highlight"). There is no separate hover fill: a resting pointer
+//!   item it moves over ([`focus::highlight`]), so the pointer and the arrow keys share one highlight (R-9GM3R:
+//!   "A menu has one highlight"). There is no separate hover fill: a resting pointer
 //!   would otherwise leave a second fill behind after an arrow-key move, which the old sheet suppressed for the same
 //!   reason. The one exception is an expanded submenu trigger, which keeps the accent fill while its submenu is open
 //!   so the user sees which item the submenu belongs to. Only actual focus draws the keyboard ring or receives a key.
@@ -18,7 +18,7 @@
 //!   would have nowhere for its keys to go. This item does the same: drawn at half opacity with no fill, still a tab
 //!   stop, and activation does nothing.
 //! - **Help.** Its tooltip sits beside the menu panel when there is room, keeping the other choices visible. The visible description
-//!   line is its accessible description, as the old item's `aria-describedby` made it. SPEC.md lets an item that shows
+//!   line is its accessible description, as the old item's `aria-describedby` made it. R-4J7VJ lets an item that shows
 //!   a description go without hover text; the component layer has no form of [`HoverHelp`] that stands for a visible
 //!   description yet, so every item carries a tooltip too.
 //! - **Shortcut hints.** A shortcut for the same command appears beside the label, at the far edge where a submenu

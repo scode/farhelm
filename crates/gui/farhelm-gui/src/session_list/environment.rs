@@ -1,12 +1,12 @@
 //! Environment sessions: a session whose host is a disposable environment Farhelm made for it (a Tensorlake sandbox or a
 //! Podman container), and the Suspend, Resume and Stop and suspend its row menu and header offer.
 //!
-//! SPEC.md, "Sandbox sessions" and "Container sessions": such a session's host label is "<recipe> sandbox" or "<recipe>
-//! container on <host>", with the provider's mark in the session's metadata; suspended rows have a pause-marked
-//! **Suspended** badge; the row menu offers Suspend or Resume and Stop and suspend, and the header offers Suspend
-//! immediately left of Stop, Resume as the filled primary control while suspended. Ported from the old app's
-//! `sandbox_sessions.rs` (`owned_host`, `frozen`, `suspend_asks`, `Operation` and `Controls`) and the environment parts
-//! of `list/row.rs` and `session_view.rs` at the reference commit. The words are the provider's, from
+//! CONTRACT/environments-sandbox-sessions.md and CONTRACT/environments-containers.md: such a session's host label is
+//! "<recipe> sandbox" or "<recipe> container on <host>", with the provider's mark in the session's metadata; suspended
+//! rows have a pause-marked **Suspended** badge; the row menu offers Suspend or Resume and Stop and suspend, and the
+//! header offers Suspend immediately left of Stop, Resume as the filled primary control while suspended. Ported from
+//! the old app's `sandbox_sessions.rs` (`owned_host`, `frozen`, `suspend_asks`, `Operation` and `Controls`) and the
+//! environment parts of `list/row.rs` and `session_view.rs` at the reference commit. The words are the provider's, from
 //! [`crate::environment_ui`]; nothing here names a provider (AGENTS.md, "Code rules"). Here's the TLDR of the rules:
 //!
 //! - **What makes a session an environment session** is its host alone ([`Environment::of`]): a session-owned host the
@@ -20,7 +20,7 @@
 //! - **Being deleted refuses everything** ([`Environment::deleting`]). While the helm pushes the host as Deleting (its
 //!   Farhelm sealed it and the helm is destroying it, or a whole-environment Delete runs), or as Deleting failed until
 //!   a Retry in Hosts, every command of each of its sessions is refused, Delete and Clone included: nothing can reach a
-//!   sealed supervisor, and the destruction under way is the only way forward (SPEC.md, "Sandbox sessions": "its
+//!   sealed supervisor, and the destruction under way is the only way forward (R-4S0RT: "its
 //!   sessions show as being deleted with their actions unavailable"). The refusal goes through [`held`], so the row
 //!   menu, the header, the Delete shortcut and bulk admission all refuse through `super::menu::refused` as for any
 //!   other hold. In place of the stale cause the row and the details bar show the host's phase words ("Deleting…" or
@@ -33,13 +33,13 @@
 //!   after the phase changed (another viewer resumed it, say) still sends the captured verb, never a toggle of the new
 //!   phase.
 //! - **Resume never asks. Suspend asks unless the activity is known** ([`activity_asks`]), the ordinary host Suspend
-//!   activity check (SPEC.md, "Topology"). Its contract, which a caller must not loosen: the listing is a fresh
+//!   activity check (R-0QQ0X). Its contract, which a caller must not loosen: the listing is a fresh
 //!   `GET /api/sessions?host=<id>`, never the pushed list, which the window's query filters and the listing cap cuts
 //!   (a Suspend authorized from it could freeze an agent the list never showed); it counts only when read whole, its
 //!   `truncated` flag clear; the host must read connected with a successful refresh after the read answers;
 //!   every listed status must be conclusive, so a stale, unknown or running one asks ([`needs_confirmation`]); and a
 //!   read that fails asks too. Stop and suspend also asks when an ordinary Stop of the row would
-//!   ([`super::stop::asks`]), so with confirmations skipped it still asks when the activity says so: SPEC.md keeps the
+//!   ([`super::stop::asks`]), so with confirmations skipped it still asks when the activity says so: R-HXPNJ keeps the
 //!   host-wide activity confirmation for it.
 //! - **One request, on the session's key**, as the old per-session claim held it: [`Work::Suspend`], [`Work::Resume`]
 //!   or [`Work::StopAndSuspend`]. While it is in flight the clicked session's other lifecycle commands are refused (a
@@ -69,10 +69,9 @@
 //! commands no longer held) until the push; the old app waited on the request itself and had no such gap. The helm's
 //! lifecycle lock still refuses a second Suspend or Resume meanwhile as busy.
 //!
-//! Suspend, Resume and Stop and suspend wait while this window's own launch targets the same host (SPEC.md,
-//! "Creation"). The launcher can claim the target while an activity read or question is open, so the request checks
-//! again when it sends. The environment Delete is
-//! [`super::environment_delete`]'s, and its bulk form `super::bulk`'s.
+//! Suspend, Resume and Stop and suspend wait while this window's own launch targets the same host (R-ETMN8). The
+//! launcher can claim the target while an activity read or question is open, so the request checks again when it sends.
+//! The environment Delete is [`super::environment_delete`]'s, and its bulk form `super::bulk`'s.
 //!
 //! A failed deletion's reason ends "Retry in Hosts finishes the deletion", the old words: the Hosts panel's menu offers
 //! that Retry (`crate::hosts`'s remedies). Nothing here offers Retry, as the old row did not.
@@ -186,8 +185,8 @@ impl<'a> Environment<'a> {
         matches!(self.host.state, HostStateView::Stopped { .. })
     }
 
-    /// Whether the row draws the Suspended badge: suspended alone, never stopped (SPEC.md: "Stopped has its own state
-    /// and is never labelled Suspended").
+    /// Whether the row draws the Suspended badge: suspended alone, never stopped (R-0H0EZ: "Stopped is a container
+    /// state of its own and is never labelled Suspended").
     pub(crate) fn suspended(self) -> bool {
         matches!(self.host.state, HostStateView::Suspended { .. })
     }
@@ -205,7 +204,7 @@ impl<'a> Environment<'a> {
     }
 
     /// Whether the environment is between states, so neither Suspend nor Resume is offered: the provider is changing it
-    /// (SPEC.md: "Neither transition offers a competing lifecycle action"), it is stopped and waiting for its place, or
+    /// (R-Y79SG: mid-transition there is "no competing lifecycle action"), it is stopped and waiting for its place, or
     /// it is being deleted.
     pub(super) fn changing(self) -> bool {
         matches!(
@@ -260,8 +259,8 @@ pub(crate) fn of_key<'a>(key: &str, cx: &'a App) -> Option<Environment<'a>> {
 
 /// Whether one listed session's status leaves a Suspend to ask first: a stale status or an unknown or running one says
 /// nothing about whether its agent is working now. The old `suspend_status_needs_confirmation`, which Hosts' own Suspend
-/// shares (SPEC.md: "Reuse the ordinary host Suspend activity check"); a caller also requires a connected host and a
-/// complete listing, since an empty listing of an offline host has no rows to check.
+/// shares (R-N0VYH: session Suspend "reuses the ordinary host Suspend activity check"); a caller also requires a
+/// connected host and a complete listing, since an empty listing of an offline host has no rows to check.
 pub(super) fn needs_confirmation(status: &SessionStatus, stale: bool) -> bool {
     stale
         || match status {

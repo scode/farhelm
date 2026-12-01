@@ -1,6 +1,6 @@
 //! The helm: Farhelm's single control-plane process.
 //!
-//! Per SPEC.md, exactly one helm runs at a time. It connects to
+//! Per R-D81RN, exactly one helm runs at a time. It connects to
 //! supervisors (locally over their unix socket, remotely over the user's
 //! own ssh running `farhelm internal stdio`), aggregates their sessions,
 //! and serves the API over loopback HTTP/WS. The desktop app embeds it,
@@ -8,7 +8,7 @@
 //! helm. It holds no authoritative session state — supervisors are the
 //! authority.
 //!
-//! The loopback-only bind is enforced here — SPEC.md's security posture
+//! The loopback-only bind is enforced here — R-5XZ9E's security posture
 //! says the helm refuses non-loopback addresses in v1, and this code simply
 //! never binds anything else.
 //!
@@ -28,7 +28,7 @@
 //!   when it has no identity to bind a cache write to, tags each row with
 //!   its host, marks rows of non-connected hosts stale, and filters, sorts
 //!   and counts the union in memory, cut at one fixed cap (see that
-//!   module's docs and SPEC.md's Session list section).
+//!   module's docs and R-H5R6G, R-39S32).
 //! - **Session operations route by owner.** [`sessions::route_session`]
 //!   looks a session's host up in that same merged view and hands back the
 //!   host's LIVE connection — or refuses, naming the state the host is
@@ -55,7 +55,7 @@
 //!   bump and pushes what changed. The maintainer decided on 2026-11-15 to
 //!   remove `/api/events` once nothing in Farhelm called it.
 //! - **Narrowing happens here, not in the browser.** The merged list takes
-//!   SPEC.md's filter dimensions as query parameters and answers a
+//!   the filter dimensions of `CONTRACT/session-list.md` as query parameters and answers a
 //!   filtered request with two counts (matching, and the fleet's own),
 //!   because a client that filtered a list the cap had cut would hide
 //!   matches beyond the cut while reporting a count that included them.
@@ -262,7 +262,7 @@ mod approvals;
 /// every operation on one session, and the handlers themselves.
 mod sessions;
 /// The launch templates API: the helm-owned catalog of named, partial
-/// launcher edits (SPEC.md, Launch templates).
+/// launcher edits (R-CYBYP).
 mod templates;
 /// Workspace-trust policies required by create and Restart with dispatch.
 mod workspace_trust;
@@ -759,7 +759,7 @@ fn api_router(state: Arc<AppState>) -> Router {
             "/api/hosts/{id}/take-over",
             axum::routing::post(hosts::take_over_host),
         )
-        // The shared client preference (SPEC.md, Session list).
+        // The shared client preference (R-0SDB4).
         .route(
             "/api/preferences",
             get(preferences::get_preferences).put(preferences::put_preferences),
@@ -999,7 +999,7 @@ fn api_router(state: Arc<AppState>) -> Router {
     let transfers = Router::new()
         .route(
             "/api/sessions/{id}/attachments",
-            // SPEC.md's "no size cap in v1" is a promise about memory, not
+            // R-61HN9's "no size cap in v1" is a promise about memory, not
             // axum's 2 MiB default. Other small control messages retain it.
             axum::routing::post(uploads::upload_attachment)
                 .layer(axum::extract::DefaultBodyLimit::disable()),
@@ -1442,7 +1442,7 @@ async fn serve_with_ready(
 
     // Bind before creating anything durable, so a bind failure leaves
     // nothing behind to strand on a retry.
-    // Loopback only — deliberately not configurable in v1 (SPEC.md).
+    // Loopback only — deliberately not configurable in v1 (R-5XZ9E).
     let bind_addr = SocketAddr::from((Ipv4Addr::LOCALHOST, args.port));
     let listener = tokio::net::TcpListener::bind(bind_addr)
         .await
@@ -1746,7 +1746,7 @@ pub(crate) fn find_cause<T: std::error::Error + Send + Sync + 'static>(
 /// whatever step it had reached; blocking work already handed off (a store
 /// transaction) still finishes, so a handler that commits and then
 /// reconciles running state is left half done, in a state nothing later
-/// repairs (SPEC_impl.md "Who owns an accepted action"). Spawned work runs to
+/// repairs (R-S6GA7). Spawned work runs to
 /// completion whether or not anyone is still waiting; the client only loses
 /// the reply. A panic in the work is re-raised here, as it would have been
 /// inline.
@@ -1770,7 +1770,7 @@ pub(crate) async fn run_owned<T: Send + 'static>(
 /// that refusal's text on the action like any other error.
 ///
 /// The body itself is deliberately unsanitized regardless of status:
-/// SPEC.md requires concrete, actionable errors in the client, and the
+/// R-0GZCQ requires concrete, actionable errors in the client, and the
 /// intended reader is the user's authenticated UI. That does not make error
 /// text a safe place for credentials: other same-user processes can read the
 /// browser traffic, and logs may preserve the body. The invocation parser
@@ -1879,7 +1879,7 @@ pub(crate) fn error_kind_is_a_supervisor_reply(e: &anyhow::Error) -> bool {
 
 /// The HTTP status for a kind a remote supervisor chose.
 ///
-/// SPEC_impl.md's rule: a code at the supervisor's level is never taken as
+/// R-R73TB: a code at the supervisor's level is never taken as
 /// the same-named code at the helm's level by default, and every arm here is
 /// a case-by-case decision. The supervisor is untrusted, so the test for
 /// each arm is what a client does with the status and whether a lying
@@ -2374,8 +2374,7 @@ mod tests {
     /// Why it matters: axum drops a handler's future when its client goes
     /// away, and host edits commit a change and then reconcile the running
     /// connections; stopped in between, the registry and the actors disagree
-    /// until something unrelated repairs them (SPEC_impl.md "Who owns an
-    /// accepted action"). Specified: a waiter dropped while its work is
+    /// until something unrelated repairs them (R-S6GA7). Specified: a waiter dropped while its work is
     /// blocked does not stop the work, which completes once unblocked.
     #[farhelm_testtrace::test]
     async fn owned_work_completes_after_its_waiter_is_dropped() {

@@ -222,7 +222,7 @@ pub(crate) fn reference_offer(opener: gpui::FocusHandle, mark: crate::focus::Mar
 
 // ---- The confirmation ----------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Topology": the panel "shows a concrete installation plan ... and proceeds only on confirmation". The
+/// R-KTTYS: the helm states exactly what it will do before touching the host "and proceeds only on confirmation". The
 /// confirmation is where the user reads what will change on their machine, so it must show the helm's plan, steps,
 /// paths and all, offer the old app's three answers in their order, and start on Set up, the action the user asked
 /// for. Specified: a `provisionable` reply closes Add host and opens "Set up host · dev@newbox" with its summary, the
@@ -477,9 +477,9 @@ fn refuse_stop_asking(helm: &mut FakeHelm, cx: &mut VisualTestContext, words: &s
     );
 }
 
-/// SPEC_impl.md, "One failure path: the reset": a reset drops everything that came from the helm, and the permanent
-/// answer's refusal is the helm's words kept outside the operation store. Specified: after the refusal shows, the
-/// channel breaking and the helm reconnecting with its hosts leaves the panel without the line.
+/// R-XC6EG: a reset drops everything that came from the helm, and the permanent answer's refusal is the helm's words
+/// kept outside the operation store. Specified: after the refusal shows, the channel breaking and the helm reconnecting
+/// with its hosts leaves the panel without the line.
 #[gpui::test]
 fn a_refused_permanent_answer_is_gone_after_a_reset(cx: &mut TestAppContext) {
     let (mut helm, cx, _add) = open_rail_with(cx, Vec::new());
@@ -607,7 +607,7 @@ fn a_refused_setup_reopens_add_host_with_the_destination_alias_and_reason(cx: &m
     );
 }
 
-/// SPEC.md, "Keyboard focus": once the user has moved on, a result opens no dialog and shows where it belongs. A
+/// R-V4P1S: once the user has moved on, a result opens no dialog and shows where it belongs. A
 /// refused new host has no row, so the Hosts panel says it, until Add host opens again, as the old panel's error went
 /// when the form opened. Specified: after Set up, a key press, then a 409, no layer opens and the panel shows "Add
 /// host: " and the helm's words; opening Add host again takes the line away.
@@ -853,7 +853,7 @@ fn remove_starts_during_host_setup_sign_in_and_defers_ready_replay(cx: &mut Test
     assert_eq!(work(&key, cx), None);
 }
 
-/// SPEC.md, "Topology": "an existing entry is set up again from its own row", and the old app's rerun probed "the
+/// R-0JSSM: "an existing entry is set up again from its own row", and the old app's rerun probed "the
 /// registered destination" before asking again; the drive of the first Add host port found no way to try a failed setup
 /// again. The question names the host as its row does, and confirming hands the helm its one-use plan under the host's
 /// own key. Specified: the menu of a host whose setup failed starts on Retry and offers Re-run ("Try the failed setup
@@ -1021,7 +1021,7 @@ fn with_the_preference_on_a_rerun_sets_up_without_asking(cx: &mut TestAppContext
     assert_eq!(work(&OpKey::host("2"), cx), Some(Work::Setup));
 }
 
-/// SPEC.md, "Keyboard focus": a result that arrives after the user moved on opens nothing over what they are doing
+/// R-V4P1S: a result that arrives after the user moved on opens nothing over what they are doing
 /// (the goal's "No queue for results that arrive later"). The rerun's plan is such a result, and with nothing to open
 /// its row is where the user learns why nothing happened. Specified: after Re-run, a key press, then the probe's plan:
 /// no question opens, `build-box`'s row says "Farhelm is not running on this host. Choose Re-run again ...", and no

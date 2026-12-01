@@ -3,7 +3,7 @@
 //!
 //! Sources include [`NoPayloads`] for an ordinary developer build
 //! (D13), [`UnreleasedPayloads`] for a release-shaped build of main, which
-//! has no release to download (SPEC_impl.md "Version and skew"),
+//! has no release to download (R-GJFFP),
 //! [`DirectoryPayloads`] for an operator-staged directory
 //! (`--payload-dir`), and [`ReleasePayloadSource`] — a verified download
 //! over HTTP, which is what a release build uses by default (D2). If its HTTP

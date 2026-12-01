@@ -557,7 +557,7 @@ async fn environment_checkout_harness(
 /// sole shared repository suggestion.
 ///
 /// Why: helm-wide repository history takes new writes only from
-/// user-initiated checkouts (SPEC_impl.md, schema 102), so an agent's
+/// user-initiated checkouts (R-8RHAP), so an agent's
 /// checkout must not become a suggestion the user never chose.
 #[farhelm_testtrace::test]
 async fn only_user_checkouts_teach_global_repository_history() {
@@ -1322,7 +1322,7 @@ async fn a_yolo_create_on_a_host_that_asks_is_refused_until_confirmed() {
 /// its command line spells: a plain `sleep` and Codex's no-approvals mode
 /// alike.
 ///
-/// Why: SPEC.md makes a command launch's YOLO verdict the assertion alone,
+/// Why: R-TFMRJ and R-Z3TQ4 make a command launch's YOLO verdict the assertion alone,
 /// with no command-line parsing; a guard that still read the command would
 /// let an asserted YOLO launch through when its spelling looked harmless.
 #[farhelm_testtrace::test]
@@ -1670,7 +1670,7 @@ async fn a_custom_agent_create_remembers_its_wrapper_for_that_registration() {
 }
 
 /// A successful STRUCTURED launch is the only kind that may move the
-/// helm-wide "last permissions used" memory (SPEC.md's launch-composer
+/// helm-wide "last permissions used" memory (R-RMC2Y's launch-composer
 /// carve-out, decided alongside this test): a yolo launch sets it, a
 /// LEGACY (raw) launch in between leaves it exactly as it was — proving
 /// non-interference against a non-default baseline, not merely against an
@@ -1878,7 +1878,7 @@ async fn a_successful_structured_launch_remembers_its_permissions_choice() {
 ///
 /// Why: the reply is written by the remote host. A compromised host
 /// answering creates with `yolo` plus trust used to make those the helm-wide
-/// defaults the next New dialog preselects on every host. SPEC.md's rule is
+/// defaults the next New dialog preselects on every host. R-0S4WZ's rule is
 /// that only explicit GUI selections shape GUI defaults.
 #[farhelm_testtrace::test]
 async fn remembered_defaults_follow_the_submitted_launch_not_the_reply() {
@@ -2092,7 +2092,7 @@ async fn create_session_forwards_the_bodys_extras_to_the_supervisor() {
 /// still returns an empty object when there is no cleanup notice.
 /// A Stop carrying an approval for a different connection refuses before
 /// sending any request through the same live route.
-/// A stopped agent is blocked on nothing (SPEC.md, Status), so a completed
+/// A stopped agent is blocked on nothing (R-KAMR0), so a completed
 /// Stop clears the session's blocked mark, while the refused one leaves it.
 #[farhelm_testtrace::test]
 async fn stop_session_happy_path_returns_200_with_empty_object_body() {
@@ -2421,7 +2421,7 @@ async fn delete_session_happy_path_returns_200_with_the_archive_fact() {
 /// A completed delete that left a checkout in place reaches the client as
 /// a `notice` in the success body.
 ///
-/// Why it matters: SPEC.md "Managed checkouts" makes archiving never
+/// Why it matters: R-0H21T and R-74JV4 make archiving never
 /// block Delete, and a checkout left unarchived must never be silent; the
 /// supervisor's notice is the only thing that tells the user where the
 /// folder is. Specified: a scripted `SessionDeleted` with a notice answers
@@ -2718,14 +2718,13 @@ async fn delete_session_unknown_id_returns_404_with_supervisor_message() {
 }
 
 /// A successful delete also drops the session's `session_seen` and
-/// notification-mark rows (SPEC_impl.md's `session_seen` paragraph and its
-/// notification storage note), not merely the session itself — a
+/// notification-mark rows (R-FT2PX and R-C0QKK), not merely the session itself — a
 /// stray row would sit in the table forever with nothing to ever read it
 /// back out, since the id it names is gone. Mirrors
 /// `delete_session_happy_path_returns_200_with_the_archive_fact`'s
 /// scripted-peer shape; the only addition is marking the session seen
 /// before the delete and checking the store directly afterward, since the
-/// REST reply carries no evidence either way (SPEC.md's "delete" leaves
+/// REST reply carries no evidence either way (R-K3WPG's "delete" leaves
 /// nothing behind to inspect through the API once the session is gone).
 /// The blocked mark goes the same way.
 #[farhelm_testtrace::test]
@@ -2929,7 +2928,7 @@ async fn mute_route_shares_state_and_unmute_marks_seen() {
 /// `PUT /api/sessions/{id}/seen` end to end: a mark, a listing read, a
 /// clear, and another listing read, checking `seen_activity_at` at each
 /// step — the round trip the idle dot's grey/blue split actually depends
-/// on (SPEC.md, Status).
+/// on (R-HNZ2V).
 #[farhelm_testtrace::test]
 async fn mark_seen_route_records_and_clears_the_stamp() {
     let harness =
@@ -3294,8 +3293,8 @@ async fn mark_seen_route_unknown_id_returns_404() {
 }
 
 /// The fleet-events revision moves on a genuine change and stands still on
-/// a repeat of the SAME write (SPEC_impl.md's "bump the fleet-events
-/// revision on a change, not on a no-op" rule) — the session view's
+/// a repeat of the SAME write (R-WYVYZ: a seen write bumps the fleet-events
+/// revision only on a change, not on a no-op) — the session view's
 /// auto-mark effect can reissue this exact PUT with no new activity behind
 /// it (reopening a session, or a staleness/capability transition —
 /// `session_view.rs`'s `mark_key`), and a bump on every one of those would
@@ -3508,8 +3507,8 @@ fn session_with_notifications(id: &str, count: u64) -> farhelm_proto::SessionInf
 /// The notification routes end to end through the listing: reading marks
 /// entries read without hiding them, clearing hides them from the row, the
 /// row reports the read mark the UI uses to tell unread from read, and the
-/// fleet-events revision moves only when a mark did (SPEC.md, Status;
-/// SPEC_impl.md's notification storage note). This is the round trip the
+/// fleet-events revision moves only when a mark did (R-KH73H;
+/// R-C0QKK). This is the round trip the
 /// bell's loud and quiet states depend on.
 #[farhelm_testtrace::test]
 async fn notification_routes_read_then_clear_through_the_listing() {
@@ -3775,7 +3774,7 @@ async fn get_session_route_carries_seen_activity_at_when_stale() {
     assert_eq!(detail["seen_activity_at"], 1_700_000_000);
 }
 
-/// A failed `clear_seen` must not fail the delete: SPEC.md's "delete
+/// A failed `clear_seen` must not fail the delete: R-K3WPG's "delete
 /// removes the session" cannot be held hostage by a local bookkeeping
 /// table that has nothing to do with the session's real, host-side
 /// removal — see `delete_session`'s own doc for why that call is
@@ -3856,7 +3855,7 @@ async fn delete_session_succeeds_even_when_clearing_the_seen_row_fails() {
     peer.await.unwrap();
 }
 
-// ===== `POST /api/sessions/{id}/replace` (SPEC.md's "replace") ====
+// ===== `POST /api/sessions/{id}/replace` (R-FHFW5's "replace") ====
 //
 // One route composed of a create and a delete on the SAME connection, so
 // the tests below exercise it as that composition rather than as a new
@@ -4171,8 +4170,8 @@ async fn hook_setup_consent_reaches_creates_restarts_and_replacements() {
 /// dropped connection, the client's own request timeout on a slow create),
 /// and a replace is a create followed by a delete. Run on the request's task,
 /// a drop between the two left the new session created and the source never
-/// deleted, usually with no error anywhere (SPEC_impl.md "Who owns an
-/// accepted action"). Specified: once the create has been sent, dropping the
+/// deleted, usually with no error anywhere (R-S6GA7).
+/// Specified: once the create has been sent, dropping the
 /// request loses only the reply; the delete of the source still reaches the
 /// host.
 #[farhelm_testtrace::test]
@@ -4382,7 +4381,7 @@ async fn a_plain_replace_records_no_launch_choices_from_the_listed_row() {
 ///
 /// Why: Replace's source removal is a Delete, and a checkout that could not
 /// be archived must never be released silently; its notice is shown wherever
-/// a Delete's result is (SPEC.md "Managed checkouts"). Replace keeps the
+/// a Delete's result is (R-74JV4). Replace keeps the
 /// source's folder, so this is not expected in normal use, but the helm
 /// passes on whatever the host's Delete reports rather than assuming it away.
 /// The reply stays a session object so a client that ignores the field is
@@ -4460,8 +4459,8 @@ async fn a_replace_reply_carries_the_source_deletes_notice() {
 /// or neither.
 ///
 /// Why: a Replace prompt that warned only about open tabs, or one that said
-/// nothing was alive, authorizes no more than that (SPEC.md "Lifecycle
-/// operations"). The supervisor can refuse a source that is running again
+/// nothing was alive, authorizes no more than that (R-MSEN9). The
+/// supervisor can refuse a source that is running again
 /// only if the helm forwards the level instead of collapsing it.
 #[farhelm_testtrace::test]
 async fn a_replace_forwards_its_source_delete_precondition() {
@@ -4539,16 +4538,15 @@ async fn a_replace_forwards_its_source_delete_precondition() {
     }
 }
 
-/// The simplest replace: a live, raw-invocation source. SPEC.md's contract
+/// The simplest replace: a live, raw-invocation source. R-FHFW5's contract
 /// is a NEW id carrying the source's cwd, title, and invocation, with the
 /// old id gone from the list at once — this pins that promise against the
 /// real handler and a scripted supervisor. The removed source's read/unread
-/// row goes too, as it does for a plain delete (SPEC_impl.md's
-/// `session_seen` paragraph): replace used to leave it behind.
+/// row goes too, as it does for a plain delete (R-FT2PX): replace used to leave it behind.
 /// A move from another client must be refused once Replace has copied the
 /// original's group. Otherwise a successful move could vanish at cleanup.
 /// The source's blocked mark is cleared and not inherited: the replacement
-/// is a fresh agent that has asked nothing (SPEC.md, Status).
+/// is a fresh agent that has asked nothing (R-KAMR0).
 #[farhelm_testtrace::test]
 async fn replace_of_a_live_raw_session_creates_a_new_id_and_removes_the_old() {
     use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
@@ -4947,7 +4945,7 @@ async fn a_create_reply_that_replays_the_source_id_is_refused_before_any_delete(
 ///
 /// Why: a legacy launch carries no YOLO answer and was never classified,
 /// so copying it as a new session would launch something nobody described
-/// under the new rules (SPEC.md's launch-kinds upgrade). The refusal must
+/// under the new rules (R-EY4Z6). The refusal must
 /// come before the create, or the user would be left with two sessions.
 #[farhelm_testtrace::test]
 async fn plain_replace_of_a_legacy_session_is_refused_with_its_remedy() {
@@ -4983,7 +4981,7 @@ async fn plain_replace_of_a_legacy_session_is_refused_with_its_remedy() {
 /// selection, composed start and resume commands — rather than composing
 /// anew through today's catalog.
 ///
-/// Why: SPEC.md has plain Replace copy the launch as stored; recompiling
+/// Why: R-QK6P5 has plain Replace copy the launch as stored; recompiling
 /// could change an older choice (a catalog change, a retired flag) behind
 /// a confirmation that promised the same settings.
 #[farhelm_testtrace::test]
@@ -5708,7 +5706,7 @@ async fn a_replace_retried_with_the_same_intent_key_after_a_delete_failure_creat
 /// The plainest "replace with": a raw override of the command and title,
 /// with the body's cwd repeating the source's own folder exactly.
 ///
-/// Why: SPEC.md's replace-with bullet lets the launch and title be edited
+/// Why: R-VXX1F and R-8885F let the launch and title be edited
 /// while the folder stays the source's, and the desktop app sends that folder
 /// back verbatim; the helm's folder refusal must not catch that honest body.
 /// What: the OVERRIDE's command and title — not the source's own — reach the
@@ -5977,7 +5975,7 @@ async fn a_replace_with_body_forwards_its_initial_prompt_to_the_create() {
 /// anything but the source's listed `cwd`, byte for byte, is a 409 before
 /// either the create or the delete runs.
 ///
-/// Why: SPEC.md holds the folder fixed in Replace with (Clone is the way to a
+/// Why: R-8885F holds the folder fixed in Replace with (Clone is the way to a
 /// different folder), and the desktop launcher enforces that only on its own
 /// side; this pins the helm-side refusal that keeps every other caller to the
 /// same rule. A trailing slash is refused too, because the comparison is the
@@ -6038,7 +6036,7 @@ async fn a_replace_with_body_naming_another_folder_is_refused_before_anything_is
 /// body carrying `github_checkout` is a 400 before routing, whatever else it
 /// says.
 ///
-/// Why: SPEC.md's Replace with keeps the source's folder and the checkout it
+/// Why: R-J31VM's Replace with keeps the source's folder and the checkout it
 /// belongs to, so a request for a fresh checkout is not a replace at all, and
 /// silently ignoring the field would launch somewhere the caller did not ask
 /// for. What: the body answers `InvalidRequest` with the checkout refusal for
@@ -6116,7 +6114,7 @@ async fn a_replace_with_body_naming_a_managed_checkout_is_refused_before_routing
     peer.await.unwrap();
 }
 
-/// "Replace with" keeps the source's own host: SPEC.md draws that line
+/// "Replace with" keeps the source's own host: R-8885F draws that line
 /// explicitly (clone is the way to a different host), and this pins the
 /// helm-side refusal that enforces it — a 409 before either the create or
 /// the delete runs, with both hosts' listings left exactly as they were.
@@ -6792,7 +6790,7 @@ async fn get_session_carries_the_hosts_alias() {
 /// the helm could plausibly get wrong: `interrupted` is a status
 /// variant no earlier milestone had, and the stop annotation is a
 /// field nothing used to populate. Neither is invented, renamed, or
-/// dropped here — the supervisor is authoritative (SPEC.md), and this
+/// dropped here — the supervisor is authoritative (R-Y06B7), and this
 /// pins that the JSON the client receives says exactly what the
 /// supervisor said.
 ///
@@ -6997,7 +6995,7 @@ async fn create_session_error_reply_maps_to_bad_request_status() {
 /// rather than a visible failure.
 ///
 /// A restarted agent starts over, so the restart also clears a blocked mark
-/// the previous run left (SPEC.md, Status).
+/// the previous run left (R-KAMR0).
 #[farhelm_testtrace::test]
 async fn restart_session_passes_consent_through_and_returns_the_session() {
     use farhelm_proto::ControlMsg;
@@ -7926,7 +7924,7 @@ async fn rename_session_forwards_the_title_verbatim() {
 /// from the 400 a body that is not valid JSON at all would get
 /// (`RenameReq`'s own docs name the same distinction) — and
 /// distinctly from a body whose `title` is PRESENT but explicitly
-/// empty, which must reach the supervisor and be accepted (SPEC.md
+/// empty, which must reach the supervisor and be accepted (R-EGXWB
 /// names control characters, not absence of content, as rename's
 /// refusal — PLAN_M5.md item 3; `rename_session_forwards_the_title_verbatim`
 /// also carries the empty-string case among its shapes). Both halves
@@ -8754,8 +8752,8 @@ async fn three_host_fleet() -> (rest_harness::Harness, store::HostId, store::Hos
 /// The merged list is ONE list: every connected host's sessions in a
 /// single creation-time order, each row naming its host.
 ///
-/// SPEC.md promises "one flat list across all registered hosts, with
-/// each row saying which host it lives on", and the ordering half is
+/// R-39AY2 and R-Y12FT promise one flat list across all registered hosts,
+/// with each row saying which host it lives on, and the ordering half is
 /// what makes it a list rather than a concatenation. The fixture
 /// interleaves creation times across hosts specifically so a
 /// per-host-then-append implementation fails here instead of passing by
@@ -8800,7 +8798,7 @@ async fn the_session_list_merges_every_host_into_one_creation_order() {
 /// stay, marked stale, while every other host's rows keep their place
 /// in the same order.
 ///
-/// This is SPEC.md's central multi-host promise — "sessions on an
+/// This is R-MYHGM's central multi-host promise — "sessions on an
 /// unreachable host stay in the list from the helm's last-known
 /// knowledge, clearly marked stale, rather than vanishing" — at the
 /// REST boundary, where the UI actually reads it.
@@ -8926,7 +8924,7 @@ async fn a_session_operation_routes_to_the_host_that_owns_it() {
 /// Three states are reached the way they are reached in life — a host
 /// switched off, a host upgraded past this helm's protocol, a host
 /// reinstalled under a new identity — and the assertion is deliberately
-/// uniform across them. SPEC.md refuses lifecycle operations against an
+/// uniform across them. R-5Z5D9 refuses lifecycle operations against an
 /// unreachable host; PLAN_M6.md item 5 makes explicit that unreachable
 /// is not special, only common, and that all of these refuse alike. A
 /// helm that special-cased one of them would pass a test written per
@@ -9306,7 +9304,7 @@ async fn a_hosts_status_names_the_provider_its_kind_records() {
 /// Creating on a non-connected host is a PRECONDITION FAILURE: a
 /// visible error naming the host's state, and no session anywhere.
 ///
-/// SPEC.md lists "unreachable host" beside "nonexistent directory" as a
+/// R-WN0VK lists "unreachable host" beside "nonexistent directory" as a
 /// precondition that fails a create outright, and the silent supervisor
 /// is what turns "no session anywhere" into an assertion rather than a
 /// claim — a helm that refused the caller but still sent the create
@@ -9369,7 +9367,7 @@ async fn creating_on_a_non_connected_host_is_refused_with_no_session() {
 /// A create that names no host lands on the reserved LOCAL row, and one
 /// that names a host lands there instead.
 ///
-/// The default is the tail of SPEC.md's own creation default ("…else
+/// The default is the tail of R-8X97J's own creation default ("…else
 /// the helm's own host"), and keeping it a default rather than a
 /// requirement is what leaves a curl or a script meaning the obvious
 /// thing. Both halves are asserted against a two-host fleet, since a
@@ -9656,7 +9654,7 @@ async fn folder_checks_do_not_list_or_refine_history() {
 /// refused the same way every other operation is — and must SAY so, as
 /// the ordinary `detached` notice, rather than closing bare.
 ///
-/// SPEC.md wants "no terminal to show and no pretense of one", and a
+/// R-WHJ9X wants no terminal to show and no pretense of one, and a
 /// silent close is exactly a pretense the client would blame on the
 /// network. Riding the existing notice shape is also what lets the UI
 /// render this without a new message type.
@@ -10369,7 +10367,7 @@ async fn an_identity_less_hosts_cap_flag_reaches_the_rest_reply() {
 /// say `truncated: true` — while the host is connected, after it goes
 /// DOWN, and after the helm is restarted over the same helm.db.
 ///
-/// SPEC.md's Session list section forbids presenting a cut list as the
+/// R-39S32 forbids presenting a cut list as the
 /// whole one, and the two later legs are where that used to fail: the cut
 /// rows go on being served stale in every non-connected state and across a
 /// restart, so the flag has to be a property of the cached list rather than
@@ -10979,12 +10977,12 @@ async fn a_restart_that_cannot_improve_the_status_wakes_the_refresh() {
 /// A stale session's DETAIL is served, not refused — the one
 /// `/api/sessions/{id}` route a down host does not turn away.
 ///
-/// SPEC.md: "opening such a session shows its metadata — title,
-/// directory, last-known status — behind a clear host-unreachable
-/// notice". Refusing here would leave the UI nothing to draw behind
-/// that notice, so the read is served from the cache and marked
-/// `stale`, while every mutating route on the same session still refuses
-/// (pinned above).
+/// R-08DR0: "A session on an unreachable host shows one calm accent card
+/// naming the cause", and "Its metadata (title, directory, last-known
+/// status) remains available". Refusing here would leave the UI nothing
+/// to draw behind that card, so the read is served from the cache and
+/// marked `stale`, while every mutating route on the same session still
+/// refuses (pinned above).
 #[farhelm_testtrace::test]
 async fn a_stale_sessions_detail_is_served_from_the_cache_and_marked_stale() {
     let builder = rest_harness::FleetBuilder::new().await;
@@ -11137,7 +11135,7 @@ async fn filterable_fleet() -> (rest_harness::Harness, store::HostId, store::Hos
     (harness, local, alpha)
 }
 
-/// Every dimension SPEC.md names — host, parent, directory, status,
+/// Every dimension the list filters by (R-DS2K6) — host, parent, directory, status,
 /// title — narrows the list by itself, with the semantics
 /// `store::SessionFilter` documents.
 ///
@@ -11503,7 +11501,7 @@ async fn sortable_fleet() -> (rest_harness::Harness, store::HostId) {
 /// `?sort=` selects which of the three orders the merged list is served
 /// in, and an unrecognized word is a 400 naming the vocabulary.
 ///
-/// Spec: SPEC.md's session list can be ordered by recent activity, by
+/// Spec: R-0D2WF's session list can be ordered by recent activity, by
 /// creation, or by title. The refusal matters for an unknown status's
 /// reason, one dimension over: a list quietly served in a different order
 /// than the one asked for looks entirely plausible, so a typo would be
@@ -11586,7 +11584,7 @@ async fn the_sort_parameter_selects_the_order_and_an_unknown_word_is_refused() {
 /// when idle and ended rows hold newer burst keys, while the other two
 /// orders and both counts ignore the grouping entirely.
 ///
-/// Spec: SPEC.md's most-recent-activity order groups by reported liveness
+/// Spec: R-PFCSP's most-recent-activity order groups by reported liveness
 /// before comparing burst keys. The fixture inverts the keys on purpose —
 /// the active rows are the oldest bursts — so a key-only order would come
 /// out backwards. The `status=running` leg pins that a filter still matches
@@ -12859,8 +12857,7 @@ async fn a_preview_with_a_stale_incarnation_is_refused_before_any_frame() {
 /// Why: the identity is the key's binding across a lost reply, and the
 /// supervisor compares it by string equality, so any change to its shape
 /// turns every in-flight fresh-checkout retry into a conflict. Launch kinds
-/// made that change once, deliberately (SPEC_impl.md, "Launch-kinds
-/// reservations"); a later edit that reordered or renamed a slot would
+/// made that change once, deliberately (R-Z29RZ); a later edit that reordered or renamed a slot would
 /// compile and pass every other test while doing it again by accident.
 #[farhelm_testtrace::test]
 fn a_command_launch_request_identity_is_pinned() {

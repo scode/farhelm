@@ -315,7 +315,7 @@ fn a_spawn_must_say_what_the_child_runs() {
 /// Spec: `--inherit-agent` beside a launch flag is refused at parse, before
 /// the supervisor is contacted.
 ///
-/// Why: SPEC.md makes inheritance exclusive with every launch flag; a
+/// Why: R-D5BQ2 makes inheritance exclusive with every launch flag; a
 /// spawn that silently preferred one would run something the caller did
 /// not ask for. The variables point at a socket nobody listens on, so a
 /// regression that sent the request would fail on the connection rather
@@ -354,7 +354,7 @@ fn inheritance_with_a_launch_flag_is_refused() {
 /// title, parent and key carried over; the created id is the one stdout
 /// line.
 ///
-/// Why: SPEC.md has the helm resolve a spawn's launch flags, since
+/// Why: R-115XT has the helm resolve a spawn's launch flags, since
 /// it owns the templates and composes agent launches; the spawn contract
 /// (one id on stdout) must hold on that path as on the inherited one. Its
 /// first message remains literal template edits, including leading hyphens
@@ -463,7 +463,7 @@ fn a_spawn_with_launch_flags_is_relayed_to_the_helm() {
 /// that Farhelm may be asking the user, and the id still comes out alone on
 /// stdout when the answer arrives.
 ///
-/// Why: an acting verb can wait minutes for the user (SPEC.md), and an agent
+/// Why: an acting verb can wait minutes for the user (R-DKHMF), and an agent
 /// watching a command that prints nothing cannot tell that from a hang; the
 /// line is local to the CLI, so a stdout that held it would break spawn's
 /// one-id contract.
@@ -725,7 +725,7 @@ fn a_refusal_is_printed_escaped() {
 
 /// `~`-prefixed cwds cross the wire VERBATIM — never absolutized into
 /// `<cwd>/~...` — because expansion is the supervisor's contract
-/// (SPEC.md: `~` resolves against the supervisor user's home; `~user` is
+/// (R-A9P49: `~` resolves against the supervisor user's home; `~user` is
 /// its refusal to give). The ordinary relative path in the same test pins
 /// that the tilde exception did not swallow the join-against-cwd rule.
 ///

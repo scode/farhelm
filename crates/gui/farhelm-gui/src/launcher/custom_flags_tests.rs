@@ -3,7 +3,7 @@
 //! reaching the create (and Replace with's replace) as the words they parse to. Ported from the old app's
 //! `custom-permissions` spec and the Custom cases of its `launcher-enter` spec at reference commit `24bc0580`.
 //!
-//! The flags are a draft, not their words. SPEC.md, "Launch composer", keeps Custom flags as literal words owned by the
+//! The flags are a draft, not their words. R-QTED7 and R-P2C21 keep Custom flags as literal words owned by the
 //! agent type they were written for, so the editor holds whatever was typed (an unclosed quote, extra spaces) until the
 //! user changes it, and only the request carries the parsed words. Most tests here pin one of those two halves: the
 //! text kept byte for byte, or the words sent.

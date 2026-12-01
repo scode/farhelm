@@ -1,7 +1,7 @@
 //! The keys of a menu a toggle opens, beyond the layer manager's: Down and Up on the closed toggle open the menu on its
 //! first or last item, and Home and End inside the open menu move to its first or last item.
 //!
-//! SPEC.md, "Terminal experience", has the session view's split menus follow "the app's shared keyboard rules: ...
+//! R-TB8SP has the session view's split menus follow "the app's shared keyboard rules: ...
 //! arrows and Home/End move between choices", and the old app's menus opened from a closed toggle with Down or Up
 //! (`closed_toggle_key_intent` in `menu_panel.rs` at reference commit `24bc0580`). The layer manager's menu context
 //! binds only Up and Down inside an open menu, so these two handlers are what the owner of a menu opened from a toggle

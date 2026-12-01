@@ -1,6 +1,6 @@
 //! What a host rail button shows: its glyph in the rail's icon box, and in the expanded rail a label beside it.
 //!
-//! SPEC.md, "Session list": expanded, "All hosts, Add host and the foot controls show labels". Ported from the old
+//! R-S9E1X: expanded, "All hosts, Add host and the foot controls show labels". Ported from the old
 //! stylesheet's `.host-rail-icon` and `.host-rail-label` rules at reference commit `24bc0580`. The rail's buttons belong
 //! to three areas (the session list's rail and foot, the help menu's `?`, the rail notices' bell), and each must put its
 //! glyph and label in the same places, or the foot's icons would not line up and would move as the rail expands. So

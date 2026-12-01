@@ -1,9 +1,8 @@
 //! The GPUI desktop app's connection to its helm.
 //!
 //! NOTE: This crate knows nothing about GPUI, and must not. It is the one place the GUI's async runtime lives
-//! (SPEC_impl.md, "Where the GUI meets the helm"): the GUI crates may not spawn threads or runtimes, so everything
-//! that needs sockets, timers or HTTP runs here, and the GUI sees only plain channels and futures that any executor
-//! can poll.
+//! (R-APDH7, R-MMSW3): the GUI crates may not spawn threads or runtimes, so everything that needs sockets, timers or
+//! HTTP runs here, and the GUI sees only plain channels and futures that any executor can poll.
 //!
 //! The pieces, by the order a window meets them:
 //!

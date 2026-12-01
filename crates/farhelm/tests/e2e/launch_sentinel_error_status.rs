@@ -211,7 +211,7 @@ async fn a_reboot_never_interrupts_a_row_a_sentinel_already_claims_as_error() {
     );
 }
 
-/// SPEC.md's other half of the error/exited split, pinned directly: an
+/// R-158VX's other half of the error/exited split, pinned directly: an
 /// agent whose invocation DOES exec successfully, and then exits with 126
 /// or 127 (the codes a shell conventionally uses for "found but not
 /// executable" and "command not found" — easy to mistake for exec

@@ -2,7 +2,7 @@
 //! which row is preselected, and what the results area says when there are none. Plain functions of the draft's
 //! values, tested without a window; the rows' words are [`HostSentence`]s only so host values stay escaped.
 //!
-//! SPEC.md, "Creation" (the launch-composer search sentences) and "Managed checkouts" (the labels paragraph). Ported
+//! `CONTRACT/launcher-composer.md` (the launch-composer search) and R-R5P4D (the `gh:` label). Ported
 //! from the old app's `launch_composer.rs` (`scoped_query`, `search_results`, `name_host_search_results`,
 //! `finish_search_results`, `empty_search_message`, `default_search_index`, `grouped_search_results`) at reference
 //! commit `24bc0580`. Here's the TLDR:
@@ -472,7 +472,7 @@ pub struct Inputs<'a> {
     pub custom_agents: &'a [&'a farhelm_proto::custom_agents::CustomAgent],
     /// Whether the catalog's read is still out, which a `model:` query with no rows says ("Loading models…") instead
     /// of warning that nothing matched. A failed read is not pending: there is nothing to wait for, so it warns
-    /// (SPEC.md allows the loading reason only for a pending list).
+    /// (R-PZ31S allows the loading reason only for a pending list).
     pub catalog_pending: bool,
     /// Every host the registry lists; the search leaves out session-owned ones itself, as the old one did.
     pub hosts: &'a [HostView],

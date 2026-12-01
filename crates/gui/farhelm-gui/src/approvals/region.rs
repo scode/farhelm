@@ -2,10 +2,10 @@
 //! others as headers below it, over every dialog but the raised tunnel warning (rung 5 of the layer manager's z-order
 //! ladder, `layers.rs`'s module docs).
 //!
-//! SPEC.md, "Agent-spawned sessions": the oldest waiting request opens first as one expanded card, centered at the top
+//! CONTRACT/agent-cli-approvals.md: the oldest waiting request opens first as one expanded card, centered at the top
 //! of the main area below the session's tabs, at most 660 pixels wide; the other waiting requests are listed below it
 //! as headers that open their card; the card's header and answer bar stay visible within the region's cap; cards stay
-//! usable over open dialogs. "Keyboard focus": a request arriving, a list change or an expiry moves no focus and opens
+//! usable over open dialogs. R-GF2M4: a request arriving, a list change or an expiry moves no focus and opens
 //! nothing. Ported from the old app's `ApprovalCards` region (`approvals.rs`) and `approval-layout.js`, with the
 //! `.approval-cards`, `.approval-waiting*` and `.approval-late` rules of `app.css` at the reference commit.
 //!

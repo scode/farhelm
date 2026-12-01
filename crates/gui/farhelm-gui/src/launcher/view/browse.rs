@@ -1,9 +1,9 @@
 //! Browse: list the folders one level under the folder as typed, on the chosen host, and take one as the folder.
 //!
-//! SPEC.md, "Recent setups" ("explicit browsing asks the selected supervisor for one bounded directory level") and
-//! "Working directory" ("A directory picker/completer against the target host's filesystem is provided"). Ported from
-//! the old launcher's Browse button and `.launch-composer-browser` listing (`list/create_form.rs` and
-//! `list/create_form/draft.rs` at reference commit `24bc0580`). Here's the TLDR:
+//! R-BMT37 ("browsing asks the supervisor for one bounded directory level") and R-YAFBF ("The create form provides a
+//! directory picker and completer against the target host's filesystem"). Ported from the old launcher's Browse button
+//! and `.launch-composer-browser` listing (`list/create_form.rs` and `list/create_form/draft.rs` at reference commit
+//! `24bc0580`). Here's the TLDR:
 //!
 //! - **Asking.** The Browse button under the Host row, or the search's "Browse this path" row, sends
 //!   `POST /api/browse-directory` for the folder as typed, on the chosen host's connection. Typing never reaches the

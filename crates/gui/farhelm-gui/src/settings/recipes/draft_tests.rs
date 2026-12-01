@@ -159,7 +159,7 @@ fn all_bases_reopen_with_their_packages() {
 }
 
 /// A stale draft carries a chosen name rather than an unseen saved secret, so changing servers must keep that explicit
-/// choice (SPEC.md: the endpoint picker "preserves the selected name across URL changes"), and only None or removing
+/// choice (R-CNNSD: the endpoint picker "keeps the selected name across URL changes"), and only None or removing
 /// the endpoint removes the reference, never the catalog entry. Specified: a new base URL keeps the token's name; an
 /// empty token choice sends none; an empty URL in endpoint mode is a local refusal naming the base URL; None sends no
 /// endpoint.
@@ -187,8 +187,8 @@ fn named_endpoint_selection_survives_origin_changes_and_can_be_removed() {
     assert!(draft.to_save().unwrap().claude.is_none());
 }
 
-/// SPEC.md: "Switching modes retains each draft but saves only the selected choice". Missing subscription input is a
-/// local refusal, and reopening a saved login must not silently reactivate a hidden endpoint. Specified: Claude's
+/// R-R7KJH: switching modes "keeps each mode's draft but saves only the selected choice". Missing subscription input is
+/// a local refusal, and reopening a saved login must not silently reactivate a hidden endpoint. Specified: Claude's
 /// endpoint opens in endpoint mode; subscription without a login is refused; with one, only the login is sent; None
 /// sends neither while both drafts stay; a recipe saved with a login reopens in subscription mode and saves it back.
 #[test]

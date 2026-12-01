@@ -1,6 +1,6 @@
 //! Tests of applying launch templates to a launcher draft, without a window.
 //!
-//! The oracle is SPEC.md ("Launch templates", "Restart with"), SPEC_impl.md ("Launch templates") and the old app's
+//! The oracle is `CONTRACT/templates.md`, R-JCMPE (Restart with), this module's `INTERNALS.md` and the old app's
 //! template tests at reference commit `24bc0580` (`list/create_form.rs` and `list/create_form/draft.rs`), where they
 //! tested behavior rather than the old form's wiring. Each test states the rule it pins, because the replay's whole
 //! point is that a template behaves exactly like the same edits by hand, and a shortcut taken in the replay would only
@@ -397,7 +397,7 @@ fn restart_body(
 // Stacking and order
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// SPEC.md's own example: applying `my-codex` and then `myproject-webbuilder` applies both, and fields the later one
+/// R-GGHZ4's own example: applying `my-codex` and then `myproject-webbuilder` applies both, and fields the later one
 /// leaves out keep what the earlier one set. This is what makes templates composable, so the batch fold and the
 /// replay must both carry every earlier edit forward.
 #[test]
@@ -438,9 +438,9 @@ fn templates_stack_with_the_later_winning_where_they_overlap() {
     );
 }
 
-/// The launch kind applies before the agent type (SPEC.md: "launch kind first, then agent type"), so a template that
-/// switches to Command and names an agent declares that agent for the command instead of choosing it on the Agent tab.
-/// The Agent tab's own choices are left alone.
+/// The launch kind applies before the agent type (R-DSP39: "in order: launch kind, agent type, then every other
+/// field"), so a template that switches to Command and names an agent declares that agent for the command instead of
+/// choosing it on the Agent tab. The Agent tab's own choices are left alone.
 #[test]
 fn the_launch_kind_applies_before_the_agent_type() {
     let fixture = Fixture::new();
@@ -469,7 +469,8 @@ fn the_launch_kind_applies_before_the_agent_type() {
 }
 
 /// A template's agent type is a hand pick of that agent: it loads that agent's remembered wrapper prefix, exactly as
-/// choosing the agent by hand does (SPEC.md: "Switching agent types loads the new type's remembered prefix").
+/// choosing the agent by hand does (R-KQFHG: "Switching agent types or custom agents loads the new agent's remembered
+/// prefix").
 #[test]
 fn a_templates_agent_loads_its_remembered_wrapper_prefix() {
     let fixture = Fixture::new();
@@ -497,7 +498,7 @@ fn a_templates_agent_loads_its_remembered_wrapper_prefix() {
     );
 }
 
-/// The wrapper prefix has three states (SPEC.md): absent leaves the current prefix, including a remembered one;
+/// The wrapper prefix has three states (R-ATHWC): absent leaves the current prefix, including a remembered one;
 /// present with words replaces it; present with no prefix clears it.
 #[test]
 fn a_wrapper_prefix_field_has_three_states() {
@@ -537,7 +538,7 @@ fn a_wrapper_prefix_field_has_three_states() {
     );
 }
 
-/// Custom flags travel with a template's Custom choice, and a later template's other permission clears them (SPEC.md:
+/// Custom flags travel with a template's Custom choice, and a later template's other permission clears them (R-P2C21:
 /// "a later template setting another permission clears them").
 #[test]
 fn custom_words_are_cleared_by_a_later_templates_permission() {
@@ -572,7 +573,7 @@ fn custom_words_are_cleared_by_a_later_templates_permission() {
     assert_eq!(stacked.agent.permission_flags, "");
 }
 
-/// A model only one agent type offers picks that type when none is chosen, as typing it by hand does (SPEC.md: "a
+/// A model only one agent type offers picks that type when none is chosen, as typing it by hand does (R-98DHP: "a
 /// bare `gpt-6-luna` picks Codex"); a model id the catalog does not list is kept as the chosen agent's custom model,
 /// so a later agent switch clears it as it would a hand-typed one.
 #[test]
@@ -690,7 +691,7 @@ fn the_prompt_follows_the_shared_fold() {
     }
 }
 
-/// SPEC.md: an initial prompt "survives unrelated template applications", and a template that sets it, to the empty
+/// R-04NHW: an initial prompt survives unrelated template applications, and a template that sets it, to the empty
 /// text included, replaces it (the old "initial prompt launcher template stacking" case). A dormant prompt, kept while
 /// the Command tab is chosen or while the agent type takes none, must not be dropped by a template that never names the
 /// prompt, or a name-only template would silently lose the message. Specified: a Codex draft's prompt is cleared by a
@@ -739,8 +740,8 @@ fn an_unrelated_template_leaves_a_dormant_prompt_and_an_empty_one_clears_it() {
     );
 }
 
-/// SPEC.md: a command template may carry a resume command, and "`null` explicitly resets the choice, the way choosing
-/// harness default by hand does" (the old "a template fills the command tab and the folder, and a reset clears a
+/// R-TQZ9Q: a command template may carry a resume command, and an explicit `null` resets the choice, the way choosing
+/// harness default by hand does (the old "a template fills the command tab and the folder, and a reset clears a
 /// choice"). Specified: a command template declaring Claude, with a resume command, turns Resume on with that
 /// text; on a Codex draft, a template with effort High sets it, and a later template with `effort: null` resets it to
 /// the default.
@@ -789,7 +790,7 @@ fn a_template_fills_the_resume_command_and_a_null_effort_resets_the_choice() {
     assert_eq!(draft.agent.effort, None, "the reset chose the default");
 }
 
-/// SPEC.md: a template's workspace-trust field, from before trust left the launcher, "is ignored when applied".
+/// R-5YPHQ: a template's workspace-trust field, from before trust left the launcher, "is ignored when applied".
 /// Refusing it would make every such old template unusable. Ignoring it is structural beyond that: the draft has no
 /// trust to set and the launch selection carries none, so the test pins only that the field is not refused. Specified:
 /// Codex templates with `workspace_trust` true, false and null each apply without refusal.
@@ -813,10 +814,11 @@ fn an_old_templates_workspace_trust_is_ignored_when_applied() {
     }
 }
 
-/// A retired container choice in a stored template is shown so it can be removed, but applying it is refused (SPEC.md:
-/// "a retired containerized field is refused"), naming the field, with nothing applied; a template that applied part of
-/// it would start a session the container settings no longer describe. Specified: a Codex template carrying a container
-/// object is refused with a reason naming the container, and the draft keeps its agent type unchosen.
+/// A retired container choice in a stored template is shown so it can be removed, but applying it is refused (R-TWC9W:
+/// retired container selections in a stored setup are "dropped or refused, with an explanation"), naming the field,
+/// with nothing applied; a template that applied part of it would start a session the container settings no longer
+/// describe. Specified: a Codex template carrying a container object is refused with a reason naming the container, and
+/// the draft keeps its agent type unchosen.
 #[test]
 fn a_retired_container_template_is_refused_and_changes_nothing() {
     let fixture = Fixture::new();
@@ -844,7 +846,7 @@ fn a_retired_container_template_is_refused_and_changes_nothing() {
 // Refusals
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// A template whose field does not apply is refused naming the field, and nothing from it is applied (SPEC.md). Within
+/// A template whose field does not apply is refused naming the field, and nothing from it is applied (R-94924). Within
 /// a batch, a later refusal takes back nothing because nothing was applied yet: one press, one pick or one completed
 /// sequence is one refusal unit.
 #[test]
@@ -927,7 +929,7 @@ fn a_host_is_matched_only_by_a_usable_install_identity() {
 }
 
 /// A host change by template re-seeds a folder the user has not typed or picked, through the same hand edit as
-/// choosing the host, and leaves a typed folder alone (SPEC.md, "Working directory").
+/// choosing the host, and leaves a typed folder alone (R-QNDMB).
 #[test]
 fn a_templates_host_reseeds_only_an_untouched_folder() {
     let fixture = Fixture::new();
@@ -956,7 +958,7 @@ fn a_templates_host_reseeds_only_an_untouched_folder() {
     );
 }
 
-/// SPEC.md, "Launch templates": applying a template makes its edits "in the same way and with the same effects as making
+/// R-VBXRE: applying a template makes its edits "in the same way and with the same effects as making
 /// them by hand". A repository destination is the repository field's choice, so it goes through
 /// `LaunchDraft::choose_repository`, which also asks the helm for a new checkout preview; a folder destination is the
 /// folder edit, which also returns a checkout draft to that folder. Specified: a repository template makes the
@@ -1077,7 +1079,7 @@ fn the_snapshot_reads_a_chosen_repository_as_the_destination() {
 // ---------------------------------------------------------------------------------------------------------------------
 
 /// Replace with holds the host. A template naming the same host applies its other fields with the host left alone; one
-/// naming another host is refused (SPEC.md: a template "that changes a field the current launcher mode holds fixed,
+/// naming another host is refused (R-94924: a template "that changes a field the current launcher mode holds fixed,
 /// such as Replace with's host or folder").
 #[test]
 fn replace_with_drops_an_equal_host_and_refuses_another() {
@@ -1120,7 +1122,7 @@ fn replace_with_drops_an_equal_host_and_refuses_another() {
     assert_eq!(draft, before);
 }
 
-/// Replace with holds the source's folder too (SPEC.md, "Replace with": the destination stays the source's). A template
+/// Replace with holds the source's folder too (R-J31VM: the destination stays the source's). A template
 /// repeating that folder, trailing slash and all, applies its other fields with the folder left alone; one naming
 /// another folder, or any repository, is refused whole. Why: applying the rest while dropping the destination would
 /// launch somewhere other than the template says, and taking it would move the replacement out of the source's folder
@@ -1420,7 +1422,7 @@ fn escalation_is_judged_once_for_the_batch() {
 }
 
 /// A template's name is a base name unless it says fixed; typing in Name afterwards makes it the user's exact name and
-/// drops the kind (SPEC.md: "Typing in Name or accepting `name:` makes it the user's exact name").
+/// drops the kind (R-DAS1X: "Typing in Name or accepting `name:` makes it the user's exact name").
 #[test]
 fn a_templates_name_kind_lasts_until_the_name_is_typed() {
     let fixture = Fixture::new();
@@ -1467,7 +1469,7 @@ fn the_snapshot_reads_identities_and_skips_unparsed_text() {
 }
 
 /// In a Command restart, a template's explicit reset of the resume command would switch Resume off, which Restart with
-/// does not allow (SPEC.md: "clearing a command's resume choice remain refused").
+/// does not allow (R-JCMPE: "Initial prompts, and clearing a command's resume choice, remain refused").
 #[test]
 fn restart_with_refuses_clearing_a_commands_resume() {
     let fixture = Fixture::new();
@@ -1665,7 +1667,7 @@ fn placed(name: &str, target: LaunchTarget) -> LaunchTemplate {
     )
 }
 
-/// SPEC.md, "Creation": templates "carry the recipe and place together", and applying one is the same as choosing it by
+/// R-RHA5A: templates "carry the recipe and place together", and applying one is the same as choosing it by
 /// hand, so a container template must land as New container does: the target set, the folder at the environment's home
 /// whatever folder the draft had, and the Host row's host kept underneath for when the user leaves the environment. The
 /// snapshot, which the fold and Save as template read, then reports the target and not that host, which the launch
@@ -1695,11 +1697,10 @@ fn a_container_template_enters_a_new_container_at_its_home() {
     );
 }
 
-/// The Runs on switch ignores a press of the segment already chosen (SPEC.md: "An active segment keeps its explicit
-/// choices"), so a template for that segment must change its recipe and host as choosing them in their own fields
-/// does, or it would apply as nothing; and like those fields it must change nothing else. Specified: a
-/// draft already in a container of `web` on host 1, with a typed name, given a template of `api` on host 2, differs
-/// from before in its target alone.
+/// The Runs on switch ignores a press of the segment already chosen, so a template for that segment must change its
+/// recipe and host as choosing them in their own fields does, or it would apply as nothing; and like those fields it
+/// must change nothing else. Specified: a draft already in a container of `web` on host 1, with a typed name, given a
+/// template of `api` on host 2, differs from before in its target alone.
 #[test]
 fn a_template_for_the_chosen_segment_changes_only_its_recipe_and_host() {
     let fixture = Fixture::new();
@@ -1748,8 +1749,8 @@ fn a_legacy_recipe_template_becomes_a_sandbox_target() {
     );
 }
 
-/// SPEC.md, "Creation": "Missing recipes or removed place hosts make that placement inapplicable", and a template that
-/// does not apply changes nothing; a placement on a host that is gone, or that is an environment's own, must not launch
+/// R-RHA5A: "a missing recipe or removed place host makes that placement inapplicable", and a template that does not
+/// apply changes nothing; a placement on a host that is gone, or that is an environment's own, must not launch
 /// somewhere else either. Specified: a target naming the unknown recipe `gone`, one on host 7 (no such host) and one on
 /// host 2 once it is a container's own host are each refused, naming the recipe or the place, with the draft as before.
 #[test]
@@ -1781,10 +1782,11 @@ fn a_missing_recipe_or_removed_place_host_is_refused_with_nothing_applied() {
     }
 }
 
-/// Placement is one choice: an installed host or a new environment (SPEC.md, "Sandbox sessions": "The two choices are
-/// mutually exclusive"). A later template's host must therefore take the launch out of the environment, as picking a
-/// host by hand does, or it would launch into the environment the user stacked a host over. Specified: a batch of a
-/// container template and then a template of host 2 leaves no target and host 2 chosen.
+/// Placement is one choice: an installed host or a new environment (R-43XN2: a template carries its recipe and place
+/// "separately from an installed-host identity, never both"). A later template's host must therefore take the launch
+/// out of the environment, as picking a host by hand does, or it would launch into the environment the user stacked a
+/// host over. Specified: a batch of a container template and then a template of host 2 leaves no target and host 2
+/// chosen.
 #[test]
 fn a_template_host_leaves_the_environment() {
     let fixture = Fixture::new();
@@ -1806,7 +1808,7 @@ fn a_template_host_leaves_the_environment() {
     assert_eq!(draft.host, Some(2));
 }
 
-/// Restart with keeps the session where it runs (SPEC.md, "Restart with"), so a template that would move it into a new
+/// Restart with keeps the session where it runs (R-2YBBH), so a template that would move it into a new
 /// environment must be refused rather than ignored, and, as the old app did, under the host it holds. Specified: a
 /// container template in Restart with is refused naming the host as kept fixed, and the draft is as before.
 #[test]
@@ -1821,11 +1823,11 @@ fn restart_with_refuses_a_placement() {
     assert_eq!(draft, before, "nothing applied");
 }
 
-/// SPEC.md, "Sandbox sessions": "a recipe with a non-home Folder is inapplicable", and a new environment's folder is
-/// fixed to its home, so a template's other folder cannot apply there; applied in part (the replay's folder edit is
-/// ignored under a target), the template would break the all-or-nothing rule. Specified: a draft already in a container
-/// of `web`, given a template with folder `/x`, and a fresh draft given the batch of that container template and then
-/// the folder template, are each refused naming the folder, with the draft as before.
+/// R-43XN2: missing recipes are "inapplicable, and so is a recipe with a non-home Folder", and a new environment's
+/// folder is fixed to its home, so a template's other folder cannot apply there; applied in part (the replay's folder
+/// edit is ignored under a target), the template would break the all-or-nothing rule. Specified: a draft already in a
+/// container of `web`, given a template with folder `/x`, and a fresh draft given the batch of that container template
+/// and then the folder template, are each refused naming the folder, with the draft as before.
 #[test]
 fn a_template_folder_is_refused_in_a_new_environment() {
     let fixture = Fixture::new();

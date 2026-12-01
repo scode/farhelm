@@ -1,12 +1,12 @@
 //! The drag-copy notice: what the terminal says when a plain drag went to a program under mouse reporting and nothing
-//! was copied (SPEC.md, "Terminal experience"; the old app's `.drag-copy-notice`, `copy-on-select.js` and its driver in
+//! was copied (R-5QGED; the old app's `.drag-copy-notice`, `copy-on-select.js` and its driver in
 //! `terminal.js` at the reference commit `24bc0580`).
 //!
 //! Under mouse reporting a plain drag belongs to the program, so Farhelm makes no selection of its own. Programs that
 //! copy by themselves answer with a clipboard write (OSC 52), which reaches the clipboard. Programs that only draw a
 //! highlight (Codex's prompt box, vim with `mouse=a`) leave the user looking at highlighted text and an unchanged
 //! clipboard, with no clue why. The notice is guidance about the program, never a report that a clipboard write
-//! failed: SPEC.md keeps clipboard failures silent.
+//! failed: R-3FK26 keeps clipboard failures silent.
 //!
 //! This module holds what the notice says ([`text`], with the one agent that has its own instruction answered per kind
 //! by [`copy_hint`]), where it sits ([`place`]) and what it draws ([`NoticeView`]). When it shows and goes is the
@@ -39,7 +39,7 @@ pub(super) const DRAG_THRESHOLD: f32 = 4.;
 /// the drag.
 pub(super) const GRACE: Duration = Duration::from_millis(1500);
 
-/// How long the notice stays (SPEC.md: 30 seconds; the old `DRAG_NOTICE_MS`): long enough to read without watching
+/// How long the notice stays (R-CVZHA: 30 seconds; the old `DRAG_NOTICE_MS`): long enough to read without watching
 /// for it. Every notice gets the whole of it, even one that replaces an identical one.
 pub(super) const SHOWN_FOR: Duration = Duration::from_secs(30);
 
@@ -119,10 +119,10 @@ pub(crate) fn text(hint: Option<&str>, platform: Platform) -> String {
 
 // ---- Where it sits ---------------------------------------------------------------------------------------------------
 
-/// Where a notice of `size` goes for a release at `release` (SPEC.md, "Terminal experience"; the old
+/// Where a notice of `size` goes for a release at `release` (R-XZJZF; the old
 /// `createDragCopyNotice`'s `reposition`), all in window coordinates. `pane` is where the terminal's whole pane is
 /// drawn in this frame and `row_height` the height a row of it is drawn at; `area` is the area the window's content is
-/// laid out in, which the layer manager hands its placement rules (`layers::PlaceBy`) and which SPEC.md's "the window"
+/// laid out in, which the layer manager hands its placement rules (`layers::PlaceBy`) and which R-XZJZF's "the window"
 /// means here.
 ///
 /// - Its bottom edge three terminal rows above the release when that fits inside the pane and `area` (4 pixels in
@@ -178,7 +178,7 @@ pub(super) type Dismiss = Rc<dyn Fn(&mut Window, &mut App)>;
 /// foreground, on the floating ground with a 1-pixel edge).
 ///
 /// It is drawn in a popover that never takes focus and lets the pointer through (`layers::Popover::passes_pointer`):
-/// SPEC.md has the notice pointer-transparent apart from its ×, so a press on its words is the terminal's next press,
+/// R-CVZHA has the notice pointer-transparent apart from its ×, so a press on its words is the terminal's next press,
 /// which reaches the program and puts the notice away. The × alone takes the pointer, and it takes no focus: it is no
 /// tab stop and its press is not the terminal's, so dismissing it leaves focus where it was and sends the program
 /// nothing (the old button's `tabindex: -1` and prevented `mousedown`).

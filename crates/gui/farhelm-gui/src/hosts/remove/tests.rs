@@ -188,10 +188,10 @@ fn push_removed(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
 
 // ---- The confirmation ----------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Topology": removing a host "merely forgets it — the supervisor and its sessions are untouched". The
+/// R-NJ35R: removing a host "merely forgets it — the supervisor and its sessions are untouched". The
 /// confirmation is where the user reads that before anything changes, so it must name the host, show its full
 /// destination (the title may shorten the name) and the old explanation, and offer the old three answers in their order,
-/// starting on Remove, the action the user asked for (SPEC.md, "Opening and closing", lists host removal), since adding
+/// starting on Remove, the action the user asked for (R-YNKQ8 lists host removal), since adding
 /// the host again undoes it; a machine's deletion, which cannot be undone, starts on Cancel instead
 /// (`hosts/environment_tests.rs`, `a_machines_deletion_starts_on_cancel_and_enter_keeps_it`). Specified:
 /// the menu's Remove opens "Remove host · build-box", summarized "Connected · Farhelm 0.0.0-unreleased", with
@@ -232,9 +232,9 @@ fn remove_asks_naming_the_host_its_destination_and_what_removal_keeps(cx: &mut T
     assert_eq!(sent(&mut helm), [], "nothing was sent before an answer");
 }
 
-/// Cancel keeps the host, and closing a question the user opened returns focus to where it was before (SPEC.md,
-/// "Opening and closing"): the row's menu toggle, on every platform. On macOS a click leaves the toggle unfocused, so
-/// this runs under that click rule, where only the menu's naming of its toggle puts focus there. Specified: under
+/// Cancel keeps the host, and closing a question the user opened returns focus to where it was before (R-DK175): the
+/// row's menu toggle, on every platform. On macOS a click leaves the toggle unfocused, so this runs under that click
+/// rule, where only the menu's naming of its toggle puts focus there. Specified: under
 /// macOS's click rule, Cancel closes the question with nothing sent and focus on `build-box`'s toggle; Escape does the
 /// same after a second Remove.
 #[gpui::test]
@@ -256,7 +256,7 @@ fn cancel_sends_nothing_and_returns_focus_to_the_rows_toggle(cx: &mut TestAppCon
 }
 
 /// The question is frozen on the host it named, so it must go when that host does rather than linger over a row that is
-/// gone (SPEC.md, "Keyboard focus": a dialog goes "when the thing it is about is gone"). Specified: with the question
+/// gone (R-2805S: a dialog goes "when the thing it is about is gone"). Specified: with the question
 /// open, a pushed hosts list without `build-box` closes it, and nothing is sent.
 #[gpui::test]
 fn the_question_closes_when_its_host_is_gone(cx: &mut TestAppContext) {
@@ -268,7 +268,7 @@ fn the_question_closes_when_its_host_is_gone(cx: &mut TestAppContext) {
     assert_eq!(sent(&mut helm), []);
 }
 
-/// SPEC.md, "Reaching everything by keyboard": "A region whose content holds nothing focusable gets its own tab stop
+/// R-A06TZ: "A region whose content holds nothing focusable gets its own tab stop
 /// with an accessible name." The removal question's body (the destination, what removing does, and a refusal's reason)
 /// is text, and a keyboard user must be able to scroll it into view before answering (the old app's "remove-host
 /// scrollports have keyboard entry points" and "the remove-host explanation is keyboard-scrollable"). Specified: the
@@ -419,7 +419,7 @@ fn a_refused_removal_keeps_the_question_up_with_the_reason(cx: &mut TestAppConte
 /// A press a test makes while the removal is out: a key or a click.
 type Press = fn(&mut VisualTestContext);
 
-/// SPEC.md, "Who may move focus": once the user has moved on, a result may not move focus. A user who tabbed or clicked
+/// R-V4P1S: once the user has moved on, a result may not move focus. A user who tabbed or clicked
 /// to another answer while the removal was out has put focus where they want it, and the refusal arriving later must
 /// not take it back to Cancel; it still shows in the question. Specified: after Remove sends `DELETE /api/hosts/2`,
 /// Shift-Tab to "Remove, don't ask again", and in a second run a click on it, moves focus there while the removal is
@@ -781,9 +781,9 @@ fn focus_the_question(cx: &mut VisualTestContext) {
     assert!(on_question, "the premise: the question itself has focus");
 }
 
-/// Why this matters: Enter while a question itself holds focus presses its confirming answer (SPEC.md, "Opening and
-/// closing"), and on the removal question that answer forgets a host, so Enter there must never remove a host the
-/// question shows Remove as unavailable for, and must remove it once, not twice, when Remove is available. The old spec
+/// Why this matters: Enter while a question itself holds focus presses its confirming answer (R-JM7S7), and on the
+/// removal question that answer forgets a host, so Enter there must never remove a host the question shows Remove as
+/// unavailable for, and must remove it once, not twice, when Remove is available. The old spec
 /// `settings.spec.ts`, "host removal container Enter confirms once and respects the disabled button", pinned both.
 /// Specified: asked while a save is in flight on `build-box`'s key, with focus on the question itself, Enter sends
 /// nothing and leaves the question open, and Escape closes it; with the save answered and the question asked again from
@@ -893,8 +893,8 @@ fn a_busy_host_refuses_remove_with_a_reason(cx: &mut TestAppContext) {
 }
 
 /// Why this matters: an SSH alias has no length cap, and the removal question's title names the host, so a long name
-/// must not take the answers off screen or hide where the host is: the body keeps the destination whole (SPEC.md: "A
-/// shortened heading retains the full destination in the body"), and the old "host-remove-dialog-fits" kept the
+/// must not take the answers off screen or hide where the host is: the body keeps the destination whole (R-E05H7: a
+/// shortened heading keeps the full destination in the body), and the old "host-remove-dialog-fits" kept the
 /// answers reachable in a short window. Specified: with `build-box` under an alias of about 140 characters at a long
 /// destination, in a 900 by 600 window, Remove asks with Cancel and Remove wholly inside the window and the destination
 /// painted whole in the question.

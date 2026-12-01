@@ -39,7 +39,7 @@ pub(crate) struct PreparedSandbox {
 const STATUS_CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The bound on each API call a removal makes. A removal answers its request
-/// directly (SPEC.md asks removal to answer promptly), so each call gets a
+/// directly (R-09A25 asks removal to answer promptly), so each call gets a
 /// bound of its own and the whole removal stays around a minute at worst.
 const REMOVAL_CALL_TIMEOUT: Duration = Duration::from_secs(20);
 

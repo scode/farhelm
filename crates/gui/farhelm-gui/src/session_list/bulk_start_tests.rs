@@ -93,12 +93,12 @@ fn place(cx: &mut VisualTestContext, id: &'static str) -> (f32, f32) {
 
 // ---- When it is offered ----------------------------------------------------------------------------------------------
 
-/// Why this matters: the action exists to start a fleet again after its host rebooted, and SPEC.md, "Session list",
-/// offers it "only while every marked row displayed, retired containerized sessions aside, has ended ... or has lost
-/// its terminal", so a press never mixes restarting what ended with replacing what still runs. Specified: with a
-/// exited, b interrupted, c running with no terminal and e a retired session marked, the bar draws "Restart/Replace"
-/// between Stop and Delete with "Restart when possible, Replace when not" as its help; marking d, which is running,
-/// takes it away; unmarking d brings it back; and a bar whose marks are all retired draws none.
+/// Why this matters: the action exists to start a fleet again after its host rebooted, and R-3V5KZ offers it only while
+/// every marked displayed row, retired containerized sessions aside, has ended or lost its terminal, so a press never
+/// mixes restarting what ended with replacing what still runs. Specified: with a exited, b interrupted, c running with
+/// no terminal and e a retired session marked, the bar draws "Restart/Replace" between Stop and Delete with "Restart
+/// when possible, Replace when not" as its help; marking d, which is running, takes it away; unmarking d brings it
+/// back; and a bar whose marks are all retired draws none.
 #[gpui::test]
 fn restart_replace_is_offered_only_while_every_marked_session_has_ended(cx: &mut TestAppContext) {
     let (mut fake, _list, cx) = open_list(
@@ -154,14 +154,13 @@ fn restart_replace_is_offered_only_while_every_marked_session_has_ended(cx: &mut
 // ---- What each session gets ------------------------------------------------------------------------------------------
 
 /// Why this matters: the hover help promises "Restart when possible, Replace when not", and a Replace discards a
-/// conversation Restart would have kept (SPEC.md, "Lifecycle operations": "a Restart that silently loses the
-/// conversation is a bug"). Nothing asks, so a Replace must not end what the user was not told about: the helm makes
-/// the replacement before it removes the source, so a guard refusing that removal would leave two sessions. Specified:
-/// with a exited and resumable, b exited and not resumable, and c exited, not resumable and listing a tab, all on one
-/// host, a press asks nothing, moves focus to the marked count, and sends a's plain Restart; c's row says
-/// [`REPLACE_WOULD_END`]'s line and nothing goes to c; once a's Restart is answered, b's Replace goes with the
-/// nothing-alive guard and no YOLO consent; once that is refused, b's row says so, and the batch has cleared a's and b's
-/// marks while c stays marked.
+/// conversation Restart would have kept (R-3XDE5: "A Restart that silently loses the conversation is a bug"). Nothing
+/// asks, so a Replace must not end what the user was not told about: the helm makes the replacement before it removes
+/// the source, so a guard refusing that removal would leave two sessions. Specified: with a exited and resumable, b
+/// exited and not resumable, and c exited, not resumable and listing a tab, all on one host, a press asks nothing,
+/// moves focus to the marked count, and sends a's plain Restart; c's row says [`REPLACE_WOULD_END`]'s line and nothing
+/// goes to c; once a's Restart is answered, b's Replace goes with the nothing-alive guard and no YOLO consent; once
+/// that is refused, b's row says so, and the batch has cleared a's and b's marks while c stays marked.
 #[gpui::test]
 fn each_session_restarts_when_it_can_and_is_replaced_only_when_nothing_runs(
     cx: &mut TestAppContext,
@@ -227,7 +226,7 @@ fn each_session_restarts_when_it_can_and_is_replaced_only_when_nothing_runs(
     );
 }
 
-/// Why this matters: SPEC.md: Skip session confirmations makes each action run "with consent from the state shown by
+/// Why this matters: R-CR7XB: Skip session confirmations makes each action run "with consent from the state shown by
 /// that render", and a row's own Replace then closes its tabs unasked, as its Restart stops a working agent unasked;
 /// the bulk action must not be more cautious than the row it stands in for once the user chose that. Specified: with
 /// Skip on, a exited, not resumable and listing a tab, and b running, resumable and with no terminal, a press sends a's
@@ -259,11 +258,11 @@ fn with_confirmations_skipped_each_request_carries_the_drawn_rows_consent(cx: &m
 
 // ---- Pacing and progress ---------------------------------------------------------------------------------------------
 
-/// Why this matters: SPEC.md: "Each bulk Stop, Delete or Restart/Replace batch runs one request at a time on each host,
-/// with different hosts progressing independently"; a fleet restarted at once would trip the supervisor's management
-/// limit. And a row whose Restart waits says so, so the user can see which sessions are still starting. Specified: with
-/// a and b exited on one host and c exited on another, a press sends a's and c's Restarts only; two seconds later a's
-/// row says "Restarting on buildbox…"; once a's is answered, b's Restart goes, and nothing else.
+/// Why this matters: R-YRP81: "Each bulk Stop, Delete or Restart/Replace batch sends one request at a time per host",
+/// hosts independently; a fleet restarted at once would trip the supervisor's management limit. And a row whose Restart
+/// waits says so, so the user can see which sessions are still starting. Specified: with a and b exited on one host and
+/// c exited on another, a press sends a's and c's Restarts only; two seconds later a's row says "Restarting on
+/// buildbox…"; once a's is answered, b's Restart goes, and nothing else.
 #[gpui::test]
 fn a_batch_restarts_one_session_per_host_at_a_time_and_each_row_shows_its_wait(
     cx: &mut TestAppContext,
@@ -299,7 +298,7 @@ fn a_batch_restarts_one_session_per_host_at_a_time_and_each_row_shows_its_wait(
 
 // ---- What it leaves out ----------------------------------------------------------------------------------------------
 
-/// Why this matters: SPEC.md: "Each refused row gets the ordinary action-specific not-started message", and a busy row
+/// Why this matters: R-87FAP: "Each refused row gets the ordinary action-specific not-started message", and a busy row
 /// must not hold up the rest. Specified: with b's Rename in flight and a and b exited and marked, a press sends a's
 /// Restart alone, and b's row says "Restart: not started, another operation was in progress. Try again."
 #[gpui::test]
@@ -342,11 +341,11 @@ fn a_session_in_a_frozen_environment_is_left_out_with_its_reason(cx: &mut TestAp
     );
 }
 
-/// Why this matters: Restart and Replace start a session, and SPEC.md, "Creation", says launches and changes to the host
-/// registry exclude each other; the open session's header and card wait for a host change with its reason, and the
-/// bulk action must too. Specified: with Add host's probe in flight and a exited and marked, Restart/Replace's help is
-/// "Wait for the host change to finish", and a click on the busy button sends no Restart, leaves a's row no line and
-/// keeps its mark. (A host change that begins while rows wait is
+/// Why this matters: Restart and Replace start a session, and R-0762X says launches and changes to the host registry
+/// exclude each other; the open session's header and card wait for a host change with its reason, and the bulk action
+/// must too. Specified: with Add host's probe in flight and a exited and marked, Restart/Replace's help is "Wait for
+/// the host change to finish", and a click on the busy button sends no Restart, leaves a's row no line and keeps its
+/// mark. (A host change that begins while rows wait is
 /// `a_host_change_that_begins_mid_batch_holds_back_the_rows_still_waiting`'s.)
 #[gpui::test]
 fn restart_replace_waits_for_a_host_change(cx: &mut TestAppContext) {
@@ -496,7 +495,7 @@ fn a_second_press_leaves_the_rows_already_starting_alone(cx: &mut TestAppContext
 
 // ---- Replace's own outcomes in a batch -------------------------------------------------------------------------------
 
-/// Why this matters: a successful Replace removes its source, and the batch must still go on and finish; SPEC.md, a
+/// Why this matters: a successful Replace removes its source, and the batch must still go on and finish; R-WPQ75: a
 /// completed Replace "opens its replacement only if the source is still selected". Specified: with a open, exited and
 /// not resumable, and b exited and not resumable, both on one host and marked, a press sends a's Replace; once the helm
 /// lists n in a's place and answers with n's session, n is the open session and b's Replace goes; once that is refused,
@@ -547,10 +546,10 @@ fn a_replace_that_succeeds_opens_its_replacement_and_the_batch_goes_on(cx: &mut 
 }
 
 /// Why this matters: a host that asks before YOLO launches refuses a YOLO launch's Replace with its marker, and the
-/// row's own Replace then asks the YOLO question on its row (SPEC.md, "Lifecycle operations"); in a batch the question
-/// must ask on that row too, and the host's queue must still move on. Specified: with a and b exited and not resumable
-/// on one host and marked, a press sends a's Replace; once the helm refuses it for YOLO, the YOLO question's Confirm is
-/// drawn in a's row and b's Replace goes.
+/// row's own Replace then asks the YOLO question on its row (R-QK6P5); in a batch the question must ask on that row
+/// too, and the host's queue must still move on. Specified: with a and b exited and not resumable on one host and
+/// marked, a press sends a's Replace; once the helm refuses it for YOLO, the YOLO question's Confirm is drawn in a's
+/// row and b's Replace goes.
 #[gpui::test]
 fn a_yolo_refusal_asks_on_its_row_and_the_queue_moves_on(cx: &mut TestAppContext) {
     let (mut fake, _list, cx) = open_list(

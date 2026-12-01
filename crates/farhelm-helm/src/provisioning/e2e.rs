@@ -72,7 +72,7 @@ struct E2eBehavior {
     github_cli: bool,
     /// The supervisor's unit file is gone and its unit inactive, as a host is
     /// after an uninstall run that failed past removing the unit. An
-    /// uninstall then plans without a connection (SPEC.md, "Topology": such a
+    /// uninstall then plans without a connection (R-C8FF5: such a
     /// retry may go ahead offline), which is the one way a fake host, whose
     /// supervisor the helm never reaches, can be uninstalled end to end.
     unit_removed: bool,

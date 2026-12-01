@@ -14,9 +14,9 @@
 //!   target). Local home is left out where the launcher keeps its host fixed. No mode that holds the host shows this
 //!   list today (Replace with and Restart with hold the folder too), so that rule only guards a future one.
 //! - **Keys.** No row is highlighted until an arrow moves to one (Down from nothing is the first, Up the last; both
-//!   wrap); Enter then takes it without launching, and with nothing highlighted Enter launches as from any field (SPEC.md:
-//!   "In the editable folder field, Enter chooses an arrow-highlighted dropdown entry without launching; with no
-//!   highlighted entry it launches as before"). Typing drops the highlight. A click takes a row.
+//!   wrap); Enter then takes it without launching, and with nothing highlighted Enter launches as from any field
+//!   (R-9XP79: "In the editable folder field, Enter picks an arrow-highlighted dropdown entry without launching; with
+//!   none highlighted it launches"). Typing drops the highlight. A click takes a row.
 //! - **Long paths** keep their end: a label is at most 36 characters, the rest replaced by a leading ellipsis, and never
 //!   cuts through an escaped character's `<U+XXXX>`; the full escaped path is the row's accessible name and hover help.
 //!
@@ -66,8 +66,9 @@ pub(super) struct FolderList {
     /// Enter can submit only after a frame has shown the field without a highlighted folder pick.
     enter_can_submit: ActionFrame<bool>,
     /// Whether the user has typed in the field since the folder was last seeded or picked: only then do the recent
-    /// folders filter by its text (SPEC.md: "Untouched prefilled fields show the newest eight; typing filters"). A picked
-    /// folder is the user's own choice for a later host change, but picking is not typing, so it does not filter.
+    /// folders filter by its text (R-ZW3TV: "an untouched prefilled field shows the newest eight; typing filters"). A
+    /// picked folder is the user's own choice for a later host change, but picking is not typing, so it does not
+    /// filter.
     filtering: bool,
 }
 
@@ -189,7 +190,7 @@ impl Launcher {
     }
 
     /// The user typed in the folder field: the recents filter by the text from now on, the highlight goes (so Enter
-    /// launches again until an arrow picks a row), and a list Escape closed opens again (SPEC.md: "typing reopens it").
+    /// launches again until an arrow picks a row), and a list Escape closed opens again (R-NE0C2: "typing reopens it").
     pub(super) fn folder_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.folder_list.filtering = true;
         self.folder_list.list.highlighted = None;

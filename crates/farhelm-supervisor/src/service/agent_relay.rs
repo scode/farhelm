@@ -10,7 +10,7 @@
 //! looking at. The session cannot ask it directly, and not for want of a
 //! nicer API: the host it runs on has no route to the machine the helm
 //! runs on, no address for it, and no credential it could present. The
-//! arrows all point the other way, by design (SPEC.md: the supervisor
+//! arrows all point the other way, by design (R-MX8V1: the supervisor
 //! listens on no network port beyond a Tensorlake host's claimed recipe
 //! tunnel ports; the helm always dials out).
 //!
@@ -39,7 +39,7 @@
 //! UI attaches only the session on screen, so an agent in any other session
 //! (a monitor that launches and deletes sessions in the background, say)
 //! was refused with "no helm is attached" while its helm was connected the
-//! whole time. Under SPEC.md's ownership policy one helm owns the supervisor
+//! whole time. Under R-JBJRM's ownership policy one helm owns the supervisor
 //! and every session in it, so there is only ever one right helm to ask, and
 //! what it happens to display adds nothing.
 //!
@@ -538,7 +538,7 @@ fn connection_lost_after_queueing(cause: &str, mutating: bool) -> AgentOutcome {
 /// away" ending, so the four sites that produce one cannot drift.
 ///
 /// `cause` says what happened; the remedy is appended here rather than
-/// written into each cause. SPEC.md requires a concrete failure to carry an
+/// written into each cause. R-0GZCQ requires a concrete failure to carry an
 /// actionable next step, and all four of these endings have the SAME one —
 /// the owning helm has no working connection to this host right now, and
 /// getting Farhelm open and connected to the host is what gives it one (see
@@ -704,7 +704,7 @@ impl Supervisor {
         // answered" refusal arrives before this side gives up and reports an
         // unknown outcome. One that may then launch a new disposable
         // environment gets that launch's allowance too, in the same span
-        // (SPEC.md, "Agents and environments"). Listings keep the short
+        // (R-J2P84). Listings keep the short
         // budget: nothing holds them.
         let mut answer = self.timeouts.agent_upcall;
         if request.may_wait_for_user() {

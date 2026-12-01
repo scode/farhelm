@@ -123,7 +123,7 @@ fn a_checkbox_toggles_on_a_click_or_space_and_not_on_enter(cx: &mut TestAppConte
 }
 
 /// On macOS with Keyboard navigation off, Tab reaches text fields and pop-ups only, and WebKit treated a checkbox as a
-/// button there, so Tab skipped it (SPEC.md, "Keyboard focus"); with every control reached, as on Linux, Tab lands on
+/// button there, so Tab skipped it (R-HHRNV); with every control reached, as on Linux, Tab lands on
 /// it. A checkbox given the pop-up rule instead would be a Tab stop a Mac user never had. Specified: with Tab reaching
 /// text fields and pop-ups only, Tab from nothing focused does not focus the checkbox; with every control reached, it
 /// does.
@@ -256,7 +256,7 @@ fn an_inline_switch_draws_its_words_after_it_and_still_toggles(cx: &mut TestAppC
 }
 
 /// Why this matters: Enter on the launcher's Resume checkbox launched with the box as shown and did not toggle it (the
-/// old launcher's `enter_choice` applied nothing there; SPEC.md: "Enter on the ... Resume checkbox launches with the
+/// old launcher's `enter_choice` applied nothing there; R-YPHS5: "Enter on the ... Resume checkbox launches with the
 /// values shown, without changing them"). A box that toggled on Enter would launch with the opposite of what the user
 /// saw. Specified, with a main action: with focus on the checked box, Enter pressed and released runs the action once
 /// with it checked, leaves it checked and stops there.

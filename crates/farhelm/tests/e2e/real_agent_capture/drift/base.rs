@@ -2,13 +2,13 @@
 //! report a conversation also have to resume it, recall a code word and accept a fresh hook report for the same
 //! identity; Cursor and OpenCode, which report none, stop after their one turn.
 //!
-//! Codex also has to keep the shell commands it runs inside the session's process tree (SPEC_impl.md, "Codex without
-//! the shared server"): a command handed to Codex's shared background server would run outside the session, beyond
-//! Stop's and Delete's reach. The base case checks that for Farhelm's default Codex launch. Two other parts of that
-//! guarantee are checked elsewhere rather than repeated here. Codex's hook reports already come from inside the tree,
-//! because the supervisor refuses a Codex report whose process ancestry does not reach the session's terminal, and
-//! this case's tracked turns require committed reports. And Codex still starts with `--no-daemon` when hooks are off,
-//! which the `capture_timing_hooks` category checks.
+//! Codex also has to keep the shell commands it runs inside the session's process tree (R-RA9ED): a command handed to
+//! Codex's shared background server would run outside the session, beyond Stop's and Delete's reach. The base case
+//! checks that for Farhelm's default Codex launch. Two other parts of that guarantee are checked elsewhere rather than
+//! repeated here. Codex's hook reports already come from inside the tree, because the supervisor refuses a Codex report
+//! whose process ancestry does not reach the session's terminal, and this case's tracked turns require committed
+//! reports. And Codex still starts with `--no-daemon` when hooks are off, which the `capture_timing_hooks` category
+//! checks.
 
 use super::*;
 use farhelm_proto::LaunchPermission;
@@ -168,11 +168,12 @@ mv tree.txt.tmp tree.txt
 /// The chain is matched by pid and kernel start time, so a pid reused since the recording cannot pass for the agent.
 /// The test waits for the file, never for anything Codex prints.
 ///
-/// NOTE: This does not isolate `--no-daemon`. Farhelm's default launch also passes Codex's hook flags, and in the
-/// Codex source SPEC_impl.md cites those already force the embedded mode as a side effect, so a Codex that ignored
-/// `--no-daemon` would still pass here; only the argv check covers the argument. Isolating it needs a launch with
-/// hooks off and no other configuration overrides (the trust and effort choices are `-c` overrides too), which in
-/// turn needs Codex's own trust dialog answered; that is left as a plan follow-up in TODO.md.
+/// NOTE: This does not isolate `--no-daemon`. Farhelm's default launch also passes Codex's hook flags, and in the Codex
+/// source `spec-lore/crates/farhelm-supervisor/src/agent_kind/HISTORY.md` cites those already force the embedded mode
+/// as a side effect, so a Codex that ignored `--no-daemon` would still pass here; only the argv check covers the
+/// argument. Isolating it needs a launch with hooks off and no other configuration overrides (the trust and effort
+/// choices are `-c` overrides too), which in turn needs Codex's own trust dialog answered; that is left as a plan
+/// follow-up in TODO.md.
 async fn command_tree_probe(kind: LaunchHarness, profile: &Harness) -> DriftResult {
     let selection = LaunchSelection {
         custom_agent: None,

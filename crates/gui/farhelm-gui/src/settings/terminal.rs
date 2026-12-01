@@ -12,7 +12,7 @@
 //! at every other moment, with a failure line under the group after a refusal. What a terminal does with a click is
 //! the terminal's to read from the same preference; nothing here tells a terminal anything.
 //!
-//! The tunnel switch is not symmetric (SPEC.md: consent "is off until they accept the warning"):
+//! The tunnel switch is not symmetric (R-Z0J91: consent is "off until accepted"):
 //!
 //! - **On** asks the tunnel security warning, the terminal's own question
 //!   ([`crate::terminal::tunnels::ask_consent`]), which saves the consent on Allow. The switch shows the stored choice
@@ -93,8 +93,8 @@ impl LinkClick {
 }
 
 /// The three choices in the old order: the value, its label, and the description line under it, which says what the
-/// choice does and, for the latter two, its risk (SPEC.md: "The latter two choices explain the risk of a second browser
-/// tab and that a program without mouse reporting cannot act on a click").
+/// choice does and, for the latter two, its risk (R-VSRPH: "The two choices that pass the click on explain the risk of
+/// a second browser tab and that a program without mouse reporting cannot act on a click").
 pub(super) const CHOICES: [(LinkClick, &str, &str); 3] = [
     (
         LinkClick::Intercept,
@@ -215,7 +215,7 @@ impl TunnelConsent {
     }
 
     /// What the switch shows: off while its own off save is in flight, and otherwise whether the helm stores consent
-    /// (only an explicit `true`: unset is off, SPEC.md's "off until accepted").
+    /// (only an explicit `true`: unset is off, R-Z0J91's "off until accepted").
     fn shown(&self, preferences: Option<&Preferences>) -> bool {
         !self.off.is_saving()
             && preferences.and_then(|preferences| preferences.tunnel_consent) == Some(true)

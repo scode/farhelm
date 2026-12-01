@@ -1,6 +1,6 @@
 //! What an approval card shows and offers, decided from one pending request without a window.
 //!
-//! SPEC.md, "Agent-spawned sessions", says what every card kind names; this module turns the helm's [`PendingApproval`]
+//! CONTRACT/agent-cli-approvals.md says what every card kind names; this module turns the helm's [`PendingApproval`]
 //! into that content: the heading, the From line's parts, the labelled facts in the old app's order, the explanatory
 //! notes, and the answer buttons with their wording and hover help. The drawing only lays these out, so the tests here
 //! pin what a card says for every kind without a window. Ported from the old app's `approvals.rs` at the reference
@@ -38,7 +38,7 @@ use crate::permission::{self, Shield};
 ///
 /// The helm lists requests oldest first. A choice is kept by identity, never by position, so an answer or an expiry
 /// elsewhere in the list cannot put another request under the user's eyes in its place; once the chosen request has
-/// gone, the oldest remaining one opens (SPEC.md).
+/// gone, the oldest remaining one opens (R-8H1WV).
 pub fn selected<'a>(
     waiting: &'a [PendingApproval],
     chosen: Option<&str>,
@@ -70,7 +70,7 @@ pub struct Card {
     /// The aligned list of labelled facts. Holds no [`Fact::Box`]: those are in `boxes`.
     pub facts: Vec<Fact>,
     /// The long texts (commands, prompts, wrapper words), each in a bounded box of its own after the fact list, so the
-    /// layout can shrink them toward two lines before the fact list needs to scroll (SPEC.md).
+    /// layout can shrink them toward two lines before the fact list needs to scroll (R-ZGZWJ).
     pub boxes: Vec<Fact>,
     /// The note drawn first under the facts, before any refusal the last answer left: a link's tunnel or local-network
     /// explanation.
@@ -131,7 +131,7 @@ impl LeadNote {
 
 /// Whether this app can offer Tunnel and open on an eligible link card.
 ///
-/// SPEC.md offers it "in the Mac app", and the answer needs the terminal's tunnel consent, so the caller decides from
+/// R-34JY5 offers it "in the Mac app", and the answer needs the terminal's tunnel consent, so the caller decides from
 /// the platform it runs on ([`crate::actions::THIS_PLATFORM`]) and whether the consent entry point exists; taking it as
 /// a value rather than a `cfg` lets Linux tests cover both answer sets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -524,8 +524,8 @@ pub fn facts(action: &ApprovalAction) -> Vec<Fact> {
             // The target's shield as the session list draws it, observed bypass included; display evidence only, never
             // a launch this request would run.
             facts.extend(Chips::of(launch, *screen_yolo, Detail::Prompt).map(Fact::Permission));
-            // SPEC.md: the card "says when the target session is open in the window", the one client a helm accepts
-            // (One GUI at a time).
+            // The card "says when the target session is open in the window"
+            // (spec-lore/crates/farhelm-helm/src/agent_requests/HISTORY.md), the one client a helm accepts (R-JF0J0).
             if *attached {
                 facts.push(Fact::Words("client", "this session is open in the window"));
             }
@@ -939,7 +939,7 @@ fn word<T: serde::Serialize>(chosen: &T) -> String {
 // ---- Permission chips -----------------------------------------------------------------------------------------------
 
 /// A Permissions row: the shield the session list would draw for the launch, the chip's words, and, on a launch or
-/// restart card, the guarded mode's own name and the stored workspace trust (SPEC.md, "Agent-spawned sessions").
+/// restart card, the guarded mode's own name and the stored workspace trust (R-BT402, R-HMFAM).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Chips {
     /// The session list's classification ([`permission::permission`]), which decides the chip's drawing and whether it
@@ -1200,11 +1200,11 @@ pub const ALLOW_HELP: &str = "Allow: let this one request go ahead";
 /// Deny's help, also on Dismiss.
 pub const DENY_HELP: &str = "Deny: refuse this request; the agent is told you declined";
 /// Tunnel and open's help. The old app's button carried none; the component layer requires one, so this states what
-/// SPEC.md says the answer does.
+/// R-Q7TQ3 says the answer does.
 pub const TUNNEL_HELP: &str = "Tunnel and open: reach this port on the remote host through a tunnel, \
                                then open it in your browser";
 
-/// The answer set SPEC.md gives the request, in the answer bar's order.
+/// The answer set R-KWAT6 gives the request, in the answer bar's order.
 ///
 /// Always allow is offered only on a card whose action may be granted for good: never on a preapproved link, a link
 /// offering Tunnel and open, or a card that needs a direct Allow (host changes, an agent's wrapper prefix, a template

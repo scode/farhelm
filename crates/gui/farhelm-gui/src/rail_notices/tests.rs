@@ -166,11 +166,12 @@ fn decoded(value: Value) -> Notice {
 
 // ---- What the bell says ----------------------------------------------------------------------------------------------
 
-/// SPEC.md: "Unread items make it filled red with an unread count; its accessible name reports that count too", and
-/// resolved items "are quiet even if never opened". Counting a resolved item would keep the bell loud for a problem
-/// that went away. Specified: a notice is unread only while unread and unresolved; the name is "Notifications: N
-/// unread" and the help adds what the bell opens; the ink is the strong red while loud, the rail's quiet ink
-/// otherwise, and the inverse ink on the open look's fill; the panel's order is newest raised first, then highest id.
+/// R-ZHGRB: "Unread items make the rail bell filled red with an unread count, and its accessible name reports that
+/// count", and resolved items "are quiet even if never opened" (R-91YA1). Counting a resolved item would keep the bell
+/// loud for a problem that went away. Specified: a notice is unread only while unread and unresolved; the name is
+/// "Notifications: N unread" and the help adds what the bell opens; the ink is the strong red while loud, the rail's
+/// quiet ink otherwise, and the inverse ink on the open look's fill; the panel's order is newest raised first, then
+/// highest id.
 #[test]
 fn the_bell_counts_unread_unresolved_notices_and_the_panel_is_newest_first() {
     assert!(is_unread(&decoded(notice(1, 2, "c1", 0, false, false))));
@@ -238,15 +239,15 @@ fn the_bell_reports_its_unread_count_in_its_name_and_beside_the_glyph(cx: &mut T
 
 // ---- The panel -------------------------------------------------------------------------------------------------------
 
-/// SPEC.md: "Clicking opens newest-first history beside the bell", and the trash cleanup notice "names the host and
-/// checkout, shows how much space was last measured when known and a short reason, and explains that Farhelm tries
-/// again when that host's supervisor restarts"; resolved items "stay greyed in the panel". Specified: a click on the
-/// bell opens the panel named "Notifications" beside it (its left edge past the bell's right), headed "Notifications"
-/// over "About your hosts and Farhelm"; the newer notice comes first; an unresolved notice paints its host's name with
-/// ": trash could not be freed", the checkout's name, its repository and "4.0 KiB last measured", the reason, "Last
-/// failed" with the failure's minute in the viewer's local time (the app's zone pinned three hours west of UTC here,
-/// with no zone named) and the promise of a retry, with Retry now and Open Trash; the resolved one paints "Resolved"
-/// and offers Open Trash but no Retry now.
+/// R-HN20X, R-T8NVH: "Clicking the rail bell opens newest-first notice history beside the bell", and the trash cleanup
+/// notice "names the host and checkout, shows how much space was last measured when known and a short reason, and
+/// explains that Farhelm tries again when that host's supervisor restarts"; resolved items "stay greyed in the panel"
+/// (R-91YA1). Specified: a click on the bell opens the panel named "Notifications" beside it (its left edge past the
+/// bell's right), headed "Notifications" over "About your hosts and Farhelm"; the newer notice comes first; an
+/// unresolved notice paints its host's name with ": trash could not be freed", the checkout's name, its repository and
+/// "4.0 KiB last measured", the reason, "Last failed" with the failure's minute in the viewer's local time (the app's
+/// zone pinned three hours west of UTC here, with no zone named) and the promise of a retry, with Retry now and Open
+/// Trash; the resolved one paints "Resolved" and offers Open Trash but no Retry now.
 #[gpui::test]
 fn the_panel_lists_notices_newest_first_beside_the_bell(cx: &mut TestAppContext) {
     let held = [
@@ -536,13 +537,14 @@ fn network_announcements_open_from_the_bell_and_record_only_the_displayed_batch(
 
 // ---- Closing marks what the panel showed read ------------------------------------------------------------------------
 
-/// SPEC.md: "Escape, clicking outside, clicking the bell again or leaving the panel with keyboard focus closes it and
-/// marks only the items it showed as read." A close path that forgot the mark would leave the bell loud after the
-/// user read it, and a mark of an item never shown would hide it. Specified: with notices 1 and 3 unread and 2
-/// resolved, each of Escape, the bell again, Close, a press elsewhere in the window, and Tab out past the panel's last
-/// control closes the panel and sends one `POST /api/notices/marks` with `{"action": "read", "ids": [3, 1]}`, never
-/// the resolved one (the helm's answer is left without a push, so each close sends again); Escape, the bell and Close
-/// leave focus on the bell, and Tab out of the panel leaves it on Hosts, the control after the bell.
+/// R-K4XZ4: "Escape, clicking outside, clicking the bell again, or leaving the panel with keyboard focus closes the
+/// panel and marks the unread items in its last drawn list as read." A close path that forgot the mark would leave the
+/// bell loud after the user read it, and a mark of an item never drawn would hide it. Specified: with notices 1 and 3
+/// unread and 2 resolved, each of Escape, the bell again, Close, a press elsewhere in the window, and Tab out past the
+/// panel's last control closes the panel and sends one `POST /api/notices/marks` with
+/// `{"action": "read", "ids": [3, 1]}`, never the resolved one (the helm's answer is left without a push, so each close
+/// sends again); Escape, the bell and Close leave focus on the bell, and Tab out of the panel leaves it on Hosts, the
+/// control after the bell.
 #[gpui::test]
 fn every_close_path_marks_only_the_unread_notices_shown(cx: &mut TestAppContext) {
     let held = [
@@ -670,7 +672,7 @@ fn closing_with_nothing_unread_shown_sends_nothing(cx: &mut TestAppContext) {
 
 // ---- Clear resolved --------------------------------------------------------------------------------------------------
 
-/// SPEC.md: resolved items "can be removed with **Clear resolved**", and a failed clear must surface. Specified: Clear
+/// R-Q48J6: resolved items "can be removed with **Clear resolved**", and a failed clear must surface. Specified: Clear
 /// resolved, with notices 2 and 4 resolved and 1 unresolved, sends
 /// `{"action": "clear_resolved", "ids": [4, 2]}` alone; a refusal "notices locked" shows in the panel, which stays
 /// open.
@@ -711,7 +713,7 @@ fn clear_resolved_is_unavailable_with_nothing_resolved(cx: &mut TestAppContext) 
 
 // ---- The trash cleanup notice's actions ------------------------------------------------------------------------------
 
-/// SPEC.md: Retry now "asks for one attempt through the existing cleanup checks; it is unavailable without a current
+/// R-8P5AM: Retry now "asks for one attempt through the existing cleanup checks; it is unavailable without a current
 /// connected host listing showing that same checkout stuck, or while another guarded operation prevents it". A Retry
 /// that went out past those guards could act on a checkout the host no longer has. Specified: with `build-box`'s
 /// listing showing `c1` stuck, Retry now is available and sends one trash delete of `["c1"]` on host 2's connection,
@@ -749,10 +751,10 @@ fn retry_now_follows_the_trashs_guards(cx: &mut TestAppContext) {
     assert!(disabled(cx, retry), "the listing no longer shows c1 stuck");
 }
 
-/// SPEC.md: "**Open Trash** opens the existing dialog, including while host management is visible ..., and closing
-/// that dialog returns focus to the visible rail bell." Specified: with the Hosts panel shown, Open Trash closes the
-/// notices panel (sending its read mark) and opens the Trash dialog with focus on its footer Close; Escape closes the
-/// dialog with focus on the bell.
+/// R-J7ZH8: "**Open Trash** opens the existing Trash dialog, even while host management is visible ...; closing it
+/// returns focus to the rail bell." Specified: with the Hosts panel shown, Open Trash closes the notices panel (sending
+/// its read mark) and opens the Trash dialog with focus on its footer Close; Escape closes the dialog with focus on the
+/// bell.
 #[gpui::test]
 fn open_trash_opens_the_dialog_and_closing_it_returns_to_the_bell(cx: &mut TestAppContext) {
     let (mut fake, cx) = open(cx, &[notice(1, 2, "c1", 10, false, false)]);

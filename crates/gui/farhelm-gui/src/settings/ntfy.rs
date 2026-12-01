@@ -9,10 +9,10 @@
 //! routes, and needs no second form or stored row. It is drawn as a card of its own because it works with or without
 //! ntfy: a blocked agent's session shows as waiting in the session list whether or not any alert goes out.
 //!
-//! SPEC.md, "Session list" (the Notifications sentences) and "Status" (Ntfy alerts); SPEC_impl.md, "Ntfy waiting
-//! alerts". Ported from the old app's `NtfySettings` (`ntfy_settings.rs`) with its words and its look from the
-//! `.ntfy-settings` and `.checkout-root-*` rules in `app.css`, at reference commit `24bc0580`. Here's the TLDR of its
-//! rules:
+//! `CONTRACT/notifications-alerts.md` (the ntfy settings form and ntfy alerts);
+//! `crates/farhelm-helm/src/notices/INTERNALS.md` (ntfy waiting alerts). Ported from the old app's `NtfySettings`
+//! (`ntfy_settings.rs`) with its words and its look from the `.ntfy-settings` and `.checkout-root-*` rules in
+//! `app.css`, at reference commit `24bc0580`. Here's the TLDR of its rules:
 //!
 //! - **Helm configuration, read once.** The settings live behind `/api/ntfy-alerts`, outside the preference row and
 //!   not pushed, so the form reads them when it is made (the first time the section shows in an opening of the dialog,
@@ -44,7 +44,7 @@
 //!   the helm's answer, emptying the token field; a refusal keeps the form as typed with the helm's words under it,
 //!   until the next save starts.
 //! - **Send test is not a save.** It asks the helm to send one alert with the settings it stores, even while alerts are
-//!   off, and sends nothing of the form (SPEC.md: "Send test uses the saved configuration"). It changes nothing, so it
+//!   off, and sends nothing of the form (R-YAFDH: "Send test uses the saved configuration"). It changes nothing, so it
 //!   is no operation on a key: it goes out with [`crate::operations::send`] and its answer shows in place, "Test alert
 //!   sent" with the priority it went at and whether quiet hours decided it ([`tested_line`]), or the helm's reason,
 //!   until the next edit, save or test. A refused save's words stay above it until the next
@@ -101,7 +101,7 @@ pub(super) const GRACE_ID: &str = "ntfy-grace";
 pub(super) const GRACE_LABEL: &str = "Grace period";
 /// The grace period segments' hover help, which every segment repeats, as the priority segments do.
 pub(super) const GRACE_HELP: &str = "How long an alert waits before it is sent; Save applies it";
-/// What the grace period does, under its segments: the per-session awareness rule (SPEC.md, "Ntfy alerts") in the
+/// What the grace period does, under its segments: the per-session awareness rule (R-8XZ82, R-46MDH) in the
 /// user's terms. Window focus is deliberately not in it, since focus alone withdraws nothing.
 pub(super) const GRACE_NOTE: &str = "An alert waits this long before it is sent. It is not sent if you switch to the \
      session, type, click or scroll in it, or it stops waiting first. Off sends alerts at once.";
@@ -131,7 +131,7 @@ fn grace_choices(current: u32) -> Vec<u32> {
 }
 
 /// The quiet hours note, under their switch: whose clock they follow, how the range reads, and that Send test still
-/// proves the connection when they send nothing (SPEC.md, "Settings → Notifications").
+/// proves the connection when they send nothing (R-ZWP0Q, R-YAFDH).
 pub(super) const QUIET_NOTE: &str = "Uses the clock of the machine this helm runs on. From the start hour up to the \
      end hour, which can run past midnight, alerts go out at the priority below, or not at all with Off. Send test \
      still sends.";

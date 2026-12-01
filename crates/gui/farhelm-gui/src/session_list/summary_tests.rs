@@ -87,8 +87,8 @@ fn facts(summary: &Summary) -> Vec<(&'static str, String)> {
 
 // ---- What the card says ---------------------------------------------------------------------------------------------
 
-/// The card is where a row's abbreviated facts are recorded in full (SPEC.md: "an abbreviation is never the only place
-/// a value is recorded"), so a missing or reworded fact loses information the row itself does not show. Specified, for
+/// The card is where a row's abbreviated facts are recorded in full (R-SEM24: an abbreviation is never the only place
+/// a value is recorded), so a missing or reworded fact loses information the row itself does not show. Specified, for
 /// a running local Codex session with no recorded permission, model gpt-5 and high effort:
 /// title `Fix the widget`, status `Running` with its mark, agent line `Codex · YOLO · Model: gpt-5 · Effort: High`, and
 /// the facts Host `Local (this machine)` (with the host's mark), Directory `/home/user/src/a` unabbreviated, Started
@@ -345,15 +345,14 @@ fn ring_inks(cx: &mut VisualTestContext) -> (Hsla, Hsla) {
     })
 }
 
-/// SPEC.md, "Session list": "The same card appears from the title or any unmarked part of the open button", and it sits
+/// R-G2PSX: "The summary card opens from the title or any unmarked part of the open button", and (R-2XVX8) it sits
 /// "just right of the sidebar", with a notch pointing back to the row. "A thin accent ring identifies a control while
-/// its help shows." On a selected row the ring uses the on-fill ink. Specified, over a running local
-/// session `b` beside the open session `a`: resting on b's title shows its card beside the sidebar, reporting the row's
-/// words `Running — open this session`, with the accent ring painted at b's open control's own bounds with square
-/// corners and the notch drawn; the card paints exactly `Fix the widget`, `Running`, the agent line, Host
-/// `Local (this machine)`, Directory, Started, Last active (both times in the app's zone, pinned five hours west of
-/// UTC), `Click to open` and `⋯ For actions`, in that order; resting on the open row a's title shows a's card with its
-/// ring in the on-fill ink.
+/// its help shows." On a selected row the ring uses the on-fill ink. Specified, over a running local session `b` beside
+/// the open session `a`: resting on b's title shows its card beside the sidebar, reporting the row's words `Running —
+/// open this session`, with the accent ring painted at b's open control's own bounds with square corners and the notch
+/// drawn; the card paints exactly `Fix the widget`, `Running`, the agent line, Host `Local (this machine)`, Directory,
+/// Started, Last active (both times in the app's zone, pinned five hours west of UTC), `Click to open` and `⋯ For
+/// actions`, in that order; resting on the open row a's title shows a's card with its ring in the on-fill ink.
 #[gpui::test]
 fn a_rows_title_shows_its_summary_card_beside_the_sidebar_with_its_ring(cx: &mut TestAppContext) {
     let (_fake, cx) = open_rows(cx, &[local_session("a"), local_session("b")], false);
@@ -576,7 +575,7 @@ fn row_controls_show_help_beside_the_sidebar_with_a_ring(cx: &mut TestAppContext
     }
 }
 
-/// A compact row hides its last line, and SPEC.md points to the card for what it hides ("the directory in the row's
+/// A compact row hides its last line, and R-SEM24 points to the card for what it hides ("the directory in the row's
 /// hover summary card"; the Compact item says the folder is "shown on hover"); the old app showed the same card in
 /// either density. The card's words stay what the compact row's description said, so a screen reader still hears the
 /// hidden ended wording and cause. Specified, in compact mode, over a row `x` that exited with code 17 on the
@@ -679,7 +678,7 @@ fn wait_hover_delay(cx: &mut VisualTestContext) {
     test_support::redraw(cx);
 }
 
-/// SPEC.md, "Session list": the summary card appears "from the title or any unmarked part of the open button, in either
+/// R-G2PSX: the summary card opens "from the title or any unmarked part of the open button, in either
 /// density and on keyboard focus", and the old app showed it when Tab landed on the open button, after the same 300 ms
 /// as for the pointer, taking it down when focus left. Without it a keyboard user never sees the card, which is where
 /// the facts the row abbreviates are recorded in full, the directory above all. Specified, over the open session `a`

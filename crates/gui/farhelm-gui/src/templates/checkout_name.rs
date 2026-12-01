@@ -2,11 +2,11 @@
 //! numbered if taken" pill beside its label, and "(<base> is taken)" under it once the base was taken and the name moved
 //! on to a numbered one.
 //!
-//! SPEC.md, "Launch templates": "In a managed checkout the Name field shows the resolved name and a "From template ·
-//! numbered if taken" pill; an advanced name also shows "(<base> is taken)". Typing in Name or accepting `name:` makes it
-//! the user's exact name, removes the pill and disables numbering." Ported from the old launcher's
-//! `.launch-composer-name-policy` and `.launch-composer-name-taken` (`list/create_form.rs` and `assets/app.css` at
-//! reference commit `24bc0580`).
+//! R-DAS1X: "In a managed checkout a template-supplied base name shows resolved with a "From template · numbered if
+//! taken" pill". "An advanced (numbered) name also shows "(<base> is taken)". Typing in Name or accepting `name:` makes
+//! it the user's exact name and removes the pill", and "typing a name disables numbering". Ported from the old
+//! launcher's `.launch-composer-name-policy` and `.launch-composer-name-taken` (`list/create_form.rs` and
+//! `assets/app.css` at reference commit `24bc0580`).
 //!
 //! Everything is read from the launcher's draft while drawing: whether the name is a template's base
 //! ([`LaunchDraft::name_kind`], which typing clears), and whether the numbering moved past it (the checkout's

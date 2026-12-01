@@ -427,7 +427,7 @@ fn a_host_list_not_read_yet_says_it_is_loading(cx: &mut TestAppContext) {
     }));
 }
 
-/// Why this matters: a failed read is no evidence that a host went (SPEC.md: a failed registry refresh retains the
+/// Why this matters: a failed read is no evidence that a host went (R-7M61P: a failed registry refresh retains the
 /// hosts, a failed first read invents none), and the user must be told that what they see may be stale. Specified: a
 /// refresh that fails over listed hosts keeps every row under "Showing the last state this client read; the refresh
 /// failed: <error>"; a failed first read lists no rows and says "The hosts list could not be loaded: <error>".
@@ -541,7 +541,7 @@ fn every_row_is_an_item_of_the_hosts_list(cx: &mut TestAppContext) {
 }
 
 /// Why this matters: the heading's add button is the panel's own way to add a host, beside the host rail's Add host,
-/// and closing the dialog it opens must return focus to it on every platform (SPEC.md, "Opening and closing"), also on
+/// and closing the dialog it opens must return focus to it on every platform (R-DK175), also on
 /// macOS, where the click leaves the button unfocused. Specified: the heading draws a button named "Add host"; under
 /// macOS's click rule a click on it opens the Add host dialog, and Escape closes it with focus on the button.
 #[gpui::test]
@@ -565,7 +565,7 @@ fn the_headings_add_button_opens_add_host_and_gets_focus_back(cx: &mut TestAppCo
 
 // ---- Disclosure ----------------------------------------------------------------------------------------------------
 
-/// Why this matters: Details is how the user sees the evidence and remedies behind every phase (SPEC.md: it "reveals
+/// Why this matters: Details is how the user sees the evidence and remedies behind every phase (R-NBDPZ: it "reveals
 /// the version, identity, session count, remedies, diagnostics ... under every row"), it starts off and is never saved,
 /// and the sidebar keeps one panel so the choice survives a swap to Sessions and back. Specified: with the switch off no
 /// row shows details; one click turns it on for every row (the aliased host's destination first, then its version,
@@ -616,7 +616,7 @@ fn details_open_and_close_every_row(cx: &mut TestAppContext) {
 /// Why this matters: a failure must show its evidence without the user having to find the switch (the goal: a row
 /// "opens itself on a failure and shows remedies and diagnostics"), but only that row, and the global switch stays the
 /// user's. Specified: with Details off, a host whose last run failed opens with its details, a host whose Update is
-/// still running stays closed (SPEC.md: "While an update is running, its host row stays folded"), and the switch stays
+/// still running stays closed (R-0JGEP: "While an update is running, its host row stays folded"), and the switch stays
 /// off; once a later run of the failed host completes, its row closes.
 #[gpui::test]
 fn a_failed_run_opens_only_its_own_row(cx: &mut TestAppContext) {
@@ -749,13 +749,13 @@ fn painted(nodes: &[DriverNode]) -> String {
     lines.join(" ")
 }
 
-/// Why this matters: SPEC.md, "Topology": "the running row expands once to show the helm's steps ... The user may fold
-/// that run ... the inline status still says setting up ... and shows the step count, current step and elapsed time.
-/// Success folds the row". The drive of the first Add host port found a new host's row showing no progress at all.
-/// Specified: with Details off, a running setup opens its row with "Setup provisioning Running", each step named with
-/// its result word, and Collapse; the inline status in place of the phase words reads 1 of 3 steps done with the
-/// running step named; Collapse closes the row and leaves the status; the same run pushed again stays folded; its
-/// success takes the status and the steps away and the row stays closed, back to its phase words.
+/// Why this matters: R-ZCG2R: "the running row expands once to show the helm's steps", "the user may fold it", a folded
+/// run's "inline status still says setting up or uninstalling and shows the step count, the current step and the
+/// elapsed time", and "success folds the row". The drive of the first Add host port found a new host's row showing no
+/// progress at all. Specified: with Details off, a running setup opens its row with "Setup provisioning Running", each
+/// step named with its result word, and Collapse; the inline status in place of the phase words reads 1 of 3 steps done
+/// with the running step named; Collapse closes the row and leaves the status; the same run pushed again stays folded;
+/// its success takes the status and the steps away and the row stays closed, back to its phase words.
 #[gpui::test]
 fn a_running_setup_opens_its_row_once_and_collapse_folds_it(cx: &mut TestAppContext) {
     let running = setup_run(
@@ -846,7 +846,7 @@ fn a_running_setup_opens_its_row_once_and_collapse_folds_it(cx: &mut TestAppCont
     );
 }
 
-/// Why this matters: SPEC.md, "Topology": "failure opens it for the step and its reason", whatever the user folded, and
+/// Why this matters: R-ZCG2R: "Failure opens the row for the step and its reason", whatever the user folded, and
 /// the drive of the first Add host port found a failed setup's reason ("disk full") shown nowhere. Specified: a running
 /// setup the user folded, once pushed failed with its step's reason and the run's message, opens its row with
 /// "Setup provisioning Failed", the failed step named "Failed", its reason and the run's message under the steps, and
@@ -908,7 +908,7 @@ fn a_failed_setup_opens_its_row_with_the_step_and_the_reason(cx: &mut TestAppCon
     assert!(!details(&nodes, 3).is_empty(), "the row's details show too");
 }
 
-/// Why this matters: SPEC.md, "Topology": Prepare snapshot shows "with the explanation **Only the first time, and then
+/// Why this matters: R-B2292: Prepare snapshot shows "with the explanation **Only the first time, and then
 /// at most once every 24 hours or after Farhelm updates.** The explanation stays visible while waiting", a wait long
 /// enough to make the user wonder whether every new host costs it. Every other step's explanation belongs to the
 /// setup's confirmation, and the old panel left it out of the step list (`progress_step_explanation`). Specified: in
@@ -1011,7 +1011,7 @@ fn panel_renders(cx: &mut VisualTestContext) -> usize {
     cx.update(|_, cx| crate::render_count::count("hosts-panel", cx))
 }
 
-/// Why this matters: the elapsed time is measured by the client (SPEC.md: "client-measured elapsed time"), and it must
+/// Why this matters: the elapsed time is measured by the client (R-0JGEP: "client-measured elapsed time"), and it must
 /// keep counting on its own while nothing else changes, in an inactive window (often still on screen) and under
 /// reduced motion too, where no pulse redraws the panel. The ticker's one-second clock, which the panel holds while a
 /// run's time shows, is the only thing that redraws it then, so this reads what the window last drew rather than
@@ -1136,7 +1136,7 @@ fn main_snapshot(runs: &[ProvisioningView]) -> Vec<CollectionState> {
 }
 
 /// Why this matters: the panel keeps a run's first sight from the moment the run is pushed, whether or not Hosts shows
-/// (that is what its store subscription is for), because SPEC.md's elapsed time counts the run, not how long the panel
+/// (that is what its store subscription is for), because R-0JGEP's elapsed time counts the run, not how long the panel
 /// has been open; and what it keeps belongs to one UI session, so a reset starts it over, as the old app's reload did.
 /// Specified: with Sessions showing, a setup pushed running and 5 seconds later Hosts pressed shows the row open with
 /// "0:05"; after Collapse and a reset that brings the same run back, the row is open again and reads "0:00".
@@ -1242,7 +1242,7 @@ fn hiding_hosts_stops_the_setup_pulse(cx: &mut TestAppContext) {
 }
 
 /// Why this matters: Hosts also gives way to Sessions without its own control being pressed: a host choice on the rail
-/// returns to Sessions (SPEC.md: "All or a host avatar returns to Sessions"), and so does a reset, which starts the
+/// returns to Sessions (R-84SW3: "All or a host avatar returns to Sessions"), and so does a reset, which starts the
 /// sidebar's state over. Either must let go of the pulse too, the first through the sidebar's other hiding path and the
 /// second through the panel's own following of the UI session. Specified: with a setup running and Hosts showing, a
 /// click on the rail's All shows Sessions and no tick follows; then, with Hosts shown again, a reset that brings the
@@ -1278,7 +1278,7 @@ fn a_host_choice_and_a_reset_stop_the_setup_pulse_too(cx: &mut TestAppContext) {
 // ---- The local host ------------------------------------------------------------------------------------------------
 
 /// Why this matters: on the helm's own machine the panel never installs a supervisor, and until one exists the local
-/// host must appear with what to do, "not as a phantom unreachable host" (SPEC.md, "Topology"): reopen the Farhelm app,
+/// host must appear with what to do, "not as a phantom unreachable host" (R-8E43S): reopen the Farhelm app,
 /// which starts that machine's supervisor. Nothing else opens this row (no run fails, nothing is refused), so it has to
 /// open itself, with the user's Details switch left off. Specified: with Details off, the local host with no
 /// supervisor is "Local (this machine)" reading "Unreachable, retrying", and its row is open with the helm's dial
@@ -1317,7 +1317,7 @@ fn the_local_host_without_a_supervisor_opens_its_row_to_say_what_to_do(cx: &mut 
 // ---- Host text -----------------------------------------------------------------------------------------------------
 
 /// Why this matters: a host's name, its builds and its errors come from the host or the helm, and a hidden or
-/// direction-changing character in one must show as itself everywhere it is drawn and named (SPEC.md, 2026-10-10), or
+/// direction-changing character in one must show as itself everywhere it is drawn and named (R-07RYQ), or
 /// a name could pose as another host and an error could reorder the words around it. Specified: for every string of
 /// the spoofing corpus as a host's alias and as its connection error, the row's name and the detail line show the
 /// escaped spelling, never the raw one.
@@ -1358,7 +1358,7 @@ fn host_text_is_drawn_escaped(cx: &mut TestAppContext) {
 // ---- Revealing a host ----------------------------------------------------------------------------------------------
 
 /// Why this matters: the attention list's Details opens Hosts "with that host's row in view and its menu button
-/// focused" (SPEC.md, "Session list"), which only the panel can do, since it alone draws the row; and a reveal that
+/// focused" (R-QSNZS), which only the panel can do, since it alone draws the row; and a reveal that
 /// outlives its row must not land on a later host that reuses the id. Specified: in a short window over thirty hosts,
 /// revealing the last one focuses its menu toggle and scrolls it into the panel's visible part, with the Details switch
 /// still off and no menu open; revealing a host the registry does not list changes nothing, and nothing happens either

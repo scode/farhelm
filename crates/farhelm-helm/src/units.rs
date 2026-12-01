@@ -83,7 +83,7 @@ pub struct SupervisorUnitInputs<'a> {
 /// that session, or closing that tab, would then make the supervisor signal
 /// itself. A supervisor systemd manages never legitimately belongs to
 /// a session, so stripping them costs nothing. This covers only supervisors
-/// started through this unit; SPEC_impl.md records the limit.
+/// started through this unit; R-FF6BP records the limit.
 ///
 /// Fails when any path cannot cross a text boundary faithfully (see
 /// [`path_text`]), the Farhelm program path contains `$`, or a `PATH`

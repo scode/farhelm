@@ -11,9 +11,10 @@ maintainer comments on, or edits, wording you drafted for this site.
 
 ## What the site is not
 
-NOTE: This is not reference documentation, and it is not a copy of the specs. `SPEC.md` and `SPEC_impl.md` stay the
-authority on behavior. A page must agree with them, but it explains what the behavior means for the person using Farhelm
-rather than restating the spec. Complete reference material (every flag, every field) is out of scope for now.
+NOTE: This is not reference documentation, and it is not a copy of the specs. The module spec tree (the product spec
+under `CONTRACT/`, and each module's `CONTRACT.md` and `INTERNALS.md`) stays the authority on behavior. A page must
+agree with it, but it explains what the behavior means for the person using Farhelm rather than restating the spec.
+Complete reference material (every flag, every field) is out of scope for now.
 
 ## The Overview page is the maintainer's
 

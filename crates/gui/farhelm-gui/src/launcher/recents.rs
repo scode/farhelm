@@ -1,9 +1,9 @@
 //! Recent setups, without GPUI: which of the chosen host's earlier launches the launcher offers again, in what order, and
 //! the words a row says about one.
 //!
-//! SPEC.md, "Creation" ("Recent setups: the helm remembers bounded successful agent-launch combinations and used folders
-//! per target-install identity. A recent row fills every saved choice and destination ... Recent-setup rows appear only
-//! when the current filter actually matches history"). Ported from the old launcher's `ranked_recents`,
+//! R-5QZ93 ("The helm remembers bounded lists of successful agent-launch combinations and used folders per
+//! target-install identity"), R-Q6GC6 ("A recent row fills every saved choice and destination") and R-CHJ9S (the Recent
+//! group appears only with matches for the current filter). Ported from the old launcher's `ranked_recents`,
 //! `matching_recents`, `destination_recents`, `canonical_destination`, `launch_destination`, `recent_destination_label`
 //! and the `selection_summary` family (`launch_composer.rs` at reference commit `24bc0580`), with their tests. Here's the
 //! TLDR:
@@ -117,7 +117,7 @@ pub fn setup_key(entry: &LaunchHistoryEntry) -> SetupKey {
 }
 
 /// `selection` as the helm reads it: the permission it would launch with, and no workspace trust (a recent setup's
-/// historical trust is ignored: SPEC.md, "A recent setup's historical trust value is ignored").
+/// historical trust is ignored: R-QGM1Z, "its historical trust value is ignored").
 fn normalized(selection: &LaunchSelection) -> LaunchSelection {
     LaunchSelection {
         permissions: selection.harness.request_permission(selection.permissions),
@@ -275,7 +275,7 @@ pub fn placement(
 }
 
 /// The folder `history` makes its host's default for New: where the newest launch into a plain folder started, else
-/// `~` (SPEC.md, "Working directory"). A launch into a fresh managed checkout does not count, nor does one into a
+/// `~` (R-FB2G4). A launch into a fresh managed checkout does not count, nor does one into a
 /// disposable environment, whose folder belongs to that environment. The helm lists launches newest first.
 pub fn remembered_folder(history: &LaunchHistoryReply) -> String {
     history

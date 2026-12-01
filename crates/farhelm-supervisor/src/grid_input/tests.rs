@@ -144,7 +144,7 @@ fn every_key_encodes_as_the_key_table_says() {
     assert!(compared > 90_000, "only {compared} comparisons");
 }
 
-/// SPEC.md promises Shift+Enter inserts a newline in agents: ESC CR, and in one
+/// R-69Y1W promises Shift+Enter inserts a newline in agents: ESC CR, and in one
 /// write, since programs that tell a lone Escape apart by read boundary (Codex)
 /// read a split pair as Escape then Enter. One message's bytes are one `Input`
 /// frame of at most `ATOMIC_INPUT` bytes, which the host offers to the pty in
@@ -165,7 +165,7 @@ fn shift_enter_is_esc_cr_in_one_atomic_input_frame() {
     assert_eq!(enter(modifiers::SHIFT | modifiers::CTRL), b"\r");
 }
 
-/// Escape is a lone ESC (SPEC.md's other promised key), and Alt+Escape two.
+/// Escape is a lone ESC (the other promised key, R-Y35VV), and Alt+Escape two.
 #[test]
 fn escape_is_one_esc() {
     let escape = |mods| encode(&key("Escape", "Escape", 27, mods), &plain(), SIZE);

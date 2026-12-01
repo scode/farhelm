@@ -98,8 +98,8 @@ fn the_wiggle_follows_the_old_keyframes_eased_out_over_900_ms() {
     );
 }
 
-/// Why this matters: SPEC.md, "Managed checkouts": "Only the client that issued a session Delete plays an archive cue,
-/// and only when the host confirms that a checkout moved", and the ticker drives it. Specified: b's Delete answered
+/// Why this matters: R-Z7E2H: "only the client that issued a session Delete plays an archive cue, and only when the
+/// host confirms that a checkout moved", and the ticker drives it. Specified: b's Delete answered
 /// with the helm's archived outcome starts the wiggle upright; each ticker tick turns the can as `wiggle_angle` says;
 /// after 900 ms it has ended, the can is upright again and the button holds no ticker handle.
 #[gpui::test]
@@ -206,10 +206,10 @@ fn nothing_but_a_confirmed_archive_wiggles(cx: &mut TestAppContext) {
     assert_eq!(turn(cx), None, "a disappearance");
 }
 
-/// Why this matters: SPEC.md: "Reduced motion skips both parts", and the old cue played nothing for a button that was
-/// not drawn. Specified: under reduced motion an archived answer starts no wiggle and holds no ticker handle; with motion back
-/// but the Hosts panel shown in the list's place, so the Trash button is not drawn, an archived answer starts none
-/// either, and none plays once the list, and the button, are back.
+/// Why this matters: R-Z7E2H: "reduced motion skips the whole cue", and the old cue played nothing for a button that
+/// was not drawn. Specified: under reduced motion an archived answer starts no wiggle and holds no ticker handle; with
+/// motion back but the Hosts panel shown in the list's place, so the Trash button is not drawn, an archived answer
+/// starts none either, and none plays once the list, and the button, are back.
 #[gpui::test]
 fn reduced_motion_or_a_hidden_button_plays_nothing(cx: &mut TestAppContext) {
     let (mut fake, cx) = opened(cx);
@@ -251,7 +251,7 @@ fn reduced_motion_or_a_hidden_button_plays_nothing(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_archive_while_sessions_are_marked_plays_nothing(cx: &mut TestAppContext) {
     let (mut fake, cx) = opened(cx);
-    // SPEC.md's toggle gesture on this platform: Cmd+click on macOS, Ctrl+click elsewhere.
+    // R-XMZWD's toggle gesture on this platform: Cmd+click on macOS, Ctrl+click elsewhere.
     let toggle = cx.update(|_, cx| Modifiers::secondary_key(cx));
     let row = test_support::center(cx, "session-row-a");
     cx.simulate_click(row, toggle);

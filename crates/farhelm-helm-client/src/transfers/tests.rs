@@ -234,7 +234,7 @@ async fn a_stat_answer_without_an_open_hint_or_size_decodes_as_absent() {
 
 /// A click always asks the helm for its native save (the desktop app never takes the bytes itself), with `open` only
 /// for the modifier-click, and the saved path comes back with what came of opening. An open that failed is still a
-/// successful save: SPEC_impl.md says opening can never turn a save into a failed download.
+/// successful save: R-NQW57 says opening can never turn a save into a failed download.
 #[tokio::test]
 async fn download_asks_for_the_native_save_and_reports_the_open_outcome() {
     bounded(async {

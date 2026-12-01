@@ -1,13 +1,13 @@
 //! The host rail's expansion: whether the rail is its collapsed 56 pixels or its expanded 220, how that choice is
 //! saved, and how much of the window the expanded rail takes from the main pane.
 //!
-//! SPEC.md, "Session list": the Expand control "expands the whole rail, its foot included, to 220px beside the session
-//! list", "Expansion is a helm preference that every client shares, so a window opens with the rail as it was last
-//! left; a helm that has none starts collapsed", and "Expanding the rail adds 164px to the sidebar's shown width and
-//! takes that space from the main pane". Ported from the old app's `assets/sidebar-width.js` (`storedRailOpen`,
-//! `shownWidth`, `mountRailToggle`) and the stylesheet's `--host-rail-width` rules at reference commit `24bc0580`; the
-//! old app kept the choice per device in `localStorage`, and the maintainer decided on 2026-11-13 that it becomes the
-//! helm's `host_rail_open` preference, starting unset, with nothing carried over.
+//! R-JNBM8: the Expand control "expands the whole rail, its foot included, to 220px beside the session list"; R-2G9MF:
+//! rail expansion is a helm preference shared by every client, so a window opens with the rail as last left, and a helm
+//! with none starts collapsed; and R-WDYX3: "Expanding the rail adds 164px to the sidebar's shown width and takes that
+//! space from the main pane". Ported from the old app's `assets/sidebar-width.js` (`storedRailOpen`, `shownWidth`,
+//! `mountRailToggle`) and the stylesheet's `--host-rail-width` rules at reference commit `24bc0580`; the old app kept
+//! the choice per device in `localStorage`, and the maintainer decided on 2026-11-13 that it becomes the helm's
+//! `host_rail_open` preference, starting unset, with nothing carried over.
 //!
 //! - **The preference row decides.** The rail is expanded exactly while the helm stores `host_rail_open` true; unset,
 //!   false, or no preference row at all is collapsed. The list keeps no copy of it: [`Expansion::shown`] reads the store
@@ -16,9 +16,8 @@
 //!   `PUT /api/preferences` naming only `host_rail_open`, queued and saved under the preference row's key
 //!   ([`super::super::queued_preference`]), shown as the choice waiting or being saved and as the stored value at every
 //!   other moment; a press while another preference write is in flight waits for it. A refused write is logged and
-//!   shows nothing. A refusal of the latest write returns the rail to what the helm stores (SPEC.md, "Errors and
-//!   diagnostics"). The parity file records it as a deviation
-//!   (`docs/gpui/parity/sidebar-and-session-view.md`, "Deviations from the old app").
+//!   shows nothing. A refusal of the latest write returns the rail to what the helm stores (R-WTXW1). The parity file
+//!   records it as a deviation (`docs/gpui/parity/sidebar-and-session-view.md`, "Deviations from the old app").
 //! - **The stored width keeps its meaning.** Expanding adds [`EXTRA`] to the width the sidebar shows, never to the
 //!   stored one; `crate::sidebar` has the rule.
 //!

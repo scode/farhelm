@@ -362,9 +362,9 @@ fn a_containers_menu_offers_delete_container_in_its_own_words(cx: &mut TestAppCo
     assert_eq!(answers(cx), ["Cancel", "Delete container"]);
 }
 
-/// Why this matters: SPEC.md, "Opening and closing": "A risky action that cannot be undone starts on Cancel", and a
-/// machine's deletion destroys everything in it. The old dialog started on its Delete, so a habitual Enter deleted the
-/// machine; this pins SPEC's start for every provider, where an SSH host's Remove, which only forgets the entry, keeps
+/// Why this matters: R-4PAGG: a prompt that warns of an unexpected risk starts on Cancel, and a machine's deletion
+/// destroys everything in it. The old dialog started on its Delete, so a habitual Enter deleted the machine; this
+/// pins that start for every provider, where an SSH host's Remove, which only forgets the entry, keeps
 /// focus on Remove (`hosts/remove/tests.rs`, `remove_asks_naming_the_host_its_destination_and_what_removal_keeps`).
 ///
 /// Specified: for `gpubox` (Delete sandbox) and `crate-1` (Delete container) in turn, the menu's Delete opens the
@@ -655,8 +655,8 @@ fn the_rows_resume_sends_the_hosts_resume_and_a_late_answer_is_no_failure(cx: &m
     );
 }
 
-/// Why this matters: SPEC.md, "Topology": a Suspend shows "Suspending…" "with a spinner and how long ago Tensorlake was
-/// asked", and a Resume the same, so a user watching a slow provider can tell a change still waiting from one that
+/// Why this matters: R-6HA0W: a Suspend shows "Suspending…" with a spinner and how long ago Tensorlake was asked, and
+/// a Resume the same (R-8AHAF), so a user watching a slow provider can tell a change still waiting from one that
 /// stalled; the count must move with nothing pushed, under reduced motion too, where only the panel's one-second clock
 /// redraws it.
 ///
@@ -704,7 +704,7 @@ fn a_changing_row_counts_the_seconds_since_farhelm_asked(cx: &mut TestAppContext
     assert!(drawn.contains("asked Tensorlake 13 s ago"), "{drawn}");
 }
 
-/// Why this matters: SPEC.md, "Topology": a changing machine shows its words "with a spinner" until the provider
+/// Why this matters: R-6HA0W, R-8AHAF: a changing machine shows its words "with a spinner" until the provider
 /// confirms, which here is the shared pulse on the row's dot; the ticker's rule is that a view holds the pulse only
 /// while it draws a pulsing mark, and never under reduced motion, where the dot stays still.
 ///
@@ -794,7 +794,7 @@ fn a_connected_sandbox_offers_no_resume(cx: &mut TestAppContext) {
     assert_eq!(label(cx, "host-menu-resume"), None);
 }
 
-/// Why this matters: SPEC.md, "Creation": Suspend and Resume are not changes to the host registry, refused only while
+/// Why this matters: R-0762X, R-ETMN8: Suspend and Resume are not changes to the host registry, refused only while
 /// this window's own launch targets or wakes that same host, and launches on other hosts proceed beside them; the
 /// registry exclusion that holds a host's setup or removal during any launch must not hold a Resume.
 ///
@@ -814,7 +814,7 @@ fn a_launch_elsewhere_does_not_hold_resume(cx: &mut TestAppContext) {
 }
 
 /// Why this matters: the attention list's working rows and the rail's ring are for setup, Update and uninstall only
-/// (SPEC.md, "Session list"), and the old attention list treated an explicit lifecycle request as routine work, so a
+/// (R-7PNC1, R-X5SGW), and the old attention list treated an explicit lifecycle request as routine work, so a
 /// Resume in flight must neither add a working row, which would also hide a problem behind it, nor ring the rail.
 ///
 /// Specified: in the main window, with suspended `gpubox` in the rail, a Resume from the Hosts panel is in flight on
@@ -891,7 +891,7 @@ fn hold_launch(cx: &mut VisualTestContext) {
 }
 
 /// Why this matters: Suspend freezes every process on the machine, so it may go at once only when Farhelm knows no
-/// agent there is working (SPEC.md, "Topology": a connected host after the activity read and a complete listing with
+/// agent there is working (R-0QQ0X: a connected host after the activity read and a complete listing with
 /// conclusive non-working statuses); the old Hosts panel read the host's own listing for that, never the pushed one. A
 /// Suspend routinely outlasts the helm's reply bound, so its 504 must not read as a failure, and the request is the
 /// host's, on its key.
@@ -1065,7 +1065,7 @@ fn the_menus_suspend_shows_a_refusal_in_the_refusal_dialog(cx: &mut TestAppConte
     );
 }
 
-/// Why this matters: SPEC.md asks for "a connected host after the activity read": a host that disconnects while the
+/// Why this matters: R-0QQ0X asks for "a connected host after the activity read": a host that disconnects while the
 /// read is out proves nothing about the agents the read listed, even when it lists none, and a check made only at the
 /// click would miss it (the old e2e "an empty cached listing asks when the host disconnects during the read").
 ///
@@ -1139,9 +1139,9 @@ fn the_suspend_question_follows_its_host(cx: &mut TestAppContext) {
     assert!(!any_open(cx), "the question closed with its host");
 }
 
-/// Why this matters: a question never opens over what the user turned to while the read was out (SPEC.md, "Keyboard
-/// focus"), and dropping the Suspend silently would leave the user wondering what their press did; Uninstall's late
-/// plan says so under the row, and Suspend follows it.
+/// Why this matters: a question never opens over what the user turned to while the read was out (R-V4P1S), and
+/// dropping the Suspend silently would leave the user wondering what their press did; Uninstall's late plan says so
+/// under the row, and Suspend follows it.
 ///
 /// Specified: with `gpubox`'s Suspend read out, a key press moves the user on; the read's answer, a running session,
 /// opens nothing and sends nothing, and the row reads "Farhelm checked this host's sessions after you moved on. Choose
@@ -1163,7 +1163,7 @@ fn a_suspend_read_after_the_user_moved_on_says_so(cx: &mut TestAppContext) {
     );
 }
 
-/// Why this matters: SPEC.md, "Creation": Suspend and Resume are not changes to the host registry, refused only while
+/// Why this matters: R-0762X, R-ETMN8: Suspend and Resume are not changes to the host registry, refused only while
 /// this window's own launch targets or wakes that same host, and launches on other hosts proceed beside them; the
 /// registry exclusion that holds a host's setup or removal during any launch must not hold a Suspend.
 ///

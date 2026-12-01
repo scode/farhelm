@@ -1,7 +1,7 @@
 //! The text input, over GPUI Kit's single-line `Input`; for a field that must keep pasted line breaks, Kit's
 //! multi-line `Textarea` held to one row; and for multi-line text, Kit's `Textarea` growing with its text up to a cap.
 //!
-//! Kit supplies the hard part (editing, selection, undo, input methods), which is why SPEC_impl.md keeps Kit for text
+//! Kit supplies the hard part (editing, selection, undo, input methods), which is why R-BN6N3 keeps Kit for text
 //! inputs. Two things are Farhelm's: the label and hover help every control must have, and Kit's built-in right-click
 //! menu, which is turned off because the old app's release builds had no right-click menu on text (the GPUI
 //! migration's browser behaviors survey, `docs/gpui/browser-behaviors.md` at commit `b97cd023`, since removed; item B1). The only ways to get an input's state are [`TextInputState::new`],
@@ -20,7 +20,7 @@
 //! Kit's single-line input drops line breaks. Its `InputState` removes every `\n` and `\r` from whatever is inserted
 //! (typing, an input method, a paste, `set_text`; `normalize_input` and `insert_clipboard` in gpui-base 0.9.1), and
 //! offers no hook to keep them: its paste hook can only swallow a paste or let Kit insert it, stripped. That is right
-//! for a filter, and wrong for a field whose value a supervisor judges. SPEC.md refuses a supplied session title that
+//! for a filter, and wrong for a field whose value a supervisor judges. R-EGXWB refuses a supplied session title that
 //! holds a newline, and the old Rename field was a one-row textarea precisely so that a pasted line feed reached the
 //! supervisor, which refuses it, rather than being repaired by the client (`rename.rs` at reference commit
 //! `24bc0580`).
@@ -41,7 +41,7 @@
 //! maintainer on 2026-11-13); instead the box grows with its text, from the rows its caller starts it at to
 //! [`GROWING_MAX_ROWS`], and then scrolls. Lines wrap softly at the box's width. Enter and Shift+Enter type a line
 //! break; it reports no [`TextInputEvent::Submitted`], so an editor saves it with its Save. Tab moves focus, as it did
-//! out of the old textarea; a tab character pasted or set into the value stays in it, as do line breaks (SPEC.md for
+//! out of the old textarea; a tab character pasted or set into the value stays in it, as do line breaks (R-FFS9P for
 //! the template prompt: "Newline and tab remain editable").
 //!
 //! NOTE: A tab character advances to the next stop two spaces apart, Kit's default, where the old textarea used the
@@ -56,17 +56,16 @@
 //!
 //! Enter's event comes from Kit's binding, which runs on every auto-repeat, so a held Enter submits again on each
 //! repeat. The field does not drop those repeats, since that would change every editor at once: one that saves through
-//! the operation store is refused while its save is in flight, which covers the Rename editor, and SPEC.md's "Repeated
-//! or composing Enter cannot answer" a question is the prompt's, not this field's. It says instead which Enter was a
+//! the operation store is refused while its save is in flight, which covers the Rename editor, and R-9K1CK (a held or
+//! composing Enter never answers a new question) is the prompt's, not this field's. It says instead which Enter was a
 //! repeat ([`TextInputEvent::Submitted`]'s `held`), so an owner whose main action must run once per press (the
 //! launcher's: "A held Enter never launches") skips the held ones, as the checkbox, the radio group and the select skip
 //! held keys.
 //!
-//! Only a key-down says whether it was held, and Kit's binding runs before any key listener sees it (SPEC_impl.md,
-//! "GPUI cookbook: traps", "Key bindings beat key listeners"). [`TextInput`] records the Enter key-down as it passes
-//! the field's wrapper, after Kit has emitted its event; the event reaches the owner's subscription only when GPUI
-//! flushes effects after the whole keystroke ("Effects flush only after the outermost update returns"), and reads the
-//! record then.
+//! Only a key-down says whether it was held, and Kit's binding runs before any key listener sees it (R-RP3S2, "Bindings
+//! beat listeners"). [`TextInput`] records the Enter key-down as it passes the field's wrapper, after Kit has emitted
+//! its event; the event reaches the owner's subscription only when GPUI flushes effects after the whole keystroke
+//! ("Effects flush only after the outermost update returns"), and reads the record then.
 //!
 //! NOTE: Shift+Enter in the field that keeps line breaks is turned into a plain Enter at the action, which then stops
 //! the keystroke, so no key listener sees its key-down. It is reported as not held, a held one included. No owner of
@@ -75,16 +74,16 @@
 //! ## Up and Down
 //!
 //! Kit binds Up and Down in its input context to its own caret moves, and its single-line field then does nothing with
-//! them, so the keys stop at the field and never reach its ancestors (SPEC_impl.md, "GPUI cookbook: traps", "Kit
-//! details"). A field that drives a list beside it (the quick switcher's search, whose arrows choose a result while
-//! typing stays in the field) takes them with [`TextInput::on_vertical`], which catches Kit's two actions on their way
-//! down to the field, before Kit's own handler runs, and hands them to the field's owner instead. Kit's action types
-//! stay inside this module, as its event type does.
+//! them, so the keys stop at the field and never reach its ancestors (R-F0DP6). A field that drives a list beside it
+//! (the quick switcher's search, whose arrows choose a result while typing stays in the field) takes them with
+//! [`TextInput::on_vertical`], which catches Kit's two actions on their way down to the field, before Kit's own handler
+//! runs, and hands them to the field's owner instead. Kit's action types stay inside this module, as its event type
+//! does.
 //!
 //! ## The sequence prefix
 //!
 //! A text field keeps the quick-launch sequence prefix, Cmd+X on a Mac and Ctrl+Shift+X on Linux, as its own key
-//! (`crate::actions`, `TEXT_FIELD_KEYS`), except that SPEC.md has the session launcher's fields begin a sequence with
+//! (`crate::actions`, `TEXT_FIELD_KEYS`), except that R-NJ651 has the session launcher's fields begin a sequence with
 //! it when nothing is selected ("In the launcher's own text fields it starts a sequence only when no text is selected;
 //! with a selection it keeps Cut"). [`TextInput::on_unselected_prefix`] is that exception, for the launcher's fields
 //! alone. On a Mac the chord is Kit's Cut binding, so the field catches Kit's Cut action on its way down, before Kit's
@@ -264,7 +263,7 @@ impl TextInputState {
     }
 
     /// The field's focus handle, for a dialog whose focus starts in the field (the Rename editor's title field:
-    /// SPEC.md, "initial focus remains on the title field"), handed to the layer manager as the dialog's start. Kit
+    /// R-SA17S, "focus starts in the title field"), handed to the layer manager as the dialog's start. Kit
     /// tracks the field's focus itself, so this is the handle the field takes focus through; moving focus to it stays
     /// the focus coordinator's business, as for every handle.
     pub fn focus_handle(&self, cx: &App) -> FocusHandle {
@@ -346,7 +345,7 @@ impl TextInputState {
 
     /// Select the whole text, as Kit's own select-all does, so the next key the user types replaces it: for a dialog
     /// that opens on a value the user is likely to replace rather than edit (the Rename editor's naming mode, which
-    /// SPEC.md has open with "The actual created name ... focused and fully selected"). Not an edit: no change event.
+    /// R-GSGD4 has open with "The actual created name ... focused and fully selected"). Not an edit: no change event.
     pub fn select_all(&self, window: &mut Window, cx: &mut App) {
         match &self.0 {
             Field::Line(input) => input.update(cx, |state, cx| state.select_all(window, cx)),

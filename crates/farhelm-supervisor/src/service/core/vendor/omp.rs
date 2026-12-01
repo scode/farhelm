@@ -5,8 +5,7 @@ use super::super::*;
 
 impl Supervisor {
     /// Tell the user, on the session, that this OMP launch's reports cannot
-    /// be accepted because its reporter does not match this build (SPEC.md,
-    /// Status).
+    /// be accepted because its reporter does not match this build (R-KX083).
     ///
     /// Only the two definitive refusals call this: the launch's recorded
     /// reporter is not the current one, or the installed file is there with

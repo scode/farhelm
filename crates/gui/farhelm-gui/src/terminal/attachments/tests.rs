@@ -1,7 +1,7 @@
 //! The attachments' contract, against the helm client's fake terminal and fake transfers: which flavor of a paste wins,
 //! what a pasted or dropped file or image is uploaded as, when and how its host path is typed, what the strip says
 //! while uploads run and after they fail, what a terminal that is not live refuses, and what a terminal that goes away
-//! leaves behind. One test per sentence of SPEC.md's "Attachments", ported from the old app's
+//! leaves behind. One test per sentence of `CONTRACT/attachments.md`, ported from the old app's
 //! `crates/farhelm-ui/src/attachments.rs` tests, `crates/farhelm-ui/js-tests/clipboard-name.test.js`,
 //! `e2e/tests/terminal-attachments.spec.ts` and the attachment cases of `e2e/grid-client/grid-attach.spec.ts` (each test
 //! names the cases it replaces).
@@ -651,7 +651,7 @@ fn a_pasted_image_is_uploaded_under_a_generated_name(cx: &mut TestAppContext) {
     let _held = h.upload(UploadSource::Bytes(b"jpeg bytes".to_vec()), "pasted-2.jpg");
 }
 
-/// SPEC.md: "pasted text that merely looks like a path is still text". Specified: a pasted absolute path is typed as a
+/// R-ZT4FW: "pasted text that merely looks like a path is still text". Specified: a pasted absolute path is typed as a
 /// paste, and nothing is uploaded or shown. Replaces the old spec's "pasted text that looks like a path arrives as
 /// text, with nothing uploaded".
 #[gpui::test]
@@ -665,7 +665,7 @@ fn pasted_text_that_looks_like_a_path_is_typed(cx: &mut TestAppContext) {
 
 // ---- Paste via file upload ------------------------------------------------------------------------------------------
 
-/// Paste via file upload's chord on this platform (SPEC.md, "Attachments"): Shift+Cmd+V on a Mac, Ctrl+Alt+V on Linux.
+/// Paste via file upload's chord on this platform (R-MV5XQ): Shift+Cmd+V on a Mac, Ctrl+Alt+V on Linux.
 const PASTE_VIA_FILE_UPLOAD: &str = match THIS_PLATFORM {
     Platform::Mac => "cmd-shift-v",
     Platform::Linux => "ctrl-alt-v",
@@ -798,7 +798,7 @@ fn paste_via_file_upload_into_a_terminal_that_is_not_live_is_refused_visibly(
     );
 }
 
-/// SPEC.md rejects directories visibly in v1, and the failure to guard against is quietly typing the folder's path
+/// R-9A5T9 rejects directories visibly in v1, and the failure to guard against is quietly typing the folder's path
 /// instead. Specified: a pasted directory beside the text of its path uploads nothing and types nothing, and a line
 /// names the directory and says it was not uploaded. Replaces the paste half of the old spec's "a dropped directory is
 /// rejected visibly, uploading nothing and pasting nothing".
@@ -818,12 +818,11 @@ fn a_pasted_directory_is_refused_visibly(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md: "you can keep typing while it runs, and the path is inserted at whatever cursor position is current when
-/// the transfer completes". The program's cursor is wherever the user's typing left it, in whichever attachment is
-/// live then. Specified: a key typed while an upload runs goes to the program at once, the path follows it when the
-/// upload completes; and a path whose upload completes after a reconnect goes to the new attachment, not the one that
-/// was live at the paste. Replaces the old spec's "typing stays live during an upload, and the path lands at the cursor
-/// position it finds".
+/// R-FSQB0: "typing continues, and the path is inserted at the cursor position current when the transfer completes".
+/// The program's cursor is wherever the user's typing left it, in whichever attachment is live then. Specified: a key
+/// typed while an upload runs goes to the program at once, the path follows it when the upload completes; and a path
+/// whose upload completes after a reconnect goes to the new attachment, not the one that was live at the paste.
+/// Replaces the old spec's "typing stays live during an upload, and the path lands at the cursor position it finds".
 #[gpui::test]
 fn typing_goes_on_during_an_upload_and_the_path_lands_after_it(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -891,7 +890,7 @@ fn pasted_files_upload_one_at_a_time_and_a_failure_stops_none(cx: &mut TestAppCo
 }
 
 /// Every failure must be visible and say whether the file was definitely not attached or that this cannot be told
-/// (SPEC.md, "Attachments"), in the helm's own words where it sent some, drawn escaped and never read as a template.
+/// (R-EDBS2, R-632BV), in the helm's own words where it sent some, drawn escaped and never read as a template.
 /// Specified, one upload each: a refusal before publication (a 4xx) with its message, a server error with no words (its
 /// status, outcome unknown), a lost answer (unknown), a success without a path (the old "no usable path", unknown), a
 /// request that never reached the helm (not attached), and a local file that could not be read (not attached); none
@@ -999,7 +998,7 @@ fn an_upload_that_lands_with_no_live_terminal_shows_its_path(cx: &mut TestAppCon
 
 // ---- Not live ----------------------------------------------------------------------------------------------------------
 
-/// SPEC.md: an attachment must never disappear silently, and a terminal that is not live has nowhere to type a path.
+/// R-EDBS2: an attachment must never disappear silently, and a terminal that is not live has nowhere to type a path.
 /// The refusal is about the connection, so it must not outlive it, or it would sit on a working terminal. Specified: a
 /// file pasted while the stream reconnects uploads nothing and shows the not-connected refusal in the strip; text pasted
 /// then goes nowhere; once the terminal is live again the refusal goes. After the next lost link a dropped file is
@@ -1086,7 +1085,7 @@ fn a_drop_on_an_inert_terminal_is_refused_until_the_veil_lifts(cx: &mut TestAppC
 
 /// While its stream comes back, a terminal shows the reconnect card over its grid, and the card occludes the pointer,
 /// so a drop on it never reaches the pane's own drop target under it; without a target of its own the file would be
-/// lost without a word (SPEC.md: an attachment must never disappear silently). Specified: with the card drawn (the
+/// lost without a word (R-EDBS2: an attachment must never disappear silently). Specified: with the card drawn (the
 /// premise, checked), a file dropped on the card itself uploads nothing and the strip shows the not-connected refusal.
 #[gpui::test]
 fn a_drop_on_the_reconnect_card_is_refused(cx: &mut TestAppContext) {
@@ -1128,7 +1127,7 @@ fn two_dropped_files_are_typed_as_two_words_in_order(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md sends a drop to the terminal it lands on, a tab's included; the agent terminal beside it must not get the
+/// R-ZT4FW sends a drop to the terminal it lands on, a tab's included; the agent terminal beside it must not get the
 /// path. Specified: a file dropped on a tab's pane, with the agent terminal drawn beside it, is uploaded once and its
 /// path typed into the tab's stream only; a directory dropped there is refused in the tab's strip, the agent
 /// terminal's staying empty. Replaces the old spec's "a file dropped on a tab inserts its path in that tab, leaving the
@@ -1154,7 +1153,7 @@ fn a_drop_on_a_tab_reaches_only_that_tab(cx: &mut TestAppContext) {
     assert_eq!(lines_of(h.cx, &main), Vec::<String>::new());
 }
 
-/// SPEC.md rejects dropped directories visibly in v1. Specified: a dropped directory uploads nothing, types nothing,
+/// R-9A5T9 rejects dropped directories visibly in v1. Specified: a dropped directory uploads nothing, types nothing,
 /// and its line names it. Replaces the drop half of the old spec's "a dropped directory is rejected visibly, uploading
 /// nothing and pasting nothing".
 #[gpui::test]
@@ -1223,7 +1222,7 @@ fn the_strip_names_what_is_running_and_counts_what_waits(cx: &mut TestAppContext
 
 // ---- A terminal going away -------------------------------------------------------------------------------------------
 
-/// SPEC.md: an attachment must never disappear silently, and a closed tab takes its terminal with it. Specified: a tab
+/// R-EDBS2: an attachment must never disappear silently, and a closed tab takes its terminal with it. Specified: a tab
 /// closed while one dropped file uploads and another waits abandons the running request, and the session's agent
 /// terminal then shows a line for each: the running one's outcome cannot be told, the waiting one was never sent.
 /// Replaces the old spec's "uploads cut off by a reconnect are reported by the remounted terminal" (here a terminal
@@ -1342,8 +1341,8 @@ fn interrupted_upload_batches_use_the_first_nonempty_title(cx: &mut TestAppConte
     });
 }
 
-/// A reset of the window's connection retires its UI session and every terminal with it (SPEC_impl.md, "One failure
-/// path: the reset"), and an upload running then must neither go on unseen nor vanish (SPEC.md, "Attachments").
+/// A reset of the window's connection retires its UI session and every terminal with it (R-PFA82), and an
+/// upload running then must neither go on unseen nor vanish (R-EDBS2).
 /// Specified: breaking the channel while an upload runs retires the old UI session and abandons the request; once the
 /// channel is back, the session's new agent terminal shows the upload as cut off, its outcome not to be told.
 #[gpui::test]

@@ -95,7 +95,7 @@ fn band_words(cx: &mut VisualTestContext) -> Option<String> {
 
 // ---- Tests ---------------------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Managed checkouts": a checkout that could not be archived "must never be silent: Delete completes with a
+/// R-74JV4: a checkout that could not be archived "must never be silent: Delete completes with a
 /// visible notice that the checkout was not archived". Before the band the GPUI app played only the trash cue and
 /// dropped the notice. The band is the old `.delete-notice`, in its place under the status segments and above the
 /// rows, with the helm's words as they are and a Dismiss named and helped as the old one was. Specified: before b's
@@ -138,7 +138,7 @@ fn a_delete_whose_checkout_was_not_archived_shows_the_helms_words_in_the_band(
     );
 }
 
-/// A Delete with nothing to report must not put up an empty band: the band exists for the one outcome SPEC.md says
+/// A Delete with nothing to report must not put up an empty band: the band exists for the one outcome R-74JV4 says
 /// must be visible, and showing it for every Delete would bury that one. An archived checkout reports itself through
 /// the trash cue, not here. Specified: b's Delete answered with no body and c's answered with `archived` and no notice
 /// leave no band drawn.
@@ -185,7 +185,7 @@ fn a_later_notice_replaces_the_band_and_one_with_nothing_to_report_keeps_it(
     assert_eq!(band_words(cx).as_deref(), Some(ALSO_NOT_ARCHIVED));
 }
 
-/// SPEC.md, "Where focus rests": "whenever nothing holds focus it goes to the selected session's terminal", and "the
+/// R-S0XCJ: "whenever nothing holds focus it goes to the selected session's terminal", and "the
 /// last notice was dismissed" is named among the causes. Dismiss holds focus when it is pressed (on Linux a click
 /// focuses the control it lands on, the rule this test sets explicitly) and goes away with the band, so without the
 /// coordinator's recovery focus would be left on nothing, where keys reach no terminal. Specified: with the band
@@ -223,9 +223,9 @@ fn dismiss_takes_the_band_away_and_focus_goes_home_to_the_open_sessions_terminal
 }
 
 /// The band belongs to the UI session, as the rest of the list's per-session state does: what the user is looking at
-/// does not change what a Delete reported, but a reset starts the window over (SPEC_impl.md, "One failure path: the
-/// reset"), as the old app's reload did. Specified: with the band showing, opening c keeps it with the same words; a
-/// lost channel and a new snapshot (a new UI session) leave no band drawn.
+/// does not change what a Delete reported, but a reset starts the window over (R-XC6EG), as the old app's reload did.
+/// Specified: with the band showing, opening c keeps it with the same words; a lost channel and a new snapshot (a new
+/// UI session) leave no band drawn.
 #[gpui::test]
 fn the_band_survives_switching_sessions_and_a_reset_drops_it(cx: &mut TestAppContext) {
     let (mut fake, cx) = window(cx);
@@ -259,7 +259,7 @@ fn the_band_survives_switching_sessions_and_a_reset_drops_it(cx: &mut TestAppCon
     assert!(!drawn(cx, BAND_ID), "a reset drops the band");
 }
 
-/// SPEC.md, "Things changing underneath": "Focus follows the thing, not the position", and "Nothing closes a dialog,
+/// R-ZQ9X6: "Focus follows the thing, not the position", and R-2805S: "Nothing closes a dialog,
 /// menu, popup list or confirmation that it did not open". The old app closed an open row menu when the band moved it
 /// (`popover-header-movement.spec.ts`), which the foundations' parity file records as superseded; here the menu is a
 /// layer anchored to its button, and the band moving that button must leave it open beside it. Specified: with a's menu

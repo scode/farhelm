@@ -2,7 +2,7 @@
 //! fields and the requirements note, Ubuntu packages and Tunnels; and its answers, Delete, Cancel and Save, which
 //! Settings pins at the bottom of its dialog rather than letting them scroll with the fields.
 //!
-//! SPEC.md, "Topology": the editor replaces the list in place, and Settings pins its actions and refusal messages
+//! R-H6N07 and R-VZESP: the editor replaces the list in place, and Settings pins its actions and refusal messages
 //! above Close. The leave question opens over the dialog. Ported from the old app's `RecipeEditor`
 //! (`tensorlake/recipe_editor.rs` at reference commit `24bc0580`), with its words and the `.recipe-editor` rules in
 //! `app.css`, and shaped after this app's Credentials editor (`settings/credentials/editor.rs`), whose in-place pattern
@@ -114,9 +114,9 @@ const BASES: [(Base, &str, &str); 4] = [
     ),
 ];
 
-/// The custom-base note, the old words: what a base Farhelm builds on must provide (SPEC.md: "The custom-base note
-/// explains that the base must run systemd as its init system, allow passwordless sudo, be Ubuntu or Debian with apt,
-/// and include bash, curl and git").
+/// The custom-base note, the old words: what a base Farhelm builds on must provide (R-XSY62: "the custom-base note in
+/// the editor lists the full set of requirements (systemd as init, passwordless sudo, Ubuntu or Debian with apt, bash,
+/// curl and git)").
 const REQUIREMENTS: &str = "Farhelm builds on this base. It must boot systemd as its init system, let the sandbox user \
                             use sudo without a password, be Ubuntu or Debian with apt, and have bash, curl and git. The \
                             build checks these first and stops with the one that's missing.";
@@ -322,7 +322,7 @@ impl Editor {
         let baseline = existing.map_or_else(Draft::new_recipe, Draft::from_view);
         let name = Input::line(&baseline.name, window, cx);
         if existing.is_some() {
-            // SPEC.md: the name "never changes"; renaming means creating a new recipe.
+            // R-M101V: the name "never changes"; renaming means creating a new recipe.
             name.state.set_read_only(true, cx);
         }
         let tunnels: Vec<TunnelRow> = baseline
@@ -369,10 +369,10 @@ impl Editor {
     }
 
     /// Where focus starts when the editor opens. In Settings, Back, at the editor's top, so moving focus there brings
-    /// the top into view, Back included, even when the list it replaces was scrolled (SPEC.md: "In Settings the editor
-    /// opens at its top, including Back"); the old editor focused its title, a heading made focusable, and headings are
-    /// not controls here, so Back, the control right above it, takes its place. In Add host, Name, as the old editor
-    /// focused there.
+    /// the top into view, Back included, even when the list it replaces was scrolled (R-VZESP: "The editor opens
+    /// scrolled to its top, with Back beside its title"); the old editor focused its title, a heading made focusable,
+    /// and headings are not controls here, so Back, the control right above it, takes its place. In Add host, Name, as
+    /// the old editor focused there.
     pub(crate) fn start(&self, cx: &App) -> FocusHandle {
         match self.host {
             Host::Recipes(_) => self.back.clone(),
@@ -596,7 +596,7 @@ impl Editor {
 
     /// After a Save was asked: a started one locks the form, drops the last error and takes an unanswered inline Delete
     /// confirmation away, since the newer answer (a Save from Settings' close question or from the editor's own leave
-    /// question, say) wins over it (SPEC.md, "Opening and closing"); a busy key says so ([`Refused`]).
+    /// question, say) wins over it (R-2805S); a busy key says so ([`Refused`]).
     fn started(&mut self, started: Result<(), NotStarted>, cx: &mut Context<Self>) {
         self.refused.record(SAVE, &started);
         match started {
@@ -731,8 +731,8 @@ impl Editor {
                 // The old Save was `aria-disabled` while a saved recipe had no unsaved changes, and still saved when
                 // pressed.
                 .refused(this.saved.is_some() && !this.dirty(cx))
-                // Busy, not disabled, while saving, so a pressed Save keeps focus (SPEC_impl.md, "Drafts"); disabled
-                // while a delete is out, which has the busy look on Delete.
+                // Busy, not disabled, while saving, so a pressed Save keeps focus (R-7P3DR); disabled while a delete is
+                // out, which has the busy look on Delete.
                 .busy(this.saving)
                 .disabled(this.deleting)
                 .on_click(move |_, _, cx| {
@@ -779,7 +779,7 @@ fn caption(text: &'static str, cx: &App) -> gpui::Div {
 }
 
 /// A field's label (`label.checkout-root-label > span`), at 13 pixels in the secondary ink: smaller than the blocks'
-/// captions, as SPEC.md asks.
+/// captions.
 fn label(text: &'static str, edited: bool, cx: &App) -> gpui::Div {
     let palette = theme::palette(cx);
     crate::settings::editing::caption(text, edited.then_some(palette))

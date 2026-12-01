@@ -1,5 +1,5 @@
 //! A program's hyperlink's destination display: the panel next to the pointer that names where a terminal link
-//! really goes before a click opens it (SPEC.md's terminal links paragraph; the old app's `.terminal-link-target`,
+//! really goes before a click opens it (R-EFMN6; the old app's `.terminal-link-target`,
 //! `showLinkTarget` in terminal-links.js at the reference commit).
 //!
 //! A hyperlink a program emits (OSC 8) can underline text that differs from where it goes, so hovering it shows the
@@ -36,7 +36,7 @@ use super::files::ClickAction;
 use crate::host_text::{self, HostSentence, HostText};
 use crate::theme::{self, Palette, metrics};
 
-/// The line a warning shows for one reason. The wording is fixed by SPEC.md's terminal links paragraph; each says what
+/// The line a warning shows for one reason. The wording is fixed by R-GVP2M; each says what
 /// is wrong with the text in terms a user can check against it, not how the check works.
 const fn reason_line(reason: WarningReason) -> &'static str {
     match reason {
@@ -222,7 +222,7 @@ pub(super) fn message_frame(cx: &App) -> Div {
         .text_size(metrics::TEXT_SM)
 }
 
-/// The panel's view: one disclosure, as the grid model judged it when the hover started (SPEC.md: the warning is
+/// The panel's view: one disclosure, as the grid model judged it when the hover started (R-7ED6A: the warning is
 /// judged then and need not follow later redraws while the pointer rests).
 pub(crate) struct DisclosureView {
     host: HostText,
@@ -234,7 +234,7 @@ pub(crate) struct DisclosureView {
     /// The loud form, when the grid model found a reason to doubt the link.
     warning: Option<Warning>,
     /// The tunnel offer for a remote host's loopback link, drawn last, after the warning if there is one, which it
-    /// never replaces (SPEC.md: the hover "preserves any OSC hyperlink mismatch warning").
+    /// never replaces (R-EAST9: the hover "preserves any OSC hyperlink mismatch warning").
     hint: Option<HostSentence>,
     drawn: Drawn,
 }

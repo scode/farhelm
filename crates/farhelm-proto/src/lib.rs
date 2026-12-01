@@ -3,7 +3,7 @@
 //! This crate is the seam that keeps helm and supervisor honestly
 //! decoupled: they meet only over this protocol, whether the transport is
 //! a local unix socket or an ssh exec channel — "local host" and "remote
-//! host" differ only in transport (SPEC_impl.md). The codec itself is
+//! host" differ only in transport (R-YNFPR). The codec itself is
 //! IO-free: frames encode to and decode from byte buffers, so golden
 //! tests pin the wire format without async machinery. Transport-agnostic
 //! async read/write helpers live in `io`.
@@ -182,7 +182,7 @@ pub mod command_shell;
 /// The launcher's shared rules: the model catalog, agent-type
 /// reconciliation and launch templates.
 pub mod launcher;
-/// What a session runs, resolved: the launch kinds of SPEC.md's Concepts.
+/// What a session runs, resolved: the launch kinds of R-DTKM4 and R-M92Q2.
 pub mod session_launch;
 pub use session_launch::{CommandLaunch, LaunchKind, LaunchRequest, SessionLaunch};
 
@@ -216,10 +216,10 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 
 /// Protocol version exchanged in the hello. Bumped for incompatible frames,
 /// messages or host behavior a communicating peer relies on. The receiving
-/// side refuses a mismatch per SPEC.md's version-skew rule. Build versions travel
+/// side refuses a mismatch per R-AF6SM. Build versions travel
 /// alongside for diagnostics only and never gate anything.
 ///
-/// There is no compatibility across protocol versions (SPEC.md): a bump
+/// There is no compatibility across protocol versions (R-HECB1): a bump
 /// requires upgrading every supervisor, and a peer on another version is
 /// refused at the hello before any other message is exchanged. Nothing in
 /// this crate, the helm, or the supervisor decodes, tests, or shims another
@@ -233,7 +233,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// omission changes behavior, a new tagged variant, a new REQUIRED field,
 /// or a field REMOVAL earns the next bump. A field whose whole purpose is
 /// to CHANGE what the receiver does is not additive, whatever serde makes
-/// of it: SPEC.md's "Incompatible versions refuse to connect with a clear,
+/// of it: R-7H7DZ's "Incompatible versions refuse to connect with a clear,
 /// actionable error; there is no silent degradation" is the standard, and
 /// the hello refusal is the machinery that meets it.
 ///
@@ -267,8 +267,8 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// `lore/2026-08-20-protocol-version-changelog.md` (versions 2 through 11)
 /// and `lore/2026-09-25-protocol-version-notes-to-v30.md` (through 30). A
 /// future bump records its reason in the commit that makes it, and in
-/// SPEC_impl.md when it establishes a wire contract later readers need; this
-/// comment states only the rules in force.
+/// the module spec tree when it establishes a wire contract later readers
+/// need; this comment states only the rules in force.
 pub const PROTOCOL_VERSION: u32 = 95;
 
 /// The most characters an [`AgentVerb::Notify`] reason may have once the helm has cleaned it; the helm refuses a longer
@@ -311,9 +311,9 @@ pub struct DownloadFileInfo {
 /// with more cuts the list here and says so with `truncated`.
 ///
 /// The number is a ceiling on the fleet the product is built for, not a
-/// page size: SPEC.md's Session list section fixes the scale assumption at
+/// page size: R-H5R6G fixes the scale assumption at
 /// tens of sessions on a few hosts, and asks that the list be served and
-/// rendered WHOLE up to "a fixed cap of a few hundred". Five hundred is an
+/// rendered WHOLE up to R-39S32's "fixed cap of a few hundred". Five hundred is an
 /// order of magnitude past the assumption — comfortably above anything a
 /// person accumulates by hand, so hitting it means something has gone
 /// wrong (a runaway agent spawning sessions, retained sessions nobody deletes)
@@ -334,7 +334,7 @@ pub struct DownloadFileInfo {
 /// truncation notice is the whole of the answer.
 ///
 /// The helm's own listing applies the same cap to its merged view, so the
-/// notice a client shows when the cap was hit is the one SPEC.md calls
+/// notice a client shows when the cap was hit is the one R-39S32 calls
 /// "could not read to the end" — nothing else produces it.
 pub const LIST_SESSIONS_CAP: usize = 500;
 
@@ -348,7 +348,7 @@ pub const LIST_SESSIONS_CAP: usize = 500;
 /// every list it pushes to the window. An honest supervisor spaces its
 /// hints this far apart to bound that during a burst. The helm enforces the
 /// same gap on its side, because supervisor messages are untrusted
-/// (SPEC.md): without it, a host that hints after every reply would drive
+/// (R-BN9KY): without it, a host that hints after every reply would drive
 /// back-to-back refreshes at round-trip rate, and with it a hostile host
 /// costs the helm no more than a busy honest one.
 ///
@@ -715,7 +715,7 @@ impl Frame {
 /// [`Running`](SessionStatus::Running), [`Waiting`](SessionStatus::Waiting)
 /// and [`Idle`](SessionStatus::Idle) (PLAN_M6_75.md item 3). All three mean
 /// the agent's process is up; they differ only in what it appears to be
-/// doing, which is SPEC.md's whole promise for this milestone — a fleet
+/// doing, which is R-NDD3T's whole promise for this milestone — a fleet
 /// list where a user can see which agent needs them.
 ///
 /// Two consequences a reader must hold onto:
@@ -727,7 +727,7 @@ impl Frame {
 ///   knowingly typing into a question or approval dialog. Consumers may render
 ///   a status and may filter by one; the lifecycle decision that depends on
 ///   these three is whether Restart asks before stopping a live agent
-///   (asked only for `Running`; SPEC.md, Lifecycle operations), where a
+///   (asked only for `Running`; R-ZHVGQ), where a
 ///   wrong reading costs at most a skipped or extra confirmation. Beyond
 ///   those named exceptions, the question consumers may branch on is live-versus-
 ///   ended, which is what every consumer's own liveness predicate answers.
@@ -825,7 +825,7 @@ pub enum SessionStatus {
     /// The agent is alive and appears to be blocked on the user — a detected
     /// question or an approval prompt sitting unanswered.
     ///
-    /// This is the status the whole milestone exists for: SPEC.md's promise
+    /// This is the status the whole milestone exists for: R-NDD3T's promise
     /// is a fleet list where the sessions that need a human stand out.
     /// Detection is per-agent-kind and best-effort by contract (the captured
     /// tail matching a known prompt shape), so a `Waiting` that is really
@@ -889,7 +889,7 @@ impl SessionStatus {
     /// trap rather than removing it. Spelling out every arm makes a new
     /// status a compile error here, which is where the decision belongs.
     ///
-    /// `Unknown` is deliberately NOT live, matching SPEC.md's no-guessing
+    /// `Unknown` is deliberately NOT live, matching R-RSKP3's no-guessing
     /// rule: an unclassified status is uncertainty, and rounding it up to a
     /// liveness claim is precisely the guess that rule forbids.
     pub fn is_live(&self) -> bool {
@@ -1059,7 +1059,7 @@ impl PersistentHookOptIns {
     }
 }
 
-/// A session as the supervisor reports it. The supervisor is authoritative over these facts (SPEC.md).
+/// A session as the supervisor reports it. The supervisor is authoritative over these facts (R-D81RN).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SessionInfo {
     /// The current generation's result, so advice about Restart reflects what this launch attempted.
@@ -1200,7 +1200,7 @@ pub struct SessionInfo {
     /// instead; this exists so a reader that only shows the command does not
     /// have to know the launch kinds.
     pub invocation: String,
-    /// What this session runs, resolved (SPEC.md's launch kinds): the value
+    /// What this session runs, resolved (R-DTKM4's launch kinds): the value
     /// restart, clone, replace, inherit and the YOLO mark all read.
     pub launch: SessionLaunch,
     /// The integrated agent kind the supervisor recorded for this session,
@@ -1248,9 +1248,9 @@ pub struct SessionInfo {
     /// field is never additive: it needs a protocol bump.
     #[serde(default)]
     pub status: SessionStatus,
-    /// User-legible qualifier shown alongside an `Exited` status — SPEC.md's
-    /// "a user-initiated stop yields exited with an annotation" (Status
-    /// section). A bare optional string, not a coded enum, for the same
+    /// User-legible qualifier shown alongside an `Exited` status — R-ZKTPS's
+    /// "A user stop yields Exited with an annotation". A bare
+    /// optional string, not a coded enum, for the same
     /// reason `ControlMsg::Detached::reason` is one (see that field's
     /// docs): this is prose the UI renders verbatim, not a value it
     /// branches on. The supervisor's StopSession handler records it
@@ -1275,7 +1275,7 @@ pub struct SessionInfo {
     /// `SessionInfo` (the terminal hosts the supervisor holds for them) — never
     /// stored in the session's row, exactly like the live-probed half of
     /// `status`, and for the same reason: the terminals are the only truth for
-    /// which tabs exist, and SPEC.md makes tabs non-durable anyway. Rides on
+    /// which tabs exist, and R-W8CDF makes tabs non-durable anyway. Rides on
     /// `SessionInfo` rather than behind a dedicated list message for
     /// `RestartOffer`'s reason (see that type's design-decision doc): every
     /// client that could ask already holds a `SessionInfo`, so a query pair
@@ -1316,7 +1316,7 @@ pub struct SessionInfo {
     #[serde(default)]
     pub working_copy: Option<WorkingCopyInfo>,
     /// The session's most recent notifications, newest first, at most
-    /// [`SESSION_NOTIFICATION_CAP`] of them (SPEC.md, Status): problems the
+    /// [`SESSION_NOTIFICATION_CAP`] of them (R-2S0ZX): problems the
     /// supervisor noticed with tracking this session's agent conversation,
     /// each worded for the user.
     ///
@@ -1333,7 +1333,7 @@ pub struct SessionInfo {
 }
 
 /// How many notifications a session keeps; recording one more drops the
-/// oldest (SPEC.md, Status: "each session keeps its 10 most recent").
+/// oldest (R-2S0ZX: "each session keeps its 10 most recent").
 pub const SESSION_NOTIFICATION_CAP: usize = 10;
 
 /// One session notification as it travels on [`SessionInfo`].
@@ -1451,13 +1451,13 @@ pub const RESUME_TEMPLATE_ELEMENT_CAP: usize = 64;
 /// session's snapshot and its captured conversation identity. Never
 /// re-derived by a client, which can see neither.
 ///
-/// SPEC.md: "Restart always means the conversation is preserved." Restart is
+/// R-75ND8: "Restart always means the conversation is preserved." Restart is
 /// offered only when the session can resume ([`RestartOffer::Resume`]);
 /// every other variant is a reason Restart and Restart with are
 /// unavailable, which the UI shows in their tooltips and the agent CLI shows
 /// in its listing. There is deliberately no variant for "restart, but
 /// fresh" or "restart into some other command": a restart that silently
-/// loses the conversation is a bug in SPEC.md's terms, so the shape cannot
+/// loses the conversation is a bug in R-75ND8's terms, so the shape cannot
 /// express one.
 ///
 /// ## Design decision: on `SessionInfo`, not a dedicated query message
@@ -1481,8 +1481,8 @@ pub const RESUME_TEMPLATE_ELEMENT_CAP: usize = 64;
 /// Every variant is a unit variant, so this serializes as a bare
 /// snake_case string. `resume` keeps the spelling earlier releases used, so
 /// an agent taught to restart a session whose `restart_offer` is `resume`
-/// keeps reading the field correctly (SPEC_impl.md, "What running sessions
-/// hold across versions"); the reasons are new spellings that replace the
+/// keeps reading the field correctly (R-Q21HW); the reasons are new
+/// spellings that replace the
 /// removed `fresh_only` and `fallback_template`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -1498,7 +1498,7 @@ pub enum RestartOffer {
     /// proofs, or a saved file that no longer matches). `#[default]` because
     /// it is the safe reading for a session this build has not finished
     /// classifying: defaulting toward `Resume` would risk exactly the
-    /// wrong-conversation resume SPEC.md forbids.
+    /// wrong-conversation resume R-3VMY2 forbids.
     #[default]
     NotCaptured,
     /// Farhelm has no conversation reporting for this session's agent: the
@@ -1620,8 +1620,8 @@ impl RestartReadiness {
     /// that a report still missing a minute after it means the hook is not
     /// working. False for [`RestartReadiness::FirstReply`]: an agent's first
     /// reply can take as long as its first turn does, so no wait proves
-    /// anything, and the supervisor's silent-hook notification (SPEC.md,
-    /// Status) is not recorded for such an agent.
+    /// anything, and the supervisor's silent-hook notification (R-C7QWK)
+    /// is not recorded for such an agent.
     pub fn due_by_first_prompt(self) -> bool {
         match self {
             RestartReadiness::ShortlyAfterStart
@@ -1665,7 +1665,7 @@ impl RestartReadiness {
 }
 
 crate::enum_with_all! {
-    /// An agent's integration kind (PLAN_M3.md item 7): the two SPEC.md
+    /// An agent's integration kind (PLAN_M3.md item 7): the ones R-4JAN2
     /// requires conversation-identity capture for, plus `Generic` for
     /// everything else: a launch that names no kind gets generic
     /// treatment.
@@ -1901,11 +1901,11 @@ pub enum TerminalSelector {
 }
 
 /// One terminal tab as the supervisor reports it (PLAN_M4.md item 2). Not
-/// durable metadata — SPEC.md says tabs are gone after a reboot or
+/// durable metadata — R-W8CDF says tabs are gone after a reboot or
 /// archive and nothing recreates them — so this is a live fact read from
 /// the tab's terminal host, never a stored row.
 ///
-/// Deliberately minimal: SPEC.md gives tabs no names and close is their
+/// Deliberately minimal: R-1TMAS gives tabs no names and close is their
 /// only operation, so an id is the whole identity. Clients derive their
 /// positional labels ("Terminal 1", "Terminal 2") from list order, which
 /// the supervisor keeps stable (creation order) across rediscovery.
@@ -1965,7 +1965,7 @@ pub const UPLOAD_WINDOW_BYTES: u64 = 4 * 1024 * 1024;
 
 /// The `reason` an unsolicited [`ControlMsg::UploadAborted`] carries when
 /// a transfer was given up on for lack of progress (PLAN_M4.md item 4's
-/// per-hop progress timeout — SPEC.md's health-check requirement applied
+/// per-hop progress timeout — R-H9Y9G's health-check requirement applied
 /// to the paste path). Like [`DETACH_REASON_STALLED`], it is named here
 /// because two independent emitters produce it — the supervisor (its
 /// receiving hop stopped progressing) and the helm (the client→helm hop
@@ -2066,8 +2066,8 @@ pub enum AgentVerb {
     Agents {},
     /// Every launch template the helm holds, by name, with the fields each
     /// sets. Answered with [`AgentReply::Templates`], which withholds the
-    /// text of a command line or resume command (SPEC.md: "listed as set
-    /// without their text").
+    /// text of a command line or resume command (R-W5QJT: it shows only
+    /// as set).
     Templates {},
     /// Ask to open an absolute web URL on the user's machine. Waits for the user's answer
     /// but takes no session mutation fence: a pending link must not hold lifecycle work.
@@ -2082,7 +2082,7 @@ pub enum AgentVerb {
         /// [`AGENT_NOTIFY_REASON_CAP`] characters.
         reason: String,
     },
-    /// Change a session's title — SPEC.md's rename verb, reached through
+    /// Change a session's title — R-6YE9T's rename verb, reached through
     /// the same routing and recording the REST `/rename` route uses.
     /// Answered with [`AgentReply::Session`], the session's freshly
     /// recomputed row.
@@ -2099,7 +2099,7 @@ pub enum AgentVerb {
         title: String,
     },
     /// Kill a session's agent process tree, leaving the session listed and
-    /// its terminal viewable — SPEC.md's "stop". Answered with
+    /// its terminal viewable — R-B6ZV0's "stop". Answered with
     /// [`AgentReply::Stopped`], which carries nothing beyond success: unlike
     /// `Rename`, a stop's REST counterpart already replies with an
     /// empty object, so there is no fresher row to hand back.
@@ -2143,7 +2143,7 @@ pub enum AgentVerb {
         /// stopped without it (protocol 34).
         stop_if_running: bool,
     },
-    /// Create a session — SPEC.md's creation verb reached from inside a
+    /// Create a session — R-6YE9T's creation verb reached from inside a
     /// session, for `farhelm agent create` and for `farhelm spawn` with
     /// launch flags. Answered with [`AgentReply::Created`].
     ///
@@ -2177,7 +2177,7 @@ pub enum AgentVerb {
         /// that is not a spawn must name `host`.
         intent_key: Option<String>,
         /// The YOLO override an agent used to pass itself. The helm IGNORES it
-        /// (SPEC.md, Agent-spawned sessions: there is no override an agent can
+        /// (R-HB607: there is no override an agent can
         /// pass) and the CLI no longer sends it; it stays on the wire only so a
         /// request carrying it still decodes and is judged by the agent rule
         /// rather than refused as malformed.
@@ -2229,8 +2229,7 @@ pub enum AgentVerb {
     /// `edits` are [`AgentVerb::Create`]'s, applied the same way; the recipe
     /// replaces any placement a template carries. There is no host and no
     /// idempotency key: the environment does not exist until the user allows
-    /// the launch, so nothing could hold a key for a retry (SPEC.md, "Agents
-    /// and environments").
+    /// the launch, so nothing could hold a key for a retry (R-KEW1Q).
     CreateEnvironment {
         recipe: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2263,7 +2262,7 @@ pub enum AgentVerb {
     /// every field not given as it is. There is no way to unset a field: the
     /// listing withholds command text, so an agent cannot reproduce a
     /// template it did not write, and a whole replacement would drop that
-    /// text silently (SPEC.md). Answered with [`AgentReply::TemplateWritten`].
+    /// text silently (R-W5QJT). Answered with [`AgentReply::TemplateWritten`].
     TemplateEdit {
         name: String,
         #[serde(default)]
@@ -2301,7 +2300,7 @@ pub enum AgentVerb {
     /// host, by design rather than as a first cut: the host's permissions
     /// would let an agent grant itself more authority, and its destination
     /// would move the host's settings, permissions included, to a machine the
-    /// agent chose (SPEC.md, Agent-spawned sessions). A field left `None` is
+    /// agent chose (R-RFQ34). A field left `None` is
     /// left as it is. The helm always shows the change on a card that needs
     /// the user's own Allow, whatever the requesting host's "without asking"
     /// setting says ([`approvals::ApprovalAction::HostEdit`]).
@@ -2402,7 +2401,7 @@ impl AgentVerb {
     }
 
     /// Whether answering this verb may wait for the user's approval in the
-    /// GUI (SPEC.md, Agent-spawned sessions): every acting verb, and no
+    /// GUI (R-RS4TZ): every acting verb, and no
     /// listing.
     ///
     /// The relay's supervisor half reads it to give such a verb an answer
@@ -2442,7 +2441,7 @@ impl AgentVerb {
 
     /// Whether answering this verb may also wait for a new disposable
     /// environment to be built and started after the user allows it
-    /// (SPEC.md, "Agents and environments"), which the relay covers with
+    /// (R-J2P84), which the relay covers with
     /// [`approvals::ENVIRONMENT_LAUNCH_WAIT`] on top of the approval wait.
     ///
     /// `Create` and `Clone` are included whatever they name: only the helm
@@ -2481,7 +2480,7 @@ impl AgentVerb {
 }
 
 /// Where a `farhelm spawn` create lands: the asking session's own host,
-/// with an optional organizational parent (SPEC.md: "Parent tracking is not
+/// with an optional organizational parent (R-FP4NW: "Parent tracking is not
 /// comprehensive"; it never defaults to the asking session).
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -2497,7 +2496,7 @@ pub struct SpawnPlacement {
     /// its own store and puts here as it relays an `inherit_agent` spawn up
     /// to the helm (protocol 41). The supervisor overwrites whatever the CLI
     /// sent, so the launch is the session's own; the helm believes it because
-    /// a spawn only ever acts on the asking session's own host (SPEC.md
+    /// a spawn only ever acts on the asking session's own host (R-KA084
     /// accepts that a compromised supervisor could misreport it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inherited_launch: Option<Box<SessionLaunch>>,
@@ -2537,7 +2536,7 @@ pub enum AgentListingKind {
 ///
 /// `fields` is the template as stored except for the two command texts,
 /// which a listing never carries: a template's command line can be run by
-/// every host the helm manages, and SPEC.md lists it only as set. A command
+/// every host the helm manages, and R-W5QJT lists it only as set. A command
 /// or resume command the template sets shows up as the matching `sets_*`
 /// flag instead; a resume command the template explicitly clears carries no
 /// text and stays in `fields` as `null`.
@@ -2746,7 +2745,7 @@ pub const HOST_BUSY_REFUSAL: &str =
 /// The recovery sentence every relay-produced [`ErrorKind::Unavailable`]
 /// ends with.
 ///
-/// One constant across two crates because SPEC.md requires concrete
+/// One constant across two crates because R-0GZCQ requires concrete
 /// failures to carry a remedy, and every way the relay can end in
 /// `Unavailable` has the SAME remedy: the owning helm has no working
 /// connection to this host right now, and getting Farhelm running and
@@ -2863,7 +2862,7 @@ pub struct AgentSession {
     ///
     /// Widening this field was a BREAKING wire change made inside protocol
     /// 13 rather than by bumping it, and that is allowed exactly once, for
-    /// the reason SPEC_impl.md's version-13 paragraph gives: 13 has not
+    /// the reason `spec-lore/crates/farhelm-proto/HISTORY.md` records: 13 has not
     /// shipped, so no released build speaks it and no decoder exists that
     /// this can break. A decoder built earlier in 13's own development
     /// refuses `host: null` outright — this is not additive under the
@@ -2909,7 +2908,7 @@ pub struct AgentSession {
     /// True when this row is last-known knowledge rather than a live
     /// report — the host it belongs to is not currently connected.
     ///
-    /// SPEC.md requires retained rows from unreachable hosts to stay listed
+    /// R-MYHGM requires retained rows from unreachable hosts to stay listed
     /// and be clearly marked, and without this flag `status` reads the
     /// same whether the helm watched a session go idle a second ago or
     /// cached that word before the host vanished overnight.
@@ -2960,7 +2959,7 @@ pub enum ReportVendor {
 /// the precondition a client derives from the confirmation it showed, or
 /// from showing none.
 ///
-/// SPEC.md "Lifecycle operations": a destructive confirmation authorizes only
+/// R-MSEN9: a destructive confirmation authorizes only
 /// what the prompt the user answered said would happen. Each level is what one
 /// kind of prompt covered, and the supervisor refuses, at the moment of the
 /// kill, when the session has more alive than that:
@@ -3155,8 +3154,8 @@ impl Default for SessionStopRequest {
     }
 }
 
-/// The body of `PUT /api/sessions/{id}/seen`, shared by the helm that decodes it and the GUI that sends it (SPEC.md,
-/// "Status"). `Some(stamp)` records the session as seen at that activity stamp: a manual Mark read, or the automatic
+/// The body of `PUT /api/sessions/{id}/seen`, shared by the helm that decodes it and the GUI that sends it (R-S6QD9,
+/// R-X848T). `Some(stamp)` records the session as seen at that activity stamp: a manual Mark read, or the automatic
 /// mark a client sends when a session is opened and whenever its activity advances while it stays open. `None` clears
 /// the stamp, which is a manual Mark unread. One field rather than two verbs, because both directions share everything
 /// else on the helm's side: the existence check, the changed-or-not decision about bumping the fleet feed, and the
@@ -3208,7 +3207,7 @@ pub struct SessionAttentionRequest {
 /// rather than guess what it meant.
 pub const MAX_ATTENTION_AGE_MS: u32 = 60_000;
 
-/// What the user did that shows they are attending to a session (SPEC.md, Status).
+/// What the user did that shows they are attending to a session (R-KAMR0, R-8XZ82).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionAttention {
@@ -3435,7 +3434,7 @@ pub enum ControlMsg {
     },
     /// First message in each direction on every connection. The receiver
     /// refuses a `protocol_version` mismatch by replying `Error` and
-    /// closing — SPEC.md's version-skew rule, enforced at the edge.
+    /// closing — R-7H7DZ's version-skew rule, enforced at the edge.
     Hello {
         protocol_version: u32,
         build_version: String,
@@ -3446,10 +3445,10 @@ pub enum ControlMsg {
         /// The supervisor's identity (PLAN_M6.md item 2): a UUIDv4 minted
         /// once at first run (`SessionStore::ensure_host_identity`) and
         /// stored in `supervisor_meta`, never regenerated while that row
-        /// exists — SPEC.md's promise that a supervisor is "generated by
+        /// exists — R-VDHBP's promise that a supervisor is "generated by
         /// its supervisor at install time" and immutable thereafter, so
         /// wiping a supervisor's state dir mints a new one and is exactly
-        /// SPEC.md's reinstall semantics. The supervisor reports it here
+        /// R-VDHBP's reinstall semantics. The supervisor reports it here
         /// whenever it has one. A helm sends its different identity in
         /// `helm`. This field is consulted by the
         /// connection manager's first-contact and mismatch handling
@@ -3534,10 +3533,10 @@ pub enum ControlMsg {
         /// field, not launder it through a lossy conversion.
         ///
         /// Required for every create: the launch says what to run, never
-        /// where. SPEC.md's session identity is an agent in a
+        /// where. R-VVQ91's session identity is an agent in a
         /// directory, and the directory is always the caller's choice.
         cwd: String,
-        /// What the new session runs (SPEC.md's launch kinds), resolved by
+        /// What the new session runs (R-DTKM4's launch kinds), resolved by
         /// the helm: an agent launch it composed or a command launch the user
         /// wrote. Required; a legacy launch is refused, since nothing creates
         /// one.
@@ -3572,7 +3571,7 @@ pub enum ControlMsg {
         /// Set by the helm for a `farhelm spawn` it creates on the asking session's own
         /// host (protocol 40): the intent key is then spent only while the child
         /// exists, the lifetime a spawn's key has when the session's own supervisor
-        /// answers it (SPEC.md, Agent-spawned sessions). Honored only from the helm's
+        /// answers it (R-76B1T). Honored only from the helm's
         /// full-authority connection; it can only narrow a key's lifetime, never widen
         /// it. Serialized only when true.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -3584,7 +3583,7 @@ pub enum ControlMsg {
         /// retry repeating the request replays the first attempt's outcome even
         /// when a template it names, or a clone's source, changed in between;
         /// a different request under the same key is still refused as key
-        /// reuse (SPEC.md, Agent-spawned sessions).
+        /// reuse (R-H61H7).
         ///
         /// Exactly 64 lowercase hexadecimal characters, or the create is
         /// refused. It widens what replays, so it is the helm's alone to send:
@@ -3683,7 +3682,7 @@ pub enum ControlMsg {
     },
     /// List every session this supervisor has, in one reply. There is no
     /// cursor and no page size, by contract (`PROTOCOL_VERSION` 14 and
-    /// SPEC.md's Session list section): the whole set comes back in the
+    /// R-BC26T): the whole set comes back in the
     /// `SessionList` that answers this, cut only at [`LIST_SESSIONS_CAP`].
     ListSessions { req_id: u64 },
     /// Reply to `ListSessions`: the supervisor's whole session set, or the
@@ -3702,7 +3701,7 @@ pub enum ControlMsg {
     /// Without it a capped reply is shaped exactly like a complete one,
     /// and "that session does not exist" would be indistinguishable from
     /// "that session is past the cut"; the helm carries the flag through
-    /// to every client so SPEC.md's "could not read to the end" notice can
+    /// to every client so R-39S32's "could not read to the end" notice can
     /// say so on screen. A reply that reaches the cap with nothing left
     /// behind it is not truncated — the flag means rows were left out, not
     /// that the count happened to land on the ceiling.
@@ -3806,7 +3805,7 @@ pub enum ControlMsg {
         preview: GithubPreviewResponse,
     },
     /// Kill the agent's entire process tree (MCP servers, dev servers, every
-    /// descendant), leaving the session and its terminal in place — SPEC.md's
+    /// descendant), leaving the session and its terminal in place — R-B6ZV0's
     /// "stop" (as distinct from "delete", below). The terminal survives the
     /// program (a terminal host keeps running with the final screen), so it
     /// stays viewable,
@@ -3871,7 +3870,7 @@ pub enum ControlMsg {
     /// in-memory entry, and (if the terminal is still live) the agent's
     /// process tree and its terminal hosts — regardless of whether the
     /// agent is running, stopped, or was never live this process
-    /// (SPEC.md's delete works "in any state"). Unlike `StopSession`, this
+    /// (R-K3WPG's delete works "in any state"). Unlike `StopSession`, this
     /// ends the session's existence outright; a subsequent `ListSessions`
     /// or `Attach` must not find it.
     ///
@@ -3932,7 +3931,7 @@ pub enum ControlMsg {
     ///
     /// `notice` is set when the delete completed but left something for the
     /// user to know about, today a managed checkout it could not archive
-    /// safely and left in place (SPEC.md "Managed checkouts": archiving
+    /// safely and left in place (R-0H21T, R-74JV4: archiving
     /// never blocks Delete, and the outcome must never be silent). Additive:
     /// an older receiver ignores it and still sees a successful delete.
     SessionDeleted {
@@ -3947,8 +3946,8 @@ pub enum ControlMsg {
     /// The user's Delete of a session in a disposable environment (a
     /// sandbox or container whose host exists for its sessions alone):
     /// delete this session and, if no other session remains on this
-    /// supervisor, seal it. Added with `PROTOCOL_VERSION` 76 (SPEC.md,
-    /// "Sandbox sessions"; SPEC_impl.md, "Environment Delete and the seal").
+    /// supervisor, seal it. Added with `PROTOCOL_VERSION` 76 (R-NE49M,
+    /// R-HGZ4T).
     ///
     /// Only the supervisor inside the environment knows every session it
     /// holds; the helm's list can miss some (a Replace whose reply was lost,
@@ -3985,7 +3984,7 @@ pub enum ControlMsg {
         notice: Option<String>,
     },
     /// Relaunch a session's agent (PLAN_M3.md item 9) — the only relaunch
-    /// mechanism SPEC.md's lifecycle "restart" names; the resume offered
+    /// mechanism R-8NVQA's lifecycle "restart" names; the resume offered
     /// when opening an interrupted session sends this same message, not a
     /// separate one. `mode` is the user's resolution among what
     /// [`SessionInfo::restart_offer`] told the client was possible for
@@ -3998,7 +3997,7 @@ pub enum ControlMsg {
     /// (the agent is working) on whatever `SessionInfo` the client last
     /// saw. Since protocol 34 that is also the only status the supervisor
     /// demands consent for: a live agent reading idle, waiting, or unknown
-    /// is stopped without it (SPEC.md, Lifecycle operations). The bump is
+    /// is stopped without it (R-ZHVGQ). The bump is
     /// what keeps a client that no longer asks for idle agents from
     /// meeting an older supervisor that would refuse it with no way to
     /// consent. But that derivation is only a
@@ -4050,7 +4049,7 @@ pub enum ControlMsg {
         /// Explicit consent to stop a working agent before relaunching
         /// (`#[serde(default)]` false — the safe direction: an old-shaped
         /// or naive request never kills a working process by accident).
-        /// SPEC.md requires restart on a working agent to confirm before it
+        /// R-ZHVGQ and R-2AHS7 require restart on a working agent to confirm before it
         /// stops it, and that confirmation has to be
         /// something the SUPERVISOR checks, not something the client
         /// merely promises: a client's `SessionInfo.status` is a
@@ -4068,8 +4067,8 @@ pub enum ControlMsg {
         /// authorization to skip it.
         #[serde(default)]
         stop_if_running: bool,
-        /// Restart with: the ordinary launch to store and resume under (SPEC.md,
-        /// Lifecycle operations). Its launch kind and agent type must match
+        /// Restart with: the ordinary launch to store and resume under (R-2S4A6).
+        /// Its launch kind and agent type must match
         /// the stored launch's, and it is validated before anything is
         /// stopped. Absent means a plain restart with the stored launch.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -4080,7 +4079,7 @@ pub enum ControlMsg {
         /// stored launch is exactly this, checked under the session's
         /// lifecycle claim so no Restart with can land between the check and
         /// the relaunch. The helm sets it for an agent's restart, whose
-        /// approval card showed the launch: SPEC.md has an approval carry out
+        /// approval card showed the launch: R-HFCDH has an approval carry out
         /// exactly what its card showed, and a Restart with from the GUI
         /// while the card waited would otherwise resume a launch the user
         /// never saw on it.
@@ -4116,7 +4115,7 @@ pub enum ControlMsg {
     /// nothing about whether the agent has started or completed the
     /// requested work.
     SessionPrompted { req_id: u64 },
-    /// Rename a session (PLAN_M5.md item 1) — SPEC.md's v1 client-surface
+    /// Rename a session (PLAN_M5.md item 1) — R-6YE9T's v1 client-surface
     /// rename verb. The supervisor is the authority on accepted title text;
     /// clients carry it verbatim and render any refusal.
     ///
@@ -4130,9 +4129,9 @@ pub enum ControlMsg {
     /// constant, same reason, keeping the `SessionRenamed` reply that
     /// echoes it back structurally deliverable. An empty `title` is
     /// accepted, exactly as an explicit empty title is on create:
-    /// SPEC.md names control characters as THE refusal for a supplied
+    /// R-EGXWB names control characters as THE refusal for a supplied
     /// title, and rename inventing a stricter rule would be an asymmetry
-    /// SPEC.md nowhere asks for. There is likewise no U+FFFD
+    /// R-EGXWB nowhere asks for. There is likewise no U+FFFD
     /// sanitization here: sanitization exists for server-derived titles
     /// the caller never chose, and a rename is always caller data, so it
     /// gets the refuse-don't-rewrite treatment instead. Renaming a
@@ -4192,7 +4191,7 @@ pub enum ControlMsg {
     /// attach immediately.
     TabOpened { req_id: u64, tab: TabInfo },
     /// Close a terminal tab: kill its shell and every process it left
-    /// behind (SPEC.md: close "kills that shell and its processes" —
+    /// behind (R-1TMAS: close "kills that shell and its processes" —
     /// daemonized children included), then end its terminal host. The reap
     /// runs in M2's stop
     /// ordering, scoped to the one tab (PLAN_M4.md item 2); the agent
@@ -4212,7 +4211,7 @@ pub enum ControlMsg {
     TabClosed { req_id: u64 },
     /// Attach to one of a session's terminals. The requester picks the
     /// (connection-unique) data channel; the supervisor sends the terminal's
-    /// grid stream on it ([`grid`]): its catch-up, then live updates. SPEC.md's one-viewer
+    /// grid stream on it ([`grid`]): its catch-up, then live updates. R-CQ5K5's one-viewer
     /// rule is enforced per SESSION across all its terminals, grouped by
     /// `lease` (PLAN_M4.md item 3): an attach under a different lease
     /// detaches EVERY channel the previous lease held on this session,
@@ -4460,7 +4459,7 @@ pub enum ControlMsg {
     /// proposal: the supervisor reduces it to a shell-safe basename,
     /// generates a fallback name when nothing survives sanitizing — an
     /// empty proposal, or one that reduces to nothing or to the reserved
-    /// path components `.` and `..`, is NEVER a refusal, because SPEC.md
+    /// path components `.` and `..`, is NEVER a refusal, because R-9A5T9
     /// rejects only directories, not files for their names — and
     /// resolves collisions; only `UploadCommitted` says what path
     /// actually published. `size` is a declaration the commit verifies
@@ -4639,7 +4638,7 @@ pub enum ControlMsg {
     AgentResponse { req_id: u64, outcome: AgentOutcome },
     /// A request failed, or (with `req_id` 0) something went wrong that no
     /// request is waiting on. `message` is meant for the user verbatim —
-    /// SPEC.md requires concrete, actionable errors, so it travels
+    /// R-0GZCQ requires concrete, actionable errors, so it travels
     /// unabridged from the supervisor to the client.
     Error {
         /// A keyed create durably failed with no surviving session or checkout.
@@ -5637,7 +5636,7 @@ mod tests {
     /// decode a NEW v8 sender's `Hello` JSON, silently ignoring the field it
     /// does not recognize.
     /// The greeting is the one message whose decode is pinned across
-    /// protocol versions (SPEC.md: no other message is expected to cross a
+    /// protocol versions (R-JS9B1: no other message is expected to cross a
     /// version boundary): it is what carries the version a peer is refused
     /// by, so it must stay readable on both sides of a bump even though
     /// today's handshake reads `protocol_version` before any other field.
@@ -5689,8 +5688,8 @@ mod tests {
 
     /// `ListSessions` carries nothing but its `req_id` (`PROTOCOL_VERSION`
     /// 14 removed `cursor` and `limit`), golden-pinned so a paging field
-    /// cannot creep back in as an "optional" addition: SPEC.md's Session
-    /// list section says no layer paginates, and the wire shape is where
+    /// cannot creep back in as an "optional" addition: R-BC26T
+    /// says no layer paginates, and the wire shape is where
     /// that rule is cheapest to enforce.
     #[farhelm_testtrace::test]
     fn list_sessions_json_shape_is_pinned() {
@@ -6273,7 +6272,7 @@ mod tests {
     /// carries the container host only when given, and is a mutation that
     /// may wait for the user and then for an environment launch; `create`
     /// and `clone` may launch one too, while lifecycle verbs and listings do
-    /// not (SPEC.md, "Agents and environments").
+    /// not (R-VZRF9, R-J2P84).
     ///
     /// Why: the tag is what makes a helm from before it refuse the request
     /// instead of creating an ordinary session, and the launch classification
@@ -6719,7 +6718,7 @@ mod tests {
     /// of a command line or resume command, which it reports only as set; a
     /// resume command the template clears (`null`, no text) stays listed.
     ///
-    /// Why: SPEC.md lists templates to agents "with their values except a
+    /// Why: R-W5QJT lists templates to agents "with their values except a
     /// command line or resume command"; a template's command can run on
     /// every host the helm manages, and the listing is the one place an
     /// agent reads a template, so the text must not leak through it.
@@ -7527,7 +7526,7 @@ mod tests {
         }
     }
 
-    /// Why this matters: SPEC.md's no-guessing rule presents an unresolved
+    /// Why this matters: R-RSKP3's no-guessing rule presents an unresolved
     /// status as uncertain rather than rounding it toward either answer. A
     /// refactor that "simplifies" one predicate into `!other()` would erase
     /// that silently, since every other variant agrees.
@@ -7627,7 +7626,7 @@ mod tests {
     /// `session_list_json_shape_is_pinned` — and this test is about the
     /// rows, not the envelope.
     ///
-    /// Unlike wire messages, which never cross a protocol version (SPEC.md),
+    /// Unlike wire messages, which never cross a protocol version (R-JS9B1),
     /// these rows also persist: the helm caches `SessionInfo` JSON in
     /// helm.db, and after an upgrade it decodes rows an older build wrote.
     /// That durable path is why this old-shape decode stays pinned. The one

@@ -1,11 +1,10 @@
 //! A sandbox's or container's Suspend and Resume from the Hosts panel: the row's inline Resume and the host menu's
 //! Suspend or Resume.
 //!
-//! SPEC.md, "Sandbox sessions" and "Container sessions" (Suspend freezes the machine's processes and Resume continues
-//! them; a stopped container starts again), and "Topology" for the activity check before a host's Suspend. Ported from
-//! the old app's `on_lifecycle`, `lifecycle` and `run_lifecycle`, its Suspend question (`answer_suspend`,
-//! `cancel_suspend`) and the row's inline `host-resume` button (`hosts.rs`), at reference commit `24bc0580`. Here's the
-//! TLDR of its rules:
+//! R-W3T7H and R-DJ308 (Suspend freezes the machine's processes and Resume continues them; a stopped container
+//! starts again), and R-0QQ0X for the activity check before a host's Suspend. Ported from the old app's
+//! `on_lifecycle`, `lifecycle` and `run_lifecycle`, its Suspend question (`answer_suspend`, `cancel_suspend`) and the
+//! row's inline `host-resume` button (`hosts.rs`), at reference commit `24bc0580`. Here's the TLDR of its rules:
 //!
 //! - **Where they show.** A deletion or a stopped container waiting for its container host offers neither action
 //!   ([`super::offers::lifecycle_of`]). Resume shows on a suspended machine, a stopped container with its place

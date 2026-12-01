@@ -1,11 +1,11 @@
 //! Removing Farhelm from a remote host: the host menu's Uninstall, the plan the user confirms, the run, and the one-line
 //! notice once the host is gone.
 //!
-//! SPEC.md, "Topology" (the uninstall paragraph) and SPEC_impl.md, "Provisioning" (UNINSTALL). Ported from the old
-//! app's `UninstallConfirmation`, `UninstallNotice` and the uninstall arms of `prepare` and the confirmed submission
-//! (`provisioning.rs`), and the Hosts panel's notice (`hosts.rs`: `uninstall_notices`, `uninstall_notice_parts`), with
-//! the look of the `.host-uninstall-dialog`, `.provisioning-plan-kept` and `.uninstall-notice` rules in `app.css`, all at
-//! reference commit `24bc0580`. Here's the TLDR of its rules:
+//! `CONTRACT/hosts-provisioning.md`, and `crates/farhelm-helm/src/provisioning/CONTRACT.md`.
+//! Ported from the old app's `UninstallConfirmation`, `UninstallNotice` and the uninstall arms of `prepare` and the
+//! confirmed submission (`provisioning.rs`), and the Hosts panel's notice (`hosts.rs`: `uninstall_notices`,
+//! `uninstall_notice_parts`), with the look of the `.host-uninstall-dialog`, `.provisioning-plan-kept` and
+//! `.uninstall-notice` rules in `app.css`, all at reference commit `24bc0580`. Here's the TLDR of its rules:
 //!
 //! - **Plan first, nothing changes until confirmed.** The menu's Uninstall ([`start`]) sends `POST
 //!   /api/hosts/{id}/uninstall` without a body, the operation store's work under the host's key
@@ -14,9 +14,9 @@
 //! - **The confirmation** ([`confirm`]) is a question of the prompt frozen on the plan ([`Plan`]): "Uninstall Farhelm ·
 //!   <name>", the host's phase and build, the helm's numbered plan as its body with what stays (the data directory) in
 //!   its own amber note ([`super::setup::PlanBody`], the body the setup confirmation draws), and Cancel and Uninstall in
-//!   the danger tier, where focus starts (SPEC.md, "Opening and closing": host uninstall starts on the action asked
-//!   for). It opens only through the mark taken at the press: a plan that arrives after the user moved on opens nothing
-//!   and says so under the row ([`MOVED_ON`]). It closes by itself if the host goes meanwhile.
+//!   the danger tier, where focus starts (R-YNKQ8: host uninstall starts on the action asked for). It opens only
+//!   through the mark taken at the press: a plan that arrives after the user moved on opens nothing and says so under
+//!   the row ([`MOVED_ON`]). It closes by itself if the host goes meanwhile.
 //! - **The run.** Uninstall sends the same route naming the plan, which the helm accepts (202) once the run has started;
 //!   its progress is the pushed host progress, which the row shows as it shows a setup's: the running row opens once,
 //!   the user may fold it, and a failure opens it on the failed step. Choosing Uninstall again continues a failed run
@@ -324,7 +324,7 @@ fn confirm(plan: Plan, mark: &Mark, window: &mut Window, cx: &mut App) -> Option
         })
         .tile(move |_, cx| host_mark(icon, color, px(24.), theme::palette(cx)))
         .width(px(WIDTH))
-        // SPEC.md, "Opening and closing": the dialogs that share the host and Settings installer keep focus on the
+        // R-K8WN2: the dialogs that share the host and Settings installer keep focus on the
         // control in use when their empty space is clicked.
         .keeps_focus_on_empty_click();
     let subject = Subject::when(store, move |store, _| super::settings::gone(store, &key));

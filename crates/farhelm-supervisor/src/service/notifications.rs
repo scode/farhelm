@@ -2,9 +2,10 @@
 //! Farhelm has lost track of that session's agent conversation, or that
 //! its old terminal was ended.
 //!
-//! SPEC.md (Status) has the product contract and SPEC_impl.md the storage
-//! and transport. In short: a problem the supervisor notices is recorded in
-//! its store (`session_notifications`, at most 10 per session, at most one per
+//! `CONTRACT/notifications-notices.md` has the product contract and
+//! `service/status/CONTRACT.md` the storage and transport. In short: a
+//! problem the supervisor notices is recorded in its store
+//! (`session_notifications`, at most 10 per session, at most one per
 //! kind per launch), copied into the session's in-memory cell
 //! ([`super::core::SessionCells::notifications`]) so every reply carries it,
 //! and announced to connected helms with the ordinary `SessionsChanged` hint.

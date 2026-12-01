@@ -22,8 +22,7 @@
 //! from here:
 //!
 //! - [`install_menus`] runs last in the bootstrap's install, after every key binding exists, because GPUI's
-//!   `set_menus` reads the shortcuts it shows once, when it runs (SPEC_impl.md, "GPUI cookbook: traps", "Mac menus
-//!   read the keymap once").
+//!   `set_menus` reads the shortcuts it shows once, when it runs (R-S2A5M).
 //! - [`keep_licenses`] runs before the window opens, so the notices window can never be asked for text it lacks.
 //! - [`keep_updater`] runs right after it, also before the window opens, so the window's first frame (its version
 //!   readout) already knows whether an updater runs.
@@ -78,7 +77,7 @@ struct QuitWhenClosed {
 impl Global for QuitWhenClosed {}
 
 /// Quit the app when `main` closes, on every platform, so the host's quit handler runs as it does for any other quit
-/// (SPEC.md, "Desktop window chrome": "the window close button and Cmd+Q still close the app"). Only the main window's
+/// (R-W8J6F: "the window close button and Cmd+Q still close the app"). Only the main window's
 /// close quits: a second window (the notices window) closing must not.
 ///
 /// Needed on both platforms, for different reasons: on macOS GPUI keeps an app running after its last window closes,
@@ -224,7 +223,7 @@ impl Global for FollowingActivations {}
 
 // ---- The main window's frame ----------------------------------------------------------------------------------------
 //
-// SPEC.md, "Desktop window chrome": the app remembers its last ordinary window frame and whether it was maximized, and
+// R-PQG7D: the app remembers its last ordinary window frame and whether it was maximized, and
 // restores the frame only when it fits a connected display. The rules are the desktop crate's (its `window_state`); the
 // window side only reports what the window is and puts the window where the host says.
 
@@ -532,8 +531,7 @@ pub fn follow_frame(main: AnyWindowHandle, follow: FrameFollow, cx: &mut App) {
 /// transparent title bar, the traffic lights moved into the band, and the app owning the drag), so the sidebar's app
 /// bar and the session's top row reach the window's top edge and become its title bar (`title_band`). On Linux, a
 /// request for the compositor's title bar, and a minimum grown by the frame GPUI Kit draws and the bar the window draws
-/// where the compositor declines (`linux_title_bar`), so the 720 by 560 minimum holds for the app's content (SPEC.md,
-/// "Desktop window chrome").
+/// where the compositor declines (`linux_title_bar`), so the 720 by 560 minimum holds for the app's content (R-A373P).
 ///
 /// This may set only `titlebar`'s `appears_transparent` and `traffic_light_position`, `app_owns_titlebar_drag` and
 /// `window_decorations`, and may grow `window_min_size` but never shrink it. The rest of the options (the title, the

@@ -1,7 +1,7 @@
 //! An agent's host add: the request a card answers through the ordinary Add host dialog rather than with its own
 //! buttons.
 //!
-//! SPEC.md, "Agent-spawned sessions": an agent's `farhelm host add` "opens the ordinary add host dialog with the
+//! CONTRACT/agent-cli-launch.md: an agent's `farhelm host add` "opens the ordinary add host dialog with the
 //! requested destination and alias" once the user acts on its card; "opening is not approval". Add answers Allow with
 //! the destination and Tailscale choice then in the dialog, and only an accepted Allow lets the ordinary
 //! discovery-first add go on; Cancel answers Deny; and the setup confirmation always shows for an agent's add, whatever
@@ -196,7 +196,7 @@ pub fn approved_fields(destination: &str, alias: &str, tailscale: bool, cx: &App
 }
 
 /// What an answer's reply means for the dialog. An Allow is accepted only by the helm's empty 204, its receipt that
-/// the waiting add took the destination (SPEC_impl.md, "Permission prompts for agent actions"); any other success is
+/// the waiting add took the destination (R-EK3W9); any other success is
 /// [`Answered::Unconfirmed`], as the old app refused it. A Deny is taken by any success.
 fn answered(settled: &Settled, allow: bool) -> Answered {
     match &settled.outcome {

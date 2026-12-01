@@ -10,7 +10,7 @@
 //! What they deliberately do NOT fake: the terminal host and its pty, the
 //! supervisor's emulator, grid streams and grid input, and the replay of a
 //! host's journal when a supervisor adopts it again. If any of those stops
-//! behaving the way SPEC.md and SPEC_impl.md describe, it fails here first.
+//! behaving the way the module spec tree describes, it fails here first.
 //!
 //! They live in the `farhelm` bin crate because `CARGO_BIN_EXE_farhelm`
 //! (the built multi-call binary, which carries the fake agent and the

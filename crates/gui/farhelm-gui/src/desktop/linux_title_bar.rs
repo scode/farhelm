@@ -6,7 +6,7 @@
 //! and Close buttons, with a drag on its background and a double-click that maximizes or restores, through the macOS
 //! band's own press rule (`title_band::title_bar_row`). Where the compositor draws its title bar (KDE's KWin), this
 //! draws nothing. The migration's coordinator settled on 2026-11-13 that the Linux app draws this bar; it is recorded
-//! as a deviation from SPEC.md's "the Linux window layout retains its existing appearance", which assumed a
+//! as a deviation from R-ZF97Y's "the Linux window layout keeps its existing appearance", which assumed a
 //! compositor's bar. The GPUI prototype's extras (following the desktop's button layout, a right-click window menu) are
 //! left out.
 //!
@@ -186,7 +186,7 @@ pub(crate) enum Command {
 /// Where the bar's commands go instead of to the window, while one is installed: a test installs it, since GPUI's test
 /// platform cannot minimize or zoom a window, and the app never does. It exists in every build, so the buttons a test
 /// clicks go through the same [`perform`] the app's do, and only the window behind them is swapped
-/// (SPEC_impl.md, "GPUI cookbook: traps", on `cfg(test)` branches).
+/// (R-RQX27, on `cfg(test)` branches).
 #[derive(Default)]
 pub(crate) struct Commands(pub(crate) Vec<Command>);
 

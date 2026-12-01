@@ -1,4 +1,4 @@
-//! The helm's launch templates API (SPEC.md, Launch templates):
+//! The helm's launch templates API (R-CYBYP):
 //! `GET /api/templates`, `PUT /api/templates/{name}` and
 //! `DELETE /api/templates/{name}`.
 //!
@@ -11,8 +11,7 @@
 //! and from an agent's `farhelm agent template` verbs, which share
 //! [`store_template`] and [`remove_template`] with them; an agent's write
 //! waits for the user's approval first, because a template can carry a
-//! command line every host the helm manages may later run (SPEC.md,
-//! Agent-spawned sessions).
+//! command line every host the helm manages may later run (R-XNJQT).
 
 use std::sync::Arc;
 
@@ -41,7 +40,7 @@ pub(crate) async fn list_templates(State(state): State<Arc<AppState>>) -> impl I
 ///
 /// The URL is the name's only authority, so a body cannot redirect a write
 /// to another template; the body is the fields alone. Last write wins
-/// (SPEC.md wants no concurrency check for the GUI's writes; only an
+/// (R-RDBA3 wants no concurrency check for the GUI's writes; only an
 /// agent's write carries a [`Precondition`]). A saved write bumps the fleet
 /// feed (in [`store_template`], which agent writes share), and the UI channel
 /// pushes the changed catalog to the connected GUI on that bump.
@@ -69,7 +68,7 @@ pub(crate) async fn put_template(
 /// What a template write or delete requires of the template it replaces.
 pub(crate) enum Precondition {
     /// Nothing: last write wins. The GUI's editor and its delete button,
-    /// which SPEC.md wants without a concurrency check.
+    /// which R-RDBA3 wants without a concurrency check.
     None,
     /// The template of that name must still be exactly this (`None`: no
     /// template has the name). An agent's write verbs, which the user
@@ -87,8 +86,8 @@ pub(crate) enum Precondition {
 
 /// Store `template`, creating or replacing it, and announce the change: the
 /// one write path for templates, shared by the GUI's editor (`PUT`) and an
-/// agent's `farhelm agent template create`/`edit` (SPEC.md: "These writes go
-/// through the same path as the GUI's template editor"). Reports whether it
+/// agent's `farhelm agent template create`/`edit` (R-EAS4J: agent template
+/// writes go through the same path as the GUI's template editor). Reports whether it
 /// wrote, which is `false` only when `precondition` no longer held.
 ///
 /// The shape is checked first, and a bad one is the API's typed 400. The write
@@ -156,7 +155,7 @@ pub(crate) async fn store_template(
 }
 
 /// `DELETE /api/templates/{name}` — remove a template. No session records
-/// which templates made it (SPEC.md), so nothing else changes. A template
+/// which templates made it (R-BHA7C), so nothing else changes. A template
 /// that does not exist is the helm's not-found refusal.
 pub(crate) async fn delete_template(
     State(state): State<Arc<AppState>>,
@@ -434,7 +433,7 @@ mod tests {
     /// wins), listed by name, and deleted by name, a missing one answering
     /// 404; the stored fields come back exactly, `null` included.
     ///
-    /// Why: this is the whole storage contract SPEC.md gives templates
+    /// Why: this is the whole storage contract R-G1759 and R-RDBA3 give templates
     /// (unique names, last-write-wins edits), and the absent-versus-`null`
     /// distinction is what lets a template reset a choice, so it must
     /// survive the round trip through the database.

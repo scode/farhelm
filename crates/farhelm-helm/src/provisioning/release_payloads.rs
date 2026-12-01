@@ -32,8 +32,8 @@
 //! (`minisign -S -t "farhelm $TAG" -s key -m SHA256SUMS`), with no second
 //! `v` of its own; `farhelm v$TAG` would render `farhelm vv1.2.3` and
 //! produce a release every shipped helm refuses. Signing happens on the
-//! maintainer's trusted host, outside this repository (SPEC_impl.md,
-//! "Release signing key"), so this is the contract that tooling follows.
+//! maintainer's trusted host, outside this repository (R-RKPP6), so this
+//! is the contract that tooling follows.
 //! [`required_trusted_comment`] is the consumer half of that contract and
 //! `signing_and_verification_agree_on_the_tag_convention` pins the two
 //! together.
@@ -76,7 +76,7 @@ use url::Url;
 /// lost or compromised primary key can be retired without first shipping a
 /// transition release that every installed client would have to catch: the
 /// next release carries the backup plus a new key and is signed with the
-/// backup. SPEC_impl.md's "Release signing key" has the rotation rules.
+/// backup. R-XGRQ0 and R-RSG7J have the rotation rules.
 ///
 /// Each entry stays one verbatim string literal, never decoded bytes or a
 /// string assembled at run time: the maintainer's publishing tooling refuses

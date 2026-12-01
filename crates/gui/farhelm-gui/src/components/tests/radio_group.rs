@@ -184,7 +184,7 @@ fn tab_enters_a_radio_group_at_its_choice_and_leaves_it_in_one_press(cx: &mut Te
 }
 
 /// Space chooses a focused native radio, while Enter does not: in a form, Enter on a radio goes on to the form, and the
-/// old launcher made it launch with the values shown, unchanged (SPEC.md: "Enter on ... YOLO radios ... launches with
+/// old launcher made it launch with the values shown, unchanged (R-YPHS5: "Enter on ... YOLO radios ... launches with
 /// the values shown"). A radio that chose on Enter would change a required answer the user had not given. Specified,
 /// with nothing chosen and focus on A: without the owner's action, Enter (its press and its release, which GPUI turns
 /// into a click on the focused element) changes nothing and reaches what holds the group, and Space chooses A,

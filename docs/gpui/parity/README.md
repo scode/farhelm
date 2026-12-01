@@ -1,7 +1,7 @@
 # Parity checklists
 
 One file per area maps the old browser UI's Playwright specs (deleted with that UI; reference commit `24bc0580`) and the
-SPEC.md behavior they covered to their replacements in the GPUI app. Each area's port updates its own file; the
+product spec behavior they covered to their replacements in the GPUI app. Each area's port updates its own file; the
 orchestrator owns this index after M1. The reference commit has 145 Playwright spec files, each assigned to an area (a
 few split between two, below). The files hold `###` entries for all 145. The files also hold entries for tests that were
 not Playwright specs: three of the old app's JavaScript unit-test files (`terminal-files.test.js` and
@@ -55,7 +55,7 @@ A status is one of:
 - not yet ported;
 - partly, naming the replacing tests;
 - replaced, naming them;
-- superseded: the GPUI design or a later SPEC.md removes the need; the remaining acceptance cases are still ported;
+- superseded: the GPUI design or a later product spec removes the need; the remaining acceptance cases are still ported;
 - dropped, with the reason;
 - deferred, with the reason and where the follow-up is tracked (a TODO.md entry, say): wanted, but not part of the port;
 - test infrastructure: a helper of the old suite, not GUI behavior; nothing to port;

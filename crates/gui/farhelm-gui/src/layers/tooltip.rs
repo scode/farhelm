@@ -425,7 +425,7 @@ pub struct ShownTooltip {
     pub at: Point<Pixels>,
     /// The help the card draws. Host values reach a tooltip only as host sentences (a [`Line::Sentence`], or the
     /// paragraphs of [`Help::Paragraphs`]), whose host parts are drawn by host text's own element, escaped and each in
-    /// a text element of its own (SPEC_impl.md, "Host-supplied text"); a [`Line::App`] is Farhelm's own wording.
+    /// a text element of its own (R-V21EK); a [`Line::App`] is Farhelm's own wording.
     pub(super) help: Help,
     /// Where the owning control was last drawn, which the help is placed against ([`TooltipOwner::track`]).
     pub(super) target: HelpTarget,

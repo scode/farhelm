@@ -1,22 +1,22 @@
 //! The provisioning run a host row shows: the inline status in place of the phase words, the step list under the row,
 //! and the two facts this UI keeps about each run (when it first saw the run, and whether the user folded it).
 //!
-//! SPEC.md, "Topology" (the inline status's current step, completed-step count and client-measured elapsed time; the
-//! step colors; "Confirming closes the dialog, and the running row expands once ... The user may fold that run ...
-//! Success folds the row, while failure opens it for the step and its reason"). Ported from the old app's `hosts.rs`
-//! (`UpdateProgressLabel`, `UpdateProgressDot`, `format_elapsed`) and `provisioning.rs` (`summarize_running_view`,
-//! `confirmed_run_disclosure`, `progress_step_status`, `run_display_label`, the panel's `.provisioning-run` block),
-//! with the look of the `.host-update-*` and `.provisioning-*` rules in `app.css`, all at reference commit `24bc0580`.
-//! Here's the TLDR of its rules:
+//! R-0JGEP (the inline status's current step, completed-step count and client-measured elapsed time), R-R0M7T (the
+//! step colors) and R-ZCG2R ("Confirming closes the dialog, and the running row expands once ..."; the user may fold
+//! that run; success folds the row, while failure opens it for the step and its reason). Ported from the old app's
+//! `hosts.rs` (`UpdateProgressLabel`, `UpdateProgressDot`, `format_elapsed`) and `provisioning.rs`
+//! (`summarize_running_view`, `confirmed_run_disclosure`, `progress_step_status`, `run_display_label`, the panel's
+//! `.provisioning-run` block), with the look of the `.host-update-*` and `.provisioning-*` rules in `app.css`, all at
+//! reference commit `24bc0580`. Here's the TLDR of its rules:
 //!
 //! - **Setup, Update and uninstall runs are drawn** ([`shown`], [`Run`]).
 //! - **The inline status** ([`status`]): "Setting up" (or "Uninstalling"), the completed-step count over the step
 //!   count, the current step (the first running one, by the helm's own name for it) and the elapsed time, beside a
 //!   pulsing amber dot. An Update's says the same without the visible verb ("Updating" is read out, not drawn), as the
 //!   old label kept Update's narrower. While a rerun's probe or its confirmed setup is out and no run shows yet,
-//!   "Setting up…"; while an Update's plan or its confirming request is out, "Updating…" (SPEC.md: "`Updating…` until
+//!   "Setting up…"; while an Update's plan or its confirming request is out, "Updating…" (R-0JGEP: "`Updating…` until
 //!   a progress snapshot is available"); while an uninstall's plan or its confirming request is out, "Uninstalling…"
-//!   (SPEC.md: "Setup and uninstall planning show their action in the folded row while the helm prepares a dialog").
+//!   (R-ZCG2R: "Setup and uninstall planning show in the folded row").
 //! - **The step list** ([`run_section`]) shows under an open row for any retained run, running, failed or completed, as
 //!   the old panel did: each step's number, check or cross on a rail, its name and its result word, the snapshot
 //!   preparation step's explanation of how often that wait comes back ([`PREPARATION_STEP`]), and the step's and the
@@ -24,13 +24,13 @@
 //! - **Disclosure** ([`opens_row`]): a running setup or uninstall opens its row by itself until the user folds that run
 //!   with Collapse; success closes it again (a finished uninstall takes the row with it), and a failure keeps it open
 //!   whatever the fold said (the Hosts panel's `disclosed` adds the failure rule for every kind of run). A running
-//!   Update never opens its row (SPEC.md: "While an update is running, its host row stays folded"), so it offers no
+//!   Update never opens its row (R-0JGEP: "While an update is running, its host row stays folded"), so it offers no
 //!   Collapse.
 //! - **What the UI keeps** ([`Seen`]): per host, the run it last saw running, when it first saw it, and the fold. The
 //!   helm's progress carries no timestamps, so the elapsed time counts from when this UI session first saw the run
 //!   running, as the old app counted from its own first sight (a reload started it over; here a reset does). The
 //!   settings-and-hosts goal (M2.9) caps what the UI holds about a run to the fold; the time it first saw a run is
-//!   the one other fact, because SPEC.md asks for an elapsed time measured by the client and nothing else can give one.
+//!   the one other fact, because R-0JGEP asks for an elapsed time measured by the client and nothing else can give one.
 //! - **The progress card** ([`card`]): the hover card of a running run, which the Hosts row's inline status and the
 //!   attention list's working rows share. It draws its steps with the step list's own rows.
 //!
@@ -39,7 +39,7 @@
 //! The [`Seen`] records live in one app global for the current UI session ([`follow_current`], [`fold_current`],
 //! [`seen_now`]), tagged with the entity id of the operation store they were made under, as [`super::status`] keeps
 //! its warnings, so a reset forgets them. A global rather than a field of the Hosts panel, because the attention list's
-//! card counts the same run's elapsed time as the Hosts row does (SPEC.md: hovering the status "opens the same card as
+//! card counts the same run's elapsed time as the Hosts row does (R-CM77P: hovering the status "opens the same card as
 //! a working host in the attention list"), and the attention list has no handle on the panel. The panel's store
 //! subscription keeps it up to date on every change of the store, whether or not Hosts shows.
 //!
@@ -210,8 +210,8 @@ impl Run {
     }
 
     /// Whether a running run of this kind opens its row by itself until the user folds it: setup and uninstall, whose
-    /// running row "expands once to show the helm's steps" (SPEC.md, "Topology"), never an Update, whose row "stays
-    /// folded".
+    /// running row "expands once to show the helm's steps" (R-ZCG2R), never an Update, whose row "stays folded"
+    /// (R-0JGEP).
     fn opens_its_row(self) -> bool {
         match self {
             Run::Setup | Run::Uninstall => true,
@@ -482,7 +482,7 @@ pub(super) fn described(status: &Status) -> bool {
     }
 }
 
-/// The running status's hover (SPEC.md, "Topology": "Hovering that status opens the same card as a working host in
+/// The running status's hover (R-CM77P: "Hovering that status opens the same card as a working host in
 /// the attention list"): host `id`'s progress card ([`card`]), made only while it shows (lazy card help, since the
 /// card holds the ticker's clock and its running step's pulse) and placed beside the sidebar, as the old card was
 /// (`data-tooltip-anchor="session-row"`). Its words, which name the host by `name`, are what the tooltip reports and
@@ -654,7 +654,7 @@ enum Surface {
     /// ([`PREPARATION_STEP`]), then the step's message whatever its result, under its name. Ids start `host-step-`.
     Panel,
     /// The progress card ([`card`]): the step's explanation under its name, and its message only for a warning or a
-    /// failure (SPEC.md: "every step with its status and explanation, ... and any degraded or failed step's reason");
+    /// failure (R-CM77P: "every step with its status and explanation, ... and any degraded or failed step's reason");
     /// the running step's name set semibold, the old `.host-progress-step-current`. Ids start `host-card-step-`.
     Card,
 }
@@ -696,7 +696,7 @@ impl Surface {
 
 /// The helm's id for the step that prepares a recipe's snapshot before a sandbox is made from it, the one step whose
 /// explanation the open row's step list draws: it says how often that wait comes back ("Only the first time, and then
-/// at most once every 24 hours or after Farhelm updates"), which SPEC.md keeps visible while the user waits. The old
+/// at most once every 24 hours or after Farhelm updates"), which R-B2292 keeps visible while the user waits. The old
 /// panel drew only this step's explanation (`progress_step_explanation` at reference commit `24bc0580`); every other
 /// step's explanation belongs to the setup's confirmation, and drawing those would add a line to every SSH setup,
 /// Update and Uninstall step list.

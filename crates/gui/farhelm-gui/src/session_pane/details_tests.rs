@@ -151,10 +151,10 @@ impl Render for PaneOnly {
 
 // ---- What the bar shows --------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Terminal experience": the bar "shows, in order, status, session name, host, age", below the terminal, and
+/// R-F7DP1: the bar "shows, in order, status, session name, host, age", below the terminal, and
 /// the status is the list's own (a mark for a live status, the words for an ended one), so the bar and the row cannot
-/// describe a session differently. An unclassified session "shows no status and still shows its age" (SPEC.md,
-/// "Status"). Specified, opening each session in turn, on the local host with the host list read: a running session
+/// describe a session differently. An unclassified session "shows no status and still shows its age"
+/// (R-3RDST). Specified, opening each session in turn, on the local host with the host list read: a running session
 /// draws its mark named `Running`, its title, the host mark named `Local`, `Local (this machine)` and `2m`, left to
 /// right in that order; an idle one the same with its mark named `Idle`; an exited one the same with its badge named
 /// and painting `Exited (code 0) — stopped by user`; an unclassified one no badge, but its title, host and age in
@@ -258,7 +258,7 @@ fn the_bar_draws_status_title_host_and_age_in_order_for_each_kind_of_status(
 
 /// The bar names an exit the way the quick switcher and the menu header do, with plain `Exited` when the code is not
 /// known, as the old app's `status_badge` did; only the sidebar row spells out `Exited (code unknown)`, where the
-/// complete ended wording lives (SPEC.md, "Status"). The two forms are a deliberate split, and a bar that borrowed the
+/// complete ended wording lives (R-FPF2W). The two forms are a deliberate split, and a bar that borrowed the
 /// row's would say more than the old bar. Specified: as a decision and drawn, an exit with no code and no annotation
 /// has the badge `Exited`, while its row says `Exited (code unknown)`.
 #[gpui::test]
@@ -314,7 +314,7 @@ fn each_parts_hover_help_is_its_whole_value(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md: "a stale session's status appears only in its stale notice, not again in the bottom bar", and its age
+/// R-PKGSY: "a stale session's status appears only in its stale notice, not again in the bottom bar", and its age
 /// belongs with that last-known status in one band. The session's name and host stay in the bar, since
 /// they are not last-known claims about the agent. Specified, as a decision and drawn: a stale running session has no
 /// badge and no age, and draws its title and host name; the same session on a connected host has both.
@@ -346,9 +346,9 @@ fn a_stale_session_draws_no_badge_and_no_age(cx: &mut TestAppContext) {
     assert_eq!(parts_in_order(&nodes), [TITLE_ID, HOST_NAME_ID]);
 }
 
-/// SPEC.md: "A missing host name omits the host rather than inventing one", and "the host's icon follows the session
-/// list's rules", under which a host that cannot be placed gets no mark while its name still shows. Specified: a
-/// session whose helm sent no host name draws no host mark and no host name, its age right after its title; with no
+/// R-TTZPZ: "A missing host name omits the host rather than inventing one", and "The bar's host icon follows the
+/// session list's rules", under which a host that cannot be placed gets no mark while its name still shows. Specified:
+/// a session whose helm sent no host name draws no host mark and no host name, its age right after its title; with no
 /// host list read, `buildbox` is drawn with no mark.
 #[gpui::test]
 fn no_host_name_draws_no_host_and_an_unplaced_host_no_mark(cx: &mut TestAppContext) {
@@ -428,11 +428,11 @@ fn an_unknown_hosts_name_is_drawn_escaped_in_the_bar_and_the_row(cx: &mut TestAp
     );
 }
 
-/// SPEC.md: the host's "name is the full display name", never the row's short form, and only the local host reads
+/// R-TTZPZ: the bar "shows the full display name", never the row's short form, and only the local host reads
 /// `Local (this machine)`: a remote host the user happened to call `this machine` must not pass for the helm's own.
-/// Specified: on a listed remote host the bar paints the helm's whole name, `ops@render-west.example.invalid`, beside
-/// a mark named `Remote`. The wording rule itself, `this machine` read as `Local (this machine)` only for a host known
-/// to be local, is pinned in `hosts/identity/tests.rs`.
+/// Specified: on a listed remote host the bar paints the helm's whole name, `ops@render-west.example.invalid`, beside a
+/// mark named `Remote`. The wording rule itself, `this machine` read as `Local (this machine)` only for a host known to
+/// be local, is pinned in `hosts/identity/tests.rs`.
 #[gpui::test]
 fn a_remote_host_is_named_in_full_and_only_the_local_host_reads_local(cx: &mut TestAppContext) {
     let row = active("a", 120)
@@ -450,8 +450,8 @@ fn a_remote_host_is_named_in_full_and_only_the_local_host_reads_local(cx: &mut T
 
 // ---- The clock -----------------------------------------------------------------------------------------------------
 
-/// The bar's age moves on by itself, as the rows' do, through the ticker's one 30-second clock (SPEC_impl.md, "Animation
-/// time: the ticker"), in an inactive window too, since a window behind others is still on screen. The list is not
+/// The bar's age moves on by itself, as the rows' do, through the ticker's one 30-second clock (R-6JJR1), in an
+/// inactive window too, since a window behind others is still on screen. The list is not
 /// drawn here, so only the pane's own clock can redraw it. Specified: in an inactive window, with an idle session 59
 /// minutes 40 seconds old, the bar paints `59m`; 29 seconds redraw the pane not once; the 30th redraws it, and the bar
 /// then paints `1h`.
@@ -483,7 +483,7 @@ fn the_age_moves_on_with_the_shared_clock(cx: &mut TestAppContext) {
 
 /// The pane takes the bar's pulse and clock handles only while the bar needs them, and lets both go when no session is
 /// open: a handle kept past that would go on redrawing the whole window ten times a second, or every 30 seconds, for a
-/// bar that is not there (SPEC_impl.md, "Animation time: the ticker"). The list is not drawn, so only the pane's own
+/// bar that is not there (R-S3PJN). The list is not drawn, so only the pane's own
 /// handles can redraw it. Specified: in an active window with a running session open, a second of ticks redraws the
 /// pane (the pulse); once the helm's complete listing drops the session and the pane shows no session, neither a
 /// second (the pulse's ticks) nor 30 seconds (the clock's period) redraws it.
@@ -599,9 +599,9 @@ fn an_oversized_title_is_clipped_and_the_mark_and_age_stay_whole() {
     }
 }
 
-/// SPEC.md, "Terminal experience": the copy fields "ellipsize before the session name or host when the bar runs out of
+/// R-2RQ74: the copy fields "ellipsize before the session name or host when the bar runs out of
 /// room". The old bar's `flex: 0 3 auto` did not quite: shrinking is weighted by width, so beside a long command its
-/// title was cut too, and this bar follows SPEC.md there instead (the parity doc records it). Text width decides
+/// title was cut too, and this bar follows R-2RQ74 there instead (the parity doc records it). Text width decides
 /// this, so it runs with the real text system. Specified: in a 700-pixel pane, a running session titled `Refactor the
 /// API client` on `buildbox`, launched with a command far too long for the bar, draws its title and host whole and its
 /// command cut short with `…`.
@@ -639,11 +639,10 @@ const COMMAND_WARNING: &str = "⚠ The copied command contains hidden characters
 /// (`header.spec.ts`, "details copy shows escaped peer text, copies raw bytes, and warns upward").
 const HIDDEN_COMMAND: &str = "codex --prompt \u{202E}abc\n# tail";
 
-/// SPEC.md: "Directory display still abbreviates the home directory to `~`", the session list's fold. The old bar added
-/// one guard: the fold must not remove a presentation-unsafe character, since the copy holds it and the shortened label
-/// would then hide its escape. Specified: `/home/alice/src` shows as `~/src`, and so does a hidden character after the
-/// account, which the fold keeps; one inside the account segment keeps the whole path; a path outside a home is
-/// unchanged.
+/// R-TTZPZ: "the home directory shows as `~`", the session list's fold. The old bar added one guard: the fold must not
+/// remove a presentation-unsafe character, since the copy holds it and the shortened label would then hide its escape.
+/// Specified: `/home/alice/src` shows as `~/src`, and so does a hidden character after the account, which the fold
+/// keeps; one inside the account segment keeps the whole path; a path outside a home is unchanged.
 #[test]
 fn the_directory_folds_its_home_unless_the_fold_hides_a_character() {
     assert_eq!(directory_label("/home/alice/src"), "~/src");
@@ -655,7 +654,7 @@ fn the_directory_folds_its_home_unless_the_fold_hides_a_character() {
     assert_eq!(directory_label("/tmp/work"), "/tmp/work");
 }
 
-/// SPEC.md: the bar ends with "the managed-checkout branch mark when present, directory, and command line", the two
+/// R-F7DP1: the bar ends with "the managed-checkout branch mark when present, directory, and command line", the two
 /// last as muted click-to-copy buttons (their order is the `session-details-bar` golden's). Each field shows its value
 /// (the directory folded), is named by it, and its hover help is the whole recorded value with "— click to copy", as
 /// the old tooltip and accessible description were. A click copies the recorded bytes, not what the field shows (the
@@ -836,7 +835,7 @@ fn the_checkout_mark_names_the_repository_and_explains_the_checkout(cx: &mut Tes
     assert_eq!(painted_within(&nodes, DIRECTORY_ID), ["~/src/c"]);
 }
 
-/// SPEC.md: "Keyboard order follows the top row, terminal, then bottom bar." The bar is drawn after the terminal, so
+/// R-HD5JQ: "Keyboard order is top row, terminal, then bottom bar". The bar is drawn after the terminal, so
 /// its copy fields come after it in Tab's order, the directory first. (The terminal keeps Tab itself for its program,
 /// so the walk is driven by the focus coordinator's own step actions, which Tab and Option-Tab dispatch elsewhere.)
 /// Specified: with the open session's terminal focused, the next control is the directory field, the one after it the

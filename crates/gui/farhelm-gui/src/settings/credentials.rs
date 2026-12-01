@@ -2,8 +2,8 @@
 //! endpoint tokens) in three lists, each credential edited in place with a write-only secret, and the Tensorlake API key
 //! form above them.
 //!
-//! SPEC.md, "Session list" (the Credentials paragraphs) and "Security" (the credential catalog stores values
-//! unencrypted); SPEC_impl.md, "Named credential catalog". Ported from the old app's `CredentialsSettings` and
+//! `CONTRACT/environments-credentials.md` (the Credentials section) and R-52Y2H (the credential catalog stores values
+//! unencrypted); `crates/farhelm-helm/src/credentials/CONTRACT.md`. Ported from the old app's `CredentialsSettings` and
 //! `CredentialEditor` (`credentials_settings.rs`) and their storage warning (`StorageWarning` in
 //! `tensorlake_settings.rs`), with their words, at reference commit `24bc0580`. Here's the TLDR of its rules:
 //!
@@ -11,29 +11,28 @@
 //!   /api/credentials` (names, kinds, times and the recipes that use each, never a value) each time it is shown in an
 //!   opening of the dialog, so that coming back from another section (Recipes, once it is built) shows the recipes'
 //!   current use, and again after each of its own saves and deletes, as the old one reloaded after one. Each answer
-//!   replaces the list. Credential reads use the ordered lane (SPEC_impl.md, "The UI channel"), so an earlier read
-//!   always answers before a later one, and
-//!   the old app's generation check has nothing to guard. A failed read keeps the last good list and shows the helm's
-//!   reason with "Retry loading".
+//!   replaces the list. Credential reads use the ordered lane (R-17MA0), so an earlier read always answers before a
+//!   later one, and the old app's generation check has nothing to guard. A failed read keeps the last good list and
+//!   shows the helm's reason with "Retry loading".
 //! - **One editor in place.** Add or Edit replaces the overview with an [`Editor`] (Back, Name, the secret, Delete,
 //!   Cancel and Save). A name and a kind are fixed once created: replacing sends only the new secret, and a blank one
-//!   keeps the saved value (SPEC.md: "An empty replacement keeps the saved value"). The secret is never returned, so the
-//!   editor of a saved credential starts empty. Back and Cancel drop the editor and its text without a question, and
-//!   are unavailable while a save or the Delete is out; closing Settings asks about an unsaved draft with the dialog's
-//!   other drafts. The editor checks the name's grammar and the secret's shape before sending, as the old one did, and
-//!   says why it sent nothing; the helm checks both again.
+//!   keeps the saved value (R-4G1V6: "An empty credential replacement keeps the saved value"). The secret is never
+//!   returned, so the editor of a saved credential starts empty. Back and Cancel drop the editor and its text without a
+//!   question, and are unavailable while a save or the Delete is out; closing Settings asks about an unsaved draft with
+//!   the dialog's other drafts. The editor checks the name's grammar and the secret's shape before sending, as the old
+//!   one did, and says why it sent nothing; the helm checks both again.
 //! - **Saves are the operation store's work** under [`OpKey::credential`], the key of the credential they act on (the
 //!   key names the resource saved, as a host's or a template's does). The secret is a [`DraftInput`]: a refused save
-//!   keeps it with the helm's words for correction (SPEC.md: "a failed save keeps the draft and shows its reason"). A
+//!   keeps it with the helm's words for correction (R-87W6Z: "a failed save keeps the draft and shows its reason"). A
 //!   done save closes the editor and reads the catalog again; Delete does the same. The editor waits for the reply
-//!   rather than letting the user leave first (SPEC.md, "Settings": waiting for the helm's round trip is expected), so
-//!   while the dialog stays open the reply always finds the editor that sent it, and a replacement's delivery failures
-//!   always reach the overview.
+//!   rather than letting the user leave first (R-32JTB: waiting for the helm's round trip is expected), so while the
+//!   dialog stays open the reply always finds the editor that sent it, and a replacement's delivery failures always
+//!   reach the overview.
 //! - **Delivery failures after a save.** A replacement the helm committed but could not deliver everywhere still closes
-//!   the editor (the value is saved; SPEC.md), and the overview then lists each host it did not reach with the helm's
+//!   the editor (the value is saved; R-JTP60), and the overview then lists each host it did not reach with the helm's
 //!   reason, until the next editor closes (Back and Cancel clear them, as the old app's did).
 //! - **An open editor follows each read.** A read's answer refreshes the open editor's credential, so its "Used by
-//!   recipes" line and Delete's availability follow it without touching the unsaved secret (SPEC.md: "Reference changes
+//!   recipes" line and Delete's availability follow it without touching the unsaved secret (R-CQFT2: "Reference changes
 //!   refresh an open credential editor"). The old app read again whenever the helm's change feed moved; the helm pushes
 //!   neither credentials nor recipes over the UI channel, so here a change an agent or the command line makes while the
 //!   section stays shown arrives with the next read, and a Delete it made stale is refused by the helm with its own words
@@ -361,7 +360,7 @@ impl Credentials {
                 let _ = view.update(cx, |view, cx| {
                     match answer {
                         Ok(catalog) => {
-                            // An open editor takes its credential's current use (SPEC.md: "Reference changes refresh
+                            // An open editor takes its credential's current use (R-CQFT2: "Reference changes refresh
                             // an open credential editor without discarding its unsaved replacement text").
                             if let Some(editor) = &view.editor {
                                 editor.update(cx, |editor, cx| editor.refresh(&catalog, cx));
@@ -696,8 +695,8 @@ impl Render for Credentials {
 
 /// The danger-tinted "Not encrypted on disk" callout (`.credential-storage-warning`): its title in the danger ink over
 /// `body`, on the dim danger fill with a 4-pixel danger edge on its left. Each of the overview and the editor draws one
-/// (SPEC.md: "each show one prominent danger-tinted Not encrypted on disk warning"), and so does the Tensorlake API key
-/// form where Settings → Tensorlake draws it, worded for that one key (`super::tensorlake_key`).
+/// (R-Y6DQK: they "show one prominent, danger-tinted Not encrypted on disk warning"), and so does the Tensorlake API
+/// key form where Settings → Tensorlake draws it, worded for that one key (`super::tensorlake_key`).
 pub(super) fn storage_warning(
     id: &'static str,
     body: &'static str,

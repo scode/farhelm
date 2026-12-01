@@ -93,9 +93,9 @@ impl StreamText {
 /// A fresh scratch directory is an UNTRUSTED workspace, and a modern agent
 /// blocks on its own trust dialog before it will accept a prompt. Accepting
 /// it here is not a workaround: farhelm passes the vendor's terminal
-/// through untouched and never configures an agent (SPEC.md), so a real
-/// user meets this same dialog and presses enter. This simulates only that
-/// human half.
+/// through untouched and never configures an agent (R-G77EW, R-VPWKV), so a
+/// real user meets this same dialog and presses enter. This simulates only
+/// that human half.
 ///
 /// Two orderings are load-bearing, both learned by running this for real
 /// against Claude Code v2.1.220:

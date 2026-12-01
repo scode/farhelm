@@ -589,7 +589,7 @@ fn snapshot() -> Value {
 }
 
 /// The catalog is pushed, so the rows come from the store and a showing of the section must not read it, while whether
-/// an API key is saved is not pushed and is read with the opening's shared Tensorlake account. SPEC.md: "The list
+/// an API key is saved is not pushed and is read with the opening's shared Tensorlake account. R-7Y32C: "The list
 /// shows each recipe's name, … base, package count, tunnel count and build status". Specified: showing Recipes sends
 /// exactly one command, `GET /api/tensorlake`, and no catalog read; the rows draw at once from the pushed catalog (one
 /// built, with when in the app's zone, pinned an hour east of UTC, its agents' versions and Rebuild; one never built,
@@ -866,12 +866,12 @@ fn an_empty_catalog_says_so_and_an_unreadable_one_shows_only_its_reason(cx: &mut
     assert!(drawn(cx, "recipes-empty"));
 }
 
-/// SPEC.md: "A list refresh that fails keeps the rows shown, says they may be out of date, and offers **Retry
-/// loading**." Dropping the rows would hide every recipe over a passing failure; keeping them silently would leave a
-/// stale list looking current. The helm's failed read keeps the entries it pushed before, so the store still has them.
-/// Specified: with a recipe listed, the helm's push that it could not read the catalog keeps the row and says "Could not
-/// refresh the recipes, so this list may be out of date: " with the helm's words; Retry loading sends exactly the
-/// account read; the helm's next push of a readable catalog lists the new recipe and the alert goes.
+/// R-S2K5X: "A failed recipe list refresh keeps the rows, says they may be out of date, and offers **Retry loading**."
+/// Dropping the rows would hide every recipe over a passing failure; keeping them silently would leave a stale list
+/// looking current. The helm's failed read keeps the entries it pushed before, so the store still has them. Specified:
+/// with a recipe listed, the helm's push that it could not read the catalog keeps the row and says "Could not refresh
+/// the recipes, so this list may be out of date: " with the helm's words; Retry loading sends exactly the account read;
+/// the helm's next push of a readable catalog lists the new recipe and the alert goes.
 #[gpui::test]
 fn an_unreadable_catalog_keeps_the_rows_and_retry_loading_asks_again(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_with(cx, vec![entry("rust-dev", idle(), Value::Null)]);
@@ -900,15 +900,14 @@ fn an_unreadable_catalog_keeps_the_rows_and_retry_loading_asks_again(cx: &mut Te
     assert!(!drawn(cx, "recipes-load-error"));
 }
 
-/// A build takes minutes and bills, so the helm accepts it (202) and runs it on its own task (SPEC_impl.md, "The UI
-/// channel": recipe builds take the accepted form), and pushes the recipe building before its reply; the row must then
-/// follow the build's steps to its end without reading anything. It goes through the store under the recipe's key, so
-/// a second press while the first is out sends nothing. Specified: Build snapshot sends `POST
-/// /api/tensorlake/recipes/<name>/build` with no body, as Save work on the recipe's key, and the button is busy while
-/// it is out; the helm's push of the build at its fourth step and then the 202 settle the key, show "Building
-/// snapshot: connecting and checking the base (step 4 of 9)" and no build button, and send nothing; a push of the
-/// fifth step shows it; a push of the built snapshot shows "Snapshot built" with Rebuild snapshot; and nothing is read
-/// throughout.
+/// A build takes minutes and bills, so the helm accepts it (202) and runs it on its own task (R-JXQ38: recipe builds
+/// take the accepted form), and pushes the recipe building before its reply; the row must then follow the build's steps
+/// to its end without reading anything. It goes through the store under the recipe's key, so a second press while the
+/// first is out sends nothing. Specified: Build snapshot sends `POST /api/tensorlake/recipes/<name>/build` with no
+/// body, as Save work on the recipe's key, and the button is busy while it is out; the helm's push of the build at its
+/// fourth step and then the 202 settle the key, show "Building snapshot: connecting and checking the base (step 4 of
+/// 9)" and no build button, and send nothing; a push of the fifth step shows it; a push of the built snapshot shows
+/// "Snapshot built" with Rebuild snapshot; and nothing is read throughout.
 #[gpui::test]
 fn build_is_accepted_under_the_recipes_key_and_the_push_follows_it_to_its_end(
     cx: &mut TestAppContext,

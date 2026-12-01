@@ -1,11 +1,11 @@
 //! Tests of the quick-launch sequence model, without a window: how each key changes the queue and the word, what the
 //! pill shows, and what Enter resolves a sequence to.
 //!
-//! The oracle is SPEC.md, "Quick-launch sequences", SPEC_impl.md, "Launch templates", and the old app's
-//! `launch_sequence.rs` tests and `js-tests/template-shortcuts.test.js` cases at reference commit `24bc0580`, ported
-//! where they test behavior this model owns. Enter launches what this model returns with no further check of the
-//! names, so a precedence slip here (a valid prefix of a refused sequence applying, a moved key substituting another
-//! template) is a launch the user did not ask for.
+//! The oracle is the sequence rules of `CONTRACT/templates-quick-launch.md` and of the templates module's
+//! `INTERNALS.md`, and the old app's `launch_sequence.rs` tests and `js-tests/template-shortcuts.test.js` cases at
+//! reference commit `24bc0580`, ported where they test behavior this model owns. Enter launches what this model returns
+//! with no further check of the names, so a precedence slip here (a valid prefix of a refused sequence applying, a
+//! moved key substituting another template) is a launch the user did not ask for.
 
 use std::collections::BTreeMap;
 
@@ -120,7 +120,7 @@ fn keys_queue_entries_in_typing_order() {
 }
 
 /// A bare digit extends a word with the character the key prints, not its digit: on a layout where the physical 2 key
-/// prints "é" the word gets "é", while the queued number key stays the physical digit (SPEC.md: matching "uses the
+/// prints "é" the word gets "é", while the queued number key stays the physical digit (R-1SFYJ: matching "uses the
 /// physical digit key, independent of the printed character").
 #[test]
 fn a_bare_digit_extends_a_word_with_its_printed_character() {
@@ -138,7 +138,7 @@ fn a_bare_digit_extends_a_word_with_its_printed_character() {
     assert_eq!(sequence.word(), "café");
 }
 
-/// Space with no word in progress queues nothing (SPEC.md: "an empty Space does nothing"), so stray separators cannot
+/// Space with no word in progress queues nothing (R-93XYS: "an empty Space does nothing"), so stray separators cannot
 /// add empty words that Enter would then refuse.
 #[test]
 fn an_empty_space_queues_nothing() {
@@ -151,7 +151,7 @@ fn an_empty_space_queues_nothing() {
 }
 
 /// Backspace removes one Unicode scalar, so an astral character such as an emoji goes in one press rather than leaving
-/// half a surrogate pair, and once the word is empty further presses leave the queued entries alone (SPEC.md:
+/// half a surrogate pair, and once the word is empty further presses leave the queued entries alone (R-93XYS:
 /// "Backspace removes the last character of the unfinished word, never a queued entry").
 #[test]
 fn backspace_edits_only_the_unfinished_word_by_scalar() {
@@ -185,7 +185,7 @@ fn printable_admits_one_non_control_scalar() {
 // ---------------------------------------------------------------------------------------------------------------------
 
 /// Tab is advisory: with the names unknown it does nothing (and nothing remembers the press to replay later). Once
-/// names are known it queues the full name as one entry, spaces included (SPEC.md: "Tab can queue an existing name
+/// names are known it queues the full name as one entry, spaces included (R-NRR41: "Tab can queue an existing name
 /// containing spaces as one entry"), and an empty word completes nothing even when only one template exists.
 #[test]
 fn tab_needs_known_names_and_a_word() {
@@ -207,8 +207,8 @@ fn tab_needs_known_names_and_a_word() {
 }
 
 /// Tab completes only a word that names one template, by Enter's precedence: an ambiguous prefix and an unknown word
-/// stay as typed, and an exact name wins over longer names it is a prefix of (SPEC.md: "an exact match wins over
-/// longer prefixes").
+/// stay as typed, and an exact name wins over longer names it is a prefix of (R-NRR41: "an exact match beats
+/// prefixes").
 #[test]
 fn tab_completes_only_a_unique_match() {
     let names = ["codex", "codex-yolo", "claude"];
@@ -229,8 +229,8 @@ fn tab_completes_only_a_unique_match() {
     assert_eq!(sequence.entries().len(), 1);
 }
 
-/// The names Tab saw never decide what Enter applies (SPEC.md: the catalog "never gates Enter or decides what Enter
-/// launches"), and SPEC_impl.md says Tab's completed spelling still goes through the matching rules at Enter. So a
+/// The names Tab saw never decide what Enter applies (R-RJXBB: the catalog "never gates Enter or decides what Enter
+/// launches"), and R-S2VJ4 says Tab's completed spelling still goes through the matching rules at Enter. So a
 /// completed name whose template is gone by Enter is refused as an unknown word rather than applying what Tab saw, and
 /// one that is now only a prefix of a single template resolves to that template.
 #[test]
@@ -260,7 +260,7 @@ fn a_completed_name_is_matched_again_at_enter() {
 // Matching and candidates
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// SPEC.md's precedence: the case-sensitive exact name wins even over case competitors and longer prefixes; then a
+/// R-P0EZP's precedence: the case-sensitive exact name wins even over case competitors and longer prefixes; then a
 /// unique lowercase-exact name; then a unique lowercase prefix. A tie in the lowercase-exact tier is ambiguous between
 /// exactly that tier's names, and longer prefix matches are not competitors. The lowercase is Rust's Unicode lowercase,
 /// not full case folding: "İ" lowercases to "i" plus a combining dot, and "ß" does not match "SS".
@@ -401,7 +401,7 @@ fn the_view_shows_chips_the_word_and_candidates() {
 // Enter
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// Enter with nothing queued cancels without opening anything (SPEC.md), and Enter queues an unfinished word first, so
+/// Enter with nothing queued cancels without opening anything (R-BK6BT), and Enter queues an unfinished word first, so
 /// typing a name and pressing Enter needs no Space.
 #[test]
 fn enter_queues_the_word_and_an_empty_sequence_is_nothing() {
@@ -429,7 +429,7 @@ fn enter_applies_in_order_through_the_captured_bindings() {
 
 /// A number key's captured name that no longer exists refuses the whole sequence naming it, even when a template with
 /// the same name in another case exists, or one the old name is a prefix of: a renamed or deleted captured binding
-/// "cannot select a different template" (SPEC_impl.md), so bindings are looked up by exact name, never by the typed
+/// "cannot select a different template" (R-6TN6J), so bindings are looked up by exact name, never by the typed
 /// word's matching rules, and a valid prefix of the sequence must not apply on its own.
 #[test]
 fn a_missing_captured_name_refuses_the_whole_sequence() {
@@ -442,7 +442,7 @@ fn a_missing_captured_name_refuses_the_whole_sequence() {
     );
 }
 
-/// A word's refusal wins over a key anywhere in the sequence (SPEC.md), whether the key is unbound or its captured
+/// A word's refusal wins over a key anywhere in the sequence (R-G97KT), whether the key is unbound or its captured
 /// template is gone, for both an unknown and an ambiguous word; the refusal names the word and, for ambiguity, every
 /// competitor. Nothing in the sequence applies, including the valid word before it.
 #[test]

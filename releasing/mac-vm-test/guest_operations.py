@@ -139,7 +139,7 @@ other process's arguments reach a receipt.
 def select_hosts(rows, hosts_dir):
     """Identify terminal hosts by their socket in the supervisor's host directory, with their children.
 
-A host's only argument is its socket (terminal-host SPEC.md, "Command line and
+A host's only argument is its socket (crates/terminal-host/SPEC.md, "Command line and
 child spec"), and the supervisor keeps those sockets directly in
 `<state dir>/hosts/`. Matching that, rather than a program name, keeps the
 observation independent of which build started the host. Children are reported

@@ -232,7 +232,7 @@ pub const STALL_DETACH_TIMEOUT: Duration = Duration::from_secs(60);
 /// `farhelm_proto::io::ProgressWrite`): the window re-arms
 /// on every byte the transport accepts, so a frame arbitrarily larger than
 /// the window still reaches a peer that is merely slow. That is what
-/// SPEC.md requires — a slow viewer is served for as long as it takes, and
+/// R-7VNHE requires — a slow viewer is served for as long as it takes, and
 /// only one that stops consuming entirely is cut. An earlier version timed
 /// the whole frame and would have cut a healthy peer on a slow link the
 /// moment one large `ListSessions` reply outlasted the window.
@@ -244,7 +244,7 @@ pub const WRITER_STALL_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How long an accepted upload may go without a byte arriving before the
 /// supervisor gives up on it (PLAN_M4.md item 4's per-hop progress
-/// timeout, which is SPEC.md's health-check requirement applied to the
+/// timeout, which is R-H9Y9G's health-check requirement applied to the
 /// paste path).
 ///
 /// A PROGRESS bound, not a total-duration one — the opposite shape from
@@ -1023,7 +1023,7 @@ pub struct SupervisorSeams {
     /// shell before it sources anything.
     ///
     /// Empty in production, and deliberately not a user-facing feature:
-    /// SPEC.md's environment contract says a session behaves as if the user
+    /// R-06JRG's environment contract says a session behaves as if the user
     /// had SSHed in and typed the command, which is what the launch chain's
     /// `-l -i` shell already delivers from the supervisor's own
     /// environment. This exists because that contract's other half — "the
@@ -1300,7 +1300,7 @@ fn read_boot_id_from(path: &Path) -> anyhow::Result<Option<String>> {
 /// One process's claim on a state directory, and the token every mutating
 /// startup step requires (PLAN_M3.md item 2).
 ///
-/// SPEC.md allows at most one supervisor per user per host, and M2 already
+/// R-S2AWK allows at most one supervisor per user per host, and M2 already
 /// enforced that with an `flock` — but only inside `serve`, which left the
 /// entire startup sequence (schema migration, reboot classification,
 /// outcome reconciliation) running BEFORE the claim was made. Two harms
@@ -1574,11 +1574,11 @@ impl StateDirOwnership {
 /// its slot with `admit_or_refuse`, which answers "this host is busy, try
 /// again" (`ErrorKind::Unavailable`) when no slot is free. That loop also
 /// delivers every keystroke, resize and detach for every session on the
-/// connection, and SPEC.md "Waiting between operations on one host" says
-/// those must never wait on management operations. Waiting for a slot there
-/// used to freeze typing on the whole host until one of eight in-flight Stops
-/// or Deletes finished, kill grace period included, which could outlast the
-/// helm's 30-second list timeout and cost the connection.
+/// connection, and R-R9RPJ says those must never wait on management
+/// operations. Waiting for a slot there used to freeze typing on the whole
+/// host until one of eight in-flight Stops or Deletes finished, kill grace
+/// period included, which could outlast the helm's 30-second list timeout and
+/// cost the connection.
 ///
 /// Delete is the exception, and it does not touch the loop either: it must
 /// claim its agent-request fence before admission, so a retained mutation
@@ -1598,7 +1598,7 @@ pub(crate) const HANDLER_ADMISSION_PERMITS: usize = 8;
 /// (`Supervisor::list_admission`), kept apart from
 /// [`HANDLER_ADMISSION_PERMITS`] on purpose.
 ///
-/// SPEC.md "Waiting between operations on one host" says the session list
+/// R-1QVQG says the session list
 /// must not wait on management operations. Sharing the management slots
 /// broke that: eight Stops, Restarts or Deletes sitting out their kill grace
 /// periods held every slot, and the next list request either waited for one
@@ -1728,8 +1728,7 @@ fn classify_unallocated_checkout_conflict(
 /// longer produced, so a reservation stored under one matches no request
 /// this build fingerprints: a retry crossing the upgrade with its old key
 /// is refused as key reuse while that reservation remains. Delete removes
-/// its key under the same lifetime rule as current encodings (SPEC_impl.md,
-/// "Launch-kinds reservations").
+/// its key under the same lifetime rule as current encodings (R-W5AQ1).
 ///
 /// ## Representation
 ///
@@ -1923,7 +1922,7 @@ fn create_start_argv(
 /// request, and a template it names, or a clone's source, may have been
 /// edited since the first attempt; comparing the resolution would refuse
 /// such a retry as key reuse even though the agent repeated its request
-/// exactly (SPEC.md, Agent-spawned sessions). What the digest leaves out is
+/// exactly (R-9XRNS). What the digest leaves out is
 /// covered elsewhere: the key's scope names the asking session, and the
 /// reservation lives on the host the first attempt reached.
 ///
@@ -1977,7 +1976,7 @@ fn is_agent_request_fingerprint(fingerprint: &str) -> bool {
 /// ## Why an in-process lock is enough
 ///
 /// Cross-process collapse is not needed because cross-process creates
-/// cannot happen: SPEC.md allows at most one supervisor per user per host,
+/// cannot happen: R-S2AWK allows at most one supervisor per user per host,
 /// and this build enforces it before anything durable is touched — an
 /// `flock` on the state directory taken in the constructor
 /// (`StateDirOwnership`) plus the serve-right swap that refuses a second
@@ -2540,7 +2539,7 @@ enum FreshCreateFingerprint {
     RefusedGithubCheckout { client_identity: String },
     /// Since protocol 39: the resolved launch replaces v3's create mode. A
     /// v3 reservation no longer decodes, and its retry is refused rather
-    /// than treated as a new key (SPEC_impl.md, "Launch-kinds reservations").
+    /// than treated as a new key (R-3DX2F).
     #[serde(rename = "github_checkout_v4")]
     GithubCheckout {
         /// Required to recover a create that was interrupted before spawning.
@@ -2856,8 +2855,8 @@ enum RelaunchDisposition {
     /// relaunch had just published moments earlier. On a fresh-terminal
     /// restart that discards the live terminal outright: the map ends up
     /// pointing at a terminal the restart replaced, while the agent it
-    /// actually started runs in a terminal nothing references. SPEC.md's
-    /// restart contract is that a successful restart's live terminal is what
+    /// actually started runs in a terminal nothing references. The
+    /// restart contract (`CONTRACT/sessions-restart.md`) is that a successful restart's live terminal is what
     /// the session has, and a failure to build a REPLY has no standing to
     /// revise that.
     ///
@@ -2955,9 +2954,9 @@ pub(crate) fn hook_flag(raised: bool) -> Arc<std::sync::atomic::AtomicBool> {
 
 /// How one spawn adds Farhelm's own launch arguments: by expanding the
 /// launch's `{farhelm_args}` for the command `phase` runs, or, for a legacy
-/// session only, by the injection the previous release used (SPEC.md:
-/// "Farhelm's arguments are still added where the previous release added
-/// them, but only for a legacy session").
+/// session only, by the injection the previous release used (R-XMAS1:
+/// Farhelm's arguments are appended after the stored command's arguments
+/// for a legacy session only).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FarhelmArgsMode {
     Expand(crate::agent_kind::LaunchPhase),
@@ -3076,7 +3075,7 @@ fn with_farhelm_args_using(
         // The opt-out is checked here as well as by reason: several legacy
         // injections inspect the command's shape before the opt-out, so a
         // refused shape can come back with its own reason even when the user
-        // turned hooks off for that agent (SPEC.md: their choice never
+        // turned hooks off for that agent (R-MN1BR: their choice never
         // notifies).
         let skip = skipped
             .filter(|reason| crate::agent_kind::hook_skip_notifies(reason))
@@ -3552,8 +3551,7 @@ async fn ensure_cwd_identity(cwd: &str, canonical: Option<&str>) -> anyhow::Resu
 /// The canonical spelling of a working directory as text, or a refusal when
 /// it is not valid UTF-8.
 ///
-/// Farhelm does not support such paths (SPEC.md "Paths that are not valid
-/// UTF-8"). The canonical spelling is the directory's recorded identity, and
+/// Farhelm does not support such paths (R-039HR). The canonical spelling is the directory's recorded identity, and
 /// a restart or the retry of an unfinished create launches into it, so a
 /// lossy conversion was worse than useless there: it named a different,
 /// usually nonexistent, directory, and the relaunch reported success with
@@ -3601,9 +3599,9 @@ pub(super) fn require_active_launch(launch: &SessionLaunch) -> Result<(), Reques
 }
 
 /// Hold Restart with's replacement launch to create's input checks, before
-/// the session is looked up or anything is stopped (SPEC.md: "The edited
-/// launch is validated exactly as a create validates it before anything is
-/// stopped").
+/// the session is looked up or anything is stopped (R-VE4WN: the
+/// replacement launch is validated exactly as create validates it, before
+/// the session is looked up).
 ///
 /// The new launch is stored on success and loading refuses a row that fails
 /// these, so one bad launch accepted here would leave the supervisor unable
@@ -3680,8 +3678,8 @@ mod container_restart_validation_tests {
 }
 
 /// Why `replacement` cannot be this session's Restart with, or `None` when
-/// it can: SPEC.md keeps the launch kind and agent type fixed, refuses a
-/// legacy session with a remedy, and Restart with resumes, so the new launch
+/// it can: R-2S4A6 keeps the launch kind and agent type fixed, R-EY4Z6
+/// refuses a legacy session with a remedy, and Restart with resumes, so the new launch
 /// needs a resume command.
 fn restart_with_refusal(stored: &SessionLaunch, replacement: &SessionLaunch) -> Option<String> {
     if let SessionLaunch::Legacy { .. } = stored {
@@ -3718,8 +3716,8 @@ fn restart_with_refusal(stored: &SessionLaunch, replacement: &SessionLaunch) -> 
 /// Refuses a Restart that would stop an agent this supervisor reads as
 /// working, when the request carries no consent to stop it.
 ///
-/// Consent is asked for only while the agent is working (SPEC.md, Lifecycle
-/// operations): an idle agent, one waiting for input, or one whose status is
+/// Consent is asked for only while the agent is working (R-ZHVGQ): an
+/// idle agent, one waiting for input, or one whose status is
 /// unknown restarts without it. Asking on every live agent taught people to
 /// click through the prompt. The reading is this supervisor's own, taken at
 /// the call, so a client whose cached status said idle while the agent
@@ -3748,9 +3746,9 @@ fn refuse_unconsented_stop(
 /// not [`RestartOffer::Resume`] (`ControlMsg::RestartSession`'s staleness
 /// contract).
 ///
-/// SPEC.md: Restart preserves the conversation, and when Farhelm knows it
-/// cannot resume, Restart is unavailable "rather than starting fresh or running
-/// some other command". So the one argv this function returns is the resume
+/// R-75ND8, R-3XDE5: Restart preserves the conversation, and when Farhelm knows
+/// it cannot resume, Restart is unavailable, never a fresh start or another
+/// command. So the one argv this function returns is the resume
 /// command. Its one exception is decided elsewhere and later: a Claude session
 /// whose reported transcript does not exist once the old agent has stopped runs
 /// its start command instead (`Supervisor::restart_session_named`,
@@ -3871,7 +3869,7 @@ fn terminal_description(terminal: &HostTerminal) -> String {
 }
 
 /// Expand a `~`-prefixed working directory against the SUPERVISOR's home
-/// (SPEC.md: `~` names the home of the user running the supervisor on the
+/// (R-A9P49: `~` names the home of the user running the supervisor on the
 /// target host). Anything not starting with `~` passes through untouched.
 ///
 /// This runs at create time, before validation and before anything is
@@ -4083,7 +4081,7 @@ fn check_cwd_access(cwd: &str) -> anyhow::Result<()> {
 /// become two different answers to the same question depending on which
 /// verb the user reached for.
 ///
-/// An empty title passes, deliberately: SPEC.md names control characters as
+/// An empty title passes, deliberately: R-EGXWB names control characters as
 /// THE refusal for a supplied title, and neither verb invents a stricter
 /// rule. Server-DERIVED titles do not come here at all — they are sanitized
 /// instead of refused, for the asymmetry `validate_create` argues out.
@@ -4197,8 +4195,8 @@ struct RelaunchPlan {
 /// this directory, each holding a captured terminal frame — content the
 /// old code treated as secret-bearing and removed fail-closed on delete.
 /// Nothing reads or removes those files any more, so without this sweep an
-/// upgrade would strand them for good, in contradiction of SPEC.md's rule
-/// that terminal content lives only as long as the host-side terminal.
+/// upgrade would strand them for good, in contradiction of R-VVQ91's rule
+/// that terminal output is stored only where that directly helps the user.
 ///
 /// Same placement as the other startup sweeps (after the exclusivity
 /// bind, so this process is provably the state dir's one supervisor).
@@ -4628,7 +4626,7 @@ pub(crate) struct SessionCells {
     /// alone would protect the row while an old capture still moved memory.
     pub(crate) last_work_started_at: Arc<std::sync::atomic::AtomicI64>,
     /// The session's notification history and private resolution metadata, newest first
-    /// (SPEC.md, Status; [`farhelm_proto::SessionInfo::notifications`]).
+    /// (R-KNZ9K; [`farhelm_proto::SessionInfo::notifications`]).
     ///
     /// SESSION-scoped like the two stamps above, and for the same reason: a
     /// notification describes the session, a restart must not wipe the
@@ -4646,7 +4644,7 @@ pub(crate) struct SessionCells {
     /// runtime that drives its host ([`host_tabs::HostTab`]).
     ///
     /// SESSION-scoped like the cells above: a tab is the session's, not one
-    /// launch's, and SPEC.md keeps tabs open across Restart, so
+    /// launch's, and R-RS0C3 keeps tabs open across Restart, so
     /// a relaunch must share this cell rather than start an empty one (which
     /// would lose every tab host's runtime while its host runs on). This is
     /// where a tab's runtime lives between the open that started it (or the reload that adopted
@@ -4674,7 +4672,7 @@ pub(crate) fn notification_cell()
 /// number of attach/detach cycles, and it may have several terminals
 /// attached at once — each with its own channel, its own output task and
 /// its own input side (`ActiveAttach::forwarder`, `ActiveAttach::input`;
-/// PLAN_M4.md item 3) — while SPEC.md caps the attached CLIENTS at one.
+/// PLAN_M4.md item 3) — while R-CQ5K5 caps the attached CLIENTS at one.
 /// That cap lives in the `Attach` handler's lease check, not in the shape
 /// of this map: see [`AttachmentKey`] and `terminals::same_lease_client`.
 ///
@@ -4813,7 +4811,7 @@ pub struct Supervisor {
     /// This supervisor's identity (PLAN_M6.md item 2): a UUIDv4 resolved
     /// once at construction and held for the process lifetime — the field
     /// is a plain value, never re-resolved later (not a cell), because the
-    /// identity itself is immutable for the life of the install (SPEC.md),
+    /// identity itself is immutable for the life of the install (R-VDHBP),
     /// and a mutable slot here would misleadingly suggest otherwise.
     /// Carried in every hello (`connection::handle_connection`); see that
     /// field's own docs on `ControlMsg::Hello` for what a peer does with
@@ -4955,7 +4953,7 @@ pub struct Supervisor {
     /// channel ids are unique only within a connection, and one session
     /// can legitimately have several uploads in flight from several
     /// connections at once. The id doubles as the transfer identifier in
-    /// the diagnostic trail SPEC.md's logging section requires, so an
+    /// the diagnostic trail R-X0VQ2 requires, so an
     /// operator reading begin/publish/abort events can follow one transfer
     /// through them.
     ///
@@ -5081,7 +5079,7 @@ pub struct Supervisor {
     /// session hold step instead. Everything here, by
     /// contrast, can be run again after Farhelm restarts on a newer
     /// version, and the forwarder is what sends it to the right one
-    /// (SPEC_impl.md, "Side-by-side versions inside Farhelm.app").
+    /// (R-5B3DS).
     session_farhelm_exe: PathBuf,
     /// [`Self::session_farhelm_exe`] as a `str`, resolved ONCE at
     /// construction rather than per launch.
@@ -5092,7 +5090,7 @@ pub struct Supervisor {
     /// `shell_words::quote`, which takes `&str` and nothing else.
     ///
     /// Always present: construction refuses a farhelm path that is not
-    /// valid UTF-8 (SPEC.md "Paths that are not valid UTF-8"), because the
+    /// valid UTF-8 (R-039HR), because the
     /// launch shim is run through a shell command line built from
     /// [`Self::farhelm_exe`] ([`crate::launch::window_command`]) and the
     /// hooks embed this one; this is either that path or one derived from it
@@ -5140,7 +5138,7 @@ pub struct Supervisor {
     /// flight the ticker would take the eighth, the next control request
     /// would park inside `handle_control`, and `handle_connection`'s read
     /// loop — the same loop that dispatches keystrokes — would stop
-    /// draining. SPEC.md's status rule is absolute that status detection
+    /// draining. R-4MQ7F is absolute that status detection
     /// must never gate or delay interaction with the terminal, so no
     /// sampling policy may be able to reach the input path at all, however
     /// indirectly. A separate semaphore makes that structural rather than
@@ -5347,8 +5345,7 @@ pub struct Supervisor {
     /// How long create, delete, and restart hold it differs; the lock-order
     /// table in this struct's docs describes those lifetimes.
     pub(crate) working_copy_operations: Arc<tokio::sync::Mutex<()>>,
-    /// The environment seal (SPEC_impl.md, "Environment Delete and the
-    /// seal"): set when [`ControlMsg::DeleteSessionOrSeal`] found no other
+    /// The environment seal (R-3J0VK): set when [`ControlMsg::DeleteSessionOrSeal`] found no other
     /// session, from then on refusing every new session and new run with
     /// [`ErrorKind::Sealed`], and carried on every session listing so a helm
     /// finishes destroying the environment. Loaded from the store at
@@ -5422,7 +5419,7 @@ pub struct Supervisor {
 /// knowing whether its agent started leaves the same state and is refused the
 /// same way. Restart used to demand consent for it too; it
 /// no longer does, because the row reads unknown and an unknown-status agent
-/// restarts without asking (SPEC.md, Lifecycle operations).
+/// restarts without asking (R-ZHVGQ).
 ///
 /// Every other terminal-less row has no known live agent. The common way to
 /// lose a terminal is a reboot or a host that died under a restarted
@@ -8383,7 +8380,7 @@ impl Supervisor {
     /// The one true creation path: validate preconditions, hand the agent
     /// argv to the launch shim, and start a terminal host running it.
     ///
-    /// Failure semantics follow SPEC.md's split. Everything checkable up
+    /// Failure semantics follow R-WN0VK's split. Everything checkable up
     /// front — the directory exists, the invocation parses into an argv —
     /// fails here, leaving no session behind at all. Whether the agent
     /// itself then execs successfully is *not* decided here. The shim
@@ -8392,7 +8389,7 @@ impl Supervisor {
     /// remains available either way so the launch diagnostic is visible.
     ///
     /// `title` defaults to the working directory's basename, which is what
-    /// SPEC.md's "auto-generated when omitted" means in M1.
+    /// R-MB1V6's "generated when omitted" means in M1.
     ///
     /// ## Idempotency (PLAN_M3.md item 6)
     ///
@@ -9250,7 +9247,7 @@ impl Supervisor {
             }
         };
         let cwd_path = PathBuf::from(&cwd);
-        // The launch's own shape rules (SPEC.md's command-launch rules, and
+        // The launch's own shape rules (R-4Z1DT's and R-14MQV's, and
         // the placeholder counts of an agent launch) were checked where the
         // request was decoded; they are checked again here because this is
         // the refusal recorded against the intent key, and because an
@@ -10302,7 +10299,7 @@ impl Supervisor {
     /// the user a session that never ran (visible, recoverable, and
     /// classified honestly by the status rules), while a wrongly-relaunched
     /// one starts a second agent beside a first that is quietly still
-    /// running, which is the exact duplicate SPEC.md forbids and which
+    /// running, which is the exact duplicate R-VQ08N forbids and which
     /// nothing downstream can detect.
     ///
     /// Four independent sources, any one of which is enough to say a
@@ -12315,7 +12312,7 @@ impl Supervisor {
         Ok(())
     }
 
-    /// Relaunch a session's agent in place — SPEC.md's restart, PLAN_M3.md
+    /// Relaunch a session's agent in place — R-8NVQA's restart, PLAN_M3.md
     /// item 9. The only relaunch mechanism there is: the resume offered
     /// when opening an interrupted session lands here too.
     ///
@@ -12369,7 +12366,7 @@ impl Supervisor {
     ///   now; the client's `status` is only ever a hint about whether to
     ///   show a confirm dialog, never the authorization to skip it (see
     ///   `stop_if_running`'s wire docs). Only a live agent reading working
-    ///   needs consent (SPEC.md, Lifecycle operations). A run not yet
+    ///   needs consent (R-ZHVGQ). A run not yet
     ///   sampled reads working, so a restart right after a launch asks:
     ///   an agent that has just started is usually busy starting. A row
     ///   with no terminal to probe, including an ambiguous create, reads
@@ -12381,9 +12378,9 @@ impl Supervisor {
     ///    ([`stop_live_agent`]) when it is alive and the user consented, or
     ///    otherwise reaps the prior run directly. Confirmed containment or
     ///    the portable fallback ends its descendants within the cleanup
-    ///    guarantee BEFORE the new launch, never alongside it (SPEC.md:
-    ///    "Restart reaps leftover descendants within the containment limits
-    ///    below before relaunching").
+    ///    guarantee BEFORE the new launch, never alongside it (R-6EZDQ:
+    ///    Restart reaps leftover descendants before relaunching, within the
+    ///    containment limits).
     /// 2. Chooses what to run, now that nothing of the old run can still
     ///    write: the resume command, or, for a Claude capture whose reported
     ///    transcript does not exist, the start command prepared before the
@@ -12783,8 +12780,8 @@ impl Supervisor {
         // No terminal to probe is not proof of no agent: an ambiguous create
         // (`terminal_less_launch_may_be_live`) may have left one running.
         // Restart no longer asks about it, though. Its status reads unknown,
-        // and an unknown-status agent restarts without consent (SPEC.md,
-        // Lifecycle operations), so the else-branch below reaps whatever
+        // and an unknown-status agent restarts without consent (R-ZHVGQ),
+        // so the else-branch below reaps whatever
         // carries this session's marker either way. Delete still treats
         // that row as possibly alive; see `still_alive_for_delete`.
         // The settle above may have waited seconds on an earlier start's
@@ -12823,7 +12820,7 @@ impl Supervisor {
                 }
             }
         } else {
-            // SPEC.md: an agent exiting on its own does not trigger a hunt
+            // R-KSHJ6: an agent exiting on its own does not trigger a hunt
             // for daemonized survivors — the session's next restart does.
             // This is that hunt, and it runs before the new launch rather
             // than beside it. The PRIOR run's scope (`entry.scope`, still
@@ -12831,7 +12828,7 @@ impl Supervisor {
             // would be in — a scope outlives its main process for exactly
             // as long as something it spawned is still alive.
             // `AgentOnly` for the same reason `stop_live_agent` uses it:
-            // SPEC.md says restart touches the agent terminal only, so a
+            // R-RS0C3 says restart touches the agent terminal only, so a
             // hunt for the PRIOR run's survivors must not reap a tab's
             // shell that has been happily running across the restart.
             // The programs of earlier host starts the settle above found
@@ -12844,7 +12841,7 @@ impl Supervisor {
                 session_id,
                 &SweepTarget::AgentOnly,
                 // Refuse: relaunching while the prior scope may still hold
-                // survivors is the "alongside" SPEC.md forbids.
+                // survivors is the "alongside" R-6EZDQ forbids.
                 ScopeKillFailure::Refuse,
             )
             .await;
@@ -12862,7 +12859,7 @@ impl Supervisor {
         // prompt Claude saved at the last moment is resumed. Never a refusal,
         // so the rule that refusals come before the stop still holds. Only a
         // missing file starts fresh, with no notice beyond this log line
-        // (SPEC.md, Restart).
+        // (R-KFY26).
         let (argv, phase) = match fresh_start {
             Some((transcript, fresh))
                 if !crate::agent_kind::conversation_saved(&transcript).await =>
@@ -13459,7 +13456,7 @@ impl Supervisor {
     /// with the terminal the restart had just replaced, and report a
     /// `Launching` outcome over an agent that was confirmed running. On a
     /// fresh-terminal restart that loses the live terminal entirely, which
-    /// contradicts SPEC.md's restart guarantee for a reason that has nothing
+    /// contradicts the restart guarantee (`CONTRACT/sessions-restart.md`) for a reason that has nothing
     /// to do with the restart.
     async fn restart_reply(&self, info: SessionInfo) -> Result<SessionInfo, RelaunchFailure> {
         let session_id = info.id.clone();
@@ -13645,7 +13642,7 @@ impl Supervisor {
     /// client's screen.
     ///
     /// Scoped to the AGENT terminal, and that scope is a contract, not an
-    /// artifact of there being only one terminal today: SPEC.md has
+    /// artifact of there being only one terminal today: R-RS0C3 has
     /// restart touch the agent terminal alone, so a session's tabs — and
     /// therefore their attachments — must survive it untouched
     /// (PLAN_M4.md item 2). A session-wide sweep here would detach a tab
@@ -13682,8 +13679,8 @@ impl Supervisor {
     /// `$SHELL`/passwd chain otherwise.
     ///
     /// Resolved PER LAUNCH rather than once at construction, which is
-    /// SPEC.md's environment contract rather than an implementation
-    /// detail: "the environment is evaluated at each launch", so a user who
+    /// R-G7PC5's environment contract rather than an implementation
+    /// detail: "the session environment is evaluated at each launch", so a user who
     /// changes their login shell sees it on the next agent launch or tab
     /// open without restarting the supervisor.
     async fn launch_shell(&self) -> String {
@@ -13975,7 +13972,7 @@ impl Supervisor {
     /// `None` comes back only when the task itself died (a panic), which
     /// took its permit with it.
     ///
-    /// Everything outside the title is left alone, which SPEC.md's rename
+    /// Everything outside the title is left alone, which R-MB1V6's rename
     /// is: host tags are internal identifiers no user sees, and
     /// the create-idempotency fingerprint records the CREATE request as it
     /// was sent, so a later rename must not disturb an intent key's replay.
@@ -14385,7 +14382,7 @@ impl Supervisor {
     ///
     /// The reap runs inside the ticker's serial sample pass, so waiting for
     /// a Stop, Restart or Delete here would freeze status for every session
-    /// on the host (SPEC.md "Waiting between operations on one host"). A
+    /// on the host (R-1QVQG). A
     /// busy session's dead tabs stay hidden and are reaped on a later tick.
     /// Completion hints and failures belong to the task, since the ticker
     /// resumes sampling immediately. Ticker shutdown stops new starts but
@@ -14584,7 +14581,7 @@ impl Supervisor {
         // "no user manager" verdict does to it. A tab that was opened scoped
         // gets the scope manager's one re-probe, and if the manager still
         // cannot be used its unit counts as unconfirmed and fails the reap
-        // (SPEC.md "Lifecycle operations": believing there is no manager
+        // (R-TMNM3: believing there is no manager
         // does not excuse skipping a scope the tab may have). A tab opened
         // unscoped has nothing to find when there is no manager.
         let tab_unit = crate::scope::tab_unit_name(session_id, tab_id);
@@ -14752,7 +14749,7 @@ impl Supervisor {
     /// exactly one place. A relaunch that
     /// built its own would be free to drift on any of them — a missing
     /// session-id marker (silently breaking the kill sweep), a different
-    /// shell resolution (breaking SPEC.md's environment contract), a spec
+    /// shell resolution (breaking R-06JRG's environment contract), a spec
     /// written world-readable, a wrapper handed a directory that is not
     /// the one the pane got.
     ///
@@ -15138,7 +15135,7 @@ impl Supervisor {
     /// nothing, and after a failed database confirmation a sweep error only
     /// enriches the returned error. A survivor of either can outlive the
     /// row this drops and run beside the fresh attempt the `Failed`
-    /// settlement lets a plain Replace start. SPEC.md accepts that only as
+    /// settlement lets a plain Replace start. R-C927G accepts that only as
     /// two coinciding faults; keeping the row when cleanup is unconfirmed is
     /// deferred in TODO.md's entry on requiring a systemd user manager on
     /// Linux.
@@ -15644,7 +15641,7 @@ impl Supervisor {
     /// Everything under this claim is local store or process-state work. A
     /// refused report is not resent (Claude reports again only at its next
     /// session start), so a deadline would turn a slow moment into a lost
-    /// identity. See SPEC.md's "Healthy local filesystems" rule. The warning
+    /// identity. See R-DCCV6. The warning
     /// preserves the evidence that a deadline used to provide while that
     /// contract permits the local operation to finish.
     pub(in crate::service::core) async fn claim_capture_for_report(&self, id: &str) -> KeyedGuard {
@@ -15778,7 +15775,7 @@ impl Supervisor {
     /// ## Admission order
     ///
     /// Admit one conversation-identity report through the five-step
-    /// ownership contract (SPEC_impl's admission ordering):
+    /// ownership contract (R-BT97N's admission ordering):
     ///
     /// 1. Cheap envelope/kind/generation gating, no vendor I/O — the drain
     ///    has already bounded and discriminator-checked the report and
@@ -15888,8 +15885,8 @@ impl Supervisor {
     /// predicate would withdraw Restart offers.
     /// Every integration chooses its admission explicitly so a new kind cannot
     /// inherit another vendor's process or record rules.
-    /// **Default process attribution** in SPEC_impl.md describes the shared
-    /// positional pin rule and the evidence required for a different corridor.
+    /// R-24QZG and R-VRGQ8 describe the shared positional pin rule and the
+    /// evidence required for a different corridor.
     #[warn(clippy::wildcard_enum_match_arm)]
     async fn report_conversation_for_kind(
         &self,
@@ -16397,7 +16394,7 @@ impl Supervisor {
     /// observation retries.
     ///
     /// Errors are returned, not swallowed: `StopSession` turns one into a
-    /// failed reply (SPEC.md surfaces every failure). Lists no longer call
+    /// failed reply (R-0GZCQ surfaces every failure). Lists no longer call
     /// this at all; the ticker's observer commits what it sees in its own
     /// batch and retries on its next tick.
     pub(crate) async fn record(
@@ -16457,8 +16454,8 @@ pub const SHUTDOWN_OUTPUT_BUDGET: Duration = Duration::from_secs(10);
 /// sized against that budget still covers it. A host whose checkpoint does
 /// not finish in it keeps its previous snapshot and the output since, which
 /// the next supervisor replays. Encodes use at most half the machine's
-/// cores (at least one), largest output tails first; SPEC_impl.md,
-/// "Recovery and checkpoints", gives their measured cost. Tails below
+/// cores (at least one), largest output tails first; R-0FVFV gives their
+/// measured cost. Tails below
 /// the stop policy's threshold are closed without an encode and replayed
 /// at recovery, a successful stop rather than a missed checkpoint.
 pub const HOST_CHECKPOINT_BUDGET: Duration = SHUTDOWN_OUTPUT_BUDGET;
@@ -16555,7 +16552,7 @@ type ClaimSlot = std::sync::OnceLock<Arc<StateDirOwnership>>;
 /// drop waits for it. A claim held only by the supervisor would go when the
 /// supervisor drops, before that wait, and a successor could then claim the
 /// folder and accept a launch whose fresh checkout or launch input the old
-/// work deletes. The helm holds its claim the same way (SPEC_impl.md).
+/// work deletes. The helm holds its claim the same way (R-FXRS8).
 fn on_owned_runtime<F, T>(
     serving: impl FnOnce(Arc<ClaimSlot>) -> F,
     after_drain: impl FnOnce(T) -> anyhow::Result<()>,
@@ -16791,7 +16788,7 @@ fn sighup_is_ignored() -> bool {
 /// Connect to a running supervisor's socket (used by `internal stdio` and by
 /// the helm's dial of its own machine). Fails if no supervisor is
 /// listening; this deliberately does not start one, because discovery-first
-/// (SPEC.md) means an absent supervisor is the caller's decision to make,
+/// (R-TVFTQ) means an absent supervisor is the caller's decision to make,
 /// not a side effect of dialing. When nothing listens, the error says so
 /// and names the socket, and leaves what to do about it to the caller:
 /// `internal stdio` adds how to start one by hand, while the helm's dial of
@@ -17554,7 +17551,7 @@ pub(crate) mod tests {
     }
 
     /// The `~` expansion contract, form by form (BUGS_BURNDOWN.md issue 1,
-    /// SPEC.md's `~`-resolves-on-the-target-host rule).
+    /// R-A9P49's `~`-resolves-on-the-target-host rule).
     ///
     /// Pinned as a unit test because the whole point of the function is
     /// the edge inventory: bare `~` is home itself (not `home/`), `~/` is
@@ -17724,9 +17721,9 @@ pub(crate) mod tests {
     /// Every offer but Resume refuses the restart as a `Conflict` that
     /// names its reason, and runs nothing.
     ///
-    /// Why: SPEC.md says Restart always preserves the conversation, and
-    /// when Farhelm knows it cannot resume, Restart is unavailable "rather
-    /// than starting fresh or running some other command". The two
+    /// Why: R-75ND8 says Restart always preserves the conversation, and
+    /// when Farhelm knows it cannot resume, Restart is unavailable, never
+    /// a fresh start or another command (R-3XDE5). The two
     /// commands this once ran instead — the session's launch invocation,
     /// and a placeholder-free fallback template (kept in the
     /// `NoConversationReporting` fixture to prove it stays unused) — must
@@ -18023,7 +18020,7 @@ pub(crate) mod tests {
     /// Create a live session running `script` under `sh -c` that Restart can
     /// resume, and return it as created.
     ///
-    /// Restart only ever resumes a captured conversation (SPEC.md), so the
+    /// Restart only ever resumes a captured conversation (R-3XDE5), so the
     /// tests of restart mechanics that used to restart a plain `sleep`
     /// "fresh" need a session that offers Resume. This one is a command
     /// launch declaring Goose, with a resume command that runs the same
@@ -18253,9 +18250,9 @@ pub(crate) mod tests {
     }
 
     /// Restart with keeps the launch kind and agent type, refuses a legacy
-    /// session with the remedy SPEC.md names, and needs a resume command.
+    /// session with the remedy R-EY4Z6 names, and needs a resume command.
     ///
-    /// Why: SPEC.md fixes the launch kind, agent type, host and folder
+    /// Why: R-2S4A6 fixes the launch kind, agent type, host and folder
     /// across Restart with (Replace with changes them), and Restart with
     /// resumes, so a launch without a resume command could only start
     /// fresh; a legacy session has no launch to change at all. These are
@@ -18420,8 +18417,8 @@ pub(crate) mod tests {
     /// passes that check and goes on to the ordinary restart work.
     ///
     /// Why: an agent's restart is approved against the launch its card
-    /// showed (SPEC.md, Agent-spawned sessions: an approval carries out
-    /// exactly what the card showed), and a Restart with from the GUI while
+    /// showed (R-RS4TZ, R-B9YFG: an approval carries out only the stored
+    /// launch it was asked about), and a Restart with from the GUI while
     /// the card waited would otherwise resume a launch the user never saw on
     /// it. The second half tells the comparison apart from a refusal that
     /// would come regardless: the matching restart fails later, at the
@@ -18653,7 +18650,7 @@ pub(crate) mod tests {
     /// to demand stop consent for that row, and once the GUI stopped asking
     /// for unknown-status agents that made it impossible to restart from the
     /// GUI at all: every click was refused, with no way to consent. Specified
-    /// (SPEC.md, Lifecycle operations): an unknown-status agent restarts
+    /// (R-ZHVGQ): an unknown-status agent restarts
     /// without consent, and this row is one, so the unconfirmed restart
     /// succeeds and records a terminal.
     #[farhelm_testtrace::test]
@@ -18746,8 +18743,8 @@ pub(crate) mod tests {
     /// cgroup scope is gone.
     ///
     /// Why it matters: a still-loaded scope may hold a daemon the process sweep
-    /// cannot see, and relaunching next to it is the "alongside" SPEC.md's
-    /// Lifecycle operations forbid; the rule confirmed on 2026-09-28 says such
+    /// cannot see, and relaunching next to it is the "alongside" R-6EZDQ
+    /// forbids; the rule confirmed on 2026-09-28 says such
     /// an operation fails visibly instead. A replacement whose host ended
     /// can still have a populated scope. A refused retry keeps the row's
     /// generation and the record startup uses to rule out an older host.
@@ -18864,7 +18861,7 @@ pub(crate) mod tests {
     /// descendant that detached and wiped its environment. Skipping it on a
     /// cached negative verdict (for example a manager that was briefly
     /// unreachable when the supervisor started) let such processes survive a
-    /// close with no error, contrary to SPEC.md "Lifecycle operations".
+    /// close with no error, contrary to R-TMNM3.
     /// Specified: after a negative first probe, the tab reap re-probes and,
     /// the manager now answering, checks the tab's own scope unit; a scope
     /// that never confirms gone fails the reap.
@@ -18934,7 +18931,7 @@ pub(crate) mod tests {
     ///
     /// Why it matters: a scope the tab really had may still hold detached
     /// descendants, so a manager that no longer answers is no proof it is
-    /// empty (SPEC.md "Lifecycle operations"), while a tab opened without a
+    /// empty (R-TMNM3), while a tab opened without a
     /// scope has nothing to find and must still close on a manager-less host.
     /// The agent's and the tab's launches can see different manager verdicts,
     /// so the session's scope record is not a stand-in for the tab's in
@@ -20799,8 +20796,8 @@ pub(crate) mod tests {
     /// Why: asking on every live agent taught people to click through the
     /// confirmation, so the GUI now asks only when the status reads working,
     /// and the supervisor must apply the same rule from its own reading or
-    /// an idle agent's unconfirmed restart would still be refused (SPEC.md,
-    /// Lifecycle operations). Specified: with the agent working, an
+    /// an idle agent's unconfirmed restart would still be refused (R-ZHVGQ).
+    /// Specified: with the agent working, an
     /// unconfirmed restart is a `Conflict` and the agent keeps running; with
     /// the same agent idle or waiting, the unconfirmed restart stops it and
     /// relaunches. The reading is set directly because this fixture runs no
@@ -23058,7 +23055,7 @@ pub(crate) mod tests {
         );
         // The withdrawal is told to the user on the session once it is durable,
         // and later passes, which find the offer already withdrawn, do not
-        // repeat it (SPEC.md, Status).
+        // repeat it (R-7WX44).
         sup.capture_now().await;
         let texts: Vec<String> = sup
             .store
@@ -24611,7 +24608,7 @@ await new Promise(() => {});
             "the refusal names launch provenance: {error:#}"
         );
         assert_eq!(fixture.binding(&id).await, (None, 0));
-        // The user hears about it on the session (SPEC.md, Status).
+        // The user hears about it on the session (R-KX083).
         assert_eq!(
             fixture.notification_texts(&id).await,
             vec![
@@ -26071,7 +26068,7 @@ exit 1
     }
 
     /// A terminal-less Stop reports a failed classification write instead
-    /// of claiming success. SPEC.md surfaces every failure: a caller told
+    /// of claiming success. R-0GZCQ surfaces every failure: a caller told
     /// "stopped" would stop asking about a session whose durable record never
     /// changed. This covers the dead-or-absent branch, where
     /// no live agent needs signalling, independently of the running-agent
@@ -26169,7 +26166,7 @@ exit 1
     /// A live agent survives a Stop whose durable intent cannot be written.
     /// The intent is recorded before any signal so that a crash in the middle
     /// of a kill cannot turn the user's Stop into an ordinary exit; if that
-    /// record fails, nothing may be killed, and SPEC.md requires the failure
+    /// record fails, nothing may be killed, and R-0GZCQ requires the failure
     /// to be reported rather than a "stopped" that leaves the agent running.
     /// A terminal-less fixture exercises classification instead, even though
     /// both failures say "nothing was killed". This live test host's child
@@ -27880,7 +27877,7 @@ exit 1
     /// keys to session lifetime. A live retry crossing the launch-kinds
     /// upgrade presents a fingerprint no
     /// earlier build wrote, so it is refused as key reuse, never launched a
-    /// second time (SPEC_impl.md, "Launch-kinds reservations"), and
+    /// second time (R-E1GAQ), and
     /// migration invents no checkout origin or membership for either.
     /// The OMP row is literal historical data: a stale-base release once
     /// migrated this schema successfully, then failed startup decoding `omp`.
@@ -28052,7 +28049,7 @@ exit 1
         }
         assert!(store.working_copy_rows().await.unwrap().is_empty());
         // The structured row became an agent launch; every other row stayed
-        // legacy with its stored fields (SPEC.md, the launch-kinds upgrade).
+        // legacy with its stored fields (R-H7DBX, R-XAK2B).
         let launches: std::collections::HashMap<String, SessionLaunch> = store
             .load_all()
             .await
@@ -28169,12 +28166,11 @@ exit 1
     /// pending, refuses a retry of its key rather than replaying or
     /// relaunching it.
     ///
-    /// Why: SPEC_impl.md ("Launch-kinds reservations") keeps these rows and
-    /// adds no compatibility for them. Every create since protocol 39
+    /// Why: R-E1GAQ keeps these rows and adds no compatibility for them. Every create since protocol 39
     /// fingerprints its resolved launch, which no earlier build wrote, so
     /// an identical retry crossing the upgrade cannot match; refusing it is
     /// what keeps one intended create from becoming two sessions, which
-    /// SPEC.md forbids, and deleting the rows instead would allow exactly
+    /// R-VQ08N forbids, and deleting the rows instead would allow exactly
     /// that. Specified: the retry is a `Conflict` naming key reuse, and no
     /// session is created by it (a pending claim's row is not launched).
     #[farhelm_testtrace::test]
@@ -31865,8 +31861,7 @@ exit 1
     /// reported success with the agent somewhere else. Rows created before
     /// this fix carry that lossy text, which the old check computed again and
     /// so waved through; the relaunch half below uses exactly that value.
-    /// Farhelm does not support such paths (SPEC.md "Paths that are not
-    /// valid UTF-8"), so the spec is a clear `InvalidRequest` naming the
+    /// Farhelm does not support such paths (R-039HR), so the spec is a clear `InvalidRequest` naming the
     /// path. The caller's own spelling is a valid UTF-8 symlink here, which
     /// is the only way such a directory reaches these checks: the request
     /// carries its working directory as text.
@@ -32224,7 +32219,7 @@ exit 1
             .expect("the test supplies its hook destination")
     }
 
-    /// Spec (SPEC.md, Status): a launch Farhelm could not add its
+    /// Spec (R-MN1BR): a launch Farhelm could not add its
     /// conversation hook to becomes a session notification, unless the user
     /// turned hooks off for that agent themselves. For a composed launch the
     /// only such skip is a reporter that could not be set up (Pi's and OMP's
@@ -32335,7 +32330,7 @@ exit 1
     ///
     /// Why: this is the path every session created since launch kinds
     /// spawns through; the legacy injection tests below cover only sessions
-    /// from before them. SPEC.md forbids writing reporter settings into the
+    /// from before them. R-SRHNS forbids writing reporter settings into the
     /// command for a new launch, and a placeholder in the middle of the
     /// argv proves the expansion is a splice, not an append.
     #[farhelm_testtrace::test]
@@ -33599,7 +33594,7 @@ exit 1
     /// line that names both, so either one made every create and restart
     /// fail with a confusing exec error, while the supervisor's own log
     /// claimed only a mild loss of conversation hooks. Farhelm does not
-    /// support such paths (SPEC.md "Paths that are not valid UTF-8"), so the
+    /// support such paths (R-039HR), so the
     /// spec is a refusal at startup that says which path and why. The state
     /// directory half needs a directory with such a name, which APFS cannot
     /// hold, so it does not run on macOS; the program path never has to
@@ -33973,8 +33968,7 @@ exit 1
     /// On the default real manager, two paths ask the host's systemd user
     /// manager a question whose missing answer is a refusal by design. A
     /// teardown of a session whose launch was recorded as scoped must check
-    /// that scope, and refuses when it cannot (SPEC.md "Lifecycle
-    /// operations"). A create retry asks whether the reserved launch's
+    /// that scope, and refuses when it cannot (R-A2RY0, R-TMNM3). A create retry asks whether the reserved launch's
     /// scope exists, whatever the row recorded, and refuses when the answer
     /// does not come, because it cannot tell whether the first attempt
     /// launched. Either way such a test passes or fails on the host's
@@ -34545,7 +34539,7 @@ exit 1
     /// an unknown future version, an existing-directory fingerprint, and a
     /// `github_checkout_v3` reservation written before launch kinds.
     ///
-    /// Why: SPEC_impl.md ("Launch-kinds reservations") has the retry of such
+    /// Why: R-3DX2F and R-TWG51 have the retry of such
     /// a key refused explicitly rather than treated as unknown, which would
     /// allocate a second checkout for one intended create; reconciliation
     /// turns this decode failure into that refusal.
@@ -37539,7 +37533,7 @@ exit 1
         );
 
         // Without a recorded creation time nothing can confirm the changed
-        // device number, and SPEC.md's rule then refuses rather than guess.
+        // device number, and R-W0T59's rule then refuses rather than guess.
         if plan.path_birth_ns.is_none() {
             let refusal = fresh_create(&sup, &checkout, Some(claim))
                 .await
@@ -39171,7 +39165,7 @@ exit 1
     /// simulated crash. The reopened supervisor gets a fresh manager that
     /// probes again as it reopens, and when that probe runs out its 15-second
     /// budget, Delete finds the recorded scope cannot be checked, which is an
-    /// unconfirmed cleanup it must refuse (SPEC.md "Lifecycle operations").
+    /// unconfirmed cleanup it must refuse (R-A2RY0).
     /// That failed the v0.20.0 release gate on the hosted runner, which has a
     /// user manager (FLAKES_ARCHIVE.md, 2026-09-30). Nothing here is about cgroup
     /// scopes, so the fixture keeps the host's systemd out of the

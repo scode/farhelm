@@ -547,7 +547,7 @@ async fn restart_with_claude_yolo_updates_live_and_future_restarts() {
 /// Restart with keeps the launch kind: a command launch that can resume is
 /// refused an agent launch, and its stored launch is left alone.
 ///
-/// Why: SPEC.md keeps the launch kind, agent type, host and folder fixed
+/// Why: R-2S4A6 keeps the launch kind, agent type, host and folder fixed
 /// across Restart with; Replace with is how a session changes kind. The
 /// refusal must leave the durable row untouched even after the captured
 /// conversation makes a normal Resume legal.
@@ -707,14 +707,14 @@ async fn raw_restart_with(
 
 /// Why: Restart with stores its new launch, and loading refuses a row that
 /// fails create's checks, so one bad launch would have left the supervisor
-/// unable to load its sessions after its next restart. Spec (SPEC.md,
-/// Restart with: "The edited launch is validated exactly as a create
-/// validates it before anything is stopped"): on a session where Restart
-/// with is otherwise allowed (an agent launch, same agent type, Resume
-/// offer with a captured conversation), a launch whose resume or start
-/// command has `{conversation}` as its program is refused as
-/// `InvalidRequest`; the running agent is not stopped, the stored launch is
-/// unchanged, and a fresh supervisor over the same state loads the session.
+/// unable to load its sessions after its next restart. Spec (R-19H3A:
+/// "Restart with validates the edited launch as a create would before
+/// stopping anything"): on a session where Restart with is otherwise
+/// allowed (an agent launch, same agent type, Resume offer with a captured
+/// conversation), a launch whose resume or start command has
+/// `{conversation}` as its program is refused as `InvalidRequest`; the
+/// running agent is not stopped, the stored launch is unchanged, and a
+/// fresh supervisor over the same state loads the session.
 #[farhelm_testtrace::test]
 async fn restart_with_refuses_a_bundle_loading_would_refuse_and_stops_nothing() {
     let (h, fixture, accepting) = restart_with_harness().await;
@@ -878,7 +878,7 @@ async fn restarting_a_working_session_without_consent_is_refused_and_kills_nothi
 
 /// M3 acceptance 9: leftover descendants of a prior run are reaped BEFORE
 /// the relaunch, never left running alongside it — including a daemon left
-/// behind by an agent that exited on its own, which SPEC.md says only the
+/// behind by an agent that exited on its own, which R-KSHJ6 says only the
 /// session's next restart (or teardown) goes hunting for.
 ///
 /// The agent is killed directly rather than stopped, for the same reason
@@ -980,7 +980,7 @@ async fn a_vanished_working_directory_refuses_the_restart_and_keeps_the_annotati
     assert_eq!(err.kind(), ErrorKind::InvalidRequest);
     assert!(
         err.message().contains(&cwd),
-        "the error must name the directory (SPEC.md): {}",
+        "the error must name the directory (R-2S528): {}",
         err.message()
     );
 
@@ -1601,7 +1601,7 @@ pub(crate) fn write_rc_files(home: &std::path::Path, value: &str) {
     }
 }
 
-/// M3 acceptance 9's last clause, and SPEC.md's environment contract: "the
+/// M3 acceptance 9's last clause, and R-G7PC5's environment contract: "the
 /// environment is evaluated at each launch: edit your rc files and the next
 /// launch or restart sees the change".
 ///

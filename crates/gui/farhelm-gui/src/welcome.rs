@@ -144,7 +144,7 @@ struct Start {
 impl StartDialogs {
     /// The owner for the window being built. A UI session that exists already (the snapshot came before the window)
     /// is seen here, before the window's first frame draws it; the decision itself runs once the window exists, since
-    /// nothing may open inside the window's construction (SPEC_impl.md, "GPUI cookbook: traps").
+    /// nothing may open inside the window's construction (R-Q02ZC).
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let connection = session::connection(cx).map(|connection| {
             cx.observe_in(&connection, window, |owner: &mut Self, _, window, cx| {

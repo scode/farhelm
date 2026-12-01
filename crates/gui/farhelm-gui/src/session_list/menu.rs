@@ -4,8 +4,7 @@
 //! commands it offers), its `menu_panel.rs` (the flyout's placement and the toggle's keys), and the stylesheet's
 //! `.session-row-menu` and `.session-row-menu-panel` rules at the reference commit. The menu is a popover of the layer
 //! manager, anchored to its row's button through an [`Anchor`] kept under the session's key, so an open menu moves with
-//! its session when the list reorders and closes when the row is no longer drawn (SPEC.md, "Things changing
-//! underneath" and "Nothing closes a dialog … it did not open").
+//! its session when the list reorders and closes when the row is no longer drawn (R-ZQ9X6 and R-2805S).
 //!
 //! **Where it opens.** The anchor asks for the layer manager's beside placement ([`Anchor::beside`]): the menu's left
 //! edge 10 pixels past the button's right edge and its top 4 pixels above the button's, the old flyout's
@@ -16,13 +15,13 @@
 //!
 //! **Right-click.** A right press anywhere on a row or a live group header (a macOS Ctrl+click is one by the time GPUI
 //! delivers it), or Shift+F10 while any control in it holds focus, opens the same menu as its ⋯ button
-//! ([`SessionList::open_context_menu`]; SPEC.md, "Session list"). The row's list item takes both, so they reach it from
+//! ([`SessionList::open_context_menu`]; R-0R196, R-0SXN6). The row's list item takes both, so they reach it from
 //! the open control, the marks, the bell, the pin grip and the button alike. The menu is still anchored to the row's ⋯
 //! button, so it closes with its row, but a right press places it at the press ([`Anchor::at_point`]); Shift+F10
 //! keeps the beside placement. Any row menu or marked menu still open closes first, so one press moves the menu to
 //! another row. A menu opened this way has no opener of its own, since a right press moves no focus, so closing it
 //! returns focus where it was before (usually the terminal), and a command chosen from it leaves focus there too
-//! rather than on the button, as SPEC.md's "Keyboard focus" asks. With two or more marks shown, a right press on a
+//! rather than on the button, as R-DK175 asks. With two or more marks shown, a right press on a
 //! marked row opens the marked menu instead, with the bar's lifecycle actions ([`super::marking`]).
 //!
 //! **It never outgrows the window.** The layer manager only shifts a popover, so a menu taller than the window's
@@ -48,7 +47,7 @@
 //! Up and Down walk the commands and wrap (the layer manager's menu context), and Home and End go to Rename and Delete
 //! ([`home_end_keys`]). The pointer entering a command moves focus there ([`MenuItem`]'s one highlight, which is
 //! focus), so the arrows go on from the command the pointer last entered, and the pointer resting on one command while
-//! the arrows move on leaves no second fill behind (SPEC.md, "A menu has one highlight"; the old
+//! the arrows move on leaves no second fill behind (R-9GM3R, "A menu has one highlight"; the old
 //! `menu-highlight.spec.ts`).
 //!
 //! A menu its button opened names the button as where closing returns focus ([`focus::ReturnTo::Control`]), so Escape
@@ -60,8 +59,8 @@
 //!
 //! Rename comes first, as in the old app. Choosing it closes the menu, which leaves focus on the menu's button, and
 //! opens the Rename editor ([`super::rename`]), which returns focus there when it closes. Its hover help names the
-//! Rename shortcut on the open session's row only, the one row the shortcut acts on (SPEC.md, "Desktop window
-//! chrome"). Like Delete, it is unavailable while the session has a request in flight.
+//! Rename shortcut on the open session's row only, the one row the shortcut acts on (R-JV4T2). Like Delete, it is
+//! unavailable while the session has a request in flight.
 //!
 //! Right after Rename, in the same group with no separator between them, a live row offers Mark read or Mark unread,
 //! whichever its seen state calls for ([`super::seen`]); a row that offers neither omits the item, so the commands
@@ -88,7 +87,7 @@
 //! open the button is inert: a click on it neither reopens the menu nor answers the question, and the question's own
 //! Cancel, Escape or a press elsewhere is the way out. While the session has any request in flight, or the YOLO
 //! question its Replace met or its interrupted card's Replace question is open, every command here is unavailable
-//! ([`refused`]; SPEC.md: "an open lifecycle confirmation or a pending request refuses another lifecycle action");
+//! ([`refused`]; R-DEXZZ: an open lifecycle confirmation or a pending request refuses another lifecycle action);
 //! opening the session stays possible, and other sessions' menus are untouched. Replace also waits for a host change
 //! ([`launch_wait`]). A refusal or a notice from the helm shows inside the menu as well as on the row, since the open
 //! menu covers the row's own copy ([`super::outcome`]).
@@ -507,7 +506,7 @@ impl SessionList {
             scroll: ScrollHandle::new(),
         });
         // From the ⋯ button, the button, not what held focus before: on macOS the click that opened the menu left the
-        // button unfocused, and SPEC.md returns focus to the button when the menu closes. A context menu has no
+        // button unfocused, and R-60DWB returns focus to the button when the menu closes. A context menu has no
         // opener of its own (a right press moves no focus), so it returns focus where it was.
         let returns_to = match opening {
             Opening::Button => focus::ReturnTo::Control(button),
@@ -703,7 +702,7 @@ pub(crate) struct Actionable {
     /// The drawn row is the source of the question's wording and the request's preconditions.
     pub(crate) row: SessionRow,
     /// Whether the helm-wide **Skip session confirmations** preference is on, so the action goes ahead on the click
-    /// with the guard of what the row showed (SPEC.md, "Lifecycle operations").
+    /// with the guard of what the row showed (R-CR7XB).
     pub(crate) skips_questions: bool,
     pub(crate) environment: Option<environment::Shown>,
     pub(crate) environment_delete: Option<super::environment_delete::Asked>,
@@ -785,15 +784,15 @@ pub(crate) fn actionable(key: &str, cx: &App) -> Option<Actionable> {
 }
 
 /// Whether `key`'s lifecycle commands (Rename, Clone, Replace with, Replace, Stop and Delete here, and Restart, Restart
-/// with and Clone in the open session's header) are refused now, and drawn unavailable: SPEC.md's "an open lifecycle
-/// confirmation or a pending request refuses another lifecycle action". A request of the session in flight is one
-/// ([`delete::busy`]), as is a Replace with or Restart with waking the source's host before its request. Its host's
-/// Suspend or Resume also holds it, through the activity read and the provider's change after
-/// it, and its environment being deleted ([`environment::held`]). The other two are the inline questions, which a press
-/// elsewhere does not close: the YOLO question a Replace of the session met ([`super::replace_yolo::open`]), and the
-/// Replace question the session's recovery card asked ([`crate::session_pane::card::asks`]), each while it is open.
-/// The row's and the header's own questions are anchored, so a press elsewhere closes them, and they refuse through
-/// their buttons, which are inert while their question is open.
+/// with and Clone in the open session's header) are refused now, and drawn unavailable: R-DEXZZ's rule that an open
+/// lifecycle confirmation or a pending request refuses another lifecycle action. A request of the session in flight is
+/// one ([`delete::busy`]), as is a Replace with or Restart with waking the source's host before its request. Its host's
+/// Suspend or Resume also holds it, through the activity read and the provider's change after it, and its environment
+/// being deleted ([`environment::held`]). The other two are the inline questions, which a press elsewhere does not
+/// close: the YOLO question a Replace of the session met ([`super::replace_yolo::open`]), and the Replace question the
+/// session's recovery card asked ([`crate::session_pane::card::asks`]), each while it is open. The row's and the
+/// header's own questions are anchored, so a press elsewhere closes them, and they refuse through their buttons, which
+/// are inert while their question is open.
 pub(crate) fn refused(key: &str, cx: &App) -> bool {
     delete::busy(key, cx)
         || crate::launcher::launch::wake_owns_source(key, cx)
@@ -839,12 +838,12 @@ pub(super) fn send_with(
 /// ([`crate::launcher::launch::HOST_CHANGE_IN_FLIGHT`]). This menu's Replace and the header's Restart and Replace draw
 /// themselves unavailable with it as their hover help, and their sends refuse ([`refuse_for_host_change`]).
 ///
-/// SPEC.md, "Creation": "Launches and changes to the host registry still exclude each other". The migration's
-/// orchestrator decided on 2026-11-15 that Restart and Replace count as launches for this half of the exclusion, as
-/// they already do for the other ([`Work::creates_a_session`]); the old app's wider rule, every write waiting, is not
-/// carried over. So it is not part of [`refused`]: it concerns the window, not one session, and Rename, Stop and
-/// Delete do not wait for it. A new surface that offers either action gets the refusal through their send functions
-/// but must draw the wait itself, from this function, or its control looks ready while it does nothing.
+/// R-0762X: "Launches and host-registry changes exclude each other". The migration's orchestrator decided on 2026-11-15
+/// that Restart and Replace count as launches for this half of the exclusion, as they already do for the other
+/// ([`Work::creates_a_session`]); the old app's wider rule, every write waiting, is not carried over. So it is not part
+/// of [`refused`]: it concerns the window, not one session, and Rename, Stop and Delete do not wait for it. A new
+/// surface that offers either action gets the refusal through their send functions but must draw the wait itself, from
+/// this function, or its control looks ready while it does nothing.
 pub(crate) fn launch_wait(cx: &App) -> Option<&'static str> {
     crate::hosts::host_change_in_flight(cx)
         .then_some(crate::launcher::launch::HOST_CHANGE_IN_FLIGHT)
@@ -854,7 +853,7 @@ pub(crate) fn launch_wait(cx: &App) -> Option<&'static str> {
 /// ([`launch_wait`]'s words), or a launch pending ([`LAUNCH_PENDING`]). This menu's Clone and Replace with…, the
 /// header's Clone, Restart with… and Replace with…, and the interrupted card's Replace with draw themselves unavailable
 /// with it as their hover help and description, as the plain choices say [`launch_wait`]'s, so a greyed launcher
-/// trigger always says why (SPEC.md, "Terminal experience": the greyed entries' "tooltips and accessible descriptions
+/// trigger always says why (R-46TP5: the greyed entries' "tooltips and accessible descriptions
 /// explain the specific reason").
 ///
 /// It takes `&mut App` because the launcher reads its pending launch through `session::PerSession::current`, which
@@ -877,10 +876,10 @@ pub(crate) const LAUNCH_PENDING: &str = "Wait for the pending launch to finish";
 /// as a refusal ("Replace: Wait for the host change to finish"; [`outcome`]). Returns whether it refused.
 ///
 /// What reaches this is a stale press or a confirmation of a question that opened before the change started (a YOLO
-/// question stays open inline while the user goes on). SPEC.md, "Errors and diagnostics", has every failed operation
-/// surface its error and no dialog close as though it succeeded, so the refusal cannot be silent. The note
-/// ([`Operations::note`]) is written only while nothing runs on the key, since a note beside running work would
-/// outlive it, and the store refuses a second request on the key anyway.
+/// question stays open inline while the user goes on). R-0GZCQ has every failed operation surface its error and no
+/// dialog close as though it succeeded, so the refusal cannot be silent. The note ([`Operations::note`]) is written
+/// only while nothing runs on the key, since a note beside running work would outlive it, and the store refuses a
+/// second request on the key anyway.
 ///
 /// [`Operations::note`]: crate::operations::Operations::note
 pub(crate) fn refuse_for_host_change(key: &str, work: Work, cx: &mut App) -> bool {

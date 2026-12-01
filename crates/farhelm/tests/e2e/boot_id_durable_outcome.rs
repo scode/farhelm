@@ -303,7 +303,7 @@ async fn a_reboot_interrupts_live_sessions_and_preserves_ended_ones() {
     assert_eq!(
         after.annotation.as_deref(),
         Some("stopped by user"),
-        "the stop annotation is durable session metadata (SPEC.md), so it survives the \
+        "the stop annotation is durable session metadata (R-PWQWX), so it survives the \
          terminal it was recorded against"
     );
 
@@ -321,8 +321,9 @@ async fn a_reboot_interrupts_live_sessions_and_preserves_ended_ones() {
     // Attaching to an interrupted session fails, and — the part that
     // matters — leaves the classification exactly as it was: nothing
     // relaunches, and nothing gets downgraded to exited-unknown by the
-    // attempt. This is SPEC.md's "opening and declining changes nothing"
-    // as far as this PR can go; the resume OFFER itself is item 9.
+    // attempt. This is R-DYVAN (an interrupted session the user opens and
+    // declines to resume stays Interrupted) as far as this PR can go; the
+    // resume OFFER itself is item 9.
     // This is intentionally the raw form: the refusal is the premise, so
     // there can be no stream or replay boundary for the ready helper to own.
     let refusal = client2
@@ -335,7 +336,7 @@ async fn a_reboot_interrupts_live_sessions_and_preserves_ended_ones() {
     // shows its interrupted card and only logs this text), so its wording is
     // part of the contract: it names the reboot and the way forward, and
     // never claims to know that the agent ended BEFORE the restart — the
-    // ordering SPEC.md's "interrupted" exists to leave open.
+    // ordering R-RATX7's "interrupted" exists to leave open.
     // The way forward is worded per the session's restart offer, and this
     // plain-shell session cannot resume anything, so what it is promised is
     // Replace starting it over — never a resume it would not get.
@@ -437,7 +438,7 @@ async fn a_database_without_a_stored_boot_id_does_not_claim_a_reboot() {
 /// after the terminal existed, so this crash would have left silence.
 ///
 /// What the next startup does with that evidence is the second half, and
-/// it is deliberately NOT "exited": SPEC.md's exited means the agent RAN,
+/// it is deliberately NOT "exited": R-158VX's exited means the agent RAN,
 /// and a launch whose side effects were never found has not established
 /// that. The row stays pending and lists as **unknown** — the honest
 /// not-yet-classified answer — until PLAN_M3.md item 3's sentinel can call
@@ -648,7 +649,7 @@ async fn a_list_polling_through_a_stop_never_erases_the_annotation() {
 
 /// Stopping a session whose agent had ALREADY exited on its own must
 /// record a plain exit, never the stop annotation: the user pressed stop,
-/// but they did not end this run, and SPEC.md's annotation says who did.
+/// but they did not end this run, and R-ZKTPS's annotation says who did.
 ///
 /// Read back through a fresh supervisor because the claim is about the
 /// durable record, not about what one process happens to be holding.

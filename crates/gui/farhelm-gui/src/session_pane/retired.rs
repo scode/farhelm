@@ -1,8 +1,8 @@
 //! The retired card: what the session pane shows in place of a retired containerized session's terminals, which it
 //! never mounts.
 //!
-//! SPEC.md, "Retired containerized sessions": such a session supports Delete only, and opening terminals or tabs is
-//! refused; "Session view": "Retired containerized sessions offer no terminal or tab access". Ported from the old app's
+//! R-6BR2C: such a session supports Delete only, and opening terminals or tabs is
+//! refused; R-BNSTJ: "Retired containerized sessions offer no terminal or tab access". Ported from the old app's
 //! `.retired-container-card` (`session_view.rs` and `app.css` at the reference commit), which carried the classes of
 //! the interrupted card and so its look: a centered neutral box on `--bg-1` with the ordinary border, as tall as the
 //! area between the top row and the details bar, holding the reason ([`farhelm_proto::RETIRED_CONTAINER_REASON`]).
@@ -16,9 +16,9 @@
 //!   an interrupted session: stale beats retired, so the area never holds two cards at once.
 //! - **The header** draws Delete alone, with its ordinary question; Stop, Restart, Replace, Clone and the terminal text
 //!   size controls are not drawn (`header.rs`). A refused Delete shows below the top row as any refusal does.
-//! - **Focus.** The card is home while it shows, as the other cards that stand where a terminal would be (SPEC.md,
-//!   "Where focus rests"): a keyboard stop named by the reason, with nothing bound to Enter, so typing already under
-//!   way does nothing. The old card was no stop; SPEC.md's rule was written after the old app. It shares the pane's one
+//! - **Focus.** The card is home while it shows, as the other cards that stand where a terminal would be (R-KE5VJ,
+//!   R-RVVD7): a keyboard stop named by the reason, with nothing bound to Enter, so typing already under
+//!   way does nothing. The old card was no stop; those rules were written after the old app. It shares the pane's one
 //!   card focus handle with the interrupted and unavailable cards, since a session shows one of them at most.
 
 use farhelm_proto::ui_channel::SessionRow;

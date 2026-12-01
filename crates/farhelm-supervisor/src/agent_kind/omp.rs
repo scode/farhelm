@@ -40,7 +40,7 @@ pub(crate) enum OmpLaunchProgram {
     /// A direct `bun <entry>` launch: Bun runs OMP's entry file itself, so the
     /// pane is the runtime and no launcher sits above it. Kept apart from
     /// [`OmpLaunchProgram::Bun`] because only a launcher pane earns the
-    /// positional exemption (SPEC_impl.md, "The OMP ownership proof").
+    /// positional exemption (R-QYDYK, R-0EVB8).
     BunEntry,
     /// An npm/npx launch candidate, Bun-resulting only. Classification does
     /// not establish live support: npm rewrites its argv, and the corridor

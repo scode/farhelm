@@ -11,7 +11,7 @@ use crate::hosts::tests::{connected, host};
 use crate::session_list::environment_tests::{Provider, environment_host};
 use crate::{assets, theme};
 
-/// A host's color names a palette token by its place in the color list (SPEC.md: host colors identify hosts), and the
+/// A host's color names a palette token by its place in the color list (R-2W26P: host colors identify hosts), and the
 /// default color is the ordinary foreground. A tint written per color must stay in step with that list. Specified: for
 /// every color but the default, the tint is the palette's host entry at its place in `HostColor::ALL` less one, in both
 /// appearances.
@@ -76,7 +76,7 @@ pub(crate) fn listed_environment(provider: Provider) -> HostView {
 }
 
 /// A container's short name once read `podman:<container>` in the attention list, the helm's registry coordinate,
-/// where Hosts named the same host `<container>` (SPEC.md derives a short name only from an SSH hostname). Specified:
+/// where Hosts named the same host `<container>` (R-0380F derives a short name only from an SSH hostname). Specified:
 /// an unaliased container and an unaliased sandbox, as the helm lists them, read `farhelm-sess-dev-1` (the sandbox
 /// read so before this rule too, since its derived label is its name: it is here as the specification, not a guard);
 /// an aliased container reads its alias; an ordinary host at `dev@build-box.invalid` still reads `build-box`.

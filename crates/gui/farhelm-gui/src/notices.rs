@@ -1,7 +1,7 @@
 //! The notice center: the one place that decides when a notice is posted to, and withdrawn from, the surfaces that
 //! show it.
 //!
-//! SPEC_impl.md, "Notices: the notice center": it is a code owner, not a new surface. The old app decided "should the
+//! R-48FS7 and R-M97AP: it is a code owner, not a new surface. The old app decided "should the
 //! user hear about this now" in each feature. Here a feature reports what happened ([`post`], [`withdraw`]) and the
 //! notice center alone keeps what is showing; the surfaces read [`posted`] when they draw. A notice is never shown by
 //! its feature directly.
@@ -23,11 +23,11 @@ use crate::host_text::{HostSentence, HostText};
 /// Everything the notice center can show. Exhaustive, so adding a notice makes every surface decide about it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Notice {
-    /// The connection to the helm was lost and the window was rebuilt (SPEC.md, "Losing the connection to the helm").
+    /// The connection to the helm was lost and the window was rebuilt (R-SWM7Z).
     /// Stays until the user dismisses it.
     ConnectionLost,
     /// A launch the user had moved on from was refused, and its launcher waits with the draft and the refusal
-    /// (SPEC.md, "Creation": "Otherwise a notice offers it, and the launcher returns when the user opens that notice").
+    /// (R-1ZYR9, R-JEQ5E: otherwise a notice offers it, and the launcher returns when the user opens that notice).
     /// The banner's Open launcher brings it back (`launcher::launch`). The launcher withdraws it when it returns or a
     /// reset drops it.
     LaunchNotStarted,

@@ -1,9 +1,10 @@
 # Parity: Other dialogs
 
 Old Playwright specs (reference commit `24bc0580`; read one with `git show 24bc0580:e2e/<path>`) and what replaces them
-in the GPUI app. Port behavior from SPEC.md and these specs' acceptance cases, not one spec file at a time. SPEC.md
-sections: Feedback, Welcome dialog, Announcements, Partial deletion, Status (session notifications, the rail's notices
-bell and sounds), and Desktop window chrome's Keyboard shortcuts paragraph.
+in the GPUI app. Port behavior from the product spec and these specs' acceptance cases, not one spec file at a time.
+Product spec parts: `CONTRACT/feedback-announcements-help.md`, `CONTRACT/sessions-delete.md`,
+`CONTRACT/notifications-notices.md`, `CONTRACT/notifications-alerts.md` (session notifications, the rail's notices bell
+and sounds), and the Keyboard shortcuts rules of `CONTRACT/desktop-chrome-and-ui.md`.
 
 NOTE: The goldens and the `gui-e2e-smoke.py` steps named here are not part of `cargo test`. The goldens' one runner,
 `component_goldens`, is ignored there and runs through `scripts/check-gui-goldens.py`, and the smoke steps run through
@@ -188,7 +189,7 @@ for announcements and upgrade highlights. Current coverage:
   `a_linkless_history_has_a_body_stop_named_announcement_content` and `a_linked_history_has_no_body_stop` (the shared
   stop's keys are tested in `components::tests::dialog`).
 
-Also tested, from the decisions on the window-start mark (SPEC_impl.md, "Overlays: the layer manager"):
+Also tested, from the decisions on the window-start mark (R-6MZVY):
 `a_press_before_the_open_refuses_the_batch_until_a_reset`. The batch can open with no preferences collection, as
 `the_pending_batch_opens_at_window_start_newest_first` verifies. Bridge runs keep the start dialogs closed unless
 `gui-agent.py start --start-dialogs` asks for them. The GUI tests cover the suppression in process with
@@ -352,8 +353,8 @@ key (the 0–9 row and each assigned key's row) starts its template through `tem
 (Cmd+P, Ctrl+Shift+P) runs `templates::quick_launch`. What they do is the templates area's, recorded in its parity file,
 [Templates and quick launch](templates-and-quick-launch.md).
 
-The golden is `keyboard-shortcuts-dialog` (Linux forms; the old overview was never captured, so SPEC.md and the old code
-are its reference).
+The golden is `keyboard-shortcuts-dialog` (Linux forms; the old overview was never captured, so the product spec
+(R-8SP9C) and the old code are its reference).
 
 ## The rail notices bell and panel
 
@@ -467,11 +468,11 @@ Where the port does not match the old app, and why. Each stays until the work na
 
 - **No startup card.** The old app's Welcome card, which opened by itself on a helm's first window, is gone
   (2026-11-25). Welcome now fills the empty main pane while there are no sessions and opens as a dialog from Help →
-  Welcome, a design the old app never had; SPEC.md describes it, so the card's former deviations no longer apply.
+  Welcome, a design the old app never had; R-Y8HCE describes it, so the card's former deviations no longer apply.
 
 ### Keyboard shortcuts
 
-- **A composition can still open it on some input paths.** SPEC.md says composition does not open the overview. The main
+- **A composition can still open it on some input paths.** R-NV6YA says composition does not open the overview. The main
   view can check marked text in the focused terminal when it receives the action. On Linux, native compose handling can
   clear the mark before dispatching the same key, which leaves the action unaware of the composition. When a focused
   text field other than the terminal holds marked text, the action has no equivalent query if the chord is otherwise
@@ -503,7 +504,8 @@ Where the port does not match the old app, and why. Each stays until the work na
   and a sound asked for while another is playing stops it and starts at once, so every sound's player starts and a burst
   ends on its last sound; the old app's Web Audio sounds overlapped. The player moved from standard input to files on
   2026-11-16 and at first dropped a sound asked for while another played, which could silence an approval request that
-  arrived during another chime, against SPEC's "Status"; replacing the playing sound came the same day.
+  arrived during another chime, against `CONTRACT/notifications-alerts.md`; replacing the playing sound came the same
+  day.
 - **The switches are the helm's, not the device's.** The old app kept them in the browser's local storage. Here they are
   shared helm preferences (the maintainer's decision of 2026-11-13), so every client of a helm plays by the same
   switches, Settings' help says so rather than "These choices apply only to this device", and the choices made in the
@@ -526,7 +528,7 @@ Where the port does not match the old app, and why. Each stays until the work na
 - **The button is never disabled.** The old button was unavailable while the page's launch-and-registry lock was held.
   The GPUI app has no such lock (each launch has a key of its own), so the button is always available, and an entry's
   Delete waits on its host's own key instead, which a host's removal holds.
-- **No read when the dialog closes.** The old page read every host again, without sizes, when the dialog closed. SPEC.md
+- **No read when the dialog closes.** The old page read every host again, without sizes, when the dialog closed. R-HHXP7
   does not ask for it: a host is read when its trash epoch moves, when it reconnects, when the dialog opens, and, while
   it reports removal, at each three-second recheck.
 - **A delete that times out on its host reads nothing at once.** The old page read every host again once its deletes
@@ -568,7 +570,7 @@ Where the port does not match the old app, and why. Each stays until the work na
   busy reason; the old dispatch's "The host connection changed. Wait for Trash to refresh before retrying." otherwise)
   until another question opens or an entry's own Delete goes out. The old band's answer was unavailable while a delete
   ran, and a refused band answer kept the band up, saying nothing; the old dispatch showed its refusal words only to the
-  rail's Retry. SPEC.md does not allow a refusal to be silent, and the prompt closes an inline question as its answer
+  rail's Retry. R-0GZCQ does not allow a refusal to be silent, and the prompt closes an inline question as its answer
   runs. For a reconnected host the outcome otherwise matches the old app's, which closed the band and read the trash
   again: the reconnect reads the host again here, and the dialog shows its trash afresh.
 - **Hosts progress independently in outcome, not in time.** Each host's delete is its own request on its own key, and
@@ -578,7 +580,7 @@ Where the port does not match the old app, and why. Each stays until the work na
 ### Archive cue
 
 - **Deferred: the row's outline does not fly into the can.** The migration's coordinator decided on 2026-11-16 to defer
-  the flight; the can's wiggle is built. SPEC.md's cue has "the row's dashed outline" fly into the trash before it
+  the flight; the can's wiggle is built. R-Z7E2H's cue has "the row's dashed outline" fly into the trash before it
   wiggles. That outline is drawn above the sidebar, over whatever is there, and only the layer manager may draw such an
   overlay; it has none for this (its one free-floating overlay is the quick-launch pill). Requested of the foundations
   by the other-dialogs area's coordinator. Until then the can wiggles at once on the archived reply, as the old cue did
@@ -612,8 +614,8 @@ Where the port does not match the old app, and why. Each stays until the work na
 - **New follows the store's read mark.** The old list kept the read mark as it stood when it opened, so an entry stayed
   New while the list was open even if another window moved the mark. This list draws New from the store's mark every
   frame (only what its close needs is kept), so an entry stops being New if the mark moves while the list is open: the
-  read mark is kept by the helm and shared by every client (SPEC.md, "Status"), so another client closing its own list
-  moves it, and so can a late answer to this window's own previous close.
+  read mark is kept by the helm and shared by every client (R-AHHN1), so another client closing its own list moves it,
+  and so can a late answer to this window's own previous close.
 - **Clear all's hover help names no other window.** The old help read "Clear: remove these notifications for every
   window"; with one desktop app per helm (the maintainer's decision of 2026-11-15) there is no other window to clear
   them in, so it reads "Clear: remove these notifications".

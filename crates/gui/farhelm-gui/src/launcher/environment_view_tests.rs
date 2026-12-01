@@ -1,7 +1,7 @@
 //! Tests of the launcher's Host menu and a new container's rows in the real main view over the helm client's
 //! fake: which offers show, what New container chooses and shows (its note on the recipe's build there included), the
 //! folder field on the way back to Existing host, the composer search rows New container refuses, and the Podman checks
-//! the launcher asks for as it opens. SPEC.md, "Creation" (the Runs on bullet) and "Container sessions".
+//! the launcher asks for as it opens. R-W2PMD, R-2D97P and `CONTRACT/environments-containers.md`.
 //!
 //! The fleet is the helm's pinned fixture's first three hosts: host1 (connected, Podman usable), host2 (Podman not
 //! installed) and host3 (an SSH host with no Podman check yet); the catalog holds `web`, on managed Ubuntu. The window
@@ -77,15 +77,15 @@ fn the_environment_group_is_hidden_when_only_existing_hosts_remain(cx: &mut Test
     assert_eq!(name_of(cx, "launcher-host-option-New container"), None);
 }
 
-/// SPEC.md, "Creation": New container "shows Recipe and Container host, defaulting to the last container host used";
-/// "Hosts with unusable Podman are disabled with their reason, and the note says whether the recipe is ready there or
-/// builds on first launch"; "Container sessions": "Folder destinations use its home, without Browse or recent folders",
-/// and "The launch action's accessible name names the new container and its host". Specified: with host2 the last container host but unusable,
-/// New container chooses `web` on host1, the first usable host. The picker names the environment and Folder shows `~` as text, with no
-/// field; host2's option says why and cannot be chosen; the note says the build status is being checked while the
-/// helm has pushed nothing about `web` there; the footer names "new web container on host1". host3, an SSH host
-/// carrying no Podman check, is listed too, disabled with the helm's words for it. What the note says once the recipe
-/// place arrives is [`the_note_follows_the_recipe_place`]'s.
+/// R-2D97P: New container "shows Recipe and Container host, defaulting to the last usable container host used"; "Hosts
+/// with unusable Podman are disabled with their reason, and the note says whether the recipe is ready there or builds
+/// on first launch"; R-GMYWK: "folder destinations use its home without Browse or recents", and R-G5AX6: "the launch
+/// action's accessible name names the new container and its host". Specified: with host2 the last container host but
+/// unusable, New container chooses `web` on host1, the first usable host. The picker names the environment and Folder
+/// shows `~` as text, with no field; host2's option says why and cannot be chosen; the note says the build status is
+/// being checked while the helm has pushed nothing about `web` there; the footer names "new web container on host1".
+/// host3, an SSH host carrying no Podman check, is listed too, disabled with the helm's words for it. What the note
+/// says once the recipe place arrives is [`the_note_follows_the_recipe_place`]'s.
 #[gpui::test]
 fn new_container_shows_its_rows_with_unusable_hosts_disabled(cx: &mut TestAppContext) {
     let preferences = Preferences {
@@ -153,7 +153,7 @@ fn new_container_shows_its_rows_with_unusable_hosts_disabled(cx: &mut TestAppCon
     );
 }
 
-/// The last container host used is New container's default while it is usable (SPEC.md, "Creation"), so a user who
+/// The last container host used is New container's default while it is usable (R-2D97P), so a user who
 /// launches on one machine keeps landing there. Specified: with host2 usable and the last container host, New container
 /// chooses host2.
 #[gpui::test]
@@ -191,7 +191,7 @@ fn new_container_defaults_to_the_last_container_host(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md, "Container sessions": "Opening the launcher refreshes probes in the background", so a host checked long
+/// R-CNTV1: "opening the launcher refreshes the probes in the background", so a host checked long
 /// ago does not keep a stale reason, and one never checked can become a container host from here. Specified: opening
 /// the launcher asks for a Podman check of host1, host2 and host3, every host that can hold containers.
 #[gpui::test]
@@ -239,7 +239,7 @@ fn opening_the_launcher_checks_no_host_while_the_hosts_are_unavailable(cx: &mut 
     assert_eq!(probes, Vec::<String>::new());
 }
 
-/// SPEC.md, "Container sessions": "The managed checkout is cloned inside it. Folder destinations use its home". The
+/// R-GMYWK: a container's "managed checkout is cloned inside it"; "folder destinations use its home". The
 /// The destination switch stays available once a recipe is chosen. The Host segment names the environment and can
 /// take a different target. Folder shows `~` with no field. Managed checkout shows a separate Repository field and
 /// explains the folder's lifetime inside the environment without asking the source host for a preview.
@@ -360,7 +360,7 @@ fn push_web_place(helm: &mut FakeHelm, cx: &mut gpui::VisualTestContext, ready: 
     test_support::settle(cx);
 }
 
-/// SPEC.md, "Creation": for New container "the note says whether the recipe is ready there or builds on first launch",
+/// R-2D97P: for New container "the note says whether the recipe is ready there or builds on first launch",
 /// which is what tells a user whether Launch takes seconds or minutes. Specified: with `web` chosen on host1, the note
 /// says "Checking build status…" until the helm pushes `web`'s place there, then "Builds on first launch here (a few
 /// minutes)" for a place with nothing built and nothing building, then "Ready on host1" once it is ready.
@@ -441,12 +441,12 @@ fn refusal(cx: &mut gpui::VisualTestContext) -> Option<String> {
     name_of(cx, "launcher-search-refusal")
 }
 
-/// SPEC.md, "Container sessions": a new container's Folder destinations "use its home, without Browse or recent
-/// folders"; and "Creation": a recent setup carries its place. The composer search's folder rows come from the existing
-/// host's history, so taking one in New container would move the folder off the home or browse a machine that does not
-/// exist yet, while a recent setup filled in place would launch in the container without its folder. Specified: in New
-/// container, a saved folder, a typed path and Browse taken from the search each change nothing and say why above the
-/// box in the old search's words; a recent setup taken from it goes back to Existing host with the setup's folder.
+/// R-GMYWK: a new container's folder destinations "use its home without Browse or recents"; and R-RHA5A: a recent setup
+/// carries its place. The composer search's folder rows come from the existing host's history, so taking one in New
+/// container would move the folder off the home or browse a machine that does not exist yet, while a recent setup
+/// filled in place would launch in the container without its folder. Specified: in New container, a saved folder, a
+/// typed path and Browse taken from the search each change nothing and say why above the box in the old search's words;
+/// a recent setup taken from it goes back to Existing host with the setup's folder.
 #[gpui::test]
 fn new_container_refuses_folder_rows_and_takes_recent_setups_back_to_their_host(
     cx: &mut TestAppContext,

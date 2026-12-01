@@ -71,7 +71,7 @@ pub(super) enum Choice {
     SkipHostRemoveConfirmation,
     /// Claude's page shows this hint switch. It is on unless the shared dismissal is stored,
     /// so the switch is the dismissal inverted: turning it off stores `claude_trust_hint_dismissed: true`, which the
-    /// band's Don't show again stores too (SPEC.md: "a shared dismissal, reversible beside the switch").
+    /// band's Don't show again stores too (R-FX96Y: "a shared dismissal, reversible beside the switch").
     ShowClaudeTrustHint,
     /// Codex's page uses its own shared hint dismissal.
     ShowCodexTrustHint,
@@ -343,7 +343,7 @@ impl Choice {
     }
 
     /// The help under the switch, which for the two host switches explains the behavior the shown value gives
-    /// (SPEC.md: "Each switch explains the current behavior"). A sound uses its tooltip as its description.
+    /// (R-Y3802: "Each switch explains the current behavior"). A sound uses its tooltip as its description.
     pub(super) fn help(self, on: bool) -> &'static str {
         match self {
             Choice::ShowHookSetupHint(_) => self.tooltip(),
@@ -407,7 +407,7 @@ impl Choice {
     /// them; the sounds' switches had none, since the old app saved them on the device, so theirs are new, worded like
     /// the others. It kept turning the session-confirmation opt-out on and the two host switches silent, a best-effort
     /// exception that assumed an optimistic copy; the migration's orchestrator decided on 2026-11-14 that they report a
-    /// refusal too (SPEC.md, "Errors and diagnostics"), so those lines are new, worded like the others.
+    /// refusal too (R-GP73S), so those lines are new, worded like the others.
     fn failure(self, sent: bool) -> &'static str {
         match self {
             Choice::ShowHookSetupHint(_) => {
@@ -475,7 +475,7 @@ pub(super) struct Switch {
 
 impl Switch {
     /// The value the switch shows: the one being saved while its save is in flight, and the helm's stored choice at
-    /// every other moment (SPEC_impl.md, "The UI channel": the store already holds a saved value when the reply
+    /// every other moment (R-6XCCZ: the store already holds a saved value when the reply
     /// arrives). There is no optimistic copy, so a refused save shows the stored value again with nothing to restore.
     pub(super) fn shown(&self, preferences: Option<&Preferences>) -> bool {
         if self.draft.is_saving() {
@@ -579,7 +579,7 @@ pub(super) fn failure_line(id: String, text: impl Into<SharedString>, cx: &App) 
 
 /// A failure line that carries the helm's words, drawn as [`failure_line`] is under the element id `id`: `sentence`
 /// holds the app's words, if any, and the helm's as host text, which reach the screen and assistive technology only
-/// escaped (SPEC_impl.md, "Host-supplied text"). The configuration switches' lines and the tunnel switch's are drawn
+/// escaped (R-BHA03). The configuration switches' lines and the tunnel switch's are drawn
 /// this way.
 pub(super) fn host_failure_line(
     id: &'static str,

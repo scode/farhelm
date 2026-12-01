@@ -1,9 +1,9 @@
 //! The sidebar's one drag owner moves sessions by their grips and marks ranges by sweeping row bodies with Shift.
 //!
-//! SPEC.md, "Session list". The grip, capture and drop line come from the old app's `pin_drag.rs`
-//! and `assets/pin-order.js` (the gesture), `list/row.rs` (the grip, its name and help, and when it could not drag) and
-//! the stylesheet's `.session-pin-grip`, `[data-pin-dragging]` and `[data-pin-drop]` rules at the reference commit.
-//! Here's the TLDR:
+//! CONTRACT/session-list.md ("Dragging"). The grip, capture and drop line come from the old app's `pin_drag.rs` and
+//! `assets/pin-order.js` (the gesture), `list/row.rs` (the grip, its name and help, and when it could not drag) and the
+//! stylesheet's `.session-pin-grip`, `[data-pin-dragging]` and `[data-pin-drop]` rules at the reference commit. Here's
+//! the TLDR:
 //!
 //! - **The grip.** Every movable pin has one: a row with Move neighbors ([`pins::neighbors`]), which is the leading run
 //!   of pins, and while the order hold is on only the pins it began with, so a pin made during the hold has neither a
@@ -35,11 +35,11 @@
 //!   control Tab reached), through a capture-phase listener on that body ([`catch_escape`]); the old app's
 //!   document-level listener did the same in capture. Escape typed elsewhere keeps the rules that hold for it
 //!   everywhere: in an open dialog (Rename, opened by its shortcut mid-drag) it closes that dialog, the layer manager's
-//!   rule for Escape with a layer open (SPEC_impl.md, "Overlays: the layer manager"), where the old listener ended the
-//!   drag and left the dialog open; in a focused terminal it is the program's; and with focus on the sidebar's width
-//!   divider or the session pane's controls, which only Tab can reach mid-drag, it does not reach the drag.
-//!   A sweep can leave keyboard focus in the terminal after its press. The shared cancel also handles Escape there
-//!   and while Shift is held ([`catch_sweep_escape`]). An open overlay that takes focus answers Escape first.
+//!   rule for Escape with a layer open (R-X7RG1), where the old listener ended the drag and left the dialog open; in a
+//!   focused terminal it is the program's; and with focus on the sidebar's width divider or the session pane's
+//!   controls, which only Tab can reach mid-drag, it does not reach the drag. A sweep can leave keyboard focus in the
+//!   terminal after its press. The shared cancel also handles Escape there and while Shift is held
+//!   ([`catch_sweep_escape`]). An open overlay that takes focus answers Escape first.
 //! - **The press stays the grip's.** It never opens the row, and on its way down it still reaches the order hold's
 //!   area, so it takes the hold like any other press (the old "do not stop pointer events").
 //! - **Capture.** From the press to the release the drag follows the pointer across the whole window ([`watch`]), in the
@@ -1709,7 +1709,7 @@ mod tests {
         assert_eq!(drop("b", 60.), None, "before c is b's own slot");
     }
 
-    /// SPEC.md: "releasing outside the pinned group cancels", and the old `groupBounds` cut the group to what the user
+    /// R-7PYY6: "release outside a valid drop area cancels", and the old `groupBounds` cut the group to what the user
     /// could see and release on, so a pin scrolled out of sight was no target. Specified: a point above the first row,
     /// at or below the last row's bottom (the separator, an unpinned row), beside the view, or in a row's part outside
     /// the view lands nowhere; with a lone movable pin nothing does; a source that was not drawn lands nowhere.

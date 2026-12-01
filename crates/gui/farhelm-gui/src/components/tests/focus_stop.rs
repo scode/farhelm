@@ -16,7 +16,7 @@ use crate::test_support::{focused, focused_id, follow, keys, open, redraw, settl
 
 use super::role_and_name;
 
-/// Why this matters: the session pane makes its interrupted card home (SPEC.md, "Where focus rests") as it learns the
+/// Why this matters: the session pane makes its interrupted card home (R-KE5VJ) as it learns the
 /// card is to show, before the card's first frame. A stop whose handle lived in its element state, as a scroll stop's
 /// does, would have no handle to make home then, which is why the focus stop takes its caller's. The ring belongs to
 /// the keyboard (the old `:focus-visible`), so focus that came to rest there without a key press draws none.

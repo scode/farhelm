@@ -1,6 +1,6 @@
 //! A UI-channel command's path: the one type a command can carry as its target.
 //!
-//! Paths are a trust boundary (SPEC_impl.md, "Paths are a trust boundary"). Ids that come from a supervisor, such as
+//! Paths are a trust boundary (R-NK265, R-D243J, R-6QE7B). Ids that come from a supervisor, such as
 //! a session's tab ids, get no check on the helm side, so a host that reports a tab id like `../../victim` must not be
 //! able to make the GUI's "close this tab" retarget another resource. Two things keep that from happening, and both
 //! live in this one type, so the GUI's builder and the helm's check cannot drift apart:

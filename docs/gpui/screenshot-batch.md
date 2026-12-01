@@ -88,7 +88,7 @@ can start from, and its steps leave the app the way the next scene in that group
 
 A scene that cannot be shown at some window size lists the size names it is captured at in `sizes` (a non-empty list of
 sizes the app variants have) and says why in `sizes_why`, one line; each needs the other. `app-terminal-tabs` is
-captured only at `wide`, for example: the narrow window's terminal pane is below the width down to which SPEC.md keeps
+captured only at `wide`, for example: the narrow window's terminal pane is below the width down to which R-57121 keeps
 the session's top row whole, so its tab strip has no room for New terminal. Such a scene is not run in the other sizes'
 variants and is not counted as failed there, and the page says "not captured at narrow" with the reason where that
 capture would be, never "not captured in this batch" or "not yet ported" for that size. In those variants every later

@@ -1,11 +1,11 @@
 //! What a session's launch says about permission checks: the permission shield, one classification shared by every
 //! surface that shows it.
 //!
-//! SPEC.md, "Session list", defines the shield a session row draws; SPEC.md, "Agent-spawned sessions", has launch and
-//! restart approval cards show "one Permissions row using the session list's classification", and prompt cards the
-//! same chip presentation. Keeping the classification here lets those cards draw the shield a session's row draws for
-//! the same launch. Ported from the old app's `list/row.rs` (`session_permission`, `observed_yolo_mode`) and `icons.rs`
-//! (`PermissionIcon`) at the reference commit, where the list and the approval cards also shared one classifier.
+//! R-B7Q33 defines the shield a session row draws; R-AWCHE has launch and restart approval cards show "one Permissions
+//! row using the session list's classification", and prompt cards the same chip presentation (R-04TZ5). Keeping the
+//! classification here lets those cards draw the shield a session's row draws for the same launch. Ported from the old
+//! app's `list/row.rs` (`session_permission`, `observed_yolo_mode`) and `icons.rs` (`PermissionIcon`) at the reference
+//! commit, where the list and the approval cards also shared one classifier.
 //!
 //! The sidebar-and-session-view area built this first, in the session list's row marks; it moved here unchanged so
 //! that the approval cards, its second consumer, need not reach into the session list's private modules. It stays
@@ -80,8 +80,8 @@ pub(crate) fn observed_yolo_mode(
 }
 
 /// The shield the row draws: the YOLO shield when the agent's status line was seen in a mode without checks, else
-/// what the launch earns. SPEC.md, "Session list": a definite reading "changes any shield other than YOLO or
-/// asserted-YOLO to the YOLO shield", and "never makes the shield safer than its launch choice", which holds by
+/// what the launch earns. R-X3YRS and R-P951M: a definite reading turns "any shield other than YOLO or
+/// asserted-YOLO into the YOLO shield", and "never makes a shield safer", which holds by
 /// construction, since an observation only ever yields the loudest shield. Display only: the stored launch is what
 /// every decision reads. A shell has no shield, even if an old or inconsistent
 /// peer sends a screen observation.

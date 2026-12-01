@@ -2,8 +2,8 @@
 //! agent mark) and what its launch says about permission checks (the permission shield), the last two side by side in
 //! the first line's agent track.
 //!
-//! SPEC.md, "Session list", ported from the old app's `list/row.rs` (`launch_badge`, `agent_badge`),
-//! `list/shared.rs` (`session_locality`), `icons.rs` (`HostMark`, `HarnessIcon`) and the stylesheet's
+//! CONTRACT/session-status-row.md (the row's marks), ported from the old app's `list/row.rs` (`launch_badge`,
+//! `agent_badge`), `list/shared.rs` (`session_locality`), `icons.rs` (`HostMark`, `HarnessIcon`) and the stylesheet's
 //! `.session-agent`, `.sidebar-glyph`, `.harness-glyph` and `.permission-glyph` rules at the reference commit.
 //!
 //! Every mark is a status mark (a picture with words, nothing to press): its drawing is decorative, and its words are
@@ -111,7 +111,7 @@ impl Locality {
 /// registry describes its host as a sandbox or container (the provider read from that description, never compared
 /// here), remote when the registry was read and its host is another (listed or not: the registry always lists its own
 /// local host), and `None` when the registry was never read (the host list has not arrived, or its first read failed),
-/// the same test the host rail makes. SPEC.md, "Session list": "A session whose host cannot yet be placed either way
+/// the same test the host rail makes. R-C659A: "A session whose host cannot yet be placed either way
 /// marks neither, rather than guessing." The row's host name is shown either way; only the mark waits.
 pub(super) fn locality(row: &SessionRow, collections: &Collections) -> Option<Locality> {
     if let Some(host) = collections.get::<HostView>(&HostView::key(row.host)) {
@@ -147,7 +147,7 @@ enum Piece {
     Value(HostText),
 }
 
-/// The agent mark's and the shield's shared description, SPEC.md's hover and screen-reader text for the pair, built
+/// The agent mark's and the shield's shared description, R-PE5YE's hover and screen-reader text for the pair, built
 /// once per row as paragraphs of pieces and given two ways: as the accessible name ([`Description::name`], the old
 /// text exactly, paragraphs separated by blank lines) and as hover help ([`Description::help`], the same paragraphs as
 /// host sentences). Ported word for word from the old `launch_badge` and `agent_badge`:
@@ -284,7 +284,7 @@ impl Description {
 /// Everything a row's three marks show, decided from the row and the registry (the drawing is [`host_mark`] and
 /// [`agent_track`]), and what a test of a mark's look reads, since the frame's record says nothing of colors. Every ink
 /// here is final: a selected row's marks keep their shapes, words and help, and all draw in the inverse `--on-fill`,
-/// overriding a host's or an agent's identity color (SPEC.md, "Session list").
+/// overriding a host's or an agent's identity color (R-AVK7G).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct RowMarks {
     /// The host mark, or `None` when the session's host cannot be placed.
@@ -377,10 +377,10 @@ pub(super) fn agent_mark(
 
 // ---- Where a mark's help shows ---------------------------------------------------------------------------------------
 
-/// Where a mark's hover help shows. SPEC.md, "Session list": "Every session-row hover, including the summary card and
-/// notification bell, sits just right of the sidebar". The notch points back to the target and a ring identifies a
-/// control. The host mark is drawn in a row, in the session pane's details bar and in the quick switcher's rows, so
-/// whoever draws it says which it is.
+/// Where a mark's hover help shows. R-2XVX8: "Every session-row hover, including the summary card and the notification
+/// bell's, sits just right of the sidebar". The notch points back to the target and a ring identifies a control. The
+/// host mark is drawn in a row, in the session pane's details bar and in the quick switcher's rows, so whoever draws it
+/// says which it is.
 ///
 /// The old app opted each row target in by hand (`data-tooltip-anchor="session-row"` on the open button, the dot, the
 /// host, agent and permission marks, the pin, the age, the stale and ended marks, the bell and the actions button);

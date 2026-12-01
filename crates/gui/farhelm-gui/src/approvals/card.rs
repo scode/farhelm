@@ -1,6 +1,6 @@
 //! The expanded approval card, drawn from the card model ([`super::model::Card`]).
 //!
-//! SPEC.md, "Agent-spawned sessions": the "Agent request" badge and the action as the heading, the waiting count, the
+//! CONTRACT/agent-cli-approvals.md: the "Agent request" badge and the action as the heading, the waiting count, the
 //! compact From line with Copy ID, one aligned list of labelled facts (labels stacking above values in a narrow pane),
 //! single-line values that scroll sideways within themselves, URLs and permission flags wrapping in full, commands and
 //! prompts in bounded boxes that keep all their text, the Permissions chips, the notes, and the answer bar with Deny

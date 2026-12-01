@@ -11,9 +11,9 @@
 # signing key. The maintainer signs each release's `SHA256SUMS` on a trusted
 # host, with tooling that lives outside this repository on purpose so that
 # agents with write access here cannot author it, and publishes the release
-# on get.farhelm.io (SPEC_impl.md, "Verification chain (D3)" and "Release
-# signing key"). A `SHA256SUMS` or `SHA256SUMS.minisig` on the GitHub release
-# is therefore unexpected, and this job refuses one.
+# on get.farhelm.io (R-RKPP6, R-KP123; the published layout is R-H8H0A). A
+# `SHA256SUMS` or `SHA256SUMS.minisig` on the GitHub release is therefore
+# unexpected, and this job refuses one.
 #
 # ## What the checksums do and do not cover
 #

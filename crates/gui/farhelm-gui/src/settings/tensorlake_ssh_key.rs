@@ -1,16 +1,16 @@
 //! Settings → Tensorlake's SSH key group: whether the helm has Farhelm's own Tensorlake SSH key, Create SSH key until
 //! it does, and then the one-time command that registers the key with the user's Tensorlake account, with Copy.
 //!
-//! SPEC.md, "Session list" (the Tensorlake paragraph: "Until Farhelm's own Tensorlake SSH key ... exists, the section
-//! offers **Create SSH key**; opening Settings never creates it. Once it exists, the section shows the one-time command
-//! ... with a **Copy** button") and "Security"; SPEC_impl.md, "Tensorlake account". Ported from the SSH key group of the
-//! old app's `TensorlakeSettings` (`tensorlake_settings.rs`) and its look from the `.tensorlake-command` and
-//! `.tensorlake-settings pre` rules in `app.css`, all at reference commit `24bc0580`, with the old words. Here's the TLDR
-//! of its rules:
+//! R-KXZ37 and R-DG6BQ (the Tensorlake section: "Until Farhelm's own Tensorlake SSH key ... exists, the section offers
+//! **Create SSH key**; opening Settings never creates it. Once it exists, the section shows the one-time command ...
+//! with a **Copy** button") and R-XJC7V; `crates/farhelm-helm/src/tensorlake/CONTRACT.md`. Ported from the SSH key
+//! group of the old app's `TensorlakeSettings` (`tensorlake_settings.rs`) and its look from the `.tensorlake-command`
+//! and `.tensorlake-settings pre` rules in `app.css`, all at reference commit `24bc0580`, with the old words. Here's
+//! the TLDR of its rules:
 //!
 //! - **The key's state is the account's.** What the group shows comes from the opening's [`TensorlakeAccount`], read
 //!   once per opening; nothing here reads the route on its own, and before the read answers the group shows only its
-//!   help. Reading never creates the key: only the button does (SPEC.md: "opening Settings never creates it").
+//!   help. Reading never creates the key: only the button does (R-KXZ37: "opening Settings never creates it").
 //! - **Create SSH key is a plain command.** It changes nothing a Settings control shows as a draft, so it is not work on
 //!   a key: it goes out with [`crate::operations::send`], the button is busy while it is out, and a done answer, the
 //!   helm's whole settings, becomes the account's, as a done save's does. A refusal shows the helm's words under the
@@ -19,7 +19,7 @@
 //!   generation still running then carries on after a 504 that says so and tells the user to select Create SSH key
 //!   again, which waits for that generation and answers its key. The account is not pushed, and nothing that is pushed
 //!   changes when the key is written, so the group reads the account once when a refusal comes, showing whatever the
-//!   helm stores by then, and does not poll for it: SPEC.md, "Settings", treats the helm as a presumed low-latency
+//!   helm stores by then, and does not poll for it: R-V4FJX treats the helm as a presumed low-latency
 //!   remote and adds no machinery for someone to move on before a round trip settles. Any refusal does this, not only
 //!   the 504: telling them apart would take the reply's status, which a plain command does not carry
 //!   ([`crate::operations::answer`]). A refusal's line shows only while the key is still not created; once a read finds
@@ -244,7 +244,7 @@ impl Render for SshKey {
                     Role::Button,
                 )
                 .tier(Tier::Neutral)
-                // Busy, not disabled, while it is out, so the pressed button keeps focus (SPEC_impl.md, "Drafts").
+                // Busy, not disabled, while it is out, so the pressed button keeps focus (R-7P3DR).
                 .busy(self.creating)
                 .on_click(move |_, _, cx| {
                     let mark = Mark::take(cx);

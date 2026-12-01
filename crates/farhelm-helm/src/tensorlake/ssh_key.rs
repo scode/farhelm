@@ -10,8 +10,8 @@
 //! During public-key authentication, the shared options exclude certificates
 //! and token keys that could precede Farhelm's generated key. Other configured
 //! file keys can still follow it (see `super::ssh`). This
-//! is the one place Farhelm stores an ssh credential of its own; SPEC.md's
-//! "Farhelm stores no SSH credentials of its own" carries the exception.
+//! is the one place Farhelm stores an ssh credential of its own; R-XJC7V
+//! ("Farhelm stores no SSH credentials") carries the exception.
 //!
 //! The pair is generated only on an explicit action (Settings → Tensorlake,
 //! Create SSH key, or an add-host probe), by running `ssh-keygen` with explicit
