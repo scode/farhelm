@@ -1,0 +1,665 @@
++++
+summary = "Components, host text and time: controls over GPUI Kit that require label, help and role; theme tokens as the only color source; dialog frames; the one owner of one-shot transitions; Kit confinement; host-supplied text as a type (one escaping element, direction isolation); the one ticker, shared clocks and clock text in the viewer's zone."
+depends = ["crates/farhelm-proto","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/layers","vendor"]
+implements = ["desktop-chrome-and-ui","keyboard-focus","security","session-status-row","terminal-links","launcher-composer","launch-agent-options","templates-quick-launch","session-view","sessions-lifecycle","templates"]
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/host_text.rs"
+tag = "move"
+reason = "root file of the former host_text module, merged into components; moves under crates/gui/farhelm-gui/src/components/ later"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/local_time_tests.rs"
+tag = "move"
+reason = "(from ticker) local time's tests; belong beside local_time.rs in components/ticker/"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/local_time.rs"
+tag = "move"
+reason = "(from ticker) clock times are the time module's; belongs in components/ticker/local_time.rs"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/theme.rs"
+tag = "move"
+reason = "theme tokens are the component layer's; belongs in components/theme.rs"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/ticker_tests.rs"
+tag = "move"
+reason = "(from ticker) the ticker's tests; belong in components/ticker/tests.rs"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/ticker.rs"
+tag = "move"
+reason = "root file of the former ticker module, merged into components; moves under crates/gui/farhelm-gui/src/components/ later"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "size"
+reason = "three merged owners (component layer, host text, ticker and local time) with about 60 atomic consumer rules; splitting needs a module redesign"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "share"
+reason = "many one-line consumer rules whose details are short; the summary runs a few points over 18%"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "share"
+reason = "ten one-line Kit and table traps whose detail is barely longer than the summary line"
++++
+
+# Components, host text and time
+
+What feature code may rely on and must do when it draws controls, shows text a host wrote, animates, or shows a time.
+Three owners share this module: the component layer (`crates/gui/farhelm-gui/src/components/mod.rs` and `theme.rs`),
+host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local time (`ticker.rs`, `local_time.rs`).
+
+## Summary
+
+**Host-supplied text**
+
+- R-7KPFS: Host-supplied text is its own type (`HostText`) from the moment it is decoded.
+- R-BHA03: Only one element draws host text, escaping hidden characters and isolating direction with the escape table
+  shared with the CLI, the only framework-free GUI piece the CLI shares (terminal grid content excepted).
+- R-3K9DF: Host text yields only its escaped spellings and its raw value; an escaped spelling never becomes a saved
+  value.
+- R-9KBGZ: A compared identity shows only printable ASCII other than `<`, `(` and `)` as itself; its compact form is
+  named in full.
+- R-V21EK: A host value drawn alone is its own text element; a `HostSentence` puts each host value in a left-to-right
+  isolate.
+- R-N9C6S: Host text meets the app's words only through a `HostSentence`.
+- R-95RYK: Hover help names a host value only through host sentences, drawn escaped and described escaped.
+- R-TRNS6: A dialog title names a host value only through a host sentence, drawn and named escaped.
+
+**The component layer**
+
+- R-NJES0: Component constructors require a label, hover help and an accessibility role.
+- R-XWXS5: A constructor's visible description counts as its hover help.
+- R-1A6DV: Options driven by their owning field (`OptionRow`) never take focus.
+- R-EC8PY: Launcher and quick switcher option rows keep focus on their field as the selection moves.
+- R-0X2W3: A pointer control whose action its owner offers by keyboard may take no focus (today `MarkToggle` and
+  `Scrollbar`).
+- R-KNSJK: A region with nothing focusable gets its named tab stop from the component layer's one scroll stop.
+- R-2ZY9Q: Scroll stops take the region role, the inset ring and the scroll keys, and count as text fields for macOS Tab
+  reach.
+- R-PQ114: Scroll stops are built on `components::focus_stop`, on a focus handle the caller passes.
+- R-Q56DY: A place where focus rests uses `focus_stop` (or `scroll_stop_on` if it scrolls) on a handle it owns.
+- R-N004A: A stop's keys are its own only while the stop itself holds focus.
+- R-73S9R: A dialog's notices region can take the body's stop (`DialogFrame::notices_stop`).
+- R-4QMTF: An opted-in scrolling region scrolls with Page Up/Down, Home and End from a control inside it (exceptions in
+  detail).
+- R-8AQQD: Arrows and Space stay the control's, and the keys scroll only the nearest region that takes them.
+- R-ZXHK1: Colors come only from theme tokens, and each component and each dialog frame has a golden screenshot.
+- R-GN61V: One dialog frame pins the answers and scrolls the body; if those do not fit, the whole frame scrolls.
+- R-AXB3B: Command dialogs share one set of parts; callers supply only text and actions.
+- R-MH2DV: A long option list supplies a computed text width.
+- R-PPBCM: Enter on a choice control runs the dialog's main action only when the owner hands it one
+  (`components::enter_choice`).
+- R-XBXJ6: The launcher's own tab strip takes the Enter rule through `components::on_enter_choice`.
+- R-FD7CR: With the main action, a segment or chip applies its option first; other choice controls run it with the
+  values shown.
+- R-YPT41: Under the Enter rule a held Enter does nothing, a modified Enter goes on, and Space or a click only chooses.
+- R-BN6N3: GPUI Kit is used only for `Root`, text inputs and named primitives, and only in the app crate.
+- R-BB5SS: GPUI Kit's own overlays are never used, even inside the component layer.
+- R-CEG08: Controls take clicks through `components::activate_on_click`.
+
+**Time: the ticker, one-shot transitions and clock text**
+
+- R-YHQG8: Periodic animation ticks come at most 10 times a second and only to active windows.
+- R-XNP4W: The ticker stops the animation loop while motion is reduced and restarts it when motion returns.
+- R-2HHWP: One-shot deadlines fire on time regardless of window activity or motion.
+- R-6JJR1: Age text is refreshed by one shared 30-second clock, in every window, under any motion setting.
+- R-43P5B: Counts of whole seconds use one shared one-second clock on its own loop.
+- R-S3PJN: A view holds one clock handle for all its rows; a view showing an age or count draws uncached; no row or view
+  runs a timer of its own.
+- R-SCPF4: New code showing a count of seconds holds the one-second clock (older views excepted).
+- R-7SK9F: No lint stops GUI code reading GPUI's scheduler clock outside the ticker; review holds it.
+- R-3Z621: One-shot transitions bypass the ticker, one component-layer owner alone draws them, and an entrance asks for
+  no frame once it ends.
+- R-Y86XV: Transition callers pass no animation of their own and keep an entrance's id stable across frames.
+- R-8YJCP: An inactive window gets the same one-shot transition as an active one.
+- R-5EKBR: The transition owner follows the live reduced-motion preference without replaying finished entrances.
+- R-MWZE0: Under reduced motion entrance and slide draw their final state at once (an entrance starts opaque and asks
+  for no frame); the outline stays full color.
+- R-7KSHE: GPUI's `with_animations` and `with_spring` are not used in the GUI crates.
+- R-WFSDX: When the quick-launch sequence pill draws an entrance (R-20AN9), it goes through the transition owner.
+- R-20AN9: Under reduced motion the quick-launch sequence pill has no entrance motion; whether its entrance fades and
+  scales, fades only, or does not animate is undecided (open question).
+- R-R7J8W: The launcher's permission-escalation banner slides in over 200 ms and its outline fades over 2.5 s.
+- R-R29H5: The banner's slide is a layout offset, not a transform.
+- R-QM4AY: The terminal scrollbar shows and hides without a fade (known gap).
+- R-SAQ39: Every instant the app shows as a clock time is written in the viewer's local time, with no zone named
+  (surfaces in detail).
+- R-Z07QC: Each instant is written with its own UTC offset, daylight saving included.
+- R-RQR6E: The GUI crates never query the time zone; the desktop binary hands it in, and without one times are UTC.
+- R-Z8AEY: The zone setting is read at start and again at most once a minute, from a draw.
+- R-FAKFJ: Re-reading the zone never wakes an idle app.
+- R-Y3VKS: A view reads the zone once per draw; tests pin their own offset.
+- R-J6PT4: No lint stops a view formatting a time by hand; review holds the one local-time owner.
+
+## Rules
+
+### R-7KPFS: Host text is a type
+
+Host-supplied text is its own type (`HostText`) from the moment the GUI decodes it. It has no other conversion to a
+string (no `Display`, `Deref` or `AsRef<str>`), and the component layer accepts it only through the escaping element.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/host_text.rs::every_spoofing_string_is_shown_escaped_and_kept_raw_for_editing, review
+
+### R-BHA03: One element escapes and isolates
+
+Beyond R-07RYQ (host text is shown escaped outside a terminal): the only element that can draw host text escapes hidden
+characters and isolates text direction, using one escape table shared with the command line (`farhelm_proto::text`, in
+`crates/farhelm-proto/src/text.rs`; of the GUI's framework-free pieces only this table is shared with the CLI). It
+covers host-authored text shown anywhere outside the terminal, link disclosures and accessible names included.
+
+Exception: terminal grid content keeps its own rendering contract.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/host_text.rs::every_spoofing_string_is_shown_escaped_and_kept_raw_for_editing,
+test:crates/gui/farhelm-gui/src/hosts/tests.rs::host_text_is_drawn_escaped,
+test:crates/gui/farhelm-gui/src/session_list/tests.rs::a_rows_host_text_is_painted_and_named_escaped, review
+
+### R-3K9DF: Escaped to show, raw to edit
+
+The only strings that come out of host text are its escaped spellings (the presentation, for display, and the accessible
+spelling, for accessible names; the same string except for an abbreviated identity) and its raw value, for editing and
+operations. Raw values keep their bytes, and an escaped spelling never becomes a saved value.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/host_text.rs::every_spoofing_string_is_shown_escaped_and_kept_raw_for_editing
+
+### R-9KBGZ: Identities never look alike
+
+Beyond R-ZTSHZ (compared identities never look alike): an identity the user compares (an installation or session id) has
+a stricter presentation in the same notation: only printable ASCII other than `<`, `(` and `)` shows as itself, so no
+two identities look alike. Its compact form keeps the start and end of a session's bare id without splitting an escape,
+is drawn short, and is named in full: its accessible text is the strict spelling of the whole reference, as the
+product's From line requires.
+
+enforced_by: test:crates/gui/farhelm-gui/src/host_text.rs::an_identity_spells_everything_but_plain_ascii,
+test:crates/gui/farhelm-gui/src/host_text.rs::an_abbreviated_identity_keeps_escapes_whole_and_the_bare_suffix
+
+### R-V21EK: Direction isolation
+
+Direction isolation is the host-text element's too, so a right-to-left value reorders only within itself. A host value
+drawn alone is its own text element. A host sentence (`HostSentence`) is one text element, so it wraps between words,
+with each host value inside a left-to-right isolate (U+2066 … U+2069).
+
+enforced_by: test:crates/gui/farhelm-gui/src/host_text.rs::a_sentence_wraps_between_words_not_at_its_parts,
+test:crates/gui/farhelm-gui/src/host_text.rs::a_right_to_left_host_part_reorders_only_within_its_isolate
+
+### R-N9C6S: No other concatenation
+
+Host text is never concatenated with the app's words in any other way than a host sentence.
+
+enforced_by: review
+
+### R-95RYK: Host values in hover help
+
+Hover help may name a host value (the agent mark's, the permission shield's) only as a host sentence, or as several, one
+per paragraph. The tooltip draws each through the escaping element, and the control's accessible description is the
+sentences' accessible text: the same words with each host value escaped.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::help_naming_a_host_value_draws_it_escaped_in_the_tooltip
+
+### R-TRNS6: Host values in dialog titles
+
+A dialog's title, which is also its accessible name, may name a host value only as a host sentence (the host setup
+confirmation's "Set up host · <name>"). The title draws it through the escaping element, and the dialog's accessible
+name is the sentence's accessible text.
+
+enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_title_that_names_a_host_value_is_drawn_and_named_escaped
+
+### R-NJES0: Every control is labelled, helped and roled
+
+Beyond R-4J7VJ (every control has hover text): component constructors require a label, hover help and an accessibility
+role, so that rule is something the compiler checks. The test bridge also finds controls by role and label.
+
+enforced_by: review
+
+### R-XWXS5: A description is help
+
+Beyond R-4J7VJ's exemption for row-menu items that show a description line: a constructor's visible description counts
+as its hover help.
+
+enforced_by: review
+
+### R-1A6DV: Options driven by their field
+
+One exception to keyboard reach per control: a list's options driven by the field that owns them (`OptionRow`; Up and
+Down move the selection, Enter picks, focus stays in the field) are reached through that field and never take focus. The
+next such list reuses `OptionRow`.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/option_row.rs::an_option_row_activates_on_a_click_and_never_takes_focus
+
+### R-EC8PY: Option rows leave focus on the field
+
+Launcher and quick switcher option rows keep keyboard focus on their field or picker button as the selection moves (the
+component layer's `OptionRow`).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/option_row.rs::an_option_row_activates_on_a_click_and_never_takes_focus
+
+### R-0X2W3: Pointer controls the owner covers by keyboard
+
+A second exception: a pointer control whose action its owner offers by keyboard may take no focus. Two controls use it:
+`MarkToggle`, a session row's status dot that marks it read or unread, which the row's menu item does by keyboard, and
+the terminal's `Scrollbar`, whose terminal pages its history with Shift+PageUp and Shift+PageDown.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/mark_toggle.rs::a_mark_toggle_takes_its_click_from_the_control_around_it_and_no_focus,
+review
+
+### R-KNSJK: One scroll stop
+
+Beyond R-A06TZ (such a region gets its own named tab stop): the stop comes from one scroll stop in the component layer,
+drawn either as a `ScrollBox` around a card's bounded text (a stop whenever drawn) or through `DialogFrame::scroll_stop`
+for a dialog's body (a stop whenever the body holds no tab stop, a button counting as one). For the dialog body the
+focus coordinator detects that as the body is laid out, so the stop follows one frame behind with one redraw, rather
+than each dialog declaring it.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::a_dialog_body_has_its_own_stop_whenever_it_holds_nothing_to_focus,
+test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::a_labelled_box_is_a_tab_stop_with_its_role_and_every_scroll_key_scrolls_it
+
+### R-2ZY9Q: What a scroll stop is
+
+Both scroll stops take the region role, the inset focus ring and the scroll keys (unmodified Up, Down, Page Up, Page
+Down, Space, Home and End), and both count as text fields for macOS's Tab reach, so plain Tab reaches them whatever the
+Keyboard navigation setting.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::the_scroll_keys_scroll_a_dialog_body_through_its_stop,
+test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::a_labelled_box_is_a_tab_stop_with_its_role_and_every_scroll_key_scrolls_it,
+review
+
+### R-PQ114: Built on the focus stop
+
+Both scroll stops are built on the layer's focus stop (`components::focus_stop`): the same ring, accessible role and
+name, and Tab reach without the keys, with the role and the ring's geometry given by the caller, on a focus handle its
+caller passes in (a scroll stop passes one kept in its element state).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/focus_stop.rs::plain_tab_reaches_the_stop_which_shows_its_ring_role_and_name
+
+### R-Q56DY: Resting places own their handle
+
+A place where focus rests that does not scroll (the session pane's interrupted card, and the product's stopped session's
+card once it is built) is to use `components::focus_stop` alone, with a handle it owns, so it can make the stop home
+before the stop is first drawn. A place where focus rests that scrolls (the session pane's unavailable card) takes the
+scroll stop on a handle it owns (`components::scroll_stop_on`) for the same reason.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/focus_stop.rs::a_callers_handle_made_home_before_the_stop_is_drawn_takes_focus_once_it_is
+
+### R-N004A: Keys only while focused
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::a_press_focuses_the_box_and_neither_modified_keys_nor_its_controls_scroll_it
+
+### R-73S9R: The notices region can take the stop
+
+A dialog's notices region can take the body's stop too (`DialogFrame::notices_stop`); the Trash dialog's global
+confirmation does. Its ring reaches out to the card's sides, since the notices sit inside the footer's padding.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::the_scroll_keys_scroll_the_notices_through_their_stop
+
+### R-4QMTF: Scrolling from a control inside
+
+A scrolling region that opts in through one component-layer rule (`components::scroll_from_controls`) scrolls with Page
+Up, Page Down, Home and End from a control inside it. That covers a dialog's scrolling body (opted in by default), the
+notices region once given its stop, an anchored question's capped host-value line from its answers, and any area's
+region drawn through it.
+
+Exceptions: a control keeps a key it uses itself (a text field its Home and End, a multi-line box Page Up and Page Down
+too, a tab strip its Home and End), and notices without the stop (the launcher's) take none of the keys.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::page_keys_scroll_a_dialog_body_from_a_button_inside_it,
+test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::a_text_field_in_a_dialog_body_keeps_the_keys_it_uses,
+test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::notices_without_the_opt_in_take_no_keys_from_their_answers
+
+### R-8AQQD: The control keeps its arrows and Space
+
+From a control, the arrows and Space stay the control's. Page Up, Page Down, Home and End scroll only the nearest region
+that takes them and stop at its end; they never go on to scroll the containers outside it.
+
+enforced_by: review
+
+### R-ZXHK1: Theme tokens only
+
+Colors come only from theme tokens (`crates/gui/farhelm-gui/src/theme.rs`). Struct-literal colors, colors parsed from
+strings and GPUI Kit's palette functions cannot be banned by path and are held by review. Each component and each dialog
+frame has a golden screenshot (`crates/gui/farhelm-gui/tests/goldens.txt`), whose rendered appearance the GUI golden
+check verifies; whether every component and frame has a case is held by review.
+
+enforced_by: lint:crates/gui/clippy.toml::gpui::rgb, check:scripts/check-gui-lints.py,
+check:scripts/check-gui-goldens.py, review
+
+### R-GN61V: One dialog frame
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::a_long_dialog_body_scrolls_and_the_answers_stay_visible,
+test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::a_frame_too_tall_for_the_window_scrolls_as_a_whole
+
+### R-AXB3B: Shared command dialog parts
+
+Command dialogs (the quick switcher and its kind) share the field's icon tile and key cap, the chips beside their
+instructions, the uppercase result labels and the contents of their option rows. The caller supplies only text and
+actions; the existing input handles focus and `OptionRow` handles selection.
+
+enforced_by: review
+
+### R-MH2DV: Long lists give a text width
+
+A short option list can let text take the space next to the badges. A long list supplies a computed text width.
+
+Why: to avoid shaping every label during layout probes.
+
+enforced_by: review
+
+### R-PPBCM: The Enter rule for choice controls
+
+Enter on a choice control is one rule of the component layer (`components::enter_choice`). A control takes it only when
+its owner hands it the dialog's main action, through an `on_enter` builder on the radio group, the checkbox and the
+select. Without the action, every control keeps its own Enter.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/checkbox.rs::enter_on_a_checkbox_with_a_main_action_runs_it_without_toggling,
+test:crates/gui/farhelm-gui/src/components/tests/radio_group.rs::space_chooses_a_focused_radio_and_enter_goes_on_to_the_owner
+
+### R-XBXJ6: The launcher's tab strip
+
+The launcher draws its own Agent and Command tab strip and gives its tabs the choice controls' Enter rule through
+`components::on_enter_choice`. That is no general exception to R-NJES0.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/enter_choice.rs::an_areas_own_tab_takes_the_enter_rule_through_the_helper
+
+### R-FD7CR: What Enter applies
+
+Beyond R-YPHS5 (the launcher's Enter on a choice): with the action, a plain Enter applies the focused choice and runs
+that action. A segment or chip applies its option first, while a radio, a checkbox and a closed select apply nothing and
+run the action with the values shown.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/select.rs::enter_on_a_closed_select_with_a_main_action_runs_it_with_the_value_shown,
+test:crates/gui/farhelm-gui/src/components/tests/tab_strip.rs::the_tab_strip_moves_with_the_arrows_and_enter_chooses_then_launches
+
+### R-YPT41: Held, modified and other keys
+
+Beyond R-9RDJC (a held Enter never launches): a held Enter is taken by the rule and does nothing. A modified Enter
+(Shift+Enter, say) is not the rule's and goes on under the shared key rule. Space and a click only choose and never run
+the main action.
+
+enforced_by: review
+
+### R-BN6N3: What GPUI Kit is for
+
+GPUI Kit is used for `Root`, text inputs and named primitives (the primitives are not enumerated), and only the GPUI app
+crate may depend on it.
+
+enforced_by: check:scripts/check-crate-layering.py, review
+
+### R-BB5SS: No Kit overlays
+
+Kit's own overlays (dialogs, sheets, popovers, menus, notifications, tooltips) are not used anywhere, not even inside
+the component layer; the layer manager draws every overlay instead.
+
+Why: Kit moves focus internally and has its own modal, notification and popover layers, which Farhelm's lints cannot see
+into.
+
+enforced_by: lint:crates/gui/clippy.toml::gpui_component::dialog::Dialog, check:scripts/check-gui-lints.py
+
+### R-CEG08: Clicks ignore the keyboard's click
+
+Controls take clicks through `components::activate_on_click`, which ignores the click GPUI makes from a key.
+
+Why: GPUI turns the release of Enter or Space on a focused element into a click when focus stayed on it from the
+key-down (and also turns a held key's repeat into one), so a control that activates on key-down and on click acted twice
+per press, and a held Enter that answered one question answered the next one too.
+
+enforced_by: test:crates/gui/farhelm-gui/src/components/tests/button.rs::enter_or_space_on_a_focused_button_runs_it_once
+
+### R-YHQG8: Ten ticks a second, active windows only
+
+Periodic animation ticks come at most 10 times a second and reach only active windows, so nothing redraws on its own
+more often (one-shot transitions, R-3Z621, are the exception).
+
+Why: without it, one animating row redraws its whole list at display rate.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/ticker_tests.rs::an_animating_view_redraws_at_most_ten_times_a_second_and_not_while_inactive,
+lint:crates/gui/clippy.toml::gpui::Window::request_animation_frame
+
+### R-XNP4W: The ticker follows reduced motion
+
+The ticker observes GPUI's live reduced-motion preference and cancels the animation loop when motion is reduced. When
+motion returns, it restarts the loop if any animation handles still live.
+
+enforced_by: test:crates/gui/farhelm-gui/src/ticker_tests.rs::a_live_motion_change_pauses_drawing_without_pausing_time,
+test:crates/gui/farhelm-gui/src/ticker_tests.rs::reduced_motion_delivers_no_animation_ticks
+
+### R-2HHWP: Deadlines are on time
+
+One-shot deadlines (hover delay, the approval card's pause, banner expiry, copy confirmation, "still waiting"
+thresholds) fire on time regardless of window activity or motion.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/ticker_tests.rs::a_deadline_fires_on_time_whatever_the_activity_and_dropping_it_cancels_it
+
+### R-6JJR1: The 30-second age clock
+
+Wall-clock time is for text that says how long ago something happened (a session row's age, the details bar's, the
+stopped card's). The ticker reads the time of day from GPUI's scheduler, which tests advance like every other clock, and
+one shared 30-second clock notifies each view that shows such text, whether or not its window is active and whatever the
+reduced-motion setting.
+
+Why: an age is information rather than motion, and an inactive window is often still on screen.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/ticker_tests.rs::a_clock_redraws_its_view_every_period_in_an_inactive_window_until_the_view_goes,
+test:crates/gui/farhelm-gui/src/ticker_tests.rs::the_wall_clock_follows_the_executors_clock
+
+### R-43P5B: The one-second clock
+
+Counts of whole seconds (how long a Restart has waited, a host setup's elapsed time) are read the same way, and a shared
+one-second clock notifies each view that shows one on the same terms (active or inactive window, any motion setting). It
+has its own loop, so a view that shows only ages is never woken every second.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/ticker_tests.rs::a_second_clock_redraws_its_view_every_second_in_an_inactive_window,
+test:crates/gui/farhelm-gui/src/ticker_tests.rs::the_second_clock_runs_until_its_last_holder_goes_and_starts_again,
+test:crates/gui/farhelm-gui/src/ticker_tests.rs::the_second_clock_and_the_age_clock_keep_separate_loops
+
+### R-S3PJN: One handle per view, no private timers
+
+A view holds one clock handle for all its rows. A view that draws an age or a count is drawn uncached; other views may
+be cached. No row or view runs its own timer: GPUI's `BackgroundExecutor::timer`, `request_animation_frame` and
+`on_next_frame` are banned in the GUI crates outside their owners (the ticker, the channel's watchdog and heartbeat, and
+the prompt's old-answer guard `prompt::when_shown`, which asks for one frame per reword).
+
+Why: the cache wrapper cannot see the time.
+
+enforced_by: lint:crates/gui/clippy.toml::gpui::BackgroundExecutor::timer,
+lint:crates/gui/clippy.toml::gpui::Window::on_next_frame,
+test:crates/gui/farhelm-gui/src/ticker_tests.rs::a_clock_redraws_its_view_every_period_in_an_inactive_window_until_the_view_goes
+
+### R-SCPF4: New second counts use the clock
+
+New code that shows a count of seconds holds the one-second clock rather than building one from a chain of deadlines.
+
+Exception: views written before that clock existed may still use such a chain until they are moved over; which views
+those are is not listed.
+
+enforced_by: review
+
+### R-7SK9F: The scheduler clock is held by review
+
+The wall clock itself is held by review, not by the clock bans: no lint stops GUI code from reading GPUI's scheduler
+clock outside the ticker, or a view from reading the time without holding a clock handle.
+
+enforced_by: review
+
+### R-3Z621: One owner of one-shot transitions
+
+One-shot transitions are the exception to R-YHQG8 and do not go through the ticker. One owner in the component layer
+draws them (`components::entrance`, `slide_down` and `outline_fade`, in
+`crates/gui/farhelm-gui/src/components/transition.rs`), the only caller of GPUI's `with_animation` in the GUI crates'
+own code. GPUI Kit's internals animate inside the dependency, where the bans do not reach. An entrance asks for no frame
+once it ends.
+
+enforced_by: lint:crates/gui/clippy.toml::gpui::AnimationExt::with_animation, check:scripts/check-gui-lints.py,
+test:crates/gui/farhelm-gui/src/components/tests/transition.rs::an_entrance_asks_for_no_frame_once_it_has_ended
+
+### R-Y86XV: Callers pass no animation and keep the id
+
+Callers of the transition owner pass no animation of their own, so none is told to repeat. A caller keeps the entrance's
+id the same from frame to frame: an id that changes every frame starts a new entrance each frame, which never finishes
+and asks for a frame on every display frame.
+
+enforced_by: review
+
+### R-8YJCP: Inactive windows get the transition too
+
+Why: pausing it there leaves it invisible, and skipping it there would replay it when the window is activated.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/transition.rs::in_an_inactive_window_an_entrance_ends_on_time_and_does_not_replay_on_activation
+
+### R-5EKBR: Transitions follow reduced motion
+
+The transition owner follows the same live GPUI preference as the ticker and Kit, and keeps an element's animation state
+through a preference change, so an entrance that already finished does not play again.
+
+enforced_by: review
+
+### R-MWZE0: Final state under reduced motion
+
+Beyond R-2456G (no slide and an unfaded outline under reduced motion): the entrance and the slide draw their final state
+at once (an entrance starts opaque and asks for no frame), while the outline keeps its first, full color for as long as
+it is drawn.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/transition.rs::under_reduced_motion_an_entrance_starts_opaque_and_asks_for_no_frame,
+test:crates/gui/farhelm-gui/src/components/tests/transition.rs::under_reduced_motion_the_banner_does_not_slide,
+test:crates/gui/farhelm-gui/src/components/tests/transition.rs::under_reduced_motion_the_outline_stays
+
+### R-7KSHE: No other GPUI animation
+
+`with_animations` and `with_spring` have no owner: they are banned everywhere in the GUI crates.
+
+enforced_by: lint:crates/gui/clippy.toml::gpui::AnimationExt::with_spring, check:scripts/check-gui-lints.py
+
+### R-WFSDX: The pill's entrance
+
+Beyond R-CST41 (the sequence pill's look): when the quick-launch sequence pill draws an entrance (whether it does is
+R-20AN9's open question), its 200 ms ease-out uses the one-shot transition owner (`components::entrance`, called from
+`crates/gui/farhelm-gui/src/components/sequence_pill.rs`) because the ticker cannot carry it.
+
+Why: at ten ticks a second a 200 ms entrance is two or three frames (a jump, not a fade); a ticker handle carries no
+elapsed time and needs a subscribing view; and an inactive window gets no ticks, so the entrance would sit invisible.
+
+enforced_by: test:crates/gui/farhelm-gui/src/components/tests/transition.rs::the_entrance_curve_is_css_ease_out,
+test:crates/gui/farhelm-gui/src/components/tests/transition.rs::an_entrance_fades_in_on_the_old_curve_and_ends_at_the_elements_own_opacity
+
+### R-20AN9: The sequence pill's entrance is undecided
+
+Common ground: under reduced motion the quick-launch sequence pill has no entrance motion.
+
+open-question: P0132.12 (R-CST41) says the pill has "a short fade/scale entrance that is disabled for reduced motion".
+I0172.2 says "Only the fade is drawn (a deviation from the old entrance, to surface to the maintainer)", because drawing
+the old scale from 96% needs a GPUI patch (GPUI transforms only sprites, not quads or shadows) and animating the text
+size instead would re-lay out the text every frame and add each in-between size to the glyph atlas, which never evicts.
+I0861.9 (R-NHPWW) says "The old 200 ms entrance is not drawn". Today the code draws a 200 ms ease-out fade with no scale
+(`crates/gui/farhelm-gui/src/components/sequence_pill.rs` through `components::entrance`; its module docs: "There is no
+scale-up"; `an_entrance_fades_in_on_the_old_curve_and_ends_at_the_elements_own_opacity`). Should the entrance fade and
+scale, fade only, or not animate at all? The other sides are R-CST41 and R-NHPWW. Old precedence, not a resolution:
+under I0001.2 (now R-STXSN) the product spec governs observable behavior, which favours P0132.12's side (centered over
+the terminal area while a session is open, with a short fade and scale entrance).
+
+enforced_by: test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::the_pill_fades_in_once_per_sequence
+
+### R-R7J8W: The escalation banner's motions
+
+Beyond R-2456G (the escalation banner and its motion): the launcher's permission-escalation banner uses the transition
+owner for its two motions: `components::slide_down`, the banner sliding into place over 200 ms, and
+`components::outline_fade`, the permission control's red outline fading over 2.5 s.
+
+enforced_by: test:crates/gui/farhelm-gui/src/components/tests/transition.rs::the_banner_slides_down_into_place,
+test:crates/gui/farhelm-gui/src/components/tests/transition.rs::the_outline_fades
+
+### R-R29H5: The slide is a layout offset
+
+The banner's slide is a layout offset, `top` going from -12 pixels to 0 on an element drawn `relative`, not a transform:
+GPUI transforms only sprites (R-20AN9).
+
+enforced_by: test:crates/gui/farhelm-gui/src/components/tests/transition.rs::the_banner_slides_down_into_place
+
+### R-QM4AY: No scrollbar fade
+
+Known gap: a scrollbar fade is a show and hide that can reverse midway, from wherever the fade has got to, which a
+one-shot transition cannot express, so the terminal scrollbar appears and goes without one.
+
+enforced_by: review
+
+### R-SAQ39: Clock times are local
+
+The surfaces: a session's last activity and start, when a credential was saved, when a snapshot was built or prepared,
+an archived checkout's times, a host's suspension, "None found · checked HH:MM". Local time
+(`crates/gui/farhelm-gui/src/local_time.rs`) is the one place an instant becomes clock text.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/local_time_tests.rs::an_offset_moves_the_time_and_the_date_across_midnight_both_ways,
+test:crates/gui/farhelm-gui/src/local_time_tests.rs::times_before_1970_land_on_their_own_day,
+test:crates/gui/farhelm-gui/src/local_time_tests.rs::an_offset_across_the_end_of_february_lands_on_leap_days_only_in_leap_years,
+review
+
+### R-Z07QC: Each instant its own offset
+
+Each instant is written with its own offset, daylight saving time included, so a time from summer shown in winter reads
+as the clock read then.
+
+enforced_by: test:crates/gui/farhelm-gui/src/local_time_tests.rs::each_instant_takes_its_own_offset_from_the_platform
+
+### R-RQR6E: The desktop binary hands in the zone
+
+The GUI crates do not query the platform. The desktop binary hands in the zone (`Host::time_zone` in the bootstrap, read
+with the C library's `tzset` and `localtime_r` on macOS and Linux), and a GUI with no host's zone, as in every test and
+the screenshot goldens, writes UTC. A platform that cannot place an instant counts as UTC.
+
+enforced_by: test:crates/gui/farhelm-gui/src/local_time_tests.rs::a_platform_that_cannot_say_counts_as_utc,
+test:crates/gui/farhelm-gui/src/local_time_tests.rs::without_the_hosts_zone_times_are_utc_until_a_test_pins_one
+
+### R-Z8AEY: The zone is re-read at most once a minute
+
+The platform reads its zone setting when the app starts and again at most once a minute, on a draw that finds the last
+reading a minute old. Turning an instant into an offset in between reads no file.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/local_time_tests.rs::the_setting_is_read_again_on_the_first_draw_a_minute_on
+
+### R-FAKFJ: Re-reading never wakes the app
+
+Nothing wakes the app to read the zone: the re-read must not add a wakeup to an idle app, so a view that nothing redraws
+keeps its times until it draws again (the ages' 30-second clock redraws the session list anyway).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/local_time_tests.rs::the_setting_is_read_again_on_the_first_draw_a_minute_on
+
+### R-Y3VKS: Once per draw, pinned in tests
+
+A view reads the zone once per draw and hands it, with the time now, to its pure helpers. Tests pin the zone with an
+offset of their own and never read the machine's.
+
+enforced_by: review
+
+### R-J6PT4: Hand-formatted times are held by review
+
+enforced_by: review

@@ -1,0 +1,244 @@
++++
+summary = "A session terminal: the uncached renderer owning its grid model, the attached stream and its local fault restart, the tab strip, file and web link displays and clicks, file copy and download, attachments (uploads), tunnels, text size and frame color."
+depends = ["crates/farhelm-helm-client","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-grid-model","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-input-mapping"]
+wire_depends = ["crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel"]
+implements = ["terminal-core","terminal-links","file-links","attachments","open-url-and-tunnels","session-view","keyboard-focus","desktop-chrome-and-ui","destructive-consent","sessions-delete","sessions-lifecycle","helm-connection","terminal-tabs"]
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/terminal.rs"
+tag = "permanent"
+reason = "module file beside its directory"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/tests/fixtures/terminal/attach.jsonl"
+tag = "permanent"
+reason = "renderer fixtures (grid recordings through the real encoder) used by src/terminal/tests.rs"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/tests/fixtures/terminal/matrix.jsonl"
+tag = "permanent"
+reason = "renderer fixtures (grid recordings through the real encoder) used by src/terminal/tests.rs"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/tests/fixtures/terminal/README.md"
+tag = "permanent"
+reason = "renderer fixtures (grid recordings through the real encoder) used by src/terminal/tests.rs"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "share"
+reason = "one rule per ledger obligation with short details; the summary share runs over 22%"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "share"
+reason = "one rule per ledger obligation (about 30 strip, link and copy rules), most with one-sentence details; the summary share runs over 29%"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "size"
+reason = "the reset carry-over rules (remembered shell tab, carried upload notices) moved in from the store's INTERNALS put it about 19.1 KB over 20 KB, with no boundary to split along"
++++
+
+# Session terminal: contract
+
+What the session pane, Settings and the helm side may rely on from a session's terminal: why its view is never cached,
+how it treats a closed tab, what a file copy asks of the helm, what it leaves to the helm, whether it holds a text size
+step ahead of the store, and what it reads from pushed state. The terminal's own behavior (streams, the tab strip, link
+hovers and clicks) is in `INTERNALS.md`.
+
+## Summary
+
+**Rendering**
+
+- R-WZMRH: A session terminal is the one deliberate exception to store-fed, wrapper-cached views: it owns its grid
+  model, is never cached and notifies itself.
+
+**Streams and tabs**
+
+- R-A84PB: On `tab_closed` the terminal offers no Reconnect; an attached tab goes silently, a never-attached one shows
+  the reason.
+- R-MGAHC: Restarts after protocol faults wait the same six rungs; the seventh fault in a row stops on the red "Terminal
+  stream error" band with Reconnect instead of probing.
+- R-QN2WF: A protocol-fault restart that stays live for 15 s with no fault has its fault count forgotten.
+
+**File copy and download**
+
+- R-FS5ZT: A copy-contents click asks the download route for neither `save_to_downloads` nor `open`.
+- R-9JKZT: On Linux a file copy puts only text on the clipboard.
+- R-5Q508: Accepted gap: "Copy failed" covers only Farhelm's side; a write the system drops still shows as copied.
+- R-2K6VH: No GUI code touches a downloaded file: saving and opening happen in the helm.
+- R-QYD9H: The file display's stripe and size color use decimal sizes (1000 bytes per KB) and exact byte thresholds.
+- R-8D3PZ: An admitted download click always asks the helm to save into Downloads, adding `open` only for the
+  modifier-click when that hover's stat offered opening; a copy-contents click neither saves nor opens.
+
+**Text size and host frame**
+
+- R-WNZFC: Terminal text size stays on the existing steps, every whole point size from 9 to 28.
+- R-KG94Z: A terminal text size step writes `terminal_text_size` to the helm, and the terminals then show the size it
+  stores; whether a step is shown at once and held ahead of the store until the helm replies to the latest write is
+  undecided (open question).
+- R-4HZHE: An open terminal's frame follows host appearance and frame-preference changes at once from the helm's pushes,
+  with no read of its own; whether it draws a frame at all is R-VRV5Q.
+- R-VRV5Q: A session's terminal frame takes its host's identity color while the shared frame preference is on, and has
+  no frame while it is off or unset or the session or host is not listed.
+- R-K76XK: The host frame is a 4-pixel band inside the pane's padding, under the grid's content; the grid neither moves
+  nor shrinks and the terminal's background and palette stay as they are.
+
+**Link displays**
+
+- R-8CCXS: A link display the shared clamp pushes back over its resting pointer is held back until the pointer reaches
+  another cell, so a click there gets the "not visible" refusal.
+
+## Rules
+
+### R-WZMRH: The terminal is the uncached exception
+
+The terminal view (`crates/gui/farhelm-gui/src/terminal.rs`) owns its grid model, is never cached, and notifies itself
+through the methods that change what it shows. Render-count tests pin that shown output redraws it and output it does
+not show does not. The store's rule that views keep no copy of shared state (R-H800G) names this exception.
+
+Why: its grid is bulk data streamed for one attachment, not shared state, and its inputs (the whole grid) cannot go
+through the cache wrapper's comparison of computed inputs.
+
+enforced_by: test:tests.rs::shown_output_redraws_and_hidden_output_does_not, review
+
+### R-A84PB: A closed tab offers no Reconnect
+
+The desktop app's helm client stops on `tab_closed` (`crates/farhelm-helm-client/src/terminal.rs`) and its terminal
+offers no Reconnect (`AttachedTerminal::status_line` in `attached.rs`). A tab it had attached says nothing and goes with
+the next pushed tab list, the same way a tab whose shell exits disappears silently. A tab the helm never attached shows
+the reason, or its pane would stay blank.
+
+enforced_by: test:attached/tests.rs::a_tab_closed_before_it_was_ever_attached_explains_itself,
+test:attached/tests.rs::detached_refused_and_closed_streams_keep_the_red_band
+
+### R-MGAHC: Protocol-fault restarts are bounded
+
+Beyond R-13JEK: A protocol fault (a message the terminal's grid model refuses) restarts the stream. Restarts wait the
+same six rungs (0.5, 1, 2, 4, 8, 15 s). The seventh fault in a row stops on the red "Terminal stream error" band with
+Reconnect, instead of probing every 30 s.
+
+Why: A peer that breaks the format will not be fixed by a full replay every 30 s, which would also spend idle CPU for
+nothing.
+
+enforced_by: test:attached/tests.rs::repeated_protocol_faults_back_off_and_end_in_the_red_band
+
+### R-QN2WF: The fault count is forgotten after 15 s live
+
+A restart that stays live for 15 s (`FAULTS_FORGOTTEN_AFTER` in `attached.rs`) with no fault has its protocol-fault
+count forgotten.
+
+enforced_by: test:attached/tests.rs::the_fault_count_starts_over_only_once_a_restart_has_held
+
+### R-FS5ZT: Copy-contents uses the download route's plain body
+
+The copy-contents click uses the download route's octet body: it asks for neither `save_to_downloads` nor `open`, so no
+helm, supervisor or protocol change was needed for it.
+
+enforced_by: test:files/tests.rs::a_copy_click_puts_the_contents_on_the_clipboard_without_saving,
+test:crates/farhelm-helm-client/src/transfers/tests.rs::download_bytes_asks_for_a_relay_and_answers_the_body_exactly
+
+### R-9JKZT: Linux copies text only
+
+Beyond R-3RJ9Q: Linux copies text only because GPUI's Linux clipboard writes text alone, and vendored GPUI is not
+patched for this.
+
+enforced_by: test:files/tests.rs::images_copy_on_a_mac_and_are_refused_before_reading_on_linux
+
+### R-5Q508: "Copy failed" covers only Farhelm's side
+
+Beyond R-NY7J3: GPUI's `write_to_clipboard` reports nothing, so "Copy failed" covers only Farhelm's side (the read, the
+cap, the classification). A dropped write (Wayland ignores one from an unfocused window, or of empty text) shows as
+copied.
+
+enforced_by: review
+
+### R-2K6VH: The helm saves and opens downloads
+
+No GUI code touches the file a file-link click downloads: saving and opening happen in the helm (`files/download.rs`).
+
+enforced_by: review
+
+### R-QYD9H: Decimal sizes set the stripe
+
+Beyond R-PEJ30: Decimal size (1000 bytes per KB) and exact byte thresholds set the left stripe and size color
+(`files.rs`).
+
+enforced_by: test:files/tests.rs::sizes_and_tiers_use_decimal_boundaries_including_the_exact_limit
+
+### R-8D3PZ: A file click saves to Downloads
+
+Beyond R-N7S0F: An admitted download click always asks the helm to save into Downloads (`save_to_downloads`), adding
+`open` only for the platform's modifier-click when that hover's stat reply offered opening; otherwise the modified click
+saves and its status says that opening was not offered (`files/download.rs`). Copy-contents clicks are separate and save
+nothing (R-FS5ZT).
+
+enforced_by: test:files/tests.rs::a_click_saves_into_downloads_and_the_line_says_where,
+test:files/tests.rs::the_modifier_click_opens_only_what_the_helm_offered
+
+### R-WNZFC: Terminal text size stays on whole-point steps
+
+Keep terminal text size to the existing steps (every whole point size from 9 to 28), which bounds what zooming adds to
+GPUI's glyph atlas.
+
+Why: The glyph atlas never evicts: every rasterized size stays in memory, so zooming through arbitrary sizes grows
+memory without bound.
+
+enforced_by: test:tests.rs::text_sizes_are_whole_points_in_range_and_bad_geometry_is_refused
+
+### R-KG94Z: Whether the text size is held ahead of the store
+
+Common ground: a step, from the session pane's text size buttons or a held shortcut, writes `terminal_text_size` to the
+helm, and once the helm has replied the terminals show the size it stores.
+
+open-question: I0054.2 says the GUI "needs no optimistic updates (the sidebar's width while the user moves it is the one
+exception)" (R-898GY). I0085.3 says "The terminal text size is the second such value, held the same way and for the same
+reasons": a step "is shown at once and held until the helm replies to the latest `terminal_text_size` write, because
+falling back for the round trip would refit every terminal twice per step and a held chord would step from a stale
+size", the same way as the sidebar width (R-Z9VG6). I0085.4 says "the two holds are separate code on purpose for now".
+The code holds the text size (`crates/gui/farhelm-gui/src/terminal/text_size.rs`); the session pane's header tests
+`the_text_size_buttons_step_the_shared_size_and_the_readout_follows` and
+`a_refused_text_size_falls_back_to_the_stored_one` pin the step showing before the reply and a refused write falling
+back to the stored size. Whether a second held value is permitted is for the maintainer; the other side is R-898GY, and
+R-51HMW carries the same question.
+
+enforced_by: review
+
+### R-4HZHE: The host frame follows pushed state
+
+Beyond R-VBCAF: Because both the frame preference and the host's color come from the helm's pushes, a host appearance
+change or a Settings write recolors an open session at once, without the session view making a read of its own. When the
+session has a frame at all is R-VRV5Q.
+
+enforced_by: test:attached/tests.rs::the_frame_takes_the_hosts_color_while_the_preference_is_on
+
+### R-VRV5Q: The frame takes the host's identity color while the preference is on
+
+Beyond R-VBCAF: A session's terminal re-reads its frame color whenever the pushed state changes (`frame_color` in
+`attached.rs`). It uses its host's identity color while the shared preference to color frames is on, and draws no frame
+while the preference is off or unset, or while the session or its host is not listed.
+
+enforced_by: test:attached/tests.rs::the_frame_takes_the_hosts_color_while_the_preference_is_on,
+test:attached/tests.rs::a_terminal_opened_with_the_preference_on_is_framed
+
+### R-K76XK: The frame never moves the grid
+
+Beyond R-8DYB5: The frame (`host_frame` in `attached.rs`) is a 4-pixel band inside the pane's padding in the host's tint
+(the ordinary foreground for `default`, the matching `--host-icon-*` token otherwise), drawn under the grid's content,
+so the grid neither moves nor shrinks and the terminal's background and palette stay as they are.
+
+enforced_by: review
+
+### R-8CCXS: A display pushed over its pointer is held back
+
+Beyond R-5V0FF: A display taller than the room above and below the pointer is pushed by the layer manager's shared clamp
+back over the pointer, which takes the hover from the terminal; clearing the hover then would close the display, uncover
+the pointer and open it again, every frame. The terminal's hover listener (`AttachedTerminal::display_covers_pointer` in
+`attached.rs`) recognizes that case, a pointer that has not moved since the terminal last saw it and lies inside the
+drawn display, and instead holds the display back with the refused click's `refusal_waits_for_hover` until the pointer
+reaches another cell, so a click there finds no display and gets the "not visible" refusal. This is a refusal condition
+of its own (the hover the window could only show over the link itself), not the fit check restated: such a display can
+fit the content area uncovered.
+
+enforced_by: test:files/tests.rs::a_file_panel_held_back_over_its_pointer_explains_the_refusal

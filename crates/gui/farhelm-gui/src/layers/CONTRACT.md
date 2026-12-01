@@ -1,0 +1,954 @@
++++
+summary = "The layer manager and notices: the one owner of overlays (dialogs, popovers, menus, approval region, pills, cues, tooltips), the z-order ladder and link-cover hit test; the notice center (alone posts and withdraws banners and approval cards), the session row bell, the host rail's notices panel and status sounds."
+depends = ["crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/store"]
+wire_depends = ["crates/farhelm-helm/src/notices","crates/farhelm-helm/src/ui_channel"]
+implements = ["keyboard-focus","desktop-chrome-and-ui","agent-cli-approvals","terminal-links","notifications-alerts","notifications-notices","hosts-ui","helm-connection","launcher-flow"]
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/layers_tests.rs"
+tag = "move"
+reason = "the layer manager's tests; belong in layers/tests.rs"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/layers.rs"
+tag = "permanent"
+reason = "module file beside its directory"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/notices_bell.rs"
+tag = "move"
+reason = "(from notices) the session row's notification bell; belongs in layers/notices/bell.rs"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/notices_bell/tests.rs"
+tag = "move"
+reason = "(from notices) the bell's tests; move with notices_bell.rs"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/notices.rs"
+tag = "move"
+reason = "root file of the former notices module, merged into layers; moves under crates/gui/farhelm-gui/src/layers/ later"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/rail_notices.rs"
+tag = "move"
+reason = "(from notices) the host rail's notices bell and panel; belongs in layers/notices/rail.rs"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/rail_notices/tests.rs"
+tag = "move"
+reason = "(from notices) rail notices' tests; move with rail_notices.rs"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/sounds.rs"
+tag = "move"
+reason = "(from notices) status sounds; belongs in layers/notices/sounds/"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/sounds/owner.rs"
+tag = "move"
+reason = "(from notices) status sounds; move with sounds.rs"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/sounds/owner/tests.rs"
+tag = "move"
+reason = "(from notices) status sounds' tests; move with sounds.rs"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/sounds/rules.rs"
+tag = "move"
+reason = "(from notices) status sounds; move with sounds.rs"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/sounds/synth.rs"
+tag = "move"
+reason = "(from notices) status sounds; move with sounds.rs"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "size"
+reason = "two foundations (layer manager, notice center) with about 70 atomic consumer-facing rules; splitting needs a module redesign"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "share"
+reason = "many one-line consumer rules whose details are short; the summary runs a few points over 20%"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "share"
+reason = "the beside-placement rules are one-line pixel rules whose detail cannot be much longer than the summary"
++++
+
+# Layers and notices
+
+What feature code may rely on and must do when it draws anything above the window's ordinary content, or posts a notice.
+Two owners share this module: the layer manager (`crates/gui/farhelm-gui/src/layers.rs` and `layers/`), the one owner of
+the dialog slot, the popover stack, the approval region, the pill slots, attention cues and tooltips; and the notice
+center (`crates/gui/farhelm-gui/src/notices.rs`), with the notification surfaces that sit beside it (the session row
+bell, the host rail's notices panel, status sounds).
+
+## Summary
+
+**Overlays and how they close**
+
+- R-3G09N: Only the layer manager draws overlays; GPUI's and GPUI Kit's overlay APIs are banned elsewhere, the component
+  layer included.
+- R-B73XR: GPUI Kit Input's built-in right-click menu is disabled, so text fields have no context menu.
+- R-MRDFC: An overlay placed against page content (popover, menu, anchored question, cue, tooltip, pill) is anchored to
+  an element, never to coordinates; dialogs and the launch pill are placed against the window.
+- R-X7RG1: Escape from a focused terminal goes to its program; otherwise it closes only the topmost layer (exceptions in
+  detail).
+- R-DBKX9: The topmost dialog's dismissal hook decides each dismissal; an editor with a save in flight or an unsaved
+  draft stays.
+- R-6E7NY: A question drawn inline in a dialog takes Escape first while focus is in it, as its Cancel.
+- R-KB711: A dialog's Close control goes through the dismissal hook; closes by opener, subject or reset do not.
+- R-H223C: Only a dialog that asks for it closes on a press its veil takes.
+- R-9VHNH: Dialogs are centered, or near the window's top when the opener asks.
+- R-SH3DN: An overlay closes when its subject is gone, not when it moves.
+- R-Z0P6X: A popover is as wide as its content, or exactly its anchor's width when the opener asks.
+- R-RWZ0K: A popover opened as never-focus takes no focus, traps no Tab, returns no focus, and closes alone.
+- R-9B0KF: Closing a layer closes the layers opened from it (exceptions in detail).
+- R-X9JFN: The launcher's floating lists and the terminal's overlays on a zero-size anchor use never-focus popovers;
+  "the topmost layer" in the focus rules means the topmost layer that holds focus.
+- R-G5V54: One popover lets the pointer through (the drag-copy notice): only its × takes input, and neither Escape nor
+  an outside press closes it.
+- R-6Z885: A popover may take focus without trapping Tab (the tunnel list); leaving it closes it.
+- R-HW2AY: A tab-through popover holds the keyboard but is neither a Tab trap nor the topmost modal.
+- R-PCB77: Whether a click on a dialog's empty space keeps focus on the control in use is a per-dialog property.
+- R-PKRA3: A terminal link disclosure is covered when a later-drawn mouse-blocking hitbox overlaps it.
+- R-3EVZS: Display-only surfaces over a link disclosure do not refuse the click (known gap against R-7RPY1 and R-M5XPE,
+  which stay the intended behavior).
+- R-2B4KQ: The raised refusal line and the drag-copy notice stay off the disclosure panel.
+- R-35JH4: Things the user did not start never open a layer over what they are doing.
+- R-6MZVY: The initial announcement batch opens on a UI-session-start mark and waits if the user acts first; the upgrade
+  highlights check uses that mark with no batch, or a fresh one when the user dismisses the batch.
+- R-56JNK: A hover-opened submenu starts without focus and gets the keyboard when the pointer or a key enters it.
+- R-PQ8Y1: Hover replaces a submenu only from its parent while the submenu is the top usable layer.
+- R-RC5MA: A key activates a command under pointer-moved focus only once the highlight is on screen.
+
+**Display-only slots and the z-order**
+
+- R-00MG6: The sequence pill is drawn above every layer without being one.
+- R-FQ0R9: A pill is display only: a press on it reaches what it covers.
+- R-TP5EW: A pill opens no layer and is not counted by `any_open`, Tab's trap, focus recovery or Escape.
+- R-JF74J: The sequence pill sits on an anchor element and goes when hidden, on a reset, or when its anchor is not
+  drawn.
+- R-8WQ97: Sequence pill and launch pill have separate slots, each hidden only through the id its show returned.
+- R-T05PQ: The launch pill is unanchored, centered 20 px above the window's bottom and 20 px from its sides.
+- R-FV5SS: A third slot raises the terminal's refused-link explanation above the approval cards.
+- R-GZTRS: Each window draws in one bottom-to-top order, the z-order ladder, and a new slot gets a rung on it first; the
+  terminal link refusal drops below the layers while a layer holds the keyboard (rungs in detail).
+
+**The approval region and the raised warning**
+
+- R-YNWCW: The approval region is drawn above every dialog and popover but a raised one, and takes presses and focus.
+- R-0FVHQ: The approvals feature installs the region once per window; it is not a layer.
+- R-8JN3P: The region's view occludes what it draws and draws nothing with a size or listener when empty.
+- R-EN4P4: Approval cards over a dialog keep their presses and focus; Tab goes from a card into the dialog only.
+- R-P1QYF: Escape on an approval card does nothing.
+- R-B9746: A view reading `drawn_bounds` picks its anchor from its own state, not from `None`.
+- R-B0G0D: A card's hitbox covers a link disclosure; the raised refusal may cover the card's top.
+- R-4PRNS: The tunnel warning's box is raised above the approval region however it was asked.
+- R-JTDP4: The raised warning's veil stays under the approval cards.
+- R-Z5KZB: Every layer opened over the raised one goes above the region with it, whole.
+- R-PB8A8: While a layer opened over the raised warning is up, the approval cards are not usable (known gap against
+  R-1Q5TH: the UI is behind, R-R42A3).
+- R-XNZ0F: No other opener raises its layer.
+- R-YXHDK: The layer manager's popover and anchored cards occlude, so presses do not pass through them.
+
+**Hover and focus help**
+
+- R-F4JWS: One tooltip shows at a time.
+- R-T3YQ8: With nested hover help, the innermost control under the pointer shows its help.
+- R-AVV1M: Short help is one line of wording on a card at most 280 px wide, cut at eight lines.
+- R-VVCRW: Paragraph help is drawn at most 440 px wide, a blank line between paragraphs, no clamp.
+- R-GQFTN: Card help draws a caller's view on a fixed-width card with caller-supplied accessible words.
+- R-FJ226: A costly card help view is made when the tooltip shows and dropped when it hides.
+- R-KYSGE: A re-render refreshes a hovered control's help but never makes the view or changes a showing tooltip.
+- R-AXZPT: Hover help also shows when the keyboard moves focus onto a control, after the same delay.
+- R-MJM9P: Escape with no layer open, or a press, puts focus help away until focus next lands.
+- R-42WBP: Pointer and focus share one tooltip and the latest call wins.
+- R-GXHZE: Focus and hover help use the same placement; keyboard help uses the control's own stop.
+- R-8JZA6: Every keyboard focus landing shows help; a quiet landing (ring without help) is not built (known gap).
+- R-D37B0: Pointer help stays up when the window loses focus (known gap); focus help goes.
+- R-S87Y5: No cached view holds a control with hover help unless it re-renders when that help shows.
+- R-FF25S: A pointer moving inside a control restarts its help's 300 ms wait.
+
+**Beside help edges**
+
+- R-MGBQ4: Menu help uses the topmost containing popover; in the page the smallest in-tree edge wins.
+- R-EEJDD: The host rail registers a full-height edge following its expanded or collapsed width.
+- R-WEG51: Session groups, attention rows, Hosts panel rows and Show all use the full sidebar edge.
+- R-8EQFY: Named lists register in-tree help edges; their rows find their own edge under a crossing popover.
+- R-WRPBN: Divider, terminal scrollbar and scroll boxes use their clipped bounds as their help edge.
+- R-X6MVG: Sidebar, rail and list help draws a 1 px ring inside the control's border; `StatusMark`'s help suppresses it.
+
+**Attention cues**
+
+- R-PVK90: An attention cue paints above the page and below every layer, and takes no pointer input.
+- R-DVFK9: An attention cue's flight and fade go through the one-shot transition owner.
+- R-RX6R0: Under reduced motion a cue is a stationary flash with the ticker's deadline, even mid-flight.
+- R-DE802: A cue for an inactive window waits for activation while its target exists.
+
+**Notices, bells and sounds**
+
+- R-48FS7: The notice center alone decides when approval cards, banners and its own notices are posted and withdrawn.
+- R-M97AP: Notice surfaces keep today's look; a new notice is added only where the product requires one.
+- R-V5WP6: An interrupted upload's banner carries host names as `HostText` drawn in a `HostSentence`.
+- R-53H0K: The interrupted-upload banner stays posted across resets until dismissed.
+- R-HNHN8: Each upload interruption has its own banner identity.
+- R-PNXHJ: The banner stack scrolls at half the window's content height; new banners scroll into view without moving
+  focus.
+- R-85PA5: Session-row bells, the rail's notices panel and the status chimes are not notice-center surfaces.
+- R-J9MZ8: Every rail notices panel close sends one read mark; a notice that arrived after the last drawn frame stays
+  unread.
+- R-3K871: Clear resolved sends the last drawn list's resolved ids; the helm deletes those still resolved when it acts.
+- R-N4R0V: The trash cleanup notice's actions go through the Trash dialog's own command and guards.
+- R-GJKXH: The session row bell's list draws notification text as peer text and greys resolved entries, leaving them out
+  of unread counts without moving the read mark.
+- R-AN2DN: The desktop remembers the SSH question IDs it has seen for its current UI session; host-level sign-in ignores
+  the selected session's mute.
+
+## Rules
+
+### R-3G09N: One owner of overlays
+
+The layer manager owns everything drawn above the window's ordinary content: the dialog slot, the popover stack, the
+approval region, the pill slots, attention cues and tooltips. GPUI's `deferred` and `anchored` are banned outside it;
+GPUI Kit's and GPUI Base's overlay types (dialogs, sheets, popovers, hover cards, menus, notifications, tooltips, and
+the Select, Combobox and DatePicker, which draw their dropdowns through `deferred` and `anchored`) are banned as types;
+Kit's `open_dialog`, `open_alert_dialog`, `open_sheet`, `open_sheet_at` and `push_notification`, the `.tooltip(..)`
+methods on Kit controls and GPUI elements, and the `context_menu`, `dropdown_menu` and `dropdown_menu_with_anchor`
+methods are banned as methods (`DropdownMenu` is banned through its methods, not as a type). The bans apply inside the
+component layer too.
+
+enforced_by: lint:crates/gui/clippy.toml::gpui::deferred, lint:crates/gui/clippy.toml::gpui_component::popover::Popover,
+check:scripts/check-gui-lints.py
+
+### R-B73XR: No right-click menu on text inputs
+
+`crates/gui/farhelm-gui/src/components/text_input.rs` turns it off.
+
+enforced_by: review
+
+### R-MRDFC: Overlays are anchored to elements
+
+The one menu the product places at the pointer (a session row's or group header's context menu opened by a right press)
+is still anchored to its row's ⋯ button and only placed at the press (`Anchor::at_point`). Dialogs are centered or
+placed near the window's top (R-9VHNH), and the launch pill sits against the window's bottom edge (R-T05PQ).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_menu_at_a_press_opens_there_and_stays_inside_the_content_area
+
+### R-X7RG1: What Escape closes
+
+Beyond R-Y35VV (a focused terminal keeps Escape and its other keys): otherwise Escape closes only the topmost layer.
+
+Exceptions: while a mode the product says captures the keyboard (the quick-launch sequence) is armed, or while the
+topmost dialog's dismissal hook keeps it open, Escape closes nothing, not even a tooltip. Escape also passes over the
+pointer-through popover (R-G5V54).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/actions_tests.rs::escape_in_a_terminal_goes_to_the_program_and_leaves_a_tooltip_open,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::escape_closes_a_menu_over_a_dialog_and_leaves_the_dialog,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_dialog_that_may_not_be_dismissed_ignores_escape
+
+### R-DBKX9: The dismissal hook
+
+The topmost dialog's dismissal hook (`Dialog::on_dismiss`) decides each dismissal: an editor whose save is in flight
+stays open; an editor leaving an unsaved draft stays and asks first, then closes itself if the answer says to leave.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_dialog_can_ask_before_it_closes_and_each_answer_does_its_part
+
+### R-6E7NY: Inline questions take Escape first
+
+A question drawn inline in a dialog takes Escape first while focus is in it, as its Cancel, so the dialog stays open.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::an_inline_questions_link_opens_without_answering_and_escape_on_it_cancels
+
+### R-KB711: Close goes through the hook
+
+A dialog's own Close control goes through the same dismissal hook as Escape. A close its opener makes, its subject
+going, and a reset do not ask.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/dialog.rs::the_dialog_close_comes_first_in_tab_order_and_runs_its_handler,
+review
+
+### R-H223C: Veil presses
+
+A dialog that asks for it (the quick switcher) also closes on a press its veil takes, through Escape's path, so the same
+dismissal hook decides. A press on something drawn above the veil (an approval card, or a menu opened from inside the
+dialog) is not such a press. Any other dialog's veil only takes the press.
+
+enforced_by: test:crates/gui/farhelm-gui/src/layers_tests.rs::a_press_outside_a_dialog_that_asks_for_it_dismisses_it,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_press_outside_an_ordinary_dialog_leaves_it_open,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_press_on_the_veil_beside_a_menu_over_the_dialog_closes_only_the_menu
+
+### R-9VHNH: Where dialogs sit
+
+Dialogs are centered, or placed near the window's top for an opener that asks (the quick switcher, so it does not move
+as its results grow).
+
+enforced_by: test:crates/gui/farhelm-gui/src/layers_tests.rs::a_dialog_placed_by_default_is_centered,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_dialog_placed_at_the_top_sits_near_the_top_and_is_capped
+
+### R-SH3DN: Subjects, not positions
+
+An overlay closes when its subject is gone, not when it moves; anchoring to the element makes a moved row's menu follow
+the row.
+
+enforced_by: test:crates/gui/farhelm-gui/src/layers_tests.rs::a_dialog_closes_when_its_subject_is_gone,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_popover_follows_its_anchor_and_closes_when_the_anchor_is_gone
+
+### R-Z0P6X: Popover width
+
+A popover is as wide as its content, or exactly as wide as its anchor when its opener asks (`Anchor::matching_width`: a
+select's list, a list floating under its field). The width is taken from the frame being drawn, so a resize never leaves
+it at the old width.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_popover_matching_its_anchor_is_as_wide_as_it_in_the_same_frame
+
+### R-RWZ0K: Popovers that never take focus
+
+A popover may be one that never takes focus: opening it moves no focus, it traps no Tab, closing it returns no focus,
+and a press on it leaves focus where it was, so the field the user types in keeps the keys. Escape, an outside press and
+its anchor going close it as any popover, but it closes alone.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_popover_that_never_takes_focus_leaves_focus_and_tab_with_the_field
+
+### R-9B0KF: Closing takes descendants
+
+Closing any layer closes the layers opened from it.
+
+Exceptions: a layer opened from an approval card belongs to no layer and stays open when another owner closes the dialog
+under it. A popover that never takes focus owns nothing above it, so a dialog opened while it shows stays open, with
+focus inside, when the popover goes.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/layers_tests.rs::closing_a_layer_that_takes_focus_closes_what_was_opened_over_it,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_layer_a_card_opened_outlives_the_dialog_under_it_where_a_press_moves_no_focus,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_dialog_over_a_popover_that_never_takes_focus_outlives_its_close
+
+### R-X9JFN: Who uses never-focus popovers
+
+The launcher's floating lists and the terminal's overlays on a zero-size anchor element use the never-focus popover.
+Wherever the focus rules say "the topmost layer" (Tab's trap, where focus recovers) they mean the topmost layer that
+holds focus, which such a popover never is.
+
+enforced_by: test:crates/gui/farhelm-gui/src/layers_tests.rs::focus_moves_go_on_under_a_popover_that_never_takes_focus
+
+### R-G5V54: The pointer-through popover
+
+One never-focus popover may also let the pointer through (`Popover::passes_pointer`): the terminal's drag-copy notice.
+It registers no hit area of its own, so a press, hover or wheel turn reaches whatever it covers, and only a control
+inside it that takes the pointer (the ×) is its own. Neither an outside press nor Escape closes it, and a dialog's veil
+skips it when deciding whether a press is the dialog's; only its owner, its anchor going and a reset close it. It is an
+ordinary layer otherwise, so a dialog opened later covers it. A second such popover, or a second popover placed by its
+owner's own rule, is the layer manager owner's decision (R-PCNBW).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_popover_that_lets_the_pointer_through_hands_press_hover_and_wheel_to_the_page,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::escape_passes_over_a_popover_that_lets_the_pointer_through,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_reset_or_its_anchor_going_closes_a_popover_that_lets_the_pointer_through
+
+### R-6Z885: The tab-through popover
+
+A popover may take focus without trapping Tab (`Popover::tab_through`), for the product's tunnel list: it starts on its
+first control and Escape returns focus to the toggle its opener names, but Tab walks its controls as if they stood right
+after that toggle in the page and goes on out of it, and focus leaving it (Tab, a press elsewhere) closes it with no
+focus returned. Focus on the toggle is not leaving.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/layers_tests.rs::tab_and_shift_tab_walk_a_list_that_lets_tab_through_in_page_order,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::escape_closes_a_list_that_lets_tab_through_and_returns_focus_to_the_pill,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_press_elsewhere_closes_a_list_that_lets_tab_through_without_reclaiming_focus
+
+### R-HW2AY: Tab-through popovers hold the keyboard
+
+A tab-through popover holds focus, so it counts as a layer that holds the keyboard (a shortcut that refuses under a menu
+refuses under it too, also while focus is on its toggle) and focus recovers inside it. It is not a trap: Tab's trap
+concerns only the layers that keep Tab in, and the focus invariant's "topmost modal" is the topmost dialog, which such a
+popover is not.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_list_that_lets_tab_through_keeps_focus_when_its_focused_control_goes
+
+### R-PCB77: Clicks on a dialog's empty space
+
+Beyond R-JM7S7 (Enter on a focused dialog presses its main action): whether a click on a dialog's empty space (label
+text included) keeps focus on the control in use is a property of each dialog, set as the product's list says. A dialog
+without it takes focus itself.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_dialog_without_the_rule_takes_focus_on_an_empty_space_click,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::enter_on_the_dialog_itself_presses_its_main_action
+
+### R-PKRA3: The link-cover hit test
+
+Whether a terminal link's destination disclosure is covered is a hit test: the layer manager (`layers::pointer_covers`)
+asks GPUI whether any mouse-blocking hitbox drawn after the disclosure overlaps its rectangle, clipped to the covering
+hitbox's content mask. A pass-through popover contributes no blocker of its own.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_real_approval_card_covering_the_link_panel_refuses_the_click,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::adjacent_and_pass_through_popovers_do_not_refuse_a_link
+
+### R-3EVZS: Display-only surfaces do not cover links
+
+Display-only surfaces contribute no blocker to the disclosure hit test either.
+
+Known gap against R-7RPY1 and R-M5XPE (a cover from another Farhelm surface refuses the click; the product rules are the
+intended behavior, R-STXSN): a display-only surface over the disclosure (the quick-launch sequence pill, the launch
+pill, a keyboard-focus tooltip) does not refuse the click.
+
+enforced_by: review
+
+### R-2B4KQ: Terminal surfaces stay off the disclosure
+
+The terminal's own raised refusal line is kept off the reopened disclosure panel instead of counting as a blocker: it is
+raised only while the panel is held back. The drag-copy notice stays off the disclosure by never opening while the
+disclosure is shown.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::hovering_again_after_a_refusal_shows_the_display_and_a_click_opens,
+review
+
+### R-35JH4: Only what the user started opens a layer
+
+Beyond R-GF2M4 (things the user did not start never open over their work): every open carries the mark (`focus::Mark`)
+its feature took when the user acted, and the layer manager refuses an open once the user has moved on since that mark.
+
+enforced_by: test:crates/gui/farhelm-gui/src/layers_tests.rs::a_layer_does_not_open_once_the_user_moved_on
+
+### R-6MZVY: The announcement batch's mark
+
+The initial announcement batch uses `focus::Mark::at_ui_session_start` when its owner first sees a new UI session,
+before its first snapshot is drawn. If the user types or clicks before the open, the layer manager refuses it and the
+batch stays pending for a later window start or reset. The upgrade highlights check uses that same mark if there is no
+batch, or a fresh mark when the user dismisses the batch.
+
+enforced_by: review
+
+### R-56JNK: Hover-opened submenus
+
+A submenu opened on hover starts without focus and records its parent at open, like a submenu opened by a key. The layer
+manager gives it keyboard ownership when the pointer or a key enters it, so Tab and focus recovery then see the child.
+
+enforced_by: review
+
+### R-PQ8Y1: Hover replacing a submenu
+
+Hover can replace a submenu only when its parent contains the hovered item and the submenu is the top layer the user can
+interact with.
+
+enforced_by: test:crates/gui/farhelm-gui/src/layers/beside_tests.rs::submenu_help_leaves_the_parent_menu_clear, review
+
+### R-RC5MA: Keys act on a shown highlight
+
+enforced_by: review
+
+### R-00MG6: The sequence pill
+
+One feature-supplied element is drawn above every layer without being one: the pill (`layers::show_pill`), for the
+product's quick-launch sequence pill and its candidate list, which stay in view over the launcher's veil while taking
+neither focus nor pointer input.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_press_on_the_pill_reaches_what_it_covers_and_the_pill_is_not_a_layer
+
+### R-FQ0R9: Pills take no input
+
+A pill is display only, like the tooltip: its view has no listener, hover style, cursor, help or focus-tracked control,
+so GPUI gives it no hit area and a press on it is a press on what it covers (the control under it, or a dialog's veil).
+That is held by review: the layer manager cannot see inside the view, and its tests only show a press passing through a
+view that asks for nothing.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/sequence_pill.rs::a_click_on_the_sequence_pill_reaches_what_it_covers,
+review
+
+### R-TP5EW: Pills are not layers
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_press_on_the_pill_reaches_what_it_covers_and_the_pill_is_not_a_layer
+
+### R-JF74J: Where the sequence pill sits
+
+The pill sits centered over an anchor element or centered across that element's bottom edge, and goes when its feature
+hides it, on a reset (`layers::close_all`), and when the element is no longer drawn. So the feature anchors it to the
+element the product names for the current state (the terminal area, or the main area with no session open), best one
+element drawn under the same key in both states, and otherwise shows the pill again on the new anchor when a session
+opens or closes.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/layers_tests.rs::the_pill_sits_centered_over_its_anchor_or_on_its_bottom_edge,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::hiding_the_pill_or_a_reset_takes_it_down
+
+### R-8WQ97: Two pill slots
+
+The sequence pill has its own slot. The launch pill (`layers::show_launch_pill`) is for the product's launch progress
+pill and the "Started" report after it (one slot for both; the launcher decides which shows), which can show while a
+sequence is armed. Each slot's show replaces only that slot's pill, and hiding takes down only the pill that show
+returned.
+
+enforced_by: test:crates/gui/farhelm-gui/src/layers_tests.rs::the_launch_pill_shows_beside_the_pill_and_each_hides_alone
+
+### R-T05PQ: The launch pill's place
+
+The launch pill follows the pill's rules (display only, not a layer, gone on a reset) but has no anchor: it is centered
+across the window 20 pixels above its bottom edge and kept 20 pixels from its sides.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/layers_tests.rs::the_launch_pill_sits_at_the_windows_bottom_and_a_press_passes_through
+
+### R-FV5SS: The refused-link explanation slot
+
+A third anchored slot (`layers::show_terminal_refusal`) puts the terminal's refused-link explanation above the approval
+cards. The ordinary line's placeholder supplies its location and keeps room for a tunnel notice below. The raised line
+takes no input. Moving the pointer off the link lowers the explanation, and a new terminal press clears it.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::with_consent_a_cmd_click_opens_at_once_and_a_refusal_shows_until_dismissed,
+review
+
+### R-GZTRS: The z-order ladder
+
+The z-order ladder is the one order in which a window draws everything, bottom to top; every overlay's place is a rung
+on it, and a new slot gets a rung on the ladder first:
+
+1. The page: the window's ordinary content.
+2. The layers, each over the one opened before it: dialogs over their veils, popovers and anchored questions, up to the
+   lowest raised one.
+3. The launch pill, over every dialog but a raised one.
+4. The lowest raised dialog's veil, under the approval cards (R-JTDP4).
+5. The approval region.
+6. The terminal link refusal while the pointer stays on the refused link. While a layer holds the keyboard the refusal
+   is drawn below the layers instead, leaving a confirmation readable.
+7. The lowest raised layer's box and every layer opened over it, whole, veils included.
+8. The quick-launch sequence pill.
+9. The tooltip, at the top.
+
+So where the launch and sequence pills overlap (a sequence pill on the main area's bottom edge while the launcher is
+open) the sequence pill covers the launch pill, and the launch pill is above every dialog but the raised tunnel consent
+dialog, the same for the launcher and every other dialog that starts a launch.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/layers_tests.rs::the_pills_are_drawn_above_every_layer_in_the_old_order_and_under_the_tooltip,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_raised_layers_box_is_drawn_above_the_cards_and_an_ordinary_dialog_under_them
+
+### R-YNWCW: The approval region
+
+Beyond R-1Q5TH (independent approval cards stay usable over a modal dialog): the approval region
+(`layers::install_approval_region`) is a feature-supplied element drawn above every dialog and popover but a raised one
+without being a layer, and the cards live in it. Unlike the pills it takes presses and focus.
+
+enforced_by: test:crates/gui/farhelm-gui/src/layers_tests.rs::an_approval_card_stays_usable_over_a_dialog
+
+### R-0FVHQ: Installed once, never shown or hidden
+
+The approvals feature installs the region once per window and never shows or hides it; its view draws nothing while no
+card waits, and a reset leaves it installed. It opens no layer and is not counted by `layers::any_open`, Tab's trap,
+focus recovery or Escape.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/layers_tests.rs::an_empty_approval_region_covers_nothing_and_no_region_is_a_layer
+
+### R-8JN3P: The region's view occludes
+
+The approval region's view occludes whatever it draws, and draws nothing with a size or a listener when empty. This is
+held by review.
+
+enforced_by: review
+
+### R-EN4P4: Cards over dialogs
+
+What the cards need over a dialog follows from the rules above, and tests show it: a press on a card is the card's,
+since it is drawn above the veil and occludes; a dialog closing, or its subject going, leaves focus on a card; the
+dialog's late focus moves refuse while focus is on a card; Tab from a card goes back into the dialog, while the dialog's
+own Tab never reaches it; and a focused card control going away sends focus into the topmost dialog, or home.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_press_on_an_approval_card_answers_it_and_leaves_the_quick_switcher_open,
+test:crates/gui/farhelm-gui/src/layers_tests.rs::focus_on_an_approval_card_outlives_the_dialog_and_goes_home_with_the_card
+
+### R-P1QYF: Escape on a card
+
+Escape on a card does nothing, so it cannot close the dialog behind it.
+
+enforced_by: review
+
+### R-B9746: Reading drawn bounds
+
+A view that reads `layers::Anchor::drawn_bounds` picks its anchor from its own state, not from `None`: the bounds turn
+`None` only after the frame that stopped drawing the element, and nothing redraws then.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/layers_tests.rs::an_anchors_drawn_bounds_follow_its_element_in_the_frame_that_moves_it,
+review
+
+### R-B0G0D: Cards and the link test
+
+A card's ordinary occluding hitbox counts as covering a terminal link's disclosure. The raised refusal can cover the top
+of the card while the card still receives pointer input.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_real_approval_card_covering_the_link_panel_refuses_the_click
+
+### R-4PRNS: The raised tunnel warning
+
+One layer's box is drawn above the approval region: the product's tunnel warning, whose opener raises it as it opens
+(`layers::above_approval_region`), however it was asked (a terminal Cmd-click, Settings' switch, a card's Tunnel and
+open), so the card that asked cannot cover it.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/layers_tests.rs::a_raised_layers_box_is_drawn_above_the_cards_and_an_ordinary_dialog_under_them
+
+### R-JTDP4: The raised veil stays under the cards
+
+The raised warning's veil stays under the approval cards, as an ordinary dialog's does, but above the launch pill. So a
+press on a card beside the warning is the card's and focus may rest there, while a press on the warning's box where it
+overlaps a card is the warning's, so the cards stay usable beside it (R-1Q5TH).
+
+enforced_by: test:crates/gui/farhelm-gui/src/layers_tests.rs::cards_beside_a_raised_dialog_stay_usable
+
+### R-Z5KZB: Layers over the raised one go with it
+
+Every layer opened over the raised one goes above the approval region with it, whole, veil included, so the drawn order
+stays the stack's and "the topmost layer" names the same layer for drawing, presses, Tab's trap and Escape.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/layers_tests.rs::closing_a_dialog_takes_its_descendants_and_leaves_the_cards_raised_layers
+
+### R-PB8A8: Cards under a layer over the raised one
+
+Against R-1Q5TH (independent agent approval cards stay usable over a modal dialog): while a layer opened over the raised
+one is up, its veil covers the cards too.
+
+Known gap: the one case where approval cards do not remain usable over a dialog. R-1Q5TH is the intended behavior and
+the UI is behind (R-R42A3).
+
+Why: under the region, that veil would sit under the raised box, which would then take presses meant for the dialog
+above it.
+
+enforced_by: review
+
+### R-XNZ0F: Nothing else is raised
+
+No other opener raises its layer: every other layer a card opens draws under the cards, and a question or menu anchored
+to a card would too; raising one is not built.
+
+enforced_by: test:crates/gui/farhelm-gui/src/layers_tests.rs::whether_a_layer_raised_above_the_approval_region_is_open,
+review
+
+### R-YXHDK: Cards occlude
+
+Why: a press reaches every element under the pointer until one blocks it, so a card drawn over the page without a veil
+passed a click on it through (a click on an anchored question's answer also focused the terminal under the card).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_click_on_an_anchored_question_over_a_terminal_stays_with_the_question
+
+### R-F4JWS: One tooltip
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::one_controls_leave_never_hides_anothers_tooltip
+
+### R-T3YQ8: Innermost help wins
+
+When a control with hover help sits inside another that has its own (a session row's marks inside the row), the
+innermost one under the pointer shows its help, and moving from it back onto the control around it shows that control's
+help.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::a_pointer_landing_on_a_mark_inside_a_row_shows_the_marks_help,
+test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::moving_between_a_mark_and_its_row_shows_the_help_under_the_pointer,
+test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::a_mark_no_longer_drawn_under_the_pointer_gives_its_row_its_help_back
+
+### R-AVV1M: Short help
+
+Hover help comes in three forms: short help, help in paragraphs and card help. Short help is one line of wording on a
+card at most 280 pixels wide, cut at eight lines. Every form is clipped at the window's height less 8 pixels.
+
+enforced_by: review
+
+### R-VVCRW: Help in paragraphs
+
+Help whose closing sentences matter (the agent mark's and the permission shield's, which end in the permission's caveat
+and the stored command) is drawn in paragraphs on a card at most 440 pixels wide, a blank line between paragraphs and no
+line clamp.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/layers/tooltip_tests.rs::paragraph_help_is_wider_and_unclamped_with_a_blank_line_between_paragraphs
+
+### R-GQFTN: Card help
+
+A third form, for the session row's summary card, draws a view of the caller's on a card of fixed width (310 pixels, or
+the window's width less 8 when that is smaller) with no padding and no clamp, with words of the caller's for assistive
+technology.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/layers/beside_tests.rs::card_help_draws_its_view_at_its_width_beside_the_sidebar
+
+### R-FJ226: Costly card views live only while shown
+
+The card's view is either made with the help or, for a view that costs something while it lives (one holding the
+ticker's clock or a running step's pulse, as the host progress card is meant to), made by the tooltip when it shows,
+drawn as that one view while it shows, and dropped when it hides or is replaced, so a row nobody hovers keeps no card
+alive.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/layers/beside_tests.rs::a_lazy_card_is_made_once_when_its_tooltip_shows_and_kept_while_it_shows,
+test:crates/gui/farhelm-gui/src/layers/beside_tests.rs::a_lazy_cards_view_goes_with_its_tooltip_and_a_new_hover_makes_another
+
+### R-KYSGE: Re-renders refresh help lazily
+
+A re-render refreshes the help a hovered control keeps, builder and all, so a card shown later is built for what the
+latest render described; the re-render never makes the view, nor changes a tooltip already waiting or showing.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/layers/beside_tests.rs::a_lazy_card_shown_after_its_control_changed_is_built_for_the_latest_render
+
+### R-AXZPT: Help on keyboard focus
+
+Beyond R-7WYCK (hover text after about 300 ms, or at once when moving on): hover help also shows on keyboard focus, for
+every control that can hold focus. Focus the keyboard moves onto a control (the user's latest press was a key, as for
+the focus ring) shows its help after the same 300 ms, or at once in the grace after another, and focus leaving takes it
+down. A click that focuses a control does not show it, nor does a later key press on it, since only the move counts.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::keyboard_focus_shows_a_controls_help_after_the_delay_and_a_click_does_not
+
+### R-MJM9P: Putting focus help away
+
+Escape with no layer open, or a press, puts focus help away until focus next lands on a control, the same one included.
+With a layer open, Escape closes the layer instead.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::focus_help_goes_with_focus_and_escape_keeps_it_down_until_focus_moves
+
+### R-42WBP: Pointer and focus share the tooltip
+
+The pointer and focus share the one tooltip, and the latest call wins: focus landing on a control replaces the pointer's
+help; the pointer coming onto another control replaces focus help; the pointer leaving keeps focus help; and focus
+landing on the control whose help the pointer shows makes it focus-owned.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::pointer_and_focus_help_share_one_tooltip_and_the_latest_call_wins
+
+### R-GXHZE: One placement policy
+
+Focus and hover help use the same placement policy. Ordinary keyboard help uses the focus stop's recorded bounds, so it
+follows the control through a scroll or reflow. Only the control's own focus stop counts, not one inside it.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::dialog_footer_help_appears_below_with_pointer_and_keyboard
+
+### R-8JZA6: No quiet focus landings
+
+Known gap: a few host flows want a quiet landing that keeps the ring but shows no help (the host add dialog's
+provisioning confirm and Cancel, the remembered first focus of host settings and the uninstall confirmation, the
+attention row's handoff to a host row's menu); none is built, so every keyboard landing shows help until those flows
+bring one.
+
+enforced_by: review
+
+### R-D37B0: Help when the window loses focus
+
+Help that focus owns goes when the window loses focus, and does not come back when the window regains focus.
+
+Known gap: pointer help stays up when the window loses focus.
+
+enforced_by: review
+
+### R-S87Y5: Cached views and hover help
+
+A cached view does not re-render when its control's help shows, so its controls' help would be placed against bounds an
+earlier render recorded, or, with none, below and right of the pointer without the beside cues. No cached view holds a
+control with help, and one that does must re-render when that help shows (`crates/gui/farhelm-gui/src/cache.rs`).
+
+enforced_by: review
+
+### R-FF25S: Help waits for the pointer to rest
+
+A pointer moving inside a control while its help waits starts the 300 ms again, so help shows only once the pointer
+comes to rest.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/hover_help.rs::moving_inside_a_control_while_its_help_waits_starts_the_wait_again
+
+### R-MGBQ4: Which surface wins
+
+Menu help uses the topmost containing popover. The sidebar and other in-tree containers register their edges with
+`layers::beside_edge`. For a control in the page, the smallest containing in-tree edge wins, even if a popover partly
+covers the control. A control outside any eligible surface uses ordinary placement.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/layers/beside_tests.rs::beside_help_with_no_edge_drawn_sits_where_ordinary_help_does
+
+### R-EEJDD: The host rail's edge
+
+The host rail registers a full-height edge spanning its separately drawn scrolling entries and footer. Its right edge
+follows its measured expanded or collapsed width.
+
+enforced_by: review
+
+### R-WEG51: Rows on the sidebar edge
+
+Session groups, host attention rows, Hosts panel rows and the list's Show all actions use the full sidebar edge for
+beside help.
+
+enforced_by: review
+
+### R-8EQFY: Lists with help edges
+
+The quick switcher, Templates, Trash, recent setups, browsed folders, queued approvals and Settings navigation, recipe
+and credential lists register in-tree help edges. In-tree rows find their own edge even when a popover crosses it.
+Launcher suggestions use their popover surface instead.
+
+enforced_by: review
+
+### R-WRPBN: Tall controls
+
+The divider, terminal scrollbar and scroll boxes use their clipped bounds as their help edge. While the pointer owns the
+help, a move along the control redraws the card at the current pointer height. Keyboard help uses the visible center.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/layers/beside_tests.rs::tall_help_follows_pointer_height_and_uses_the_roomier_box_side,
+test:crates/gui/farhelm-gui/src/components/tests/scroll_box.rs::keyboard_focus_centers_existing_scroll_box_help
+
+### R-X6MVG: The ring
+
+Sidebar, rail and list help for a control also draws a 1-pixel ring inside its border, with its corner radius and clip,
+in the accent or the on-fill color of a selected row. `StatusMark` keeps the notch and suppresses the ring when it
+registers its help. Menu help uses the active item's own highlight instead.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/layers/beside_tests.rs::a_selected_rows_ring_takes_the_on_fill_color_and_its_controls_corners,
+test:crates/gui/farhelm-gui/src/components/tests/status_mark.rs::a_status_mark_keeps_beside_help_without_a_ring
+
+### R-PVK90: Where cues paint
+
+enforced_by: test:crates/gui/farhelm-gui/src/layers/cue.rs::a_cue_leaves_input_and_focus_on_its_anchor
+
+### R-DVFK9: Cues use the transition owner
+
+An attention cue uses the one-shot transition owner (`crates/gui/farhelm-gui/src/components/transition.rs`) to paint its
+flight and fade at display rate.
+
+enforced_by: lint:crates/gui/clippy.toml::gpui::AnimationExt::with_animation, review
+
+### R-RX6R0: Cues under reduced motion
+
+Beyond R-GE1TY (the cue's flight and flash): when the setting calls for reduced motion, the layer stack shows a
+stationary flash and removes it through the ticker's one-shot deadline. A flight already under way switches to that
+flash and keeps its original deadline. A cue that has shown the flash stays stationary for the rest of its lifetime.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/layers/cue.rs::reducing_motion_mid_flight_keeps_the_flash_until_the_original_deadline,
+test:crates/gui/farhelm-gui/src/layers/cue.rs::activation_paints_and_expires_the_stationary_flash
+
+### R-DE802: Cues wait for activation
+
+enforced_by: test:crates/gui/farhelm-gui/src/layers/cue.rs::an_inactive_cue_waits_and_a_clipped_target_does_not_flash
+
+### R-48FS7: The notice center decides
+
+The notice center is a code owner, not a new surface: the single place that decides when to post to and withdraw from
+approval cards and banners (the version-mismatch and outage cards, among others) and its own generic notices. GPUI Kit's
+notification APIs are banned in the GUI crates.
+
+enforced_by: lint:crates/gui/clippy.toml::gpui_component::notification::Notification, review
+
+### R-M97AP: Existing surfaces, existing styles
+
+The notice surfaces look as they do today. A new notice is added only where the product requires one, and each is drawn
+in an existing style.
+
+enforced_by: review
+
+### R-V5WP6: Notices carry data
+
+Notices can carry data as well as fixed text. An interrupted upload carries the host-supplied names as `HostText`; a
+batch uses the first nonempty session title captured when its files were offered. The banner draws the names with the
+app's words in a `HostSentence`.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::interrupted_upload_batches_use_the_first_nonempty_title
+
+### R-53H0K: Upload banners survive resets
+
+enforced_by: review
+
+### R-HNHN8: One banner per interruption
+
+Each upload interruption has its own banner identity, so identical wording neither hides a new interruption nor lets one
+Dismiss withdraw both.
+
+enforced_by: review
+
+### R-PNXHJ: The banner stack scrolls
+
+The banner stack scrolls when it reaches half the window's content height, leaving the workspace and every Dismiss
+reachable. New banners scroll into view without moving keyboard focus.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::a_full_notice_stack_reveals_the_latest_upload_without_hiding_the_pane
+
+### R-85PA5: Bells and chimes are not the notice center's
+
+The session rows' bells with their lists and the rail's notices panel are not the notice center's surfaces: they draw
+the notification records the helm keeps and pushes, straight from the store, with no notice-center step. The three
+status sounds (chimes) are decided by the one sound owner (`crates/gui/farhelm-gui/src/sounds.rs`), not by the notice
+center.
+
+enforced_by: review
+
+### R-J9MZ8: One read mark per panel close
+
+Beyond R-K4XZ4 (closing marks the last drawn list read): every close sends one read mark. Drawing can include an
+arriving notice before that frame reaches the screen; a notice that arrived after that frame stays unread.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::every_close_path_marks_only_the_unread_notices_shown,
+test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::the_close_marks_only_what_a_frame_drew
+
+### R-3K871: Clear resolved
+
+Beyond R-Q48J6 (Clear resolved removes the last drawn list's resolved items): the GUI sends that list's resolved ids,
+and the helm deletes those that are still resolved when it acts.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::clear_resolved_removes_only_the_resolved_notices_shown
+
+### R-N4R0V: The trash notice's actions are the Trash's
+
+The trash cleanup notice's Retry now and Open Trash go through the Trash dialog's own command, guards and entry point,
+so the bell adds no second cleanup owner.
+
+enforced_by: test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::retry_now_follows_the_trashs_guards,
+test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::open_trash_opens_the_dialog_and_closing_it_returns_to_the_bell
+
+### R-GJKXH: How the session row bell draws its list
+
+Beyond R-CX011 (resolved notifications stay visible, greyed and count as read): the UI renders each notification's text
+as peer text, marks a resolved entry grey with a "Resolved" word, and leaves it out of unread counts and "new" styling
+without moving the helm's read mark.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/notices_bell/tests.rs::entries_are_newest_first_with_new_ones_set_apart_and_resolved_greyed,
+test:crates/gui/farhelm-gui/src/notices_bell/tests.rs::only_unresolved_entries_above_the_read_mark_are_unread, review
+
+### R-AN2DN: SSH question chimes
+
+Beyond R-H5SGN (an SSH question chimes as soon as the app sees it, whatever the selection or mute): the desktop keeps
+the SSH question IDs it has already seen for the life of its current UI session, so a question chimes once, and
+host-level sign-in does not inherit the selected session's mute.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/sounds/rules.rs::ssh_questions_ring_once_and_disabled_questions_are_consumed, review

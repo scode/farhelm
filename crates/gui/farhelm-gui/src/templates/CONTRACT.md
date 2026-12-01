@@ -1,0 +1,258 @@
++++
+summary = "Launch templates in the GUI: one dispatcher for every origin, row search shared by the switcher and launcher, sequences and armed capture, batch application to the launcher's draft, save as template, the Templates dialog editor."
+depends = ["crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/launcher","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/store"]
+wire_depends = ["crates/farhelm-helm/src/ui_channel"]
+implements = ["templates","templates-quick-launch","launcher-composer","keyboard-focus","desktop-chrome-and-ui","session-creation","settings-and-preferences"]
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/templates.rs"
+tag = "permanent"
+reason = "module file beside its directory"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "size"
+reason = "one rule per ledger obligation (about 55 rules from the launch-template chapter); fitting needs submodules (dispatch and sequences, application and save, the editor), a redesign left to the maintainer; rules are not folded to fit"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "share"
+reason = "one rule per ledger obligation, many with one-sentence details; the summary share runs over 27%"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "share"
+reason = "one rule per ledger obligation with short details; the summary share runs over 30%"
++++
+
+# Templates in the GUI: contract
+
+What the launcher, the sidebar's quick switcher and the main view may rely on, and must do, when they hand template work
+to this module. The eligibility fold `stacked_quick_launch_eligible` is the protocol crate's
+(`crates/farhelm-proto/src/launcher.rs`), as is `apply_template`; this module calls both.
+
+## Summary
+
+**Calling the dispatcher and the row search**
+
+- R-9H90D: Every template shortcut ends in the one dispatcher (`dispatch.rs`), given an origin and an ordered list of
+  references (the ⚡ mark, a number key, or an exact name).
+- R-ZXYFC: One row search (`rows.rs`) serves the quick switcher's templates section, the launcher's `tl:` search and the
+  Cmd+J list.
+- R-N5DJ6: The launcher draws `tl:` template rows in a Templates group between Harnesses and Models; the quick switcher
+  draws the other two, the Cmd+J list being its templates-only mode, not a dialog of its own.
+- R-T3Z7X: A caller of the row search strips the `tl:` label itself: the trimmed query up to its first colon, `tl` in
+  any case.
+- R-GZH60: The UI channel keeps a launch from overtaking a template save sent before it; a quick launch's templates are
+  still read at the press (R-P2NN2).
+
+**Templates dialog**
+
+- R-TY8RF: Accepted gap: template API writes stay last-write-wins, and the editor's name checks take no atomic
+  cross-client reservation.
+- R-Y3VFW: A template rename saves the new name before deleting the old one (a failure between leaves both); saving onto
+  another template's name is refused, never overwriting.
+- R-TZWDV: The editor checks a new or changed name against the pushed templates collection; while it is unavailable or
+  not yet received, a new name cannot be proven free and save is refused.
+- R-95N90: Delete judges the stored template, not the draft: one failing the shape rules says "Delete permanently" with
+  no Undo; otherwise Undo lasts about ten seconds and refuses a taken name; a press carries out the kind its drawn label
+  said.
+- R-AH1B8: Accepted gap: a template Delete with no usable reply reports that deletion may have happened, clears Undo and
+  refreshes only the list; there is no lost-reply reconciliation.
+- R-DP1WE: The delete-undo notice and its timer belong to the mounted Templates dialog, with a generation so an earlier
+  timer cannot expire a later deletion.
+
+**Refusals and banners**
+
+- R-RTA1T: While the helm reports templates unavailable, every press is refused: "Couldn't load templates:" in the open
+  launcher, "Couldn't prepare quick launch:" on New from the page, each followed by the helm's words.
+- R-FW585: On the page, a ⚡ or number key with no usable template opens Templates with its hint; a missing exact name
+  opens New with the refusal.
+- R-X712X: Dispatch carries an explicit origin; an incomplete bolt, Cmd+J or quick-switcher choice says the template
+  needs more choices, an incomplete sequence says its combined setup is incomplete.
+- R-XENXN: New shows the banner, or a quick launch's refusal, until the draft is next edited; the refusal is one plain
+  warning line below the command field starting "Not launched.".
+- R-REJTJ: Every origin's banner also goes about six seconds after its batch finished applying, timed from the end of
+  application (also while waiting behind the launch notice).
+- R-XEKMZ: An incomplete switcher-picked template gets the needs-more-choices banner; its refusals use the switcher
+  pick's own refusal sentences, shown in New without "Not launched.".
+- R-TD05W: The switcher's Quick launch row dispatches the ⚡ chord; a Cmd+J pick dispatches the picked name afresh, so a
+  template deleted meanwhile opens New with "Template … is no longer available".
+- R-QR5S8: A refused batch changes nothing and shows its own alert below the command field until the next Launch press
+  or edit; inside the launcher a missing mark or unbound key refuses there without opening Templates.
+
+**Save as template**
+
+- R-E3M68: The panel validates like the Templates editor and checks the name against the pushed templates collection
+  before the last-write-wins PUT; a concurrent write after the check is not caught.
+- R-QYKWR: A successful Save as template closes the launcher and, unless the user moved on, opens Templates on the new
+  template.
+
+## Rules
+
+### R-9H90D: Every template shortcut ends in one dispatcher
+
+In the GPUI app every template shortcut ends in one dispatcher (`dispatch.rs`), given an origin (the ⚡ chord, a number
+key, a sequence, the Cmd+J list or the quick switcher) and an ordered list of references (the ⚡ mark, a number key, or
+an exact name). The origin decides the banner an incomplete template gets (R-X712X).
+
+enforced_by: test:dispatch_tests.rs::references_resolve_in_order_and_unusable_ones_choose_the_fallback, review
+
+### R-ZXYFC: One row search for three surfaces
+
+One row search (`rows.rs`) is what the quick switcher's templates section, the launcher's `tl:` search and the Cmd+J
+list call.
+
+enforced_by: test:rows_tests.rs::rows_match_a_lowercased_substring_in_order_with_summaries_and_shortcuts, review
+
+### R-N5DJ6: Who draws the template rows
+
+The launcher's search draws its rows (`launcher::search` filters them by `rows::matches`, only under `tl:`, in a
+Templates group between Harnesses and Models, each "Template: " and the name), and the sidebar's quick switcher draws
+the other two, the Cmd+J list being the switcher in a templates-only mode
+(`session_list::quick_switcher::Mode::Templates`) rather than a dialog of its own.
+
+enforced_by: review
+
+### R-T3Z7X: The caller strips the `tl:` label
+
+enforced_by: test:rows_tests.rs::a_leading_tl_label_makes_a_template_query
+
+### R-GZH60: A launch never overtakes an earlier template save
+
+The UI channel's command ordering is what keeps this. The dispatcher keeps no snapshot of the keyboard context or of the
+modal epoch (`dispatch.rs` docs): GPUI handles presses in order on one thread, and a shown launcher's moved-on rule
+decides whether a prepared launch opens anything. A change to the channel's queues must keep the ordering.
+
+enforced_by: review
+
+### R-TY8RF: Template writes stay last-write-wins
+
+Beyond R-TSDZ2: API last-write-wins semantics remain unchanged; the editor's name checks (R-TZWDV, R-E3M68) do not
+acquire an atomic cross-client reservation.
+
+enforced_by: review
+
+### R-Y3VFW: A rename saves before it deletes
+
+A rename saves the new name before deleting the old one, so a failure in between leaves both. Saving under a name
+another template already has is refused in the panel rather than overwriting that template.
+
+enforced_by: test:editor_tests.rs::a_rename_saves_moves_the_mark_and_key_then_deletes_the_old_name,
+test:fields_tests.rs::the_open_name_always_saves_and_a_rename_must_be_free
+
+### R-TZWDV: The editor checks names against the pushed collection
+
+The GPUI editor checks a new or changed name against the pushed templates collection, which already holds a save's
+result when its reply arrives (the UI channel pushes a command's changes before its reply). While the helm reports that
+collection unavailable, or before its first snapshot, a new name cannot be proven free and the save is refused.
+
+enforced_by: test:editor_tests.rs::a_new_name_is_refused_while_the_templates_are_unavailable
+
+### R-95N90: Delete judges the stored template
+
+Beyond R-F116A and R-NNAQK: Delete checks the stored snapshot, not the unsaved draft, against the existing template
+shape rules. If it fails, the control says "Delete permanently" and deletion clears any Undo. Otherwise Delete retains
+the stored template client-side for about ten seconds; undo freshly reads the names before restoring and refuses a taken
+name. The Delete button's handler holds the kind its drawn label said (`DeleteKind` in `editor.rs`), since a GPUI
+handler belongs to the frame that drew it, so a press can never carry out a kind whose label the user did not see.
+
+Why: The ordinary save path could not restore a snapshot that fails the shape rules.
+
+enforced_by: test:leave_tests.rs::a_template_failing_save_rules_is_deleted_permanently,
+test:leave_tests.rs::undo_refuses_a_taken_name_and_keeps_a_spaced_one
+
+### R-AH1B8: A Delete with no usable reply
+
+A Delete with no usable reply reports that deletion may have happened, clears Undo, and refreshes only the template
+list; helm refusals retain their existing error. This is a local stopgap, not lost-reply reconciliation.
+
+enforced_by: review
+
+### R-DP1WE: The undo notice belongs to the mounted dialog
+
+Refines R-F116A.
+
+enforced_by: test:leave_tests.rs::undo_lasts_ten_seconds_a_later_delete_replaces_it_and_closing_ends_it
+
+### R-RTA1T: Unavailable templates refuse every press
+
+enforced_by: test:dispatch_tests.rs::unavailable_templates_refuse_a_press_on_the_page,
+test:dispatch_tests.rs::a_missing_mark_or_failed_read_refuses_in_the_launcher
+
+### R-FW585: Where an unusable reference sends the user
+
+Refines R-K4BPH.
+
+enforced_by: test:dispatch_tests.rs::a_missing_or_unusable_mark_opens_templates_with_its_hint,
+test:dispatch_tests.rs::an_unbound_number_key_opens_templates_with_its_hint
+
+### R-X712X: Banners follow the origin
+
+Beyond R-4FH5Z: Template dispatch carries an explicit origin: number key, bolt chord, template list, quick switcher, or
+sequence. Incomplete bolt, list (Cmd+J) and quick-switcher choices say the template needs more choices; any incomplete
+sequence says its combined setup is incomplete (`templates::dispatch::incomplete_banner`).
+
+enforced_by: test:dispatch_tests.rs::the_incomplete_banner_follows_the_origin
+
+### R-XENXN: A banner lasts until the draft is edited
+
+Beyond R-S53ZM: New opens with the banner, or with a quick launch's refusal, as a field the launcher draws until the
+draft is next edited (`launcher::view::Note`). The banner sits below the launcher actions and points back to the form
+above it. The refusal ("Not launched." first) is shown below the command field as one plain line in the warning ink, as
+every template refusal in the launcher is.
+
+enforced_by: test:dispatch_tests.rs::a_click_on_the_banner_keeps_it_and_a_tab_choice_takes_it_away, review
+
+### R-REJTJ: Every banner expires about six seconds after applying
+
+Beyond R-S53ZM: A banner also goes on its own six seconds after its batch applied, whatever the origin (R-S53ZM and
+R-KANNM name only the number-key and sequence banners and are silent on the others). It is one deadline the launcher
+keeps beside the note, started only once application has finished. A prepared launcher that waits behind the launch
+notice spends the interval there too.
+
+Why: Started after application finishes so a slow catalog read cannot spend the viewing interval.
+
+enforced_by: test:dispatch_tests.rs::a_partial_number_key_opens_new_with_the_prefix_banner_for_six_seconds, review
+
+### R-XEKMZ: A switcher pick's banner and refusals
+
+Beyond R-4FH5Z: "Not launched." is left out because nothing was launching.
+
+enforced_by: test:rows_tests.rs::a_switcher_picks_refusals_are_the_old_switchers_words
+
+### R-TD05W: Quick launch row and Cmd+J picks dispatch afresh
+
+The Quick launch row is the ⚡ chord's dispatch with the switcher origin, and a Cmd+J pick is the dispatch of the picked
+name with the list origin (`rows::launch_from_list`), resolved afresh like any name, so a template deleted between a
+frame and the press opens New with "Template … is no longer available".
+
+enforced_by: test:rows_tests.rs::the_quick_launch_row_names_the_mark_and_launches_or_opens_templates,
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/template_list_tests.rs::a_pick_uses_the_template_as_the_store_holds_it_now
+
+### R-QR5S8: A refused batch changes nothing and says so in the launcher
+
+Beyond R-Y78T9: A refusal changes nothing in the draft. It is shown as its own alert below the command field, beside the
+field's own refusal of a held field, until the next press of Launch or the next edit. Inside the launcher, a missing ⚡
+mark or an unbound number key refuses there, without opening the Templates dialog.
+
+enforced_by: test:dispatch_tests.rs::a_missing_mark_or_failed_read_refuses_in_the_launcher,
+test:dispatch_tests.rs::a_press_after_a_shortcut_refusal_shows_its_own_reason
+
+### R-E3M68: Save as template validates like the editor
+
+Beyond R-7TM3J: The inline panel removes unchecked fields through the editor's field identities, validates through the
+editor's compatibility rules and `check_template_shape`, and checks the name against the templates collection the helm
+pushes before the existing last-write-wins PUT. That collection is the fresh read, since the helm pushes every change,
+and one this window makes before its reply. This refuses ordinary collisions, not a concurrent write after the check;
+there is no new endpoint or version check.
+
+enforced_by: test:save_tests.rs::a_spaced_or_taken_name_is_refused_without_a_write
+
+### R-QYKWR: A saved template opens in Templates
+
+Beyond R-THAAP: A successful save closes the launcher and, unless the user moved on while it was out, opens the
+Templates dialog on the new template from the store, which already holds it when the reply arrives.
+
+enforced_by: test:save_tests.rs::enter_saves_the_checked_fields_and_opens_the_new_template,
+test:save_tests.rs::a_save_the_user_moved_on_from_opens_no_dialog

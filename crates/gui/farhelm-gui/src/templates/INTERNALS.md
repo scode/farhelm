@@ -1,0 +1,598 @@
+# Templates in the GUI: internals
+
+Rules for changing how template shortcuts dispatch, how sequences capture keys, how a batch applies to the launcher's
+draft, how Save as template reads the launcher, and how the Templates dialog edits and deletes. The product promises are
+in the root parts `templates` and `templates-quick-launch`.
+
+## Summary
+
+**Dispatch**
+
+- R-X1P69: The ⚡ chord and the number keys are handled on the main view's ground, so they reach the dispatcher wherever
+  focus is.
+- R-8WRYM: Direct shortcuts read the mark, number keys and templates from the helm-pushed store at the press; that store
+  is the fresh read R-NRZS2 asks for.
+- R-QC80N: On the page a template press acts only while no dialog or menu holds the keyboard and the launcher is free
+  (busy states in detail); otherwise it is taken without effect.
+- R-2TKVM: Otherwise New's prefill goes into an unseen launcher held in the launch slot while it reads its model
+  catalog; New, the shortcuts and the sequence prefix treat it as busy; the page's pointer input is not blocked yet (the
+  known gap of R-QSX65).
+- R-2CBD0: Once the catalog read answers, the batch applies to the unseen draft through the one application path, all or
+  none, against the catalog; a refusal shows New on its prefill with it.
+- R-AFV1Z: `stacked_quick_launch_eligible` decides whether the prepared draft starts unseen through the launcher's own
+  submit path or is shown with the origin's banner; the launcher's own checks keep their authority.
+- R-J3WHH: A launcher started unseen is marked never shown until first drawn; if its success opens the session with that
+  mark standing, the sidebar's Rename opens in naming mode unless `name_session_on_quick_launch` is false.
+- R-7T8S2: From the submit on, a quick launch's outcome is the launcher's; the dispatcher watches no reply.
+- R-P2NN2: Templates and bindings are read at the press; hosts, wrapper prefixes and default folders when the batch
+  applies; a press waits for the catalog, and an unseen launch with a pending folder default and no template-chosen
+  folder or checkout also for launch history.
+- R-680DB: A launcher prepared out of sight and shown after the user moved on waits behind the launch notice, as a
+  refused launch does.
+- R-TAVZQ: The needs-more-choices hint is not stored and does not change launch admission.
+
+**Sequences**
+
+- R-H3AH3: A completed sequence resolves through its own copy of the bindings taken when the prefix was accepted, so an
+  unbound reference stays unbound.
+- R-S2VJ4: Typed sequence references stay apart from exact-name references, and every typed word resolves before any
+  binding, so an unknown or ambiguous word wins over an unbound key.
+- R-B5FWY: Typed template names match case-sensitive exact, then unique Unicode-lowercase exact, then unique lowercase
+  prefix; an ambiguity reports every competitor in the winning tier.
+- R-6TN6J: An exact-name reference whose template is gone is refused, so a renamed or deleted captured binding cannot
+  select a different template.
+- R-66PF9: The sequence prefix is an app key-context action: text fields keep the chord (launcher fields with nothing
+  selected excepted, R-V68XJ), a focused terminal hands it on, and it is refused under another dialog or a busy
+  launcher.
+- R-V68XJ: Launcher text fields begin a sequence on the chord only with nothing selected; with a selection a Mac field
+  keeps Cut and a Linux field leaves the chord to the field (per-platform details in detail).
+- R-RQRZR: While a sequence is armed, every key-down goes to it first: sequence keys feed it, Escape and a second prefix
+  cancel and are consumed, anything else cancels and passes on (list in detail).
+- R-VWH4W: A press in the window, the window going inactive, a reset, or a dialog opened since the prefix (at the next
+  key) also cancel a sequence; commits without a key-down are dropped while armed.
+- R-SG8P5: The sequence pill is the layer manager's display-only amber pill with a halo, over the main area when no
+  session is open; where it sits while a session is open is undecided (open question).
+- R-NX9XK: The sequence pill's candidates and Tab offer template names and never decide what Enter launches; where they
+  read those names is undecided (open question).
+- R-NHPWW: Under reduced motion the sequence pill never animates its entrance; otherwise whether it fades, fades and
+  scales, or does not animate is undecided (open question).
+- R-S4VRW: Enter queues the word and resolves: an empty sequence opens nothing, an unbound key opens Templates and other
+  refusals open New outside the launcher, and inside the launcher every refusal shows there.
+
+**Quick switcher and Cmd+J**
+
+- R-66XHN: The template row search matches a lowercased substring of the name, in the helm's order; rows carry the mark
+  and summary from the current store.
+- R-N1B4X: Cmd+J rows also draw the ⚡, the number key and a tag when `stacked_quick_launch_eligible` says New must
+  complete the template, the same synchronous rule dispatch uses.
+- R-NBMCM: A pick from the switcher's templates section opens New on its prefill at once and applies the template as a
+  launcher press, never launching; a Launch press before it applies drops the pick.
+- R-SETXJ: Switcher section picks, the Quick launch row and Cmd+J picks act only once the switcher has closed, and do
+  nothing while the launcher is busy.
+- R-9356G: A quick launch that starts from the page or shows New there also returns the sidebar from its Hosts panel to
+  Sessions.
+- R-WN9TW: The Cmd+J list keeps its choice as a template name, so a pushed change never hands Enter to another template.
+- R-BSNBS: The Cmd+J list does not open while the launcher slot holds an unseen launcher (preparing, awaiting a reply,
+  refused behind its notice) or during a host change in flight.
+
+**Presses in the open launcher**
+
+- R-0QTCA: While the session launcher holds the keyboard, a template press or completed sequence applies to its draft
+  and leaves Launch to the user; who holds the keyboard is decided by a weak slot, never a downcast.
+- R-TZDNA: Each press or sequence in the launcher is its own batch against the catalog it read; a batch arriving during
+  the catalog read waits in order, or is dropped if Launch sends first.
+- R-QWG1W: A taken `tl:` row in the composer search is one batch, keeping the launch kind unless the template sets one.
+- R-VYHXV: Applying a batch by shortcut leaves focus where it is; where focus goes when the batch's edits remove the
+  focused control is undecided (open question).
+- R-MC5FK: While the launcher's YOLO question's host write is out, a template press changes nothing.
+- R-B589R: While Save as template is open, shortcuts and template picks change nothing, waiting presses are dropped and
+  the prefix arms nothing; during a launch a press is taken without effect (details in detail).
+
+**Application**
+
+- R-P14BV: Applying templates takes one batch at a time, all or nothing: fold on a snapshot, then replay the accepted
+  templates through the draft's hand-edit methods, setting directly only what has no hand edit.
+- R-XWHTV: Before folding, the UI drops template assignments equal to the held values (Replace with's host; Restart
+  with's kind, agent, host, folder, title); others refuse (exceptions in detail).
+- R-01R5P: Because a batch replays through hand edits, remembered defaults, recent setups and a pending checkout preview
+  react exactly as to the same edits by hand, with no template provenance tracking.
+- R-04NHW: Switching the launch type keeps an omitted initial prompt in the draft; only a supported final launch can
+  send it.
+- R-4XYRN: The permission-escalation banner is judged once per batch, comparing the draft after the batch's last agent
+  switch with the draft before the batch, unless that template chose the permission itself.
+- R-6BFEX: A template's GitHub destination is parsed as `owner/repo` before anything applies (else the whole batch is
+  refused) and is chosen as a repository suggestion pick is.
+- R-7G3WV: The snapshot reads a chosen managed-checkout repository as the destination, an unchosen repository query as
+  none, and never the folder set aside while a checkout is chosen.
+- R-Q2YRG: In the launcher, `tl:name` offers templates, and it is the only search scope that does.
+
+**Save as template**
+
+- R-PQZPJ: Save as template reads the launcher through the same snapshot reader as template application, including raw
+  relayed text, destination and name.
+- R-GESSP: Save as template offers only the active tab's values and tells explicit choices apart from remembered
+  defaults and Clone's inherited placement, using the draft's own touched marks.
+- R-DRAAD: The launcher holds Cancel, Close and Escape while a template save is in flight, and Launch while the Save as
+  template panel is open.
+
+**Templates dialog editor**
+
+- R-6E2MM: The template editor offers the launcher's placement choice (Existing host, New container, New sandbox), with
+  a recipe and place pair for either environment segment.
+- R-1V9GY: The Templates editor's draft holds the wire fields: absence means no visible field, explicit null resets and
+  false approval assertions survive editing, and add/remove changes presence.
+- R-72V1B: The template editor's per-harness choices use the shared capability answers and release catalog; model text
+  is free, other incompatible choices stay visible and block save, and fields need not form a complete launch.
+- R-1AB5B: Opening another row, new, duplicate, close and Escape share one pending departure and the same centered
+  save/discard/keep-editing question.
+- R-QXHSW: Save keeps the selected editor and refreshes its baseline; duplicate opens an unsaved copy with a free name.
+- R-5ETNV: Duplicate's suggested name keeps the 128-byte template name cap and the collision search.
+- R-MFVYP: Templates editor writes are serialized and disable navigation until their outcome is known.
+- R-BH250: The launcher reads templates when it opens and again whenever the Templates dialog closes.
+
+## Rules
+
+### R-X1P69: The chord and number keys work wherever focus is
+
+The ⚡ chord and the number keys (one action carrying the digit, run by the physical-key table) are handled on the main
+view's ground, so they reach the dispatcher from wherever focus is.
+
+enforced_by: review
+
+### R-8WRYM: Direct shortcuts read the pushed store at the press
+
+Beyond R-NRZS2: Direct shortcuts read the mark, the number keys and the templates from the store the helm pushes, at the
+press. Every change reaches the store as the helm sees it, and a change this window makes is pushed before its reply.
+
+enforced_by: review
+
+### R-QC80N: On the page a press needs a free launcher
+
+Beyond R-Y78T9: In the open launcher a press applies there (R-0QTCA). On the page it acts only while no dialog or menu
+holds the keyboard and the launcher is free: no quick launch being prepared, no launch pending, no refused launch
+waiting behind its notice, no host change in flight. Otherwise it is taken without effect.
+
+enforced_by: test:dispatch_tests.rs::the_chord_and_number_keys_do_nothing_under_another_dialog,
+test:dispatch_tests.rs::a_press_waits_while_a_refused_launch_waits_behind_its_notice
+
+### R-2TKVM: Quick launches are prepared in an unseen launcher
+
+Otherwise New's prefill (`launcher::entry::new_prefill`) goes into a launcher made out of sight and held in the launch
+slot as being prepared while it reads its model catalog (`launcher::view::prepare_unseen`). New, the template shortcuts
+and the sequence prefix treat the launcher as busy meanwhile. R-QSX65 promises that hidden preparation blocks page
+input; the page's pointer input is not blocked yet, which is the known gap that rule records, not a second policy.
+
+enforced_by: test:dispatch_tests.rs::the_chord_launches_the_marked_template_unseen,
+test:dispatch_tests.rs::presses_during_a_preparation_wait_and_its_result_respects_the_moved_on_rule
+
+### R-2CBD0: The prepared draft takes the batch all or none
+
+Once the read answers (a failed read leaves the catalog unread, as for a launcher opened by hand), the batch is applied
+to that draft through the one application path (R-P14BV), all or none, against the catalog: a model-only template picks
+the one agent type that offers its model, and a model the chosen agent type does not offer is refused. A refusal shows
+New on its prefill with it.
+
+enforced_by: test:dispatch_tests.rs::a_model_only_template_picks_its_agent_type_from_the_catalog,
+test:dispatch_tests.rs::a_model_the_agent_type_does_not_offer_is_refused,
+test:dispatch_tests.rs::a_refused_mark_opens_new_unchanged_with_the_refusal
+
+### R-AFV1Z: Start unseen or show, and the launcher keeps its authority
+
+A coarse fold over launch kind, agent and command (`stacked_quick_launch_eligible`) then decides whether to start the
+draft through the launcher's own submit path without drawing it, or to show it with the origin's banner and the agent
+choices' notice the batch left. A New opened before any templates apply goes through `launcher::entry::open_with`, the
+same path as New's button, with its refusal. The launcher's check, catalog, host and admission keep their authority, and
+a draft its own check refuses is shown at once with that reason.
+
+enforced_by: test:dispatch_tests.rs::an_incomplete_mark_opens_new_with_its_choices_and_banner,
+test:dispatch_tests.rs::a_draft_the_launcher_refuses_is_shown_with_its_reason
+
+### R-J3WHH: Naming a quick-launched session
+
+Beyond R-PRE6K: A launcher started unseen is marked as a quick launch never shown until it is first drawn, which is the
+fact quick-launch naming reads. When the launcher's success opens the session (the user had not moved on) and that mark
+still stands, the launcher hands the session to `templates::name_quick_launched`, which opens the sidebar's Rename
+editor over it in naming mode (`session_list::rename::open_naming`: the name selected, an unchanged save kept without a
+request, focus to the new terminal however it closes) unless the helm's `name_session_on_quick_launch` is false.
+
+enforced_by: test:naming_tests.rs::an_unseen_quick_launch_opens_naming_and_a_typed_name_renames,
+test:naming_tests.rs::naming_is_off_when_its_preference_is,
+test:naming_tests.rs::a_launch_that_revealed_new_is_not_named
+
+### R-7T8S2: The launcher owns a quick launch's outcome
+
+enforced_by: review
+
+### R-P2NN2: What is read at the press and what when the batch applies
+
+Templates and bindings are read from the store at the press, and the hosts, remembered wrapper prefixes and default
+folders when the batch applies. A press waits for the catalog, and a press that launches out of sight also waits for the
+host's launch history while New's folder default is pending and the templates chose neither a folder nor a managed
+checkout.
+
+enforced_by: test:dispatch_tests.rs::a_quick_launch_without_a_folder_starts_in_the_hosts_last_folder,
+test:dispatch_tests.rs::a_quick_launch_of_a_template_with_a_folder_reads_no_history
+
+### R-680DB: A prepared launcher shown after moving on waits
+
+enforced_by: test:dispatch_tests.rs::presses_during_a_preparation_wait_and_its_result_respects_the_moved_on_rule
+
+### R-TAVZQ: The incomplete-template hint is not stored
+
+Nothing stores the incomplete-template hint, and it does not change launch admission.
+
+enforced_by: review
+
+### R-H3AH3: A sequence resolves through its own copy of the bindings
+
+A completed sequence resolves through its own copy of the bindings, taken when the prefix was accepted, so an unbound
+reference stays unbound even if a binding has appeared since. The pill shows that same copy (`sequence.rs`), so what the
+pill shows and what Enter resolves cannot disagree.
+
+enforced_by: test:armed_tests.rs::bindings_are_copied_when_the_prefix_starts,
+test:sequence_tests.rs::enter_applies_in_order_through_the_captured_bindings
+
+### R-S2VJ4: Typed words resolve before bindings
+
+Typed references keep the entered word, or Tab's full name, apart from exact-name references, and every typed word is
+resolved before any binding, so an unknown or ambiguous word wins over an unbound key.
+
+enforced_by: test:sequence_tests.rs::a_word_refusal_wins_over_any_key_refusal
+
+### R-B5FWY: Typed template matching tiers
+
+enforced_by: test:sequence_tests.rs::words_match_exact_then_lowercase_exact_then_prefix,
+test:sequence_tests.rs::the_candidate_cap_never_limits_ambiguity
+
+### R-6TN6J: A gone name is refused
+
+enforced_by: test:sequence_tests.rs::a_missing_captured_name_refuses_the_whole_sequence
+
+### R-66PF9: Where the sequence prefix works
+
+Beyond R-NJ651: The prefix is an action bound in the app's key context. A text field keeps the chord (on Linux through a
+`NoAction` row in GPUI Kit's input context, on a Mac through Kit's own Cut binding); a focused terminal hands it on as
+an app shortcut. The prefix is refused while a dialog other than the launcher holds the keyboard, and while the launcher
+is busy with a launch or a host change (`armed.rs`).
+
+enforced_by: test:armed_tests.rs::a_text_field_keeps_the_prefix,
+test:armed_tests.rs::the_prefix_from_a_terminal_arms_a_sequence_that_takes_every_key,
+test:armed_tests.rs::a_dialog_keeps_the_keyboard_from_the_prefix_and_an_armed_sequence
+
+### R-V68XJ: Launcher fields start a sequence only with nothing selected
+
+Beyond R-NJ651: The launcher's text fields begin a sequence too when nothing is selected
+(`TextInput::on_unselected_prefix`, which every launcher field uses). On a Mac the field catches GPUI Kit's Cut action
+in the capture phase and takes it only with no selection, so a selection still cuts, and a Cut from the Edit menu with
+nothing selected begins a sequence as Cmd+X would. On Linux, where the chord is not Cut and Kit binds it to nothing, the
+field takes the chord's key-down with no selection and otherwise leaves it to the field. Either way the field dispatches
+the prefix's action, which reaches the main view as from any other control.
+
+enforced_by: review
+
+### R-RQRZR: While armed, every key-down goes to the sequence first
+
+Beyond R-APRGK: While armed, the actions module's key capture slot hands every key-down to the sequence ahead of the
+terminal, the bindings and the physical-key rows (`armed.rs`).
+
+- Keys that feed the model: a printable character with nothing but Shift held; a bare main-row digit, by physical key,
+  together with the character it prints; the number and ⚡ chords; Space; Tab; Backspace.
+- Escape and a second prefix cancel the sequence and are consumed.
+- Anything else, including a keypad digit and a key that types nothing (a dead key, a key mid-composition), cancels and
+  goes on to its normal target.
+
+Held repeats of a sequence key are taken and add nothing.
+
+enforced_by: test:armed_tests.rs::sequence_keys_are_sorted_as_the_old_classifier_did,
+test:armed_tests.rs::other_keys_sort_as_cancelling_and_passing_on,
+test:armed_tests.rs::escape_cancels_and_never_reaches_the_program,
+test:armed_tests.rs::modifiers_alone_and_held_repeats_change_nothing
+
+### R-VWH4W: What else cancels an armed sequence
+
+Beyond R-APRGK: Further cancels: a press anywhere in the window (one window-wide listener), the window going inactive, a
+reset (the slot's reset callback) and, at the next key, a dialog that opened since the prefix. The terminal's input
+handler drops commits that arrive without a key-down while the slot is armed.
+
+enforced_by: test:armed_tests.rs::a_press_or_the_window_going_inactive_cancels,
+test:armed_tests.rs::a_reset_disarms_the_sequence,
+test:armed_tests.rs::a_composed_commit_during_quick_launch_stays_out_of_the_terminal
+
+### R-SG8P5: Where the sequence pill sits
+
+The component layer's sequence pill draws it with the amber tokens and halo.
+
+open-question: P0132.12 (R-CST41): "A non-modal amber status pill is centered over the terminal area, or the main area
+with no session open". I0861.7: "anchored to the main pane in every connected state ... 9 pixels lower in the Mac window
+while a session is open." The code today anchors the pill to the main pane, 9 pixels lower in the Mac window while a
+session is open (armed_tests.rs::the_prefix_with_no_session_open_centers_the_pill_on_the_main_area). The two may be
+compatible (the offset approximating the terminal area); the maintainer decides. Other side: R-CST41. Old precedence,
+not a resolution: under I0001.2 (now R-STXSN) the product spec governs observable behavior, which favours P0132.12's
+side (centered over the terminal area while a session is open, with a short fade and scale entrance).
+
+enforced_by: test:armed_tests.rs::the_prefix_with_no_session_open_centers_the_pill_on_the_main_area, review
+
+### R-NX9XK: Where the pill's candidates come from
+
+Enter resolves against the bindings and names R-H3AH3 and R-S4VRW describe.
+
+open-question: P0132.13 (R-RJXBB): "Candidates and Tab use an independent catalog read when the prefix starts, which
+never gates Enter or decides what Enter launches." I0861.8: "Its candidates read the store's template names on every
+draw; Tab and the candidates have none while the templates collection is unavailable". The code today reads the store's
+names on every draw (`armed.rs`). Other side: R-RJXBB. Old precedence, not a resolution: under I0001.2 (now R-STXSN) the
+product spec governs observable behavior, which favours P0132.13's side (an independent catalog read when the prefix
+starts).
+
+enforced_by: test:armed_tests.rs::the_pill_shows_chips_the_word_and_its_candidates, review
+
+### R-NHPWW: The pill's entrance
+
+open-question: P0132.12 (R-CST41): "It is larger, with a soft amber halo and a short fade/scale entrance that is
+disabled for reduced motion". I0861.9: "The old 200 ms entrance is not drawn, because GPUI's one-shot animations are
+banned in the GUI crates without a lint exception." The code today fades the pill in once per armed sequence through the
+component layer's one-shot entrance, at full size, with no scale, and not under reduced motion
+(`crates/gui/farhelm-gui/src/components/sequence_pill.rs`, armed_tests.rs::the_pill_fades_in_once_per_sequence); so
+I0861.9 does not match the code either. The fade-only question for the component itself is R-20AN9's. Other side:
+R-CST41. Old precedence, not a resolution: under I0001.2 (now R-STXSN) the product spec governs observable behavior,
+which favours P0132.12's side (centered over the terminal area while a session is open, with a short fade and scale
+entrance).
+
+enforced_by: test:armed_tests.rs::the_pill_fades_in_once_per_sequence, review
+
+### R-S4VRW: What Enter does with a sequence
+
+Beyond R-KQ634: Enter queues the unfinished word, ends the capture and resolves the model. An empty sequence opens
+nothing. Outside the launcher: an unbound reference opens Templates with its binding hint; any other refusal opens New
+with its sentence; resolved names go to the dispatcher with the sequence origin. In the launcher every refusal, an
+unbound key's included, is shown there with its launcher wording.
+
+enforced_by: test:armed_tests.rs::enter_ends_the_sequence,
+test:armed_tests.rs::enter_with_an_unbound_key_opens_templates_with_its_hint,
+test:dispatch_tests.rs::a_sequence_in_the_launcher_applies_or_refuses_there
+
+### R-66XHN: How the row search matches
+
+enforced_by: test:rows_tests.rs::rows_match_a_lowercased_substring_in_order_with_summaries_and_shortcuts
+
+### R-N1B4X: Cmd+J's tag uses the dispatcher's rule
+
+Cmd+J also draws the ⚡, number key and a tag when `stacked_quick_launch_eligible` determines that the saved fields need
+New to complete them. This is the same synchronous rule as dispatch uses before it starts preparation. A later refusal
+during preparation can still send an eligible template to New.
+
+enforced_by: review
+
+### R-NBMCM: A switcher section pick applies, never launches
+
+A pick from the switcher's section (`dispatch::pick_from_switcher`) opens New on its prefill at once and applies the
+template to it as a press in the open launcher does, so it waits for New's catalog read. It never launches, and a press
+of Launch in that frame or two starts New's plain prefill and drops the pick, as it drops any batch still waiting.
+
+enforced_by: test:rows_tests.rs::a_switcher_pick_opens_new_with_the_template_and_never_launches,
+test:rows_tests.rs::a_pick_applies_its_template_once_the_catalog_is_read
+
+### R-SETXJ: Switcher picks act once the switcher has closed
+
+All three (section pick, Quick launch row, Cmd+J pick) act only once the switcher has closed, since the page path
+refuses while a dialog holds the keyboard, and do nothing while the launcher is busy.
+
+enforced_by: review
+
+### R-9356G: A page quick launch returns the sidebar to Sessions
+
+A quick launch that starts from the page or shows New there also returns the sidebar from its Hosts panel
+(`session_list::show_sessions`).
+
+enforced_by: test:dispatch_tests.rs::a_quick_launch_from_the_page_leaves_the_hosts_panel
+
+### R-WN9TW: Cmd+J keeps its choice by name
+
+enforced_by: review
+
+### R-BSNBS: Cmd+J does not open over a busy launcher
+
+The Cmd+J list does not open while the launcher's slot holds a launcher out of sight (a quick launch being prepared, a
+launch waiting for its reply, a refused launch behind its notice), nor during a host change in flight.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/template_list_tests.rs::the_chord_does_nothing_during_a_hidden_preparation
+
+### R-0QTCA: Presses in the launcher apply to its draft
+
+Beyond R-Y78T9: While the session launcher is the dialog holding the keyboard, a template shortcut press or a completed
+sequence applies to the launcher's draft instead of launching, and leaves Launch to the user (`Launcher::apply_batch`).
+Whether the launcher holds the keyboard is decided by `launcher::entry::open_launcher`: a weak slot the launcher sets
+each time it is shown, checked against the layer stack's topmost layer that takes focus, never a downcast of the
+dialog's view.
+
+enforced_by: test:dispatch_tests.rs::presses_apply_to_the_open_launcher_in_order,
+test:dispatch_tests.rs::number_keys_apply_to_the_open_launcher,
+test:launcher_modes_tests.rs::a_number_key_does_nothing_while_a_dialog_is_open_over_the_launcher
+
+### R-TZDNA: Each press is its own batch, in order
+
+Beyond R-Y78T9: Each press or completed sequence is its own batch through the template application path, applied against
+the catalog the launcher has read; afterwards the launcher puts its text fields back in step with the draft. A batch
+that arrives while the launcher's catalog read is out waits in a plain ordered list and is applied when the read
+answers, or is dropped if a press of Launch sends the draft first.
+
+enforced_by: test:dispatch_tests.rs::a_press_waits_for_the_open_launchers_catalog,
+test:dispatch_tests.rs::launch_drops_the_batches_waiting_for_the_catalog
+
+### R-QWG1W: A taken `tl:` row is one batch
+
+Beyond R-GV6GH: A `tl:` row taken in the composer search is one such batch (`templates::dispatch::search_row_batch`),
+built from the one row search (R-ZXYFC), and it keeps the launch kind unless the template sets one.
+
+enforced_by: review
+
+### R-VYHXV: Applying a batch leaves focus where it is
+
+open-question: P0130.4 (R-ESBSE): "Applying by shortcut leaves focus and search text alone, unless its edits remove the
+focused control, when focus returns to the launcher's search." I0860.5: "a control the edits remove hands focus on
+through the focus coordinator, not yet to the search." The code today leaves a removed control's focus to the focus
+coordinator's recovery, which does not return it to the launcher's search. Other side: R-ESBSE. Old precedence, not a
+resolution: under I0001.2 (now R-STXSN) the product spec governs observable behavior, which favours P0130.4's side
+(focus returns to the launcher's search).
+
+enforced_by: test:dispatch_tests.rs::a_shortcut_clearing_the_yolo_question_keeps_focus_and_selection, review
+
+### R-MC5FK: No template press during the YOLO host write
+
+enforced_by: review
+
+### R-B589R: Shortcuts are inert while Save as template is open
+
+Beyond R-Y78T9: While Save as template's panel is open: a shortcut or template row pick changes nothing; presses still
+waiting for the catalog read are dropped; the sequence prefix arms nothing; and the launcher's text fields keep the
+prefix chord, as every other field does. A launch in flight hides the launcher, so a press during it lands on the page
+and is taken without effect.
+
+enforced_by: test:dispatch_tests.rs::template_shortcuts_change_nothing_while_save_as_template_is_open,
+test:dispatch_tests.rs::a_press_waiting_for_the_catalog_is_dropped_when_save_as_template_opens
+
+### R-P14BV: A batch applies all or nothing through hand edits
+
+Applying templates in the GPUI app (`apply.rs`) takes one batch at a time: one `tl:` pick, one shortcut press or one
+completed sequence. It first removes the batch's assignments that match held values and folds the batch with
+`apply_template` on a snapshot of the launcher's draft, so a refusal anywhere in it applies nothing. It then replays the
+exact cleaned templates the fold accepted through the draft's own hand-edit methods (launch kind, agent type or the
+command's declared agent, model, effort, permissions and custom words, wrapper prefix, the command fields, host, the
+folder or the repository pick, name), and sets directly only what has no hand edit: the session name's base or fixed
+kind, the removal of a retired container choice, and the initial prompt the fold leaves.
+
+enforced_by: test:apply_tests.rs::a_refusal_anywhere_in_the_batch_leaves_the_draft_unchanged
+
+### R-XWHTV: Assignments equal to held values are dropped before the fold
+
+Beyond R-94924 (a template that changes a field the launcher mode holds is refused): before the fold, the UI removes the
+template assignments equal to the opening's held values, which are the host in Replace with, and the kind, the
+active-kind agent, the host, the folder and the raw title in Restart with
+(`crates/gui/farhelm-gui/src/templates/apply.rs`). Host equality needs a usable recorded identity. Folder equality
+ignores trailing slashes without expanding or resolving paths. An equal name and name kind are removed together. The
+held assignments that remain refuse, in template order.
+
+Exceptions: removing the initial prompt or a command's resume command stays refused, and search results and recents keep
+their checks by presence.
+
+Why: reconciling an equal agent can change historical unset permissions or clear model and effort, so an equal agent
+must never reach reconciliation.
+
+enforced_by: test:apply_tests.rs::replace_with_drops_an_equal_host_and_refuses_another,
+test:apply_tests.rs::restart_with_applies_equal_held_values_as_nothing,
+test:apply_tests.rs::restart_with_refuses_a_change_to_a_held_field,
+test:apply_tests.rs::restart_with_refuses_clearing_a_commands_resume, review
+
+### R-01R5P: Template edits are hand edits
+
+Beyond R-SAH4H: The replay through hand-edit methods is what makes remembered defaults, recent setups and a pending
+checkout preview react exactly as they do to the same edits by hand, with no provenance tracking for templates.
+
+enforced_by: test:apply_tests.rs::a_templates_host_reseeds_only_an_untouched_folder,
+test:apply_tests.rs::a_templates_agent_loads_its_remembered_wrapper_prefix
+
+### R-04NHW: A dormant prompt stays in the draft
+
+enforced_by: test:apply_tests.rs::an_unrelated_template_leaves_a_dormant_prompt_and_an_empty_one_clears_it
+
+### R-4XYRN: The escalation banner is judged once per batch
+
+The escalation banner is judged once per batch: the draft right after the batch's last agent switch against the draft
+from before the batch, and not when the template that made that switch chose the permission itself.
+
+enforced_by: test:apply_tests.rs::escalation_is_judged_once_for_the_batch,
+test:apply_tests.rs::a_permission_chosen_after_the_last_switch_raises_no_banner
+
+### R-6BFEX: A GitHub destination is parsed first
+
+enforced_by: test:apply_tests.rs::a_repository_destination_chooses_that_repository,
+test:apply_tests.rs::a_destination_that_is_not_a_repository_is_refused
+
+### R-7G3WV: How the snapshot reads the destination
+
+The snapshot reads a managed checkout's chosen repository as the destination and a repository query nobody chose as no
+destination, and while a checkout is chosen it never reads the folder set aside for it.
+
+enforced_by: test:apply_tests.rs::the_snapshot_reads_a_chosen_repository_as_the_destination
+
+### R-Q2YRG: Only `tl:` offers templates
+
+Refines R-5D77E.
+
+enforced_by: review
+
+### R-PQZPJ: One snapshot reader
+
+The launcher's "Save as template" panel shares the snapshot reader used for template application (`snapshot` in
+`apply.rs`), including raw relayed text, destination and name.
+
+enforced_by: review
+
+### R-GESSP: What Save as template offers checked
+
+Beyond R-VB8K5: A pure mapping offers only the active tab's values and marks explicit choices separately from remembered
+defaults and Clone's inherited placement. The marks are the launcher draft's own, set by its hand-edit methods (which
+applying a template goes through too): the folder's and the name's touched marks (typing a folder and picking one both
+touch it), whether the host was picked by hand, and whether the permission and the wrapper prefix were chosen rather
+than remembered.
+
+enforced_by: test:save_tests.rs::hand_edits_check_permissions_wrapper_host_folder_and_name,
+test:save_tests.rs::clone_checks_its_launch_choices_and_offers_its_placement_unchecked,
+test:save_tests.rs::a_remembered_wrapper_prefix_is_offered_unchecked_until_edited
+
+### R-DRAAD: The launcher holds still around a template save
+
+enforced_by: test:save_tests.rs::cancel_and_close_are_drawn_busy_during_the_save,
+test:save_tests.rs::launch_sends_nothing_while_the_save_is_out_and_keeps_its_focus
+
+### R-6E2MM: The template editor shares the launcher's placement choice
+
+enforced_by: test:editor_tests.rs::entering_an_environment_chooses_its_first_recipe_and_place
+
+### R-1V9GY: The editor draft holds the wire fields
+
+Beyond R-TPMHP: A Templates editor draft holds the wire fields directly, so absence means no visible field, while
+explicit null resets and false approval assertions survive editing. Add/remove actions change presence; defaults are
+values inside the controls.
+
+enforced_by: test:fields_tests.rs::presence_decides_and_adding_chooses_nothing_else
+
+### R-72V1B: Editor choices use the shared capability answers
+
+Beyond R-2AMC4: Per-harness choices in the editor use the shared capability answers and the release catalog, not another
+agent table. Model text is unrestricted and suggestions use the existing catalog filter; other incompatible choices stay
+visible and refuse save until corrected or removed. Fields need not form a complete launch, because another stacked
+template can supply what they omit.
+
+enforced_by: test:fields_tests.rs::incompatible_fields_refuse_saving_but_any_model_text_fits,
+test:fields_tests.rs::explicit_permissions_stay_saveable_and_partial_templates_offer_all
+
+### R-1AB5B: One departure question
+
+Refines R-W310D.
+
+enforced_by: test:leave_tests.rs::every_departure_from_an_unsaved_draft_asks_first
+
+### R-QXHSW: Save and duplicate
+
+enforced_by: test:editor_tests.rs::save_writes_the_whole_template_once_and_keeps_focus,
+test:editor_tests.rs::duplicate_opens_an_unsaved_copy_of_the_saved_template
+
+### R-5ETNV: Duplicate's name fits the name cap
+
+Beyond R-F39RC (`<name>-copy`, then `-copy-2` and so on, with whitespace replaced by `-`) and R-MDN9D (a template name
+is at most 128 bytes): the suggestion keeps the byte cap and the collision search (how: `duplicate_name` in
+`crates/gui/farhelm-gui/src/templates/fields.rs`).
+
+enforced_by: test:fields_tests.rs::duplicate_names_are_free_unspaced_and_fit_the_limit
+
+### R-MFVYP: Editor writes are serialized
+
+enforced_by: test:editor_tests.rs::an_edit_while_saving_changes_nothing
+
+### R-BH250: The launcher rereads templates when Templates closes
+
+The launcher reads templates when it opens and again whenever the Templates dialog closes, using the existing revision
+bump and focus return.
+
+enforced_by: review
