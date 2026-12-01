@@ -1,0 +1,930 @@
++++
+summary = "Disposable environments across providers: the EnvironmentProvider seam and exhaustive decision homes, rows and bindings, status policy, ownership and the seal, environment Delete, environment sessions, shared recipes and prepared artifacts, recipe tunnels; and the rootless Podman provider (probe requirements, place claims, per-command identity checks, scoped containers, managed images and Rebuild, leftovers, Suspend/Resume)."
+depends = ["crates/farhelm-helm/src/client","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/store","crates/farhelm-helm/src/tensorlake","crates/farhelm-proto","crates/farhelm-proto/src/gui_api"]
+implements = ["environments-sandbox-sessions","environments-recipes","environments-containers","agent-cli-environments","sessions-delete","destructive-consent","tensorlake-hosts","launcher-flow","security"]
+
+[[owns]]
+path = "crates/farhelm-helm/src/sessions/sandbox.rs"
+tag = "move"
+reason = "environment session routes (create, Delete, Stop and suspend)"
+
+[[owns]]
+path = "crates/farhelm-helm/src/store/environment_history.rs"
+tag = "permanent"
+reason = "reusable environment history table; persistence stays under store/"
+
+[[owns]]
+path = "crates/farhelm-helm/src/store/podman.rs"
+tag = "permanent"
+reason = "(from podman) Podman place and binding tables; persistence stays under store/"
+
+[[owns]]
+path = "crates/farhelm-helm/src/tensorlake/recipes_tests.rs"
+tag = "move"
+reason = "shared recipe storage tests"
+
+[[owns]]
+path = "crates/farhelm-helm/src/tensorlake/recipes.rs"
+tag = "move"
+reason = "shared recipe storage behind the compatibility /api/tensorlake/recipes routes"
+
+[[owns]]
+path = "crates/farhelm-helm/src/tensorlake/tunnel_process_tests.rs"
+tag = "move"
+reason = "recipe tunnel lifetime tests"
+
+[[owns]]
+path = "crates/farhelm-helm/src/tensorlake/tunnel_relay_tests.rs"
+tag = "move"
+reason = "recipe tunnel relay tests"
+
+[[owns]]
+path = "crates/farhelm-helm/src/tensorlake/tunnels.rs"
+tag = "move"
+reason = "recipe tunnels used by both providers"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "size"
+reason = "about 85 consumer rules: the provider seam, dispatch rules for shared code, and every environment route (launch, Suspend/Resume, Delete and the seal, recipes, leftovers); splitting needs a module redesign"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "share"
+reason = "one rule per reviewable promise with short details, so honest summary lines exceed 31% of the file"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "size"
+reason = "about 98 rules for both providers (rows and the seal, host removal, the recipe registry, Podman claims, identity checks, containers, images and tunnels); splitting the Podman provider into its own module is a redesign"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "share"
+reason = "one rule per reviewable promise with short details, so honest summary lines exceed 36% of the file"
++++
+
+# Disposable environments: contract
+
+What the rest of the helm and the GUI may rely on, and must do, around disposable environments: the provider seam that
+Tensorlake and Podman implement, the dispatch rules code outside the seam follows, environment host rows, and the routes
+for environment launches, Suspend and Resume, environment Delete and the seal, shared recipes and container leftovers.
+The product promises are the environments parts this module implements. The Tensorlake provider's own rules (its
+account, API client, adding hosts, snapshot builds and prepared snapshots, which keep their own billing and ownership
+rules) are in `crates/farhelm-helm/src/tensorlake`.
+
+## Summary
+
+**The provider seam**
+
+- R-8HBF7: Tensorlake and Podman implement one helm-owned provider abstraction; every environment runs an ordinary
+  supervisor, and its session-owned host row reuses the ordinary host machinery (list in detail).
+- R-YVY2M: Provider-specific work stays at the provider boundary in the helm; the supervisor has no provider-specific
+  launch, terminal or lifecycle mechanism.
+- R-C01GH: Each provider implements every operation of the provider I/O trait, including confirmed, idempotent
+  destruction (list in detail).
+- R-QCJBG: Each provider has a required connected hook that acquires connection-scoped credential and tunnel leases.
+- R-BB9ZC: Rebuild is a required provider operation that returns once the work is admitted or joined, not when it ends,
+  and reads the current recipe definition.
+- R-JXS9S: The provider trait is the status source for every environment.
+- R-98BXK: A status lookup reports a successful status separately from an unanswered lookup, so a successful unknown
+  state is never mistaken for an API failure.
+- R-K6QAM: Environment status distinguishes Running, Changing, Suspended, Stopped, Missing and an unknown provider state
+  (Tensorlake mapping in detail).
+- R-BJG4Y: An unknown vendor state is not usable and is never dialed.
+- R-3RFY3: An unanswered status lookup dials anyway for Tensorlake, showing the API error only if that dial fails, and
+  retries later for Podman.
+- R-HMJBJ: Destruction returns provider-confirmed cleanup evidence before the store forgets a resource row; a missing
+  resource counts as destroyed.
+- R-VD530: A rootless Podman environment runs its supervisor inside the container, and its sessions and terminals use
+  ordinary host paths.
+
+**Provider dispatch outside the seam**
+
+- R-0GR9Q: Provider decisions live in named exhaustive homes (list in detail); code outside them asks a home rather than
+  deciding by provider.
+- R-H9ZJQ: Shared code never compares individual providers, matches a subset of providers, or hides a new provider under
+  a wildcard arm.
+- R-C2J4H: Per-provider wording, marks and help in the UI live in one exhaustive UI module.
+
+**Places, rows and host kinds**
+
+- R-A4RH6: A place names its provider (the Tensorlake account, or a local or SSH host holding rootless Podman storage),
+  and a launch target is recipe plus place as one choice.
+- R-QDM1V: The host kind has a Podman variant beside Tensorlake with exhaustive named predicates; only Local and
+  ordinary SSH hosts may hold environments.
+- R-F45Q3: Host kind, environment name and provider are decoded together by one function that refuses unknown provider
+  spellings.
+- R-CFBYM: Every reader of `hosts` derives the Tensorlake host kind through the common kind, name and provider decode,
+  never from `kind` alone.
+- R-EH3SH: A Podman environment row keeps `kind = 'ssh'` with a unique synthetic destination that the SSH-host add path
+  refuses and nothing dials.
+- R-F9GHF: An environment's ownership is independent of which sessions are members of it.
+- R-6A9D5: User-owned environment hosts are Tensorlake-only; there is no user-owned Podman host.
+- R-T7Y68: Hosts and the sidebar attention list show session-owned sandbox hosts as ordinary rows with ordinary
+  remedies; there is no second diagnostic projection or management path.
+
+**Launching an environment session**
+
+- R-74FT7: An environment session create answers 202 with `{host_id, run_id}` once admitted; its outcome lands on that
+  run in the pushed host progress.
+- R-0NTQR: A failed environment launch run's message is the whole text to show: it leads with "Not launched." unless the
+  run is `outcome_unknown`, and clients add no lead of their own.
+- R-F49YG: On completion the client finds the new session by reading `GET /api/sessions?host=<host_id>`, not from the
+  pushed session list.
+- R-4WPC7: A failed environment launch's run stays listed in host progress under its removed host's id until the helm
+  restarts, a bounded number of them, never dropping one whose cleanup still runs; host ids are never reused.
+- R-7K6YC: A launch task that panics ends its run failed ("ended without a result") and marks it `outcome_unknown`;
+  clients branch on the marker, not the words.
+- R-HDMPT: If a run the client waits for has left the listing, the client cannot learn how the launch ended; Hosts shows
+  whatever environment it left (known gap).
+- R-HGDWZ: What an environment create refuses before admission is an ordinary reply with nothing registered (list in
+  detail).
+- R-55JHY: A recipe launch has its own protected route and never falls through to ordinary session creation.
+- R-428V4: A sandbox launch requires a Tensorlake API key, a readable local SSH key pair and a built snapshot; a local
+  key does not prove the account registered it.
+- R-HMWNP: An SSH public-key refusal during a sandbox launch offers the key-registration remedy.
+- R-S8H3A: A normal sandbox launch that fails before a confirmed create reply tries whole-sandbox cleanup; the host row
+  stays if cleanup cannot complete.
+- R-JT4JY: A lost sandbox create reply gets no special reconciliation; the new sandbox may be destroyed by the failed
+  launch's cleanup (known gap).
+- R-VMK55: Environment launches have no launch journal, request fingerprint, exactly-once guarantee or startup
+  continuation worker.
+
+**Suspend, Resume and Stop and suspend**
+
+- R-BN33Z: An environment host's Suspend and Resume and a session's Stop and suspend answer within the 20-second host
+  reply bound from their handler's start, Suspend and Resume replying 504 that the work carries on (in detail).
+- R-865W8: Tensorlake refusals before anything changes are local and immediate; a container host first checks its
+  container over SSH, inside the bound.
+- R-A4G88: Only the refusal that waiting can clear (another operation holds the host's provisioning lock) carries the
+  `x-farhelm-host-busy` header, the same for every provider.
+- R-H63QD: A Resume carrying a request tag has its final outcome (ready, or failed with its reason) published on that
+  host's entry in the hosts list.
+- R-RPQZ1: Only the latest tagged Resume outcome per host is kept, in the helm's memory; the next tagged Resume of that
+  host replaces it, and a helm restart loses it.
+- R-MQN38: The desktop launcher is the one sender of Resume tags and reads only its own outcomes.
+- R-7K26T: Untagged Resumes, busy refusals and Resumes whose task panics record no outcome; the sender relies on its
+  reply or its own deadline; a late failure of any environment host's Suspend or untagged Resume reaches only the helm's
+  log.
+- R-F4FQM: Stop and suspend is one command under one bound; the helm's 504 at that bound carries the
+  `StopAndSuspendReplyBound` marker, while a 504 from the supervisor's Stop is an ordinary failure without it.
+- R-G5ZC9: Stop and suspend completes the ordinary Stop first, then suspends the whole environment; a failed or
+  incomplete Stop withholds the Suspend.
+- R-JXX48: A Stopped Podman container gets one automatic start while its container host is connected; a failure shows
+  its reason and Resume, with no timed retry; a Suspended environment never auto-resumes on any provider.
+
+**Environment Delete and the seal**
+
+- R-25VX6: Only clients that send the environment-session query reach the environment session Delete; a plain DELETE of
+  a session on a session-owned host is refused, and `delete_sandbox=true` means the whole-environment Delete.
+- R-8KXJG: Before asking the supervisor, an environment session Delete denies the session's pending cards, waits its
+  turn behind other Deletes on that host, takes the provisioning lock without waiting and rechecks the row (in detail).
+- R-6EA17: Environment session Delete, the whole-environment Delete and Retry of a failed destruction answer within the
+  20-second bound from their handler's start, replying 504 and carrying on.
+- R-E0MQN: Because the route answers within the host reply bound, only a marker decided within it reaches the client.
+- R-ZAA63: Refusals before anything is asked, and a "nothing decided" decided in time, answer directly with their
+  markers rather than at the bound (list in detail).
+- R-GMSJ7: When the request was not sent or got no timely answer, the helm returns `ENVIRONMENT_UNASKED_HEADER` and the
+  client offers the warned whole-environment Delete.
+- R-MGMZY: Past the bound, late environment Delete outcomes show through the pushed session list and the seal record
+  (list in detail).
+- R-5T0NE: A late non-final Delete reply that carries a cleanup notice still puts that notice in the bell.
+- R-3575J: A late failure of the whole-environment Delete reaches only the helm's log, except on a host whose seal the
+  helm already knew, where the seal record keeps it with Retry.
+- R-C8CWB: The environment's supervisor is the authority on its finality through its seal; the helm remembers the seal,
+  never which sessions the environment holds.
+- R-H82M3: The environment's supervisor, not the helm, decides which session, if any, remains.
+- R-QS05Z: A listing with `sealed` set for a session-owned, machine-deleting host makes a helm-owned finisher destroy
+  that environment, at most one destruction at a time per host.
+- R-8TEC5: A sealed listing from any other host is shown as a problem and never acted on.
+- R-9D4GG: Before the first destruction attempt the helm saves the host's seal and the attempt time, so a restarted helm
+  can finish the destruction even if the supervisor never returns.
+- R-9JJ4R: Retry reruns destruction only for a host whose seal record holds a failure.
+- R-6JWHW: Whole-environment deletion works while the supervisor is unreachable or suspended and never asks for Resume
+  to inspect membership.
+- R-QPZ8A: Session names shown in an environment Delete come from the ordinary cache and claim no completeness.
+- R-V46F9: Bulk Delete sends one supervisor request per marked session of a connected environment and coalesces, by host
+  ID, only the environments it could not ask.
+- R-7GYHB: The warned whole-environment Delete may destroy any leftover session, listed or unlisted (accepted).
+
+**Removing an environment host**
+
+- R-TDZ5G: Removing a Tensorlake host without an API key is refused with 409 rather than falling back to forgetting it.
+- R-91NWJ: The panel's uninstall of a sandbox host is refused with a "delete the sandbox instead" remedy, and an agent's
+  host remove is refused before any card.
+
+**Shared recipes and prepared artifacts**
+
+- R-M6SGN: Each recipe base decides its providers exhaustively: managed Ubuntu supports both, Tensorlake image and
+  snapshot bases Tensorlake, a container image with its login user Podman.
+- R-MAV0X: Prepared artifacts belong to a recipe and place: Tensorlake keeps snapshots, Podman keeps images in the place
+  account's Podman storage.
+- R-R00XY: Preparation is stale after strictly more than 86,400 seconds, a different Farhelm version, or a rebuilt
+  source.
+- R-1FPMZ: Recipe `POST` creates (409 for an existing name), `PUT /{name}` updates (404 for a missing one), and no route
+  renames; there is no create-or-replace.
+- R-5ZPB9: A recipe `DELETE` checks, inside its own transaction, that no host row names the recipe, and refuses if one
+  does.
+- R-469ZQ: The recipe Delete route refuses an unknown or used recipe from local state before admission and answers
+  within the host reply bound while its cleanup carries on.
+- R-ST7V9: A recipe whose Tensorlake state needs no cleanup can be deleted without a Tensorlake API key.
+- R-Y8CT1: The recipe-place projection qualifies provider availability with recipe state and active jobs, keeping a
+  refusal apart from build failure and freshness.
+- R-XG86S: A Podman Rebuild refuses as busy while a preparation-only job holds that recipe and place.
+- R-88QNM: A failed place check is kept in an existing recipe entry for that place, or else only in the build registry's
+  memory, from which Settings shows it; it never creates an empty build record.
+- R-8N111: A Podman place job bumps the fleet feed when admitted, at each step and once its registry entry is gone, so a
+  finished job never shows as building.
+- R-4NBG4: Delivery resolves secrets into a transient `ResolvedEndpoint` with neither Debug nor Serialize; the persisted
+  `StoredEndpoint` holds only `base_url` and an optional `token_credential` name.
+
+**Container hosts and leftovers**
+
+- R-EKE6Y: Podman checks refresh in the background when the launcher opens, each host's through
+  `POST /api/hosts/{id}/podman-probe`; no read schedules one and nothing gates opening the launcher on them.
+- R-PD32Z: Each local and ssh host's `/api/hosts` entry carries `container_check`, and a check's start and end bump the
+  fleet feed.
+- R-A7P8K: Settings → Containers' leftover listing and Delete, and removing a host whose removal deletes its machine,
+  answer within the host reply bound; late outcomes show in the next list read or the hosts list (in detail).
+- R-9W3V3: A leftover that has a host row is removed through the ordinary confirmed whole-host Delete, with its actor
+  hold and provisioning lock.
+- R-FXS85: An unanswered Podman capture keeps its ownership tag even when Podman reports it absent; a confirmed recipe
+  Delete forgets the tag only after checking absence again.
+- R-TXBF3: Nothing cleans Podman leftovers at startup; they are cleaned only by explicit action.
+
+## Rules
+
+### R-8HBF7: One provider abstraction
+
+Session-owned host rows reuse the host actor, session aggregation, provisioning, credentials and the tunnel lifecycle.
+
+enforced_by: review
+
+### R-YVY2M: Provider work stays in the helm
+
+Beyond R-PHRDP (the supervisor does not know its provider or host kind): provider-specific work stays at the provider
+boundary in the helm.
+
+enforced_by: review
+
+### R-C01GH: The provider I/O trait
+
+The trait is `EnvironmentProvider` in `crates/farhelm-helm/src/environment/mod.rs`. Each provider implements: places and
+cached probe reasons; two-stage preparation with progress; create; status; suspend; resume; confirmed idempotent
+destruction; owned-resource discovery; Rebuild admission; and recipe cleanup.
+
+enforced_by: review
+
+### R-QCJBG: The connected hook
+
+The leases last from acquisition through serving and end before a connection hold acknowledges parking.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::actor_hold_cancels_the_real_hook_before_acknowledging_parking,
+review
+
+### R-BB9ZC: Rebuild is a provider operation
+
+enforced_by: review
+
+### R-JXS9S: One status source
+
+Tensorlake's scripted status fake stays available for the host actor's tests.
+
+enforced_by: review
+
+### R-98BXK: Answered and unanswered status
+
+The lookup returns `Result<EnvironmentStatus, StatusUnanswered>`.
+
+enforced_by: test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::the_status_check_tells_answers_from_unavailability
+
+### R-K6QAM: Status states
+
+Changing carries a reason; Suspended carries the time it was noticed and any resume-failure detail; the unknown state
+carries its reason. Tensorlake's Suspended, Suspending and resume-failed states all read as Suspended, and Missing
+includes a terminated sandbox.
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::tensorlake_status_translation_preserves_every_state,
+test:crates/farhelm-helm/src/manager.rs::the_environment_gate_decides_every_status
+
+### R-BJG4Y: Unknown vendor states
+
+enforced_by: test:crates/farhelm-helm/src/manager.rs::the_environment_gate_decides_every_status
+
+### R-3RFY3: An unanswered status lookup
+
+Beyond R-MB905 (when Tensorlake cannot answer at all, Farhelm dials anyway): the choice is a consumed exhaustive
+provider-kind method, `ProviderKind::when_status_unanswered` (`DialAnyway` for Tensorlake, `RetryLater` for Podman).
+
+Why: it keeps Tensorlake's outage behavior without treating a successful unknown state as an API failure.
+
+enforced_by: test:crates/farhelm-helm/src/manager.rs::an_unanswered_status_check_dials_anyway, review
+
+### R-HMJBJ: Destruction evidence
+
+Beyond R-KWVGX (a container's row and cached sessions are forgotten only after confirmed absence): the evidence is the
+row-specific `Destroyed` proof the provider returns, and Tensorlake destruction also removes the sandbox's snapshots.
+
+enforced_by: test:podman/tests.rs::status_and_deletion_preserve_stopped_paused_and_confirmed_absence,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::removal_terminates_then_sweeps_the_sandboxes_snapshots
+
+### R-VD530: Podman environments are ordinary environments
+
+New rootless Podman environments follow this module's rules like any other provider's.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/podman_environments.rs::real_ssh_environment_managed_checkout_and_ordinary_features
+
+### R-0GR9Q: Named decision homes
+
+The homes are the shared provider-kind discriminator (`ProviderKind` in `crates/farhelm-proto/src/environment.rs`),
+whose exhaustive static decisions the helm and the UI consume, and the place, the binding, the recipe base and recipe
+state, the host kind and the shared recipe-state projection. The module docs of
+`crates/farhelm-helm/src/environment/mod.rs` map them.
+
+enforced_by: review
+
+### R-H9ZJQ: No provider comparisons in shared code
+
+enforced_by: review
+
+### R-C2J4H: One UI home for provider wording
+
+Provider UI differences stay exhaustive decisions in that one module.
+
+enforced_by: review
+
+### R-A4RH6: Places and launch targets
+
+enforced_by: test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::places_round_trip_with_their_provider
+
+### R-QDM1V: The host kind's Podman variant
+
+Beyond R-KKFCJ (an environment host cannot itself host containers): the variant is flat, beside Tensorlake, and the
+named predicates include the environment provider and whether a host can hold environments.
+
+enforced_by: test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::the_kind_predicates_decide_for_sandboxes
+
+### R-F45Q3: One decode for kind, name and provider
+
+enforced_by:
+test:crates/farhelm-helm/src/store/podman.rs::unknown_environment_provider_refuses_registry_reads_and_writes
+
+### R-CFBYM: Readers decode the whole binding
+
+Beyond R-F45Q3 (the one decode function): every reader uses it, so each exhaustive match and named predicate decides
+what a sandbox does.
+
+Why: a reader that decoded `kind` alone would let a sandbox row be retargeted or forgotten as an ssh row.
+
+enforced_by: test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_tensorlake_host_decodes_with_its_binding,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::only_an_ssh_row_can_name_a_sandbox
+
+### R-EH3SH: The Podman row's synthetic destination
+
+enforced_by: review
+
+### R-F9GHF: Ownership is not membership
+
+Ownership is recorded on the environment's binding.
+
+enforced_by: review
+
+### R-6A9D5: User-owned environment hosts
+
+Beyond R-Q7DTF (Podman containers are created only for sessions, through the launcher): user-owned environment hosts are
+Add host's Tensorlake hosts, as opposed to session-owned environments.
+
+enforced_by: review
+
+### R-T7Y68: Sandbox hosts are ordinary rows
+
+Beyond R-PKRT6 (no separate session-only host-management surface is required): no second diagnostic projection or
+management path may be created for them.
+
+enforced_by: review
+
+### R-74FT7: The environment create route
+
+The route is `POST /api/environment-sessions`. The run ends completed, or failed with the "Not launched." reason.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::the_environment_route_answers_202_and_a_refused_launch_ends_its_run
+
+### R-0NTQR: A failed run's message
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::the_environment_route_answers_202_and_a_refused_launch_ends_its_run,
+test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::a_launch_task_that_panics_ends_its_run_without_a_result
+
+### R-F49YG: Finding the new session
+
+That read answers from the helm's cache without waiting on a host. The pushed session list is the channel's filtered and
+capped query, which can leave a session on a new host out and can bring it a push after the run's end. The read holds
+exactly the one session: the new environment starts with none, ordinary creates refuse a host that belongs to a session,
+and an agent inside it needs the user's permission to create a session there as well as to spawn one, which a new host
+has no grant for.
+
+enforced_by: review
+
+### R-4WPC7: Failed runs outlive their host
+
+A failed launch's cleanup removes its host, but the run is the only place the reason is published, so host progress
+keeps listing it under the removed host's id. The helm keeps a bounded number of the most recent such runs.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::kept_launches_evict_only_ended_runs_and_a_panic_ends_a_kept_copy,
+test:crates/farhelm-helm/src/store.rs::removed_ids_are_never_recycled
+
+### R-7K6YC: A panicked launch
+
+The run is marked `outcome_unknown` because its environment, or even its session, may be left behind.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::a_launch_task_that_panics_ends_its_run_without_a_result,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::a_panicked_launch_ends_only_a_run_still_running
+
+### R-HDMPT: A run that has left the listing
+
+enforced_by: review
+
+### R-HGDWZ: Refusals before admission
+
+They are an unconfirmed billed create, a confirmed create that names no size or a size that differs from the recipe
+definition used for registration and creation (R-G1BPM, R-NHF77), a body the route cannot read, and a recipe or place
+that is missing or cannot run the launch.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_consent_refuses_stale_size_before_allocating,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::a_recipe_deleted_while_its_creation_plan_is_offered_refuses_and_registers_nothing
+
+### R-55JHY: Recipe launches never fall through
+
+Why: the ordinary create ignores unknown fields and defaults an absent host to local, so a recipe request that fell
+through would run on the wrong machine.
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::create_environment_has_its_own_tag_and_the_launch_wait, review
+
+### R-428V4: Sandbox launch prerequisites
+
+Beyond R-DHHS2 (once Farhelm's SSH key exists, New sandbox shows the copyable registration command and says Farhelm
+cannot check registration): a present local key does not prove that the Tensorlake account registered it.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_fresh_checkpoint_refuses_missing_or_unreadable_key_before_billing,
+review
+
+### R-HMWNP: The key-registration remedy
+
+Beyond R-DHHS2 (New sandbox shows the copyable key-registration command): the same remedy answers a public-key refusal
+during the launch itself.
+
+enforced_by: review
+
+### R-S8H3A: Cleanup of a failed sandbox launch
+
+Beyond R-DS5H8 (a failed normal initial launch may destroy only its own new environment): the cleanup uses the existing
+bounded Tensorlake deletion calls and resource proof.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_task_publishes_success_and_cleans_a_connected_create_failure,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_failure_cleanup_runs_after_the_202_and_retains_failed_cleanup
+
+### R-JT4JY: A lost create reply
+
+Beyond R-F4YP1 (this may end an agent that started before its reply was lost): no special reconciliation is added for
+it.
+
+enforced_by: review
+
+### R-VMK55: No launch journal
+
+Beyond R-5TXJT (nothing continues an interrupted launch at helm startup): there is also no retained request fingerprint
+and no exactly-once launch guarantee.
+
+enforced_by: review
+
+### R-BN33Z: Bounded lifecycle replies
+
+Beyond R-XZHA5 (a Suspend or Resume not finished within 20 seconds answers that it carries on): the routes are
+`POST /api/hosts/{id}/suspend` and `/resume`, and `POST /api/sessions/{id}/stop-and-suspend`. They answer in place of
+the accepted form. A Tensorlake Suspend may wait 60 seconds for its sandbox and a Resume 120, and a container's change
+waits on its container host's commands. The change keeps the host's provisioning lock until it ends, and the host's
+state in the hosts and session lists then shows how it ended.
+
+Why: their outcome already lands in the pushed host state.
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_outcomes_before_and_after_the_reply_bound_in_each_direction,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_answers_at_the_reply_bound_and_suspends_after
+
+### R-865W8: Refusals before a lifecycle change
+
+Tensorlake's are a busy host, a host that is not an environment, and no account key.
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_refusal_releases_the_hold_and_busy_hosts_do_not_mutate,
+review
+
+### R-A4G88: The host-busy header
+
+The header is `HOST_BUSY_HEADER` in `crates/farhelm-proto/src/http.rs`, helm-only.
+
+Why: a launch waking its host can retry on that refusal and on nothing else.
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_refusal_releases_the_hold_and_busy_hosts_do_not_mutate,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_refuses_a_reserved_name_without_sandbox_ownership
+
+### R-H63QD: Tagged Resume outcomes
+
+Beyond R-SQRNA (after the 20-second answer, a Suspend's or untagged Resume's reason reaches only the helm's log, while
+the launcher's own Resume carries a tag and the helm reports its outcome to the launcher): a tag is a body
+`{"request": "..."}`; no body and `{}` are untagged. The failure reason is the one the Resume's error reply would carry,
+so the client that sent it learns a late failure of its own Resume.
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_tagged_resume_publishes_its_late_failure_and_the_next_one_replaces_it,
+test:crates/farhelm-helm/src/ui_channel_tests.rs::a_tagged_resume_outcome_reaches_the_connected_ui
+
+### R-RPQZ1: Only the latest tagged outcome
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_tagged_resume_publishes_its_late_failure_and_the_next_one_replaces_it,
+review
+
+### R-MQN38: One sender of Resume tags
+
+Beyond R-SQRNA (the launcher's own Resume carries a tag and the helm reports its outcome to the launcher): the single
+kept outcome per host (R-RPQZ1) relies on the launcher being the one sender.
+
+enforced_by: review
+
+### R-7K26T: Resumes that record nothing
+
+A busy refusal is seen in the reply and may be retried. A Resume whose task panics leaves its sender to fall back on its
+own deadline.
+
+A late failure (after the 20-second answer) of any environment host's Suspend, or of a Resume with no body or `{}`,
+reaches only the helm's log.
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::only_a_tagged_resume_that_is_not_refused_as_busy_is_recorded,
+review
+
+### R-F4FQM: Stop and suspend's bound
+
+Beyond R-J29DE (a supervisor timeout during Stop and suspend appears as a Stop failure): one bound covers the Stop and
+the Suspend together, and the helm's marked 504 says that the operation may or may not still be running.
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_returns_supervisor_timeout_without_helm_marker,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_answers_at_the_reply_bound_and_suspends_after
+
+### R-G5ZC9: Stop before Suspend
+
+Suspend and Resume reuse the host lifecycle tasks; the Suspend step applies the host Suspend rule to the whole resource.
+A reply at the marked deadline leaves the outcome unknown (R-F4FQM).
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_never_suspends_before_its_stop_finishes
+
+### R-JXX48: One automatic start
+
+Beyond R-27AG8 (while the container starts, its card says Farhelm is starting it again; a failed start shows the reason
+and offers Resume): the start is attempted once after the Stopped observation, and after a failure the container waits
+for an explicit Resume rather than a timed retry.
+
+A Suspended environment never resumes automatically, whatever its provider.
+
+enforced_by: test:crates/farhelm-helm/src/manager.rs::stopped_container_waits_for_its_place_connection_before_starting
+
+### R-25VX6: Who reaches environment session Delete
+
+The route is `DELETE /api/sessions/{id}?delete_environment_session=true`, a query only new clients send, so an older
+client cannot reach it.
+
+enforced_by: review
+
+### R-8KXJG: What happens before the request is sent
+
+In order, the helm:
+
+- denies the session's pending approval cards (an unanswered spawn card would otherwise hold the agent fence);
+- queues behind any other environment session Delete of the same host;
+- takes the host's provisioning lock without waiting, so a setup, update, suspend or whole-environment removal holding
+  it answers "try again";
+- re-reads the row and requires it session-owned and machine-deleting;
+- sends the request only while the host is connected, with a reply deadline derived from the supervisor's wait bound and
+  teardown's own bounds.
+
+enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::an_environment_delete_waiting_for_its_turn_answers_at_the_bound_then_proceeds,
+review
+
+### R-6EA17: Bounded Delete replies
+
+The routes are the session's environment Delete, the warned whole-environment Delete (`?delete_sandbox=true`) and the
+Retry of a failed destruction (`POST /api/hosts/{id}/retry-delete`). They answer in place of the accepted form. The
+first can wait 60 seconds for its host's turn among environment Deletes and 240 for the environment's supervisor; the
+other two make host removal's provider calls.
+
+Why: the maintainer prefers bounded replies to the accepted form.
+
+enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::an_environment_delete_answers_at_the_bound_and_its_late_answer_lands,
+test:crates/farhelm-helm/src/agent_requests.rs::an_environment_delete_waiting_for_its_turn_answers_at_the_bound_then_proceeds,
+test:crates/farhelm-helm/src/agent_requests.rs::a_whole_environment_delete_answers_at_the_bound_and_carries_on
+
+### R-E0MQN: Only timely markers reach the client
+
+Beyond R-9DAVH (the session Delete answers within 20 seconds and carries on).
+
+enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::an_environment_delete_answers_at_the_bound_and_its_late_answer_lands
+
+### R-ZAA63: Immediate Delete refusals
+
+The refusals before anything is asked are: not an environment session, a guarded or two-flag request, a busy
+provisioning lock once the Delete has its turn, and a Retry for a host whose deletion has not failed. The "nothing
+decided" answer in time is chiefly the one for a host the helm is not connected to.
+
+enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::a_guarded_environment_delete_is_refused_before_anything_is_asked, review
+
+### R-GMSJ7: The unasked header
+
+Beyond R-T9JPD (a Delete the helm cannot send decided nothing; a sent one that goes unanswered may still act): the helm
+sends the header when the host is not connected, the request was not sent, was sent without an answer, or the deadline
+passed. For a sent request with no answer, the supervisor's decision can still be pending or have committed.
+
+enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::a_delete_that_cannot_be_decided_offers_nothing_but_the_warning
+
+### R-MGMZY: Late Delete outcomes
+
+- A late `Deleted` removes the session from the pushed list, without its count.
+- A late seal shows through the seal record: the host shows `Deleting`, then is gone, or failed with Retry. A late Retry
+  shows the same way.
+- A late "nothing decided" or refusal leaves the session listed; the next Delete takes the warned lane once the host
+  shows as not connected.
+
+enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::an_environment_delete_answers_at_the_bound_and_its_late_answer_lands,
+review
+
+### R-5T0NE: Late cleanup notices
+
+A cleanup notice is, for example, a checkout left behind or an unconfirmed container stop. The receiver for the late
+reply lasts until that reply arrives or the connection closes.
+
+enforced_by: review
+
+### R-3575J: A late whole-environment Delete failure
+
+This matches host removal's late failures. On a host whose seal the helm already knew when that Delete began, the seal
+record keeps the latest failure, shown with Retry, since the attempt records it before releasing the host's provisioning
+lock.
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::deleting_an_already_failed_sealed_host_shows_the_new_reason,
+review
+
+### R-C8CWB: The seal is authoritative
+
+Beyond R-TQ7SN (the seal survives restarts of the environment's supervisor and is never cleared): the helm keeps the
+seal to finish the deletion after a restart.
+
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_delete_with_other_sessions_left_keeps_the_environment,
+review
+
+### R-H82M3: The supervisor decides what remains
+
+Beyond R-CNY1E (no Delete decides from the helm's list, a cache or helm-side storage that a session is the last one).
+
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_delete_with_other_sessions_left_keeps_the_environment,
+test:crates/farhelm-helm/src/agent_requests.rs::the_last_sessions_delete_destroys_the_environment
+
+### R-QS05Z: The seal finisher
+
+Beyond R-3XMAB (a sealed environment reports its seal whenever it lists its sessions, so the helm can finish deletion
+even after a lost Delete reply): the finisher destroys the environment through the same removal function as host
+removal, whenever a connection publishes such a listing.
+
+enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::a_listed_seal_is_finished_by_the_helm_and_a_failure_waits_for_retry
+
+### R-8TEC5: Seals from other hosts
+
+The problem shows as a failed refresh naming the seal.
+
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_seal_from_an_ordinary_host_is_shown_and_never_acted_on
+
+### R-9D4GG: The saved seal
+
+Beyond R-TDR5H (the helm remembers the seal before its first destruction attempt and, after a restart, makes one attempt
+to finish it, even for an environment it cannot reach): the attempt time is saved with it.
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::startup_finishes_a_remembered_seal_on_a_suspended_sandbox,
+test:crates/farhelm-helm/src/store.rs::schema_89_remembers_only_the_first_seal_attempt_until_host_removal
+
+### R-9JJ4R: Retry of a failed destruction
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::failed_session_sandbox_cleanup_stays_visible_for_explicit_retry,
+review
+
+### R-6JWHW: Whole-environment deletion needs no supervisor
+
+Beyond R-GEPV5 (a sealed environment that went unreachable before the helm read the seal shows no sessions, and Delete
+sandbox in Hosts is the way out).
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::session_delete_destroys_the_whole_suspended_sandbox_with_explicit_consent
+
+### R-QPZ8A: Names in a Delete confirmation
+
+Beyond R-HE8FA (the whole-sandbox confirmation warns that everything in the sandbox, unlisted sessions included, will be
+removed).
+
+enforced_by: review
+
+### R-V46F9: Bulk Delete of environment sessions
+
+Bulk Delete needs neither a complete member set nor a designated last session.
+
+enforced_by: review
+
+### R-7GYHB: The warned Delete may take leftovers
+
+Beyond R-HE8FA (its confirmation warns that everything in the sandbox, unlisted sessions included, will be removed):
+leftover sessions include, for example, one left by a failed Replace.
+
+enforced_by: review
+
+### R-TDZ5G: Removal needs the API key
+
+Beyond R-ZSN74 (a removal made without a saved API key leaves the host listed with the reason): the refusal's status is
+409.
+
+enforced_by: review
+
+### R-91NWJ: Uninstall and agent removal of sandbox hosts
+
+Beyond R-7S8S4 (an agent's host remove of a sandbox host is refused; only the user deletes a sandbox): the panel's
+uninstall is refused too, with its remedy.
+
+enforced_by: review
+
+### R-M6SGN: Recipe bases decide their providers
+
+Beyond R-S9FHB (each recipe base states which providers it supports): the decision is exhaustive over bases.
+
+enforced_by:
+test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::shared_bases_preserve_stored_tags_and_provider_compatibility
+
+### R-MAV0X: Artifacts per recipe and place
+
+Beyond R-6ECXQ (built software and prepared images are kept per recipe and container host, and the first launch there
+builds what is missing): Tensorlake keeps its built and prepared snapshots, and Podman its built and prepared images.
+The provider and place decide which artifact a build produces.
+
+enforced_by:
+test:crates/farhelm-helm/src/environment/recipes_tests.rs::podman_places_round_trip_independently_of_tensorlake_state
+
+### R-R00XY: When preparation is stale
+
+Beyond R-CNX5B (preparation becomes stale after 24 hours, a Farhelm version change or a rebuilt source): the age limit
+is strictly more than 86,400 seconds.
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::freshness_has_exactly_three_reasons_and_a_strict_age_boundary
+
+### R-1FPMZ: Recipe create and update routes
+
+Beyond R-M101V (creating a recipe under an existing name is refused, and names never change): recipes do not use launch
+templates' last-write-wins "PUT creates or replaces".
+
+Why: separate writers protect the records of billed resources (R-ZQ3JT).
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/recipes_tests.rs::create_refuses_an_existing_name_and_invalid_input,
+test:crates/farhelm-helm/src/tensorlake/recipes_tests.rs::routes_create_update_and_delete_with_distinct_refusals
+
+### R-5ZPB9: A used recipe cannot be deleted
+
+Beyond R-M101V (deleting a recipe a host uses is refused): the check counts the hosts rows whose `tensorlake_recipe`
+names the recipe.
+
+enforced_by: test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_recipe_in_use_cannot_be_deleted
+
+### R-469ZQ: The recipe Delete route
+
+The cleanup runs on a task of its own.
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_delete_local_state_refuses_answers_at_once_and_cancels_nothing,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_delete_waiting_for_a_create_answers_at_the_reply_bound_and_finishes_after
+
+### R-ST7V9: Deleting a recipe without a key
+
+Tensorlake's cleanup checks only Tensorlake state before it requires its key.
+
+enforced_by: review
+
+### R-Y8CT1: The recipe-place projection
+
+The projection is computed in the helm and pushed to the GUI. Keeping the refusal separate lets an unavailable row still
+explain both its build failure and its artifact freshness.
+
+enforced_by:
+test:crates/farhelm-helm/src/ui_channel_tests.rs::recipe_places_keep_usable_history_and_single_provider_places, review
+
+### R-XG86S: Rebuild refuses over a preparation
+
+Why: joining a preparation-only job could otherwise claim a Rebuild that never ran.
+
+enforced_by: review
+
+### R-88QNM: Where a failed place check is kept
+
+The build registry keeps it until the next job at that place or the recipe's Delete.
+
+enforced_by: test:podman/tests.rs::a_first_rebuild_refused_at_admission_shows_its_reason_without_a_recipe_entry,
+test:crates/farhelm-helm/src/ui_channel_tests.rs::recipe_places_show_a_failure_kept_only_in_the_build_registry
+
+### R-8N111: Place jobs and the fleet feed
+
+The pushed recipe places are what never show a finished job still building.
+
+enforced_by:
+test:crates/farhelm-helm/src/ui_channel_tests.rs::a_place_jobs_admission_step_and_end_reach_the_connected_ui
+
+### R-4NBG4: Resolved secrets are transient
+
+Both types live in `crates/farhelm-helm/src/environment/recipes.rs`; credential delivery
+(`crates/farhelm-helm/src/credentials`) is what resolves them.
+
+enforced_by: review
+
+### R-EKE6Y: Background Podman checks
+
+Beyond R-CNTV1 (opening the launcher refreshes the container checks in the background): unusable hosts are kept with
+their reasons, and the route answers at once.
+
+enforced_by:
+test:crates/farhelm-helm/src/environment/podman_probe.rs::refresh_is_background_deduplicated_and_route_bound
+
+### R-PD32Z: The container check on the hosts list
+
+`container_check` carries the cached check's readiness: the time it was checked, whether a check is running, whether the
+host is usable, and the reason. The fleet feed bumps bring a check's start and end to a connected GUI through the hosts
+collection.
+
+enforced_by:
+test:crates/farhelm-helm/src/ui_channel_tests.rs::a_container_check_reaches_the_connected_ui_when_it_starts_and_when_it_ends
+
+### R-A7P8K: Bounded container replies
+
+Beyond R-0Z07M (deleting a container's own host answers within the 20-second bound, and a failure after the reply shows
+according to whether the container was known sealed):
+
+- The leftover listing asks the container hosts concurrently, so the bound applies to the slowest of them, and drops its
+  read at the bound.
+- A leftover's Delete replies that its cleanup carries on, and the list's next read shows whether the container is gone.
+- Removing a host whose removal deletes its machine replies the same way: the host leaves the hosts list once its
+  removal finishes, or stays listed with the reason only in the helm's log if it fails. A container whose seal the helm
+  already knew keeps its failure in the seal record instead (R-3575J).
+
+Why: every host-waiting route the GUI sends is bounded.
+
+enforced_by: test:podman/tests.rs::a_leftover_listing_answers_at_the_reply_bound_when_its_host_stalls,
+test:podman/tests.rs::a_leftover_delete_answers_at_the_reply_bound_and_its_removal_finishes_after,
+test:podman/tests.rs::the_listing_asks_its_container_hosts_concurrently,
+test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::a_container_host_removal_answers_at_the_reply_bound_and_finishes_after
+
+### R-9W3V3: Row-backed leftovers use host Delete
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_leftover_with_a_host_row_is_deleted_through_host_removal,
+review
+
+### R-FXS85: Forgetting an absent capture
+
+Recipe Delete can ask for consent to forget that tag even if the absence report came after a previous Delete's reply
+timed out. If the image exists at the confirmed Delete, the usual ownership and usage checks apply.
+
+enforced_by: test:podman/failure_tests.rs::recipe_delete_needs_explicit_consent_to_forget_an_absent_capture,
+test:podman/failure_tests.rs::lost_or_invalid_commit_reply_retains_tag_ownership_until_confirmed_cleanup,
+test:podman/tests.rs::unresolved_commit_absence_retains_ownership_until_positive_identity
+
+### R-TXBF3: No startup cleanup
+
+Beyond R-S1AE1 (nothing automatically continues an interrupted launch at helm startup): no startup worker cleans Podman
+leftovers either.
+
+enforced_by: review

@@ -1,0 +1,667 @@
++++
+summary = "Reaching supervisors: one host-access route shared by transport, provisioning and credential delivery; system ssh with shared masters, the -- guard, bounded stderr relay and pre-hello diagnoses; interactive SSH sign-in via askpass; Tailscale SSH; Podman exec layering; and the helm's client half of the protocol (one multiplexed connection per supervisor, the 64-frame writer FIFO, bulk permits, answer slots, relay and download channels)."
+depends = ["crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-supervisor"]
+wire_depends = ["crates/farhelm","crates/farhelm-supervisor/src/service"]
+implements = ["hosts-connection","security","file-links","open-url-and-tunnels","environments-containers","tensorlake-hosts","agent-cli-core","agent-cli-environments","sessions-restart","sessions-delete","environments-sandbox-sessions","agent-cli-approvals"]
+
+[[owns]]
+path = "crates/farhelm-helm/src/access.rs"
+tag = "move"
+reason = "(from transport) machine execution routes shared by transport and provisioning"
+
+[[owns]]
+path = "crates/farhelm-helm/src/askpass.rs"
+tag = "move"
+reason = "(from transport) askpass rendezvous for sign-in questions"
+
+[[owns]]
+path = "crates/farhelm-helm/src/client.rs"
+tag = "permanent"
+reason = "module file beside its directory"
+
+[[owns]]
+path = "crates/farhelm-helm/src/ssh_sign_in.rs"
+tag = "move"
+reason = "(from transport) interactive sign-in that leaves a shared master"
+
+[[owns]]
+path = "crates/farhelm-helm/src/ssh_sign_in/tests.rs"
+tag = "move"
+reason = "(from transport) sign-in tests"
+
+[[owns]]
+path = "crates/farhelm-helm/src/ssh.rs"
+tag = "move"
+reason = "(from transport) ssh argv and shared masters; belongs at src/transport/ssh.rs"
+
+[[owns]]
+path = "crates/farhelm-helm/src/ssh/tailscale.rs"
+tag = "move"
+reason = "(from transport) Tailscale SSH route and ControlMaster naming"
+
+[[owns]]
+path = "crates/farhelm-helm/src/transport.rs"
+tag = "move"
+reason = "(from transport) host transports to local sockets and routed child processes"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "size"
+reason = "about 51 consumer rules across host-access routes, ssh, sign-in, Tailscale, Podman, diagnostics, tunnels and downloads; splitting the module into submodules is a redesign"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "share"
+reason = "many one-line consumer rules whose details add little beyond the summary"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "share"
+reason = "many short internal rules (sign-in, Tailscale masters, writer queues) whose details are a sentence or two"
++++
+
+# Reaching supervisors: the client
+
+What the rest of the helm may rely on when it reaches a supervisor or runs a command on a host: the host-access route,
+the ssh invocation and its shared masters, sign-in, the Tailscale and Podman routes, connection diagnostics, and the
+helm's client half of the protocol (closing, answer slots, tunnels and downloads). The product promises these serve are
+in the hosts-connection, security, environments-containers, open-url-and-tunnels and file-links parts; a rule here that
+starts "Beyond R-..." adds only what the client does past that product rule.
+
+## Summary
+
+**Host-access routes**
+
+- R-7NBWR: Supervisor transport and provisioning resolve every host through one host-access representation: SSH, or
+  Podman exec over a local or SSH base route.
+- R-231M2: Credential delivery, installation, builder shells and preparation all build remote commands with the one
+  shared remote-command constructor.
+- R-YFKMM: Host routes are resolved from the store on each attempt, joining the current place row; a discovery or place
+  check that prepared its command before an edit may still use the old path (R-XRANJ).
+- R-3GXKQ: Builders and preparers get their route from the provider, since they have no registered host row.
+- R-52NYZ: Provisioning's remote target keeps its existing serialized SSH-case spelling in confirmation plans.
+- R-A4PAR: Podman routes add a local or SSH-nested exec pipe to the same transport; the SSH layer's sharing,
+  authentication and framing rules still apply, and container routes share the child-process connection's diagnostics.
+
+**The ssh invocation**
+
+- R-SKG2F: The helm reaches hosts through the user's own `ssh` binary with connection sharing (`ControlMaster`,
+  `ControlPersist`), except where R-G3SZD turns sharing off.
+- R-07TAA: Every ssh invocation carries `-o` overrides for agent, X11 and port forwarding, `RemoteCommand`, `RequestTTY`
+  and `PermitLocalCommand` that win over the user's config (OpenSSH 7.6 floor; newer keywords are left alone).
+- R-J37MS: Every ssh argv puts `--` before the destination; that placement is the security boundary against
+  option-shaped destinations, for callers that never go through the registry too.
+- R-X2H20: The host registry refuses option-shaped destinations at registration with a clear error.
+- R-QT6FT: The supervisor is reached by running `farhelm internal stdio` on the remote side, which proxies stdio to the
+  supervisor's Unix socket, its connection doorway.
+- R-FY6S1: The protocol's innermost command is `farhelm internal stdio`; Podman argv is never put into the configured
+  remote Farhelm program.
+- R-6E396: Every environment stdio route passes `--stdin-idle-limit-secs 120` and sends the 30-second heartbeat;
+  `internal stdio` has no input deadline by default, and ordinary SSH hosts get none.
+
+**Shared masters**
+
+- R-0NXFM: Each host gets two shared ssh masters, supervisor (`<state dir>/%C`) and provisioning (`<state dir>/p%C`):
+  the split is unconditional, on every host (either connection can run unshared under R-G3SZD).
+- R-G3SZD: Each connection decides its own socket fit and, where its socket cannot fit or the state path holds a literal
+  `${`, runs with sharing explicitly off instead of failing; whether that unshared fallback is acceptable for a
+  supported username of up to 20 characters is undecided (open question).
+- R-G3NY6: On ordinary SSH hosts both masters use `ServerAliveInterval=15` and `ServerAliveCountMax=3`, so a master
+  exits after about a minute of silence; Tensorlake keeps its own 30-second interval.
+- R-1F7R3: A master opened before the keepalive overrides existed keeps the options it was started with until it exits
+  (known gap).
+
+**Sign-in**
+
+- R-9RGY3: With no live master on an ordinary SSH host, the sessions actor signs in through an interactive client that
+  leaves an authenticated master behind; every other client keeps `BatchMode=yes`.
+- R-Q7XMP: Container routes leave sign-in to the host owning the connection; an over-long or `${` socket path takes the
+  unshared batch path with no sign-in, and a failure before reaching the host names the state-directory constraint.
+- R-MX1T3: The sessions actor shows the waiting stage while a sign-in question is open; cancellation, expiry or failure
+  after a question ends the attempt and freezes it until Retry in the running helm; whether helm startup also retries it
+  is undecided (open question).
+
+**Tailscale**
+
+- R-DZNEH: An ordinary SSH host row stores a `tailscale` bit, false by default, that travels with the destination
+  through the handshake's identity write guard, the container place check and plan confirmation.
+- R-4B4CD: With Tailscale on, each SSH boundary resolves the peer with a bounded local `tailscale status --json`, and
+  OpenSSH verifies the host key against a private known-hosts snapshot under the helm's state directory.
+- R-B9B3D: A missing Tailscale peer or advertised key stops the connection or provisioning attempt before SSH runs.
+
+**Podman and nested environments**
+
+- R-HV1Q8: Podman exec runs with `-i` as the recorded login user in the home directory, with explicit HOME, USER,
+  LOGNAME and XDG_RUNTIME_DIR, then `sh -c`; a remote base route wraps that in the ordinary SSH command.
+- R-SJP4K: Container exec channels ride the place host's supervisor master, preserving logins that need an interactive
+  second factor.
+- R-1PCRK: Releasing a route's shared connections never closes the container host's masters on behalf of a nested
+  environment.
+- R-HGS6F: sshd's default `MaxSessions` of ten limits a host that needs interactive approval for each login to about ten
+  concurrent container connections (known gap).
+- R-3WMEJ: When the fallback login fails, the launch refusal or the connection-unavailable message names the container
+  host's SSH session limit.
+
+**Connection diagnostics**
+
+- R-PY2WX: The ssh child's stderr is piped and relayed as bounded, control-escaped tracing events attributed to the
+  host, never inherited.
+- R-GZX6D: The host manager bounds and escapes diagnostic copies of peer text; identity checks and protocol operations
+  use the original values.
+- R-M7MR8: Host-manager diagnostics may be noisy and repeat indefinitely; a collision check emits one summary event per
+  refresh (known gap).
+- R-SGMFC: Failure display shows at most 128 raw bytes per stderr line, then the bounded control-escaped normalization;
+  live Connecting detail never shows the attempt's stderr.
+- R-V5KSH: Before hello, natural ssh exit 255 means a connection or login failure, 126 and 127 a remote Farhelm that
+  could not be executed or found, 75 no supervisor running (with the start command when it can be shown exactly,
+  otherwise a description), and any other status a failed remote command (known gap in detail).
+- R-18MN3: A missing status, a signal or a failed wait never invents a numeric exit code; already observed malformed or
+  partial protocol data keeps its protocol diagnosis.
+- R-WAPH7: Without a current connected marker a timeout stays uncertain between logging in and an older remote, unless
+  this helm process already saw the marker for the same destination, program and state directory.
+- R-9T0QR: A completed hello outranks the stderr marker and always keeps the attempt in final setup.
+
+**The supervisor client**
+
+- R-58HTW: The helm's supervisor client closes its transport when its last owning handle drops, even with an unanswered
+  upcall.
+- R-RMEXQ: The manager closes a withdrawn connection explicitly, even while callers still hold obsolete handles.
+- R-Y967T: Neither the last-handle close nor the manager's withdrawal cancels a mutation that has started; only
+  read-only answers are registered for abort.
+- R-5G46G: At most four agent answer tasks run per host connection: with four cards waiting, every other agent request
+  from that host, listings included, is refused as too many in flight (accepted).
+- R-M1NZM: The helm's four-frame allowance bounds bulk payload queued ahead of a keystroke to 128 KiB; this is not a
+  latency promise.
+
+**Tunnels**
+
+- R-37Z8X: The helm, never the supervisor, picks an accepted tunnel connection's destination (from its own recipe
+  snapshot) and its channel id, or refuses the acceptance.
+- R-8GDN4: Accepted tunnel connections are capped at 64 on each side: a supervisor-wide budget whose excess sockets
+  close at once, and an independent helm permit pool held from event ingress.
+- R-FFT4P: Session-authenticated peers cannot claim tunnel ports or manage either kind of relay.
+- R-NY8B8: The tunnel claim and accept messages and directional EOF require a protocol bump.
+
+**Downloads**
+
+- R-5NSZ7: Downloads use the upload's chunk size and credit window reversed; acknowledgements are cumulative, monotonic
+  and never exceed the bytes sent.
+- R-99B7G: Download frames share a bounded bulk writer queue drained after terminal and control traffic; the connection
+  reader never waits on a download's consumer.
+- R-M53EJ: A helm-side guard owns a download from before Begin through EOF; dropping it retires any pending admission
+  and sends Abort, and connection death reports failure.
+- R-7K7FY: Download channel ids stay reserved for the connection's lifetime, including against attachment and upload
+  reuse.
+- R-PRFPG: Downloads on the supervisor wire have no upload staging, publication phase, admission cap or progress timer.
+- R-MCZDY: Session-authenticated connections cannot stat or read files.
+
+## Rules
+
+### R-7NBWR: One host-access representation
+
+Both supervisor transport and provisioning resolve through one host-access representation. Its remote route is either an
+SSH destination and access, or Podman exec through a local or SSH base route.
+
+enforced_by: review
+
+### R-231M2: One remote-command constructor
+
+Credential delivery, installation, builder shells and preparation all use the same remote-command constructor (R-Y082R).
+
+enforced_by: review
+
+### R-YFKMM: Routes are resolved per attempt
+
+Each attempt resolves the host's route from the store, joining the current place row. An SSH command that earlier
+discovery or a place check already prepared may still use its old path (R-XRANJ).
+
+enforced_by: test:/crates/farhelm-helm/src/access.rs::container_access_joins_the_current_place_destination
+
+### R-3GXKQ: Builders and preparers take the provider's route
+
+Those machines have no registered host row, so their route comes from the provider.
+
+enforced_by: review
+
+### R-52NYZ: The plan keeps the SSH-case spelling
+
+A wire-compatibility constraint: provisioning's remote target keeps the existing serialized spelling of its SSH case in
+confirmation plans.
+
+enforced_by: review
+
+### R-A4PAR: Podman layers on the same transport
+
+Podman routes add a local or SSH-nested exec pipe to this same helm-supervisor transport (the disposable-environment
+providers are in the environments-containers part). The SSH sharing, authentication and framing rules of this module
+continue to apply to the SSH layer. Container routes share the child-process connection's diagnostic handling (R-YAGP2).
+
+enforced_by: test:/crates/farhelm-helm/src/access.rs::local_and_nested_exec_preserve_each_argv_layer,
+test:/crates/farhelm-helm/src/manager.rs::local_container_exit_does_not_claim_an_ssh_failure, review
+
+### R-SKG2F: The user's ssh binary, shared
+
+Beyond R-6DKB4 and R-R70J7 (transport and provisioning ride the user's own SSH access and config): the helm shells out
+to the user's `ssh` binary (tokio::process) with connection sharing (`ControlMaster`, `ControlPersist`). R-Q6J97 says
+why it is not replaced by a library.
+
+Why: interactive latency stays low and reconnects are cheap.
+
+enforced_by: review
+
+### R-07TAA: Connection overrides win over the config
+
+Beyond R-R70J7 (the config governs only reaching and authenticating to the host): every ssh invocation carries `-o`
+overrides (`CONNECTION_OVERRIDES` in `crates/farhelm-helm/src/ssh.rs`) for agent, X11 and port forwarding,
+`RemoteCommand`, `RequestTTY` and `PermitLocalCommand`, which win over the config file. They set an OpenSSH 7.6 floor on
+the helm machine. Settings whose override keywords are newer (`SessionType`, `StdinNull`, `ForkAfterAuthentication`, all
+8.7) are left alone rather than break older ssh. `ClearAllForwardings` leaves ProxyJump working, because the jump runs
+as its own `ssh -W` child; that was checked with a real connection through a jump on localhost.
+
+enforced_by: test:/crates/farhelm-helm/src/ssh.rs::every_connection_overrides_forwarding_and_the_remote_command, review
+
+### R-J37MS: The option terminator precedes the destination
+
+The ssh argv puts its option terminator (`--`) before the destination, and that placement is a security boundary rather
+than a style choice: a destination is user-supplied text, and one shaped like `-oProxyCommand=...` is read by OpenSSH's
+own option parser and executed locally (a command injection with no ssh connection involved at all) for as long as the
+terminator sits anywhere after it. The argv ordering is the actual guard, since it also covers callers that never go
+through the registry (R-X2H20 is the friendlier second line).
+
+enforced_by: test:/crates/farhelm-helm/src/ssh.rs::ssh_args_terminate_options_before_the_destination,
+test:/crates/farhelm-helm/src/ssh.rs::oneshot_args_never_share_and_keep_the_terminator_before_the_destination,
+test:/crates/farhelm-helm/src/ssh.rs::both_shared_connections_build_the_same_argv_apart_from_the_socket
+
+### R-X2H20: Option-shaped destinations are refused at registration
+
+The registry refuses option-shaped destinations when they are registered, so the user gets a clear error rather than a
+puzzling ssh failure.
+
+enforced_by: test:/crates/farhelm-helm/src/store.rs::option_shaped_destinations_are_refused_at_both_entry_points
+
+### R-QT6FT: The remote end is `farhelm internal stdio`
+
+The stdio proxy connects to the supervisor's Unix socket, which is the supervisor's connection doorway.
+
+enforced_by: review
+
+### R-FY6S1: The innermost command
+
+The configured remote Farhelm program setting is not a place for the Podman wrapper.
+
+enforced_by: review
+
+### R-6E396: The environment stdin deadline
+
+Beyond R-D7275 (ordinary SSH hosts have no input-silence deadline) and R-GFD8X (environment connections use a two-minute
+input-silence limit with a 30-second heartbeat): the remote `internal stdio` proxy has no input deadline by default.
+Every environment stdio route passes `--stdin-idle-limit-secs 120` unconditionally, using the common host-access
+decision, and emits the existing 30-second heartbeat; the supported environment helper has that option. Ordinary SSH
+argv keeps its default, with no input deadline.
+
+Why: killing a Podman exec client does not reliably end its in-container process, so the helper's own stdin watchdog
+supplies the bound.
+
+enforced_by: test:/crates/farhelm-helm/src/ssh.rs::tensorlake_stdio_always_passes_the_idle_option,
+test:/crates/farhelm-helm/src/access.rs::environment_stdio_is_unconditional_and_inner_exec_is_quoted, review
+
+### R-0NXFM: Two shared masters per host
+
+Beyond R-S63TE (two shared connections per SSH host, one for sessions and one for setup and updates): the long-lived
+supervisor connection's master socket is the helm's state directory plus OpenSSH's own `%C` (a hash of the resolved
+host, port and user) and nothing else, and every provisioning step rides a second master at the same directory plus
+`p%C`. The split is unconditional, so both paths run on every host; on an ordinary host it costs one more login when
+provisioning starts with no provisioning master open.
+
+Why: every ssh command is one session on its master; on a host whose sshd allows one session per connection, a single
+shared master would spend that session on the supervisor connection and refuse every provisioning command, and OpenSSH's
+fallback to a fresh connection cannot succeed under `BatchMode` where every new login needs interactive approval.
+
+enforced_by: test:/crates/farhelm-helm/src/ssh.rs::the_supervisor_connection_and_provisioning_use_different_sockets,
+test:/crates/farhelm-helm/src/ssh.rs::both_shared_connections_build_the_same_argv_apart_from_the_socket
+
+### R-G3SZD: Where a socket cannot fit
+
+Common ground: provisioning's socket name is one character longer than the supervisor's, and each connection decides its
+own fit. Where a socket cannot fit, or the state path contains a literal `${` (which OpenSSH would expand even inside
+the quoted `ControlPath`), that connection runs with connection sharing explicitly off (`ControlMaster=no`,
+`ControlPath=none`) instead of failing; such a connection cannot sign in interactively (R-Q7XMP).
+
+open-question: I0283.4 says "The supervisor socket fits the Unix socket limit for the usernames [P0694.1] supports on
+Linux and most of them on macOS", falling back to unshared connections where it does not fit. P0694.1 says "Usernames of
+up to 20 characters must work on Linux and macOS with Farhelm's default state directory locations ... including wherever
+Farhelm places sockets", and P0695.3 says "The shared socket's path must fit the operating system limit." Today, with
+the default state directory, the supervisor socket fits usernames up to 22 characters on Linux and 17 on macOS, and
+provisioning's up to 21 and 16; a longer username gets that connection unshared, so a 17-character macOS username has no
+shared provisioning master, and an 18- to 20-character one has neither shared master and no interactive sign-in. Is an
+unshared fallback for those usernames acceptable, or must both shared sockets fit for every supported username? The
+other side is R-6HYTC and R-VE1SC. Old precedence, not a resolution: P0694.1 and P0695.3 are in the old
+maintainer-confirmed decisions section, and under I0001.2 (now R-STXSN) the product spec governs observable behavior;
+both favour P0694.1's side, that usernames of up to 20 characters work wherever Farhelm places sockets.
+
+enforced_by: test:/crates/farhelm-helm/src/ssh.rs::sharing_is_used_where_the_socket_fits_and_turned_off_where_it_cannot,
+test:/crates/farhelm-helm/src/ssh.rs::each_shared_connection_decides_its_own_socket_fit,
+test:/crates/farhelm-helm/src/ssh.rs::literal_environment_references_disable_connection_sharing
+
+### R-G3NY6: Master keepalives
+
+On ordinary SSH hosts, both shared connections override `ServerAliveInterval` to 15 seconds and `ServerAliveCountMax` to
+3. The master probes the host over the encrypted connection so it can exit after about a minute of silence, even while
+its local control socket still responds to checks. Tensorlake keeps its own 30-second interval.
+
+enforced_by: test:/crates/farhelm-helm/src/ssh.rs::the_supervisor_connection_and_provisioning_use_different_sockets,
+test:/crates/farhelm-helm/src/ssh.rs::tensorlake_access_adds_its_options_before_the_terminator
+
+### R-1F7R3: Masters from before the keepalives
+
+Known gap: a master opened before the keepalive overrides of R-G3NY6 keeps the options it was started with until it
+exits.
+
+enforced_by: review
+
+### R-9RGY3: Interactive sign-in leaves a master
+
+Beyond R-REZPK (session sign-in asks its questions through OpenSSH askpass): the sessions actor checks for a live shared
+socket before dialing. With no master on an ordinary SSH host, it starts an interactive client in its own process group,
+with `ControlMaster=auto`, `SSH_ASKPASS_REQUIRE=force` and one password attempt; a short remote command leaves the
+authenticated master behind. Other clients keep `BatchMode=yes`.
+
+enforced_by: review
+
+### R-Q7XMP: When sign-in cannot ask
+
+Container routes leave sign-in to the host owning the connection. A socket path that exceeds OpenSSH's limit or contains
+a literal `${` takes the unshared batch path, with no interactive sign-in. A connection or host check that fails before
+reaching the host names the state-directory constraint that prevented a prompt.
+
+enforced_by: test:/crates/farhelm-helm/src/ssh.rs::sharing_is_used_where_the_socket_fits_and_turned_off_where_it_cannot,
+review
+
+### R-MX1T3: The waiting stage and a frozen attempt
+
+Beyond R-K0SBY (after a cancelled, expired or failed sign-in the host shows Sign-in needed and waits for an explicit
+retry): the actor publishes the waiting stage while a question is open. Common ground: cancellation, expiry or failure
+after a question ends the attempt and freezes it until Retry, for as long as the helm keeps running.
+
+open-question: P0696.2 says that after a question is cancelled, expires or sign-in fails, the host "waits for an
+explicit retry"; I0294.3 says the attempt freezes "until Retry or startup", and I0524.2 (now R-SKZ9H's sign-in needed
+state) says "an explicit retry, an edit of the host's connection settings or a new helm starts another attempt". Today
+the freeze lives only in the running host actor: a restarted helm starts each host's actor active, so it tries the host
+again (and can ask again) without a separate Retry. Should helm startup retry such a host, or must it keep waiting for
+an explicit Retry? The other side is R-K0SBY; R-SKZ9H states only the common ground and defers here. Old precedence, not
+a resolution: P0696.2 is in the old maintainer-confirmed decisions section, and under I0001.2 (now R-STXSN) the product
+spec governs observable behavior; both favour waiting for an explicit retry.
+
+enforced_by:
+test:/crates/farhelm-helm/src/ssh_sign_in/tests.rs::cancellation_kills_the_owned_process_and_revokes_the_question,
+review
+
+### R-DZNEH: The Tailscale bit travels with the destination
+
+An ordinary SSH host row stores a `tailscale` bit, false by default. It travels with the destination: through the
+supervisor handshake's identity write guard, the container place check, and confirmation of a provisioning plan.
+
+enforced_by:
+test:/crates/farhelm-helm/src/provisioning.rs::tailscale_setup_plan_keeps_the_mode_and_refuses_a_stale_confirmation,
+review
+
+### R-4B4CD: Tailscale resolution per SSH boundary
+
+Beyond R-8NGCK and R-FQ3VN (the helm resolves a Tailscale host through Tailscale on its own machine and checks its key
+against Tailscale's advertised keys): enabling the bit makes each SSH boundary prepare its access from a bounded local
+`tailscale status --json` request. OpenSSH receives the resolved address and verifies the host key against an immutable,
+private known-hosts snapshot under the helm's state directory. OpenSSH still reads its config for credentials and ports.
+In Tailscale's userspace networking mode, OpenSSH reaches the peer through `tailscale nc`.
+
+enforced_by: test:/crates/farhelm-helm/src/ssh/tailscale.rs::finds_peers_by_ip_and_name,
+test:/crates/farhelm-helm/src/ssh/tailscale.rs::prepares_private_key_snapshots, review
+
+### R-B9B3D: A missing peer or key stops before SSH
+
+Beyond R-FQ3VN (an unverifiable Tailscale host gets an actionable error): a missing peer or a missing advertised key
+stops the connection or provisioning attempt before SSH runs.
+
+enforced_by: test:/crates/farhelm-helm/src/ssh/tailscale.rs::requires_one_node_with_a_key
+
+### R-HV1Q8: The Podman exec login environment
+
+Podman exec uses `-i`, the recorded login user, the home working directory, explicit HOME, USER and LOGNAME and
+`XDG_RUNTIME_DIR=/run/user/<uid>`, then `sh -c` for the script. A remote base route wraps that invocation in the
+ordinary SSH command.
+
+enforced_by: test:/crates/farhelm-helm/src/access.rs::local_and_nested_exec_preserve_each_argv_layer
+
+### R-SJP4K: Container channels ride the place host's master
+
+Exec channels for containers ride the place host's supervisor SSH master, preserving logins that need an interactive
+second factor.
+
+enforced_by: review
+
+### R-1PCRK: Nested releases leave the place host's masters
+
+Releasing a route's shared connections must never close the container host's SSH masters on behalf of a nested
+environment.
+
+enforced_by: review
+
+### R-HGS6F: The container host's session limit
+
+Known gap: sshd's default `MaxSessions` of ten shares the place host's master connection among the ordinary supervisor
+and environment channels. After a full master refuses a channel, OpenSSH can open another noninteractive login. Hosts
+that require interactive approval for each login therefore allow about ten concurrent container connections, with actual
+capacity depending on their configuration and other channels.
+
+enforced_by: review
+
+### R-3WMEJ: Naming the session limit
+
+When the fallback (second) login fails, the launch refusal or the connection unavailability names the container host's
+SSH session limit.
+
+enforced_by: test:/crates/farhelm-helm/src/manager.rs::nested_container_channel_refusal_names_the_place_host,
+test:/crates/farhelm-helm/src/provisioning/backend.rs::nested_setup_paths_preserve_mux_refusal_without_masking_remote_failure
+
+### R-PY2WX: The ssh child's stderr is relayed, never inherited
+
+The relay drains continuously (a full stderr pipe would wedge the child), caps each line, stops logging after a
+per-connection budget while still draining, and Debug-escapes what it does log.
+
+Why: inheriting is defensible for a single host the user started by hand, but for a registered host it hands a remote
+party a direct, unbounded write channel to the operator's terminal, escape sequences included.
+
+enforced_by: test:/crates/farhelm-helm/src/transport.rs::a_newline_free_stderr_flood_stays_bounded,
+test:/crates/farhelm-helm/src/transport.rs::observation_continues_after_the_warning_budget, review
+
+### R-GZX6D: Peer text in host-manager diagnostics
+
+The helm bounds and escapes diagnostic copies of peer text in the host manager, including identities in host connection
+traces, and session and tab identifiers in successful attachment traces. Identity checks and protocol operations use the
+original (unescaped) values.
+
+enforced_by: test:/crates/farhelm-helm/src/manager.rs::peer_text_bounds_and_escapes,
+test:/crates/farhelm-helm/src/manager.rs::a_hostile_error_message_is_bounded_escaped_and_logged_repeatedly, review
+
+### R-M7MR8: Noisy diagnostics
+
+Known gap: every failed attempt and refresh remains in the stderr trail, including a peer that returns the same error on
+every refresh. A collision check still emits one summary event for that refresh, rather than one event per colliding
+row. The SSH stderr relay's separate per-connection budget (R-PY2WX) still bounds which child lines it logs while it
+continues draining the pipe.
+
+enforced_by: test:/crates/farhelm-helm/src/manager.rs::a_hostile_error_message_is_bounded_escaped_and_logged_repeatedly,
+review
+
+### R-SGMFC: What a failure shows of stderr
+
+Failure display uses at most 128 raw bytes per stderr line, followed by the existing bounded, control-escaped
+normalization of the assembled diagnostic. Live Connecting detail carries only the closed stage vocabulary, never the
+current attempt's stderr.
+
+enforced_by:
+test:/crates/farhelm-helm/src/manager.rs::ssh_failure_tail_is_bounded_escaped_and_does_not_hide_the_io_error, review
+
+### R-V5KSH: Exit statuses before hello
+
+Before hello, natural SSH exit 255 identifies an SSH connection or login failure, 126 and 127 a remote Farhelm that
+could not be executed or found, and 75 Farhelm with no supervisor running: the diagnosis supplies the start command, or
+describes it when the shown command would not be exact (too long, or altered by the diagnostic's escaping). Other
+numeric statuses, including zero before hello, report a failed remote command.
+
+Known gap: an SSH server that loses exit statuses can leave this live connection with that generic failure detail.
+
+enforced_by: test:/crates/farhelm-helm/src/manager.rs::ssh_natural_exit_categories_preserve_the_remote_evidence
+
+### R-18MN3: No invented exit codes
+
+A missing status, a signal or a failed wait does not invent a numeric exit code. Already observed malformed or partial
+protocol data keeps its protocol diagnosis; an exit status does not replace it.
+
+enforced_by: test:/crates/farhelm-helm/src/manager.rs::ssh_unknown_termination_never_invents_an_exit_code,
+test:/crates/farhelm-helm/src/manager.rs::ssh_status_classification_does_not_mistake_midframe_eof_for_clean_close,
+test:/crates/farhelm-helm/src/manager.rs::ssh_failure_uses_the_highest_boundary_and_hedges_only_without_proof
+
+### R-WAPH7: An unmarked timeout stays uncertain
+
+Without a current connected marker, a timeout remains uncertain between connecting or logging in and an older remote
+that cannot report progress, unless this helm process already observed the marker for that host's current connection
+configuration. That knowledge is memory only, scoped to the existing destination, program and state-directory snapshot;
+a retarget does not borrow another endpoint's evidence.
+
+enforced_by:
+test:/crates/farhelm-helm/src/manager.rs::ssh_failure_uses_the_highest_boundary_and_hedges_only_without_proof,
+test:/crates/farhelm-helm/src/manager.rs::ssh_capability_is_reset_by_every_dial_coordinate,
+test:/crates/farhelm-helm/src/manager.rs::ssh_marker_publishes_live_hello_and_refines_the_next_unmarked_timeout
+
+### R-9T0QR: Hello outranks the marker
+
+A completed hello is stronger evidence than the independently scheduled stderr marker.
+
+enforced_by:
+test:/crates/farhelm-helm/src/manager.rs::ssh_failure_uses_the_highest_boundary_and_hedges_only_without_proof
+
+### R-58HTW: The last handle closes the transport
+
+Answer tasks hold writer senders of their own, so closing the client's sender alone cannot make a quiet connection reach
+EOF; the destructor therefore aborts its registered answer tasks and signals the existing reader and writer cancellation
+paths (R-01V2W).
+
+enforced_by: test:/crates/farhelm-helm/src/client.rs::dropping_the_last_client_handle_closes_the_transport,
+test:/crates/farhelm-helm/src/client.rs::dropping_the_last_client_with_a_pending_upcall_closes_the_transport
+
+### R-RMEXQ: Withdrawn connections close explicitly
+
+The manager retires a withdrawn connection itself: it must close while callers still retain obsolete handles, rather
+than waiting for final-owner cleanup.
+
+enforced_by: test:/crates/farhelm-helm/src/client.rs::retiring_a_connection_drains_a_request_the_queue_already_took,
+review
+
+### R-Y967T: Closing never cancels a started mutation
+
+Neither the final-handle close (R-58HTW) nor the manager's explicit retirement (R-RMEXQ) cancels a mutation that has
+started: only read-only answers are registered for abort.
+
+enforced_by: test:/crates/farhelm-helm/src/client.rs::a_started_mutation_finishes_after_its_connection_is_retired,
+test:/crates/farhelm-helm/src/client.rs::an_answer_spawned_into_a_retirement_never_runs
+
+### R-5G46G: Four answer slots per host connection
+
+Beyond R-EAHTC (a host's sessions can keep only a few cards waiting): the helm admits at most four agent answer tasks
+per host connection (`client::AGENT_ANSWER_SLOTS`), and a waiting request holds one. A host therefore has at most four
+cards up at once, and while it does, every other agent request from that host, listings included, is refused with the
+slots' ordinary "too many in flight" message.
+
+Why: four waiting requests from one host is already more than a user answers at once, and a separate cap would only move
+the refusal.
+
+enforced_by: test:/crates/farhelm-helm/src/client.rs::concurrent_agent_answers_are_capped_per_connection,
+test:/crates/farhelm-helm/src/client.rs::an_answers_slot_is_held_until_the_writer_sends_it
+
+### R-M1NZM: The bulk allowance ahead of a keystroke
+
+The four upload and relay enqueue permits (R-YRG4X) bound the bulk payload queued ahead of a keystroke to 128 KiB. This
+is no latency promise: bytes already accepted by the pipe, ssh or TCP buffers remain in flight.
+
+enforced_by: test:/crates/farhelm-helm/src/client.rs::a_control_frame_does_not_queue_behind_a_whole_upload_burst
+
+### R-37Z8X: The helm picks every tunnel destination
+
+Beyond R-DP4DG (recipe tunnels reach only destinations in the helm's recipe snapshot): `TcpTunnelAccepted` names only
+the claimed port and a connection-local accepted id. The helm selects a destination from its own recipe snapshot, dials
+it with a bounded timeout, and either sends `BeginAcceptedTcpRelay` with its own fresh channel id or refuses that
+acceptance. The supervisor never chooses a destination or a channel.
+
+enforced_by: review
+
+### R-8GDN4: Accepted connections are bounded on both sides
+
+A supervisor-wide 64-connection budget covers accepted sockets still waiting for an answer and active accepted relays;
+excess sockets close at once. The helm independently reserves one of its 64 permits at event ingress, keeping it through
+queued events, destination dialing and active relays.
+
+Why: so an untrusted supervisor cannot exceed the helm's bound.
+
+enforced_by:
+test:/crates/farhelm-helm/src/client/tcp_relays.rs::accepted_admission_cap_includes_queue_and_cancelled_pending_relay,
+test:/crates/farhelm-supervisor/src/service/tcp_relays.rs::host_cap_counts_pending_and_admitted_sockets_across_connections
+
+### R-FFT4P: Sessions cannot tunnel
+
+Session-authenticated peers cannot claim ports or manage either kind of relay (helm-initiated or supervisor-accepted).
+
+enforced_by:
+test:/crates/farhelm-supervisor/src/service/handlers.rs::restricted_dispatch_refuses_an_off_list_message_and_any_create,
+review
+
+### R-NY8B8: The tunnel messages are protocol-versioned
+
+These messages (`ClaimTcpTunnelPorts`, `TcpTunnelAccepted`, `BeginAcceptedTcpRelay`) and directional EOF (`TcpRelayEof`)
+require a protocol bump.
+
+enforced_by: review
+
+### R-5NSZ7: Download credit
+
+The helm's side of R-YQ1ZW and R-HPH6N. Download data uses the attachment upload's chunk size and credit window
+reversed. Acknowledgements are cumulative bytes consumed, monotonic and no greater than bytes sent.
+
+enforced_by: test:/crates/farhelm/tests/e2e/file_downloads.rs::stat_and_credit_paced_download_use_the_session_host,
+test:/crates/farhelm-supervisor/src/service/downloads.rs::credit_paces_read_and_growth_past_limit_fails
+
+### R-99B7G: Downloads queue behind terminal traffic
+
+The helm's side of R-NVBSA. Begin, data and end share a bounded bulk writer queue, drained after terminal and control
+traffic; the connection reader never waits for a download's consumer.
+
+enforced_by:
+test:/crates/farhelm/tests/e2e/file_downloads.rs::paused_download_allows_control_and_abort_allows_a_fresh_read, review
+
+### R-M53EJ: The download guard
+
+A helm-side guard owns routing and cancellation from before Begin is sent through EOF. Dropping it retires any pending
+admission reply entry and sends Abort, which need not produce a reply; connection death reports failure.
+
+enforced_by: test:/crates/farhelm-helm/src/client/downloads.rs::cancelled_download_eof_cleanup_retires_its_route,
+test:/crates/farhelm-helm/src/client/downloads.rs::cancelled_download_admission_retires_only_its_pending_request
+
+### R-7K7FY: Download channel ids are never reused
+
+Queued frames can outlive an aborted producer, so a download's channel id stays reserved until the connection ends. The
+production helm allocates each id only once.
+
+enforced_by: test:/crates/farhelm/tests/e2e/file_downloads.rs::queued_download_bytes_cannot_enter_a_reused_channel,
+test:/crates/farhelm-helm/src/client.rs::allocate_channel_fails_instead_of_recycling
+
+### R-PRFPG: No upload machinery for downloads
+
+enforced_by: review
+
+### R-MCZDY: Sessions cannot read files
+
+Beyond R-MCW64 (only the helm can ask the supervisor for file reads): session-authenticated connections remain behind
+the restricted operation allowlist and cannot stat or read files.
+
+enforced_by:
+test:/crates/farhelm-supervisor/src/service/handlers.rs::restricted_dispatch_refuses_an_off_list_message_and_any_create,
+review

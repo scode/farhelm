@@ -1,0 +1,576 @@
+# Launches: internals
+
+Rules for changing how the helm stores checkout configuration and trust switches, folds workspace trust into a launch,
+compiles each harness's argv, keeps the model and custom agent catalogs, stores templates, and keeps composer and
+repository history. Most of the code is in `crates/farhelm-helm/src/launches.rs`,
+`crates/farhelm-helm/src/checkout_config.rs`, `crates/farhelm-helm/src/workspace_trust.rs`,
+`crates/farhelm-helm/src/custom_agents.rs` and `crates/farhelm-helm/src/templates.rs`; composer history's tables live in
+the helm store (`crates/farhelm-helm/src/store.rs`, `crates/farhelm-helm/src/store/repository_history.rs`).
+
+## Summary
+
+**Checkout configuration storage**
+
+- R-0ME9H: Checkout settings are global with per-host overrides and a monotonically increasing revision; effective
+  settings are read in one SQLite snapshot.
+- R-C20VT: On adoption, checkout configuration stays with the registry row and history stays with the installation
+  identity.
+- R-5CHCC: Setup eligibility, destination preview and checkout creation use the same effective checkout settings for a
+  host.
+- R-SS01H: A session-owned host with no configured root uses `~`, expanded by the target supervisor.
+- R-2AWF0: Revision checks and frozen supervisor launch specs keep an accepted preparation and its retries on the
+  post-clone command accepted with it.
+- R-R7YAP: The serving future owns one serial three-second checkout-revision observer, started before readiness; a
+  change publishes fleet invalidations and a failed read keeps the last observation.
+- R-Q87WE: The revision watcher publishes invalidations for both HTTP and CLI checkout-configuration writes.
+- R-7D4TV: A fresh managed checkout freezes the whole resolved launch, trust included, in its create fingerprint.
+- R-CHPVY: The global `checkout_config.keep_spare` defaults to true for fresh and upgraded databases and is resolved
+  with root, hook and trust settings in one read, then frozen per create.
+
+**Trust switch storage**
+
+- R-VGJG0: The helm stores `checkout_config.claude_trust` (default false) and the nullable
+  `preferences.claude_trust_hint_dismissed`.
+- R-AWZFT: Retained checkout requests keep serializing `claude_trust` (a fingerprint input); new requests omit it and
+  the supervisor takes trust from the launch.
+- R-YW7E3: The Claude trust setting does not bump the checkout preview revision; its writes publish ordinary
+  invalidation hints.
+- R-RPWDP: Trust switch writes go through the configuration save-order funnel; dismissals use the sparse per-field
+  preference queue, with its pending-write overlays on fresh reads.
+
+**Workspace trust in a compiled launch**
+
+- R-XAPXM: The helm resolves trust settings into the agent selection before compiling, so the compiler stays pure.
+- R-X4VC4: The helm derives workspace trust when composing: disposable destinations enable it where the harness supports
+  it, other destinations use the agent's Settings switch.
+- R-416A7: Before enabling automatic trust, the helm checks Custom words for the harness's own trust options and, if it
+  finds one, omits its own trust argument (best effort; recognized forms in detail).
+- R-SQ1VK: Pi's trust classifier covers selections that carry Custom words; fresh structured Pi launches only offer
+  YOLO.
+- R-HZQNR: Codex trust compiles to a whole-argument marker the supervisor fills once any checkout has fixed the cwd;
+  omitted trust adds no Codex override.
+- R-NCWN2: Muse trust true adds `--trust-workspace`; false adds no flag and cannot undo trust granted by `--yolo` or
+  vendor settings (accepted gap).
+- R-K0V5Y: Pi trust true adds `--approve` and false adds `--no-approve`, independent of Pi's YOLO tool mode.
+- R-Q3STY: The trust-false compile branches remain only for old stored launches (plain Restart and Replace included);
+  new composition uses true or omits the field.
+- R-BK5AV: Antigravity trust true adds `--settings` with a canonical-directory JSON slot the supervisor fills, for plain
+  folders and managed checkouts alike.
+- R-72T7N: For Antigravity the compiler puts the trust option and the conversation selector before a bare `--`.
+- R-B6R2W: Editing a stored launch's trust choice keeps its literal Custom tail and the selector placement already saved
+  for that session.
+
+**Per-harness compilation**
+
+- R-YC8TH: OpenCode is structured-only: a verified Zen catalog, an omitted model means its configured default, bare
+  custom names become `opencode/<model>`, and YOLO is `--auto`.
+- R-BW4QS: OpenCode has an empty effort vocabulary, the generic activity classifier and no resume template, so Farhelm
+  claims no effort or conversation-lifecycle contract for it.
+- R-S701A: Cursor maps to the Generic kind with no resume or capture, launches `cursor-agent` and uses `--model` only;
+  the UI discloses the missing tracking and Resume.
+- R-KAHKF: Bash and Zsh run `bash`/`zsh` from PATH after the ordinary launch setup; their Farhelm argument slot stays
+  empty and they get no resume command or agent option.
+- R-EQPCN: Grok's dedicated agent kind keeps its ownership policy across helm and supervisor storage; status comes from
+  the generic classifier and conversation capture from its reporter.
+- R-YPZ4N: Antigravity launches `agy` with optional `--model`/`--effort`, new requests default to `--mode auto`, YOLO is
+  `--dangerously-skip-permissions`, Custom uses the submitted words, and named starts and Restart use `--conversation`.
+- R-Y5W0R: An explicit OMP model compiles to `omp --provider openrouter --model <id>` with the ID as one verbatim argv
+  element; an omitted model passes no model or provider flag (accepted gap in detail).
+- R-RW6WD: An omitted OMP permission means Guarded for new launches; older stored OMP launches without one keep their
+  historical YOLO meaning.
+- R-DQ8F0: Muse's resume command adds `resume {conversation}`, keeping the composed permission flags and wrapper prefix.
+- R-JXPGW: Older stored Muse agent launches gain hooks through their existing `{farhelm_args}` but keep their missing
+  resume command and offer `NoResumeCommand` until recreated; there is no backfill or migration.
+
+**Named starts**
+
+- R-5JQT6: The helm validates a named selector with the supervisor's ID and token checks and fills the ordinary resume
+  templates through `fill_slots`, without parsing captured locator provenance.
+- R-DV4XK: Muse named starts use its ordinary `resume <uuid>` template; a Muse fallback suffix remains only for older
+  stored launches with no resume command.
+- R-96WEK: Cursor and OpenCode get one-time named-start suffixes in the helm only (`--resume`, `--session`); their
+  ordinary resume stays absent.
+- R-XZ82Q: Exhaustive per-harness facts say whether a named start is offered, takes a session file and can report
+  afterwards; labels stay in the UI composer.
+- R-VFZYM: A custom agent's named start takes the one-time `AgentVerb::Create.conversation` selector and the same resume
+  flag as its stored resume argv.
+
+**The model catalog**
+
+- R-KPES3: When a family gets a new model, move the latest marker to it on that harness and keep the previous row and
+  its efforts; removing an obsolete ID is an explicit catalog edit.
+- R-T25SQ: Model-only templates and CLI flag edits fold against the whole catalog: a foreign latest model reserves its
+  spelling, a foreign older one stays usable as a custom spelling.
+
+**Custom agent catalog**
+
+- R-BRQ2H: Custom agent registrations are keyed by a never-reused `registration_seq`, so a registration deleted and made
+  again under the same `id` is a different row.
+- R-AM9K5: The helm drops a legacy `custom` key from the wrapper-prefix map when it reads the map and when it next
+  writes it.
+- R-5F6K3: The remembered-prefix write is fenced on the launch's registration (ID plus `registration_seq`); a deleted or
+  re-registered agent's late launch updates nothing.
+- R-N6NV5: A lost-reply acceptance of a fresh-checkout create compiles nothing, so it remembers no custom agent prefix.
+- R-68J0J: Helms older than schema 103 refuse a database at that schema.
+
+**Templates storage**
+
+- R-ZRHPM: Each template is one row of helm.db's `launch_templates` table: a unique name and its fields as one
+  `TemplateFields` JSON value.
+
+**Composer history**
+
+- R-6AHDZ: Composer history is one 100-record unique-create window per host installation; each accepted session ID
+  enters it once, agent or command launch, and suggestions are projections of the surviving rows.
+- R-4G3AJ: Folder suggestions are bounded separately, at 100 canonical destinations.
+- R-VBKH2: Records sort by `creation_seq` until a sequence-less legacy record enters, which switches the whole partition
+  and its cutoff to `(created_at, session_id)` order.
+- R-2BTA1: The eviction cutoff stores the full active key and creation time, plus, from the start, a monotonic
+  timestamp/ID frontier that a later legacy switch uses.
+- R-V8Z0H: An evicted identity never reappears: a new legacy create that sorts behind an evicted clock-ahead row is
+  refused, and replays stay rejected after eviction and reopen.
+- R-P31HZ: Adoption purges every composer history partition of the host that does not match the new recorded identity,
+  in the identity-change transaction.
+- R-MBK41: Each structured launch stores its accepted canonical destination beside the submitted spelling; browse may
+  refine legacy unknown paths but never an accepted-create destination.
+- R-S3MJX: Only the helm's bounded create-admission transaction records an accepted repository; a peer's display
+  metadata cannot supply one.
+- R-FHEFS: A fresh checkout keeps its actual cwd in history for diagnostics only; the folder-suggestion projection skips
+  it.
+- R-SDCQG: Structured recent setups group by destination kind, canonical repository and the complete agent selection,
+  ignoring a checkout's ephemeral cwd.
+
+**Repository history**
+
+- R-8RHAP: The helm-wide repository history is bounded; new entries need a user-initiated checkout, follow create
+  admission order, and survive host removal and adoption.
+- R-V97RC: Later creates inside an existing session-owned environment (Replace, an agent's create) record no history.
+
+## Rules
+
+### R-0ME9H: Global settings, host overrides and a revision
+
+Beyond R-CNYS2 (checkout settings are global with per-host overrides): the revision increases monotonically and the
+effective settings are read in one SQLite snapshot.
+
+enforced_by: test:crates/farhelm-helm/src/checkout_config.rs::checkout_host_overrides_win_per_field_while_null_inherits,
+test:crates/farhelm-helm/src/checkout_config.rs::checkout_revision_bumps_only_on_real_changes_seen_from_a_second_connection,
+test:crates/farhelm-helm/src/checkout_config.rs::checkout_config_snapshot_reads_one_consistent_view
+
+### R-C20VT: What adoption keeps where
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::retargeted_host_starts_with_empty_create_history, review
+
+### R-5CHCC: One effective configuration per host
+
+enforced_by: review
+
+### R-SS01H: A session-owned host's default root
+
+Beyond R-04S18 (a session's own sandbox or container uses its configured checkout folder, with its home as the
+fallback): with no configured root the helm sends `~`, and the target supervisor expands it. A session-owned host is a
+session's own sandbox or container.
+
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_recipe_checkout_uses_its_environment_home_without_setup
+
+### R-2AWF0: An accepted preparation keeps its command
+
+Beyond R-M0BRM (configuration changes affect new attempts, not an accepted attempt or its retries): this holds even if
+the post-clone setting changes after the preparation was accepted.
+
+enforced_by: review
+
+### R-R7YAP: The checkout revision observer
+
+The observer is initialized before readiness and HTTP serving, and reads serially. The code documents the loop's
+ownership and failed-read behavior on `watch_revision` in `crates/farhelm-helm/src/checkout_config.rs`.
+
+enforced_by:
+test:crates/farhelm-helm/src/checkout_config.rs::checkout_revision_feed_observes_external_changes_and_preserves_failed_reads,
+review
+
+### R-Q87WE: HTTP and CLI writes are both observed
+
+Beyond R-R7YAP: the same watcher covers writes made through the checkout-config command, which never pass through the
+HTTP handlers.
+
+enforced_by:
+test:crates/farhelm-helm/src/checkout_config.rs::checkout_revision_feed_observes_external_changes_and_preserves_failed_reads,
+review
+
+### R-7D4TV: A fresh checkout freezes its whole launch
+
+Beyond R-Q301Y (an accepted fresh-checkout retry keeps its original trust choice): the freeze uses the existing create
+fingerprint and covers the whole resolved launch.
+
+enforced_by: review
+
+### R-CHPVY: The keep-spare setting
+
+Beyond R-JC0B6 (each create freezes the spare switch with the root and post-clone command): the default is a constrained
+true for fresh and upgraded databases, the configuration snapshot resolves it with the checkout root, hook and trust
+settings in one read, and the create constructor copies it into the retained payload.
+
+enforced_by:
+test:crates/farhelm-helm/src/checkout_config.rs::spare_schema_upgrade_defaults_on_and_preserves_a_saved_opt_out,
+test:crates/farhelm-helm/src/checkout_config.rs::checkout_config_snapshot_reads_one_consistent_view
+
+### R-VGJG0: Claude trust storage
+
+enforced_by: test:crates/farhelm-helm/src/checkout_config.rs::claude_trust_schema_upgrade_and_persistence
+
+### R-AWZFT: Retained checkout requests keep the Claude trust field
+
+`ResolvedGithubCheckout` carries a `claude_trust` bool beside `post_clone`. Retained requests still serialize it,
+because the value is part of their create fingerprints. New requests omit it, and the supervisor takes the trust choice
+from the launch.
+
+enforced_by: review
+
+### R-YW7E3: Claude trust and the preview revision
+
+The setting changes no destination. Both its write and the sparse dismissal patch publish ordinary invalidation hints.
+
+enforced_by: test:crates/farhelm-helm/src/checkout_config.rs::claude_trust_http_setting_and_shared_hint_contract, review
+
+### R-RPWDP: How trust settings are written
+
+enforced_by: test:crates/farhelm-helm/src/checkout_config.rs::cancelled_trust_saves_still_publish_the_committed_choice,
+review
+
+### R-XAPXM: Trust is resolved before compilation
+
+The helm resolves the workspace-trust settings into the agent selection for any directory before compiling, and the
+compiler reads no settings (R-NZB2S).
+
+Why: so the YOLO guard can reproduce a launch exactly.
+
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::create_normalizes_workspace_trust_at_destination_dispatch,
+review
+
+### R-X4VC4: Where workspace trust comes from
+
+Beyond R-3WWNF (trust for Codex, Muse and Pi comes from the destination policy and off-by-default Settings switches):
+the helm derives `workspace_trust` while composing. It captures session ownership together with the destination
+connection, or knows the destination is disposable before approving a recipe launch.
+
+enforced_by: test:crates/farhelm-helm/src/workspace_trust.rs::disposable_launches_grant_each_supported_harness_trust,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_persistent_sandbox_uses_its_workspace_trust_setting
+
+### R-416A7: Custom trust options suppress automatic trust
+
+The check looks at the Custom option words before a bare `--`. It recognizes Antigravity `--settings` and
+`--settings=...`; Pi `--approve` and `--no-approve`; and Codex `-c` or `--config` assignments to the `projects` table,
+to one project's inline table, or to a dotted project `trust_level` key. When it finds one, the resolved selection omits
+Farhelm's own trust argument and the approval card omits its trust indicator.
+
+Accepted gap: the check is best effort; Custom words outside these forms are not detected.
+
+enforced_by: test:crates/farhelm-helm/src/workspace_trust.rs::codex_custom_trust_option_suppresses_automatic_trust,
+test:crates/farhelm-helm/src/launches.rs::custom_trust_detection_respects_option_boundaries,
+test:crates/farhelm-helm/src/workspace_trust.rs::antigravity_trust_preserves_custom_settings_and_positional_words
+
+### R-SQ1VK: Pi's trust classifier
+
+enforced_by: review
+
+### R-HZQNR: Codex trust
+
+Codex trust true and false compile to whole-argv config markers. The supervisor fills the marker at the shared spawn
+seam, after any GitHub checkout has fixed the final cwd, with a trusted or untrusted project override; the cwd is quoted
+as a TOML key and resolved on the target host.
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::workspace_trust_compiles_only_for_supported_harnesses, review
+
+### R-NCWN2: Muse trust
+
+Accepted gap: trust false cannot undo trust that comes from `--yolo` or from Muse's own vendor settings.
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::workspace_trust_compiles_only_for_supported_harnesses
+
+### R-K0V5Y: Pi trust
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::workspace_trust_compiles_only_for_supported_harnesses
+
+### R-Q3STY: Trust-false branches are for old launches
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::stored_trust_replacement_preserves_historical_nontrust_words,
+test:crates/farhelm-helm/src/sessions_tests.rs::plain_replace_retains_stored_workspace_trust_and_historical_words
+
+### R-BK5AV: Antigravity trust
+
+Where trust follows the Settings switch, it applies to structured launches in plain folders as well as in managed
+checkouts. The supervisor resolves the directory when it fills the slot.
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::workspace_trust_compiles_only_for_supported_harnesses, review
+
+### R-72T7N: Antigravity options stay before `--`
+
+enforced_by:
+test:crates/farhelm-helm/src/launches.rs::antigravity_custom_delimiter_keeps_both_conversation_selectors_in_options
+
+### R-B6R2W: Editing a stored trust choice
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::stored_trust_replacement_keeps_custom_words_and_command_launches,
+test:crates/farhelm-helm/src/workspace_trust.rs::antigravity_trust_accepts_the_historical_custom_resume_boundary
+
+### R-YC8TH: OpenCode
+
+Beyond R-5Y3MN (for an explicit OpenCode model, Farhelm suggests seven `opencode/` Zen models): OpenCode is a structured
+harness only, and its release catalog holds verified Zen model IDs.
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::opencode_default_and_explicit_zen_model_keep_distinct_argv,
+test:crates/farhelm-helm/src/launches.rs::opencode_custom_qualification_preserves_one_literal_argument
+
+### R-BW4QS: What Farhelm does not claim for OpenCode
+
+Beyond R-Y8VWY (OpenCode offers no effort choices) and R-ZMSBZ (OpenCode has no hooks, conversation capture or resume):
+these are deliberate.
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::opencode_refuses_an_unsupported_effort, review
+
+### R-S701A: Cursor
+
+Beyond R-HPYP7 (Cursor launches without conversation tracking or Resume): the structured harness maps to the existing
+Generic integration kind, with no resume template or capture machinery, and has no separate effort flag. The UI keeps
+the Cursor harness in launch intent.
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::cursor_launches_preserve_intent_without_conversation_integration
+
+### R-KAHKF: Bash and Zsh
+
+Beyond R-XSBCZ (shell sessions): both harnesses use the Generic kind. The compiler leaves the Farhelm argument slot in
+the stored launch, and the Generic integration supplies no arguments there.
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::shell_launches_compile_to_plain_programs_with_no_permission_mode
+
+### R-EQPCN: Grok's agent kind
+
+Beyond R-4JAN2 (Grok has conversation-identity integration): the configured reporter supplies ownership-proven
+conversation capture.
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::grok_compiles_native_launch_and_resume_template, review
+
+### R-YPZ4N: Antigravity
+
+Beyond R-BEGHB (Antigravity's flags): both named starts and Restart use `--conversation {conversation}` with a literal
+ID.
+
+enforced_by:
+test:crates/farhelm-helm/src/launches.rs::antigravity_catalog_and_compiler_preserve_model_effort_and_conversation
+
+### R-Y5W0R: OMP models
+
+Beyond R-4DPD7 (OMP's models): OMP is a structured harness only at launch time, and its release catalog holds the same
+OpenRouter model IDs as Pi's. Naming the provider makes the provider intent explicit; a literal custom ID stays one argv
+element and is stored verbatim.
+
+Accepted gap: provider qualification does not promise literal upstream routing for unknown IDs. OMP's own resolution
+still applies alias, fuzzy and `:suffix` interpretations to the ID it receives, as
+`website/src/content/docs/docs/agents/omp.md` documents.
+
+enforced_by:
+test:crates/farhelm-helm/src/launches.rs::omp_compiles_its_native_openrouter_contract_with_an_explicit_approval_mode,
+test:crates/farhelm-helm/src/launches.rs::omp_vocabulary_is_closed_and_model_optional
+
+### R-RW6WD: OMP's omitted permission
+
+Beyond R-Z7D9B (OMP's permission choices).
+
+enforced_by:
+test:crates/farhelm-helm/src/launches.rs::omp_compiles_its_native_openrouter_contract_with_an_explicit_approval_mode,
+review
+
+### R-DQ8F0: Muse's resume command
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::every_agent_type_composes_start_and_resume_with_farhelm_args,
+review
+
+### R-JXPGW: Older Muse launches
+
+Such launches derive the Muse kind from their saved harness and gain hooks at their next start.
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::older_muse_launches_keep_named_start_without_backfilling_resume
+
+### R-5JQT6: Validating and filling a named selector
+
+The named `conversation` is checked with the supervisor's existing ID and token checks, and the helm fills the existing
+ordinary resume templates through `fill_slots` (in `crates/farhelm-supervisor/src/agent_kind/mod.rs`).
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::named_start_refuses_flag_and_placeholder_inputs,
+test:crates/farhelm-helm/src/launches.rs::named_start_uses_resume_argv_without_storing_the_selector
+
+### R-DV4XK: Muse named starts
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::older_muse_launches_keep_named_start_without_backfilling_resume,
+test:crates/farhelm-helm/src/launches.rs::named_start_uses_resume_argv_without_storing_the_selector
+
+### R-96WEK: Cursor and OpenCode named starts
+
+Cursor's suffix is `--resume` and OpenCode's `--session`.
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::named_start_uses_resume_argv_without_storing_the_selector, review
+
+### R-XZ82Q: Named-start facts per harness
+
+These facts are answered per harness, in the places the per-harness map in
+`crates/farhelm-supervisor/src/agent_kind/mod.rs` names.
+
+enforced_by: review
+
+### R-VFZYM: A custom agent's named start
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::custom_agent_compiler_pins_the_wrapper_contract,
+test:crates/farhelm/tests/e2e/agent_listing_real_stack.rs::a_custom_named_start_uses_the_catalog_and_restarts_after_removal
+
+### R-KPES3: Adding a model to the catalog
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::each_catalog_family_has_one_latest_per_harness,
+test:crates/farhelm-helm/src/launches.rs::grok_family_keeps_the_older_id_and_uses_its_successor,
+test:crates/farhelm-helm/src/launches.rs::an_older_astra_keeps_its_efforts_and_custom_cursor_spelling
+
+### R-T25SQ: Folding models against the whole catalog
+
+An explicit harness uses its own row when it has one. A foreign latest model (another harness's latest) reserves its
+spelling, while a foreign older entry allows the same explicit custom spelling the harness accepted before that model
+was recognized. The GUI and the helm compiler apply the same rule to typed models and launches.
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::an_older_astra_keeps_its_efforts_and_custom_cursor_spelling,
+test:crates/farhelm-helm/src/launches.rs::shared_models_keep_owner_and_goose_modes_do_not_cross_harnesses, review
+
+### R-BRQ2H: Registrations are never reused
+
+The catalog is the strict `custom_agents` table: each row has a unique `id` that an edit never changes, a serialized
+definition and creation and update timestamps, keyed by `registration_seq`.
+
+enforced_by: test:crates/farhelm-helm/src/custom_agents.rs::schema_102_numbers_registrations_that_are_never_reused,
+test:crates/farhelm-helm/src/custom_agents.rs::the_catalog_keeps_registration_ids_stable
+
+### R-AM9K5: The legacy shared custom prefix
+
+Why: the registration the legacy key belonged to cannot be recovered.
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::a_legacy_shared_custom_wrapper_is_ignored_and_retired
+
+### R-5F6K3: The remembered prefix is fenced on the registration
+
+Beyond R-9ADRH (deleting a custom agent forgets its prefix, and a launch that finishes after its agent was deleted
+remembers nothing): `registration_seq` is `AUTOINCREMENT`. The helm reads it with the definition when it compiles the
+launch, and the update matches both the ID and that number. Deleting the row drops its prefix; a launch that finishes
+after its agent was deleted, or deleted and registered again under the same ID, updates nothing.
+
+Why: the ID alone cannot tell a re-registration from the original, `created_at` has one-second resolution, and SQLite
+reuses a plain rowid once the largest row is deleted.
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::deleting_a_custom_agent_forgets_its_wrapper_and_fences_late_launches
+
+### R-N6NV5: Lost-reply acceptances remember no prefix
+
+enforced_by: review
+
+### R-68J0J: The schema 103 fence
+
+enforced_by: review
+
+### R-ZRHPM: How templates are stored
+
+The table is `launch_templates` in `helm.db`; the fields are the JSON of `farhelm_proto::launcher::TemplateFields`, kept
+as one value rather than a column each.
+
+Why: a template is applied whole and never queried by field, and the set of launcher fields is the wire crate's to grow.
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::migrating_from_v37_adds_the_launch_templates_table, review
+
+### R-6AHDZ: One bounded create window
+
+The window is per host installation and holds 100 records. Agent-launch suggestions are projections of the surviving
+admission rows, so 100 later command launches evict an earlier agent-launch setup and remove its frequency weight.
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::create_history_admits_each_structured_session_once,
+test:crates/farhelm-helm/src/store.rs::raw_creates_evict_structured_projections_from_the_shared_window
+
+### R-4G3AJ: Folders are bounded separately
+
+Why: folders answer a different question; they stay useful after several sessions in the same place have left the create
+window.
+
+enforced_by: review
+
+### R-VBKH2: Durable admission order
+
+A record with `creation_seq` sorts by its sequence until a sequence-less record enters the partition. That accepted
+legacy record switches the whole retained partition and its cutoff to the protocol fallback `(created_at, session_id)`,
+where an equal timestamp sorts the lexically smaller session ID newer. No arrival counter or zero-valued synthetic
+sequence is used.
+
+Why: the switch avoids a pairwise "sequence when available" comparator, which could be non-transitive when clocks and
+sequence order disagree.
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::create_history_evicts_by_creation_sequence_before_arrival_order,
+test:crates/farhelm-helm/src/store.rs::legacy_observation_switches_mixed_history_to_timestamp_order,
+test:crates/farhelm-helm/src/store.rs::legacy_history_uses_timestamp_and_id_order_across_reopen,
+test:crates/farhelm-helm/src/store.rs::legacy_equal_timestamp_cutoff_uses_the_sql_id_direction
+
+### R-2BTA1: Both eviction frontiers are kept
+
+While sequence order is active the cutoff also keeps a separate timestamp/ID frontier for every eviction. A later legacy
+switch uses that monotonic fallback frontier rather than reinterpreting the timestamp on the latest sequence cutoff, so
+it never has to reconstruct one.
+
+Why: sequence order and wall-clock order can disagree.
+
+enforced_by:
+test:crates/farhelm-helm/src/store.rs::fallback_switch_rejects_a_clock_disordered_evicted_replay_after_reopen
+
+### R-V8Z0H: An evicted identity never reappears
+
+The frontier is deliberately conservative: after a clock-ahead row has been evicted, a newly observed legacy create that
+sorts behind it is refused even if it might fit among the rows currently retained. That refusal is the price of the
+guarantee.
+
+Why: an evicted identity must not reappear when the partition changes order.
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::evicted_create_replay_stays_rejected_after_reopen,
+test:crates/farhelm-helm/src/store.rs::fallback_switch_rejects_a_clock_disordered_evicted_replay_after_reopen
+
+### R-P31HZ: Adoption purges stale partitions
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::repeated_adoption_purges_all_retired_history_partitions
+
+### R-MBK41: Accepted destinations are never refined
+
+Folder history stays a bounded suggestion projection.
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::accepted_canonical_cwd_separates_folder_identity_from_display_path,
+test:crates/farhelm-helm/src/store.rs::legacy_folder_update_cannot_downgrade_a_proven_destination
+
+### R-S3MJX: Only admission records a repository
+
+A peer's display metadata is what a supervisor lists or reports.
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::repository_history_preserves_trusted_intent_and_replay_boundary
+
+### R-FHEFS: A fresh checkout's cwd is diagnostics only
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::repository_history_preserves_trusted_intent_and_replay_boundary,
+review
+
+### R-SDCQG: Grouping recent setups
+
+enforced_by: review
+
+### R-8RHAP: Helm-wide repository history
+
+The history is helm-wide, not per host.
+
+enforced_by:
+test:crates/farhelm-helm/src/store.rs::global_checkout_repository_history_uses_new_admissions_and_survives_host_removal,
+test:crates/farhelm-helm/src/store.rs::global_repository_history_survives_ordinary_create_aging_and_adoption,
+test:crates/farhelm-helm/src/sessions_tests.rs::only_user_checkouts_teach_global_repository_history
+
+### R-V97RC: Creates inside an environment record no history
+
+Why: such creates must not age the environment's original setup in the history.
+
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::only_user_checkouts_teach_global_repository_history,
+test:crates/farhelm-helm/src/sessions_tests.rs::an_agent_environment_create_updates_the_cache_without_teaching_history

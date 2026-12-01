@@ -1,0 +1,1202 @@
++++
+summary = "Discovery-first convergence of a supervisor installation on a machine (frozen plans behind one-use confirmation, action vocabulary, command status records, systemd and LaunchAgent contracts, remote uninstall, automatic updates, snapshot preparation) and the release trust boundary (payload sources, verification chain with the version in the signed comment, asset inventory, verification with the release ring)."
+depends = ["crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/store","crates/farhelm-helm/src/tensorlake","crates/farhelm-proto","crates/farhelm-proto/src/gui_api","crates/farhelm-supervisor"]
+wire_depends = ["crates/farhelm"]
+implements = ["hosts-provisioning","hosts-supported-setup","hosts-connection","durability-and-upgrades","environments-recipes","environments-sandbox-sessions","destructive-consent","security","tensorlake-hosts","hosts-ui","environments-credentials"]
+mixed = ["crates/farhelm-helm/src/provisioning"]
+
+[[owns]]
+path = "crates/farhelm-helm/src/provisioning.rs"
+tag = "permanent"
+reason = "module file beside its directory"
+
+[[owns]]
+path = "crates/farhelm-helm/src/provisioning/assets.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-helm/src/provisioning"
+
+[[owns]]
+path = "crates/farhelm-helm/src/provisioning/automatic.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-helm/src/provisioning"
+
+[[owns]]
+path = "crates/farhelm-helm/src/provisioning/backend.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-helm/src/provisioning"
+
+[[owns]]
+path = "crates/farhelm-helm/src/provisioning/command_status.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-helm/src/provisioning"
+
+[[owns]]
+path = "crates/farhelm-helm/src/provisioning/e2e.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-helm/src/provisioning"
+
+[[owns]]
+path = "crates/farhelm-helm/src/provisioning/farhelm-release-backup.pub"
+tag = "permanent"
+reason = "stays in crates/farhelm-helm/src/provisioning"
+
+[[owns]]
+path = "crates/farhelm-helm/src/provisioning/farhelm-release.pub"
+tag = "permanent"
+reason = "stays in crates/farhelm-helm/src/provisioning"
+
+[[owns]]
+path = "crates/farhelm-helm/src/provisioning/http.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-helm/src/provisioning"
+
+[[owns]]
+path = "crates/farhelm-helm/src/provisioning/installation.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-helm/src/provisioning"
+
+[[owns]]
+path = "crates/farhelm-helm/src/provisioning/macos.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-helm/src/provisioning"
+
+[[owns]]
+path = "crates/farhelm-helm/src/provisioning/payloads.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-helm/src/provisioning"
+
+[[owns]]
+path = "crates/farhelm-helm/src/provisioning/plan.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-helm/src/provisioning"
+
+[[owns]]
+path = "crates/farhelm-helm/src/provisioning/release_payloads.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-helm/src/provisioning"
+
+[[owns]]
+path = "crates/farhelm-helm/src/provisioning/service.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-helm/src/provisioning"
+
+[[owns]]
+path = "crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-helm/src/provisioning"
+
+[[owns]]
+path = "crates/farhelm-helm/src/provisioning/setup_sign_in.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-helm/src/provisioning"
+
+[[owns]]
+path = "crates/farhelm-helm/src/provisioning/snapshot_preparer.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-helm/src/provisioning"
+
+[[owns]]
+path = "crates/farhelm-helm/src/provisioning/ssh_stand_in.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-helm/src/provisioning"
+
+[[owns]]
+path = "crates/farhelm-helm/src/provisioning/tensorlake_backend.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-helm/src/provisioning"
+
+[[owns]]
+path = "crates/farhelm-helm/src/provisioning/uninstall_refusal.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-helm/src/provisioning"
+
+[[owns]]
+path = "crates/farhelm-helm/src/units.rs"
+tag = "move"
+reason = "systemd unit renderer; belongs in provisioning/"
+
+[[owns]]
+path = "crates/farhelm-helm/tests/fixtures/release/farhelm-aarch64-apple-darwin.tar.gz"
+tag = "permanent"
+reason = "the release verification chain on real bytes, signed permanently at 0.0.3, with refusal variants"
+
+[[owns]]
+path = "crates/farhelm-helm/tests/fixtures/release/farhelm-aarch64-unknown-linux-musl.tar.gz"
+tag = "permanent"
+reason = "the release verification chain on real bytes, signed permanently at 0.0.3, with refusal variants"
+
+[[owns]]
+path = "crates/farhelm-helm/tests/fixtures/release/farhelm-desktop-aarch64-apple-darwin.tar.gz"
+tag = "permanent"
+reason = "the release verification chain on real bytes, signed permanently at 0.0.3, with refusal variants"
+
+[[owns]]
+path = "crates/farhelm-helm/tests/fixtures/release/farhelm-x86_64-unknown-linux-musl.tar.gz"
+tag = "permanent"
+reason = "the release verification chain on real bytes, signed permanently at 0.0.3, with refusal variants"
+
+[[owns]]
+path = "crates/farhelm-helm/tests/fixtures/release/README.md"
+tag = "permanent"
+reason = "the release verification chain on real bytes, signed permanently at 0.0.3, with refusal variants"
+
+[[owns]]
+path = "crates/farhelm-helm/tests/fixtures/release/SHA256SUMS"
+tag = "permanent"
+reason = "the release verification chain on real bytes, signed permanently at 0.0.3, with refusal variants"
+
+[[owns]]
+path = "crates/farhelm-helm/tests/fixtures/release/SHA256SUMS.minisig"
+tag = "permanent"
+reason = "the release verification chain on real bytes, signed permanently at 0.0.3, with refusal variants"
+
+[[owns]]
+path = "crates/farhelm-helm/tests/fixtures/release/test-key.pub"
+tag = "permanent"
+reason = "the release verification chain on real bytes, signed permanently at 0.0.3, with refusal variants"
+
+[[owns]]
+path = "crates/farhelm-helm/tests/fixtures/release/variants/legacy-signature/SHA256SUMS.minisig"
+tag = "permanent"
+reason = "the release verification chain on real bytes, signed permanently at 0.0.3, with refusal variants"
+
+[[owns]]
+path = "crates/farhelm-helm/tests/fixtures/release/variants/other-version/SHA256SUMS"
+tag = "permanent"
+reason = "the release verification chain on real bytes, signed permanently at 0.0.3, with refusal variants"
+
+[[owns]]
+path = "crates/farhelm-helm/tests/fixtures/release/variants/other-version/SHA256SUMS.minisig"
+tag = "permanent"
+reason = "the release verification chain on real bytes, signed permanently at 0.0.3, with refusal variants"
+
+[[owns]]
+path = "crates/farhelm-helm/tests/fixtures/release/variants/two-member/farhelm-x86_64-unknown-linux-musl.tar.gz"
+tag = "permanent"
+reason = "the release verification chain on real bytes, signed permanently at 0.0.3, with refusal variants"
+
+[[owns]]
+path = "crates/farhelm-helm/tests/fixtures/release/variants/two-member/SHA256SUMS"
+tag = "permanent"
+reason = "the release verification chain on real bytes, signed permanently at 0.0.3, with refusal variants"
+
+[[owns]]
+path = "crates/farhelm-helm/tests/fixtures/release/variants/two-member/SHA256SUMS.minisig"
+tag = "permanent"
+reason = "the release verification chain on real bytes, signed permanently at 0.0.3, with refusal variants"
+
+[[owns]]
+path = "crates/farhelm-helm/tests/fixtures/release/variants/without-linux-aarch64/SHA256SUMS"
+tag = "permanent"
+reason = "the release verification chain on real bytes, signed permanently at 0.0.3, with refusal variants"
+
+[[owns]]
+path = "crates/farhelm-helm/tests/fixtures/release/variants/without-linux-aarch64/SHA256SUMS.minisig"
+tag = "permanent"
+reason = "the release verification chain on real bytes, signed permanently at 0.0.3, with refusal variants"
+
+[[owns]]
+path = "crates/farhelm-helm/units/farhelm-supervisor.service.in"
+tag = "permanent"
+reason = "canonical unit template kept as a reviewed file outside src/"
+
+[[owns]]
+path = "scripts/test-provision-centos.sh"
+tag = "permanent"
+reason = "the CentOS Stream 9 container harness that I0813 binds; repo tooling stays in scripts/"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "size"
+reason = "about 91 consumer rules over setup, Update, Uninstall, two service managers, prepared snapshots and release trust; splitting needs a module redesign"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "share"
+reason = "many one-line consumer rules whose details are short (often only a Beyond clause and tests); the summary runs over 29%"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "size"
+reason = "about 53 rules on transport, status records, service-manager mechanics, uninstall path checks and automatic sign-in; splitting needs a module redesign"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "share"
+reason = "many one-line rules whose details are short; the summary runs over 32%"
++++
+
+# Provisioning
+
+What the hosts UI, the helm's other modules, the supervisor, the Tensorlake host code, the desktop updater and the
+release process may rely on from the helm's provisioning: setting up, updating and uninstalling a supervisor on a
+machine, the service files it installs there, prepared sandbox snapshots, and where host payloads come from and why they
+are trusted. The user-facing promises are in the hosts-provisioning, hosts-supported-setup and tensorlake-hosts parts; a
+rule here that starts "Beyond R-..." adds to that product rule.
+
+## Summary
+
+**Plans and confirmation**
+
+- R-FPR86: Add and Update keep their concrete plan behind an opaque one-use confirmation id; planning only inspects, and
+  consuming the id revalidates the facts the plan relied on before any planned action.
+- R-4G4QQ: If Add or Update finds no answering supervisor on a Mac while revalidating, it repeats the desktop-app and
+  reach checks before any planned action.
+- R-1NQV8: A changed native target, home or launchd user fails revalidation; a new plan with those facts is needed.
+- R-JG3W4: When setup asks for confirmation, it shows the helm's ordered action descriptions in a numbered dialog and
+  consumes the plan id only on explicit confirmation; a saved choice to skip the question still applies (R-YPTV5).
+- R-0GMZM: Setup plans supply each path's home-relative spelling where available, the full host path, and the exact
+  plain-text confirmation.
+- R-GR876: The helm derives the dialog's entries and the progress entries from the same frozen action list; the UI never
+  supplies its own action wording.
+- R-YG39B: A remote Update consumes its plan automatically after the Update click, which is the authorization; the plan
+  stays single-use and the UI never replays a spent token.
+- R-2S9FC: Remote plans report binary upload and installation as separate actions, both digest-checked, from one staged
+  payload snapshot; local plans keep one install action.
+- R-XSPRK: Every Linux Add and Update plan has a `remove-bundled-tmux` step after starting or restarting the supervisor
+  and before connecting; it targets only the private lib directory's `tmux`, a failed removal only warns (R-01CAY), and
+  Mac plans have none.
+- R-TP5QY: A personal tmux server started from the bundled copy keeps running from the deleted file after its removal
+  (known gap).
+
+**Signing in before provisioning**
+
+- R-V13MW: Provisioning runs the same sign-in preflight against its separate setup master; Add's discovery, setup
+  planning and manual Update or Uninstall planning can answer with a pending attempt (HTTP 202).
+- R-MQHGT: The interactive sign-in task starts only if the 202 pending reply wins the route's reply deadline, so
+  detached work after a 504 never opens a question.
+- R-X5NMP: The GUI matches a setup attempt to its host or Add draft and repeats the same planning request once after a
+  successful socket check; the result grants no authority to provision.
+- R-B4PFN: Setup sign-in checks on the same registered entry and SSH route share one attempt, even when both callers
+  prepared first; the 202 names it so the manual caller can focus its question.
+- R-RF83A: Closing Add before a question appears cancels its setup check by attempt id; removing a host cancels its
+  detached setup, Update and Uninstall checks after the row deletion commits.
+- R-SWJ9D: A sessions sign-in question open during provisioning's Attach keeps its own deadline: Attach waits for it,
+  then gives the supervisor its ordinary 30 seconds; a cancelled or expired question ends the run with Sign-in needed.
+- R-XERNH: A confirmed manual run signs in again before revalidating or changing its host; automatic Update revalidates
+  in batch mode and may fail on an expired master without a second question.
+- R-NS3AP: A Tailscale mode edit waits up to five seconds for the host's route guard, retiring automatic-only checks
+  while a manually owned question stays answerable, and otherwise replies busy.
+
+**Locks and admission refusals**
+
+- R-320WH: An Update's confirmation does not wait: it takes the provisioning lock without waiting and is refused at once
+  while another operation holds it; the automatic update still waits.
+- R-HDW0V: Confirming setup for an existing entry takes its provisioning lock without waiting before saving paths or
+  reconciling its connection; a suspended host refuses before either.
+- R-C4QBW: Update and setting a host up again are refused for a host shown suspended, before probing and again before a
+  confirmed run's preflight; the panel offers neither then.
+- R-WP8W5: Setup and Update refuse a deleting environment before using their own connection, including when rechecking a
+  plan made before the seal.
+
+**Adding and re-registering hosts**
+
+- R-9W7KC: Only the Add host dialog marks its probe `new_entry` (with the optional alias); an unmarked probe converges
+  onto the existing row for its destination.
+- R-945YG: Set up again names the row and the destination shown at the click; a setup replayed after sign-in is refused
+  as stale if the row changed.
+- R-NDRWS: With the Add marker, the helm refuses an existing destination or an alias equal to any display name, at three
+  points (list in detail).
+- R-KT1WH: Destination and alias spellings are compared as given, without normalization.
+- R-PHV9M: Discovery records the resolved supervisor binary, state directory and identity together; Update starts from
+  those recorded coordinates, not from the standard layout.
+
+**Protocol skew and Update's refusals**
+
+- R-36WYV: A supervisor that answers the hello with a different protocol version is a distinct discovery outcome
+  (present, build known, no identity exchanged), not a probe failure.
+- R-DMXPN: On protocol skew, Add registers the host as discovered with an unknown identity; Update proceeds, carrying
+  the recorded identity forward unverified.
+- R-Z1TY7: The desktop's local discovery treats a protocol-skewed supervisor as answering: an ownership boundary,
+  whatever its version.
+- R-0AYHN: Any peer can send a wrong-protocol hello and so skip Update's identity checks; that cost is accepted within
+  the bounds in detail.
+- R-7CJSB: Update refuses a host whose supervisor reports a database schema newer than the helm's supervisor can open,
+  whatever the versions say; a host reporting no schema is not refused on this ground.
+- R-T6BVF: The below-floor refusal's recovery advice uses the probed program and data paths and says to remove only
+  Farhelm-owned files from a shared binary directory.
+
+**Automatic updates**
+
+- R-4VKET: Automatic remote-host updates are permitted when `auto_update_remote_hosts` is unset or true and the payload
+  source permits unattended use; a false saved after the schema 91 migration persists until cleared.
+- R-V7QP7: With a locally staged host build directory, automatic updates skip every host: the listener logs once at
+  startup, scans return before probing, and admission declines.
+
+**Installing on a host**
+
+- R-4V8Y6: Provisioning is discovery-first: it probes for a running supervisor with `farhelm internal stdio` before
+  proposing setup, and, when setup asks for confirmation (R-YPTV5), shows the full action list before touching the host.
+- R-0WK6P: On Linux, setup writes user-level systemd units, runs `systemctl --user enable --now`, and runs
+  `loginctl enable-linger` as an optional step it skips when that needs privileges.
+- R-9SSMC: Artifacts land under temporary names in their final flat directories and are renamed atomically; there are no
+  version directories or `current` symlinks.
+- R-K532M: A newly provisioned binary must accept whatever the old binary handed running sessions.
+- R-GK76R: Rerunning provisioning converges: identical payloads are skipped by hash, service files are written only when
+  their content differs, and matching content repairs mode drift.
+- R-RQ8NG: The supervisor state directory is private to its user (`0700`).
+- R-JSRGA: The shared SSH uploader sets `umask 077` before creating its temporary file, and its finishing command
+  applies the requested final mode.
+
+**The Linux supervisor unit**
+
+- R-ZD5TB: The supervisor runs no tmux; the provisioned unit names no tmux and its `PATH` is the Farhelm program's
+  directory, then `/usr/local/bin:/usr/bin:/bin`.
+- R-VBZGK: A supervisor unit written by an earlier release keeps setting `FARHELM_TMUX` until its next setup or Update;
+  the supervisor ignores it (known gap).
+- R-VN3V4: The unit uses `KillMode=process`, so restarting or stopping the supervisor never kills terminal hosts and
+  their sessions.
+- R-JDFW5: The unit sets `TimeoutStopSec=90` explicitly, so the orderly stop keeps its grace on a user manager with a
+  lowered default and the helm knows the number.
+- R-AHQVJ: The unit sets `UnsetEnvironment=FARHELM_SESSION_ID FARHELM_AGENT_ID FARHELM_TAB_ID`, so the kill sweep can
+  never target a supervisor the unit started.
+- R-FF6BP: Only supervisors started through the provisioned unit are protected from inherited session markers; the sweep
+  has no protected set (accepted).
+- R-K9ZR5: Uninstall's stop runs under the user manager's default stop timeout; a host that raised it can outlast the
+  helm's bound and fail the step into a retry (accepted).
+
+**The Mac LaunchAgent**
+
+- R-KXYW8: A remote Mac's service is `~/Library/LaunchAgents/io.farhelm.supervisor.plist` loaded into `user/<uid>` of
+  the SSH user; never a system daemon or a `gui/<uid>` job.
+- R-GGEHB: The plist sets `LimitLoadToSessionType=Background`, `RunAtLoad`, and `KeepAlive={SuccessfulExit=false}`
+  (restart after a failure, not after a clean exit).
+- R-PRQAD: The plist runs `farhelm supervisor run --state-dir` through `/usr/bin/env -u`, stripping the session markers;
+  arguments are XML strings, and `PATH` is the binary's directory, then Homebrew and system directories.
+- R-NX6ZY: The plist sets `AbandonProcessGroup=true`, so terminal hosts, agents and tab shells survive launchd replacing
+  or restarting the supervisor.
+- R-5Z512: Setup bootstraps an absent job; an already loaded job must name the planned plist and is kickstarted without
+  killing a running process.
+- R-WV8T7: The plist sets `ExitTimeOut` to 60 seconds, launchd's observed maximum, so the orderly stop is not cut short.
+- R-2XVNQ: A job loaded from an older plist keeps launchd's default `ExitTimeOut` until an Update reloads it, and that
+  Update stops it under the old timeout (accepted).
+- R-EM0JJ: A remote Mac's shutdown or reboot may wait for the supervisor's orderly stop; this was not measured
+  (accepted).
+
+**Uninstall**
+
+- R-SX9JE: Uninstall uses the plan machinery: `POST /api/hosts/{id}/uninstall` plans without a body and consumes the
+  plan id from a body, and the user confirms a numbered plan.
+- R-69HF6: Linux uninstall disables the unit, removes its file, reloads the user manager, stops the unit with its
+  terminal hosts, removes the lib directory, then forgets the host, in that order.
+- R-KZKK4: Mac uninstall removes the plist, boots out the frozen job and confirms it unloaded, stops the terminal hosts,
+  then removes the lib directory and forgets the host.
+- R-WV2G8: On a Mac, a stop failure or an unconfirmed terminal host keeps the lib directory and the host listed; the
+  kept-data note and retries are as on Linux.
+- R-HGJ51: Uninstall plans only the outstanding removals and treats finished work as a skip, so a failed run resumes
+  where it stopped with no process-local memory.
+- R-7AFVB: On Linux, a retry without a connection also needs the systemd unit not running (inactive or failed); probe
+  evidence alone is not enough. A Mac retry needs the job absent, a loaded job counting as active (R-C8FF5).
+- R-P5MAK: A host that is not connected is refused if an unusable supervisor answers; otherwise it needs positive
+  evidence that none answers and its unit file or plist already gone, with the service stopped as R-7AFVB and R-C8FF5
+  require.
+- R-3ZEX9: Uninstall's checks run at planning and again under the run's lock at confirmation, by planning again and
+  requiring the same plan.
+- R-K8PV2: A connected host needs a fresh, untruncated session list (a live round trip, never the cache) with no unended
+  session and no live tab (accepted gap in detail).
+- R-Y1A56: A connected host needs its supervisor service running (the Linux unit or the Mac's loaded job); a supervisor
+  started some other way is refused.
+- R-G0382: For a connected host, Uninstall requires the fresh probe to report exactly the recorded identity, a missing
+  one included.
+- R-ESM6M: The unit systemd loaded, or the plist launchd loaded, must be the planned service file after home
+  normalization and its same-file guard.
+- R-8QYT7: The probed binary must resolve inside the lib directory and the state directory must not; a path the host
+  cannot resolve refuses (exception in detail).
+- R-VJ59Q: Planning refuses Uninstall for a host whose state directory is not absolute.
+- R-HMDVC: Uninstall of a Tailscale host checks at confirmation that its access matches the peer inspected for the
+  proposal, and uses that access for every step.
+- R-8T5AV: The live session list may clear Uninstall only over a supervisor connection that opened with the same
+  Tailscale peer and policy.
+- R-2JS9V: Linux uninstall keeps its mountinfo mount check and refuses when it cannot read it; the ownership,
+  canonical-path and shared-directory permission rules apply on both platforms.
+- R-KKKEH: Mac uninstall's mount check is best effort: it rejects only a mount read unambiguously on or inside the lib
+  directory, so an ambiguously named nested mount goes undetected (known gap).
+- R-XFTKT: The helm keeps no result for a deleted host; the confirming client builds the success notice from the plan it
+  holds.
+- R-JB59X: Uninstall's host actions exist only over SSH: the local row is refused at planning, and the direct-local
+  executor answers them with an error.
+- R-7YS6V: Local `farhelm uninstall` keeps its separate scope and behavior; the remote uninstall rules do not apply to
+  it.
+
+**Prepared snapshots**
+
+- R-G5B1P: Snapshot preparation reuses ordinary payload resolution, staging and host-independent Add actions, and never
+  attaches a host.
+- R-4ABD7: The preparer requires boot-capable linger and persistent unit enablement; login-only setup is not enough for
+  a reusable snapshot.
+- R-VVXMD: After installation the preparer stops the supervisor with its unit left enabled, removes the whole state
+  directory and verifies that no state remains.
+- R-1QQ4J: The preparer clears and verifies `/etc/machine-id` before returning facts; any failure in preparation
+  prevents the checkpoint.
+- R-J8T4P: Each clone of a prepared snapshot starts with an empty supervisor state directory and mints its own identity;
+  there is no identity-reset operation.
+- R-GWV9V: Authentication inherited from a custom base stays in the prepared snapshot; prepared snapshots are not
+  claimed free of inherited credentials.
+
+**Payload sources and release trust**
+
+- R-XK3WH: Host payloads are not embedded in the helm; a release-shaped build downloads them on demand from its own
+  version's release on get.farhelm.io, verifies and caches them.
+- R-T4J80: The default payload download always names the provisioning helm's own version, so a provisioned host runs
+  exactly what that helm expects.
+- R-GJFFP: A release-shaped build of main (the development sentinel version) refuses to provision by default (R-J5HCF
+  gives the refusal's wording).
+- R-J5HCF: That refusal says it is an unreleased build and to start the app with `FARHELM_HELM_PAYLOAD_DIR` naming
+  payloads built from the same commit.
+- R-0RBHE: A developer build defaults to no payloads at all rather than to a download.
+- R-TNAMC: `FARHELM_HELM_PAYLOAD_DIR` selects an operator-staged directory, trusted without verification on any build
+  and the only path that skips verification; Update from it must be user-initiated.
+- R-6JSN8: The helm verifies its own version's release under R-5EK31 before provisioning;
+  `farhelm_helm::verify_signed_sums` is the one entry point for those checks outside the helm's own downloads.
+
+## Rules
+
+### R-FPR86: One-use plans
+
+Beyond R-WXT75 (remote updates use the same one-use plan mechanism): Add and Update both retain the concrete plan behind
+an opaque, one-use confirmation id. Planning is inspection-only; consuming the id revalidates the host and registry
+facts the plan relied on before the run executes its planned actions.
+
+enforced_by:
+test:/crates/farhelm-helm/src/provisioning.rs::positive_absence_returns_a_concrete_plan_without_touching_the_host,
+test:/crates/farhelm-helm/src/provisioning.rs::confirmed_update_rechecks_identity_before_mutation,
+test:/crates/farhelm-helm/src/provisioning.rs::update_route_plans_confirms_and_enforces_in_flight_exclusion
+
+### R-4G4QQ: A Mac with no supervisor is checked again
+
+Beyond R-CAMDZ (the final probe finding no supervisor checks again for the desktop app before writing to the Mac): the
+reach checks are repeated as well, before any planned action.
+
+enforced_by:
+test:/crates/farhelm-helm/src/provisioning.rs::confirmed_mac_provisioning_refuses_a_new_app_or_changed_target
+
+### R-1NQV8: Changed native facts need a new plan
+
+enforced_by:
+test:/crates/farhelm-helm/src/provisioning.rs::confirmed_mac_provisioning_refuses_a_new_app_or_changed_target
+
+### R-JG3W4: The numbered setup dialog
+
+Beyond R-KTTYS (before touching a host for initial setup, the helm states exactly what it will do and proceeds only on
+confirmation): the dialog shows the helm's own ordered action descriptions, numbered, and the plan id is consumed only
+when the user explicitly confirms. A saved choice to skip the setup question for later additions (R-YPTV5) still
+applies.
+
+enforced_by: review
+
+### R-0GMZM: Path chips and Copy plan
+
+Beyond R-7FTA7 (each path chip shows the home-relative spelling where available, the full host path on hover, and Copy
+plan copies the exact plain-text confirmation): the helm supplies each path's home-relative spelling where available and
+its full host path, and the exact plain-text confirmation.
+
+enforced_by: test:plan.rs::only_paths_within_the_host_home_get_tilde_spelling, review
+
+### R-GR876: One action list for dialog and progress
+
+Beyond R-R0M7T (the row and its hover use the helm's readable names for the plan's steps): the dialog entries and the
+progress entries are both derived from the same frozen action list.
+
+enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::update_confirmation_names_every_run_step_exactly,
+test:/crates/farhelm-helm/src/provisioning.rs::per_step_progress_and_feed_transitions_are_observable, review
+
+### R-YG39B: Update's click is the authorization
+
+Beyond R-WXT75 (an Update click or the enabled automatic-update setting authorizes the update without a confirmation
+prompt): the wire keeps the same single-consumption authority either way.
+
+enforced_by:
+test:/crates/farhelm-helm/src/provisioning.rs::update_route_plans_confirms_and_enforces_in_flight_exclusion, review
+
+### R-2S9FC: Upload and installation are separate actions
+
+Beyond R-CTVMY (remote binary upload appears as its own step before installation): upload verifies the nonce temporary's
+digest, and installation checks it again before the atomic rename. Both actions use the same staged payload snapshot.
+Local plans keep a single install action because they do not transfer over the network.
+
+enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::remote_install_rejects_tampering_after_upload,
+test:/crates/farhelm-helm/src/provisioning.rs::failed_remote_upload_stops_before_install_and_update_can_retry, review
+
+### R-XSPRK: The bundled-tmux removal step
+
+Beyond R-01CAY: the step is `remove-bundled-tmux` ("Remove the bundled tmux"). It sits between starting or restarting
+the supervisor and connecting to it, so that it never deletes a program an earlier supervisor that is still running may
+use. It is in every Linux plan whether or not the file exists, because planning does not inspect for it and a missing
+file is a skip. It always names the private lib directory's `tmux`, never a file beside a registered binary that lives
+elsewhere (a shared bin directory may hold the user's own `tmux`). A remote Mac never had one, and its plans have no
+such step.
+
+enforced_by:
+test:/crates/farhelm-helm/src/provisioning.rs::linux_plans_remove_the_bundled_tmux_once_the_new_supervisor_runs,
+test:/crates/farhelm-helm/src/provisioning.rs::update_plan_removes_the_bundled_tmux_from_the_private_directory_only
+
+### R-TP5QY: A personal tmux server outlives the removal
+
+enforced_by: review
+
+### R-V13MW: The setup master's sign-in preflight
+
+Provisioning uses the same sign-in preflight as the sessions connection, against its separate setup (provisioning)
+master. After the local admission checks, Add's discovery, setup planning and manual Update or Uninstall planning can
+return a pending attempt with HTTP 202.
+
+enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::ssh_setup_preflight_returns_pending_then_allows_the_probe
+
+### R-MQHGT: Only a reply that won its deadline asks
+
+Detached work from a 504 cannot open a question for a draft that stopped waiting. The UI channel can then carry the
+answer while planning holds no slot.
+
+enforced_by: review
+
+### R-X5NMP: The GUI repeats planning once after sign-in
+
+The GUI matches the setup attempt to the initiating host or Add draft and repeats the same planning request once the
+helm publishes a successful socket check. The result stays in memory for a short time and grants no authority to
+provision.
+
+enforced_by: review
+
+### R-B4PFN: One attempt per entry and route
+
+enforced_by: test:tests/automatic_sign_in.rs::racing_preparations_return_the_single_winning_setup_attempt
+
+### R-RF83A: Closing Add or removing a host cancels its checks
+
+The removal task publishes its cancel sender before looking up the row, so a check starting later sees the missing host.
+Both paths drop the same interactive wait, ending its SSH process and closing its question.
+
+enforced_by:
+test:/crates/farhelm-helm/src/ssh_sign_in/tests.rs::cancellation_kills_the_owned_process_and_revokes_the_question,
+review
+
+### R-SWJ9D: Attach and an open sessions question
+
+Attach waits without interrupting that dial, and uses its ordinary 30-second window for the supervisor once sign-in
+finishes.
+
+enforced_by:
+test:/crates/farhelm-helm/src/provisioning.rs::attach_waits_for_the_sessions_question_instead_of_retrying_it, review
+
+### R-XERNH: A confirmed run signs in again
+
+A confirmed manual run already has progress and performs the same sign-in before revalidating or changing its host, even
+when the setup master used during planning has expired.
+
+enforced_by: test:tests/automatic_sign_in.rs::an_automatic_run_with_an_expired_master_fails_without_asking_again, review
+
+### R-NS3AP: The Tailscale mode edit's bounded wait
+
+The edit queues for the host's route write guard and retires its automatic-only checks, while a question with a manual
+owner stays available to answer. The editor returns a busy reply if the route guard is still held after five seconds.
+Retiring an automatic-only check releases its guard at once, so the short wait is enough for that case.
+
+Why: the bound stays well under the desktop's 30-second reply watchdog, since the edit travels in the desktop's ordered
+command lane, where a longer wait would hold every later command (a sign-in answer included), and the reconnect that
+follows has its own park bound of up to 15 seconds.
+
+enforced_by:
+test:tests/automatic_sign_in.rs::tailscale_route_edit_retires_automatic_only_checks_and_preserves_manual_questions,
+review
+
+### R-320WH: Update's confirmation never waits for the lock
+
+An Update's confirmation (`POST /api/hosts/{id}/update` with its plan) needs no bound, because it does not wait: it
+takes the host's provisioning lock without waiting and is refused at once while another operation (such as a Tensorlake
+host's Suspend, Resume or removal, or a destination or alias change) holds it, saying to choose Update again once that
+finishes, as a sandbox's setup rerun is. The refusal comes before the run is claimed, so a failed earlier run and its
+Re-run stay as they were, and it carries no busy marker, since its plan is already spent. The automatic update still
+waits for the lock.
+
+enforced_by:
+test:/crates/farhelm-helm/src/provisioning.rs::a_manual_update_confirmation_refuses_at_once_while_the_host_lock_is_held
+
+### R-HDW0V: Confirming setup for an existing entry
+
+Confirmation for an existing entry takes the host's provisioning lock without waiting (a try-lock) before saving planned
+paths or reconciling its connection.
+
+enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::a_plan_made_while_running_does_not_run_once_suspended,
+review
+
+### R-C4QBW: A suspended host gets no Update or setup rerun
+
+Provisioning does not go through the connection actor's gate, so it checks the same state itself. The refusal comes with
+a resume-first message.
+
+enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::a_suspended_sandbox_is_never_probed_for_update_or_setup,
+test:/crates/farhelm-helm/src/provisioning.rs::a_plan_made_while_running_does_not_run_once_suspended,
+test:/crates/gui/farhelm-gui/src/hosts/offers/tests.rs::a_suspended_host_is_not_offered_update_or_rerun
+
+### R-WP8W5: A deleting environment refuses setup and Update
+
+enforced_by:
+test:/crates/farhelm-helm/src/provisioning.rs::a_deleting_environment_refuses_update_and_setup_before_dialing
+
+### R-9W7KC: The new-entry marker
+
+The add host dialog marks its `POST /api/hosts/probe` as a new entry (`new_entry`, carrying the optional alias); no
+other caller sends the marker. Without it, the probe keeps converging onto an existing row for the destination, which is
+how a host row's "set up again", path repair, a confirmed add's own second registration and update confirmation work.
+
+enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::an_add_of_an_existing_destination_is_refused_before_ssh,
+test:/crates/farhelm-helm/src/provisioning.rs::confirmed_add_repairs_stale_registered_paths, review
+
+### R-945YG: Set up again is bound to what was shown
+
+A registered SSH host's "set up again" sends the `ssh-host` target, naming that row and the destination the desktop
+showed at the click. A setup replayed after a sign-in is refused as stale when, by then, the row is gone, is not an SSH
+host, or has another destination.
+
+enforced_by:
+test:/crates/farhelm-helm/src/provisioning.rs::remove_host_refuses_a_replayed_registered_setup_before_dialing,
+test:/crates/farhelm-helm/src/provisioning.rs::stale_setup_confirmation_preserves_retargeted_host_paths, review
+
+### R-NDRWS: Duplicate destinations and aliases on Add
+
+Beyond R-0JSSM (adding an existing destination is refused, naming that entry, before anything contacts the destination):
+with the Add dialog marker, the alias must pass the alias syntax rules, and the helm refuses a destination that already
+has a row (naming that row's display name) or an alias equal to any host's current display name. It checks at three
+points: a read before the probe contacts ssh; again when a pending setup confirmation is confirmed, before the run
+claims the host; and inside the registration transaction, which is the only race-free check and writes the alias
+together with the new row.
+
+enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::an_add_of_an_existing_destination_is_refused_before_ssh,
+test:/crates/farhelm-helm/src/provisioning.rs::an_add_with_a_taken_or_malformed_alias_is_refused_before_ssh,
+test:/crates/farhelm-helm/src/provisioning.rs::a_duplicate_added_before_confirmation_is_refused_at_confirmation,
+test:/crates/farhelm-helm/src/provisioning.rs::a_setup_confirmation_registers_the_dialogs_alias
+
+### R-KT1WH: No normalization in duplicate checks
+
+Beyond R-0JSSM (what counts is the destination exactly as typed): alias spellings are compared as given too.
+
+enforced_by: review
+
+### R-PHV9M: Update starts from what discovery recorded
+
+Discovery records the three together so a later helm dials the same installation that answered the probe.
+
+enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::update_plan_uses_registered_paths_without_mutation,
+test:/crates/farhelm-helm/src/provisioning.rs::probe_registers_an_answering_supervisor_as_is
+
+### R-36WYV: A skewed hello is its own discovery outcome
+
+Presence is proven (only a live supervisor sends a hello) and the skew payload names its build, but nothing after the
+refusal, in particular no identity, was exchanged.
+
+enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::a_skewed_hello_is_a_positive_supervisor_observation
+
+### R-DMXPN: Add and Update against a skewed supervisor
+
+Add registers such a host as discovered (identity unknown), so it surfaces with the manager's version-skew state and the
+update action.
+
+Why: demanding an identity the old peer can never transmit would make exactly the host Update exists for permanently
+un-updatable.
+
+enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::probe_registers_a_skewed_supervisor_for_update,
+test:/crates/farhelm-helm/src/provisioning.rs::update_plans_and_executes_against_a_skewed_supervisor,
+test:/crates/farhelm-helm/src/provisioning.rs::add_confirmation_registers_a_supervisor_that_turned_skewed
+
+### R-Z1TY7: Local discovery and a skewed supervisor
+
+enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::discover_local_treats_a_skewed_supervisor_as_answering
+
+### R-0AYHN: What a forged skewed hello gains
+
+Nothing in a skewed hello proves the peer is old: any process at the ssh destination can send a wrong-protocol hello,
+and doing so exempts it from the identity checks a healthy peer faces at update planning and confirmation. What such a
+peer gains is bounded, and these bounds must hold:
+
+- the update pushes payloads to it (it learns nothing from the helm beyond the binaries) at paths it named;
+- ssh host-key verification is not weakened anywhere in this flow;
+- adoption after the update still runs the full hello, so a wrong identity freezes the host as identity-mismatch and
+  fails the run at attach rather than being taken over.
+
+Why: the alternative, demanding identity proof an old peer cannot give, is not a mitigation; it is the bug the skew
+outcome exists to fix.
+
+enforced_by: review
+
+### R-7CJSB: Update refuses a newer database schema
+
+Beyond R-XFK4F: version order is not Update's only guard. The refusal is `schema_refusal` in
+`crates/farhelm-helm/src/provisioning/service.rs`.
+
+Why: updating back from a development build passes the downgrade check yet leaves a supervisor that refuses its database
+and restarts forever.
+
+enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::update_refuses_a_host_whose_database_schema_is_newer
+
+### R-T6BVF: Recovery advice below the upgrade floor
+
+Beyond R-KFY6N: a single refusal helper takes the floor as an input and uses the probed program and data paths in its
+manual recovery advice: stop the host's Farhelm supervisor service, remove its dedicated Farhelm installation directory,
+optionally remove the data directory if losing that data is accepted, then remove the host from Farhelm and set it up
+again. The reported executable can live in a shared or custom binary directory: its parent is not assumed to be
+Farhelm-owned, and the advice says to remove only Farhelm-owned files there, preserving the shared parent. A missing
+data path stays unknown rather than being inferred from the executable.
+
+enforced_by:
+test:/crates/farhelm-helm/src/provisioning.rs::upgrade_floor_advice_preserves_shared_directories_and_unknown_data,
+test:/crates/farhelm-helm/src/provisioning.rs::update_refuses_a_host_below_its_upgrade_floor
+
+### R-4VKET: When automatic remote-host updates may start
+
+Beyond R-TJ142 (on by default for new and upgraded installations; turning it off saves a persistent opt-out):
+`preferences.auto_update_remote_hosts` is nullable and constrained to booleans. Automatic remote-host updates are
+permitted when the choice is unset or true and the payload source permits unattended use. A false saved after the schema
+91 migration survives reopening and prevents new starts. An explicit null clears that opt-out.
+
+enforced_by: test:/crates/farhelm-helm/src/store.rs::schema_91_clears_previous_automatic_host_update_opt_outs_once,
+test:/crates/farhelm-helm/src/preferences.rs::automatic_host_update_preference_is_sparse_and_announced,
+test:/crates/farhelm-helm/src/provisioning.rs::automatic_updates_skip_off_and_busy_then_remember_refusals
+
+### R-V7QP7: A staged directory turns automatic updates off
+
+Beyond R-E14TW (with a locally staged host build directory, automatic updates skip all hosts): the automatic-update
+listener logs the skip once at startup, scans return before probing for updates, and automatic admission also declines.
+
+enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::staged_payloads_require_manual_updates, review
+
+### R-4V8Y6: Discovery first
+
+Beyond R-KTTYS: the probe for a running supervisor is `farhelm internal stdio`, and the full concrete action list is
+shown before the host is touched for initial setup. A saved choice to skip the setup question (R-YPTV5) still applies.
+
+enforced_by:
+test:/crates/farhelm-helm/src/provisioning.rs::positive_absence_returns_a_concrete_plan_without_touching_the_host,
+test:/crates/farhelm-helm/src/provisioning.rs::probe_registers_an_answering_supervisor_as_is
+
+### R-0WK6P: Linux setup's service steps
+
+Beyond R-23V6X (an optional step that needs privileges is reported and skipped, never escalated): on Linux, setup writes
+user-level systemd units and runs `systemctl --user enable --now`; `loginctl enable-linger` is that optional step.
+
+enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::conditional_linger_reports_both_outcomes,
+test:/crates/farhelm-helm/src/provisioning.rs::any_remote_linger_failure_degrades_instead_of_failing_the_run
+
+### R-9SSMC: Flat directories and atomic renames
+
+A failed transfer leaves the installed file intact, while a running binary keeps its old inode until the explicit
+supervisor restart.
+
+enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::local_atomic_install_converges_binary_and_unit_content,
+test:/crates/farhelm-helm/src/provisioning.rs::install_step_failure_before_verification_removes_the_temporary, review
+
+### R-K532M: A new binary accepts what running sessions hold
+
+Sessions on the host keep whatever the old binary handed them, so the new one must accept it. What running sessions hold
+across versions is the running-sessions shared contract.
+
+enforced_by:
+test:/crates/farhelm-helm/src/provisioning.rs::provisioning_and_update_over_ssh_preserve_an_operable_session,
+test:/crates/farhelm-helm/src/provisioning.rs::local_provisioning_and_update_preserve_a_running_session, review
+
+### R-GK76R: Reruns converge
+
+Beyond R-R7GRE (provisioning is idempotent and doubles as recovery): rerunning provisioning converges from wherever an
+earlier run stopped.
+
+enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::local_atomic_install_converges_binary_and_unit_content
+
+### R-RQ8NG: A private state directory
+
+Beyond R-AQTS5 (provisioning may enforce permissions on the state directory): the mode is `0700`.
+
+enforced_by: review
+
+### R-JSRGA: Uploads are private from the start
+
+Beyond R-CVCVV (credential files are private from the start of upload): because the umask is set before the temporary
+file exists, even an existing mode-0755 agent directory cannot expose tokens during the upload or after an interruption.
+
+enforced_by: review
+
+### R-ZD5TB: No tmux in the supervisor unit
+
+Beyond R-NBRP6 (setup and Update leave alone a tmux copy that an earlier update put in a shared folder): the supervisor
+itself runs no tmux, and the unit names none and puts no tmux directory on `PATH`. The unit is rendered by
+`farhelm_helm::units::render_supervisor_unit` (`crates/farhelm-helm/src/units.rs`).
+
+enforced_by: test:/crates/farhelm-helm/src/units.rs::the_supervisor_unit_renders_to_its_exact_reviewed_text,
+test:/crates/farhelm-helm/src/units.rs::a_bare_program_name_contributes_no_path_entry
+
+### R-VBZGK: An earlier release's `FARHELM_TMUX`
+
+Nothing this release starts or renders sets `FARHELM_TMUX`.
+
+enforced_by: review
+
+### R-VN3V4: `KillMode=process`
+
+Sessions started through Farhelm belong to their terminals, which live in the unit's control group: each terminal's
+terminal host. systemd's default `control-group` policy would kill them, and every session, whenever an explicit Update
+restarts the supervisor. Limiting the unit stop to its main process keeps the same ownership model as running
+`farhelm supervisor run` by hand: stopping the supervisor detaches management, while the terminals keep owning the
+session processes until the user deletes them, the host reboots, or Farhelm is uninstalled from the host, which ends the
+terminal hosts on purpose.
+
+enforced_by: test:/crates/farhelm-helm/src/units.rs::the_supervisor_unit_renders_to_its_exact_reviewed_text,
+test:/crates/farhelm-helm/src/provisioning.rs::provisioning_and_update_over_ssh_preserve_an_operable_session
+
+### R-JDFW5: `TimeoutStopSec=90`
+
+90 seconds is systemd's own default; the supervisor's orderly stop takes about 14 seconds by design. Setting it keeps
+that grace even on a user manager whose `DefaultTimeoutStopSec=` was lowered, and lets the helm size its wait from a
+known number.
+
+enforced_by: test:/crates/farhelm-helm/src/units.rs::the_supervisor_unit_renders_to_its_exact_reviewed_text
+
+### R-AHQVJ: The unit strips the session markers
+
+The kill sweep claims every process carrying a session's markers and has no exemption for the supervisor. A tab's
+startup file that runs a bare `systemctl --user import-environment`, or
+`dbus-update-activation-environment --systemd --all`, copies that tab's markers into the user manager; a supervisor
+started afterwards would inherit them. A systemd-managed supervisor never legitimately belongs to a session, so
+stripping the markers costs nothing.
+
+Why: a supervisor inheriting a tab's markers through the user manager would signal itself when that session is deleted
+or that tab closed.
+
+enforced_by: test:/crates/farhelm-helm/src/units.rs::the_supervisor_unit_strips_the_sweeps_session_markers
+
+### R-FF6BP: Hand-started supervisors are not protected
+
+A supervisor started by hand from an environment carrying markers, and other user services that inherited them, are not
+protected, and the sweep deliberately has no protected-process set.
+
+enforced_by: review
+
+### R-K9ZR5: Uninstall's stop and a raised default
+
+Uninstall's stop runs after the reload that forgets the unit file, so systemd applies the manager's default there,
+normally also 90 seconds.
+
+enforced_by: review
+
+### R-KXYW8: The LaunchAgent's place
+
+Beyond R-24ZQJ (the plist and the SSH user's launchd domain): the domain is `user/<uid>` of the inspected SSH user.
+
+enforced_by: test:macos.rs::builders_refuse_relative_paths_and_non_user_targets, review
+
+### R-GGEHB: The plist's start keys
+
+`LimitLoadToSessionType=Background` permits starting the job from an SSH-only login. `RunAtLoad` starts it at once;
+`KeepAlive={SuccessfulExit=false}` restarts it after a failure without restarting a clean exit.
+
+enforced_by: test:macos.rs::plist_preserves_children_and_escapes_arguments, review
+
+### R-PRQAD: The plist's program and environment
+
+`ProgramArguments` launch the same foreground `farhelm supervisor run --state-dir <state>`, with `/usr/bin/env -u`
+removing `FARHELM_SESSION_ID`, `FARHELM_AGENT_ID` and `FARHELM_TAB_ID` as the Linux unit does (R-AHQVJ, for the same
+reason). Arguments are XML strings, never shell command text. `PATH` starts with the binary's directory, followed by
+`/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`.
+
+enforced_by: test:macos.rs::plist_preserves_children_and_escapes_arguments
+
+### R-NX6ZY: `AbandonProcessGroup`
+
+enforced_by: test:macos.rs::plist_preserves_children_and_escapes_arguments,
+test:tests/macos_real_tests.rs::remote_macos_setup_update_crash_recovery_and_uninstall
+
+### R-5Z512: Setup and an already loaded job
+
+Beyond R-8P7CR (a loaded plist must be the planned plist before setup replaces a loaded job or uninstall stops it):
+setup bootstraps an absent job, and kickstarts a loaded one that names the planned plist without killing a running
+process.
+
+enforced_by: test:macos.rs::refresh_refuses_a_foreign_loaded_plist_before_mutation, review
+
+### R-WV8T7: `ExitTimeOut`
+
+The supervisor's orderly stop takes up to about 14 seconds by design. The Linux unit sets systemd's 90-second default
+explicitly (R-JDFW5); launchd records any larger value as 60 (observed on macOS 26 and 27), so 60 is the most a Mac can
+get.
+
+Why: launchd's default (about five seconds) cut the orderly stop short.
+
+enforced_by: review
+
+### R-2XVNQ: Older plists keep the old timeout
+
+enforced_by: review
+
+### R-EM0JJ: Shutdown may wait for the orderly stop
+
+launchd.plist(5) ties `ExitTimeOut` to system shutdown as well, as systemd's stop timeout does on Linux.
+
+enforced_by: review
+
+### R-SX9JE: Uninstall uses the plan machinery
+
+Beyond R-D9RM5: Uninstall is the third operation on the same machinery. Its route works like Update's, while the user
+sees and confirms the same numbered plan as setup, with the kept-data note outside the action rail.
+
+enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::uninstall_route_plans_confirms_and_refuses,
+test:/crates/farhelm-helm/src/provisioning.rs::uninstall_plans_the_removals_and_names_the_kept_data
+
+### R-69HF6: Linux uninstall's order
+
+Up to the unit file's removal the host stays connected and the ordinary checks apply; after it, a retry may proceed
+without a connection.
+
+Why: removing the file before stopping keeps the supervisor answering until nothing can start it again.
+
+enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::a_confirmed_uninstall_runs_in_order_and_forgets_the_host
+
+### R-KZKK4: Mac uninstall's order
+
+The job removed is the exact frozen job, with `launchctl bootout`. Bootout deliberately leaves the job's children alone,
+so explicit terminal-host termination with the same installed `stop-terminal-hosts` command is required.
+
+enforced_by: test:plan.rs::mac_uninstall_removes_plist_before_stopping_and_keeps_data,
+test:macos.rs::stop_waits_for_a_booted_out_job_to_disappear_before_stopping_hosts
+
+### R-WV2G8: A failed Mac stop keeps the host
+
+Beyond R-8TA7N.
+
+enforced_by: review
+
+### R-HGJ51: Uninstall resumes where it stopped
+
+Beyond R-C8FF5 (choosing uninstall again continues from there): only the removals still outstanding are planned (the
+unit file's two steps when it exists, the lib directory's when it exists), and each host command treats work already
+done as a skip.
+
+Why: process-local memory of progress would not survive a helm restart.
+
+enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::uninstall_host_commands_skip_finished_work,
+test:/crates/farhelm-helm/src/provisioning.rs::a_failed_uninstall_keeps_the_host_and_a_retry_finishes_it,
+test:/crates/farhelm-helm/src/provisioning.rs::a_retry_after_the_lib_directory_is_gone_still_finishes
+
+### R-7AFVB: An offline retry needs a stopped unit
+
+Beyond R-C8FF5 (an unconnected retry proceeds only while the systemd unit is not running): not running means `inactive`
+or `failed` in the uninstall inspection.
+
+Why: the probe reads a custom command name that stopped resolving as no supervisor answering, so its evidence alone
+would let a retry stop a supervisor whose sessions were never checked.
+
+enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::an_unconnected_host_is_refused_unless_its_unit_file_is_gone,
+review
+
+### R-P5MAK: Uninstalling a host that is not connected
+
+Beyond R-C8FF5: an unusable supervisor means version skew or an identity problem. When the lib directory is gone too,
+the registered binary is not checked, since there is nothing left to protect and the check would strand the retry.
+
+enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::an_unconnected_host_is_refused_unless_its_unit_file_is_gone,
+test:/crates/farhelm-helm/src/provisioning.rs::a_retry_after_the_lib_directory_is_gone_still_finishes
+
+### R-3ZEX9: Uninstall checks twice with one piece of code
+
+Beyond R-SJSYW (Uninstall refuses while sessions or tabs run, and checks again at confirmation): planning again and
+requiring the same plan means one piece of code decides every fact the plan rests on. The confirmation check does not
+lock out new sessions (R-K8PV2).
+
+enforced_by:
+test:/crates/farhelm-helm/src/provisioning.rs::a_session_started_after_planning_fails_the_run_before_any_change
+
+### R-K8PV2: A connected host's session list
+
+Beyond R-SJSYW: the list must be fresh (a live round trip, never the cache) and one the supervisor did not truncate.
+
+Accepted gap (R-SJSYW): a session started between the confirmation check and the stop is not locked out and may be ended
+with the unit.
+
+enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::uninstall_refuses_running_sessions_and_live_tabs_by_name,
+test:/crates/farhelm-helm/src/provisioning.rs::uninstall_refuses_a_truncated_session_list
+
+### R-Y1A56: A connected host's service must be running
+
+A connected supervisor whose service is absent was started some other way, and removing its lib directory would leave it
+running from deleted files.
+
+enforced_by: review
+
+### R-G0382: The probe must report the recorded identity
+
+Why: the probe dials the destination again, and uninstall must not act on a machine it has not verified.
+
+enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::uninstall_refuses_a_host_with_an_identity_problem,
+test:/crates/farhelm-helm/src/provisioning.rs::uninstall_refuses_an_identity_reported_for_a_host_with_none_on_record
+
+### R-ESM6M: The loaded service file must be the planned one
+
+Beyond R-8P7CR: for systemd the loaded unit is its `FragmentPath`. The comparison uses the home normalization of
+R-F8F56, including its full-path same-file guard, so neither "no unit file left" nor the removal can miss a unit loaded
+from elsewhere.
+
+enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::uninstall_refuses_an_unverified_peer_and_a_foreign_unit,
+test:/crates/farhelm-helm/src/provisioning.rs::uninstall_inspection_refuses_hard_linked_unit_elsewhere_in_home
+
+### R-8QYT7: Binary inside the lib directory, state outside it
+
+Beyond R-X4H7J: the binary checked is the one the probe dialed, and both are compared as canonical paths the host
+resolves (`readlink -f`), since the lib directory is removed with `rm -rf` and a state directory symlinked into it would
+otherwise go with it. On a retry of a host that is not connected whose lib directory is already gone, the registered
+binary is not checked (R-P5MAK).
+
+enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::uninstall_refuses_hosts_whose_removal_farhelm_does_not_own,
+review
+
+### R-VJ59Q: A relative state directory is refused
+
+The terminal-host stop command uninstall runs accepts only an absolute state directory.
+
+enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::uninstall_refuses_a_kept_state_path_that_is_not_absolute
+
+### R-HMDVC: Uninstall stays on the inspected Tailscale peer
+
+Beyond R-HG9BC (Uninstall verifies at confirmation that Tailscale identifies the same peer, and the run keeps that
+peer's address, keys and policy): Uninstall keeps the peer that inspected the removal proposal to compare against.
+Confirmation prepares access once and checks it against that proposal, even when continuing after the supervisor has
+stopped. The matching confirmation access then supplies the interactive sign-in, the supervisor probe, the inspection
+and every removal command.
+
+enforced_by:
+test:/crates/farhelm-helm/src/provisioning.rs::tailscale_uninstall_pins_the_confirmed_peer_or_refuses_peer_drift
+
+### R-8T5AV: Clearing Uninstall from the live session list
+
+The connection carries the peer and policy from its own dial, which lets this check work even for a supervisor with no
+identity.
+
+enforced_by: review
+
+### R-2JS9V: Linux mount checks
+
+Linux keeps its `/proc/self/mountinfo` check and its refusal when that cannot be read.
+
+enforced_by: review
+
+### R-KKKEH: Mac mount checks are best effort
+
+Mac uninstall uses the native mount table. Ambiguous, malformed or non-absolute lines are silently skipped; an empty
+table or a failed read reports no mounts.
+
+enforced_by: test:macos.rs::mount_guard_preserves_spaces_and_skips_ambiguous_lines,
+test:macos.rs::mount_guard_ignores_a_failed_mount_read,
+test:/crates/farhelm-helm/src/provisioning.rs::mac_uninstall_final_removal_skips_unrelated_ambiguous_mounts
+
+### R-XFTKT: The success notice comes from the client's plan
+
+Beyond R-8E8F5 (the window that confirmed shows a one-line removal notice).
+
+enforced_by: review
+
+### R-JB59X: Uninstall is SSH-only
+
+Beyond R-KA1G1 (the helm's own machine has no uninstall in the panel): the direct-local executor errors rather than
+carry an implementation nothing can reach.
+
+enforced_by: review
+
+### R-7YS6V: Local `farhelm uninstall` is separate
+
+enforced_by: review
+
+### R-G5B1P: Preparation reuses Add's host-independent actions
+
+enforced_by: review
+
+### R-4ABD7: Prepared snapshots need boot-capable setup
+
+Beyond R-E4J94 (a prepared snapshot has the supervisor's user unit enabled to start at boot): ordinary degraded
+login-only setup is insufficient for a reusable snapshot.
+
+enforced_by: test:snapshot_preparer.rs::installation_keeps_the_linger_established_by_sandbox_preparation, review
+
+### R-VVXMD: No supervisor state in a prepared snapshot
+
+Beyond R-11K9E (preparation stops the supervisor with its unit enabled, removes its state directory and verifies nothing
+remains): the preparer does this after installation, verifies that no unit process can recreate state, removes the whole
+planned state directory with the existing symlink and mount refusals, and verifies absence, `supervisor.db` and dangling
+links included. Emptying `/etc/machine-id` before the checkpoint is R-1QQ4J.
+
+enforced_by: test:tensorlake_backend.rs::snapshot_cleanup_preserves_boot_install_and_removes_whole_state,
+test:tensorlake_backend.rs::snapshot_cleanup_refuses_unverified_state_or_boot,
+test:tensorlake_backend.rs::snapshot_cleanup_refuses_dangling_state_link
+
+### R-1QQ4J: An empty machine-id before the checkpoint
+
+Beyond R-11K9E (preparation empties `/etc/machine-id`): the facts go to the snapshot engine; a failure in this or any
+earlier preparation step prevents checkpointing.
+
+enforced_by: test:snapshot_preparer.rs::failed_verification_returns_no_install_facts, review
+
+### R-J8T4P: Every clone mints its own identity
+
+Beyond R-FBT5C (each host started from a prepared snapshot creates its own supervisor identity; copied state is never
+reset or accepted): the clone does so through normal startup.
+
+enforced_by: review
+
+### R-GWV9V: Inherited credentials stay
+
+Beyond R-DADGY: the base author is responsible for that authentication.
+
+enforced_by: review
+
+### R-XK3WH: Payloads come from the helm's own release
+
+The payloads are the linux-musl `farhelm` binaries for both architectures and the Apple-silicon Darwin `farhelm`, the
+only program a host is sent. Beyond R-40358 (downloads go directly to get.farhelm.io): a release-shaped build is one
+built with `FARHELM_RELEASE_BUILD` set. It downloads from `https://get.farhelm.io/v<version>/`, whose archive links
+redirect to where the archives are hosted and are followed over https only, verifies the payloads, and caches them under
+helm state before pushing them over SSH.
+
+enforced_by:
+test:/crates/farhelm-helm/src/provisioning.rs::a_release_url_provisions_a_host_with_verified_downloaded_payloads,
+test:release_payloads.rs::downloads_verifies_and_extracts_every_supported_payload_target,
+test:release_payloads.rs::the_redirect_policy_allows_object_stores_and_refuses_downgrades
+
+### R-T4J80: The download names the helm's own version
+
+enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::production_wiring_binds_the_cache_to_the_crate_version
+
+### R-GJFFP: An unreleased build has nothing to download
+
+The development sentinel version has no release to download from. The refusing source is `UnreleasedPayloads`.
+
+enforced_by:
+test:/crates/farhelm-helm/src/provisioning.rs::production_payloads_selects_by_payload_selection_and_release_build,
+review
+
+### R-J5HCF: The unreleased-build refusal's wording
+
+Why: a 404 for a release that will never exist would tell the user to retry.
+
+enforced_by: review
+
+### R-0RBHE: Developer builds have no payloads by default
+
+The source is `NoPayloads`.
+
+enforced_by:
+test:/crates/farhelm-helm/src/provisioning.rs::production_payloads_selects_by_payload_selection_and_release_build,
+test:/crates/farhelm-helm/src/provisioning.rs::no_payloads_message_is_exactly_the_settled_recovery_text
+
+### R-TNAMC: The operator-staged payload directory
+
+Beyond R-E14TW (automatic updates skip every host while a staged directory is in use, and updates the user starts still
+use it): the desktop app reads `FARHELM_HELM_PAYLOAD_DIR` into `HelmArgs::payload_dir` for its embedded helm. Files in
+an explicitly selected local directory are treated as operator-trusted and are not verified, on any build, developer or
+release: nothing there is downloaded, so nothing there is checked. That is what lets a desktop build from a working copy
+update hosts with target payloads built from that working copy (`scripts/devbuild-mac.sh`).
+
+enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::staged_payloads_require_manual_updates,
+test:/crates/farhelm-helm/src/provisioning.rs::a_read_only_payload_dir_is_only_read,
+test:/crates/farhelm-helm/src/lib.rs::payload_selection_is_the_directory_when_given_else_the_default, review
+
+### R-6JSN8: One entry point for release verification
+
+The helm checks its own version's release under R-5EK31 (a release-ring signature, the exact trusted comment, and each
+payload's SHA-256) before provisioning a host; `farhelm_helm::verify_signed_sums` is the one entry point for those rules
+outside the helm's own downloads.
+
+enforced_by: test:release_payloads.rs::downloads_verifies_and_extracts_every_supported_payload_target, review

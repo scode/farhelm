@@ -1,0 +1,380 @@
++++
+summary = "App-wide messages and alerts: persistent condition notices (stable keys, read/resolved, trash failures by incarnation, session ceiling, login PATH), the durable announcement queue (release table, signed feed v1), and ntfy alerts (connection-local waiting policy, grace and withdrawals, one bounded fleet queue, quiet hours, blocked alerts, write-only settings)."
+depends = ["crates/farhelm-helm/src/manager","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/store","crates/farhelm-proto/src/gui_api"]
+implements = ["notifications-alerts","notifications-notices","feedback-announcements-help","checkouts-trash","sessions-delete","security","agent-integration","agent-cli-core"]
+
+[[owns]]
+path = "crates/farhelm-helm/src/announcements.rs"
+tag = "move"
+reason = "announcement queue"
+
+[[owns]]
+path = "crates/farhelm-helm/src/network_announcements.rs"
+tag = "move"
+reason = "signed network announcement import"
+
+[[owns]]
+path = "crates/farhelm-helm/src/notices.rs"
+tag = "permanent"
+reason = "module file beside its directory"
+
+[[owns]]
+path = "crates/farhelm-helm/src/ntfy_tests.rs"
+tag = "move"
+reason = "(from ntfy) ntfy tests"
+
+[[owns]]
+path = "crates/farhelm-helm/src/ntfy.rs"
+tag = "move"
+reason = "(from ntfy) ntfy alerts"
+
+[[owns]]
+path = "crates/farhelm-helm/src/release_announcements.json"
+tag = "move"
+reason = "compiled release announcement table"
+
+[[owns]]
+path = "crates/farhelm-helm/src/release_announcements.rs"
+tag = "move"
+reason = "compiled release announcement producer"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "size"
+reason = "three consumer surfaces in one module (condition notices, the announcement queue and feed format, the ntfy settings routes), about 28 rules; splitting them is a module redesign"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "share"
+reason = "many one-line consumer rules whose details are only a Beyond clause or an enforced_by line; the summary runs over 26%"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "share"
+reason = "about 40 short mechanism rules for the notice store, feed fetcher, waiting policy and sender; most details are one or two lines, so the summary runs over 33%"
++++
+
+# Notices, announcements and ntfy alerts
+
+What the GUI, the rest of the helm and the release tooling may rely on from the helm's app-wide messages: the condition
+notices behind the rail's bell (`crates/farhelm-helm/src/notices.rs`), the announcement queue and its two producers
+(`crates/farhelm-helm/src/announcements.rs`, `crates/farhelm-helm/src/release_announcements.rs`,
+`crates/farhelm-helm/src/network_announcements.rs`), and the stored ntfy settings with their routes
+(`crates/farhelm-helm/src/ntfy.rs`). The user-visible promises are in the notifications-notices, notifications-alerts
+and feedback-announcements-help parts; the waiting policy and the sender are in this module's INTERNALS.
+
+## Summary
+
+**Condition notices**
+
+- R-JHPB3: The helm keeps non-session condition notices in one table: a never-reused integer ID, a condition key per
+  kind and optional host, first raise time, read and resolved flags and a tagged content snapshot; removing a host
+  deletes its notices.
+- R-KFETC: A repeated trash failure updates its reason and time but keeps its notice ID, raise time and read state;
+  unknown disk usage keeps the last known size.
+- R-N9SX3: Only a capable host's successful listing resolves trash notices, and only for IDs absent from its checkouts
+  and diagnostics, and a host-wide diagnostic prevents all resolution from that listing; a queued Retry, an old host's
+  listing, unreachability and cleanup receipts resolve nothing.
+- R-DEVQF: Resolving a notice also marks it read, so reopening retained history never re-alerts it.
+- R-068V0: Once the helm's reply deadline for a Delete or Replace has passed, a late cleanup notice is saved under the
+  host and session and wakes the notices feed; a timely client reply adds nothing to the notice history (an agent
+  Delete's notice is still saved even when its reply is timely: R-3SVK0).
+- R-T383X: Marking a late Delete's notice read also resolves it.
+- R-359X4: The login PATH notice has a fixed message and stores no path values; failure details stay in the desktop log.
+- R-GFYXA: `GET /api/notices` returns history newest first; `POST /api/notices/marks` needs an explicit action and exact
+  IDs, and deletes only resolved rows.
+- R-WBM3M: A failure to save trash observations keeps the host's listing and returns a separate optional `notice_error`;
+  it never fabricates a trash issue or hides archives.
+
+**Announcements**
+
+- R-2QSFJ: Enqueueing an announcement is atomic and idempotent by ID, even after dismissal, and never replaces the
+  original content; pending entries sort by insertion, history by shown time.
+- R-6EZS5: `GET /api/announcements` reads pending and history in one snapshot; `POST /api/announcements/shown`
+  timestamps only the listed pending IDs, atomically.
+- R-QC0T4: Only a producer interprets versions or supplies release-notes links (stable entries link to their notes,
+  prereleases omit it); the queue, routes and consumers carry display-ready content and know nothing about releases.
+- R-6FGS2: The nullable shared `check_announcements` preference defaults to enabled and is sampled before each feed
+  request and again before admitting its result.
+- R-DB2F5: The v1 announcement feed is `version: 1` plus an `announcements` array with a fixed entry field set; an entry
+  field the schema does not name is a schema error (fields and targeting in detail).
+- R-SZ0HK: The feed is verified against the release key ring with the trusted comment `farhelm announcements` before any
+  JSON is parsed.
+- R-FQ1QG: The feed signature binds the bytes and the signing purpose but not the filename or freshness; the resulting
+  replay risk is accepted.
+- R-809DX: There is one app-wide announcement notice: a network enqueue that inserts entries replaces it with a fresh
+  unread row, and a dismissal that empties the pending queue resolves it.
+
+**ntfy settings**
+
+- R-QC9C7: Protected `GET`/`PUT /api/ntfy-alerts` read and save an ntfy singleton of their own, not the shared
+  preferences.
+- R-HFHJS: A save keeps an omitted or null token only for the same server origin, clears it on an origin change or an
+  empty token, and replaces it with a non-empty one, judged against the stored settings atomically.
+- R-8FS5D: ntfy URL, topic and token validation, malformed JSON included, uses fixed refusals, so no decoder diagnostic
+  can echo secret input.
+- R-7YYNM: ntfy server URLs are http(s), at most 2048 bytes, without credentials, query or fragment; topics follow
+  ntfy's 64-character grammar; tokens are at most 4096 visible ASCII bytes.
+- R-DGH04: `grace_period_secs` is a `u32` in the ntfy singleton: 10 when absent, kept when a save omits it, refused
+  above 600 with a fixed message.
+- R-CQFTW: Quiet hours are stored in the ntfy singleton; absent, they read as off, 22:00 to 07:00 at Low; a save that
+  omits them keeps them.
+- R-4HTJ2: Every ntfy save refuses a quiet-hours hour above 23 or a start equal to the end, with fixed messages, whether
+  or not quiet hours are on.
+- R-8FHWR: Whether agents are asked to report being blocked is a separate optional setting in the ntfy singleton;
+  absent, it reads as `enabled && notify_blocked`.
+- R-T62T2: A save that omits `ask_agents_when_blocked` keeps the stored value; the desktop form always sends it, so its
+  first save stores the implied choice.
+- R-8X42V: The blocked-agent instruction sent on every create and Restart follows `ask_agents_when_blocked` alone,
+  independently of ntfy.
+- R-SS16D: `POST /api/ntfy-alerts/test` sends with the saved settings even while disabled, bypassing queue, policy and
+  cap, at the priority alerts would have now; quiet hours set to Off do not stop it.
+
+## Rules
+
+### R-JHPB3: One table of condition notices
+
+The notices are shared by every client. Host removal cascades: it deletes that host's notices.
+
+enforced_by: test:crates/farhelm-helm/src/notices.rs::marks_only_affect_supplied_ids_and_cleared_ids_are_never_reused,
+test:crates/farhelm-helm/src/notices.rs::binding_checks_refuse_old_entries_and_host_removal_cascades, review
+
+### R-KFETC: A repeated trash failure keeps its identity
+
+Beyond R-20W3N (the bell's trash failure notice and what it shows): a repeated trash failure updates its reason and time
+without changing its notice ID, raise time or read state. Unknown disk usage preserves the last known size in the
+notice.
+
+enforced_by:
+test:crates/farhelm-helm/src/notices.rs::repeated_failures_preserve_identity_read_state_and_known_size_across_reopen
+
+### R-N9SX3: What resolves a trash notice
+
+Beyond R-C5M3Z (Retry acceptance alone never resolves a cleanup notice): a capable successful listing resolves only the
+notice IDs absent from both its checkouts and its diagnostic IDs, and a host-wide diagnostic prevents resolution. A
+queued Retry, an old host's listing, unreachability and a cleanup receipt establish no resolution.
+
+enforced_by:
+test:crates/farhelm-helm/src/notices.rs::only_capable_authoritative_absence_resolves_and_reopens_without_realerting,
+review
+
+### R-DEVQF: Resolved means read
+
+enforced_by:
+test:crates/farhelm-helm/src/notices.rs::only_capable_authoritative_absence_resolves_and_reopens_without_realerting
+
+### R-068V0: Late Delete notices
+
+Beyond R-CP3RF (a timed-out Delete's or Replace's checkout notice reaches the bell once the host reports): if the helm's
+reply deadline expires, it saves any late cleanup notice under the host and the removed session's ID and wakes the
+notices feed after committing it. This includes Replace's source Delete. A timely client reply carries its own notice
+and adds nothing to this history; an agent Delete saves its Delete notice there even when its reply is timely (R-3SVK0).
+
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_late_delete_keeps_its_checkout_notice_in_the_feed, review
+
+### R-T383X: Read resolves a late Delete's notice
+
+A late Delete's notice has no later condition to resolve it, because the Delete it reports has already finished; the
+read mark is what resolves it.
+
+enforced_by: test:crates/farhelm-helm/src/notices.rs::a_late_checkout_notice_can_be_cleared_after_it_is_read
+
+### R-359X4: The login PATH notice holds no paths
+
+The desktop's failed login PATH lookup raises one app-wide notice whose message is fixed: failure details stay in the
+desktop log and no path values are stored in the notice.
+
+enforced_by: review
+
+### R-GFYXA: Notice routes
+
+`POST /api/notices/marks` marks the named IDs read, or deletes only those of them that are resolved; it never acts on
+IDs it was not given.
+
+enforced_by: test:crates/farhelm-helm/src/notices.rs::marks_only_affect_supplied_ids_and_cleared_ids_are_never_reused,
+test:crates/farhelm-helm/src/notices.rs::routes_authenticate_and_reject_ambiguous_mark_requests, review
+
+### R-WBM3M: A failed observation save
+
+An observation-save failure preserves the host's successful listing and returns a separate optional `notice_error`; it
+never fabricates a selectable trash issue or hides actual archives. No extra observer, timer or channel records trash
+notices.
+
+enforced_by:
+test:crates/farhelm-helm/src/notices.rs::forwarded_lists_and_delete_receipts_drive_changed_only_notices_and_errors,
+review
+
+### R-2QSFJ: The announcement queue
+
+Beyond R-72AWX (an announcement's stable id and content): each announcement stores its stable unique ID, title,
+plain-text body, optional display-ready detail and labelled link, insertion sequence, and nullable shown timestamp.
+Enqueue is atomic and idempotent by ID, including after dismissal: original content is never replaced. Pending rows sort
+by insertion sequence; shown history sorts by shown time descending, then by sequence descending within a batch.
+
+enforced_by:
+test:crates/farhelm-helm/src/announcements.rs::announcement_queue_is_durable_and_duplicate_ids_are_immutable,
+test:crates/farhelm-helm/src/announcements.rs::announcement_history_orders_batches_by_time_then_insertion, review
+
+### R-6EZS5: Announcement routes
+
+Beyond R-DKAM9 (the Announcements dialog): both routes are device-authenticated. `POST /api/announcements/shown` takes
+an explicit `ids` list; unknown or already-shown IDs do nothing. A client can therefore dismiss an older window without
+draining newer unseen content, and a failed write leaves the whole batch pending.
+
+enforced_by:
+test:crates/farhelm-helm/src/announcements.rs::announcement_routes_expose_display_content_and_dismiss_named_ids,
+test:crates/farhelm-helm/src/announcements.rs::announcement_routes_require_auth_and_an_explicit_id_list,
+test:crates/farhelm-helm/src/announcements.rs::announcement_dismissal_failure_keeps_the_whole_batch_pending, review
+
+### R-QC0T4: Only producers know about releases
+
+Beyond R-PD3JQ (stable release announcements link to their notes, prereleases omit it): the producers (the compiled
+release table and the network feed) are the only code that interprets versions, and the release table's producer the
+only code that composes release-notes destinations. Queue storage, routes and consumers carry display-ready content.
+
+Why: curated notes need not exist for prereleases.
+
+enforced_by:
+test:crates/farhelm-helm/src/release_announcements.rs::release_producer_uses_full_precedence_and_orders_skipped_releases,
+review
+
+### R-6FGS2: The network check preference
+
+Beyond R-RASPD (Check for announcements is on by default, and off stops the helm requesting the feed):
+`check_announcements` lives in the shared preferences. Unset means enabled. Sampling it a second time before admitting a
+result means a response that completes after the user turned checks off adds nothing.
+
+enforced_by:
+test:crates/farhelm-helm/src/network_announcements.rs::opt_out_prevents_fetching_and_refuses_an_inflight_result, review
+
+### R-DB2F5: The v1 feed format
+
+Beyond R-SW54T (inclusive version bounds, OS targeting and expiry): the v1 feed object has `version: 1` and an
+`announcements` array. Each entry has `id`, `title`, `body`, optional `detail`, and optional `link { label, url }`.
+Optional `min_version` and `max_version` use inclusive SemVer precedence; `os` is `macos` or `linux` (or a list of
+those); `expires_at` is RFC 3339, and at or after expiry the entry is excluded. A link outside the allowed destination
+is discarded and the entry's text is kept; the allowed destination is the project site (today `safe_link` in
+`crates/farhelm-helm/src/network_announcements.rs` admits only `https` on `farhelm.io` with no port and no credentials).
+This is a published cross-version format that the release tooling produces.
+
+Why: a misspelled targeting field must not widen an entry's audience.
+
+enforced_by:
+test:crates/farhelm-helm/src/network_announcements.rs::an_active_feed_filters_locally_and_retains_text_from_unsafe_links,
+test:crates/farhelm-helm/src/network_announcements.rs::unauthenticated_and_unsupported_feeds_are_refused
+
+### R-SZ0HK: Feed verification
+
+`verify_signed_metadata` uses `RELEASE_KEY_RING` and requires the trusted comment `farhelm announcements`. The standing
+brick-test feed deliberately uses the production key and signing purpose.
+
+Why: so the brick test exercises the production verification path.
+
+enforced_by: test:crates/farhelm-helm/src/network_announcements.rs::unauthenticated_and_unsupported_feeds_are_refused,
+review
+
+### R-FQ1QG: Feed replay is accepted
+
+enforced_by: review
+
+### R-809DX: The announcement reminder
+
+Beyond R-E5TRM (a live delivery raises a bell notice and does not open the dialog by itself): a network enqueue that
+inserts entries replaces the reminder in the same transaction with a new unread row. Dismissal records the exact shown
+IDs and, when the pending queue is then empty, resolves the reminder in the same transaction. Changes invalidate the UI
+feed. Schema 101, which admits the reminder, also adds the nullable `check_announcements` preference (R-6FGS2).
+
+Why: a fresh ID prevents a stale panel acknowledgement from reading a later delivery.
+
+enforced_by:
+test:crates/farhelm-helm/src/network_announcements.rs::delivery_is_idempotent_and_only_the_last_dismissal_resolves_the_bell,
+test:crates/farhelm-helm/src/ui_channel_tests.rs::dismissing_an_announcement_outside_the_channel_moves_it_to_history_on_the_ui
+
+### R-QC9C7: ntfy settings are their own singleton
+
+Beyond R-WDN9G (the ntfy alerts settings and their defaults): the singleton is saved explicitly and is not part of the
+queued shared preferences.
+
+enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::settings_secret_lifecycle_and_persistence,
+test:crates/farhelm-helm/src/ntfy_tests.rs::the_grace_period_round_trips_through_the_route, review
+
+### R-HFHJS: Token preservation is bound to the origin
+
+Beyond R-FN3SH (the token is never sent back to the form): the origin is scheme, host and effective port, with default
+ports normalized. The comparison uses the stored settings in the same save operation, so a stale form cannot carry a
+saved token across origins.
+
+enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::token_preservation_is_limited_to_the_saved_origin,
+test:crates/farhelm-helm/src/ntfy_tests.rs::changing_server_from_a_stale_form_never_forwards_the_saved_token,
+test:crates/farhelm-helm/src/ntfy_tests.rs::settings_secret_lifecycle_and_persistence
+
+### R-8FS5D: Fixed refusals
+
+enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::validation_never_echoes_values_or_changes_saved_settings
+
+### R-7YYNM: ntfy field limits
+
+Topics use ntfy's grammar of at most 64 ASCII letters, digits, underscores and dashes, and may be empty only while
+alerts are disabled. These limits are user-visible.
+
+enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::validation_never_echoes_values_or_changes_saved_settings,
+review
+
+### R-DGH04: The stored grace period
+
+Beyond R-8XZ82 (the grace period's default, Off and maximum): a configuration saved before the grace period existed
+reads as the 10-second default.
+
+enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::the_grace_period_saves_within_its_bound,
+test:crates/farhelm-helm/src/ntfy_tests.rs::the_grace_period_round_trips_through_the_route,
+test:crates/farhelm-proto/src/ntfy.rs::a_missing_grace_period_reads_as_the_default
+
+### R-CQFTW: Stored quiet hours
+
+Beyond R-ZWP0Q (quiet hours' defaults and range): quiet hours (`farhelm_proto::ntfy::QuietHours`) are a switch, a start
+and end hour, and a priority where `null` is Off.
+
+enforced_by: test:crates/farhelm-proto/src/ntfy.rs::missing_quiet_hours_read_as_off_and_off_round_trips,
+test:crates/farhelm-helm/src/ntfy_tests.rs::quiet_hours_save_within_their_rules,
+test:crates/farhelm-helm/src/ntfy_tests.rs::quiet_hours_round_trip_through_the_route
+
+### R-4HTJ2: Quiet hours are validated even while off
+
+Beyond R-ZWP0Q (Save refuses a start equal to the end).
+
+Why: turning quiet hours on later never meets a broken range.
+
+enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::quiet_hours_save_within_their_rules
+
+### R-8FHWR: The ask-agents choice
+
+Beyond R-0QJFB (the Blocked agents settings): the choice is `Settings::ask_agents_when_blocked`, an optional bool, read
+through `asks_agents_when_blocked`, which treats an absent value as `enabled && notify_blocked`.
+
+Why: that is what the instruction followed before the choice existed, so an upgrade changes nothing.
+
+enforced_by: test:crates/farhelm-proto/src/ntfy.rs::asking_agents_when_blocked_upgrades_from_the_ntfy_switches
+
+### R-T62T2: Omitting the ask-agents choice keeps it
+
+An omitted `ask_agents_when_blocked` keeps the stored value, as for the other switches.
+
+enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::asking_agents_when_blocked_is_independent_of_ntfy, review
+
+### R-8X42V: The instruction follows the choice alone
+
+Beyond R-WZ1M0 (sessions started while the choice is on get the instruction): `blocked_instructions`, and so every
+create and Restart, follows the ask-agents choice alone, whatever the ntfy switches say.
+
+enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::asking_agents_when_blocked_is_independent_of_ntfy,
+test:crates/farhelm-helm/src/ntfy_tests.rs::a_launch_sends_the_blocked_instruction_the_saved_settings_call_for,
+test:crates/farhelm-proto/src/ntfy.rs::the_blocked_instruction_is_the_framing_and_the_chosen_criteria
+
+### R-SS16D: Send test
+
+Beyond R-YAFDH (Send test's product behavior): the route waits on one owned send under the same timeout as alerts. It
+answers 200 with the priority it used and whether quiet hours were in force (`TestOutcome`). Under quiet hours set to
+Off it goes at the saved priority and says that real alerts are silenced, so the connection can still be checked.
+
+enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::test_send_request_shape_and_saved_secret,
+test:crates/farhelm-helm/src/ntfy_tests.rs::send_test_reports_the_priority_quiet_hours_give_it
