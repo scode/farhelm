@@ -1,0 +1,1159 @@
++++
+kind = "area"
+scope = "Session list structure: environment sections, title/count, status and host filters, marks and bulk operations, row/group menus, groups and pins, drag, sort orders, hold while pointing, whole-list scale with cap"
++++
+
+# The session list
+
+This part is the sidebar's list of sessions as a whole: its title, count and filters, marking rows and acting on the
+marked ones, the row and group menus, groups and pins and dragging them, the sort orders, holding the order still while
+the pointer is over the list, and the list's scale. What a single row shows (status, marks, age, mute) is in the
+session-status-row part; Delete itself is in sessions-delete, Restart in sessions-restart, Stop and Replace in
+sessions-lifecycle, and the main pane in session-view.
+
+## Summary
+
+**Layout, title and count**
+
+- R-4YDQ4: Environment sessions' list marks, metadata, suspended rows and menu actions are those of the
+  environments-sandbox-sessions and environments-containers parts.
+- R-PQK43: Session-owned hosts of environment sessions have no permanent host-rail entry; their sessions appear under
+  All.
+- R-X215H: The session list's title is the chosen order (**Recently active**, **Newest created**, **Title A–Z**), with a
+  menu offering those and **Compact**.
+- R-E2SJQ: Trash (with its count), Templates and New are compact icon buttons beside the title, explained by hover text
+  and accessible names; New is the sidebar's one filled control.
+- R-DQE51: Without effective marks, the list shows a count beside its title: N, or N of M when narrowed, M being the
+  whole fleet.
+- R-CYJQ1: A truncated reply or an unsupported filter keeps its explicit warning instead of claiming a complete matching
+  count.
+- R-B2FTA: A local (Mac) session is created the same way as a remote one, and local and remote sessions appear in one
+  session list.
+- R-MYHGM: Sessions on an unreachable host stay listed from the helm's last-known data, with a neutral cause mark,
+  rather than vanishing.
+
+**Marking rows**
+
+- R-R3HZT: The open session is separate from the **marked** sessions.
+- R-M35J3: Shift+click marks the range from the open session to the row, without opening it, replacing earlier marks;
+  with the open session not displayed it marks only that row.
+- R-AE8SZ: Shift+drag from a row's body replaces the marks with the range to the row under the pointer; Escape, a lost
+  capture or the start row leaving restores the earlier marks (details in detail).
+- R-XMZWD: Cmd+click (macOS) or Ctrl+click (Linux) toggles one row's mark, the open row included; Shift wins when both
+  modifiers are held.
+- R-TH1N5: A plain accepted row click opens that session and clears all marks; row controls keep their own actions.
+- R-4VTQM: The open row keeps its blue fill; a distinct side marker and tint identify marked rows.
+- R-Y811D: Marks belong to the window and are not saved.
+- R-PTEYX: Counts, offered actions and targets include only marked rows displayed now; hidden marks are kept but never
+  counted or acted on, and a failed listing exposes no targets.
+- R-83Z5B: Only a complete authoritative listing prunes vanished marked session keys; a partial, filtered, failed or
+  non-authoritative reply does not.
+- R-14JB5: Escape clears marks only from the session list, without preventing default handling, and yields to a menu,
+  dialog or terminal that owns the key.
+- R-H7KEC: Quick switching and shortcuts keep their meaning: session shortcuts act only on the open session, whatever is
+  marked.
+- R-YDSK5: Each row's own menu acts only on its own row (the combined marked menu of R-3VDST is not a row's own menu).
+- R-N7VQZ: Rename, Clone, Replace with and Restart with stay single-session; Restart and Replace run on several sessions
+  only through Restart/Replace.
+
+**The marked bar and bulk actions**
+
+- R-XDAA9: With any effective marks, the marked bar (count, Stop, Restart/Replace, Delete, metadata menu, Clear)
+  replaces the title, count and icon buttons; filters and warnings stay.
+- R-RY01J: Bulk Stop and Delete apply to every marked row displayed at acceptance.
+- R-6WZNJ: Bulk Pin applies only to unpinned marked rows, Unpin only to pinned ones, and Mark read/unread and
+  Mute/Unmute only to rows whose own menus offer them.
+- R-EG5RF: Bulk metadata choices reuse the ordinary writes and row-local errors, and clear the marks once their eligible
+  writes are dispatched.
+- R-YRP81: Each bulk Stop, Delete or Restart/Replace batch sends one request at a time per host, hosts independently;
+  concurrent batches each keep their own pace.
+- R-7VQSH: Accepted queued rows stay pending until done; filtering or a listing failure neither cancels accepted work
+  nor adds targets.
+- R-87FAP: A bulk failure stays on its own row without undoing siblings; each refused row gets the ordinary
+  action-specific not-started message.
+- R-Q4DVY: A finished batch clears its own targets only if the user made no newer marking choice and opened no marked
+  menu or bulk question since; otherwise the marks stay.
+- R-JB2D0: Pending bulk rows do not prevent opening sessions, marking other rows, Clear or actions on other rows.
+- R-Y9ZAR: Automatic selection after Delete waits for every admitted Delete to settle and never opens a session being
+  deleted; pending Stops do not delay it.
+- R-3V5KZ: **Restart/Replace** is offered only while some marked displayed row is not a retired containerized session
+  and every such row has ended or lost its terminal.
+- R-CH7N8: Restart/Replace gives each resumable session its ordinary Restart and every other its ordinary Replace; its
+  hover help says "Restart when possible, Replace when not".
+- R-4B1FS: Restart/Replace runs on the click with no question; each request is the row's unasked one (Restart with an
+  unasked click's consent, Replace with the displayed row's Delete guard).
+- R-HEN3Y: Restart/Replace leaves out a row whose Replace would end something possibly running, with a line pointing to
+  its own Replace, unless session confirmations are skipped.
+- R-QJK5S: Restart/Replace silently leaves out retired sessions (marks kept) and sessions already restarting or being
+  replaced, and leaves out with a line saying so a session whose environment is busy.
+- R-T6SEX: Restart/Replace is unavailable with a reason while no marked session could start, and waits during a host
+  change; rows that changed meanwhile are not sent.
+- R-E517W: Restart/Replace rows show the ordinary progress and refusals, a Replace's YOLO question asks on its row, and
+  a keyboard press moves focus to the marked count.
+
+**Row and group menus**
+
+- R-0R196: A right press anywhere on a session row opens its actions menu at the pointer, inside the window, with the ⋯
+  button's commands (⋯ still shows on hover and focus); a group header's right press opens the group's menu.
+- R-0SXN6: Shift+F10 on a focused row or group header, or a control inside it, opens its menu beside the row, where ⋯
+  opens it.
+- R-5MDE7: A right press while another row's menu or the marked menu is open closes it and opens the new menu in the
+  same press.
+- R-3VDST: With two or more marked rows displayed, a right press on a marked row opens the combined bulk menu; on an
+  unmarked row, or the only marked row, its own menu.
+
+**Filters**
+
+- R-9MZAJ: Below the list title, a single-status choice offers **All**, **Running**, **Waiting** and **Idle** without
+  counts; it joins the host choice in the helm's query and is not persisted.
+- R-0BYNZ: Ended sessions appear only under the All status filter.
+- R-13BRV: Status filters match the real status, never mute; a blocked session counts as waiting (R-ZXCRA): Waiting
+  shows it, Running and Idle do not.
+- R-MQ0PF: A narrowed list keeps its visible "N of M" count, even when every session matches; hiding the selected
+  session changes neither selection nor its terminal.
+- R-57D90: A chosen host shows beside the status segments as a removable chip with its mark and short name, matching the
+  rail; its tooltip gives name and destination only.
+- R-19DWA: Removing the host chip chooses All exactly as the rail does, without changing status, sort or the open
+  session.
+- R-S7722: An empty filtered list names its filters (e.g. "No waiting sessions on [host mark] devbox.") using the rail's
+  host identity.
+- R-P9JZX: Link-style **Show all hosts** and **Show all statuses** clear each applicable filter; when that removes the
+  focused control, focus goes to the rail's All.
+- R-5XCGX: While a new filter loads, the empty message describes the result still on screen while the chip and segments
+  follow the current choice.
+- R-W4RZH: An unfiltered empty fleet says "No sessions"; a truncated listing keeps its qualified no-match message.
+- R-V16F1: Host and status filters narrow the displayed rows but preserve the stored order.
+
+**Sort orders**
+
+- R-0D2WF: The list orders by recent activity, creation time or title; the pick is one helm preference shared by every
+  client, with recent activity until someone picks.
+- R-XYFE8: A client that asks the helm for no particular order gets sessions in creation order.
+- R-PFCSP: Most-recent-activity sort puts connected running and waiting sessions first, then all others (idle,
+  unclassified, ended, unreachable).
+- R-8TS0Q: Within each bucket, order is the latest observed start of a work burst: entering running from idle or
+  waiting, or starting to wait on the user.
+- R-EW78F: Only a transition the supervisor observed between two of its own looks counts; the first look after a
+  supervisor or session restart only sets a baseline.
+- R-9G8S1: Idling and completion change the sort bucket, not the burst key; a session returning to running sorts with
+  running work on the same key.
+- R-913E1: Creation time is the stable sort fallback where an older supervisor has no work-start observation.
+- R-NV3RZ: The row's last-activity time and seen/unseen are independent of sort order and never move a row.
+- R-JD8ES: Sort buckets and the work-start key are authoritative helm and supervisor data, so all clients agree without
+  a private rank.
+- R-GXN8V: A muted session sorts with idle and ended sessions on its frozen key, except while waiting on a connected
+  host, when it sorts with active work on its real key.
+- R-RHKJX: Ending a mute keeps the row with idle and ended sessions on its frozen key until the next observed work
+  start, even if running, except that a connected session waiting on the user sorts with active work (R-GXN8V).
+- R-89RK6: Pinned rows keep their pin positions regardless of mute.
+- R-7W7CZ: The quick switcher uses the same recently active order, including mute's effect.
+- R-VGB46: The quick switcher keeps its own existing order and does not arrange rows by pins or groups.
+
+**Groups and pins**
+
+- R-47865: The sidebar shows global pins, then groups in manual order, then ungrouped unpinned sessions; a group's pins
+  come first, in manual order.
+- R-B6K0Q: The chosen sort orders only unpinned sessions within their group or the ungrouped part; activity never
+  changes membership or group order.
+- R-2JCMJ: The helm stores group names, order, membership, collapse and pin positions, so every client shares them.
+- R-VF6NP: A session belongs to at most one group.
+- R-59JH0: Groups can hold sessions from several hosts; membership belongs to the session on its host entry.
+- R-YF39B: Row and marked-rows menus share a Move to group submenu; New group… names and creates one group of the
+  targeted sessions, placed last.
+- R-EQEC0: Group create and rename dialogs reuse session rename's header field and footer, with their own labels and no
+  session context line.
+- R-GFF08: The helm trims group names and refuses an empty name or one another group has (ignoring case); the dialog
+  shows the refusal.
+- R-AAY7F: Every existing group is a Move to group destination even if filtered out; the submenu offers Remove from
+  group and skips marked rows already in place.
+- R-XX2VE: In a grouped pin's menu, Global pins removes its membership; a pin moved by menu stays pinned and goes last
+  among its new area's pins.
+- R-0CXN2: Retired containerized sessions keep Delete-only actions and cannot be moved to a group.
+- R-SPMA1: The group header menu offers Rename, Ungroup, Move up and Move down when available.
+- R-MRV4N: Ungroup removes the group; its members become ungrouped and its pinned members stay pinned, appended to the
+  global pins in group order.
+- R-C17C9: A group disappears when its last member moves out or is deleted, including through removal of a host entry.
+- R-0X06T: Restart keeps group membership; Replace and Replace with carry it and the pin's position; Delete removes it.
+- R-D1N9C: Pin to top appends to its group's pins (or the global pins if ungrouped); Unpin keeps group membership, and
+  re-pinning appends in that area.
+- R-XG8HX: Move up and Move down rearrange pins relative to the displayed neighbors within their area.
+- R-V1338: Pins work even while a host is unreachable.
+- R-CPW3S: Delete removes a pin, Restart keeps it, and Replace and Replace with carry it at its current position.
+- R-5JDS2: Expanded group rows indent under the header with a guide line; fills, hairline, mark stripe and grip keep the
+  full row edges.
+- R-VEAF9: A group header shows name, collapse toggle and count; the toggle is keyboard-reachable and exposes its
+  expanded state to assistive technology.
+- R-DCSD3: A header count is the member count, or N of M under a filter; groups with no matches are hidden; incomplete
+  counts carry the partial-reply warning.
+- R-Q2579: Collapsing hides all the group's rows, pins included, for every client; opening a member does not change the
+  shared collapse state.
+- R-Z0QZC: A collapsed group holding the open session gets a blue left-edge stripe, and its toggle's hover help and
+  accessible description name that session.
+- R-M7S37: A collapsed header shows the dot of its most urgent matching member: waiting red, then unseen idle blue, then
+  running green (a muted member counts only while waiting on a connected host).
+- R-RBXFM: Marks and row actions follow the displayed rows.
+- R-NG7SP: Member rows include their displayed group's name in their accessible description, even when the header has
+  scrolled offscreen.
+- R-7HDBV: A pinned row shows a subdued pin glyph immediately before its title, named in the row's tooltip and
+  accessible text.
+- R-XC924: A heavier separator follows the leading run of global pins, and the last group, when something follows; there
+  is no Pinned heading.
+- R-TB2F9: A lighter separator follows a group's leading run of pins when unpinned members follow.
+- R-KDPKV: A new pin held below an area's leading run does not extend its separator; unpinning a row inside the run
+  shortens it at once.
+
+**Dragging**
+
+- R-1VJTC: Hovering or focusing an eligible row reveals a grip on its left edge; dragging the grip lifts the row.
+- R-5ER8E: An unpinned row joins a group when dropped on its header or members; the sort places it; a collapsed group
+  accepts drops on its header and stays collapsed.
+- R-F9E7Q: Dropping on an ungrouped row removes membership; with no ungrouped rows shown, a **Drop here to remove from
+  group** strip appears.
+- R-ZVYM2: An unpinned row's own group and the global pins do not accept its drop.
+- R-RGZZS: A single dragged pin lands within its area, the global pins or an expanded group's pins, before or after the
+  pin at the drop line, or first in an empty area.
+- R-ENPXD: Over another group's unpinned rows a pin can land as that group's last pin; an insertion line takes
+  precedence over this target.
+- R-9MWR2: Dragging preserves pin status.
+- R-9F2H5: A group header's grip moves the group among groups.
+- R-RJ1P1: A pin move is refused if the moved pin or its neighbor has left the expected area.
+- R-7PYY6: Escape, interrupted pointer capture, or release outside a valid drop area cancels a drag.
+- R-R589K: Row and header menus keep keyboard actions for every drag move.
+- R-GDDGH: A newly pinned row waiting for the order hold to end has no grip or Move actions until it joins a movable
+  area.
+- R-588EJ: Dragging a marked row carries the other marked sessions shown in the list; the lifted row shows +N for them.
+- R-135W9: A multi-session drag can land only on a group or on the ungrouped part of the list (including the remove
+  strip).
+- R-SS57H: In a multi-session drop, pinned sessions stay pinned and append to the destination's pins (the global pins
+  when leaving a group).
+- R-TFVJE: A multi-session drop skips sessions already there, reports busy sessions in their rows like the marked-rows
+  menu, and keeps the marks.
+- R-R2KMC: Holding a drag near the list's top or bottom scrolls it that way; moving away or ending the drag stops the
+  scroll.
+
+**Holding the order while pointing**
+
+- R-N3XYY: A client holds back reordering while the pointer is over the list; the hold is display-only and the shared
+  orders stay authoritative.
+- R-4WMYZ: The hold ends when the pointer leaves the list or stays completely still over it for 5 seconds; any movement,
+  scrolling included, restarts the 5 seconds (exceptions in R-PC5WR).
+- R-691HH: During a hold rows update in place, a vanished session is removed at once, and a new session appears at the
+  bottom until the hold ends.
+- R-3E27M: Changing the list's host, filter or order is not held: it applies at once.
+- R-PC5WR: An open row or group menu, its naming dialog, or an active marking sweep keeps the hold even if the pointer
+  leaves or stays still.
+- R-AFZW1: During a hold, original groups and still-pinned original pins follow the shared manual order within their
+  existing slots.
+- R-3ZX81: A cross-area drag this window completes moves the row into its new area at once during the hold; an unpinned
+  row goes after the pins.
+- R-4M6RN: Other membership and pin changes update rows in place until the hold ends; headers follow held rows; collapse
+  and expand apply at once.
+- R-BBVS2: During a hold, newly pinned rows offer no grip or Move actions, and original pins cannot use them as Move
+  neighbors.
+
+**Scale**
+
+- R-H5R6G: The session list is served and held whole at every layer, for a fleet of tens of sessions across a few hosts;
+  whether the client must also build and draw every row, so assistive technology and the test bridge see rows off
+  screen, is undecided (open question).
+- R-39S32: Each listing reply is cut at a fixed cap of a few hundred rows; a cut list says "could not read to the end",
+  which means only that the cap was hit.
+- R-BC26T: No pagination, cursors, streaming, incremental listing or per-order server-side indexing at any layer;
+  holding the whole fleet in memory is fine.
+- R-EQ5F2: A fleet that outgrows the cap is out of scope; the count's warning and a bell notice asking for feedback are
+  the whole answer (accepted).
+
+## Rules
+
+### R-4YDQ4: Environment sessions in the list
+
+The rules live in the environments-sandbox-sessions and environments-containers parts.
+
+enforced_by: review
+
+### R-PQK43: Session-owned hosts have no rail entry
+
+Hosts and the attention area keep ordinary diagnostics and controls for those session-owned hosts.
+
+enforced_by: review
+
+### R-X215H: The title is the chosen order
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/order/tests.rs::the_title_names_the_stored_order_and_follows_a_pushed_change,
+test:crates/gui/farhelm-gui/src/session_list/order/tests.rs::compact_is_a_checkbox_after_the_orders_checked_as_the_preference_is
+
+### R-E2SJQ: Icon buttons beside the title
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/order/tests.rs::templates_opens_its_dialog_and_closing_returns_focus_to_the_button,
+test:crates/gui/farhelm-gui/src/session_list/order/tests.rs::new_opens_the_launcher_and_closing_returns_focus_to_the_button,
+review
+
+### R-DQE51: The count beside the title
+
+N is the number of sessions matched; the list is narrowed by a host or status filter. While marks are in effect the
+marked bar takes the title's place (R-XDAA9).
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_list/tests.rs::the_count_line_says_n_or_n_of_m_and_a_cut_list_warns
+
+### R-CYJQ1: An incomplete count keeps its warning
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/tests.rs::the_count_line_says_n_or_n_of_m_and_a_cut_list_warns, review
+
+### R-B2FTA: One list for every host
+
+A local (Mac) session is created the same way as a remote one, and both appear in one session list.
+
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::the_session_list_merges_every_host_into_one_creation_order,
+review
+
+### R-MYHGM: Unreachable hosts' sessions stay listed
+
+The helm's last-known knowledge survives helm restarts. The cause mark reads, for example, `Waiting for supervisor` or
+`Host needs update`. Compact rows carry the same cause in accessible text and hover help.
+
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_down_hosts_sessions_stay_listed_and_marked_stale,
+test:crates/farhelm-helm/src/sessions_tests.rs::the_stale_list_survives_a_helm_restart_from_helm_db_alone,
+test:crates/gui/farhelm-gui/src/session_list/row_tests.rs::a_stale_row_names_its_cause_with_hover_help,
+test:crates/gui/farhelm-gui/src/session_list/compact_tests.rs::a_compact_stale_row_draws_a_clock_named_and_helped_by_its_cause
+
+### R-R3HZT: Open and marked are separate
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::marking_clicks_open_nothing_and_a_plain_click_opens_and_clears
+
+### R-M35J3: Shift+click marks a range
+
+The range is inclusive and follows the displayed order. Each range click replaces the previous marking.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::a_range_follows_the_order_shown_and_replaces_every_earlier_mark,
+test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::a_hidden_or_missing_anchor_marks_only_the_clicked_row
+
+### R-AE8SZ: Shift+drag sweeps a range
+
+Sweeping back shrinks the range. Group headers keep the last endpoint, collapsed members are left out, and going above
+or below the list uses its nearest visible session row. Near an edge the list scrolls and extends the range while the
+original row remains its anchor. A Shift press that stays on its row is a Shift+click. Once a sweep starts, release
+keeps the marks without opening a row. Escape, interrupted pointer capture, or the start row leaving the listing
+restores the earlier marks.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/shift_drag_tests.rs::a_sweep_shrinks_back_to_its_start_without_leaving_a_click,
+test:crates/gui/farhelm-gui/src/session_list/shift_drag_tests.rs::a_press_that_stays_in_its_row_is_a_shift_click_and_plain_drag_is_inert,
+test:crates/gui/farhelm-gui/src/session_list/shift_drag_tests.rs::an_interrupted_sweep_restores_marks_and_rejects_the_late_release,
+test:crates/gui/farhelm-gui/src/session_list/shift_drag_tests.rs::a_sweep_restores_its_marks_if_the_store_loses_the_source_before_the_frame,
+test:crates/gui/farhelm-gui/src/session_list/shift_drag_tests.rs::a_sweep_crosses_collapsed_groups_without_marking_hidden_members,
+test:crates/gui/farhelm-gui/src/session_list/shift_drag_tests.rs::a_sweep_scrolls_to_more_rows_while_its_anchor_is_clipped,
+review
+
+### R-XMZWD: Toggling one mark
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::shift_wins_and_both_toggle_keys_work_everywhere
+
+### R-TH1N5: A plain click opens and clears
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::marking_clicks_open_nothing_and_a_plain_click_opens_and_clears,
+test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::row_controls_neither_mark_nor_clear
+
+### R-4VTQM: How open and marked rows look
+
+enforced_by: review
+
+### R-Y811D: Marks are the window's
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::a_reset_forgets_the_marks_and_the_not_started_lines,
+review
+
+### R-PTEYX: Only displayed marks count
+
+Filtering or opening Hosts keeps hidden marks, but they are never counted or acted on.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::hidden_marks_survive_a_filter_and_hosts_and_are_never_counted,
+test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::a_frame_counts_and_offers_only_the_marks_it_shows,
+test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::a_failed_listing_offers_nothing_and_forgets_nothing
+
+### R-83Z5B: Only a complete listing prunes marks
+
+A partial, filtered, failed or non-authoritative reply does not establish that a session disappeared.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::only_a_complete_listing_forgets_a_vanished_mark
+
+### R-14JB5: Escape clears marks in the list
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::escape_in_the_list_clears_the_marks_and_goes_on,
+test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::escape_in_a_menu_keeps_the_marks
+
+### R-H7KEC: Shortcuts act on the open session
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::session_shortcuts_act_on_the_open_session_while_another_is_marked
+
+### R-YDSK5: A row's menu acts on its row
+
+enforced_by: review
+
+### R-N7VQZ: Single-session actions
+
+enforced_by: review
+
+### R-XDAA9: The marked bar
+
+The bar shows **N marked**, **Stop**, **Restart/Replace** (R-3V5KZ), **Delete**, a metadata menu and Clear. The filters
+and any truncation or unsupported-filter warning remain available.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::the_bar_replaces_the_heading_and_the_cut_band_stays
+
+### R-RY01J: Bulk Stop and Delete targets
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_batch_acts_only_on_the_marks_shown
+
+### R-6WZNJ: Bulk metadata targets
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::each_metadata_action_takes_the_rows_its_own_menu_would,
+test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::the_marked_menu_mutes_and_unmutes_only_the_eligible_rows
+
+### R-EG5RF: Bulk metadata writes
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::metadata_writes_go_once_per_eligible_row_and_clear_the_marks
+
+### R-YRP81: Batches run one request per host at a time
+
+Different hosts progress independently. A second batch started while the first is still running has its own pace, so it
+can send to a host the first batch is also working on.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_batch_sends_one_request_per_host_and_a_second_batch_keeps_its_own_pace
+
+### R-7VQSH: Accepted work is neither cancelled nor widened
+
+Accepted queued rows remain pending until their completions finish.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_queued_row_is_pending_until_its_turn_and_free_after_it,
+test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::an_action_keeps_its_drawn_targets_still_shown_and_marked_and_gains_none
+
+### R-87FAP: Bulk failures stay on their rows
+
+A row engaged by its own question or rename also gets the ordinary not-started message.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_refused_row_keeps_its_line_and_its_siblings_go_on,
+test:crates/gui/farhelm-gui/src/session_list/marking_tests.rs::a_busy_row_gets_the_not_started_line_until_its_next_operation
+
+### R-Q4DVY: When a finished batch clears its marks
+
+An accepted batch clears its own targets when every completion has finished, including when some rows failed or were
+refused, but only if the user has made no newer marking choice and opened no marked-actions menu or bulk question.
+Otherwise it leaves the current marks alone, its original targets included, even if that newer menu or question was then
+cancelled.
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::completion_keeps_the_marks_of_a_later_question,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::completion_keeps_a_target_marked_again,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::completion_keeps_the_marks_under_a_later_menu
+
+### R-JB2D0: Pending rows block nothing else
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_queued_row_is_pending_until_its_turn_and_free_after_it,
+review
+
+### R-Y9ZAR: Automatic selection waits for Deletes
+
+Every admitted Delete includes queued rows and other hosts.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::automatic_selection_waits_for_every_admitted_delete,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_stop_batch_holds_no_automatic_selection_back
+
+### R-3V5KZ: When Restart/Replace is offered
+
+**Restart/Replace** starts the marked sessions again after they ended, such as after a host reboot. It sits beside Stop.
+Ended means stopped, exited, interrupted or never started.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::restart_replace_is_offered_only_while_every_marked_session_has_ended
+
+### R-CH7N8: Restart when possible, Replace when not
+
+A session that can resume is never started over.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::each_session_restarts_when_it_can_and_is_replaced_only_when_nothing_runs
+
+### R-4B1FS: Restart/Replace asks nothing
+
+It runs on the click as Restart of an ended session does.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::with_confirmations_skipped_each_request_carries_the_drawn_rows_consent,
+review
+
+### R-HEN3Y: Rows whose Replace would end something running
+
+Because Replace's own question is skipped, a row whose Replace would end something that may still be running, such as an
+open terminal tab, is left out with a not-started line pointing to its own Replace. With Skip session confirmations on,
+such a row is sent.
+
+Why: the helm creates a replacement before it removes the source, so a refused removal would leave both sessions.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::each_session_restarts_when_it_can_and_is_replaced_only_when_nothing_runs,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::with_confirmations_skipped_each_request_carries_the_drawn_rows_consent
+
+### R-QJK5S: Rows Restart/Replace leaves out
+
+Retired sessions are left out without a line and keep their marks, and so are sessions already restarting or being
+replaced. A session whose environment is being deleted, suspended, stopped or changing is left out with a line saying
+so.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/retired_tests.rs::the_marked_bar_leaves_a_retired_row_out_of_every_batch,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_second_press_leaves_the_rows_already_starting_alone,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_session_in_a_frozen_environment_is_left_out_with_its_reason
+
+### R-T6SEX: When Restart/Replace waits or is unavailable
+
+While no marked session could start, the button is unavailable and says why. While a host change is in flight the button
+waits, with that reason as its help, and a row reached in that state is not sent; nor is a row whose state changed while
+it waited so that it would now get something else, which says so instead.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::the_button_is_unavailable_while_no_marked_session_could_start,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::restart_replace_waits_for_a_host_change,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_host_change_that_begins_mid_batch_holds_back_the_rows_still_waiting,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_row_that_changes_while_it_waits_is_not_sent
+
+### R-E517W: Restart/Replace progress and focus
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_batch_restarts_one_session_per_host_at_a_time_and_each_row_shows_its_wait,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::a_yolo_refusal_asks_on_its_row_and_the_queue_moves_on,
+review
+
+### R-0R196: Right press opens the menu at the pointer
+
+Anywhere on a session row includes its status dot, notification bell and pin grip. The menu is kept inside the window. A
+right press on a group header opens the group's menu the same way.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::a_right_press_on_a_row_opens_its_menu_at_the_pointer,
+test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::a_right_press_on_a_group_header_opens_the_groups_menu
+
+### R-0SXN6: Shift+F10 opens the menu beside the row
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::shift_f10_on_a_focused_row_opens_its_menu_beside_it,
+test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::shift_f10_on_a_group_header_opens_its_menu_beside_it
+
+### R-5MDE7: One right press moves the menu
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::one_right_press_moves_the_menu_to_another_row,
+review
+
+### R-3VDST: The combined marked menu
+
+The combined menu holds the bar's applicable lifecycle actions (**Restart/Replace**, **Stop**, **Delete**), then a
+divider and the metadata actions, each acting as the bar's control does. A right press on an unmarked row opens that
+row's own menu and leaves the marks as they are; with exactly one row marked, a right press on it opens its own menu.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::a_right_press_on_a_marked_row_opens_the_marked_menu_with_lifecycle_actions,
+test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::a_right_press_on_an_unmarked_row_opens_its_own_menu_and_keeps_the_marks,
+test:crates/gui/farhelm-gui/src/session_list/context_menu_tests.rs::with_one_mark_a_right_press_on_it_opens_its_own_menu
+
+### R-9MZAJ: The status filter
+
+The choice is a single-status segmented control.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/filters/tests.rs::the_segments_are_a_radio_group_with_the_old_words_and_the_chip_after_them,
+test:crates/gui/farhelm-gui/src/session_list/filters/tests.rs::every_query_carries_both_the_host_and_the_status, review
+
+### R-0BYNZ: Ended sessions only under All
+
+enforced_by: review
+
+### R-13BRV: Filters ignore mute
+
+Beyond R-ZXCRA (a blocked session reads as waiting everywhere the app shows a status): a muted session matches the
+filter of its real status.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/filters/tests.rs::a_blocked_row_shows_under_waiting_and_never_under_running_or_idle,
+review
+
+### R-MQ0PF: A narrowed list keeps its count
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/tests.rs::the_count_line_says_n_or_n_of_m_and_a_cut_list_warns, review
+
+### R-57D90: The host chip
+
+The tooltip carries no state or attention details. A removed host keeps the rail's unregistered placeholder, with
+removal still available. The chip truncates long names and wraps below the status segments when needed.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/row_tests.rs::a_chosen_hosts_long_alias_is_cut_inside_its_chip_at_the_narrowest_sidebar,
+review
+
+### R-19DWA: Removing the host chip
+
+enforced_by: review
+
+### R-S7722: An empty filtered list names its filters
+
+Examples: "No sessions on [host mark] devbox.", "No waiting sessions on [host mark] devbox." or "No waiting sessions."
+The host identity is the rail's, including aliases, Local and removed hosts.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/filters/tests.rs::every_empty_answer_names_its_filters_with_a_link_per_filter
+
+### R-P9JZX: Clearing a filter from the empty list
+
+The buttons are styled as links below the message. The same focus rule holds when the chip's removal removes its focused
+control.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/filters/tests.rs::each_link_clears_its_own_filter_and_focuses_all
+
+### R-5XCGX: The empty message while a filter loads
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/filters/tests.rs::the_listing_view_is_unknown_while_a_filter_change_is_unanswered,
+review
+
+### R-W4RZH: Empty fleet and truncated no-match
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_list/tests.rs::an_empty_fleet_says_so_in_the_list_and_the_pane,
+test:crates/gui/farhelm-gui/src/session_list/filters/tests.rs::a_cut_empty_answer_says_only_what_could_be_read
+
+### R-V16F1: Filters keep the stored order
+
+The stored order includes the pin and group order.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/pins_tests.rs::a_narrowed_listing_keeps_its_pins_first_in_their_order
+
+### R-0D2WF: Sort orders and the shared pick
+
+The helm remembers the pick together with the last-selected session, visit history and compact-row choice, as
+preferences shared by every client.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/order/tests.rs::the_title_names_the_stored_order_and_follows_a_pushed_change,
+test:crates/gui/farhelm-gui/src/session_list/order/tests.rs::choosing_an_order_sends_only_its_sparse_write_and_rechoosing_sends_nothing,
+review
+
+### R-XYFE8: The API's default order
+
+This is the API's default; it differs from the order the app shows by default (R-0D2WF).
+
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::the_session_list_merges_every_host_into_one_creation_order,
+test:crates/farhelm-helm/src/sessions_tests.rs::the_sort_parameter_selects_the_order_and_an_unknown_word_is_refused
+
+### R-PFCSP: Two activity buckets
+
+The buckets apply among unpinned sessions. The second holds every other session: idle, unclassified, ended, and anything
+on an unreachable host.
+
+enforced_by:
+test:crates/farhelm-helm/src/aggregate.rs::activity_sorts_connected_running_and_waiting_first_regardless_of_key
+
+### R-8TS0Q: The work-start key
+
+A session promotes (its key advances) when it moves from known idle or waiting into running (both idle-to-running and
+waiting-to-running count) and when it starts waiting on the user. Later output inside that burst, and a question that
+stays on screen, leave the position alone.
+
+Why: a question for the user is work the user should see.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/ticker.rs::work_starts_and_activity_dates_follow_the_reading_transitions,
+test:crates/farhelm-helm/src/aggregate.rs::activity_order_moves_for_a_new_burst_or_a_group_change_only
+
+### R-EW78F: Only observed transitions count
+
+enforced_by: review
+
+### R-9G8S1: Idling and completion change the bucket only
+
+A finished session drops below still-running work within its part of the list without its burst key moving. Continued
+work in the same burst, a redraw of the same question, and completion do not advance the key.
+
+enforced_by:
+test:crates/farhelm-helm/src/aggregate.rs::status_and_staleness_flips_move_rows_between_groups_with_unchanged_keys,
+test:crates/farhelm-helm/src/aggregate.rs::activity_order_moves_for_a_new_burst_or_a_group_change_only
+
+### R-913E1: Creation time as the fallback key
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::effective_work_start_falls_back_stably_and_saturates
+
+### R-NV3RZ: Age and seen never move a row
+
+They describe when the agent was last working (the session-status-row part).
+
+enforced_by: review
+
+### R-JD8ES: The order is authoritative data
+
+enforced_by: review
+
+### R-GXN8V: How a muted session sorts
+
+The frozen key is the work-start key the session had when muted. A connected session waiting on the user still sorts
+with active work, muted or not; when the wait ends it returns to the frozen key.
+
+Why: so the question can promote it.
+
+enforced_by: test:crates/farhelm-helm/src/aggregate.rs::mute_order_is_held_except_while_connected_and_waiting
+
+### R-RHKJX: After a mute ends
+
+enforced_by: review
+
+### R-89RK6: Mute does not move pins
+
+Mute's sort effect applies to the unpinned order only.
+
+enforced_by: review
+
+### R-7W7CZ: The quick switcher follows the activity order
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/quick_switcher/tests.rs::ties_keep_activity_order_and_the_second_group_takes_the_better_value,
+review
+
+### R-VGB46: The quick switcher ignores pins and groups
+
+enforced_by: review
+
+### R-47865: Sidebar order
+
+Within a group, the group's pins appear in their manual order before its other (unpinned) members.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/pins.rs::pins_lead_in_their_shared_order_and_the_rest_keep_the_helms,
+review
+
+### R-B6K0Q: What the chosen sort orders
+
+Activity can move a session within its part, but never between groups, and never reorders groups.
+
+enforced_by: review
+
+### R-2JCMJ: Groups and pins are shared
+
+There is no per-client copy.
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::session_groups_share_roster_and_inherit_pins, review
+
+### R-VF6NP: One group per session
+
+enforced_by: review
+
+### R-59JH0: Groups across hosts
+
+Membership is keyed by host entry and session.
+
+enforced_by: review
+
+### R-YF39B: Move to group and New group…
+
+**New group…** opens a naming dialog and creates one group containing the targeted sessions (the row's session, or the
+marked sessions). New groups go at the end of the group order.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/groups_tests.rs::marked_new_group_sends_one_request_and_clears_marks_at_dispatch,
+review
+
+### R-EQEC0: Group naming dialogs
+
+enforced_by: review
+
+### R-GFF08: Group name rules
+
+enforced_by: test:crates/farhelm-helm/src/store/session_groups.rs::group_names_trim_fold_and_bound_the_stored_name,
+review
+
+### R-AAY7F: Move to group destinations
+
+A group is a destination even when a filter hides its header.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/groups_tests.rs::row_menu_can_move_to_a_group_with_no_displayed_members,
+test:crates/farhelm-helm/src/sessions_tests.rs::session_group_routes_keep_filtered_destinations_and_remove_empty_groups
+
+### R-XX2VE: Moving a grouped pin by menu
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::session_groups_move_pins_between_areas_and_reject_stale_area, review
+
+### R-0CXN2: Retired containerized sessions and groups
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/retired_tests.rs::a_retired_rows_menu_holds_delete_alone_and_says_why
+
+### R-SPMA1: The group header menu
+
+Each item shows when available (no Move up for the first group, for example).
+
+enforced_by: review
+
+### R-MRV4N: Ungroup
+
+The pinned members append to the global pins in their group order.
+
+enforced_by: review
+
+### R-C17C9: Empty groups disappear
+
+That includes a last membership that disappears with a removed host entry.
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::session_group_routes_keep_filtered_destinations_and_remove_empty_groups,
+review
+
+### R-0X06T: Lifecycle and group membership
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::session_groups_share_roster_and_inherit_pins, review
+
+### R-D1N9C: Pin to top and Unpin
+
+A new pin goes at the bottom of its group's pins, or of the global pins for an ungrouped session.
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::session_pin_positions_append_and_repin_at_the_bottom
+
+### R-XG8HX: Move up and Move down
+
+The neighbors are the ones currently shown (under a filter, for example); the area is the global pins or one group's
+pins.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/pins_tests.rs::moves_name_the_displayed_neighbor_take_effect_under_the_hold_and_keep_focus,
+test:crates/farhelm-helm/src/store.rs::session_pin_moves_use_paired_neighbors_and_keep_hidden_pins
+
+### R-V1338: Pins on unreachable hosts
+
+Pinning, unpinning and pin moves all work while the session's host is unreachable.
+
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::pin_route_succeeds_on_an_unreachable_host, review
+
+### R-CPW3S: Lifecycle and pins
+
+Replace and Replace with carry the pin to the new session.
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::session_pins_round_trip_and_replacement_inheritance, review
+
+### R-5JDS2: Group indentation
+
+The indent applies in either density (compact or not), and the guide runs from the first member to the last. The group's
+pin separator sits inside the indent. Selection and marked fills, the row's hairline, its mark stripe and its grip are
+not indented.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/groups_tests.rs::members_keep_their_indent_when_the_list_goes_compact,
+review
+
+### R-VEAF9: The group header
+
+enforced_by: review
+
+### R-DCSD3: The group header count
+
+N members match out of M. An incomplete count follows R-CYJQ1.
+
+enforced_by: review
+
+### R-Q2579: Collapse is shared
+
+Opening a member does not expand its group.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/groups_tests.rs::a_collapsed_group_marks_its_open_member_without_expanding,
+review
+
+### R-Z0QZC: A collapsed group with the open session
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/groups_tests.rs::a_collapsed_group_marks_its_open_member_without_expanding
+
+### R-M7S37: The collapsed header's dot
+
+The dot uses a live attention color and the same mark as that member's row, and its tooltip names that member and its
+status. The header draws the dot only while collapsed and only when some member qualifies. Its accessible text gives the
+same information. A blocked member counts as waiting (the session-status-row part).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/groups_tests.rs::a_blocked_member_raises_its_collapsed_groups_mark_to_waiting,
+review
+
+### R-RBXFM: Displayed rows only
+
+Marks and row actions follow what is shown under collapse and filters, not hidden rows.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/shift_drag_tests.rs::a_sweep_crosses_collapsed_groups_without_marking_hidden_members,
+review
+
+### R-NG7SP: Group context for assistive technology
+
+Why: it gives screen-reader users the same group context as the indentation and guide.
+
+enforced_by: review
+
+### R-7HDBV: The pin glyph
+
+The glyph is drawn in a subdued color; this is visual weight, not session mute.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/pins_tests.rs::pin_and_unpin_regroup_the_list_with_the_glyph_and_the_separator
+
+### R-XC924: The heavier separator
+
+The separator has a small gap and follows the displayed leading contiguous run of global pins when anything follows it.
+The same separator follows the last group when ungrouped sessions follow.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/pins.rs::the_separator_follows_the_leading_pinned_run_only_before_an_unpinned_row,
+review
+
+### R-TB2F9: The lighter separator
+
+The run is the group's displayed leading run of pins.
+
+enforced_by: review
+
+### R-KDPKV: Separators under the hold
+
+The new pin is held below the run by the order hold (R-N3XYY).
+
+enforced_by: review
+
+### R-1VJTC: The grip
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/pin_drag_tests.rs::movable_pins_have_a_named_grip_revealed_by_the_pointer
+
+### R-5ER8E: Dropping a row on a group
+
+The whole destination group is outlined and tinted during the drag.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/pin_drag_tests.rs::an_unpinned_drop_accepts_a_collapsed_header,
+test:crates/gui/farhelm-gui/src/session_list/pin_drag_tests.rs::an_unpinned_drop_joins_the_group_after_its_pins_while_held
+
+### R-F9E7Q: Dropping out of a group
+
+The strip appears below the groups while an unpinned member is dragged.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/pin_drag_tests.rs::an_unpinned_drag_draws_an_ungroup_strip_with_no_loose_rows
+
+### R-ZVYM2: Unaccepted drops
+
+Dragging cannot pin an unpinned row.
+
+enforced_by: review
+
+### R-RGZZS: Where a single pin lands
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/pin_drag_tests.rs::a_drop_on_the_drop_line_sends_one_move_that_the_hold_shows_at_once,
+test:crates/gui/farhelm-gui/src/session_list/pin_drag_tests.rs::an_empty_group_accepts_its_first_pin_and_moves_the_held_slot,
+test:crates/gui/farhelm-gui/src/session_list/pin_drag_tests.rs::a_drop_below_the_last_pins_middle_goes_after_it
+
+### R-ENPXD: The whole-group target for a pin
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/pin_drag_tests.rs::a_pin_dropped_on_an_unpinned_member_appends_in_its_group,
+review
+
+### R-9MWR2: Dragging never pins or unpins
+
+A dragged pin stays pinned, and an unpinned row stays unpinned.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/pin_drag_tests.rs::a_marked_drag_moves_a_mixed_set_without_reordering_pins,
+review
+
+### R-9F2H5: Moving a group by its grip
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_list/pin_drag_tests.rs::a_group_drag_names_the_header_neighbor
+
+### R-RJ1P1: Stale pin moves are refused
+
+The check is made when the move is applied.
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::session_pin_moves_refuse_stale_keys_and_roll_back_failed_writes,
+test:crates/farhelm-helm/src/store.rs::session_groups_move_pins_between_areas_and_reject_stale_area
+
+### R-7PYY6: Cancelling a drag
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/pin_drag_tests.rs::escape_a_lost_release_and_a_release_outside_send_nothing
+
+### R-R589K: Keyboard equivalents of drags
+
+enforced_by: review
+
+### R-GDDGH: New pins under the hold
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/pins_tests.rs::a_pin_made_during_the_hold_waits_in_place_with_no_moves
+
+### R-588EJ: Dragging marked rows
+
+N is the number of other sessions carried.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/pin_drag_tests.rs::a_marked_drag_moves_a_mixed_set_without_reordering_pins,
+review
+
+### R-135W9: Where a multi-session drag lands
+
+The remove strip is the one of R-F9E7Q, shown when there are no ungrouped rows.
+
+enforced_by: review
+
+### R-SS57H: Pins in a multi-session drop
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/pin_drag_tests.rs::a_marked_drag_moves_a_mixed_set_without_reordering_pins
+
+### R-TFVJE: A multi-session drop's outcome
+
+The sessions stay marked afterwards.
+
+enforced_by: review
+
+### R-R2KMC: Edge scrolling during a drag
+
+Why: so a group outside the viewport can be reached.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/pin_drag_tests.rs::a_stationary_edge_drag_reaches_a_group_beyond_the_viewport
+
+### R-N3XYY: The order hold
+
+The hold keeps a row from moving out from under the pointer on its way to a click. Its snapshot is discarded when it
+ends. The shared pin order, group order and chosen unpinned order stay authoritative throughout.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/pins_tests.rs::the_pointer_holds_the_order_and_leaving_releases_it
+
+### R-4WMYZ: When the hold ends
+
+When the hold ends the client shows the authoritative order again.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/pins_tests.rs::five_seconds_of_stillness_release_the_hold_and_movement_restarts_them,
+test:crates/gui/farhelm-gui/src/session_list/pins_tests.rs::a_scroll_over_the_rows_counts_as_movement
+
+### R-691HH: Rows during a hold
+
+A new session moves no row above it until the hold ends and it takes its place.
+
+Why: a deleted session must not stay clickable.
+
+enforced_by: review
+
+### R-3E27M: A different list is not held
+
+Why: changing host, filter or order is asking for a different list.
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_list/hold.rs::a_different_list_ends_the_hold
+
+### R-PC5WR: What keeps the hold
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_list/pins_tests.rs::an_open_row_menu_keeps_the_hold,
+test:crates/gui/farhelm-gui/src/session_list/shift_drag_tests.rs::a_sweep_keeps_the_order_held_after_pointer_stillness,
+review
+
+### R-AFZW1: Manual reorders show within held slots
+
+Manual reorders show at once, within the held slots.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/pins_tests.rs::moves_name_the_displayed_neighbor_take_effect_under_the_hold_and_keep_focus
+
+### R-3ZX81: This window's cross-area drag
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/pin_drag_tests.rs::a_drop_on_the_drop_line_sends_one_move_that_the_hold_shows_at_once,
+test:crates/gui/farhelm-gui/src/session_list/pin_drag_tests.rs::an_unpinned_drop_joins_the_group_after_its_pins_while_held
+
+### R-4M6RN: Other changes during a hold
+
+These are membership and pin or unpin changes other than this window's own cross-area drag; when the hold ends the rows
+take their proper places.
+
+enforced_by: review
+
+### R-BBVS2: New pins are not Move neighbors
+
+Beyond R-GDDGH (a newly pinned row waiting for the hold to end has no grip or Move actions): original pins cannot use
+newly pinned rows as Move neighbors until the hold ends.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/pins_tests.rs::a_pin_made_during_the_hold_waits_in_place_with_no_moves
+
+### R-H5R6G: The whole list at every layer
+
+Common ground: every supervisor answers a listing with its entire list in one reply; the helm holds every host's list in
+memory and sorts and filters the whole fleet there; a client receives one array and holds all of it, and every row is
+reachable.
+
+Why: the fleet this product is for is tens of sessions across a few hosts, not thousands, and the design assumes that
+scale outright.
+
+open-question: P0285.1 says "The list is served and rendered WHOLE ... a client receives one array and renders all of
+it." I0086.1 says "The session list builds only the rows in view and a few beyond its edges (GPUI's variable-height
+`list`)", and I0086.3 says "What does change is that assistive technology and the test bridge see only the rows drawn."
+The code today builds and draws only the rows in view and a few beyond
+(`only_the_rows_in_view_are_drawn_and_scrolling_reaches_every_row`), so off-screen rows are absent from the
+accessibility tree and the test bridge. I0086.2 argues that the product promise (no paging, whole fleet held, every row
+reachable) is unchanged (R-SH1ET); whether "rendered" means drawn is for the maintainer. Other side: R-WA74T and
+R-FPE95. Old precedence, not a resolution: under I0001.2 (now R-STXSN) the product spec governs observable behavior,
+which favours P0285.1's side (the list is rendered whole), unless "rendered" does not mean drawn, as I0086.2 argues.
+
+enforced_by: test:crates/farhelm-helm/src/manager.rs::a_refresh_replaces_the_cache_with_the_whole_list,
+test:crates/gui/farhelm-gui/src/session_list/list_tests.rs::only_the_rows_in_view_are_drawn_and_scrolling_reaches_every_row,
+review
+
+### R-39S32: The listing cap
+
+The cap applies to each reply (a supervisor's listing, the helm's merged listing). A cut list says so in the same place
+the count lives, rather than presenting a partial list as the whole one. The wording "could not read to the end" means
+exactly that the cap was hit, never that something went wrong reading.
+
+enforced_by: test:crates/farhelm-helm/src/aggregate.rs::the_cap_cuts_the_sorted_filtered_array_and_flags_it,
+test:crates/farhelm-supervisor/src/service/listing.rs::the_cap_keeps_the_newest_rows_and_flags_only_a_real_cut,
+test:crates/gui/farhelm-gui/src/session_list/tests.rs::the_count_line_says_n_or_n_of_m_and_a_cut_list_warns
+
+### R-BC26T: No paging at any layer
+
+The helm and every client may hold and sort the entire fleet in memory.
+
+enforced_by: review
+
+### R-EQ5F2: Beyond the cap
+
+A fleet that outgrows the cap is outside what this product is built for and sees a truncated list; no further handling
+is planned. The notice in the navigation rail's bell explains which list was cut and asks for feedback.
+
+Accepted: the fleet this product is for is tens of sessions across a few hosts, not thousands, and the design assumes
+that scale outright.
+
+enforced_by: review

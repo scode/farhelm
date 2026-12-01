@@ -1,0 +1,557 @@
++++
+kind = "area"
+scope = "Where a launch goes and what happens after Launch: host picker groups for New container/sandbox, folder resolution and check, default host, recents, remembered defaults only from user selections, hidden pending launcher, progress pill, navigating vs non-navigating completion"
++++
+
+# Launcher: where a launch goes and what follows
+
+This part covers where a launch goes (the Host picker's placement groups, the working directory, recent setups and
+folders, the default host) and what happens once the user presses Launch: the hidden pending launcher, waking a host,
+the progress pill and whether the new session opens. The launcher's layout, search and Enter rules are in the
+launcher-composer part, launch templates and quick launch in the templates-quick-launch part, and the keyboard rule for
+"the user has moved on" in the keyboard-focus part.
+
+## Summary
+
+**Placement**
+
+- R-W2PMD: The Host picker lists ordinary hosts under Existing host and a New environment group offering New container
+  (experimental) and New sandbox wherever they have a usable place.
+- R-2D97P: New container shows Recipe and Container host (default: last usable host used, else first usable);
+  unusable-Podman hosts are disabled with a reason, and a note says if the recipe builds on first launch.
+- R-B0KFE: New sandbox shows Recipe with its built-snapshot and account prerequisites below; recipes the selected
+  provider cannot support are disabled with a reason.
+- R-RHA5A: Templates, Clone, quick launch and recent setups carry the recipe and place together; a missing recipe or
+  removed place host makes that placement inapplicable.
+- R-JWW47: The template editor offers placement through Runs on without checking readiness; only a recipe whose base the
+  provider cannot run is disabled (details in detail).
+
+**The working directory**
+
+- R-JH3ZF: The working directory is an existing directory on the target host, named by an absolute path or a `~` form
+  (R-A9P49); relative paths are refused.
+- R-A9P49: `~` and `~/<path>` resolve against the supervisor's own HOME (read once at supervisor start); without a
+  usable HOME `~` is refused with a named error; `~<user>` is refused.
+- R-4S0VS: `~` is expanded once, at creation, and the session stores the expanded absolute path.
+- R-FB2G4: The create form prefills the folder: the selected session's directory on that installation, else the newest
+  plain-folder recent setup there, else `~`.
+- R-QNDMB: Changing the host re-seeds a folder the user has not typed or picked in that draft; a recent-setups refresh
+  never rewrites an open draft's folder.
+- R-YE8RH: A remembered folder that does not exist is still prefilled, and the create is refused as for any missing
+  folder.
+- R-EJQPF: A folder taken from a host's history stays bound to its installation; if the host row now names another
+  installation, Launch refuses it with a fixed message until re-chosen.
+- R-YX48Z: The helm itself refuses only a missing folder; a path existing on two installations may hold different work,
+  which is why the launcher binds folders to installations.
+- R-YAFBF: The create form provides a directory picker and completer against the target host's filesystem.
+
+**Recent setups and folders**
+
+- R-5QZ93: The helm remembers bounded recent agent-launch setups and folders per target-install identity; a retargeted
+  row cannot expose old history.
+- R-Q6GC6: A recent row fills every saved choice and destination; Enter on its highlight from the empty field launches;
+  a query result only fills.
+- R-BMT37: Folder search uses the bounded history, never a recursive walk; browsing asks the supervisor for one bounded
+  directory level.
+- R-CHJ9S: The Recent group appears in launcher results only when it has matches for the current filter.
+- R-ZW3TV: The folder field's dropdown lists up to eight recent folders and Home/Local home under Reset; typing filters
+  by substring (details in detail).
+- R-0XVZ2: Only arrow navigation highlights a folder entry; choosing fills the destination without launching; Local home
+  also pins the local host.
+- R-NE0C2: Escape closes the folder dropdown before the launcher; Tab, blur, choosing or a submitting Enter close it;
+  typing reopens it.
+- R-N11FS: Managed-checkout mode has no folder dropdown.
+
+**The folder check**
+
+- R-6S59J: In plain-folder mode on a connected host the launcher checks the folder 150 ms after edits stop and marks a
+  missing or non-directory path.
+- R-WEB5Y: The folder warning is advisory and never disables Launch; the supervisor still validates the folder at
+  launch.
+- R-E2B4V: The folder check does not run for managed-checkout paths or on a disconnected host.
+- R-X1DWV: Inconclusive folder-check answers (permission, timeout, busy) show no warning; stale answers for an earlier
+  host, connection or path are discarded.
+
+**The default host**
+
+- R-8X97J: The launcher's host defaults to the open session's install (by recorded identity), else the helm's own host.
+- R-DVF7R: A host that never identified itself is compared by row id alone, so its replacement by another identity-less
+  install goes unnoticed (accepted gap).
+- R-WF938: When the open session owns an environment, New preselects its recipe and place for a new environment with
+  that environment's home Folder default.
+
+**While a launch is pending**
+
+- R-S5F31: A submitted launch hides the launcher while pending; the user can work elsewhere, but that launcher stays
+  busy and takes no second launch.
+- R-0762X: Launches and host-registry changes exclude each other; Suspend and Resume are not host-registry changes.
+- R-ETMN8: The window refuses Suspend and Resume on a host its pending launcher submission targets or is waking; plain
+  Replace and Restart do not block them.
+- R-X9EF2: Launches on other hosts and host changes elsewhere proceed during a pending launch; same-host launches follow
+  availability and the lifecycle lock.
+- R-04C7G: Required confirmations remain modal until the launch is submitted.
+- R-1ZYR9: A failed launch or follow-up question restores the same launcher and draft if the user has not moved on;
+  otherwise a notice offers it.
+- R-G2CDR: Whether an unopened notice offering a failed or questioned launch keeps New and other launches refused is
+  undecided (open question).
+- R-80E9X: Switching to a session on another host does not change a submitted launch's destination.
+- R-AVZ5E: The acted-on session's progress, actions, terminal attachment and row outcome settle as soon as the reply
+  arrives.
+
+**Waking a host**
+
+- R-MQ2SJ: An accepted launch keeps the launcher hidden through a host wake; after reconnect it sends its create (fresh
+  checkouts get a new preview first).
+- R-VQZWW: Busy retries and connection waiting share one 60-second budget, paused by an accepted Resume and the
+  provider's Resuming phase.
+- R-H7CQF: When the 60-second wait expires, the launcher returns with its draft and says why; a later connection cannot
+  start the expired launch.
+
+**Progress and completion**
+
+- R-E733N: After about two seconds pending, a non-interactive pill shows Launching/Restarting/Replacing, host, elapsed
+  seconds and session name.
+- R-C6E1B: A successful New or Clone opens its session only if its launcher opening is current and the user pressed
+  nothing since their last answer.
+- R-W38DZ: A quick-launch naming dialog waiting behind another dialog checks the moved-on rule again before opening.
+- R-9DXX9: A launch that opens its session uses ordinary sidebar selection (closing Hosts) and terminal reveal decides
+  focus.
+- R-PZA4M: A launch that does not navigate only adds the session to the sidebar; selection, focus, panels, menus and
+  dialogs stay as they were.
+- R-KYPFG: When nothing navigates, a display-only "Started “name”" pill shows for about four seconds and keeps nothing
+  busy.
+- R-T99SW: Replace and Replace with open the replacement only while their source remains selected; Restart with never
+  navigates.
+
+**What sets future defaults**
+
+- R-0S4WZ: Only the user's explicit GUI selections in a successful request set the remembered permission mode and
+  New-dialog recent setups; never host replies, Replace copies or agent creates.
+- R-DA72H: A GUI choice is recorded for defaults only once its create succeeds; the host's success decides.
+
+**Agent-requested launches**
+
+- R-FEC0R: With automatic workspace trust on an agent create, spawn or clone into an existing directory, the card and
+  launch use one canonical target-host directory; retargeting the alias cannot redirect it.
+
+## Rules
+
+### R-W2PMD: The Host picker's groups
+
+**Host** lists ordinary hosts under **Existing host**. Its **New environment** group offers **New container**
+(experimental) and **New sandbox** wherever they have a usable place. Choosing an environment puts its name in the same
+picker; choosing an existing host there leaves the new environment.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::new_environments_without_a_usable_place_are_hidden,
+test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::choosing_a_host_leaves_the_environment, review
+
+### R-2D97P: New container's fields
+
+New container shows Recipe and Container host, defaulting to the last usable container host used, then the first usable
+one. Hosts with unusable Podman are disabled with their reason, and the note says whether the recipe is ready there or
+builds on first launch.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::new_container_shows_its_rows_with_unusable_hosts_disabled,
+test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::new_container_defaults_to_the_last_container_host,
+test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::the_note_follows_the_recipe_place
+
+### R-B0KFE: New sandbox's fields
+
+New sandbox shows Recipe and keeps its built-snapshot and account prerequisites below it. Recipes the selected provider
+does not support are disabled with a reason.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::sandbox_recipes_are_listed_with_their_mark_size_and_refusal,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::entering_new_sandbox_chooses_the_first_built_recipe_and_names_the_missing_key,
+review
+
+### R-RHA5A: Recipe and place travel together
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_missing_recipe_or_removed_place_host_is_refused_with_nothing_applied,
+test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::a_clone_whose_recipe_is_gone_keeps_it_unavailable,
+test:crates/gui/farhelm-gui/src/launcher/environment_recents_tests.rs::a_taken_environment_setup_shows_and_sends_its_placement,
+review
+
+### R-JWW47: Placement in the template editor
+
+The template editor offers the placement choices through **Runs on**. It does not check readiness: a host with unusable
+Podman stays choosable with its reason, New sandbox always shows, a recipe without a built snapshot is offered, and only
+a recipe whose base the provider cannot run is disabled. In a template, New container starts on the first container
+host, not the last one used.
+
+Why: a template only names a recipe and place for later launches, which check readiness themselves.
+
+enforced_by: review
+
+### R-JH3ZF: An existing directory, named absolutely
+
+The working directory is an existing directory on the target host, named by an absolute path. The `~` forms of R-A9P49
+are also accepted. Relative paths are not.
+
+Why: a relative path would resolve against the supervisor process rather than the client, and would shift meaning across
+supervisor restarts.
+
+enforced_by: test:crates/farhelm/tests/e2e/session_lifecycle.rs::create_with_relative_cwd_is_rejected
+
+### R-A9P49: How `~` resolves
+
+`~` and `~/<path>` resolve against the home of the user running the supervisor on the target host: concretely, the
+supervisor's own `HOME` environment, read once at supervisor start. A supervisor with no usable `HOME` refuses `~` with
+an error naming that, rather than guessing from an account database. `~<user>` forms are refused.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/session_lifecycle.rs::create_with_tilde_cwd_expands_against_the_supervisors_home,
+test:crates/farhelm/tests/e2e/session_lifecycle.rs::create_with_tilde_user_cwd_is_rejected,
+test:crates/farhelm-supervisor/src/service/core.rs::tilde_expansion_covers_every_form
+
+### R-4S0VS: `~` is expanded once
+
+The expansion happens at creation and the session stores the expanded absolute path, so the anti-drift property of
+absolute paths (R-JH3ZF) still holds.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/session_lifecycle.rs::create_with_tilde_cwd_expands_against_the_supervisors_home,
+test:crates/farhelm/tests/e2e/create_idempotency.rs::a_pending_tilde_create_retries_from_the_stored_expansion
+
+### R-FB2G4: The prefilled folder
+
+The create form prefills the folder for the target host: the selected session's directory when that session is on the
+target host's installation; else the directory of the newest recent setup on that installation that launched into a
+plain folder (a fresh managed checkout does not count); else `~`, which each host expands to its own home.
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::new_opens_beside_the_open_session,
+test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::new_waits_for_the_hosts_last_folder_and_starts_there,
+test:crates/gui/farhelm-gui/src/launcher/recents_tests.rs::the_remembered_folder_is_the_newest_plain_folder_launch,
+test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::a_failed_history_read_settles_on_home
+
+### R-QNDMB: Re-seeding the folder
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::a_host_change_reseeds_only_an_untouched_folder,
+review
+
+### R-YE8RH: A remembered folder that is gone
+
+enforced_by: review
+
+### R-EJQPF: A history folder stays on its installation
+
+A folder the user took from a host's history (a recent setup, a saved folder), and New's folder from the open session or
+the history, stays bound to the installation it came from. Once that host row names another installation, a folder the
+user took is refused at Launch with "The remembered folder belongs to a different installation; choose the host or
+folder again before launching", said under the host too, until the user chooses the host or a folder again. New's
+folder, while untouched, is instead decided again for the new installation.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::a_recent_setups_folder_refuses_launch_on_a_retargeted_host,
+test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::a_saved_folder_from_search_refuses_launch_on_a_retargeted_host,
+test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::a_default_is_decided_again_on_a_retargeted_host
+
+### R-YX48Z: Why folders are bound to installations
+
+A path that exists on both installations may hold different work, and the helm refuses only a missing one. The
+installation binding of R-EJQPF is what guards against launching into the other installation's same-named path.
+
+enforced_by: test:crates/farhelm/tests/e2e/session_lifecycle.rs::create_in_missing_directory_errors, review
+
+### R-YAFBF: A directory picker on the target host
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/browse_tests.rs::browse_lists_one_level_and_taking_a_folder_chooses_it
+
+### R-5QZ93: Recent history per installation
+
+The helm remembers bounded lists of successful agent-launch combinations and used folders per target-install identity. A
+retargeted registry row cannot expose the replaced install's history.
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::retargeted_host_starts_with_empty_create_history,
+test:crates/farhelm-helm/src/store.rs::create_history_evicts_by_creation_sequence_before_arrival_order
+
+### R-Q6GC6: Using a recent setup
+
+A recent row fills every saved choice and destination. Clicking it fills the form. When the empty command field's
+keyboard highlight is on that row, Enter also launches it through the ordinary Launch path. A query result for a recent
+setup fills the form without launching.
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/recents_view_tests.rs::a_click_fills_and_enter_launches,
+test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::a_recent_setup_from_search_fills_and_launches_nothing
+
+### R-BMT37: No recursive folder search
+
+Folder search in the launcher uses the bounded recent-folder history, not a recursive filesystem walk. Explicit browsing
+asks the selected supervisor for one bounded directory level.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/browse_tests.rs::browse_lists_one_level_and_taking_a_folder_chooses_it, review
+
+### R-CHJ9S: The Recent group shows only with matches
+
+enforced_by: review
+
+### R-ZW3TV: The folder dropdown
+
+The editable folder field opens a grouped dropdown on focus or ArrowDown: up to eight remembered folders, newest first,
+under "Recent", and "Home" (~ on this host) and "Local home" (~ on this machine) under "Reset". An untouched prefilled
+field shows the newest eight; typing filters by case-insensitive substring. Long labels keep the path's end, with the
+whole path accessible and shown on hover.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::focusing_the_folder_lists_recent_folders_and_resets,
+test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::recent_folders_filter_only_typed_text_and_keep_eight,
+test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::labels_keep_the_end_without_splitting_an_escape,
+test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::a_folder_heading_keeps_focus_and_a_cut_row_shows_its_full_path
+
+### R-0XVZ2: Choosing a folder entry
+
+Hover does not highlight an entry.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::enter_takes_a_highlighted_row_and_otherwise_launches,
+test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::local_home_moves_and_marks_the_host_chosen, review
+
+### R-NE0C2: Closing the folder dropdown
+
+Escape closes an open folder dropdown first, then can close the launcher. Tab, blur and choosing close the list; typing
+reopens it. An Enter that submits a launch also closes the list, whether the launch is accepted or refused, leaving a
+refused launch's controls reachable.
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::escape_and_tab_close_the_list_first,
+test:crates/gui/farhelm-gui/src/launcher/folder_list_tests.rs::typing_filters_reopens_and_drops_the_highlight, review
+
+### R-N11FS: No folder dropdown for managed checkouts
+
+enforced_by: review
+
+### R-6S59J: The automatic folder check
+
+In plain-folder mode on a connected host, the launcher checks the folder 150 ms after the host or path stops changing. A
+missing folder, or a path that is not a directory, marks the field and says so underneath, naming the host. The check is
+separate from explicit Browse.
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/folder_check_tests.rs::a_missing_folder_is_said_under_the_field,
+test:crates/gui/farhelm-gui/src/launcher/folder_check_tests.rs::a_folder_refusal_marks_the_field
+
+### R-WEB5Y: The folder warning is advisory
+
+enforced_by: review
+
+### R-E2B4V: Where the folder check does not run
+
+Managed-checkout mode, or a disconnected host, withdraws the check: no check runs and no warning shows.
+
+enforced_by: review
+
+### R-X1DWV: Inconclusive and stale answers
+
+Only a missing folder or a non-directory produces a warning. Permission errors, timeouts, busy hosts and other
+inconclusive answers show none. A folder-check answer is used for neither completing a check nor display unless the
+host, raw path, target installation and connection are all still current.
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/folder_check_tests.rs::an_inconclusive_answer_says_nothing,
+test:crates/gui/farhelm-gui/src/launcher/folder_check_tests.rs::checks_are_serial_and_a_stale_answer_is_discarded
+
+### R-8X97J: The default host
+
+"The host of the currently open session" means the install the user was looking at, not merely its registry row id: a
+row retargeted or adopted onto a different install after the session was selected falls back to the helm's own host
+rather than silently aiming the create at the successor. The comparison uses the registry's recorded install identity.
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::new_opens_beside_the_open_session,
+test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::new_without_an_open_session_starts_on_the_helms_own_host,
+test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::new_does_not_follow_a_retargeted_host_row
+
+### R-DVF7R: Hosts without an identity
+
+R-8X97J's comparison protects exactly the installs that have a recorded identity.
+
+Why: absent identities carry no continuity evidence in either direction.
+
+enforced_by: review
+
+### R-WF938: New beside an environment session
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::new_beside_an_open_environment_session_preselects_its_recipe_and_place
+
+### R-S5F31: The pending launcher hides and stays busy
+
+This includes Restart with and Replace with. While the request is pending the user can switch sessions, type in their
+terminals and act on other sessions. The same launcher cannot accept a second launch or be replaced with another draft.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::launching_sends_one_create_and_hides_the_launcher,
+test:crates/gui/farhelm-gui/src/launcher/pending_tests.rs::the_window_keeps_working_while_a_create_is_out,
+test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::new_waits_for_a_pending_launch_and_then_brings_back_its_refusal
+
+### R-0762X: Launches and host-registry changes exclude each other
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::launch_waits_for_a_host_change,
+test:crates/gui/farhelm-gui/src/launcher/environment_launch_tests.rs::host_changes_wait_for_the_whole_environment_create,
+review
+
+### R-ETMN8: Suspend and Resume wait for the launch on their host
+
+From Hosts, or from a sandbox session's row, top bar or Stop question (Stop and suspend), the window disables and
+refuses Suspend and Resume while its pending launcher submission targets or is waking that same host.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::a_launch_holds_its_hosts_stop_and_suspend_answer,
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_launch_elsewhere_does_not_hold_suspend, review
+
+### R-X9EF2: Other hosts proceed
+
+enforced_by: test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_launch_elsewhere_does_not_hold_suspend,
+review
+
+### R-04C7G: Confirmations stay modal until submission
+
+The launcher hides only after submission.
+
+enforced_by: review
+
+### R-1ZYR9: A failure brings the launcher back
+
+A failure or follow-up question restores the same launcher with its draft if the user has not moved on since submitting
+it. Otherwise a notice offers it, and the launcher returns when the user opens that notice (R-JEQ5E).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_refused_launch_brings_the_launcher_back_with_the_helms_words,
+test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_refusal_the_user_moved_on_from_waits_behind_a_notice
+
+### R-G2CDR: Does an unopened launch notice block other launches?
+
+Common ground: a failed or questioned launch the user moved on from waits behind a notice (R-1ZYR9).
+
+open-question: P0139 says "Whether such a notice keeps New and other launches refused until it is opened is not settled
+yet." Today New and Clone stay available while the notice is unopened and bring back the waiting launcher with its
+refusal instead of a fresh draft (`new_waits_for_a_pending_launch_and_then_brings_back_its_refusal`,
+`clone_brings_back_a_refused_launch_waiting_behind_its_notice`); a launcher a template prepared out of sight waits
+behind the notice (R-680DB), and the Cmd+J list does not open while the launcher slot holds such an unseen launcher
+(R-BSNBS). Should the notice keep launches refused until opened?
+
+enforced_by: review
+
+### R-80E9X: The destination is captured at submission
+
+enforced_by: review
+
+### R-AVZ5E: The acted-on session settles with the reply
+
+The acted-on session is, for example, Restart with's or Replace with's source.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_timed_out_replace_with_settles_its_row_before_the_launcher_returns,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::a_timed_out_restart_with_settles_its_row_before_the_launcher_returns
+
+### R-MQ2SJ: The launcher stays hidden through a wake
+
+The wake is R-6J06Y's. Once the host reconnects, an existing-folder launch can send its create, and a fresh checkout
+obtains its preview on the new connection before sending it.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_wake_uses_the_fresh_connection_and_the_unsuffixed_host_name,
+review
+
+### R-VQZWW: One 60-second budget
+
+A checkout preview can finish after the minute once the host has connected.
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_busy_wake_retries_then_fails_on_a_new_suspension,
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_504_before_the_provider_phase_keeps_the_launch_preparing,
+review
+
+### R-H7CQF: An expired wait
+
+A failure of the launch's own Resume (R-6J06Y) ends the wait before the minute does, with the same return of the
+launcher and its draft.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_folder_wake_releases_the_draft_after_the_connection_deadline,
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_wake_refusal_reveals_the_draft_without_a_create,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_late_checkout_connection_cannot_spend_the_expired_press
+
+### R-E733N: The progress pill
+
+Once the launch request has waited about two seconds, a small pill at the bottom of the window shows a spinner and a
+status: Launching, Restarting or Replacing, the captured host's name and elapsed seconds (updated about once a second),
+plus the session name when supplied. The pill takes neither focus nor pointer input. It disappears when the launcher
+returns or closes; replies handled within the threshold show no pill. Assistive technology gets one polite announcement
+when the status appears, not one for each elapsed second.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_slow_launch_shows_its_progress_pill_after_two_seconds,
+test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_quick_reply_shows_no_progress_pill, review
+
+### R-C6E1B: When a new session opens
+
+A successful New or Clone opens its session only while the submitted launcher opening is still current and the user has
+pressed no key or pointer button anywhere in the page since their last answer to it. Quick launches use their dispatch
+as that answer until a later launcher answer. Auto-repeat and a lone modifier do not count as presses. Waking the host,
+preparing the create and automatic selection after Delete do not reset or advance the count.
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_launch_the_user_waited_for_opens_its_session,
+test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_launch_the_user_moved_on_from_moves_nothing, review
+
+### R-W38DZ: A waiting naming dialog checks again
+
+enforced_by: review
+
+### R-9DXX9: A navigating launch
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/pending_tests.rs::a_launchs_success_leaves_the_keyboard_in_the_session_switched_to,
+review
+
+### R-PZA4M: A launch that does not navigate
+
+The session appears in the sidebar; the selected session and its remembered selection stay as they were, and focus,
+panels, menus and dialogs stay as the user left them. Any quick-launch naming dialog is skipped.
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_launch_the_user_moved_on_from_moves_nothing,
+review
+
+### R-KYPFG: The Started pill
+
+The pill says **Started “name”** whenever nothing navigates, including when a filter or Hosts hides the new row. It does
+not keep the launcher or its draft busy; New and shortcuts can start a fresh launch immediately.
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_launch_that_does_not_open_reports_started,
+test:crates/gui/farhelm-gui/src/launcher/pending_tests.rs::started_in_hosts_leaves_the_source_remembered_and_offers_no_action
+
+### R-T99SW: Replace and Restart with navigation
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_opens_its_replacement_only_where_the_source_was_open,
+review
+
+### R-0S4WZ: Only the user's own selections teach defaults
+
+Only what the user explicitly selects in the GUI may affect the GUI's future defaults and suggestions: the remembered
+permission mode and the recent setups the New dialog offers. Each is recorded from the user's own selection in the
+request that succeeded, never from what a host replies or lists. A supervisor's create reply, the settings a plain
+Replace copies from a listed row, and anything an agent creates do not qualify, because none of them is a choice the
+user made in the GUI.
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::only_an_explicit_selection_shapes_history_and_remembered_defaults,
+test:crates/farhelm-helm/src/sessions_tests.rs::remembered_defaults_follow_the_submitted_launch_not_the_reply,
+test:crates/farhelm-helm/src/sessions_tests.rs::an_agent_environment_create_updates_the_cache_without_teaching_history
+
+### R-DA72H: Recorded only on success
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::a_successful_structured_launch_remembers_its_permissions_choice, review
+
+### R-FEC0R: Trusted agent launches pin the canonical directory
+
+This applies when Farhelm applies automatic workspace trust to an agent's Create, Spawn or Clone of a Claude, Codex,
+Muse, Pi or Antigravity session in an existing directory: the helm asks the pinned target supervisor for the canonical
+directory, and the approval card and the launch use that same path, so retargeting the original alias (for example a
+symlink) cannot redirect the launch while it waits for Allow. Launches the user starts directly are not pinned this way;
+the supervisor admits their directory at launch as usual.
+
+Why: retargeting the original alias cannot redirect the launch during the wait for Allow.
+
+enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::trusted_agent_create_and_clone_pin_a_plain_alias_before_approval

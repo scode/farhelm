@@ -1,0 +1,443 @@
++++
+kind = "area"
+scope = "Sounds and ntfy alerts: waiting and blocked alerts, settling and grace period, withdrawal evidence, quiet hours, content sanitizing and rate limits, ntfy settings form"
++++
+
+# Sounds and ntfy alerts
+
+This part is how Farhelm gets the user's attention: the sounds the app plays and the ntfy alerts the helm sends to reach
+a user away from the screen, with their settings under **Notifications**. What a session's status means, including the
+blocked mark an agent sets, is in the session-status-row part; which agents' screens Farhelm can read at all is in the
+agent-integration part; the notice bell is in the notifications-notices part.
+
+## Summary
+
+**Sounds**
+
+- R-5SAXR: Farhelm can play distinct sounds for waiting, new approval requests, turn finished and SSH sign-in; all
+  default on except turn finished.
+- R-EPBN2: **Sounds** has four switches saving separate helm preferences, each row with its own play button.
+- R-XJ4F9: The sound switches are helm preferences shared by every client, not per-device settings.
+- R-E7RV8: Only Claude and Codex report Waiting generally; Muse and Antigravity report it for workspace trust only and
+  may show Idle while awaiting an answer (accepted).
+- R-KTGQA: The open session stays quiet while its window is active.
+- R-J5VZS: Initial session and approval state is silent; status sounds follow the sidebar's host selector and filters,
+  and changing that view silently records statuses.
+- R-2KP80: New approval requests sound regardless of the sidebar's host selector and filters.
+- R-H5SGN: An SSH question chimes as soon as the app sees it, even at startup or with the user in another app,
+  regardless of the selected session and its mute setting.
+- R-Q0QA2: At most one cue plays for changes seen together, by priority: SSH sign-in, approval, waiting, then turn
+  finished.
+
+**Waiting alerts**
+
+- R-5M4P1: With ntfy enabled and configured and the waiting switch on, the helm sends one alert per waiting spell, once
+  the session has waited 3 seconds, then subject to the grace period (R-8XZ82).
+- R-XZV0T: A host's first successful observation after helm start or reconnect is a quiet baseline; sessions first seen
+  waiting later do count.
+- R-VVY0N: While waiting alerts are off the helm keeps no evidence; turning them on takes a quiet baseline, so
+  already-waiting sessions alert only on their next wait.
+- R-EQPCR: Unknown readings add no waiting evidence and send nothing.
+- R-5TEBF: Waiting-alert detection is heuristic, with the same per-agent limits as the waiting sound (accepted).
+- R-3CS6X: No ntfy alerts for Farhelm approval cards, finished turns or session-tracking notifications.
+
+**Blocked alerts**
+
+- R-0880Z: With Agent is blocked on too, each blocked report sends "<title> on <host> is blocked: <reason>" through the
+  waiting alert's queue, rate cap and character rules; whether the reason may carry what R-645Y8 excludes is undecided
+  (open question).
+- R-P9EN0: Beyond R-KFV1D, a blocked report marks the session blocked whatever the ntfy switches say.
+- R-8QPR7: The blocked reason appears only in the ntfy alert; in the app the agent explains itself in its own terminal.
+
+**Grace period and withdrawal**
+
+- R-8XZ82: Every alert waits a grace period (default 10 s, Off sends at once, at most 10 min) and is not sent if the
+  user attends to that session meanwhile.
+- R-Q43TG: Attention counts from the moment the wait or report began, the 3-second settling time included; earlier
+  attention does not.
+- R-JGNN8: An alert is withdrawn when what it reports ends first: wait ends or host disconnects (waiting), mark clears
+  (blocked), host removed (both); a blocked alert survives a disconnect.
+- R-46MDH: Only R-8XZ82's evidence about that one session counts as attention; window focus, having it open, and
+  activity elsewhere in the app withdraw nothing.
+- R-XE5TW: The grace period follows the 3-second settling time (a default waiting alert goes out about 13 s after the
+  wait began); the rate cap applies at send time.
+
+**What is sent, and limits**
+
+- R-645Y8: An alert carries the sanitized session title and host display name (each capped at 200 characters) and adds
+  no screen contents, prompts, command lines or other paths; a waiting alert reads "<title> on <host> is waiting for
+  you"; whether this binds a blocked alert's reason (R-0880Z) is undecided (open question).
+- R-B9485: Alerts use ntfy title Farhelm at the saved priority; during quiet hours (helm-local time at send) they use
+  the quiet priority, or are not sent if that is Off.
+- R-ARH86: At most five background sends per minute across all hosts; excess and full-queue alerts are dropped, with no
+  later summary alert.
+- R-C4SMG: Failed sends are logged without topic, token or title, dropped, and never retried.
+- R-V779V: Sending alerts does not hold up host refreshes or terminal interaction.
+- R-12B3A: Send test bypasses the background limits and waits for one send under the short timeout.
+- R-P1H0N: Anyone who knows an ntfy.sh topic can read it; the user is told to keep the topic private (known gap).
+- R-VKFFW: The desktop app's helm stops when its window closes, so alerts need that window open, though it may be in the
+  background (known gap).
+
+**The ntfy settings form**
+
+- R-WDN9G: **ntfy alerts** has an off-by-default **Enable ntfy alerts**, an on-by-default waiting switch and an
+  off-by-default **Agent is blocked** switch.
+- R-GY219: The waiting switch says which agents it covers, worded from what Farhelm can read on each built-in agent's
+  screen.
+- R-0FQV5: Beyond R-8XZ82, **Grace period** offers Off, 5 s, 10 s, 30 s, 1 min and 2 min (default 10 s), plus any value
+  up to 10 minutes saved some other way.
+- R-8BSR6: Blocked agents and ntfy alerts are one form with one Save: server URL (default `https://ntfy.sh`), topic,
+  optional token, priority (default Default).
+- R-ZWP0Q: **Quiet hours** is off by default: whole-hour start and end in the helm machine's local time (default 22:00
+  to 07:00, half-open, may wrap past midnight), priority default Low; Save refuses a start equal to the end.
+- R-FN3SH: ntfy settings are explicitly saved shared helm configuration; the token is never returned, and a server
+  change clears it unless replaced, as the form warns before saving.
+- R-YAFDH: **Send test** uses the saved configuration even while disabled, reports inline, and goes at the priority
+  alerts would have now (quiet-hours details in detail).
+- R-QW9BV: A line beside Send test says when the form has unsaved changes, the saved master switch is off, or both saved
+  alert switches are off.
+- R-75NAZ: An ntfy save refused while Settings is closing keeps Settings open on the form with the reason; a reopened
+  Settings rereads the ntfy settings from the helm.
+
+## Rules
+
+### R-5SAXR: The four sounds
+
+The sounds play when a session starts waiting, when a new agent approval request arrives, when an agent goes from
+running to idle (turn finished), and as an SSH sign-in chime. Settings has the sound controls under **Notifications**.
+SSH sign-in, waiting and approval default on; Turn finished defaults off.
+
+enforced_by: test:crates/gui/farhelm-gui/src/sounds/rules.rs::turn_finished_is_off_by_default,
+test:crates/gui/farhelm-gui/src/sounds/rules.rs::the_preference_row_reads_unset_fields_as_the_defaults, review
+
+### R-EPBN2: The Sounds switches
+
+Under **Notifications**, each of the four switches saves its own helm preference (R-XJ4F9). Each row has its own play
+button for hearing that sound once.
+
+enforced_by: review
+
+### R-XJ4F9: Sound switches are shared helm preferences
+
+They are shared by every client of the helm rather than kept per device, like the other shared preferences in Settings.
+
+enforced_by: test:crates/gui/farhelm-gui/src/sounds/owner/tests.rs::the_switches_follow_the_pushed_preference_row
+
+### R-E7RV8: Which agents can trigger the waiting sound
+
+Claude and Codex report Waiting. Muse and Antigravity report Waiting for the workspace trust question only.
+
+Accepted gap: Muse and Antigravity can show Idle while waiting for an answer to an in-conversation question, so that
+wait plays no waiting sound. Which screens each agent's reader recognizes is in the agent-integration part (R-FN3KM).
+
+enforced_by: review
+
+### R-KTGQA: The open session stays quiet
+
+While its window is active, the open session plays neither status sounds nor a sound for its own new approval requests;
+the SSH sign-in chime is independent of it (R-H5SGN).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/sounds/owner/tests.rs::the_open_session_is_quiet_while_its_window_is_active,
+test:crates/gui/farhelm-gui/src/sounds/rules.rs::the_quiet_session_stays_quiet
+
+### R-J5VZS: Silent start and the sidebar's view
+
+The session and approval state already there at startup plays no sound (an SSH question can still chime at startup,
+R-H5SGN). Changing the sidebar's view records the statuses it reveals without sounding them.
+
+enforced_by: test:crates/gui/farhelm-gui/src/sounds/owner/tests.rs::the_start_and_a_reset_record_what_is_there_silently,
+test:crates/gui/farhelm-gui/src/sounds/owner/tests.rs::a_view_change_records_the_new_views_statuses_silently
+
+### R-2KP80: Approval sounds ignore the sidebar's filters
+
+Why: approval cards are always shown.
+
+enforced_by: test:crates/gui/farhelm-gui/src/sounds/rules.rs::approvals_ring_for_sessions_outside_the_view
+
+### R-H5SGN: The SSH sign-in chime
+
+This is the exception to R-J5VZS's silent start.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/sounds/rules.rs::ssh_questions_ring_once_and_disabled_questions_are_consumed, review
+
+### R-Q0QA2: One cue at a time
+
+The choice is among the sounds that are enabled and eligible to play.
+
+enforced_by: test:crates/gui/farhelm-gui/src/sounds/rules.rs::priority_skips_quiet_and_disabled_events,
+test:crates/gui/farhelm-gui/src/sounds/rules.rs::many_events_play_once_and_are_all_consumed
+
+### R-5M4P1: One alert per waiting spell
+
+**Ntfy alerts** optionally reach the user away from the screen. Once ntfy is enabled and configured in settings, with
+the waiting switch on, the helm sends one alert when a session becomes waiting and remains so for 3 seconds, once per
+waiting spell. Leaving and re-entering waiting starts another spell.
+
+enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::settle_flicker_and_reentry,
+test:crates/farhelm-helm/src/ntfy_tests.rs::a_waiting_session_is_alerted_at_its_deadline_without_another_refresh,
+test:crates/farhelm-proto/src/ntfy.rs::waiting_alerts_need_the_master_switch_the_waiting_switch_and_a_topic
+
+### R-XZV0T: The quiet baseline
+
+No alert goes out for what is already waiting at the baseline. Both the baseline and the 3-second settling count only
+successful observations.
+
+enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::baseline_and_new_waiting_session
+
+### R-VVY0N: Turning waiting alerts on
+
+The first observation after waiting alerts are saved on is a quiet baseline like R-XZV0T's. Turning ntfy alerts on is
+deliberately not expected to affect agents already waiting.
+
+enforced_by:
+test:crates/farhelm-helm/src/ntfy_tests.rs::alerts_off_keep_no_evidence_and_turning_them_on_is_a_fresh_baseline
+
+### R-EQPCR: Unknown readings
+
+enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::unknown_exit_and_removal
+
+### R-5TEBF: Waiting detection is heuristic
+
+The limits are R-E7RV8's and the agent-integration part's (R-FN3KM).
+
+Accepted gap: an agent whose waits are never read as waiting never triggers a waiting alert.
+
+enforced_by: review
+
+### R-3CS6X: What never sends an ntfy alert
+
+enforced_by: review
+
+### R-0880Z: Blocked alerts
+
+The **Agent is blocked** switch applies on top of ntfy being enabled and configured. The alert goes out each time an
+agent says it is blocked with `farhelm agent notify`. Blocked alerts are a second alert kind sharing the waiting alerts'
+queue, sender and rate window.
+
+open-question: P0326.1 makes a blocked alert read "<title> on <host> is blocked: <reason>", with the reason the agent
+wrote, sent through "the same queue, rate cap and character rules as the waiting alert". P0328.1 (R-645Y8), two
+paragraphs later, says "the alert contains the session's title and the host's display name", gives the waiting form as
+its example, and says "no screen contents, prompts, command lines or other paths are added"; it does not say whether
+that covers the reason. P0554.1 (R-TJ3KT) says the helm posts "waiting alerts and explicit test alerts" and "this
+connection sends session titles and host display names", naming neither blocked alerts nor their reason, without saying
+"only". The character rules cap the title and the host name at 200 characters each; P0482.1 (R-RJET0) refuses a reason
+longer than 500 characters, and no old text says how the 200-character cap applies to the reason. Two things are
+unsettled: whether a blocked alert's reason may carry the kinds of data P0328.1 excludes, and whether R-TJ3KT's
+disclosure must name blocked alerts and their reason. P0333.11 (R-7GGBZ), "Other than ntfy waiting alerts, desktop or
+operating-system notifications are not part of v1", is about desktop and operating-system notifications and is left out
+of this question. The open queue item `review_feedback_queue/trailing-ntfy-disclosure-omits-blocked-reason.md` raises
+the disclosure side. The other sides are R-645Y8 and R-TJ3KT.
+
+enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::blocked_alerts_follow_their_switch_and_carry_the_reason
+
+### R-P9EN0: The blocked mark does not depend on ntfy
+
+Beyond R-KFV1D (a `farhelm agent notify` report marks the session blocked): the ntfy switches have no say in that mark.
+
+enforced_by: review
+
+### R-8QPR7: The blocked reason
+
+The app shows no reason anywhere else.
+
+enforced_by: review
+
+### R-8XZ82: The grace period
+
+Every alert, waiting or blocked, waits out the grace period before it is sent. It is not sent if the user shows
+meanwhile that they are attending to that session: switching to it in an active window; typing into or clicking in its
+terminal; or pressing a key, clicking or scrolling inside it while it is open in an active window and shows as waiting.
+
+enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::an_alert_is_held_until_its_grace_period_ends,
+test:crates/farhelm-helm/src/ntfy_tests.rs::a_zero_grace_period_sends_at_once,
+test:crates/farhelm-helm/src/ntfy_tests.rs::the_grace_period_saves_within_its_bound,
+test:crates/farhelm-helm/src/ntfy_tests.rs::attention_keeps_a_held_alert_from_being_sent,
+test:crates/gui/farhelm-gui/src/session_pane/interaction_tests.rs::acting_inside_a_waiting_open_session_tells_the_helm
+
+### R-Q43TG: When attention counts
+
+enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::attention_since_an_alert_began_withdraws_it,
+test:crates/farhelm-helm/src/ntfy_tests.rs::attention_before_an_alert_began_does_not_withdraw_it
+
+### R-JGNN8: An alert ends with what it reports
+
+The waiting alert is withdrawn when the session stops waiting for an answer or its host disconnects; the blocked alert
+when its blocked mark clears; both kinds when the host is removed.
+
+Why: a blocked alert survives a disconnect because the blocked mark does.
+
+Accepted gap: a session still waiting across a disconnect does not alert for that wait; only its next wait after the
+reconnect alerts.
+
+enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::a_disconnect_withdraws_only_its_hosts_held_waiting_alerts,
+test:crates/farhelm-helm/src/ntfy_tests.rs::a_cleared_mark_withdraws_its_held_blocked_alert,
+test:crates/farhelm-helm/src/ntfy_tests.rs::removing_a_host_withdraws_its_held_alerts,
+test:crates/farhelm-helm/src/ntfy_tests.rs::a_refresh_that_reads_a_session_no_longer_waiting_withdraws_its_alert
+
+### R-46MDH: Only attention to that session counts
+
+Only R-8XZ82's listed evidence about the one session counts as attention.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/interaction_tests.rs::no_interaction_signal_outside_a_waiting_session_or_an_active_window,
+review
+
+### R-XE5TW: The order of settling, grace period and rate cap
+
+The rate cap is R-ARH86's, applied when an alert is sent, after its grace period.
+
+enforced_by: review
+
+### R-645Y8: What an alert says
+
+The alert contains the session's title and the host's display name, with control and other invisible or reordering
+characters (those `farhelm_proto::text::is_presentation_unsafe` names) removed and each capped at 200 Unicode
+characters. The sender reads the host's display name and the saved ntfy settings when it sends the alert. A title
+generated from a directory is still sent as the title. No screen contents, prompts, command lines or other paths are
+added.
+
+open-question: P0328.1 says "the alert contains the session's title and the host's display name", with the waiting form
+as its example, and "no screen contents, prompts, command lines or other paths are added". Two paragraphs earlier,
+P0326.1 (R-0880Z) gives a blocked alert "<title> on <host> is blocked: <reason>", with the reason the agent wrote, under
+"the same ... character rules as the waiting alert". P0328.1 does not say whether its exclusions cover that reason, and
+no old text says how the 200-character cap on the title and the host name applies to it (P0482.1, R-RJET0, refuses a
+reason longer than 500 characters). Whether a blocked alert's reason may carry screen contents, prompts, command lines
+or paths is unsettled; so is whether the disclosure in R-TJ3KT, which names waiting and test alerts carrying session
+titles and host display names, must name blocked alerts and their reason. The open queue item
+`review_feedback_queue/trailing-ntfy-disclosure-omits-blocked-reason.md` raises the disclosure side. The other side is
+R-0880Z (see also R-TJ3KT and R-8QPR7).
+
+enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::titles_are_bounded_without_rewriting_their_meaning
+
+### R-B9485: Title, priority and quiet hours
+
+The alert's ntfy title is Farhelm and its urgency is the saved priority. Quiet hours are judged by the helm machine's
+local time when the alert is sent, after its grace period; the alert then goes at the quiet-hours priority, or, with
+that set to Off, is not sent and does not count against the rate cap.
+
+enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::quiet_hours_set_a_sent_alerts_priority,
+test:crates/farhelm-helm/src/ntfy_tests.rs::quiet_hours_set_to_off_drop_alerts_without_using_the_rate_cap,
+test:crates/farhelm-helm/src/ntfy_tests.rs::quiet_hours_are_decided_when_a_held_alert_is_sent
+
+### R-ARH86: The rate cap
+
+At most five background sends are attempted per minute across all hosts. The next permitted alert can mention the number
+dropped by the rate cap.
+
+enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::fleet_rate_boundary_and_count,
+test:crates/farhelm-helm/src/ntfy_tests.rs::stalled_sender_queue_bound_and_timeout
+
+### R-C4SMG: Failed sends
+
+enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::connection_failure_is_secret_safe,
+test:crates/farhelm-helm/src/ntfy_tests.rs::refusal_and_redirect_do_not_leak_or_retry
+
+### R-V779V: Sending never holds anything up
+
+enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::stalled_sender_queue_bound_and_timeout, review
+
+### R-12B3A: Send test and the background limits
+
+The limits it bypasses are the queue, the rate cap and the alert policy.
+
+enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::test_send_request_shape_and_saved_secret, review
+
+### R-P1H0N: ntfy.sh topics are readable by anyone who knows them
+
+Known gap: alert contents are readable by anyone who knows the ntfy.sh topic.
+
+enforced_by: review
+
+### R-VKFFW: Alerts need the desktop app's window
+
+Known gap: no alerts are sent while the desktop app's window is closed.
+
+enforced_by: review
+
+### R-WDN9G: The alert switches
+
+Under the **Enable ntfy alerts** switch, the **Agent is waiting for an answer** switch chooses the waiting alert and is
+on by default, including for settings saved before it existed; the **Agent is blocked** switch chooses the alert an
+agent sends with `farhelm agent notify`.
+
+enforced_by: test:crates/farhelm-proto/src/ntfy.rs::a_missing_waiting_switch_reads_as_on, review
+
+### R-GY219: The waiting switch names what it covers
+
+The wording comes from what Farhelm can read on each built-in agent's screen: questions and approvals for some, only the
+folder-trust question for others, none for the rest.
+
+enforced_by: test:crates/gui/farhelm-gui/src/settings/ntfy.rs::the_waiting_switch_names_the_agents_whose_waits_are_read
+
+### R-0FQV5: The Grace period choices
+
+Beyond R-8XZ82: under the alert switches, **Grace period** (Off, 5 s, 10 s, 30 s, 1 min, 2 min; default 10 s) sets how
+long each alert waits for the user to attend to its session first, and a value saved some other way, up to 10 minutes,
+is offered as well.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/ntfy.rs::the_grace_segments_offer_the_presets_and_any_stored_value,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::a_stored_grace_period_outside_the_presets_is_offered
+
+### R-8BSR6: One form, one Save
+
+The two cards, Blocked agents and ntfy alerts, are one form. The priority choices are Min, Low, Default, High and
+Urgent.
+
+enforced_by: test:crates/gui/farhelm-gui/src/settings/tests.rs::a_save_sends_the_whole_form_and_holds_no_token_after,
+review
+
+### R-ZWP0Q: Quiet hours
+
+Below the alert switches, the **Quiet hours** switch has a start and an end hour (00:00 to 23:00) and a **Quiet hours
+priority** (Off, Min, Low, Default, High, Urgent; default Low) that alerts get during those hours (R-B9485). The range
+runs from the start hour up to, not including, the end hour. Settings saved before quiet hours existed read as off. How
+the helm stores them is R-CQFTW.
+
+enforced_by: test:crates/farhelm-proto/src/ntfy.rs::quiet_hours_cover_their_half_open_range_and_wrap_past_midnight,
+test:crates/farhelm-helm/src/ntfy_tests.rs::quiet_hours_save_within_their_rules,
+test:crates/farhelm-proto/src/ntfy.rs::missing_quiet_hours_read_as_off_and_off_round_trips
+
+### R-FN3SH: Saving the ntfy settings, and the token
+
+The ntfy settings are explicitly saved helm configuration, shared by every client, outside the shared preferences. The
+form saves only when asked and shows the outcome; save refusals appear inline. The helm keeps the token, but no answer
+ever carries it, only whether one is set (the JSON stored in helm.db includes the token; the response contains only
+`token_set`): the form never receives the stored token, shows whether one exists, and allows replacing or clearing it.
+Changing to another server clears a saved token unless a new one is entered; while the entered server would do that, the
+form says so before saving and does not offer to keep the token by leaving the field blank.
+
+enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::settings_secret_lifecycle_and_persistence,
+test:crates/farhelm-helm/src/ntfy_tests.rs::token_preservation_is_limited_to_the_saved_origin,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::another_server_says_a_saved_token_will_be_cleared_before_saving,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::a_refused_save_keeps_the_form_with_the_helms_words_until_closed
+
+### R-YAFDH: Send test
+
+Send test reports success or failure inline. It goes at the priority alerts would have now and says which; during quiet
+hours it says they chose that priority, and when they are set to Off it still sends, at the saved priority, and says
+that real alerts are silenced. The helm's side is R-SS16D.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/tests.rs::send_test_sends_nothing_of_the_form_and_reports_how_it_went,
+test:crates/farhelm-helm/src/ntfy_tests.rs::send_test_reports_the_priority_quiet_hours_give_it
+
+### R-QW9BV: The line beside Send test
+
+With unsaved changes, alerts and the test still use the saved settings. The line also shows when the saved waiting and
+blocked switches are both off.
+
+Why: a test that arrives proves only the server and topic.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/tests.rs::the_line_beside_send_test_says_what_the_saved_settings_send
+
+### R-75NAZ: A refused save while Settings closes
+
+The first visit to Notifications in a reopened Settings dialog reads the saved ntfy settings from the helm.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/tests.rs::a_refused_save_keeps_the_form_with_the_helms_words_until_closed,
+review

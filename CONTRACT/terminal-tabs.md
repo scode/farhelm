@@ -1,0 +1,430 @@
++++
+kind = "area"
+scope = "Shell tabs: working directory by plain path, survival and startup services, unconfirmed close retries, tab strip layout and fades, selection after close, tab chords"
++++
+
+# Terminal tabs
+
+A session's terminal tabs: the agent terminal and the plain shells beside it, where a shell tab opens, what it survives
+and what dies with it, closing one, the tab strip and its overflow controls, which tab is shown after a close, and the
+chords that move between, open and close tabs. What every terminal does (fidelity, scrollback, viewers) is the
+terminal-core part; process cleanup in general is the process-cleanup part.
+
+## Summary
+
+**Tabs and their shells**
+
+- R-K1MAG: The agent terminal shows the agent's real TUI, live.
+- R-DR3QM: The session view supports additional terminal tabs: plain shells spawned in the session's working directory.
+- R-J2AWW: A tab opens by the session's working-directory path with normal resolution, symlinks included; landing in a
+  different directory is accepted, and a missing or unusable path fails clearly.
+- R-X21J5: Beyond R-J2AWW, no directory-identity tracking or symlink-change refusal is added for opening a tab.
+- R-W8CDF: Tabs survive client disconnects and supervisor restarts like the agent terminal, but not a host reboot;
+  nothing recreates them automatically.
+- R-1TMAS: A tab can be closed individually, which kills its shell and its processes; that is the whole per-tab
+  operation set in v1.
+- R-1S92G: A tab's containment starts before its shell's startup files run, so services they are first to start belong
+  to the tab and die with it, unlike the agent launch (residuals in detail).
+- R-YSYHS: A session's terminal never sets `TMUX`, so a `TMUX`-guarded tmux autostart runs during the agent's launch;
+  one that execs tmux keeps the agent from starting.
+- R-X6VMT: A tab whose process exits on its own is reaped silently: it disappears as if closed, its scrollback is
+  discarded, and no notice or exit code shows.
+- R-Y7VXX: A shell that dies before the tab's open completes refuses the open loudly, with the shell's last words as the
+  error.
+
+**Closing a tab that cannot confirm its cleanup**
+
+- R-W9PAV: A tab close that cannot confirm its host ended or its leftovers reaped (cases in detail) says what it could
+  not confirm, keeps the tab and retries on its own, backing off to about a minute apart.
+- R-BV9CM: A tab close's retry lives only while the supervisor runs; after a supervisor restart, what remains is left to
+  the session's Delete (accepted).
+- R-SQN98: Beyond R-MP3CE and R-YQ043, tab close follows the cleanup policy: systemd scopes on Linux with a usable user
+  manager; without one, and for programs that ignore SIGHUP, cheap sanity checks only.
+
+**The tab strip**
+
+- R-Z8SP5: A shell tab's close button sits at its left in the mark slot and shows on hover, focus, an open confirmation
+  or a close in flight, without moving anything.
+- R-YQNFR: The main terminal's tab has no mark or close button and stays at the strip's left end however far the shell
+  tabs scroll, except in R-E6XQE's narrow strip.
+- R-VH1YW: New terminal stays at the strip's right end however many tabs are open, and only the shell tabs between
+  scroll, except in R-E6XQE's narrow strip.
+- R-E6XQE: A strip too narrow for the main tab, New terminal and a control's width of shell tabs scrolls the main tab
+  and New terminal with the shell tabs.
+- R-VTMCW: However a tab becomes shown, the strip scrolls it into view once; later manual scrolling is kept unless a
+  width change alters which tabs stay put (the close chord also reveals the shown tab's close button, R-453WA).
+- R-K22R4: While shell tabs overflow, the strip fades scrolled-out edges and shows back and forward buttons and an
+  all-tabs button counting the shell tabs.
+- R-HGHZ2: The all-tabs list shows every tab (main first, the shown one ticked); a row shows its tab, and a shell row's
+  close closes the list, then the tab, asking as usual.
+- R-HGPC9: A tight strip drops the scroll buttons first, then the all-tabs button, leaving only the fades; the narrow
+  strip shows only the fades.
+- R-8WE9J: The overflow controls show only while the tabs overflow and go as soon as the tabs fit without them.
+
+**After a close**
+
+- R-F9MX6: Closing the active shell tab, including when its shell exits or another client closes it, shows the nearest
+  surviving tab to its left (else the main terminal); closing a background tab leaves the active one.
+- R-GWJA3: The fallback terminal takes focus only if the closed terminal held it; an open question or dialog keeps its
+  focus.
+
+**Tab chords**
+
+- R-KGT1P: `Cmd+Shift+[`/`]` (macOS) and `Ctrl+Shift+[`/`]` (Linux) choose the previous and next terminal tab, wrapping
+  and skipping tabs whose close was confirmed and tabs without an attached terminal.
+- R-T9ZRX: The tab chords use the physical US bracket positions with no extra modifiers, repeat while held, work
+  anywhere in the main window, and focus and reveal the chosen tab.
+- R-DKAHM: The tab chords do nothing with only the main terminal, no usable terminal, a covering card, a dialog or menu
+  holding the keyboard, or marked IME text.
+- R-R870F: The tab chords are consumed before they can reach a terminal program or text field.
+- R-C1C20: `Cmd+T` (macOS) / `Ctrl+Shift+T` (Linux) opens a new shell tab as New terminal does, from anywhere in the
+  main window; New terminal's tooltip names the chord.
+- R-453WA: `Cmd+W` (macOS) / `Ctrl+Shift+W` (Linux) closes the shown shell tab as its close button does, asking under
+  that button (scrolled into view if needed) unless session confirmations are skipped.
+- R-XEHXG: Beyond R-X3S14, with the main terminal shown `Ctrl+Shift+W` does nothing, and with a shell tab's close in
+  flight `Cmd+W` does nothing.
+- R-M0DN7: The new-tab and close chords act once per press, never reach a terminal program, and do nothing in listed
+  states (list and the Mac's `Cmd+W` exception in detail); whether the close chord may refuse an enabled close button
+  for a drawn but not yet shown tab or a missing target is undecided (open question).
+
+## Rules
+
+### R-K1MAG: The agent terminal is live
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_grid_client_attaches_a_host_agent_and_types_into_it,
+review
+
+### R-DR3QM: Shell tabs
+
+Tabs are for poking at the workspace next to the agent. A tab added to a session gives a usable shell in the agent's
+working directory.
+
+enforced_by: test:crates/farhelm/tests/e2e/terminal_tabs.rs::a_tab_runs_a_shell_in_the_sessions_working_directory,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::new_terminal_opens_a_tab_and_shows_it
+
+### R-J2AWW: A tab opens by path
+
+This is deliberately a simple path contract: normal filesystem resolution applies, including any changed symlink
+targets. Farhelm need not preserve or compare the original directory's inode or resolved destination when opening a tab.
+Following the path to a different directory is an accepted outcome, not a correctness or security finding requiring
+additional identity machinery. This concerns terminal tabs; the agent-restart identity check is separate.
+
+enforced_by: test:crates/farhelm/tests/e2e/terminal_tabs.rs::a_tab_runs_a_shell_in_the_sessions_working_directory,
+test:crates/farhelm/tests/e2e/terminal_tabs.rs::opening_a_tab_after_the_working_directory_vanished_names_it,
+test:crates/farhelm/tests/e2e/terminal_tabs.rs::a_tab_refuses_a_directory_it_cannot_enter, review
+
+### R-X21J5: No identity machinery for a tab's directory
+
+For opening a terminal tab, the session's working directory is a path, not a tracked inode or a preserved symlink
+destination.
+
+enforced_by: review
+
+### R-W8CDF: What tabs survive
+
+Tabs are not durable metadata: after a host reboot they are gone and the user re-adds them.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/tab_lifecycle_edges.rs::a_supervisor_restart_leaves_a_tabs_shell_and_scrollback_untouched,
+test:crates/farhelm/tests/e2e/host_tabs.rs::a_restarted_supervisor_keeps_a_host_tab_attachable_with_its_screen,
+test:crates/farhelm/tests/e2e/tab_lifecycle_edges.rs::a_stalled_tab_takes_the_stall_detach_alone_and_reattaches, review
+
+### R-1TMAS: Closing a tab
+
+enforced_by:
+test:crates/farhelm/tests/e2e/terminal_tabs.rs::closing_a_tab_kills_its_shell_and_daemonized_child_and_nothing_else,
+test:crates/farhelm/tests/e2e/terminal_tabs.rs::closing_a_tab_kills_an_environment_scrubbed_double_fork_through_its_scope,
+test:crates/farhelm/tests/e2e/host_tabs.rs::close_stop_and_delete_kill_a_hangup_immune_unmarked_job_of_a_tab, review
+
+### R-1S92G: Startup services belong to the tab
+
+A tab's processes include whatever its shell's startup files start. A shared service (an `ssh-agent`, an editor daemon,
+a detached personal tmux server) that a tab's startup files are the first to start belongs to that tab and dies when the
+tab is closed, reaped, or ended by Stop or Delete. The tab's session and tab markers are in its terminal's environment
+before its login shell starts, and its scope wraps that shell.
+
+This is deliberately unlike the agent launch, which leaves detached services started by shell initialization before the
+agent outside its cleanup guarantee (R-CWRRM), though cleanup may still reach one that stays in the agent's process
+tree. The agent's launch has normally already run the same startup files, so a tab usually finds such a service running
+and only reuses it; a shared service dies with a tab only when the tab's startup files are the first to start it.
+
+Residuals: tab-started processes have the same residuals as the agent's processes: in a scope, R-YQ043 and R-WYGMZ; on
+hosts without a usable systemd user manager, R-VWAAM and R-EWWP0; and for an unscoped tab, a detached tab-started
+process whose environment is unreadable escapes the sweep.
+
+Why: the tab shell is itself what closing the tab promises to kill, and a tab has nothing that could run after its
+shell's initialization to apply containment later.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/host_tabs.rs::close_stop_and_delete_kill_a_hangup_immune_unmarked_job_of_a_tab,
+test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_open_failed_before_adoption_sweeps_its_shells_jobs,
+test:crates/farhelm-supervisor/src/launch.rs::a_tab_scope_prefix_wraps_the_shell_itself, review
+
+### R-YSYHS: No `TMUX`, so tmux autostarts run
+
+A session's terminal is not tmux and does not pretend to be: no `TMUX` is set at any point (R-SQK2W). So a tmux
+autostart guarded by `TMUX` being unset runs during the agent's launch as it would in any terminal outside tmux. One
+that execs tmux replaces the launch, so the agent does not start and the session's terminal shows the user's tmux
+instead.
+
+Accepted gap: keeping a login shell's startup files from exec'ing tmux is the user's to arrange; Farhelm does not
+prevent it.
+
+enforced_by: test:crates/farhelm/tests/e2e/host_creates.rs::the_login_shell_starts_in_farhelms_terminal_with_no_tmux,
+test:crates/farhelm/tests/e2e/host_processes.rs::a_supervisor_with_only_new_terminals_runs_no_tmux, review
+
+### R-X6VMT: A tab whose shell exits is reaped silently
+
+This is deliberately not the agent terminal's contract: an exited agent stays viewable with its scrollback (R-7BF1B).
+
+Why: a tab's shell exiting is the user being done with the tab.
+
+enforced_by: test:crates/farhelm/tests/e2e/host_tabs.rs::an_exited_host_tab_is_reaped_on_its_hosts_exit,
+test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_whose_host_is_killed_is_reaped,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_reaped_tab_goes_silently_and_its_predecessor_takes_focus,
+review
+
+### R-Y7VXX: A shell that dies at open
+
+enforced_by:
+test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_shell_dead_at_open_is_refused_with_its_last_words_and_leaves_nothing,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::new_terminal_sends_once_and_a_refusal_says_why
+
+### R-W9PAV: An unconfirmed tab close retries
+
+This covers a close that cannot confirm that the tab's terminal host ended, that what outlived the host's hangup was
+reaped, or, for a tab whose shell had exited, that its processes were reaped. The close reports what it could not
+confirm, never that a sweep succeeded when it did not. Farhelm keeps the tab and tries again on its own: after a second
+or two, then less and less often, at most about a minute apart. Closing it by hand tries again too. This is R-A2RY0
+applied to tab close.
+
+enforced_by: test:crates/farhelm/tests/e2e/host_tabs.rs::a_failed_tab_end_is_retried_by_the_reap_after_its_backoff,
+test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_close_whose_end_and_last_sweep_fail_reports_both,
+test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_close_whose_last_sweep_fails_keeps_the_tab_for_the_reap,
+test:crates/farhelm/tests/e2e/host_tabs.rs::an_exited_tabs_failed_first_sweep_backs_off,
+test:crates/farhelm-supervisor/src/service/core/host_tabs.rs::a_failed_ends_retry_backs_off_to_a_minute, review
+
+### R-BV9CM: The retry does not outlive the supervisor
+
+Farhelm deliberately adds no durable record that would carry a tab close's retry across a supervisor restart.
+
+Why: beyond systemd scopes, cleanup applies cheap sanity checks only and adds no significant complexity (R-MP3CE).
+
+enforced_by: review
+
+### R-SQN98: Tab close follows the cleanup policy
+
+On Linux with a usable systemd user manager, Farhelm relies on systemd scopes to end a session's and a tab's processes;
+without one, and for programs that ignore SIGHUP when their terminal host is killed, Farhelm applies cheap sanity checks
+only and adds no significant complexity.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/terminal_tabs.rs::closing_a_tab_kills_an_environment_scrubbed_double_fork_through_its_scope,
+test:crates/farhelm/tests/e2e/tab_lifecycle_edges.rs::deleting_a_session_detaches_every_channel_and_reaps_scrubbed_tab_daemons,
+test:crates/farhelm-supervisor/src/service/core.rs::tab_reap_follows_the_tabs_own_scope_marker, review
+
+### R-Z8SP5: A shell tab's close button
+
+The slot otherwise shows a terminal mark, so no close button sits beside New terminal. Nothing in the strip moves when
+the button shows. Tab reaches it right after its tab even while it is not shown.
+
+enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_agent_terminals_tab_has_no_close_control,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_tabs_close_shows_while_the_pointer_is_over_its_tab,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::keyboard_focus_on_a_tab_or_its_close_shows_the_close,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::an_open_close_question_keeps_its_close_shown,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_closing_tabs_close_stays_shown_until_the_helm_answers,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::showing_a_close_moves_nothing_in_the_strip,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::tab_reaches_each_tab_then_its_close_then_new_terminal, review
+
+### R-YQNFR: The main tab stays at the left
+
+So the main terminal is always one press away.
+
+enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_agent_terminals_tab_has_no_close_control,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_main_tab_stays_pinned_while_the_shell_tabs_scroll,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::many_tabs_keep_new_terminal_in_view_at_the_strips_end,
+review
+
+### R-VH1YW: New terminal stays at the right
+
+Adding a tab never moves it, so a second press at the same spot opens another tab rather than reaching the new tab's
+close button.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_second_new_terminal_press_at_the_same_spot_opens_another_tab,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_second_new_terminal_press_at_the_same_spot_opens_another_tab_when_skipping_questions,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::many_tabs_keep_new_terminal_in_view_at_the_strips_end
+
+### R-E6XQE: The narrow strip
+
+An example is a 650px pane beside a tunnel pill. The main tab goes before the first shell tab and New terminal after the
+last, scrolling with them, so that every tab stays reachable.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_strip_pins_its_ends_only_with_room_for_a_control_of_shell_tabs,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_narrowed_strip_keeps_its_tabs_reachable_at_650_pixels,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_tab_restored_beside_a_pill_at_650_pixels_is_scrolled_into_view
+
+### R-VTMCW: Revealing the shown tab
+
+A tab becomes the shown one by a press, a shortcut, New terminal, the fallback after a close, the remembered tab
+restored, or a choice in the all-tabs list. When the strip's width changes which of its tabs stay put (a tunnel pill
+appearing beside it, say), it scrolls the shown tab into view again.
+
+enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_tab_shortcut_reveals_the_chosen_button,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_tab_new_terminal_opens_is_scrolled_into_view,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_close_fallback_is_scrolled_into_view_and_the_wheel_is_not_pulled_back,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_restored_tab_is_scrolled_into_view,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_tab_restored_beside_a_pill_at_650_pixels_is_scrolled_into_view,
+review
+
+### R-K22R4: Overflow controls
+
+The controls sit between the shell tabs and New terminal. The back and forward buttons scroll the shell tabs by most of
+their visible width and are each disabled at its end; a press that brings one to its end while it has keyboard focus
+moves focus to the other. The all-tabs button's name and tooltip give the number of shell tabs.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::overflow_controls_show_only_while_the_shell_tabs_overflow,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_scroll_buttons_step_the_tabs_and_stop_at_each_end,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_scroll_button_reaching_its_end_hands_focus_to_the_other,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::an_edge_fade_leaves_out_only_the_control_focus_is_on, review
+
+### R-HGHZ2: The all-tabs list
+
+A shell row's close asks under the all-tabs button, or in the middle of the window if that button is gone, unless
+session confirmations are skipped.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_all_tabs_list_lists_every_tab_and_shows_the_one_chosen,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::closing_from_the_all_tabs_list_asks_under_the_all_tabs_button,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::closing_from_the_all_tabs_list_skips_the_question_when_confirmations_are_skipped,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_close_question_without_its_anchor_opens_in_the_middle_of_the_window
+
+### R-HGPC9: Width tiers of the overflow controls
+
+A strip too tight for all three (back, forward, all-tabs) drops the scroll buttons and keeps the all-tabs button; one
+too tight for that beside a control's width of shell tabs shows only the fades, as does the narrow strip of R-E6XQE.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_tight_strip_drops_the_scroll_buttons_before_the_all_tabs_button,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::overflow_controls_settle_beside_a_pill_at_every_width,
+review
+
+### R-8WE9J: Overflow controls come and go with overflow
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::overflow_controls_show_only_while_the_shell_tabs_overflow,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::overflow_controls_settle_beside_a_pill_at_every_width,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_strip_widening_into_room_for_the_controls_shows_them_unprompted
+
+### R-F9MX6: Which tab a close shows
+
+This holds whether the user closed the active tab, its shell exited, or another client closed it. The nearest tab is in
+opening order.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::closing_the_second_tab_remembers_its_predecessor_after_remount,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::closing_a_tab_asks_first_then_sends_one_delete,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_reaped_tab_goes_silently_and_its_predecessor_takes_focus,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::concurrent_closes_skip_an_acknowledged_predecessor
+
+### R-GWJA3: Focus after a close
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_reaped_tab_goes_silently_and_its_predecessor_takes_focus,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_reaped_tab_leaves_focus_on_an_open_header_question,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_reaped_tab_leaves_focus_in_an_open_rename_field
+
+### R-KGT1P: Previous and next tab
+
+They wrap between the main terminal and the last attached shell tab.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::tab_shortcuts_wrap_skip_a_confirmed_close_and_focus_the_destination,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::tabs_past_the_bound_are_listed_but_not_attached,
+test:crates/gui/farhelm-gui/src/actions_tests.rs::every_physical_row_answers_its_own_chord_on_both_platforms
+
+### R-T9ZRX: How the tab chords are matched and act
+
+They bring the chosen tab's button into view.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/actions_tests.rs::every_physical_row_answers_its_own_chord_on_both_platforms,
+test:crates/gui/farhelm-gui/src/actions_tests.rs::a_held_number_key_acts_once_and_held_terminal_chords_repeat,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_tab_shortcut_reveals_the_chosen_button,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::tab_shortcuts_wrap_skip_a_confirmed_close_and_focus_the_destination,
+review
+
+### R-DKAHM: When the tab chords do nothing
+
+The IME case is marked text in the focused terminal.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::tab_shortcuts_do_nothing_with_only_the_main_terminal,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::an_inert_set_makes_every_terminal_and_the_strip_inert,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::tab_shortcuts_leave_dialog_focus_and_terminal_composition_alone,
+review
+
+### R-R870F: The tab chords are consumed
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/actions_tests.rs::every_physical_shortcut_runs_from_a_focused_terminal_and_never_reaches_it,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::tab_shortcuts_do_nothing_with_only_the_main_terminal,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::tab_shortcuts_leave_dialog_focus_and_terminal_composition_alone,
+review
+
+### R-C1C20: The new-tab chord
+
+It works with the terminal focused too.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_new_terminal_tab_chord_opens_a_tab_from_a_focused_terminal,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::new_terminal_names_its_shortcut, review
+
+### R-453WA: The close chord
+
+The tab's close button is scrolled into view if needed before the question opens under it.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_close_chord_asks_under_the_shown_tabs_close_and_enter_closes_it,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_close_chord_closes_at_once_with_questions_skipped,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_close_chord_scrolls_an_off_screen_tab_into_view_before_asking,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_delete_shortcut_closes_the_shown_tab_on_a_mac_and_deletes_elsewhere,
+review
+
+### R-XEHXG: The close chord on the main terminal and mid-close
+
+R-X3S14 has `Cmd+W` delete the session when the main terminal is shown.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::close_terminal_tab_on_the_main_terminal_does_nothing,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_delete_shortcut_closes_the_shown_tab_on_a_mac_and_deletes_elsewhere,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_second_cmd_w_while_the_tabs_close_is_in_flight_does_nothing
+
+### R-M0DN7: When the new-tab and close chords do nothing
+
+Both do nothing with no session open, while a card covers the terminal, while a dialog or menu holds the keyboard, or
+while the focused terminal has marked text from an input method. The new-tab chord also does nothing while a request on
+the session is pending, as New terminal does. The close chord is refused only where the tab's close button is disabled
+(an inert strip or a close already in flight).
+
+Exception: while a card covers the terminal, the Mac's `Cmd+W` still deletes the session, as on the main terminal.
+
+open-question: P0239.4 says the close chord "is refused only where the tab's close button is disabled (an inert strip or
+a close already in flight)". I0129.2 (R-TS3VJ) says that, since GPUI can draw a dirty frame before dispatching a key, "a
+handler for a newly drawn frame may have to refuse the press", and I0129.3 (R-2TZ5M) that "live state may also refuse a
+missing or unavailable target"; I0129 states both for every control that asks a question or sends a request. They give
+different answers when the close button is enabled but the tab was drawn and not yet shown, or its target is missing
+when the press is handled: P0239.4 lets the chord act, I0129 lets it refuse. P0239.4 also has the chord close "the shown
+shell tab". May the close chord refuse an enabled close button in those cases? The open queue item
+`review_feedback_queue/trailing-close-tab-shortcut-acts-on-unshown-tab.md` depends on the answer, since its proposed fix
+refuses such presses. The other side is R-TS3VJ and R-2TZ5M. Old precedence, not a resolution: under I0001.2 (now
+R-STXSN) the product spec governs observable behavior, which favours P0239.4's side.
+
+enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_held_new_terminal_tab_chord_opens_one_tab,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_tab_shortcuts_leave_an_inert_strip_alone,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_new_terminal_tab_chord_is_refused_where_new_terminal_is,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_second_cmd_w_while_the_tabs_close_is_in_flight_does_nothing,
+review
