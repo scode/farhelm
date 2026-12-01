@@ -16,9 +16,11 @@ every change up to that commit has been looked at. Screenshots keep their own ma
 On a checkout of the latest main:
 
 1. Read `refreshed_through` and list what landed since: `git log <refreshed_through>..origin/main`. Read the diffs of
-   everything a reader could notice, not just the titles: `feat`, `fix`, `perf` and `style` commits, SPEC.md changes,
-   CLI changes, and the changelog sections and fragments. Subagents split by commit range or by area do this reading
-   well; check their headline claims against the code before acting on them.
+   everything a reader could notice, not just the titles: `feat`, `fix`, `perf` and `style` commits, changes to the
+   product parts of the spec tree, CLI changes, and the changelog sections and fragments.
+   `scripts/spec-for --diff <refreshed_through>..<the main commit you read up to>` lists the changed parts, with the
+   docs pages mapped to each under its blast radius. Subagents split by commit range or by area do this reading well;
+   check their headline claims against the code before acting on them.
 2. Check every page under `website/src/content/docs/docs/` against those changes, and against the code wherever a page
    states behavior they touched. Fix what is now wrong directly: a false statement, a stale label or flow, a link whose
    target no longer says what the linking sentence claims, an existing passage that a change left incomplete.

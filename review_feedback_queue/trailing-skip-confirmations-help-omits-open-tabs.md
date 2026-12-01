@@ -12,9 +12,9 @@ first click", naming only YOLO, host and trash as exceptions.
 
 crates/gui/farhelm-gui/src/settings/choices.rs:305-306 (tooltip) "Stop, delete, replace, restart and close terminal tabs
 on the first click"; choices.rs:357-359 (description) adds only "YOLO, host and trash confirmations still follow their
-own rules." SPEC.md's Skip session confirmations paragraph now says the switch does not skip a single session's Delete
-while it has an open terminal tab. The header's Delete help was fixed for exactly this reason (delete.rs:270-271: so it
-"does not promise a Delete without a question"); the switch's help makes the same promise. Pre-existing part: the
+own rules." R-PAD9D, from the Skip session confirmations paragraph, now says the switch does not skip a single session's
+Delete while it has an open terminal tab. The header's Delete help was fixed for exactly this reason (delete.rs:270-271:
+so it "does not promise a Delete without a question"); the switch's help makes the same promise. Pre-existing part: the
 environment Delete exception was already missing. Fix: add both exceptions to the description at choices.rs:357.
 
 Reviewer revision notes: Revision: adds that the gap was known at authoring. The changelog fragment

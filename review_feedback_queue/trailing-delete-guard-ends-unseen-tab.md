@@ -19,30 +19,29 @@ Skip session confirmations on. The spec says such a Delete should be refused and
   that guard at the press (delete.rs:282-300) and does not reword while it is open (ask_about_row, menu.rs:642-676, uses
   plain ask/ask_anchored, not ask_rewordable). The same guard is reused by single Replace (replace.rs:137, 261), bulk
   Delete (bulk.rs:318, 323) and bulk Restart/Replace's Replace (bulk.rs:453).
-- Spec: SPEC.md:2392-2410 ("Confirmed 2026-10-01"): "a destructive confirmation authorizes only what the prompt the user
-  answered said would happen ... never a state the user was not shown. When the session setting skips a prompt, the
-  click authorizes only the state the screen showed, under the same guards. The request carries the matching
-  precondition, and the supervisor refuses, at the moment it acts, when the session has more alive than that." The only
-  accepted race is narrower: "Accepted: a terminal tab opened between a prompt that named open tabs (alone, or together
-  with stopping the agent) and the click is closed with the others". A prompt or click that showed no tabs falls outside
-  it. Stop does have this precondition ("a Stop whose click showed no tabs is refused if any tab is open", and
-  SPEC.md:2673's bulk "separate no-tabs precondition"); Delete and Replace do not. One counter-reading: the spec's list
+- Spec: R-MSEN9 and R-7KJS4 (the old "Confirmed 2026-10-01" paragraph): "a destructive confirmation authorizes only what
+  the prompt the user answered said would happen ... never a state the user was not shown. When the session setting
+  skips a prompt, the click authorizes only the state the screen showed, under the same guards. The request carries the
+  matching precondition, and the supervisor refuses, at the moment it acts, when the session has more alive than that."
+  The only accepted race is narrower: "Accepted: a terminal tab opened between a prompt that named open tabs (alone, or
+  together with stopping the agent) and the click is closed with the others". A prompt or click that showed no tabs
+  falls outside it. Stop does have this precondition ("a Stop whose click showed no tabs is refused if any tab is open",
+  and R-X4PSX's bulk "separate no-tabs precondition"); Delete and Replace do not. One counter-reading: the spec's list
   of Delete/Replace refusals names only the nothing-alive and tabs-only prompts, and someone could read that list as
   exhaustive. But the explicit "Accepted" carve-out would then be pointless for this case, so I read it as a gap, not an
   acceptance.
 - Route (source): only the GUI opens tabs (helm POST /api/sessions/{id}/tabs, lib.rs:922-924; no CLI command found in
-  crates/farhelm/src), and a helm takes one UI at a time (SPEC.md, "One GUI at a time"). The reachable route is
-  therefore the GUI's own tab request racing the Delete. For example, with Skip on, a Mac user presses Cmd+T and then
-  Cmd+W before the new tab is listed and shown: Cmd+W finds no shell tab shown, so it reaches the header Delete
-  (main_view.rs:190-203), and the drawn row lists no tab, so asks_despite_skipping is false and the Delete goes with
-  Unconditional. With confirmations on, a New terminal request still in flight when the question opens lands while the
-  question is up, and Confirm sends Unconditional. In both cases the tab ended is one the user had just asked for.
-  Neither sequence was executed.
+  crates/farhelm/src), and a helm takes one UI at a time (R-JF0J0). The reachable route is therefore the GUI's own tab
+  request racing the Delete. For example, with Skip on, a Mac user presses Cmd+T and then Cmd+W before the new tab is
+  listed and shown: Cmd+W finds no shell tab shown, so it reaches the header Delete (main_view.rs:190-203), and the
+  drawn row lists no tab, so asks_despite_skipping is false and the Delete goes with Unconditional. With confirmations
+  on, a New terminal request still in flight when the question opens lands while the question is up, and Confirm sends
+  Unconditional. In both cases the tab ended is one the user had just asked for. Neither sequence was executed.
 - Fix: add a DeleteGuard variant (e.g. a no-tabs guard that refuses while any tab is open but stops the agent) with its
   query flag in delete::command and the supervisor's check (farhelm-supervisor core.rs:13705-13780 handles the existing
   ones), and send it from guard() for a row whose agent has not ended and that lists no tab. That is a protocol change.
   Then update the NOTE at delete.rs:273-276, which currently presents the behavior as intended. Verify by reading
-  guard() against the SPEC.md refusal list and by a supervisor test that a no-tabs Delete is refused once a tab is open.
+  guard() against the R-9BG71 refusal list and by a supervisor test that a no-tabs Delete is refused once a tab is open.
 
 Reviewer revision notes: Revision (second event: corrects the function named for delete.rs:335-343). Reclassified from
 candidate to finding after the independent drop check. My earlier basis ("judged from the row as drawn") settles only
@@ -52,11 +51,11 @@ the same defect and is folded in here, so it has no separate record.
 ### Triage notes
 
 - Recorded bucket: `highest`. The reviewer first set this aside as spec-accepted; the independent drop check disagreed
-  (SPEC.md:2397-2399 lets a skipped or confirmed Delete end only what the screen showed, and SPEC.md:2409-2410 accepts
-  an extra tab only after a prompt that named open tabs), and the reviewer then recorded it, folding in the consultant's
-  lead that the same gap applies with confirmations on. The reviewer suggested other, with high arguable, because the
-  only shipped route it found ends a shell tab the same user opened moments earlier. Recorded as highest because the
-  bucket is uncertain and the consequence is harm beyond what a destructive action's confirmation showed, which
+  (R-MSEN9 lets a skipped or confirmed Delete end only what the screen showed, and R-7KJS4 accepts an extra tab only
+  after a prompt that named open tabs), and the reviewer then recorded it, folding in the consultant's lead that the
+  same gap applies with confirmations on. The reviewer suggested other, with high arguable, because the only shipped
+  route it found ends a shell tab the same user opened moments earlier. Recorded as highest because the bucket is
+  uncertain and the consequence is harm beyond what a destructive action's confirmation showed, which
   review_feedback_queue/AGENTS.md, "Priority buckets", keeps in highest; triage can lower it if no route to a tab
   holding real work exists. The behavior predates the range; 52fec2470f documented it in a NOTE (delete.rs:273-276).
 - Suggested bucket (reviewer): other, with high arguable. Its class is process loss beyond what a destructive

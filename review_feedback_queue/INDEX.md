@@ -25,7 +25,7 @@ consequences.
 - [`trailing-bulk-replace-before-first-report-drained.md`](trailing-bulk-replace-before-first-report-drained.md) — A
   marked-bar Restart/Replace pressed within about a second (up to two with the report watcher off) of an agent's first
   report and exit, or reaching a queued row hidden from the list, starts over a session that could have resumed; bucket
-  uncertain, SPEC.md's sub-second rule may cover part.
+  uncertain, the sub-second rule (R-5NHH8) may cover part.
 
 - [`trailing-close-tab-shortcut-acts-on-unshown-tab.md`](trailing-close-tab-shortcut-acts-on-unshown-tab.md) — With Skip
   session confirmations on, Cmd+W (Ctrl+Shift+W on Linux) pressed just as the shown shell tab changes on its own (its
@@ -33,7 +33,7 @@ consequences.
 
 - [`trailing-delete-guard-ends-unseen-tab.md`](trailing-delete-guard-ends-unseen-tab.md) — Deleting (or Replacing) a
   session whose row shows a running agent and no shell tabs authorizes ending everything, so a tab opened after the row
-  was drawn is ended unasked, with or without the Delete question; SPEC.md says such a Delete should be refused.
+  was drawn is ended unasked, with or without the Delete question; R-MSEN9 says such a Delete should be refused.
 
 - [`trailing-claude-fresh-start-keeps-old-capture.md`](trailing-claude-fresh-start-keeps-old-capture.md) — After Restart
   starts Claude fresh, Farhelm keeps the old never-saved conversation; if the new Claude cannot report its own, every
@@ -101,7 +101,8 @@ consequences.
 
 - [`trailing-agent-docs-trust-scope-installed-hosts.md`](trailing-agent-docs-trust-scope-installed-hosts.md) — The
   Codex, Antigravity, Pi and other agent docs pages still say the trust switches apply "on installed hosts", the wording
-  571096872e replaced in Settings and SPEC.md; they also cover persistent hosts created with Add host.
+  571096872e replaced in Settings and the product spec (now R-DAWVX); they also cover persistent hosts created with Add
+  host.
 
 - [`trailing-antigravity-initial-prompt-after-custom-double-dash.md`](trailing-antigravity-initial-prompt-after-custom-double-dash.md)
   — An Antigravity launch whose Custom permission words end in `-- <operands>` and that carries an initial prompt passes
@@ -193,13 +194,13 @@ consequences.
   host was ended by signal and whose sweep then failed stays in the tab strip looking live until a retry succeeds.
 
 - [`trailing-pointer-menu-does-not-follow-row.md`](trailing-pointer-menu-does-not-follow-row.md) — A session menu opened
-  with a right press stays where the press was when its row moves, unlike the ⋯ menu and SPEC.md.
+  with a right press stays where the press was when its row moves, unlike the ⋯ menu and R-ZQ9X6.
 
 - [`trailing-marked-menu-close-test-no-stays-open-control.md`](trailing-marked-menu-close-test-no-stays-open-control.md)
   — Test gap: the marked right-press menu's close test would pass if the menu closed on every helm update.
 
 - [`trailing-shift-f10-marked-row-opens-combined-menu.md`](trailing-shift-f10-marked-row-opens-combined-menu.md) —
-  Shift+F10 on a marked row opens the combined marked menu, while SPEC.md and the code's overview say it opens the row's
+  Shift+F10 on a marked row opens the combined marked menu, while R-0SXN6 and the code's overview say it opens the row's
   own menu.
 
 - [`trailing-marked-menu-metadata-steals-terminal-focus.md`](trailing-marked-menu-metadata-steals-terminal-focus.md) —
@@ -220,9 +221,9 @@ consequences.
 - [`trailing-claude-refused-start-command-restart-untested.md`](trailing-claude-refused-start-command-restart-untested.md)
   — Test gap: nothing pins that a Claude Restart still resumes when the stored start command fails this build's checks.
 
-- [`trailing-ntfy-disclosure-omits-blocked-reason.md`](trailing-ntfy-disclosure-omits-blocked-reason.md) — SPEC.md's
-  outbound-network and non-goal text still says ntfy carries only waiting alerts with titles and host names; blocked
-  alerts also send the agent's free-text reason.
+- [`trailing-ntfy-disclosure-omits-blocked-reason.md`](trailing-ntfy-disclosure-omits-blocked-reason.md) — the spec's
+  outbound-network and non-goal rules (R-TJ3KT, R-B9WN9) say ntfy carries only waiting alerts with titles and host
+  names; blocked alerts also send the agent's free-text reason. R-TJ3KT's `open-question:` names this item.
 
 - [`trailing-blocked-alert-master-switch-untested.md`](trailing-blocked-alert-master-switch-untested.md) — Test gap:
   nothing pins that a blocked-agent ntfy alert needs ntfy alerts switched on, or that it does not depend on the waiting
@@ -238,8 +239,8 @@ consequences.
   session docs say a Linux file-manager copy pasted with Paste via file upload uploads its path as text; on Wayland it
   now uploads the file itself.
 
-- [`trailing-restart-always-resumes-text-stale.md`](trailing-restart-always-resumes-text-stale.md) — SPEC_impl.md's CLI
-  section and the agent CLI's --mode refusal still say every Restart resumes, which a Claude fresh start now
+- [`trailing-restart-always-resumes-text-stale.md`](trailing-restart-always-resumes-text-stale.md) — the CLI restart
+  rule (R-K9R36) and the agent CLI's --mode refusal still say every Restart resumes, which a Claude fresh start now
   contradicts.
 
 - [`trailing-drift-runner-budget-too-short.md`](trailing-drift-runner-budget-too-short.md) — Maintainer tooling: the
@@ -258,9 +259,6 @@ consequences.
   broken or hostile host is recorded for a session id the helm refuses everywhere else (empty, too long, control
   characters), stored bare where a full id is promised.
 
-- [`trailing-spec-impl-host-refresh-cadence-stale.md`](trailing-spec-impl-host-refresh-cadence-stale.md) — SPEC_impl.md
-  still says a connected host's session list refreshes every 3 seconds in one place and every 30 in another.
-
 - [`trailing-custom-agent-delete-close-untested.md`](trailing-custom-agent-delete-close-untested.md) — Test gap: closing
   Settings during a custom agent Delete is tested only when the catalog update beats the reply, and the reworked test
   lost its post-Delete page checks.
@@ -272,9 +270,9 @@ consequences.
   two different Tensorlake keys typed, saving one and closing now offers Save for the other, with no hint that it
   replaces the key just saved.
 
-- [`trailing-spec-impl-codex-clear-test-claim-stale.md`](trailing-spec-impl-codex-clear-test-claim-stale.md) —
-  SPEC_impl.md still says a real-agent test pins Codex's transcript availability after /clear; the rotation category
-  that replaced that test does not.
+- [`trailing-spec-impl-codex-clear-test-claim-stale.md`](trailing-spec-impl-codex-clear-test-claim-stale.md) — The old
+  implementation spec said a real-agent test pins Codex's transcript availability after /clear; the rotation category
+  that replaced that test does not, yet R-X0ZC7 and R-EFH4B still list its `drift_codex` test in `enforced_by`.
 
 - [`trailing-rotation-driver-echo-matches-menu-row.md`](trailing-rotation-driver-echo-matches-menu-row.md) — Test
   tooling: the rotation drift driver accepts the slash-menu row as the typed command's echo, so Enter can fire on a
@@ -294,7 +292,7 @@ consequences.
 
 - [`trailing-cmd-w-double-tap-test-overstates.md`](trailing-cmd-w-double-tap-test-overstates.md) — Test text: the Cmd+W
   double-tap test claims a second press can never reach the session, but it covers only the moment the tab's close is in
-  flight (SPEC.md accepts the later Delete).
+  flight (R-X3S14 and R-PAD9D accept the later Delete).
 
 - [`trailing-second-close-inherits-first-refusal.md`](trailing-second-close-inherits-first-refusal.md) — A second Close
   pressed while Settings still waits on earlier work re-shows the first press's refused page when that work lands,

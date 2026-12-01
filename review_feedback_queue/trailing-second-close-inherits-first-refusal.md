@@ -20,11 +20,11 @@ or close_busy remains (editing.rs:1064-1070). The person's input in between does
 only against the latest mark (editing.rs:1074), which the second press just replaced. When the remaining work settles,
 close_settled takes the pending close and, because `refused` is Some, reveals that old page (editing.rs:1077-1085)
 instead of calling ask_to_close; likewise `delivery_generation > pending.delivery_generation` (editing.rs:1086-1087)
-fires for a report that arrived before the second press. SPEC.md 'Settings' says a refusal keeps Settings open and 'any
-input in the meantime cancels that close'; the second press is a new close after that input, and nothing in the spec has
-it inherit the cancelled close's outcome. Fix: on a repeated press, if the person moved on since the pending close's
-mark, reset `refused` and take a fresh `delivery_generation` baseline (keeping the shared armed count). Verify by
-reading wait_to_close and close_settled.
+fires for a report that arrived before the second press. R-NR1D5 says a refusal keeps Settings open and 'any input in
+the meantime cancels that close'; the second press is a new close after that input, and nothing in the spec has it
+inherit the cancelled close's outcome. Fix: on a repeated press, if the person moved on since the pending close's mark,
+reset `refused` and take a fresh `delivery_generation` baseline (keeping the shared armed count). Verify by reading
+wait_to_close and close_settled.
 
 ### Triage notes
 

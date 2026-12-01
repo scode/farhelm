@@ -34,22 +34,21 @@ control characters or longer than `MAX_SESSION_TITLE_BYTES` (64 KiB, crates/farh
 (sessions.rs:1194) says "A title must fit before a disposable host exists." The supervisor, however, enforces one
 combined cap: crates/farhelm-supervisor/src/service/handlers.rs:396-411 sums parent + cwd + launch bytes
 (`create_launch_field_bytes`) + named start + prompt + checkout + title and refuses when the total exceeds
-`CREATE_FIELD_CAP` (64 KiB, handlers.rs:86). SPEC.md (Title bullet, around line 1141-1145) states the same: "the text
-you send on creation — working directory, command and resume command, title, and the rest of the launch — must fit in 64
-KiB between them". The helm has no counterpart of the combined check (no helm use of
-`CREATE_FIELD_CAP`/`create_launch_field_bytes`; prompt validation in crates/farhelm-proto/src/session_launch.rs:271-291
-checks the prompt on its own). Route: the REST route `/api/environment-sessions`
-(crates/farhelm-helm/src/sessions/sandbox.rs:125 -> provisioning/tensorlake_add.rs:359) and the agent route
-(agent_requests.rs:4646-4653, before the approval card) both call only `prepare_sandbox_launch`; `register_session` and
-provider work follow; `finish_session_launch` -> `create_in_session_sandbox` -> supervisor create is refused with "...
-together are N bytes, exceeding the 65536-byte limit" and cleanup forgets the new host. Example: title of 40 KiB plus
-initial prompt of 30 KiB, or an initial prompt near 64 KiB plus any command. Verify by reading the two checks side by
-side; a test like the commit's `recipe_home_title_is_checked_before_rest_provisioning` with a 40 KiB title and a 30 KiB
-prompt would reach host registration. Fix: compute the same combined byte total in `prepare_sandbox_launch` (share the
-accounting through farhelm-proto so helm and supervisor cannot drift) and refuse there, covering cwd "~", the compiled
-launch, prompt, named start, checkout fields and title. The pre-existing gap for prompt+command is not introduced by
-this commit; what the commit adds is a title check whose docstring and tests claim the title "fits" when it only fits
-alone.
+`CREATE_FIELD_CAP` (64 KiB, handlers.rs:86). R-34SJ0 states the same (in the old spec's words): "the text you send on
+creation — working directory, command and resume command, title, and the rest of the launch — must fit in 64 KiB between
+them". The helm has no counterpart of the combined check (no helm use of `CREATE_FIELD_CAP`/`create_launch_field_bytes`;
+prompt validation in crates/farhelm-proto/src/session_launch.rs:271-291 checks the prompt on its own). Route: the REST
+route `/api/environment-sessions` (crates/farhelm-helm/src/sessions/sandbox.rs:125 ->
+provisioning/tensorlake_add.rs:359) and the agent route (agent_requests.rs:4646-4653, before the approval card) both
+call only `prepare_sandbox_launch`; `register_session` and provider work follow; `finish_session_launch` ->
+`create_in_session_sandbox` -> supervisor create is refused with "... together are N bytes, exceeding the 65536-byte
+limit" and cleanup forgets the new host. Example: title of 40 KiB plus initial prompt of 30 KiB, or an initial prompt
+near 64 KiB plus any command. Verify by reading the two checks side by side; a test like the commit's
+`recipe_home_title_is_checked_before_rest_provisioning` with a 40 KiB title and a 30 KiB prompt would reach host
+registration. Fix: compute the same combined byte total in `prepare_sandbox_launch` (share the accounting through
+farhelm-proto so helm and supervisor cannot drift) and refuse there, covering cwd "~", the compiled launch, prompt,
+named start, checkout fields and title. The pre-existing gap for prompt+command is not introduced by this commit; what
+the commit adds is a title check whose docstring and tests claim the title "fits" when it only fits alone.
 
 Suggested bucket: other — the consequence is a short billed sandbox and a refused launch (plus a pointless approval card
 for agent launches) for unusually large inputs, with no data or credential loss; it would move to high only if ordinary

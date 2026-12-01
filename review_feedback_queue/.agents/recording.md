@@ -16,20 +16,25 @@ before it is written. Triage removes covered findings anyway (see `review_feedba
 recording one only to have triage verify and delete it costs a human's time and buys nothing. The checks move that work
 to recording time.
 
-- Covered: do not record a finding that is fully covered by behavior SPEC.md or SPEC_impl.md explicitly accepts, by an
-  item in TODO.md's `Planned` bucket, by a plan in `plans/queue/` that has not landed and whose stated work removes the
-  finding's cause, by a known bug root `BUGS.md` records as one we have decided to live with, by an item already in this
-  queue, or by a decision already recorded for the same finding in root `TRIAGE_OUTCOMES.md`. Apply the test triage
-  applies: the trigger, the consequence, and the scope must all match. Sharing a subsystem or a keyword is not enough.
-  When only part of a finding is covered, record the remainder and name what covers the rest. When a new finding adds
-  substance to an existing queue item, extend that item rather than dropping the finding or writing a duplicate.
+- Covered: do not record a finding that is fully covered by behavior a rule of the module spec tree explicitly accepts
+  (an accepted gap, or an exception the rule states), by an item in TODO.md's `Planned` bucket, by a plan in
+  `plans/queue/` that has not landed and whose stated work removes the finding's cause, by a known bug root `BUGS.md`
+  records as one we have decided to live with, by an item already in this queue, or by a decision already recorded for
+  the same finding in root `TRIAGE_OUTCOMES.md`. A rule accepts a behavior only when its own text says that behavior is
+  accepted and why (an accepted gap it states, or an exception it names). A rule that only describes the behavior does
+  not accept it, and neither does an "(accepted …)" label on a summary line whose detail section does not say so: the
+  migration to the module spec tree added some such labels where the old spec only described the behavior. Apply the
+  test triage applies: the trigger, the consequence, and the scope must all match. Sharing a subsystem or a keyword is
+  not enough. When only part of a finding is covered, record the remainder and name what covers the rest. When a new
+  finding adds substance to an existing queue item, extend that item rather than dropping the finding or writing a
+  duplicate.
 - Filtered: do not record a finding from an automated review of committed code that fully matches a filter in
   `FILTER.md`. The filters never apply to findings about a change still under review, or to a problem a person reported
   or asked to have fixed.
 
-When it is unclear whether a finding is covered, it is not covered: record it and name the spec section or item that
-might cover it, so triage makes the call. When a person asked to have the finding recorded, do not drop it silently;
-tell them what covers it and let them decide.
+When it is unclear whether a finding is covered, it is not covered: record it and name the rule ID or item that might
+cover it, so triage makes the call. When a person asked to have the finding recorded, do not drop it silently; tell them
+what covers it and let them decide.
 
 NOTE: A finding whose consequence would put it in the `highest` bucket (security, or loss of user data, credentials,
 processes, or other user-owned work; `review_feedback_queue/AGENTS.md`, "Priority buckets", defines the buckets) is
@@ -48,7 +53,8 @@ These rules apply to any agent review whose findings are meant for this queue, w
 from auditing the transcripts of a whole-codebase review swarm (2026-09-30): the reviewers mostly did sound work, but
 coverage and results went missing in mechanical ways that none of them reported.
 
-Tell each reviewer:
+Give each reviewer the `scripts/spec-for` command that routes its scope: its paths, or `--diff <base>..<head>` with git
+commit ids when the scope is a range of commits. Tell each reviewer:
 
 - Read code in chunks of at most about 400 lines per command. A larger tool output is replaced by a short preview and
   saved to a file, and a reviewer that takes the preview for the content has not read the code. In the audited run one
@@ -62,10 +68,13 @@ Tell each reviewer:
   forward by the reviewers that spawned them.
 - Flag a GUI handler that decides what a user-confirmed action acts on by reading live state when it runs (whichever
   prompt or dialog is open, the current list, a precondition recomputed at send time) instead of using what the render
-  the user acted on showed. `SPEC_impl.md`, "GUI: Dioxus" (the paragraph "Answers bind to what was drawn"), states the
-  rule and the mechanism every prompt answers through. Reviews kept finding such handlers one at a time.
-- Before judging any behavior, find the `SPEC.md` and `SPEC_impl.md` sections that govern your scope, read them in full,
-  and check every candidate against them. Behavior the spec explicitly accepts is not a bug.
+  the user acted on showed. The prompt's contract (`crates/gui/farhelm-gui/src/prompt/CONTRACT.md`, R-CYFE7 and R-DT3YT)
+  states the rule and the mechanism every prompt answers through. Reviews kept finding such handlers one at a time.
+- Before judging any behavior, run the `scripts/spec-for` command for your scope that this prompt gives you, read what
+  it lists as must-read in full and the detail sections of the rules that govern what you review, and check every
+  candidate against them. Behavior a rule explicitly accepts is not a bug, but only when the rule's own text says the
+  behavior is accepted and why; a summary line's "(accepted …)" label whose detail section does not say so is not
+  acceptance.
 - Do not search the queue, `FILTER.md`, `BUGS.md`, `TODO.md`, the plans or `TRIAGE_OUTCOMES.md` for coverage. A
   candidate you believe one of those covers is still reported as a finding, with what you know of the cover in
   `possible_cover`; matching against them happens once, when the findings are recorded. Set `proposed_drop`, with its
@@ -74,13 +83,12 @@ Tell each reviewer:
   - the findings, each with the template's fields plus a suggested bucket, a confidence (confirmed, or likely with the
     unverified premise named), `proposed_drop` and `possible_cover`;
   - every candidate considered and set aside, with the reason (refuted by the code under review, with file and line; or
-    explicitly accepted by the spec, naming the exact `SPEC.md` or `SPEC_impl.md` section) and whether it could be in
-    the `highest` bucket. A candidate acceptable only because of some other cover is not set aside; report it as a
-    finding;
+    explicitly accepted by the spec, naming the rule ID and the file it lives in) and whether it could be in the
+    `highest` bucket. A candidate acceptable only because of some other cover is not set aside; report it as a finding;
   - the exact files and line ranges read, and what in scope went unread.
 
   A spec-accepted candidate that could be in the `highest` bucket is reported as a finding with `proposed_drop` citing
-  the section, not only listed, so the independent drop check sees it.
+  the rule, not only listed, so the independent drop check sees it.
 
   A review procedure that keeps these fields in a durable record during the review may say how that record replaces or
   feeds the final reply and these three parts, as long as every field above reaches the commissioner.

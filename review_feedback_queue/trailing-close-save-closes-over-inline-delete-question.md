@@ -20,9 +20,9 @@ reproduced.
 
 ### Recording notes
 
-Reviewer's suggested bucket kept. The reviewer proposed a possible drop citing SPEC.md's "a dialog or menu opened from
-Settings" sentence; the independent drop check DISAGREED: an inline question is not a layer (SPEC_impl.md) and the
-spec's "newer action wins" intent fits it too. No other coverage source covers it.
+Reviewer's suggested bucket kept. The reviewer proposed a possible drop citing R-56SP9's "a dialog or menu opened from
+Settings" sentence; the independent drop check DISAGREED: an inline question is not a layer (R-4F46F) and the spec's
+"newer action wins" intent fits it too. No other coverage source covers it.
 
 ### Reviewer record
 
@@ -36,8 +36,8 @@ a secondary consequence added. Full record follows.
 layer that does not pass the pointer through. The leftover Delete questions are inline questions, which are not layers:
 Tensorlake (`settings/tensorlake_sandboxes.rs:309`, `prompt::ask_inline`, guarded only by `self.deleting` and a running
 cleanup) and Podman containers (`settings/containers.rs:312`, `prompt::ask_inline`, guarded only by `self.deleting`).
-SPEC_impl.md: "An inline question is not a layer: its owner decides where it is drawn". Neither guard looks at the
-dialog's save batch. Settings stays interactive while a close batch is pending: the commit's own test
+R-4F46F: "An inline question is not a layer: its owner decides where it is drawn". Neither guard looks at the dialog's
+save batch. Settings stays interactive while a close batch is pending: the commit's own test
 `a_completed_close_save_keeps_the_newer_tunnel_question` (credential_tests.rs) switches to Terminal and presses a switch
 during the pending save.
 
@@ -51,10 +51,10 @@ same automatic close then drops the leftover list's in-dialog failure line, so a
 Reopening Settings re-reads the leftovers and shows the row again, so the state is recoverable; that is why the bucket
 stays `other`.
 
-The new SPEC.md sentence ("If a dialog or menu opened from Settings still awaits input when the saves finish, both stay
-open") may cover only layered dialogs and menus. But the commit title ("keep newer Settings confirmations open") and the
-bug it fixes, a newer confirmation lost to an older answer, apply equally to these inline confirmations. No destructive
-action runs. The same blind spot applies to a native file chooser opened from the Codex login editor.
+The new spec sentence (now R-56SP9, "If a dialog or menu opened from Settings still awaits input when the saves finish,
+both stay open") may cover only layered dialogs and menus. But the commit title ("keep newer Settings confirmations
+open") and the bug it fixes, a newer confirmation lost to an older answer, apply equally to these inline confirmations.
+No destructive action runs. The same blind spot applies to a native file chooser opened from the Codex login editor.
 
 Fix: have `finish_close` also consult the Settings children that own inline questions or in-flight row actions (the
 `question` and `deleting` fields of the Tensorlake and containers leftover lists, and the recipe editor's inline leave
@@ -68,7 +68,7 @@ Confidence: confirmed (source-established: inline questions are not layers, `has
 layers, the leftover Delete questions are not gated on the save batch, and Settings stays interactive during a pending
 close save per the commit's own test).
 
-proposed_drop: Possibly: SPEC.md's new sentence names "a dialog or menu opened from Settings", which may not include an
-inline question inside a Settings page.
+proposed_drop: Possibly: the new spec sentence (R-56SP9) names "a dialog or menu opened from Settings", which may not
+include an inline question inside a Settings page.
 
 possible_cover: none

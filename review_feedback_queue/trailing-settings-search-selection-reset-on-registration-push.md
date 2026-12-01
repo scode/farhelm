@@ -39,15 +39,15 @@ A loss of the store (session::current_store returning None) also empties the reg
 selection, then the next session repopulates and resets again. Route: user types a query, presses Down twice to the
 third result, another app or `farhelm` CLI edits any custom agent registration, the next render resets selection to 0,
 and Enter (open_search_result -> Search::chosen, settings.rs:1187) opens the first result. Because the reset happens
-inside render, GPUI's draw-before-dispatch (SPEC_impl.md: 'GPUI can draw a dirty frame before dispatching a key ...
-shows that frame only at the next frame') means an Enter the user pressed while result 3 was on screen can be dispatched
-after the reset frame is drawn but before it is shown, opening result 1, which the user never saw selected.
-SPEC_impl.md's when_shown rule is written for questions and requests, and SPEC.md's 'One GUI at a time' lets input
-delivered before a redraw run as delivered, so this is navigation to the wrong Settings page, not a state-changing
-action on unseen state. Verify by reading match_current_query and refresh_custom_catalog. Fix: in
-refresh_custom_catalog, remember the selected entry's (section, id) before re-matching and restore the index of the same
-entry in the new matches when it is still present, falling back to 0 only when it disappeared; or skip re-matching when
-the new matches list (mapped to entries) is identical to the old one.
+inside render, GPUI's draw-before-dispatch (R-TS3VJ: 'GPUI can draw a dirty frame before dispatching a key ... shows
+that frame only at the next frame') means an Enter the user pressed while result 3 was on screen can be dispatched after
+the reset frame is drawn but before it is shown, opening result 1, which the user never saw selected. The when_shown
+rule (R-TS3VJ) is written for questions and requests, and R-5NHH8 lets input delivered before a redraw run as delivered,
+so this is navigation to the wrong Settings page, not a state-changing action on unseen state. Verify by reading
+match_current_query and refresh_custom_catalog. Fix: in refresh_custom_catalog, remember the selected entry's (section,
+id) before re-matching and restore the index of the same entry in the new matches when it is still present, falling back
+to 0 only when it disappeared; or skip re-matching when the new matches list (mapped to entries) is identical to the old
+one.
 
 Suggested bucket: other; it only changes which Settings page opens, nothing is saved, deleted or lost, and the trigger
 (a registration change during an active search) is rare.

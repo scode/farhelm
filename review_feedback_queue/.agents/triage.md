@@ -19,8 +19,9 @@ recorded decision unless asked to revisit them.
 
 For each item, complete these steps before asking the user for an outcome:
 
-1. Understand the feedback. Read the whole feedback file, trace the relevant current code paths, and read the
-   authoritative spec sections. Identify the claimed behavior, the conditions that trigger it, and the consequence.
+1. Understand the feedback. Read the whole feedback file, trace the relevant current code paths, and read the rules that
+   govern them: what `scripts/spec-for` lists as must-read for those paths, and the detail sections of the rules that
+   bear on the finding. Identify the claimed behavior, the conditions that trigger it, and the consequence.
 2. Verify whether the feedback is correct; do not take the reviewer's claim as established fact. Check its premises
    against the current code and specs, including guards or lifecycle rules that could invalidate it. Use a focused
    reproduction or check when code inspection cannot settle the claim, following the verification rules in `AGENTS.md`,
@@ -38,8 +39,9 @@ When verification shows a finding is clearly settled, do not ask the user for an
 move on. The maintainer chose this on 2026-10-19, so that a finding whose answer is already written down does not cost
 them a question. A finding is clearly settled only when all of these hold:
 
-- SPEC.md, SPEC_impl.md, or a decision the maintainer recorded in `TRIAGE_OUTCOMES.md` states the required behavior in
-  so many words;
+- a rule of the module spec tree (its summary line or detail section), or a decision the maintainer recorded in
+  `TRIAGE_OUTCOMES.md`, states the required behavior in so many words, and the rule carries no `open-question:` line on
+  that point;
 - the code on current main contradicts it, as triage confirmed by reading the code or running a check, not as the
   reviewer claimed;
 - the fix follows directly from that text: it needs no design choice, changes no spec rule, and overturns no deliberate
@@ -54,15 +56,19 @@ to the user. The feedback file stays and Execution starts `pending`, as for any 
 decides, not when the fix is made. Briefly report these items with their basis alongside the covered ones; the user can
 revise any of them.
 
-Before presenting an item for a decision, check whether its behavior is explicitly accepted by the current SPEC.md or
-SPEC_impl.md, its fix is already covered by an item in TODO.md's `Planned` bucket or by a plan in `plans/queue/` that
-has not landed, it is a known bug root `BUGS.md` already records as one we have decided to live with, or it matches a
-review-only filter in `review_feedback_queue/FILTER.md`. A queued plan counts when its stated work (its acceptance
+Before presenting an item for a decision, check whether its behavior is explicitly accepted by a current rule of the
+module spec tree (an accepted gap, or an exception the rule states), its fix is already covered by an item in TODO.md's
+`Planned` bucket or by a plan in `plans/queue/` that has not landed, it is a known bug root `BUGS.md` already records as
+one we have decided to live with, or it matches a review-only filter in `review_feedback_queue/FILTER.md`. A rule
+accepts a behavior only when its own text says that behavior is accepted and why (an accepted gap it states, or an
+exception it names). A rule that only describes the behavior does not accept it, and neither does an "(accepted …)"
+label on a summary line whose detail section does not say so: the migration to the module spec tree added some such
+labels where the old spec only described the behavior. A queued plan counts when its stated work (its acceptance
 criteria, not its subject area) removes the finding's cause; such a plan does not know about the queue item, so nothing
 else would ever remove it (maintainer, 2026-10-22). Verify the actual trigger, consequence, and scope against that
 acceptance, planned work, known bug, or filter; sharing a subsystem or keyword is not enough. If fully covered, skip
-renewed discussion and record `other` with the exact spec section, planned item or plan, `BUGS.md` entry, or filter as
-the reason. Remove the feedback file and its index entry immediately, and record execution as complete for that queue
+renewed discussion and record `other` with the exact rule ID, planned item or plan, `BUGS.md` entry, or filter as the
+reason. Remove the feedback file and its index entry immediately, and record execution as complete for that queue
 cleanup; do not leave the item to be skipped again in later sessions. Already planned means acknowledged work, not an
 implemented fix. Do not implement it, broaden its scope, or create another TODO merely because the same issue appears in
 feedback. If only part is covered, bring the uncovered part to the user. Briefly report skipped items and their basis,
@@ -133,9 +139,10 @@ item. A recommendation is not a decision; unresolved items stay undecided. The o
 
 - `discard`: not worth the human's time at this time. This says nothing about the item's validity, severity, or merit.
   Drop it from the queue without remedial action; do not turn it into a spec exception, code fix, or TODO.
-- `fix spec`: clarify the underlying principle in `SPEC.md` and/or `SPEC_impl.md` so similar feedback is suppressed for
-  the right reason, not by blacklisting a particular finding. For example, an agreed target of roughly 100 sessions can
-  make million-session scalability concerns out of scope. That example is not itself a new product requirement.
+- `fix spec`: clarify the underlying principle in the rule that governs the behavior (found with `scripts/spec-for`), or
+  in a new rule in the module or product part it belongs to, so similar feedback is suppressed for the right reason, not
+  by blacklisting a particular finding. For example, an agreed target of roughly 100 sessions can make million-session
+  scalability concerns out of scope. That example is not itself a new product requirement.
 - `fix code`: the feedback is legitimate; address the problem within the existing specification.
 - `fix spec+code`: make both the agreed specification change and the corresponding code change.
 - `other`: negotiate a concrete custom outcome with the user, including what to do with the queue item.
@@ -149,7 +156,8 @@ as it appears in `review_feedback_queue/`, with these fields:
 - Assessment: the correctness verdict, supporting evidence, and any unverified claims or limitations, separate from the
   user's chosen outcome.
 - Decision: the user's rationale and agreed scope; preserve their meaning rather than substituting the recommendation.
-  For spec changes, include the underlying principle; for `other`, include the negotiated action.
+  For spec changes, include the underlying principle and the rule IDs it changes (or the module or product part a new
+  rule goes in); for `other`, include the negotiated action.
 - Completion criteria: what execution must accomplish, including any deliberately retained part of the feedback.
 - Execution: `pending` initially; later `in progress`, `blocked` with the reason, or `complete`, with the stable jj
   change ID, bookmark, and PR URL as they become available. `` planned in `plans/queue/<slug>.md` `` means the outcome

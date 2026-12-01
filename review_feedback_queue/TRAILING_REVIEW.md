@@ -25,11 +25,12 @@ once-a-minute activity stamps; a helm Replace refusing a changed destination and
 sandbox-sessions route and dead Replace checkout code; Stop's refusal wording and the agent-Delete cleanup notices; CLI
 option parsing and the installer's forwarder; the brick-test harness and the release-notes screenshot script; the
 real-agent drift tests (base turns, Codex's process tree, Guarded footers, the private config mirror and the
-conversation rotation category); and `SPEC.md` and `SPEC_impl.md`. The other 223 commits contain only excluded material:
-plans and their reports, review queue and triage bookkeeping, TODO records, changelog fragments, agent instructions,
-prose documentation (including the docs website and `docs/` pages), the published release notes and release procedure
-prose. Excluded paths inside in-scope commits were read only as context. `docs/gpui/screenshot-scenes.json` and
-`docs/docs-shots/scenario.json5` were reviewed as configuration of the screenshot tooling.
+conversation rotation category); and the old root product and implementation specs. The other 223 commits contain only
+excluded material: plans and their reports, review queue and triage bookkeeping, TODO records, changelog fragments,
+agent instructions, prose documentation (including the docs website and `docs/` pages), the published release notes and
+release procedure prose. Excluded paths inside in-scope commits were read only as context.
+`docs/gpui/screenshot-scenes.json` and `docs/docs-shots/scenario.json5` were reviewed as configuration of the screenshot
+tooling.
 
 Each in-scope commit was reviewed as its own patch, one snapshot per file, with three lines of context: 40,116 mandatory
 lines (2,066 KiB) in 355 snapshots, against an extract of the pinned tip for context. Claude Code `claude -p`

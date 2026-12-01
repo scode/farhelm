@@ -28,10 +28,10 @@ from source; not observed at runtime.
 - That focus move exists for the bar's ⋯ menu, whose return target disappears with the bar once marks clear (docstring
   at 1040-1046). That reason does not hold for a right press's menu, whose return target (usually the terminal)
   survives. The New group… branch (line 1066) hard-codes `ReturnTo::Control(self.marking.menu_focus)`, the bar's ⋯.
-- SPEC.md, "Keyboard focus", "Opening and closing": "Closing something the user opened returns focus to where it was
-  before it opened". SPEC.md, "Session list", says the combined menu's actions act "as the bar's control does", which
-  covers what they act on, not a focus jump the right press never made. The commit records a decision for its lifecycle
-  items' bulk question returning to the bar, but none for the metadata items.
+- R-DK175, in the old spec's words: "Closing something the user opened returns focus to where it was before it opened".
+  R-3VDST says the combined menu's actions act "as the bar's control does", which covers what they act on, not a focus
+  jump the right press never made. The commit records a decision for its lifecycle items' bulk question returning to the
+  bar, but none for the metadata items.
 - A row's or group header's own right-press menu does not have this pattern (g10 checked rename, New group naming and
   the lifecycle questions).
 

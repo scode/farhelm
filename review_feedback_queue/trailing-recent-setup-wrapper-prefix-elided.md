@@ -24,8 +24,8 @@ reproduced.
 
 Recorded in the reviewer's suggested `high` bucket; it would move to `other` if wrappers are judged not to carry
 safety-relevant choices or if real wrapper pairs rarely differ only in the elided middle (a usage premise the reviewer
-did not establish). The code comment on `wrapper_tail` records the cap as intentional, but no SPEC.md or SPEC_impl.md
-text accepts it. No coverage source covers it.
+did not establish). The code comment on `wrapper_tail` records the cap as intentional, but no spec rule accepts it. No
+coverage source covers it.
 
 ### Reviewer record
 
@@ -49,17 +49,17 @@ words on the highlighted row ... before Enter' (TODO.md hunk removed in ed0c91c8
 `recent_permission_footer` (search.rs:1145-1203 at ed0c91c883) shows only `selection.permission_flags`, and only when
 permissions are Custom, so a highlighted Recent row whose wrapper is clipped gets no footer. `setup_key` includes the
 wrapper prefix through the normalized selection (crates/gui/farhelm-gui/src/launcher/recents.rs:111-127), so such setups
-are separate rows, and wide-pane Enter launches the highlighted one (SPEC.md: an empty-list recent setup can submit
+are separate rows, and wide-pane Enter launches the highlighted one (R-Q6GC6: an empty-list recent setup can submit
 after filling; the reviewed commit's test wide_recents_show_custom_flags_before_enter shows Enter launching). Route: the
 user saves two launches through wrappers such as `sandbox-run --profile=project-a --net=off --` and
 `sandbox-run --profile=project-a --net=on --` with the same agent, folder and permission. The empty launcher lists both,
 with each wrapper clipped: end-truncated in the wide pane, middle-ellipsized at 144 pixels in narrow results. Down then
-Enter launches whichever is highlighted, with no painted way to read the full prefix without the pointer. No SPEC.md or
-SPEC_impl.md text describes or accepts the recent row's wrapper cap (searched both for wrapper with recent, row,
-truncate, ellipsis, compact). The one related spec sentence, added by this commit at SPEC.md:1547-1549, is limited to
-Custom approval flags. To verify, read wrapper_tail and recent_permission_footer as cited. A fix could extend the pinned
-footer to show the full wrapper prefix (in the terminal font) whenever the highlighted Recent row's wrapper is clipped,
-or always when one is set, using the same paging, and update the SPEC.md sentence.
+Enter launches whichever is highlighted, with no painted way to read the full prefix without the pointer. No spec rule
+describes or accepts the recent row's wrapper cap (the old product and implementation specs searched for wrapper with
+recent, row, truncate, ellipsis, compact). The one related spec sentence, added by this commit (now R-BW6CV), is limited
+to Custom approval flags. To verify, read wrapper_tail and recent_permission_footer as cited. A fix could extend the
+pinned footer to show the full wrapper prefix (in the terminal font) whenever the highlighted Recent row's wrapper is
+clipped, or always when one is set, using the same paging, and update R-BW6CV.
 
 Suggested bucket: high, because a keyboard user can launch an agent through an unintended wrapper that may carry its
 sandbox or network constraints. It moves down to other if wrappers are judged not to carry safety-relevant choices, or

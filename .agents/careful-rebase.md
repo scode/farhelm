@@ -11,8 +11,8 @@ careful rebase, and wherever another procedure says to rebase "as a careful reba
 "Careful rebase" means changes may have landed on main since the work in progress was based, and it should be rebased
 onto the latest main with more care than resolving whatever textual conflicts come up. A rebase that applies cleanly can
 still be wrong. A change on main can rename or repurpose something the work relies on, change a contract a new caller
-assumes, add a caller of code the work changed, alter an invariant, a lock, or an ordering the work depends on, or amend
-SPEC.md or SPEC_impl.md in a way the work now contradicts, all without touching the same lines.
+assumes, add a caller of code the work changed, alter an invariant, a lock, or an ordering the work depends on, or
+change a rule in a spec file in a way the work now contradicts, all without touching the same lines.
 
 - Fetch, then read every change that landed on main between the current base and the new one: the diffs, not just the
   titles, with the work's own diff in mind. Look specifically for functional conflicts that would not show up as textual
@@ -30,12 +30,13 @@ SPEC.md or SPEC_impl.md in a way the work now contradicts, all without touching 
   `crates/farhelm-proto/src/lib.rs`) and the work bumps it too, every bump the work makes moves up past main's latest
   number, in order: the constant, the `protocol_version_is_pinned_at_<n>` test's name and assertion, the constant's doc
   comment that names that test, the pinned test's own doc comment (keep main's "Version n adds ..." sentence and
-  renumber the work's), every place the work's diff cites its number in prose (SPEC.md or SPEC_impl.md, doc comments
-  such as "Added with `PROTOCOL_VERSION` n"), and the work's commit messages and PR titles and descriptions. Decide this
-  from the work's diff as it was before the rebase, and note there which number it bumped to: when both sides made the
-  same one-line change from the same old number, the rebase can apply cleanly and drop the work's bump, so the rebased
-  diff no longer touches the constant and the work's incompatible change rides on main's version. Two builds that claim
-  one version then disagree about the wire; a landing caught exactly that once (2026-11-08).
+  renumber the work's), every place the work's diff cites its number in prose (spec files and their `spec-lore/`
+  history, doc comments such as "Added with `PROTOCOL_VERSION` n"), and the work's commit messages and PR titles and
+  descriptions. Decide this from the work's diff as it was before the rebase, and note there which number it bumped to:
+  when both sides made the same one-line change from the same old number, the rebase can apply cleanly and drop the
+  work's bump, so the rebased diff no longer touches the constant and the work's incompatible change rides on main's
+  version. Two builds that claim one version then disagree about the wire; a landing caught exactly that once
+  (2026-11-08).
 - Fix obvious problems found either way as part of the rebase. A conflict that needs a design decision is the user's:
   describe it and ask rather than picking an answer.
 - Make a judgment call about re-running tests, following `AGENTS.md`, "Tests and validation", and

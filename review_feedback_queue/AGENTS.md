@@ -49,9 +49,10 @@ list or coverage search includes it. Open it only to follow a citation into it, 
 decision. Citations of `TRIAGE_OUTCOMES.md` written before the archive existed (2026-11-09), by heading or by line
 number, may name entries that now live in the archive; look them up there by heading.
 
-Exception: when triage verifies that a finding is fully covered by an accepted specification rule, an existing `Planned`
-item in TODO.md, a plan in `plans/queue/` that has not landed and whose work fixes it, a known bug recorded in root
-`BUGS.md`, or a filter in `FILTER.md`, record the basis in the ledger and remove the feedback file and index entry
+Exception: when triage verifies that a finding is fully covered by behavior a rule of the module spec tree explicitly
+accepts (`review_feedback_queue/.agents/triage.md`, "Preparing each item", says when a rule accepts it), an existing
+`Planned` item in TODO.md, a plan in `plans/queue/` that has not landed and whose work fixes it, a known bug recorded in
+root `BUGS.md`, or a filter in `FILTER.md`, record the basis in the ledger and remove the feedback file and index entry
 immediately. These items must not remain in the queue to be skipped repeatedly. Completing this queue cleanup does not
 mean the planned implementation is complete. A filter match likewise says nothing about whether the behavior is
 acceptable in code; it only means the finding is not worth triage.
@@ -102,10 +103,13 @@ the documented complexity or scope gate rather than silently expanding it.
 
 ## Flows and reading lists
 
-Coverage sources, named in several lists here: `SPEC.md`, `SPEC_impl.md`, the `Planned` bucket of `TODO.md`, the plans
-in `plans/queue/` that have not landed, `BUGS.md`, `review_feedback_queue/INDEX.md` and the queue files it lists, and
-`TRIAGE_OUTCOMES.md` (not `TRIAGE_OUTCOMES_ARCHIVE.md`). These are searched for the finding at hand, with the matching
-sections read in full; they are not read end to end.
+Coverage sources, named in several lists here: the rules of the module spec tree and the gaps their own text accepts,
+the `Planned` bucket of `TODO.md`, the plans in `plans/queue/` that have not landed, `BUGS.md`,
+`review_feedback_queue/INDEX.md` and the queue files it lists, and `TRIAGE_OUTCOMES.md` (not
+`TRIAGE_OUTCOMES_ARCHIVE.md`). These are searched for the finding at hand, with the matching sections read in full; they
+are not read end to end. For the spec tree, run `scripts/spec-for` on the paths the finding names (and `--part <part>`
+for the product promise it concerns), read the summaries it lists, and read the detail sections of the rules that bear
+on the finding.
 
 ### Recording a finding ("record review feedback", "add this to the review queue", "queue this finding")
 
@@ -151,8 +155,8 @@ agent review that feeds this queue", and tells the reviewer to read these in ful
   with nothing)
 - `review_feedback_queue/AGENTS.md`, "Priority buckets" (for the suggested bucket)
 - `review_feedback_queue/.agents/recording.md`, "What goes in a feedback file" (the template's fields)
-- the `SPEC.md` and `SPEC_impl.md` sections that govern its assigned scope, found by searching both for the behavior
-  under review
+- what `scripts/spec-for` lists as must-read for its assigned scope (the commissioner's prompt gives the command), and
+  the detail sections of the rules that govern the behavior under review
 
 The reviewer does not read `review_feedback_queue/INDEX.md` or the queue files, `review_feedback_queue/FILTER.md`,
 `BUGS.md`, the `Planned` bucket of `TODO.md`, the plans in `plans/queue/` or `TRIAGE_OUTCOMES.md`; the commissioner
@@ -178,9 +182,9 @@ Triggers: "perform trailing code review", or similar wording around "trailing co
 - the coverage sources, for each finding
 
 Scope: landed product code, product tests, executable maintainer tooling and their behavior-bearing configuration, plus
-`SPEC.md` and `SPEC_impl.md`. Repository workflow metadata, including plans and this queue, is excluded as a review
-target. Apply `review_feedback_queue/.agents/trailing-review.md`, "Review scope", before assigning groups; excluded
-material may still be necessary context or recording coverage.
+the module spec tree's spec files and manifests. Repository workflow metadata, including plans and this queue, is
+excluded as a review target. Apply `review_feedback_queue/.agents/trailing-review.md`, "Review scope", before assigning
+groups; excluded material may still be necessary context or recording coverage.
 
 Fence: the review runs unattended and stops only on a hard blocker; an uncertain bucket gets the higher one
 (`review_feedback_queue/.agents/trailing-review.md`, "Unattended by default"); use `persistent-review` for the primary
@@ -204,7 +208,8 @@ Before presenting the first item, read these in full:
 - `BUGS.md`
 - the `interactive-artifact` skill
 - `AGENTS.md`, "Talking to the user" (root, already in context for agents started at the checkout root)
-- for each item: its feedback file, the code paths it names, and the authoritative `SPEC.md` and `SPEC_impl.md` sections
+- for each item: its feedback file, the code paths it names, and the rules that govern them (what `scripts/spec-for`
+  lists as must-read for those paths, and the detail sections of the rules that bear on the item)
 
 Phase files: on deciding that an item needs a focused reproduction or check, read `.agents/validation.md`,
 `.agents/test-evidence.md` and `.agents/narrow-tests.md` before running it.
@@ -235,7 +240,8 @@ Before creating the first change, read these in full:
   agents started at the checkout root)
 - `.agents/validation.md`
 - `.agents/test-evidence.md`
-- for each outcome: its feedback file and the `SPEC.md` and `SPEC_impl.md` sections it concerns
+- for each outcome: its feedback file and the rules it concerns, found with `scripts/spec-for` as for triage
+- `.agents/spec-compliance-review.md`, when an outcome is `fix spec` or `fix spec+code`
 
 Phase files: on changing tests or their fixtures, read `.agents/test-authoring.md`; on a failing test, read
 `.agents/narrow-tests.md`.

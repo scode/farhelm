@@ -4,7 +4,7 @@ Reviewed commit: 93294dee7dd395d28ec12f86294891c594015773
 
 ## TLDR
 
-SPEC.md says sessions restarted while blocked alerts are on get the blocked-agent instruction. The helm side is tested
+R-WZ1M0 says sessions restarted while blocked alerts are on get the blocked-agent instruction. The helm side is tested
 (it sends the instruction on RestartSession), and the create path is tested end to end, but nothing checks that the
 supervisor actually carries a Restart's instruction into the relaunched agent's command line. If the supervisor dropped
 it on Restart (for example a future refactor of the relaunch plan passing None), restarted agents would silently stop
