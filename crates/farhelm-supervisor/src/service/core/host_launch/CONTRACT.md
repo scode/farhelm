@@ -1,0 +1,466 @@
++++
+summary = "Putting a terminal in a new host: terminal kind committed first, the launch record drawn before the first stage, child environment (TERM, no TMUX), each tab its own host, Restart never reuses a host and settles earlier records."
+depends = ["crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store"]
+implements = ["terminal-core","terminal-tabs","session-creation","sessions-lifecycle","sessions-restart","process-cleanup"]
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/service/core/host_launch.rs"
+tag = "permanent"
+reason = "module file beside its directory"
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/service/core/host_restart.rs"
+tag = "move"
+reason = "Restart's new host and its cleanup obligations; to service/core/host_launch/"
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/service/core/host_tabs.rs"
+tag = "move"
+reason = "tabs in hosts; to service/core/host_launch/"
+
+[[owns]]
+path = "crates/farhelm/tests/e2e/host_restarts.rs"
+tag = "permanent"
+reason = "process-level test of this module through the real farhelm binary; stays in the CLI crate's tests"
+
+[[owns]]
+path = "crates/farhelm/tests/e2e/host_tabs.rs"
+tag = "permanent"
+reason = "process-level test of this module through the real farhelm binary; stays in the CLI crate's tests"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "size"
+reason = "about 36 consumer rules across creates, the child environment, launch records, tab hosts and Restart's host handling; splitting tabs or Restart into child modules is a redesign"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "share"
+reason = "many short consumer rules whose details are only their enforcers; the summary carries most of the content"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "size"
+reason = "about 33 crash-recovery and Restart-sequencing rules, each a separate ordering or fencing constraint; splitting needs a module redesign"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "share"
+reason = "many short ordering and fencing rules; the summary runs several points over 24%"
++++
+
+# Terminal hosts: launching into a host
+
+What the rest of the supervisor (Delete, reload, the ticker, the protocol handlers) and through it the helm and the GUI
+rely on when a session's agent or one of its tabs is put in a new terminal host: what is committed before anything
+starts, the launch record every host start leaves, the child's environment, what a tab host is, and what Restart does
+with hosts. The code is `crates/farhelm-supervisor/src/service/core/host_launch.rs`,
+`crates/farhelm-supervisor/src/service/core/host_restart.rs` and
+`crates/farhelm-supervisor/src/service/core/host_tabs.rs`. How Restart's steps are ordered, how a failed or retried
+create is unwound, and how the next start converges after a crash are in this module's INTERNALS.
+
+## Summary
+
+**Creating in a host**
+
+- R-M8Q1Y: A create commits the session's terminal kind together with the launching row, before anything starts.
+- R-SCDAF: The host's child runs the ordinary launch command, so the agent keeps its per-launch scope; the host gets no
+  scope of its own and lives in the supervisor's control group.
+- R-YZJ61: A host's tag binds it to its session and launch generation; confirming the launch writes the host socket's
+  name to the row's `terminal_address`.
+- R-JBGB5: A retried create that finds the interrupted attempt's host replays the session as created and starts nothing;
+  that host keeps running and a restarted supervisor's reload adopts it by its tag.
+
+**The child's environment**
+
+- R-C1KZ2: Beyond R-D454N, the host child's environment is the supervisor's, then the launch environment, then the four
+  terminal variables over both, the same for agent and tab hosts.
+- R-XB5PP: The child also gets `SHELL` (the user's login shell, even under a test seam), `PWD`, and `PATH=/usr/bin:/bin`
+  when nothing else gave one.
+- R-0QARV: Beyond R-D454N, systemd's `LISTEN_*` variables never reach the child either, and no tmux server is asked
+  anything for the launch.
+- R-C9ZH7: The PATH the desktop app inherited, handed to a supervisor it starts as `FARHELM_SESSION_START_PATH`, is that
+  supervisor's base PATH for new and restarted agent terminals and new shell tabs, which never see the variable itself;
+  a reused supervisor keeps its existing environment (details in detail).
+
+**Launch records**
+
+- R-RDTSP: Before a host's first stage is given the launch spec, the launch's artifacts record the host's drawn socket
+  name and the first stage's process, pinned to its start identity.
+- R-4PGFK: An agent's launch error does not remove its launch record, since the error settles the agent, not its host.
+- R-WBJ5C: A tab host's start writes a launch record (`<id>.tab-<tab id>.host`) the same way, under `host_scan` until
+  the tab is published, removed only once its host is confirmed ended; it is not a registry of tabs.
+- R-SQ25T: A session kept as a launching record because its host could not be confirmed ended has that host ended by its
+  Delete, found by the launch record.
+- R-JNRMR: The supervisor-wide `host_scan` lock: host spawns hold it shared; removing an ended host's socket file and
+  any scan of the socket directory inside a running supervisor hold it exclusively.
+- R-A0APH: Delete's settling of its session's launch records does not take `host_scan`; the session's lifecycle claim
+  keeps that session's own creates out.
+
+**Tabs**
+
+- R-MT8AT: Every terminal tab is a terminal host of its own, separate from the agent's host.
+- R-HHQBD: Opening a tab requires the agent's host to still run (its program or its final screen); an ended host is the
+  restart gap and an unreadable one refuses the open.
+- R-KM6WZ: A tab host's child is the tab chain (the forwarder, then `internal tab-shell`, in the tab's own scope when
+  there is a user manager); the tab's markers and credential reach only that child.
+- R-S9BQ7: A tab host starts at the size of the agent's terminal, or 80x24 when that cannot be read.
+- R-BWNEN: A tab host's tag names the session, the tab, whether it runs in its own scope, and a creation time never at
+  or below the session's newest tab's.
+- R-YDVED: The tab strip and every tab lookup order a session's tabs by their tags' creation times; a tab whose shell
+  exited or whose host ended is hidden at once.
+- R-46B1R: Tab runtimes live in the session's cells, which Restart shares, so tabs keep running across Restart; Stop
+  closes the tabs after stopping the agent.
+- R-KX4TH: Opening a tab waits up to 250 ms for its shell to die; a shell dead by then refuses the open with the screen
+  as its last words, and `host_scan` is let go as soon as death is seen.
+- R-QM9QE: Any failure after a tab host started ends the host, sweeps the tab's scope and marker and removes its record,
+  so a failed open leaves nothing (sweep root and exception in detail).
+- R-W9XEF: A tab close acts only on hosts whose tag names one of the session's tabs; a close aimed at the agent's own
+  runtime is refused.
+- R-KW9AD: A close of a tab whose host cannot be read is refused, unless an earlier close of that tab failed.
+- R-7KBNE: A tab close tells the attached viewer before ending the host, ends the host, runs a marker-only sweep, and
+  removes the record only after a confirmed end and a successful sweep (order in detail).
+- R-N72GW: A takeover displaces the previous client's attachments to every terminal of the session, tabs included; a
+  grid attach to a tab uses the grid stream as an agent's does.
+
+**Restart and hosts**
+
+- R-VYRDE: A Restart of an agent in a host, or of a host row whose session holds no terminal, never reuses the host: it
+  starts a new one.
+- R-RZ3CE: After the consent check and before stopping anything, Restart settles the session's agent launch records
+  newer than its held host (all of them when it holds none); a start that cannot be settled refuses the Restart with
+  nothing stopped (how in detail).
+- R-BB0YW: Beyond R-2AHS7, Restart repeats the consent check right before the stop, after that settle; an agent that
+  started working meanwhile refuses the Restart.
+- R-817Q5: Beyond R-8Y3CF, an orderly supervisor stop during the seed encode refuses the Restart with the agent stopped;
+  a seed missing for another reason starts the new terminal empty.
+- R-KTME5: Beyond R-8Y3CF, only a running runtime gives a seed: a session whose host ended while the supervisor ran, or
+  with no old runtime, restarts with an empty terminal.
+- R-J75PP: A viewer of the old host is detached before the relaunch ("session restarted") and reattaches to the new
+  host's grid stream; nothing streams from the old host afterwards.
+- R-B1H60: Restart tries to end the old host before it replies, which keeps Delete out meanwhile; a host it cannot
+  confirm ended keeps its record for Delete and the next start (accepted gap in detail).
+
+**Accepted gaps**
+
+- R-SBF9G: The earlier host of a restart whose replacement started, was never confirmed and is gone by the next start
+  stays running until Delete, or until a later restart is confirmed and a supervisor starts.
+- R-NKQG2: After a Restart that failed ambiguously in a running supervisor, the next Restart from it starts empty while
+  the old host, with the history, runs on until superseded or deleted.
+
+## Rules
+
+### R-M8Q1Y: The terminal kind is committed first
+
+A create commits the session's terminal kind together with the launching row, before anything starts.
+
+Why: a crash between the start and its confirmation then leaves a row that says where to look for the terminal.
+
+enforced_by: test:crates/farhelm-supervisor/src/store.rs::a_row_written_without_a_terminal_kind_is_refused, review
+
+### R-SCDAF: The agent keeps its launch scope
+
+The launch is built up to its command as any launch is (the launch spec, the hooks, the login shell, and the shim's
+command line with its `systemd-run --user --scope` wrapper), and the host's child runs that command. The agent therefore
+keeps its per-launch scope, and the host gets no systemd scope of its own: it lives in the supervisor's control group.
+
+enforced_by: test:crates/farhelm/tests/e2e/host_creates.rs::the_agent_in_a_host_keeps_its_launch_scope
+
+### R-YZJ61: Tag and terminal address
+
+Until the launch is confirmed, the launch record (R-RDTSP) names the socket.
+
+enforced_by: test:crates/farhelm/tests/e2e/host_restarts.rs::an_unconfirmed_host_launch_is_found_by_its_tag, review
+
+### R-JBGB5: A retry that finds the host starts nothing
+
+enforced_by: test:crates/farhelm/tests/e2e/host_creates.rs::an_interrupted_create_is_retried_without_a_second_agent,
+test:crates/farhelm/tests/e2e/host_restarts.rs::an_unconfirmed_host_launch_is_found_by_its_tag
+
+### R-C1KZ2: Layers of the child's environment
+
+Beyond R-D454N (the four terminal variables are always set and nothing names tmux): the child's environment
+(`host_child_env`, the same for agent and tab hosts) is built in layers. First the supervisor's own environment; the
+launch environment over it; then the terminal's own variables over both: `TERM=xterm-256color` (the terminal type the
+emulator implements), `COLORTERM=truecolor`, `TERM_PROGRAM=farhelm`, and `TERM_PROGRAM_VERSION` set to the launch
+build's version. The launch environment cannot override the four terminal variables.
+
+Why: a supervisor started from some other terminal then passes none of that terminal's claims on.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/host_launch.rs::the_child_gets_the_supervisors_environment_in_farhelms_terminal,
+test:crates/farhelm-supervisor/src/service/core/host_launch.rs::the_launch_environment_applies_under_the_terminals_variables,
+test:crates/farhelm/tests/e2e/host_creates.rs::the_login_shell_starts_in_farhelms_terminal_with_no_tmux
+
+### R-XB5PP: SHELL, PWD and a default PATH
+
+After the four terminal variables, the child's environment sets `SHELL` to the user's login shell (also when a test seam
+replaces the launch shell), `PWD`, and `PATH` as `/usr/bin:/bin` when neither the supervisor nor the launch environment
+gave one.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/host_launch.rs::the_launch_environment_applies_under_the_terminals_variables,
+test:crates/farhelm-supervisor/src/service/core/host_launch.rs::without_a_path_the_child_gets_a_default
+
+### R-0QARV: Nothing claims tmux
+
+Beyond R-D454N (no `TMUX` or `TMUX_PANE`): `TMUX`, `TMUX_PANE` and systemd's `LISTEN_*` variables are never passed on to
+the host's child, whatever the supervisor's or the launch environment holds. A supervisor started inside the user's own
+tmux has the first two in its environment, and the child is in no tmux. Nothing in the child's environment claims tmux,
+and no tmux server is asked anything for the launch.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/host_launch.rs::the_child_gets_the_supervisors_environment_in_farhelms_terminal,
+test:crates/farhelm/tests/e2e/host_processes.rs::a_supervisor_with_only_new_terminals_runs_no_tmux
+
+### R-C9ZH7: The app's starting PATH
+
+The desktop app passes the PATH it inherited at launch separately to the supervisor it starts, as
+`FARHELM_SESSION_START_PATH`, using the normal session default if PATH was absent at app launch.
+`farhelm supervisor run` reads it once. New and restarted agent terminals and new shell tabs use it as their base PATH
+and strip the handoff variable, even when the launch environment sets it again. A reused supervisor keeps its existing
+environment.
+
+Why: a session's login shell then applies its own startup files once; running them over the already resolved login PATH
+can reorder entries, as macOS's `path_helper` does.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/host_launch.rs::a_desktop_supervisor_restores_the_sessions_starting_path
+
+### R-RDTSP: The launch record comes before the spec
+
+The host's socket name is drawn before the host's first stage starts. The first stage starts nothing until it has read
+the launch spec whole; before it is given the spec, the launch's artifacts record the socket's name and the first
+stage's process, pinned to its start identity, in `<state>/launch/<id>.<generation>.host`. The record's first line names
+its format; R-M9NRD says what Delete does with one it cannot read.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/host_launch.rs::the_launch_record_round_trips_and_refuses_anything_else,
+test:crates/farhelm/tests/e2e/host_creates.rs::a_retry_waits_for_an_interrupted_first_stage_and_finds_its_host, review
+
+### R-4PGFK: The record outlives a launch error
+
+The host may still run, showing the failed launch's final screen, and is named nowhere else while the row's
+`terminal_address` is empty.
+
+enforced_by: test:crates/farhelm/tests/e2e/host_creates.rs::a_launch_error_keeps_the_host_record_of_a_live_host
+
+### R-WBJ5C: A tab host's launch record
+
+Like an agent's start, a tab host's start writes a launch record before its first stage is given the spec
+(`<state>/launch/<id>.tab-<tab id>.host`, the same format as an agent's), under the same `host_scan` fence (R-JNRMR)
+until the tab is published. The record is removed only once its host is confirmed ended. It is how Delete finds a tab
+host no runtime holds, and how a restarted supervisor knows which socket to ask, cross-checked against the host's tag.
+
+enforced_by: test:crates/farhelm/tests/e2e/host_tabs.rs::an_interrupted_tab_start_is_settled_and_adopted_at_restart,
+test:crates/farhelm/tests/e2e/host_tabs.rs::an_unreadable_tab_host_at_restart_is_listed_refused_and_deleted, review
+
+### R-SQ25T: Delete ends a host a create could not
+
+enforced_by:
+test:crates/farhelm/tests/e2e/host_creates.rs::an_unusable_host_that_cannot_be_ended_keeps_the_launching_record,
+test:crates/farhelm/tests/e2e/host_terminals.rs::delete_finds_the_host_of_a_session_without_a_terminal, review
+
+### R-JNRMR: The host_scan lock
+
+The supervisor-wide `host_scan` lock keeps host spawns apart from what must not overlap them. A host spawn holds it
+shared from just before the first stage starts until the host's entry is published, or until the create gives the host
+up. It is held exclusively by the removal of an ended host's socket file (by a create or by Delete), and by any scan of
+the socket directory inside a running supervisor (today `serve`'s reload).
+
+Why: the re-verifying socket removal requires that nothing binds sockets in the directory meanwhile, and a scan would
+take a host over from the create that is starting it.
+
+enforced_by: review
+
+### R-A0APH: Delete's record settling and host_scan
+
+enforced_by: review
+
+### R-MT8AT: One host per tab
+
+enforced_by: test:crates/farhelm/tests/e2e/host_tabs.rs::a_host_tab_beside_a_host_agent_opens_attaches_and_closes,
+test:crates/farhelm/tests/e2e/host_processes.rs::a_bare_supervisor_run_creates_agents_and_tabs_in_hosts
+
+### R-HHQBD: The tab-open gate
+
+The gate asks the agent's host: it must still run, either with its program or showing its final screen. A host that has
+ended is the restart gap (the session needs Restart first, so the open is answered as the restart gap, not as a tab
+open). A host that cannot be read refuses the open.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/tab_lifecycle_edges.rs::opening_a_tab_on_a_restart_gap_session_is_a_restart_first_conflict,
+review
+
+### R-KM6WZ: A tab host's child
+
+The tab chain is the forwarder, then `internal tab-shell`, in the tab's own systemd scope when there is a user manager.
+Its environment is the one an agent's command gets, plus the tab's markers and credential, which reach only the child,
+never the host process.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::a_tab_starts_its_helper_through_the_forwarder_in_the_layout,
+test:crates/farhelm-supervisor/src/service/core.rs::a_tab_environment_carries_the_complete_spawn_contract, review
+
+### R-S9BQ7: A tab's starting size
+
+The size is that of the agent's terminal as its host's emulator has it.
+
+enforced_by: review
+
+### R-BWNEN: A tab host's tag
+
+Why: a clock stepped backwards then cannot reorder the session's tabs.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/host_tabs.rs::a_new_tab_is_stamped_after_the_sessions_newest
+
+### R-YDVED: Tab order and hiding
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/host_tabs.rs::host_tabs_list_in_creation_order_and_the_reap_picks_finished_ones,
+test:crates/farhelm/tests/e2e/host_tabs.rs::an_exited_host_tab_is_reaped_on_its_hosts_exit,
+test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_whose_host_is_killed_is_reaped
+
+### R-46B1R: Tabs across Restart and Stop
+
+enforced_by: test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_of_a_host_agent_keeps_its_host_tabs,
+test:crates/farhelm/tests/e2e/terminal_tabs.rs::stopping_the_agent_closes_a_host_tab_and_its_daemonized_child
+
+### R-KX4TH: A shell that dies at open
+
+Whether the shell died is judged from the runtime's view of the child. A shell dead by then refuses the open, with the
+emulator's screen as its last words, once the host's exit record has been processed (waiting two seconds at most for
+it). The `host_scan` fence is let go as soon as the shell is seen not alive, so that wait holds up no other host's spawn
+or socket removal.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_shell_dead_at_open_is_refused_with_its_last_words_and_leaves_nothing
+
+### R-QM9QE: A failed open leaves nothing
+
+The host is ended through its `Shutdown`, else the verified signal. The sweep is rooted at the child only when a runtime
+pinned it: a failure before the runtime adopted the host sweeps with no root, never with one read from an unverified
+pid. Whatever could not be confirmed cleaned up is named in the refusal.
+
+Exception: a host that cannot be confirmed ended keeps its record, by which its session's Delete finds it.
+
+enforced_by: test:crates/farhelm/tests/e2e/host_tabs.rs::an_open_that_fails_after_its_shell_started_leaves_nothing,
+test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_open_failed_before_adoption_sweeps_its_shells_jobs, review
+
+### R-W9XEF: What a tab close may act on
+
+The session's cell holds only hosts whose tag names one of its tabs: the open wrote that tag, and a reload checked it.
+
+enforced_by: review
+
+### R-KW9AD: An unreadable tab host
+
+When an earlier close of that tab failed, the close proceeds as a retry.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/host_tabs.rs::an_unreadable_tab_host_at_restart_is_listed_refused_and_deleted,
+test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_runtime_that_becomes_unreadable_is_untold_and_deleted
+
+### R-7KBNE: The order of a tab close
+
+Under the session's lifecycle claim, the reap checks a failed close's retry deadline, or otherwise checks for a
+processed exit or a host known gone. A close then uses the scope the tag names; roots the sweep at the child only while
+it runs; tells the attached viewer the tab closed before the host ends (a grid stream would otherwise report its
+terminal ended first); ends the host as a failed open does (R-QM9QE), except that for a runtime that judged its host
+gone from its socket alone, the process it adopted is confirmed gone first, by the verified signal; runs a marker-only
+sweep to catch what outlived the hangup; and removes the record only once the end is confirmed and that sweep succeeded.
+R-P4JPM says what happens when it fails.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::closing_a_tab_whose_runtime_reads_gone_confirms_its_process_first,
+test:crates/farhelm/tests/e2e/tab_lifecycle_edges.rs::a_closed_tabs_channel_receives_its_detached_notice,
+test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_close_whose_last_sweep_fails_keeps_the_tab_for_the_reap, review
+
+### R-N72GW: Takeover and grid attach for tabs
+
+enforced_by:
+test:crates/farhelm/tests/e2e/tab_lifecycle_edges.rs::a_second_lease_takes_over_both_terminals_of_one_session_only,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_takeover_displaces_a_host_agents_grid_attachment,
+review
+
+### R-VYRDE: Restart never reuses a host
+
+Why: a host runs one child for its whole life.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/host_terminals.rs::restart_of_a_host_agent_stops_its_tree_before_a_new_host_starts,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_terminal_less_host_row_restarts_in_a_host_never_in_tmux
+
+### R-RZ3CE: Restart settles newer starts first
+
+Under the session's lifecycle claim, once the consent a working agent needs has been checked (so a refusal touches
+nothing) and before anything is stopped, Restart settles the session's agent launch records after the generation of the
+host its terminal holds (judged by the host's tag; every record when the terminal holds no host), as a retried create
+settles its own: the recorded first stage is waited for and then ended with the verified signal; a gone host's earlier
+launch record is removed; a program found running in a host the record names is rooted (at its pinned child) into the
+agent's stop; and a start that cannot be settled refuses the Restart with nothing stopped. Which records Restart leaves
+alone is R-R68CG and R-9QPBX.
+
+Why: a host start that outlived the request or supervisor that made it still holds the whole spec in its first stage and
+could start a second agent after the new launch, with no marker or scope a sweep would find.
+
+enforced_by: test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_fences_an_earlier_restarts_held_start_first,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_restart_without_consent_touches_no_program_of_a_working_host_agent
+
+### R-BB0YW: Consent is checked again after the settle
+
+Beyond R-2AHS7 (the supervisor applies the working rule from its own reading at the moment of the restart): since the
+settle (R-RZ3CE) can wait seconds and the agent's input is not held meanwhile, the consent check is repeated right
+before the stop. An agent that started working while the settle ran refuses the Restart, leaving only what the settle
+did to strays.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_restart_asks_again_for_consent_after_settling_earlier_starts
+
+### R-817Q5: A stop during the seed encode
+
+Beyond R-8Y3CF (an unreadable scrollback starts the new terminal empty): the old runtime is still on the session map
+while the seed is encoded, so an orderly supervisor stop cancels the encode and the Restart is refused, with the agent
+stopped. A seed missing for another reason, such as an encoder that failed, starts the new terminal empty.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_stop_during_a_restarts_seed_refuses_it_promptly,
+review
+
+### R-KTME5: Only a running runtime gives a seed
+
+Beyond R-8Y3CF (a terminal that is gone starts the new one empty): a session whose host ended while the supervisor ran
+(its runtime has ended) restarts with an empty terminal, as after a supervisor restart, where a host that is gone has no
+runtime to read at all. A session with no old runtime to read restarts with an empty terminal.
+
+Why: R-8Y3CF promises the scrollback only while the terminal still exists, and keeping it for a host that died would
+need a second encode path for a rare case.
+
+enforced_by: review
+
+### R-J75PP: The viewer across Restart
+
+enforced_by: test:crates/farhelm/tests/e2e/host_relaunches.rs::a_viewer_is_detached_and_reattaches_to_the_new_host
+
+### R-B1H60: Ending the old host before the reply
+
+How the old host is ended, and what happens when its end cannot be confirmed, is R-5S878.
+
+Accepted gap: a wedged old host can hold the Restart's reply for the runtime's 15-second `Shutdown` bound plus the
+verified signal's graces.
+
+enforced_by: review
+
+### R-SBF9G: An unconfirmed replacement that died
+
+Its launch record names nothing, so the crash fallback (R-HQJ57) does not apply.
+
+enforced_by: review
+
+### R-NKQG2: An ambiguous failure in a running supervisor
+
+An ambiguous failure is one where the replacement host's end, scope or process-tree cleanup could not be confirmed
+(R-ZWW0Y). The session then holds no terminal.
+
+enforced_by: review
