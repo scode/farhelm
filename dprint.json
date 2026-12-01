@@ -10,6 +10,8 @@
     "**/bun.lock",
     "target/**",
     "lore/**",
+    "spec-lore/frozen/**",
+    "spec-lore/ledger/**",
     "plans/queue/INDEX.md",
     "plans/REPORTS.md",
     "CHANGELOG.md",
