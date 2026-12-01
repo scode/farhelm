@@ -1,0 +1,105 @@
++++
+summary = "Host management in the GUI: the Hosts panel, Add host (SSH and Tensorlake), setup confirmation and progress card, Update and Update all, uninstall, remove, suspend/resume, host settings and identity marks, per-host-kind offers, refusals and remedies, and the helm's SSH sign-in questions."
+depends = ["crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/approvals","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/store"]
+wire_depends = ["crates/farhelm-helm/src/ui_channel"]
+implements = ["hosts-ui","hosts-connection","hosts-provisioning","tensorlake-hosts","keyboard-focus","desktop-chrome-and-ui","environments-recipes","agent-cli-launch"]
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/hosts.rs"
+tag = "permanent"
+reason = "module file beside its directory"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/sign_in_form.rs"
+tag = "move"
+reason = "one SSH question's form shared by the attention popover and Add host; belongs in hosts/sign_in/"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/sign_in.rs"
+tag = "move"
+reason = "SSH sign-in questions for hosts; belongs in hosts/sign_in.rs"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/sign_in/tests.rs"
+tag = "move"
+reason = "sign-in tests; move with sign_in.rs"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "share"
+reason = "one rule per reviewable promise with short details, so honest summary lines exceed 30% of the file"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "share"
+reason = "one rule per reviewable promise with short details, so honest summary lines exceed 34% of the file"
++++
+
+# Hosts in the GUI: contract
+
+What other GUI areas may rely on from the hosts module: how a host's identity mark is drawn, how long an SSH sign-in
+form lives, and how a host's destination save relates to launches. The user-facing promises about hosts (Add host,
+setup, Update, sign-in, Tensorlake hosts) are the root parts this module implements.
+
+## Summary
+
+- R-PY5XD: Every host mark in the app is drawn by `host_mark`: one of sixteen Farhelm-owned shapes tinted with the
+  host's color (an untouched local host shows the laptop, an untouched SSH host the cloud).
+- R-2RRB3: The seven host identity colors carry no state meaning.
+- R-D7QG0: Red has its own host identity token; whether its value matches the danger color is undecided (open question).
+- R-XBDN6: Only the host mark's picture takes the host's tint (plus the optional terminal frame); its hover text
+  describes the host's locality whatever icon and color the host chose.
+- R-D7K2G: An SSH sign-in answer form lives for one question ID and is dropped when that ID leaves the pending list; an
+  automatic open is decided and placed with the window's input marks and layer stack.
+- R-9XYC5: A host's destination save refuses while a launch is in flight, but launches do not refuse during it, so it is
+  not in the host-registry set.
+
+## Rules
+
+### R-PY5XD: One drawing function for host marks
+
+Beyond R-2W26P (sixteen icons, seven identity colors), every host mark goes through `host_mark`
+(`crates/gui/farhelm-gui/src/hosts/identity.rs`), so every surface draws the same Farhelm-owned shapes. The untouched
+defaults are `laptop` (local) and `cloud` (SSH).
+
+enforced_by: test:identity/tests.rs::every_host_shape_has_its_own_bundled_drawing,
+test:identity/tests.rs::each_host_color_tints_with_its_palette_entry, review
+
+### R-2RRB3: Identity colors say nothing about state
+
+Beyond R-2W26P, the theme's seven host tokens (lavender, orchid, teal, steel, sand, copper, red) are not reused for any
+state meaning.
+
+enforced_by: review
+
+### R-D7QG0: Red is its own token
+
+The token is `Palette::host`'s seventh entry.
+
+open-question: I0914.3 says "Red has its own identity token with the same value as `--danger`." Today
+`crates/gui/farhelm-gui/src/theme.rs` gives the red host token a different value from `danger` in both themes
+(`0xe69c9c` against `0xee8a8a` dark, `0xa14646` against `0xa63e4d` light). Should the red host identity token match the
+danger color?
+
+enforced_by: review
+
+### R-XBDN6: What the tint touches
+
+Beyond R-2W26P (the color never tints a status or name), the hover text keeps describing locality even when a remote
+host chooses a red laptop.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/row_marks_tests.rs::the_host_mark_names_its_locality_and_explains_it_on_hover,
+review
+
+### R-D7K2G: The sign-in answer form's lifetime
+
+The form is shared by the attention popover and Add host (`crates/gui/farhelm-gui/src/sign_in_form.rs`).
+
+enforced_by: review
+
+### R-9XYC5: The destination save is one-sided
+
+This is the one-sided case of the launch and host-registry exclusion (R-XTSRJ).
+
+enforced_by: test:settings/tests.rs::the_destination_waits_for_a_launch_and_the_alias_does_not, review

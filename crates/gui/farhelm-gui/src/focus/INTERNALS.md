@@ -1,0 +1,267 @@
+# Keyboard and focus: internals
+
+Rules for changing the focus coordinator and the keymap themselves: how presses decide focus on each platform, the
+guards around closing layers, how the keystroke interceptor orders its work, and the GPUI traps behind them.
+
+## Summary
+
+**The focus coordinator**
+
+- R-TQE7R: A home counts only while the frame on screen draws it; until then focus rests on the window root.
+- R-WRNKE: Button-like controls never take focus from a right or middle press; on macOS no click focuses them.
+- R-QCGPR: An element that takes focus when pressed takes it from any mouse button.
+- R-ED8A6: A press-focusing element takes focus only if the press did not move focus into a control inside it.
+- R-GWYZ0: A focus move a closing layer makes during the press does not count as the press being taken.
+- R-R9P8N: A press on the page's empty space that no element took sends focus home.
+- R-MC09V: Tab reach follows macOS's Keyboard navigation setting, read on every press; on Linux Tab reaches every
+  control.
+- R-X3YRT: Key presses count toward "the user moved on" before any binding runs.
+- R-B6QNX: After Escape closes the last layer, the keystroke interceptor swallows a second Escape within a 500 ms window
+  that includes its endpoint; a fresh Escape still dismisses a layer that stayed open or opened in the meantime.
+- R-TJPYT: A held key's repeat never crosses a focus handoff; a fresh press or a click ends the guard.
+- R-WDPFA: A key press is recorded before anything acts on it.
+- R-A1GBA: GPUI's own `last_input_was_keyboard` does not decide the ring or focus help.
+- R-GWT54: Clippy bans GPUI's `Window::last_input_was_keyboard` in the GUI crates.
+- R-SDZDW: Scroll-into-view works from where controls were last drawn and asks for its own frame.
+- R-M4H51: The coordinator's focus-lost listener asks for one more frame.
+- R-7MSZ7: A GPUI focus handle is a Tab stop only when built with `.tab_stop(true)`.
+- R-DQE7Y: A virtualized row that can hold focus is registered with `ListState::splice_focusable`.
+- R-3R00D: The coordinator knows a highlight is shown through the prompt's one-shot `when_shown` callback.
+
+**The keystroke interceptor and the keymap**
+
+- R-QG05J: The interceptor drops a held repeat when the binding GPUI would try first runs a listed action.
+- R-N4AK9: A physical-key row matches a key position and exact modifiers by the key's native identity.
+- R-DYCFS: The interceptor matches physical-key rows before any binding or listener and stops the key.
+- R-QDSMJ: Only a key event with no native identity is matched by its unshifted US key.
+- R-D2K6J: Refusing a physical-key chord typed mid-composition is the action handler's job.
+- R-CVHG3: On Linux the shortcuts overview can open for a press that began during composition (known gap).
+- R-RP3S2: Keys a terminal must receive get `NoAction` bindings in the terminal context.
+
+## Rules
+
+### R-TQE7R: Only a drawn home counts
+
+A home counts only while the frame on screen draws it. The coordinator gives an undrawn home no focus, leaves focus on
+the window's root (a dialog that returns focus home included), and after every frame sends a window resting on its root
+home once that frame draws it. Homes go undrawn in ordinary use when the interrupted card is made home before its first
+frame, or when Welcome's Start a session is disabled during a launch or a host change. GPUI's own focus-lost report does
+not catch an undrawn focused handle when the frame before drew nothing focused either.
+
+Why: GPUI gives focus to a handle whether or not anything draws it, and key dispatch for a focused handle missing from
+the frame starts above the root's key context, so Tab, Escape and every binding stop working.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/focus_tests.rs::a_home_the_frame_does_not_draw_is_no_home_until_a_frame_draws_it,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::a_dialog_returning_to_an_undrawn_home_leaves_focus_on_the_root
+
+### R-WRNKE: Which presses focus a button
+
+A button-like control (`OnPress::Control`: buttons, menu items, checkboxes, radio options, tabs) never takes focus from
+a right or middle press. On macOS no click focuses one; on Linux only a primary press does.
+
+enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::a_click_focuses_a_button_only_where_the_platform_rule_says,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::a_right_or_middle_press_focuses_a_terminal_but_not_a_button
+
+### R-QCGPR: Press-focusing elements take any button
+
+An element that takes focus when pressed (the terminal, a dialog's empty space) takes it from any mouse button.
+
+Why: so the keys typed after a right or middle click into a full-screen program reach it.
+
+enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::a_right_or_middle_press_focuses_a_terminal_but_not_a_button
+
+### R-ED8A6: Where focus went decides
+
+An element that takes focus when pressed takes it only from a press that did not move focus into it, because GPUI hands
+the press to the controls under the pointer first: a click into a dialog's text field is the field's, not a click on the
+dialog's empty space. Where focus went tells them apart, not a prevented default (GPUI's usual signal), because the
+coordinator prevents the default on every control to keep GPUI from focusing it, including a macOS button a click leaves
+unfocused.
+
+enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::a_click_into_a_dialogs_text_field_leaves_the_field_focused
+
+### R-GWYZ0: A closing layer's move is not the press's
+
+A move a closing layer makes during the same press (focus going back to a menu's opener when the press closed the menu)
+does not count as the press being taken, so a click on a dialog's empty space focuses the dialog whether or not a
+select's list inside it was open.
+
+enforced_by: review
+
+### R-R9P8N: Empty space sends focus home
+
+Why: GPUI would otherwise focus the window's root on a right or middle press there, taking the keys from the terminal.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/focus_tests.rs::a_right_or_middle_press_on_the_pages_empty_space_sends_focus_home
+
+### R-MC09V: Tab reach per platform
+
+Beyond R-HHRNV (on macOS, button-only regions need no extra tab stop): which controls Tab reaches follows the platform.
+On macOS it follows the system's Keyboard navigation setting, which the desktop binary reads and the coordinator asks on
+every Tab and Shift+Tab press, so a change applies at once: off (the default), Tab reaches text fields and pop-ups only
+and Option-Tab reaches every control; on, Tab reaches every control. On Linux, Tab reaches every control.
+
+enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::the_tab_setting_is_read_on_every_press,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::tab_skips_buttons_unless_every_control_is_reached_and_option_tab_reaches_them
+
+### R-X3YRT: Every key counts as moving on
+
+Key presses count toward "the user moved on" where GPUI shows every keystroke before any binding runs: a key a binding
+handles (Farhelm's Tab and Escape, GPUI Kit's editing keys in a text input) never reaches an ordinary key listener.
+
+enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::what_counts_as_the_user_moving_on
+
+### R-B6QNX: The after-close Escape guard
+
+Beyond R-REG31 (the half-second Escape guard): the keystroke interceptor swallows the second tap, and the 500 ms window
+(`CLOSING_REPEAT`) includes its endpoint. A fresh Escape can still dismiss the next layer if one stayed open or opened
+in the meantime.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/focus_tests.rs::a_second_escape_after_the_last_layer_closed_reaches_nothing_within_the_interval,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::a_held_escape_closes_one_layer_and_a_second_press_the_next
+
+### R-TJPYT: Held keys never cross a handoff
+
+Beyond R-9K1CK (a held or composing Enter never answers or confirms): for Enter and every other key the coordinator
+keeps a held repeat from crossing the focus handoff (the answering Enter's auto-repeat must not submit a terminal's
+draft), including a held Tab when a caret menu closes. Any other fresh key press or a click ends the guard.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/focus_tests.rs::a_layer_closed_without_a_key_swallows_only_a_key_still_held,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::another_key_ends_the_escape_guard
+
+### R-WDPFA: Presses are recorded first
+
+The coordinator records a key press (`note_press`) before anything acts on the key. A layer that the key capture closes
+(its handler runs inside the keystroke interceptor) is therefore taken as closed by that press, which the after-close
+guards (R-B6QNX, R-TJPYT) depend on. GPUI shows no key release before bindings run, and the interceptor needs none: a
+held repeat is marked as one, and only a fresh press follows a release, so nothing here waits for a key release.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/focus_tests.rs::a_layer_the_key_capture_closes_is_taken_as_closed_by_that_press
+
+### R-A1GBA: The coordinator's own keyboard flag
+
+GPUI's own `last_input_was_keyboard` does not decide whether the ring and focus help show (R-QA2VK). GPUI's own uses of
+it (hover styles held back while the keyboard is in use) are unchanged.
+
+Why: GPUI clears its flag on any pointer movement, which took the ring from a keyboard user who nudged the mouse while
+the help their Tab had shown stayed up.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/list_row.rs::the_ring_and_help_outlast_pointer_movement_and_a_press_ends_the_ring_until_a_key
+
+### R-GWT54: GPUI's flag is banned
+
+Clippy bans GPUI's `Window::last_input_was_keyboard` in the GUI crates, so their code reads the coordinator's flag
+instead. One test reads GPUI's flag, to show that the two differ.
+
+enforced_by: lint:crates/gui/clippy.toml::gpui::Window::last_input_was_keyboard, check:scripts/check-gui-lints.py
+
+### R-SDZDW: Reveal from the last drawn positions
+
+The scroll-into-view (R-4XB1H) works from where controls were last drawn, moved by any scroll since then, and asks for
+its own frame.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/focus_tests.rs::a_second_focus_move_before_a_frame_measures_the_scroll_the_first_made
+
+### R-M4H51: Focus-lost moves need another frame
+
+A focus move made in a focus-lost listener draws no frame: GPUI runs those listeners while it finishes a frame, when a
+refresh is ignored, so the drawn frame keeps showing nothing focused until something else redraws. The coordinator's
+listener asks for one more frame (`window.defer`).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/focus_tests.rs::a_control_that_removes_itself_on_click_hands_focus_home_in_a_drawn_frame
+
+### R-7MSZ7: Focus handles block Tab by default
+
+enforced_by: review
+
+### R-DQE7Y: Focusable virtualized rows
+
+A virtualized row keeps focus only if registered with `ListState::splice_focusable`. Otherwise a focused row that
+scrolls out, or is re-spliced, fires focus-lost.
+
+enforced_by: review
+
+### R-3R00D: Knowing a highlight is shown
+
+For R-RC5MA the focus coordinator uses the same one-shot frame callback as a reworded prompt (the prompt's
+`when_shown`), since GPUI can route a key through a frame it has drawn but has yet to present.
+
+enforced_by: review
+
+### R-QG05J: Dropping held repeats
+
+GPUI runs a binding's action on every auto-repeat of a held key. So the keystroke interceptor drops a held repeat before
+any binding matches it whenever the binding GPUI would try first, where focus is, runs a listed (repeat-ignoring) action
+(R-17VXP). The dropped repeat neither runs the action again nor reaches anything behind the binding, a focused
+terminal's program included. The interceptor goes by that binding's action rather than by the chord, so where a deeper
+binding takes the same chord (a text field's, say), its repeats keep coming.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/actions_tests.rs::a_held_session_shortcut_runs_once_and_again_after_a_release,
+test:crates/gui/farhelm-gui/src/actions_tests.rs::a_repeat_of_a_key_not_bound_to_a_listed_action_is_untouched,
+test:crates/gui/farhelm-gui/src/actions_tests.rs::a_listed_chord_that_a_deeper_binding_takes_keeps_its_repeats
+
+### R-N4AK9: Matching by position
+
+A physical-key row names the key's position and its exact modifiers on each platform. The position comes from the key
+event's native identity (an XKB position name on Linux, a virtual keycode on macOS), so a non-US layout's key at the
+same place matches and a keypad digit does not.
+
+enforced_by: test:crates/gui/farhelm-gui/src/actions_tests.rs::the_position_decides_whatever_the_layout_prints,
+test:crates/gui/farhelm-gui/src/actions_tests.rs::keypad_digits_and_extra_modifiers_do_not_match
+
+### R-DYCFS: Rows run before bindings
+
+The keystroke interceptor matches the rows before any binding or listener: it dispatches the row's action and stops the
+key, so no terminal program or text field receives it, whether or not a feature handles the action yet. A held repeat of
+a row whose action ignores repeat is stopped without dispatching.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/actions_tests.rs::every_physical_shortcut_runs_from_a_focused_terminal_and_never_reaches_it,
+test:crates/gui/farhelm-gui/src/actions_tests.rs::a_held_number_key_acts_once_and_held_terminal_chords_repeat,
+test:crates/gui/farhelm-gui/src/actions_tests.rs::a_physical_shortcut_with_no_handler_never_reaches_a_focused_text_field
+
+### R-QDSMJ: The US fallback
+
+Only an event with no native identity at all (a key the test bridge injects) is matched by its unshifted US key instead.
+On real hardware such events are input-method text and replayed keystrokes, never these chords.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/actions_tests.rs::a_shortcut_without_a_native_identity_falls_back_to_the_logical_key
+
+### R-D2K6J: Handlers refuse mid-composition chords
+
+Because the interceptor takes these keys before the element that owns the input handler, refusing one typed
+mid-composition (the product asks it of Keyboard shortcuts and terminal tab switching) falls to the action's handler,
+which can ask the focused input whether it is composing.
+
+enforced_by: review
+
+### R-CVHG3: Linux can commit before the chord
+
+On Linux, Wayland and X11 can commit the pre-edit text when XKB cancels composition, before delivering the same
+Ctrl+Shift+/ key to Farhelm. The terminal's mark is then clear when the handler checks it, so the shortcuts overview can
+open even though the press began during composition.
+
+Known gap: closing it would require GPUI to preserve composition state from before native dispatch.
+
+enforced_by: review
+
+### R-RP3S2: Bindings beat listeners
+
+Beyond R-R3P45: the pass-through table holds `NoAction` bindings in the terminal context, with a test per pass-through
+key.
+
+Why: key bindings dispatch before capture-phase key listeners, and a binding with no context ranks as the deepest, so a
+binding can swallow a key a terminal needs.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/actions_tests.rs::every_key_the_terminal_or_its_program_owns_reaches_the_terminal
