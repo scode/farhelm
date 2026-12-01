@@ -1,0 +1,683 @@
++++
+summary = "The helm-supervisor wire protocol (hello and skew, framing, multiplexing and flow control, request/reply and upcall vocabulary, TCP relay and file-read channels, session identity types, the rule that every wire type exists once, here) and the disposable-environment vocabulary (ProviderKind static policy, recipe shapes and validation grammar)."
+exports = ["crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
+implements = ["durability-and-upgrades","hosts-connection","agent-cli-core","security","environments-recipes","environments-containers","tensorlake-hosts","checkouts","open-url-and-tunnels","session-identity","hosts-ui","environments-sandbox-sessions","terminal-core"]
+mixed = ["crates/farhelm-proto/grid-fixtures/input/invalid","crates/farhelm-proto/grid-fixtures/input/tolerated","crates/farhelm-proto/grid-fixtures/input/valid","crates/farhelm-proto/grid-fixtures/output/binary/invalid","crates/farhelm-proto/grid-fixtures/output/binary/valid","crates/farhelm-proto/grid-fixtures/output/invalid","crates/farhelm-proto/grid-fixtures/output/tolerated","crates/farhelm-proto/grid-fixtures/output/valid","crates/farhelm-proto/src","crates/farhelm-proto/src/ui_channel"]
+
+[[owns]]
+path = "crates/farhelm-proto/src/environment.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-proto/src"
+
+[[owns]]
+path = "crates/farhelm-proto/src/github_checkout.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-proto/src"
+
+[[owns]]
+path = "crates/farhelm-proto/src/io.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-proto/src"
+
+[[owns]]
+path = "crates/farhelm-proto/src/lib.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-proto/src"
+
+[[owns]]
+path = "crates/farhelm-proto/src/recipes.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-proto/src"
+
+[[owns]]
+path = "crates/farhelm-proto/src/session_ref.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-proto/src"
+
+[[owns]]
+path = "crates/farhelm-proto/src/tcp_relay.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-proto/src"
+
+[[owns]]
+path = "crates/farhelm-proto/src/text.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-proto/src"
+
+[[owns]]
+path = "crates/farhelm-proto/src/time.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-proto/src"
+
+[[owns]]
+path = "crates/farhelm-proto/src/version.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-proto/src"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "size"
+reason = "about 60 atomic wire rules (hello and skew, framing and flow control, session identity, environment heartbeat, browser forwarding, recipe shapes); splitting needs new submodules"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "share"
+reason = "many one-line wire rules whose details are only their enforcers; the summary is most of the file"
++++
+
+# The helm-supervisor protocol
+
+What the helm, the supervisor and the other crates may rely on from the shared protocol crate: the hello and version
+skew, framing and flow control on the one connection per host, the session identity types, the environment-host
+heartbeat, browser forwarding, and the recipe vocabulary. The grid stream, the GUI's API types and the launch vocabulary
+are the exported children `src/grid`, `src/gui_api` and `src/launch`. Several rules here describe how the helm or the
+supervisor use the protocol; they live here because both ends must agree on them.
+
+## Summary
+
+**Wire types and the hello**
+
+- R-5MTN3: UI channel wire types (envelope, push messages, every collection's entry type) live in one framework-free
+  crate shared by helm and GUI; no hand-written mirrors.
+- R-AF6SM: Connection setup exchanges protocol and build versions and refuses protocol incompatibility before any
+  transfer begins; build versions never make the hello incompatible, and mixed builds with a compatible protocol are
+  normal.
+- R-KMQPJ: Beyond R-AF6SM, the helm-supervisor hello carries protocol and build versions, and an incompatible protocol
+  is refused with a clear error at connect.
+- R-GC02T: The hello's two free-text fields are capped at 256 bytes each at handshake decode; over-long is refused,
+  never truncated, and only length (never shape) is checked.
+- R-V2WEV: The hello rejects a supervisor older than protocol 84, which would accept the trust selection and start
+  Claude without applying it.
+- R-P57RP: The hello's optional `helm` object carries the helm's owner id and display tag on both host connection and
+  provisioning probe; the id is a domain-separated SHA-256 of the registry namespace.
+- R-SJNQK: Only the host connection can claim ownership or answer agent requests; a provisioning probe only checks
+  ownership; identity-less local tools keep full authority without claiming.
+
+**Versions and compatibility**
+
+- R-X5BBH: The whole workspace carries one version number.
+- R-GHG95: Within one protocol version, a new optional field with a decode default whose omission a receiver can ignore
+  harmlessly is additive; a new tagged variant or required field is a bump. Whether an additive field may still be added
+  once the version has shipped is undecided (open question).
+- R-BHMV9: The protocol version bumps for any incompatible change to frames, messages or relied-on behavior, including a
+  serde-additive field that is semantically load-bearing.
+- R-62WE3: Once a protocol version has shipped, a new tagged variant, a required field or a non-additive edit (such as
+  making a field nullable) needs a version of its own; whether an additive field (R-GHG95) does too is undecided (open
+  question).
+- R-5ED51: A new tagged agent request or reply needs an exact-version handshake refusal for older peers, as R-GHG95 and
+  R-AF6SM give every new tagged variant (protocol 25's `Restart` and `Restarted`, say).
+- R-CQRM0: With a compatible hello, the helm compares build strings as SemVer for an advisory age signal; an unparsable
+  value leaves age unknown and false.
+- R-X5DJ0: The age signal adds `old_version`/`newer_version` to the connected REST state without changing the phase or
+  routing; incompatible protocol shows `Needs update`, or `Too new` when the peer's is higher.
+- R-HQCDG: A development helm (0.0.0 with a prerelease) never calls a peer newer and never refuses Update as a
+  downgrade; it judges skew by protocol version alone.
+- R-4R937: `farhelm_proto::version::UPGRADE_FLOOR` holds the release's minimum supported update source, initially
+  `0.23.0`.
+- R-DV5XJ: The floor comparison uses SemVer precedence without build metadata and never treats a development build or
+  unparseable version as below the floor.
+
+**Framing, flow control and writers**
+
+- R-YNFPR: On top of the byte pipe runs one multiplexed framing protocol (JSON control, raw data channels), identical
+  over the local unix socket and remote ssh.
+- R-0V1J5: One framed connection per host carries control, terminals, uploads, downloads and TCP relays; frames are
+  length(4) + kind(1) + channel(4) + body, channel 0 is control.
+- R-069ZK: MAX_FRAME_LEN (8 MiB) counts kind, channel and body, not the length prefix; it bounds decode allocation, not
+  the ordinary data chunk.
+- R-K81QC: Each side has one writer that writes and flushes one complete frame before the next; partial frames from
+  different channels never interleave.
+- R-SC433: A frame already being written is never preempted.
+- R-YQ1ZW: Uploads, downloads and relay data use at most 32 KiB per frame and a 4 MiB byte-credit window per stream
+  direction, with cumulative-byte acks.
+- R-30A29: The 32 KiB transfer chunk matches OpenSSH's default session-channel packet size; the 4 MiB window is byte
+  credit, whatever the chunk size.
+- R-HPH6N: Credit is earned after the bytes are consumed: uploads after each disk write, relays after a socket write,
+  downloads when the helm's consumer takes a chunk from its queue.
+- R-YX8B6: Uploads are rechunked independent of HTTP body boundaries; downloads fill frames across short reads (partial
+  only at EOF); relays forward short reads at once.
+- R-1RGP7: Grid messages target 32 KiB and may need a larger frame for one row; terminals use pause and resume, not
+  transfer credit.
+- R-NVBSA: Terminal output toward the helm deliberately outranks downloads and tunnel data, which can slow or stall
+  under heavy output; upload/tunnel credit toward the host outranks output (accepted gap).
+- R-A265B: On either writer, 60 s without byte progress ends the whole connection and its channels; progress rearms it
+  without dropping a partial frame, and a never-completing flush is bounded.
+
+**Session fields**
+
+- R-5T2HF: SessionInfo.last_activity_at is unix seconds of the last observed agent terminal change; absent decodes to 0,
+  meaning unknown, never 1970; whether a receiver then falls back to `created_at` for the displayed age is undecided
+  (open question).
+- R-0QZ1T: `last_work_started_at` orders work bursts; absent is zero, zero falls back to `created_at * 1000`, never to
+  `last_activity_at`.
+- R-3YVZD: `AgentSession::host` is optional, so a reply can say a session exists without a host name the helm can vouch
+  for.
+- R-PSX9S: Every terminal detach carries a DetachCode (taken_over, stalled, tab_closed, replaced, other) beside
+  free-text reason; the helm forwards the code in its detached notice.
+- R-7WTY8: `ResolvedGithubCheckout` carries the frozen `keep_spare`; the hello refuses older protocols, and omitting
+  false keeps old fingerprint bytes.
+
+**Session identity**
+
+- R-C8037: Inside the helm a session is `SessionKey { host, session_id }`; publicly it is a `SessionRef`: entry UUID,
+  `:`, bare ID.
+- R-AF06S: A `SessionRef` is split at byte 36, never at the first colon.
+- R-CHFBM: Every list/create/mutation ingress admits session IDs of at most 40 bare bytes (77 full) and rejects empty,
+  control-containing and dot-segment suffixes.
+- R-R8TJB: Old cache payloads with unrepresentable IDs are skipped from public rows and counts without deleting their
+  raw membership.
+- R-TM18F: Supervisor wire IDs and credentials stay bare, under the existing larger relay limit.
+- R-E8PAW: Snapshots and mutation claims carry the entry UUID; projection always qualifies a peer suffix with that
+  captured prefix, even if removal wins after the reply.
+- R-8R7K7: Parent filters compare the host/session pair, alongside any independently supplied host filter.
+
+**Environment-host connections**
+
+- R-GFD8X: Environment supervisor connections from current helms have a two-minute input-silence limit; for them the
+  client writer sends an empty channel-zero data frame every 30 s as heartbeat, without a new control variant or
+  protocol bump.
+- R-EPJJZ: The heartbeat timer belongs to the writer, independent of refresh, cache or database completion.
+
+**Browser forwarding**
+
+- R-B9GGV: After identity acceptance and before publishing Connected, the connection manager tells the supervisor to
+  forward BROWSER (SSH rows) or not (Local rows) and awaits the acknowledgement.
+- R-F2WFM: Mismatched and duplicate identities never configure browser forwarding.
+- R-M1XH1: A refused or missing forwarding acknowledgement follows the existing connection-attempt deadline and retry
+  path.
+- R-HEM2F: The supervisor applies a process-local forwarding boolean before acknowledging; disconnect leaves it, and
+  each accepted reconnect sets it explicitly.
+- R-Z1YHJ: Actual link requests still require the owning helm's connection.
+- R-J8ZYZ: Forwarding has no schema or per-session field: every next launch and new tab reads the current policy.
+
+**Recipes**
+
+- R-MV2BV: Recipe wire types and validation live in the shared proto crate and the UI runs the same checks before
+  sending.
+- R-FDPRD: `RecipeBase` is tagged by `kind`: `tensorlake_ubuntu`, `image` (with `image`), `snapshot` (with
+  `snapshot_id`), plus a container-image reference with login user.
+- R-NKEZ1: Save and view payloads carry `base` separately from `packages`; the snapshot view records the base and
+  packages actually built so staleness compares both.
+- R-XD598: A recorded built snapshot without a `base` reads as Tensorlake Ubuntu.
+- R-VF8M8: The recipe API refuses the old `source` payload shape.
+- R-T1DS6: Recipe request decoding rejects the old `claude.token` / `codex.token` fields.
+- R-8STPK: A recipe name is embedded verbatim, unsanitized, in its builder's sandbox name, so the name grammar only
+  admits valid Tensorlake name parts.
+- R-EB2EB: Recipe package words must start with a lowercase letter or digit.
+- R-EAETN: Recipe tunnel hosts are DNS names, IPv4 literals or bracketed IPv6 literals.
+- R-595EX: Recipe endpoint base URLs are http(s) without credentials, query or fragment.
+- R-H8X3D: Recipe write bodies are capped at 64 KiB.
+- R-W991D: An undecodable recipe request is refused with a fixed message, and an undecodable stored row fails the
+  listing without quoting its content.
+- R-5S7YT: Successful recipe writes bump the invalidation feed, and the Settings list re-reads on each notice.
+
+## Rules
+
+### R-5MTN3: Wire types exist once
+
+Wire types live in one framework-free crate (`farhelm-proto` holds shared types today): the envelope, the push messages
+and every collection's entry type. The helm serializes them and the GUI deserializes the same types. There are no
+hand-written mirrors on either side.
+
+Why: two copies of one type drifting apart is a documented bug class of the earlier GUI.
+
+enforced_by: review
+
+### R-AF6SM: The hello settles protocol compatibility
+
+Beyond R-A3JGM and R-15A3P (what a host row says about an incompatible protocol): connection setup exchanges protocol
+and build versions and refuses protocol-version incompatibility, so mixed protocol versions are refused before any
+transfer begins. As far as the hello is concerned, build versions travel for diagnostics only: they never make it
+refuse, and mixed builds with a compatible protocol are the normal steady state. The advisory age signal (R-CQRM0) and
+Update's downgrade refusal (R-V0PFN) read the build versions separately.
+
+enforced_by: test:crates/farhelm-proto/src/io.rs::handshake_refuses_protocol_mismatch,
+test:crates/farhelm-proto/src/io.rs::handshake_accepts_matching_versions,
+test:crates/farhelm-proto/src/lib.rs::v30_and_v31_peers_refuse_each_other
+
+### R-KMQPJ: A clear error at connect
+
+Beyond R-AF6SM (the hello exchanges both versions and refuses an incompatible protocol): the refusal is a clear error at
+the helm-supervisor connect.
+
+enforced_by: test:crates/farhelm-proto/src/io.rs::handshake_refuses_protocol_mismatch,
+test:crates/farhelm-helm/src/manager.rs::version_skew_names_both_versions_and_recovers_when_the_host_upgrades
+
+### R-GC02T: Hello field caps
+
+The two free-text fields are the build version and the host identity.
+
+Why: the peer's counterpart retains both for the connection's whole life, so an unbounded one is a memory cost a peer
+chooses for the other side on every reconnect; a shortened identity would map two distinct hosts onto one claim; an
+identity is opaque to every consumer, so a format check would invent a compatibility rule nothing else has.
+
+enforced_by: test:crates/farhelm-proto/src/io.rs::handshake_refuses_over_long_hello_fields,
+test:crates/farhelm-proto/src/io.rs::handshake_accepts_ordinary_hello_field_lengths, review
+
+### R-V2WEV: The workspace-trust floor
+
+Why: a supervisor before protocol 84 would accept the workspace-trust selection and start Claude without applying the
+choice.
+
+enforced_by: test:crates/farhelm-proto/src/io.rs::handshake_refuses_protocol_mismatch, review
+
+### R-P57RP: The helm object in the hello
+
+The id is a domain-separated SHA-256 hash of the helm's random registry namespace; the namespace itself stays in the
+helm.
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::helm_hello_claim_and_refusal_are_structured,
+test:crates/farhelm-proto/src/lib.rs::hello_json_shape_is_pinned_with_and_without_host_identity, review
+
+### R-SJNQK: What each kind of connection may do
+
+Beyond R-231E4 (an unowned host records the first helm that connects to manage it): only the host connection can claim
+ownership or answer agent requests (the shared agent relay's R-3Y589 says how the hello marks that). A provisioning
+probe checks ownership and never claims it. An identity-less local tool keeps its full-authority path without claiming
+the host or becoming eligible for agent requests, and a session credential keeps its restricted authority.
+
+enforced_by: test:crates/farhelm-proto/src/io.rs::handshake_distinguishes_host_connection_probe_and_tool, review
+
+### R-X5BBH: One version number
+
+enforced_by: test:crates/farhelm-helm/src/provisioning/assets.rs::desktop_dist_package_version_matches_the_workspace,
+review
+
+### R-GHG95: The additive rule
+
+Common ground: an additive change may be made within a protocol version that has not shipped, and a new tagged variant
+or a required field is not additive.
+
+Why: a new tagged variant is exactly what an older decoder refuses outright instead of ignoring.
+
+open-question: I0306.1 calls this "the running rule every version since 3 has followed — a new optional field with a
+decode default, whose omission a receiver can ignore harmlessly, is additive; a new tagged variant or a required field
+is not", and I0306.3 and I0335.1 record `last_activity_at` and `last_work_started_at` added within versions 11 and 20
+under it, without saying whether those versions had shipped. I0344.10, about the tagged verbs and nullable `host` that
+the unshipped version 13 took in, says "once a protocol version has shipped, a wire-shape addition needs a version of
+its own, same as any other". Whether a harmless defaulted field may be added to a version that has already shipped is
+undecided. Today `todays_messages_decode_under_a_later_same_version_decoder` pins that today's messages still decode
+under a later build of the same version that grew an optional field, and its doc comment treats such an addition as
+allowed. The other side is R-62WE3.
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::todays_messages_decode_under_a_later_same_version_decoder, review
+
+### R-BHMV9: When the protocol bumps
+
+The bump covers any incompatible change to frames, messages or behavior the helm relies on from a communicating
+supervisor. A serde-additive field can still be semantically load-bearing: the non-displacing attach is the worked
+example (a peer that ignores it displaces a client it was asked to leave alone, silently, on both ends). Decode
+tolerance is why such a bump is required, not why it is unnecessary.
+
+enforced_by: review
+
+### R-62WE3: Shipped versions are closed
+
+Adding to a protocol version in flight is a one-time allowance for a version that has not shipped, not a standing
+license. Once a protocol version has shipped, a new tagged variant or a required field needs a version of its own, and a
+non-additive edit made afterwards (such as making a field nullable) also needs a version of its own.
+
+open-question: I0344.10 says "once a protocol version has shipped, a wire-shape addition needs a version of its own,
+same as any other"; I0306.1 calls the additive rule (a new optional field with a decode default is additive) "the
+running rule every version since 3 has followed". Whether that rule still lets a harmless defaulted field join a shipped
+version is undecided. Today a test pins that a later same-version build with an extra optional field still reads today's
+messages (R-GHG95 has the detail). The other side is R-GHG95.
+
+enforced_by: review
+
+### R-5ED51: New tagged agent verbs need the exact-version refusal
+
+This adds nothing to R-GHG95 (a new tagged variant is a protocol bump) and R-AF6SM (the hello refuses an incompatible
+protocol); it names the agent case. `AgentVerb::Restart` and `AgentReply::Restarted`, added in protocol 25, are such a
+tagged request and reply, so older peers are refused at the handshake. `AgentSession::restart_offer`, added with them,
+is a non-secret discovery field.
+
+enforced_by: review
+
+### R-CQRM0: The advisory age signal
+
+Beyond R-W45YC (an unparsable build string leaves age unknown): prerelease ordering applies, and build metadata does not
+change precedence.
+
+enforced_by: test:crates/farhelm-helm/src/hosts.rs::connected_build_age_uses_semver_and_tolerates_unknown_values
+
+### R-X5DJ0: The age signal in the host's state
+
+Beyond R-A3JGM (an older compatible build reads `Old version`; an incompatible protocol `Needs update`): the signal adds
+`old_version` and `newer_version` to the connected REST state, without changing the `connected` phase or operational
+routing.
+
+enforced_by: test:crates/farhelm-helm/src/hosts.rs::connected_build_age_uses_semver_and_tolerates_unknown_values,
+test:crates/gui/farhelm-gui/src/hosts/identity/phase/tests.rs::a_newer_host_reads_too_new_with_both_versions_on_hover,
+review
+
+### R-HQCDG: A development helm
+
+Beyond R-15A3P (a newer supervisor reads `Too new` and gets no Update): a development helm is version `0.0.0` with a
+prerelease, what every build from source reports. It sorts below every release, so it never calls a connected peer newer
+and never refuses Update as a downgrade; a skewed host with the higher protocol still reads `Too new` there.
+
+enforced_by: test:crates/farhelm-proto/src/version.rs::a_development_build_is_zero_zero_zero_with_a_prerelease, review
+
+### R-4R937: Where the upgrade floor lives
+
+Beyond R-Q1FGJ (every release has an upgrade floor, initially v0.23.0): the constant is
+`farhelm_proto::version::UPGRADE_FLOOR`.
+
+enforced_by:
+test:crates/farhelm-proto/src/version.rs::the_upgrade_floor_uses_release_precedence_and_exempts_unknown_builds
+
+### R-DV5XJ: The floor comparison
+
+The shared comparison takes both the source version and the floor as inputs.
+
+enforced_by:
+test:crates/farhelm-proto/src/version.rs::the_upgrade_floor_uses_release_precedence_and_exempts_unknown_builds
+
+### R-YNFPR: One framing protocol over any byte pipe
+
+Frames are length-prefixed and carry a channel id and a type tag. Control messages are serde_json; data channels carry
+their stream's own bytes (a terminal's grid messages, a file's or a relay's bytes). The same protocol runs over the unix
+socket locally, so a local host and a remote host differ only in transport.
+
+Why: JSON control frames keep the protocol debuggable by eye; binary data channels keep terminal and transfer throughput
+off the control path.
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::frame_roundtrip_control_and_data, review
+
+### R-0V1J5: The frame layout
+
+A frame has a four-byte length followed by a one-byte kind, a four-byte channel id and its body; channel zero carries
+control.
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::frame_wire_format_is_pinned
+
+### R-069ZK: The frame ceiling
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::frame_size_boundary_accepts_the_maximum_and_rejects_one_more
+
+### R-K81QC: One writer per side
+
+enforced_by: review
+
+### R-SC433: No preemption mid-frame
+
+enforced_by: review
+
+### R-YQ1ZW: Transfer chunks and windows
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::upload_consts_are_pinned,
+test:crates/farhelm-helm/src/client.rs::send_upload_chunk_stalls_at_the_credit_window_then_progresses_after_an_ack
+
+### R-30A29: Why the chunk is 32 KiB
+
+Larger frames bought little on remote hosts. Smaller chunks increase the number of frames and acks per window without
+changing its byte credit, so the window stays 4 MiB.
+
+enforced_by: review
+
+### R-HPH6N: Credit follows consumption
+
+A download's credit is earned before the helm writes or forwards those bytes, when its consumer takes the chunk from its
+bounded receive queue.
+
+enforced_by: review
+
+### R-YX8B6: How each stream fills its frames
+
+enforced_by: test:crates/farhelm-helm/src/client.rs::send_upload_chunk_rechunks_a_single_buffer_at_upload_chunk_bytes,
+test:crates/farhelm-supervisor/src/service/downloads.rs::short_reads_fill_frames_before_consuming_byte_credit,
+test:crates/farhelm/tests/e2e/tcp_relays.rs::short_http_request_receives_response_without_half_closing
+
+### R-1RGP7: Grid messages and terminals' flow control
+
+Pause and resume is the grid stream's (`src/grid`).
+
+enforced_by: test:crates/farhelm-helm/src/client.rs::a_grid_stream_is_paused_and_bounded_by_its_reply, review
+
+### R-NVBSA: Terminal output outranks transfers toward the helm
+
+Accepted gap: terminal output from a host intentionally takes precedence over downloads and tunnel data toward the helm,
+so those transfers can slow or stall while terminal output stays heavy. Uploads and tunnel data toward the host are not
+queued behind that output; their returning credit has priority over it.
+
+enforced_by: test:crates/farhelm/tests/e2e/attachment_uploads.rs::an_ack_arrives_ahead_of_a_backlog_of_terminal_output,
+review
+
+### R-A265B: A stalled writer ends the connection
+
+This is separate from a terminal's pause deadline and from an upload's progress deadlines.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/connection.rs::drain_writer_aborts_and_awaits_on_sustained_no_progress,
+test:crates/farhelm-supervisor/src/service/connection.rs::drain_writer_waits_through_progress_and_returns_on_completion,
+review
+
+### R-5T2HF: Last activity
+
+Common ground: `last_activity_at` sits beside `created_at` in `SessionInfo`: the last time the supervisor observed that
+session's agent terminal change. Absent means the sender predates the field; it decodes to 0, which means unknown and
+never an instant in 1970.
+
+open-question: I0306.2 says an absent stamp "decodes to 0, which a receiver reads as 'unknown, fall back to
+`created_at`'"; P0319.1 opens "Two cases have no age to show, and both show nothing rather than a guess", then says "A
+helm predating the last-activity field sends no stamp, and the session's creation time stands in as the displayed age."
+Today the protocol crate's effective activity falls back to the creation time when the stamp is unknown, and the session
+list shows that as the age. Does a session from a helm that sends no last-activity stamp show its creation time as its
+age, or nothing? The other side is R-7X9TB. Under I0001.2 (now R-STXSN) the product spec governs observable behavior,
+but P0319.1 states both readings, so the old precedence picks neither.
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::the_effective_activity_falls_back_to_creation_time_only_when_unknown
+
+### R-0QZ1T: The work-burst ordering key
+
+`SessionInfo::last_work_started_at` is the millisecond ordering key for the session list's stable work bursts. The
+fallback uses saturating integer arithmetic.
+
+Why: falling back to `last_activity_at` would let continued output undo the stable ordering.
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::effective_work_start_falls_back_stably_and_saturates
+
+### R-3YVZD: A session without a vouched host
+
+A reply carrying a row the helm just mutated or created can say "there is a session here but no host name I can vouch
+for" instead of encoding that as an empty string indistinguishable from a real value.
+
+enforced_by: review
+
+### R-PSX9S: Detach codes
+
+A non-displacing attach refused because another client holds the terminal is `ErrorKind::TakenOver`, never a `Conflict`
+recognized by its message. The reason is display text and its wording is free to change.
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::detach_code_spellings_are_pinned,
+test:crates/farhelm-proto/src/lib.rs::error_kind_json_shape_is_pinned, review
+
+### R-7WTY8: The frozen spare choice
+
+Why: a receiver ignoring `true` would behave differently, so older protocols are refused.
+
+enforced_by: test:crates/farhelm-proto/src/github_checkout.rs::payloads_round_trip
+
+### R-C8037: SessionKey and SessionRef
+
+`SessionKey` holds the never-reused integer registry entry number and the supervisor's bare session ID. Public REST
+paths and replies, agent replies, and selection and approval descriptions use `SessionRef`.
+
+enforced_by: test:crates/farhelm-proto/src/session_ref.rs::a_reference_round_trips_its_exact_entry_and_opaque_suffix,
+review
+
+### R-AF06S: Parsing a SessionRef
+
+The 36 bytes are the entry UUID; the bare suffix may itself contain colons.
+
+enforced_by: test:crates/farhelm-proto/src/session_ref.rs::a_reference_round_trips_its_exact_entry_and_opaque_suffix,
+test:crates/farhelm-proto/src/session_ref.rs::malformed_and_noncanonical_prefixes_are_refused
+
+### R-CHFBM: The session ID admission bound
+
+The limits are UTF-8 bytes. The shared admission predicate also validates parent and checkout-origin IDs, and the bound
+holds at every peer ingress independently of the supervisor relay allowance (R-TM18F).
+
+enforced_by: test:crates/farhelm-proto/src/session_ref.rs::the_small_bare_and_full_limits_are_inclusive,
+test:crates/farhelm-proto/src/session_ref.rs::empty_control_and_dot_suffixes_are_refused, review
+
+### R-R8TJB: Unrepresentable cached IDs
+
+These are payloads cached before the bound whose IDs cannot be represented as a `SessionRef`.
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::cache_admission_and_reads_require_representable_session_references
+
+### R-TM18F: The supervisor wire stays bare
+
+They are not entry-qualified, and the relay limit bounds them rather than the 40-byte admission bound.
+
+enforced_by: test:crates/farhelm-helm/src/terminal.rs::qualified_terminal_attach_and_later_resize_keep_bare_wire_ids,
+review
+
+### R-E8PAW: Projection uses the captured entry
+
+Host snapshots and mutation claims carry the entry UUID together with their connection provenance. Projection never
+parses a peer's suffix as a full reference.
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::session_views_qualify_prefix_looking_suffixes_and_related_references,
+test:crates/farhelm-helm/src/sessions_tests.rs::mutation_replies_qualify_all_session_reference_fields, review
+
+### R-8R7K7: Parent filters
+
+A parent filter never matches on the bare ID alone.
+
+enforced_by: review
+
+### R-GFD8X: The environment-host heartbeat
+
+Beyond R-D7275 (only environment hosts reached by current helms have the input-silence deadline): the limit is two
+minutes, and the client's writer emits the heartbeat between queued frames, giving a due heartbeat priority. No channel
+can be allocated at zero, so the supervisor's data router ignores the frame, older supervisors included.
+
+enforced_by: test:crates/farhelm-helm/src/manager.rs::tensorlake_heartbeats_survive_cache_work_beyond_the_proxy_budget,
+review
+
+### R-EPJJZ: The writer owns the heartbeat
+
+enforced_by: test:crates/farhelm-helm/src/manager.rs::tensorlake_heartbeats_survive_cache_work_beyond_the_proxy_budget
+
+### R-B9GGV: Forwarding is set before Connected
+
+Beyond R-EEXD3 (the helm's own machine gets no BROWSER): the request is `SetBrowserForwarding`, answered by its
+operation-specific `BrowserForwardingSet` acknowledgement. Identity acceptance includes accepted identity-less peers.
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::browser_forwarding_has_distinct_request_and_reply_wire_directions,
+test:crates/farhelm-helm/src/manager.rs::browser_forwarding_acknowledgement_is_required_before_connection,
+test:crates/farhelm-helm/src/manager.rs::browser_forwarding_is_explicitly_disabled_on_local_connections
+
+### R-F2WFM: Only accepted identities configure forwarding
+
+enforced_by: review
+
+### R-M1XH1: A failed acknowledgement
+
+enforced_by: test:crates/farhelm-helm/src/manager.rs::browser_forwarding_refusal_fails_connection_and_recovers
+
+### R-HEM2F: The supervisor's forwarding switch
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/handlers.rs::browser_forwarding_is_applied_before_its_acknowledgement, review
+
+### R-Z1YHJ: Link requests need the owner
+
+The link requests are the ones the forwarded BROWSER makes.
+
+enforced_by: review
+
+### R-J8ZYZ: No stored forwarding state
+
+Beyond R-S89FH (agents get BROWSER at their next launch and new tabs at once): no per-session placement field is needed.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::browser_forwarding_is_remote_only_and_preserves_tab_environment,
+review
+
+### R-MV2BV: One recipe vocabulary
+
+The types live in `farhelm_proto::tensorlake::recipes`.
+
+enforced_by: test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::wire_shapes_are_tagged_and_saves_are_strict,
+review
+
+### R-FDPRD: The recipe base's wire tag
+
+Beyond R-M6SGN (which providers each base supports): the container-image base is the Podman base. The managed Ubuntu
+base keeps its spelling `tensorlake_ubuntu` and supports both providers.
+
+enforced_by:
+test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::shared_bases_preserve_stored_tags_and_provider_compatibility,
+test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::container_base_validation_preserves_literal_inputs
+
+### R-NKEZ1: Base and packages in payloads
+
+Beyond R-1Q83D (the row warns when the base or packages changed since the build): staleness is the row's "definition
+differs" warning.
+
+enforced_by: review
+
+### R-XD598: Snapshots built before bases
+
+Built snapshot records written before recipes had a base carry none and persist as written.
+
+Why: Tensorlake Ubuntu was the only base old builds used.
+
+enforced_by: review
+
+### R-VF8M8: The old source shape
+
+enforced_by: test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::wire_shapes_are_tagged_and_saves_are_strict
+
+### R-T1DS6: Old token fields
+
+enforced_by: review
+
+### R-8STPK: Recipe names are sandbox name parts
+
+Beyond R-M101V (the recipe name grammar): the name grammar is narrower than a template's because the name is embedded
+verbatim in the snapshot builder's sandbox name (`farhelm-build-<helm tag>-<recipe>`).
+
+Why: mapping the name without sanitizing keeps two recipes from sharing a builder.
+
+enforced_by: test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::recipe_names_follow_the_sandbox_name_grammar
+
+### R-EB2EB: Package words
+
+Why: the build shell-quotes package words, but apt-get still reads a quoted `-o...` word as an option.
+
+enforced_by: test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::package_words_are_debian_names_only,
+test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::every_base_accepts_optional_packages_and_refuses_apt_options
+
+### R-EAETN: Tunnel hosts
+
+Why: this is the shape an ssh `-R` forward carries without quoting.
+
+NOTE: recipe tunnels now ride the supervisor connection rather than a separate `-R` forward (R-VV5QV), so whether that
+reason still holds is unconfirmed; the rule stands as written until someone re-confirms or replaces it.
+
+enforced_by: test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::tunnels_are_checked
+
+### R-595EX: Endpoint URLs
+
+enforced_by: test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::endpoint_urls_and_credential_names_are_checked
+
+### R-H8X3D: Recipe write bodies
+
+enforced_by: review
+
+### R-W991D: Undecodable recipes are never quoted
+
+Why: serde's diagnostic can quote submitted text.
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/recipes_tests.rs::an_unreadable_row_fails_the_listing_without_quoting_it, review
+
+### R-5S7YT: Recipe writes notify
+
+enforced_by: review

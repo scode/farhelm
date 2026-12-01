@@ -1,0 +1,227 @@
++++
+summary = "The helm-GUI API surface: UI channel envelopes, lanes and pushed collections; the ApiPath trust boundary; terminal-socket control vocabulary; UI-branching HTTP tokens; REST and channel body types (transfers, launch requests, notices, announcements, provisioning progress, approvals, settings read shapes)."
+depends = ["crates/farhelm-proto/src/launch"]
+wire_depends = ["website"]
+implements = ["helm-connection","hosts-connection","hosts-provisioning","tensorlake-hosts","agent-cli-approvals","notifications-alerts","notifications-notices","environments-credentials","file-links","attachments","destructive-consent","settings-and-preferences","feedback-announcements-help","session-identity"]
+
+[[owns]]
+path = "crates/farhelm-proto/src/announcements.rs"
+tag = "move"
+reason = "announcement queue shape served to the GUI"
+
+[[owns]]
+path = "crates/farhelm-proto/src/approvals.rs"
+tag = "move"
+reason = "pending-approval REST contract between helm and GUI"
+
+[[owns]]
+path = "crates/farhelm-proto/src/credentials.rs"
+tag = "move"
+reason = "write-only credential catalog shapes"
+
+[[owns]]
+path = "crates/farhelm-proto/src/feedback.rs"
+tag = "move"
+reason = "feedback submission type and caps (see SHARED feedback-submission)"
+
+[[owns]]
+path = "crates/farhelm-proto/src/file_transfers.rs"
+tag = "move"
+reason = "stat/download/upload bodies of the helm file routes"
+
+[[owns]]
+path = "crates/farhelm-proto/src/host_appearance.rs"
+tag = "move"
+reason = "stable host identity words shared by storage, validation and rendering"
+
+[[owns]]
+path = "crates/farhelm-proto/src/host_name.rs"
+tag = "move"
+reason = "host display-name policy shared with clients"
+
+[[owns]]
+path = "crates/farhelm-proto/src/http.rs"
+tag = "move"
+reason = "machine-read tokens the GUI branches on"
+
+[[owns]]
+path = "crates/farhelm-proto/src/notices.rs"
+tag = "move"
+reason = "notice shape served and pushed to the GUI"
+
+[[owns]]
+path = "crates/farhelm-proto/src/ntfy.rs"
+tag = "move"
+reason = "ntfy settings read/write shapes"
+
+[[owns]]
+path = "crates/farhelm-proto/src/open_extensions.rs"
+tag = "move"
+reason = "download-opening allowlist shared by helm and settings UI"
+
+[[owns]]
+path = "crates/farhelm-proto/src/provisioning.rs"
+tag = "move"
+reason = "provisioning progress and probe shapes served to the GUI"
+
+[[owns]]
+path = "crates/farhelm-proto/src/session_requests.rs"
+tag = "move"
+reason = "bodies of the helm launch routes"
+
+[[owns]]
+path = "crates/farhelm-proto/src/tensorlake.rs"
+tag = "move"
+reason = "Tensorlake account settings shapes"
+
+[[owns]]
+path = "crates/farhelm-proto/src/terminal_socket.rs"
+tag = "move"
+reason = "terminal socket control frames between helm and desktop"
+
+[[owns]]
+path = "crates/farhelm-proto/src/ui_channel.rs"
+tag = "move"
+reason = "UI channel wire types; belongs at src/gui_api/ui_channel.rs"
+
+[[owns]]
+path = "crates/farhelm-proto/src/ui_channel/path.rs"
+tag = "move"
+reason = "ApiPath trust boundary; belongs at src/gui_api/ui_channel/path.rs"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "share"
+reason = "one-line consumer rules whose details are mostly their enforcers; the summary runs a few points over 29%"
++++
+
+# The helm-GUI API surface
+
+The types the helm and the GUI share outside the supervisor protocol: the UI channel's envelopes and lanes, the command
+path type that is a trust boundary, the terminal socket's control vocabulary, and the bodies of the HTTP routes the GUI
+calls. The UI channel's wire types are in `crates/farhelm-proto/src/ui_channel.rs` and its path type in
+`crates/farhelm-proto/src/ui_channel/path.rs`.
+
+## Summary
+
+**The UI channel**
+
+- R-59V36: Each UI talks to its helm through one WebSocket UI channel at `GET /api/ui` that carries commands, replies
+  and pushed state (a full snapshot of the pushed collections when it opens, then changes per collection) in one stream,
+  plus terminal streams and plain HTTP for transfers.
+- R-17MA0: Commands are ordered by default: each ordered command starts only after the preceding ordered command
+  replies, so a launch cannot overtake its template save.
+- R-YYTPX: The GUI may mark independent commands Unordered; those start on arrival and may answer in any order,
+  alongside ordered work.
+- R-RQCY2: The session query always stays ordered (it changes the channel's projection); Suspend's host activity read
+  uses the unordered lane.
+- R-24ZQS: Queued ordered and in-flight unordered commands share one backlog limit; the channel serializes replies and
+  pushes; heartbeats bypass both lanes.
+
+**Paths are a trust boundary**
+
+- R-D243J: GUI commands are built only through one path builder that percent-encodes each segment; the path type has no
+  public constructor from a string.
+- R-NK265: A supervisor-supplied id (e.g. a tab id such as ../../victim) must never be able to retarget a UI-channel
+  request.
+- R-6QE7B: The helm refuses non-canonical command paths by failing to decode them: they never reach the router and the
+  channel is closed as for any unreadable message.
+
+**Other shared shapes**
+
+- R-2VD3M: Only an initial shell-tab attach refused as Unavailable earns `tab_unavailable: true` (code `other`) on the
+  helm's `detached` notice; a desktop that recognizes it waits for Reconnect, and an older helm may omit it.
+- R-X1SRH: File-transfer JSON bodies are `farhelm_proto::file_transfers` types shared by helm and helm client.
+- R-P7EN8: Helm and UI share stable lowercase appearance words via `farhelm_proto::host_appearance`; reordering never
+  reinterprets saved values and unknown words are refused at HTTP.
+
+## Rules
+
+### R-59V36: One UI channel per UI
+
+The route is `farhelm_proto::ui_channel::UI_CHANNEL_PATH`. The channel's stream holds the GUI's commands, the helm's
+replies and the state the helm pushes: a full snapshot of the pushed collections when the channel opens, then changes
+per collection. Terminal streams and file transfers travel beside it (R-GTBE3, R-EKDXV).
+
+enforced_by:
+test:crates/farhelm-helm-client/tests/real_helm.rs::a_command_s_changes_are_applied_before_its_reply_resolves,
+test:crates/farhelm-helm/src/ui_channel_tests.rs::the_snapshot_on_open_holds_every_collection_as_served, review
+
+### R-17MA0: Ordered by default
+
+Beyond R-E2H8W (the helm receives the window's commands in the order the user gave them): the channel starts each
+ordered command after the preceding ordered command replies, whether done, refused or accepted.
+
+enforced_by:
+test:crates/farhelm-helm/src/ui_channel_tests.rs::a_command_waits_for_the_one_before_it_while_heartbeats_are_answered,
+test:crates/farhelm-helm/src/ui_channel_tests.rs::unordered_work_answers_with_its_changes_while_ordered_commands_stay_fifo
+
+### R-YYTPX: The unordered lane
+
+enforced_by:
+test:crates/farhelm-helm/src/ui_channel_tests.rs::unordered_work_answers_with_its_changes_while_ordered_commands_stay_fifo,
+test:crates/farhelm-helm-client/src/channel/tests.rs::unordered_replies_can_overtake_both_lanes
+
+### R-RQCY2: Which lane two commands take
+
+Suspend's activity read reads the helm's session cache for that host.
+
+enforced_by: review
+
+### R-24ZQS: One backlog limit
+
+enforced_by:
+test:crates/farhelm-helm/src/ui_channel_tests.rs::a_mixed_backlog_shares_the_cap_and_cancels_held_unordered_work_on_exit,
+test:crates/farhelm-helm/src/ui_channel_tests.rs::a_command_waits_for_the_one_before_it_while_heartbeats_are_answered,
+review
+
+### R-D243J: One path builder
+
+The path type is the envelope's path field, so feature code cannot format a path by hand, and the builder and the
+decoding check sit in one place so they cannot drift apart.
+
+enforced_by: test:crates/farhelm-proto/src/ui_channel/path.rs::every_built_path_parses_back_to_itself, review
+
+### R-NK265: Supervisor ids cannot retarget a request
+
+Ids that come from a supervisor (tab ids, for example) get no check on the helm side.
+
+enforced_by: test:crates/farhelm-proto/src/ui_channel/path.rs::host_supplied_ids_cannot_change_the_path_structure,
+test:crates/farhelm-proto/src/ui_channel/path.rs::an_encoded_separator_in_a_segment_is_detected
+
+### R-6QE7B: Non-canonical paths do not decode
+
+Non-canonical means dot segments (plain or percent-encoded), empty segments, fragments, and characters no URI carries. A
+correct GUI never meets this, because its builder cannot produce such a path.
+
+enforced_by: test:crates/farhelm-proto/src/ui_channel/path.rs::non_canonical_paths_are_refused_and_canonical_ones_pass,
+test:crates/farhelm-proto/src/ui_channel/path.rs::paths_serialize_as_strings_and_decode_only_when_canonical,
+test:crates/farhelm-helm/src/ui_channel_tests.rs::a_command_whose_path_is_not_canonical_ends_the_channel_unrouted
+
+### R-2VD3M: An unavailable tab waits for Reconnect
+
+Unreachable hosts and lost connections omit the field, so the desktop keeps retrying. A marked detach shows the
+supervisor's reason. An older helm can omit the field and an older desktop ignores it; it does not change the supervisor
+protocol.
+
+enforced_by: test:crates/farhelm-helm/src/terminal.rs::only_an_explicit_unavailable_tab_reply_is_marked,
+test:crates/farhelm-proto/src/terminal_socket.rs::unknown_and_codeless_notices_still_parse, review
+
+### R-X1SRH: Shared transfer bodies
+
+The stat and download JSON bodies and the attachment upload's answer are these types, so neither side restates the
+other's.
+
+enforced_by: test:crates/farhelm-proto/src/file_transfers.rs::every_body_decodes_from_and_encodes_to_its_literal_json,
+review
+
+### R-P7EN8: Stable appearance words
+
+Icon and color choices are stored and exchanged as these words. An unknown word is refused, never mapped to another
+identity.
+
+Why: reordering the picker must never reinterpret saved values.
+
+enforced_by: test:crates/farhelm-proto/src/host_appearance.rs::icon_words_round_trip_through_storage_and_json,
+test:crates/farhelm-proto/src/host_appearance.rs::color_words_round_trip_through_storage_and_json,
+test:crates/farhelm-helm/src/hosts.rs::appearance_route_validates_stores_and_announces_only_changes

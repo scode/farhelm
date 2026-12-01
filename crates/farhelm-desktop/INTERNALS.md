@@ -1,0 +1,373 @@
+# The desktop app process: internals
+
+Rules for changing the desktop crate outside its updater: where native code goes, startup, replacing the local
+supervisor, the saved window frame, and quit. The window side of the frame is the GUI's
+(`crates/gui/farhelm-gui/src/desktop.rs`); the supervisor record and its identity-checked stop are
+`crates/farhelm-supervisor/src/managed_supervisor.rs`, which this crate drives.
+
+## Summary
+
+**Where code goes**
+
+- R-1CMFX: Native glue GPUI does not provide (status sounds, the Mac keyboard-navigation preference, opening a saved
+  download through GIO) lives in this crate, kept deliberately thin.
+- R-YS429: The GUI's window side only forwards what the window reports and when it settles; the saved-frame rules live
+  in this crate's `FrameKeeper`.
+- R-EFNDQ: The desktop shell's native glue is the acknowledged manual-test gap; everything else must be coverable by
+  tests without a human.
+
+**Startup**
+
+- R-CK10S: If the embedded helm task has ended, the app shows the startup-refusal surface and exits; there is no
+  in-process helm restarter.
+- R-GNYSX: After the second-launch check and before any runtime starts, the app runs the sessions' interactive login
+  shell to learn the login PATH (a passwd lookup when `$SHELL` is unusable; how the shell runs in detail).
+- R-H3HCV: The login-shell lookup is bounded at five seconds, then SIGKILL to its process group; a failed lookup keeps
+  the inherited PATH and logs a warning.
+- R-FG4ZV: The app applies only PATH from the login shell, while it is still single-threaded; that reaches by-name tool
+  lookups in the app, the embedded helm and a supervisor it starts.
+- R-NGYT5: Restart to update and the missing-version reopen give the next app instance the PATH this instance inherited.
+- R-PH6ZJ: The app hands its login PATH lookup result to the embedded helm before the helm serves; it reconciles one
+  app-wide notice, which a successful lookup resolves.
+- R-JG7GH: At startup the app reads its installation's record through its own app folder before it resolves its version.
+- R-QN65Y: If its own version's `farhelm` is gone but the same installation moved on to another version whose program is
+  there, the app reopens itself once through a helper, marked with `FARHELM_DESKTOP_REOPENED`.
+- R-80HT9: A reopened app whose installation id differs from the marker's refuses to start, and a reopened app never
+  reopens again.
+
+**Replacing the local supervisor**
+
+- R-C6XH1: Without a matching record an answering supervisor is reused and only absence starts one; with one, the app's
+  own supervisor is replaced when it was started from another program file or does not answer (after R-CDH7S's wait),
+  and otherwise reused.
+- R-XX1P7: A replacement does everything that could refuse before it stops the old supervisor: the new one's
+  prerequisites, a `--version` run of its program, and opening its log.
+- R-DQ15M: A discovery that fails outright counts as not answering only for the app's own supervisor; a foreign one is
+  never replaced.
+- R-CDH7S: An own supervisor running the current program that does not answer gets `MANAGED_SUPERVISOR_SERVING_WAIT` to
+  answer before it is treated as wedged.
+- R-M2ZZ2: The app stops an old supervisor with SIGTERM, kills it only after `ORDERLY_STOP_GRACE`, removes its record
+  once it is confirmed gone, and then starts the new one.
+- R-XQ8JT: A stopped supervisor counts as gone only when none of its threads can run; stops and launches wait for that,
+  and one still exiting refuses the launch.
+- R-WEQAE: The app starts its supervisor detached: in its own session, stdin and stdout on `/dev/null`, stderr appended
+  to `supervisor.log` (mode 0600) in the state directory, which is moved aside at 16 MiB.
+- R-JGC69: `supervisor.log` is rotated only when a supervisor is about to start; a failed rotation falls back to
+  appending.
+- R-MPHND: The app does not pass `--exit-on-stdin-close` to its supervisor; the option stays for tests.
+- R-F8CXT: A supervisor started by hand during a replacement races the new one; if it wins, this launch fails to start
+  and the next launch reuses it (accepted gap).
+- R-93MYF: A crash between spawn and record write leaves a supervisor the app treats as foreign: reused while it
+  answers, not replaced on an update until it exits (accepted gap).
+
+**The saved window frame**
+
+- R-TFCB6: The window rectangle and maximized flag are stored in desktop-window.json, version 3, in GPUI's logical
+  pixels, separately from client credentials.
+- R-YG515: A version 2 (physical-pixel) window record reads as unusable and takes the safe fallback once.
+- R-K703W: Window persistence reuses bootstrap's resolved state directory, so it can never silently move to the current
+  working directory.
+- R-R7VWC: A missing window file keeps first-run defaults; corrupt, unsupported or display-unsafe state gets a
+  monitor-fitting centered fallback.
+- R-CXWY8: Where window positions are reported, a saved frame is restored only if it fits entirely on one connected
+  monitor's full bounds (not its work area), checked without arithmetic overflow; on Wayland R-3P5K0 keeps a usable
+  saved size instead.
+- R-BPZK4: The saved frame is the window's origin with its content size.
+- R-19MF7: On macOS only the primary display is considered, so a window last moved to another display reopens on the
+  primary one (gap in detail).
+- R-3P5K0: On Wayland a reported position never replaces the remembered one; restore keeps a usable saved size and the
+  maximized state and lets the compositor place the window.
+- R-6M63Z: Fullscreen observations never replace the last ordinary frame or maximize state; a window restored maximized
+  is not followed until it reports itself maximized.
+- R-M9CM3: On macOS a window restored maximized is placed, hidden, at its ordinary frame and zoomed before it shows, so
+  AppKit's next Zoom restores that frame.
+- R-345Y1: Only the report the window settles on counts; it is written through a private sibling file and rename once
+  the window has stayed unchanged for a second, and the quit handler writes anything still pending.
+- R-RHD38: A crash within about a second of a move or resize can lose that change, parent-directory durability is best
+  effort, and save failures only warn (accepted gaps).
+
+**Quit**
+
+- R-BC6W2: Download staging leftovers from earlier builds, crashes and force-quits are not reclaimed (accepted gap).
+
+## Rules
+
+### R-1CMFX: Native glue lives here, thin
+
+The status sounds go through AppKit's `NSSound` on the Mac; opening a saved download through GIO is the Linux case.
+
+enforced_by: review
+
+### R-YS429: The frame rules live in `FrameKeeper`
+
+The window side is `crates/gui/farhelm-gui/src/desktop.rs`; the rules are `FrameKeeper` in `window_state.rs`. The window
+side reports the frame, whether the window is maximized (on macOS within the zoom slack of R-DQP79) and fullscreen, and
+says when the window has settled; which report becomes the saved frame is decided only in the keeper.
+
+enforced_by: review
+
+### R-EFNDQ: The manual-test gap
+
+enforced_by: review
+
+### R-CK10S: An ended embedded helm ends the app
+
+Beyond R-K4T2F (a helm that has ended inside the app makes the app say its helm stopped and exit): the app says so on
+its existing startup-refusal surface (R-8A7GJ).
+
+enforced_by: review
+
+### R-GNYSX: Learning the login PATH
+
+This runs on macOS and Linux, with the same interactive login shell sessions run. With no usable `$SHELL`, the
+dynamically linked app uses its local passwd lookup, before the shell timer starts. The shell runs in its own session
+with standard input, output and error on `/dev/null` and writes its PATH to a private file by passing the value as one
+argument to `/bin/sh`.
+
+enforced_by: test:src/login_path.rs::noisy_startup_preserves_the_shells_path_bytes, review
+
+### R-H3HCV: The lookup is bounded
+
+After five seconds the app sends SIGKILL to the shell's process group, and reaps the shell in the background if the
+kernel has yet to report its exit.
+
+enforced_by: test:src/login_path.rs::timeout_ends_the_startup_process_group,
+test:src/login_path.rs::distinguishes_a_shell_that_cannot_start_from_one_without_a_path
+
+### R-FG4ZV: Only PATH, applied early
+
+No other variable from the login shell is applied. The lookups it reaches include those that libraries make.
+
+enforced_by: review
+
+### R-NGYT5: A relaunch gets the inherited PATH
+
+The PATH goes to the next instance's opener.
+
+Why: an app started with `open -n` inherits the opener's environment, and would otherwise take the login PATH as the
+PATH it started with.
+
+enforced_by: test:src/lib.rs::a_relaunch_gets_the_path_this_instance_was_started_with
+
+### R-PH6ZJ: The lookup result and its notice
+
+Beyond R-R41H3 (a later successful lookup resolves the notice): the result reconciles the notice through the same
+condition lifecycle as the session ceilings, and a helm started without a desktop result leaves the notice alone.
+
+enforced_by: test:crates/farhelm-helm/src/lib.rs::desktop_login_path_notice_tracks_startup_and_resolution, review
+
+### R-JG7GH: The installation is read first
+
+The record is read in `crates/farhelm-desktop/src/bundle.rs`; it is what a missing version is judged against (R-QN65Y).
+
+enforced_by: review
+
+### R-QN65Y: The reopen after a version moved on
+
+Beyond R-2GE82 (the app opens itself again, once, if the same installation is still at its place on another version
+whose program is there): the app compares the installation it read at startup with what is at the same place now. The
+same installation id, a different Installed version and that version's program present mean the version moved on while
+the app was starting. The app then runs a helper that waits for it to exit and then runs
+`open -n --env FARHELM_DESKTOP_REOPENED=<installation id>` on the bundle, and exits.
+
+enforced_by: test:src/bundle.rs::a_missing_own_version_reopens_only_into_the_same_installation_once,
+test:src/bundle.rs::the_reopen_waits_for_this_app_and_marks_the_new_one
+
+### R-80HT9: A reopen happens once, into the same installation
+
+Beyond R-2GE82: the id differs when another installation was put at the place meanwhile.
+
+enforced_by: test:src/bundle.rs::a_missing_own_version_reopens_only_into_the_same_installation_once, review
+
+### R-C6XH1: Reuse or replace
+
+The decision is `plan_local_supervisor` in `crates/farhelm-desktop/src/lib.rs`, made from the record and from discovery.
+Program files are compared by resolved path, device and inode, not by version. Not answering at all means holding the
+state directory without serving.
+
+Why: every untagged build reports the same version, so versions cannot tell builds apart.
+
+enforced_by: test:src/lib.rs::the_app_replaces_only_its_own_supervisor_and_only_when_it_must,
+test:crates/farhelm-supervisor/src/managed_supervisor.rs::the_same_path_with_a_replaced_file_is_a_different_program
+
+### R-XX1P7: Refuse before stopping anything
+
+The prerequisites are a session program path the shell can use. The `--version` run is there because a file that cannot
+run would otherwise look like a predecessor that does not answer.
+
+enforced_by: test:src/lib.rs::a_replacement_refuses_a_program_that_does_not_run,
+test:src/lib.rs::a_program_folder_holding_a_colon_fails_the_desktops_prerequisites
+
+### R-DQ15M: A failed discovery
+
+enforced_by: test:src/lib.rs::a_failed_discovery_counts_as_not_answering_only_for_the_apps_own_supervisor
+
+### R-CDH7S: A silent supervisor may still be starting
+
+Not answering covers both nothing listening and a failed hello. The app reuses the supervisor if it answers within the
+wait. Treating it as wedged afterwards, and so interrupting it, relies on its startup work surviving a kill (R-XDD1K).
+
+Why: before binding its socket a supervisor waits for the state directory or migrates its database, and after binding it
+runs startup sweeps (the launch directory, the repository cache, attachment reconciliation) before it accepts.
+
+enforced_by: test:src/lib.rs::waiting_for_the_apps_own_silent_supervisor_ends_on_answer_exit_or_deadline
+
+### R-M2ZZ2: Stopping the old supervisor
+
+`ORDERLY_STOP_GRACE` is the output-client shutdown budget plus five seconds. `STATE_DIR_CLAIM_WAIT` covers the handover
+to the new supervisor. Confirmed gone is R-XQ8JT.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/managed_supervisor.rs::the_orderly_stop_is_sigterm_and_a_kill_needs_permission,
+review
+
+### R-XQ8JT: Gone means every thread has finished
+
+Not that its main thread reads as exited: on Linux an exiting process's main thread can read as a zombie while its other
+threads are still exiting, after a kill or an orderly exit alike, and until the last of them has finished the process
+holds the state directory's lock and its socket (connections to which the kernel then resets unanswered). A stop that
+finds the process already gone, or sees it go on its own, waits for that too. A launch whose record names a process that
+reads as gone waits a few seconds for it to finish before it looks for a supervisor. A supervisor still exiting after a
+stop's few seconds refuses the launch.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/managed_supervisor.rs::a_stop_waits_for_every_thread_of_a_process_whose_main_thread_exited,
+test:crates/farhelm-supervisor/src/managed_supervisor.rs::a_stop_refuses_while_a_thread_is_still_exiting_at_its_bound
+
+### R-WEQAE: How the app starts its supervisor
+
+Beyond R-Y06B7 (the app's local supervisor runs detached and survives quitting the app): detached as a Linux supervisor
+runs under systemd, in a session of its own (`setsid`). A launch that starts a supervisor first moves a log of 16 MiB or
+more aside as `supervisor.log.1`.
+
+enforced_by: test:src/lib.rs::the_supervisor_log_is_appended_to_and_rotated_at_its_size, review
+
+### R-JGC69: When the log rotates
+
+enforced_by: test:src/lib.rs::a_failed_rotation_appends_to_the_kept_log,
+test:src/lib.rs::the_supervisor_log_is_appended_to_and_rotated_at_its_size
+
+### R-MPHND: No stdin tether
+
+enforced_by: review
+
+### R-F8CXT: A hand-started supervisor races a replacement
+
+The two race for the state directory.
+
+enforced_by: review
+
+### R-93MYF: A crash before the record is written
+
+The record is written right after the spawn.
+
+enforced_by: review
+
+### R-TFCB6: The window file
+
+The record is versioned and lives in the app's state directory. It uses the logical pixels GPUI reports for windows and
+displays alike.
+
+enforced_by: test:src/window_state.rs::record_parser_rejects_corrupt_and_unsupported_state,
+test:src/state.rs::a_write_replaces_the_record_privately, review
+
+### R-YG515: Physical-pixel records are not converted
+
+Why: GPUI reports no scale factor for a display, and a window's only once it is open, so a physical frame could not be
+converted to logical pixels before the window opens, nor across displays with different scales.
+
+enforced_by: test:src/window_state.rs::the_placement_restores_a_fitting_frame_and_falls_back_otherwise
+
+### R-K703W: One state directory
+
+Persistence uses the state directory bootstrap already resolved, so it cannot move to the current working directory if
+path resolution fails again.
+
+enforced_by: review
+
+### R-R7VWC: Missing and unusable records
+
+Beyond R-PQG7D (the last ordinary rectangle comes back only when it fits a connected display, otherwise a safe centered
+size): a missing file is a first run, not evidence of a bad frame.
+
+enforced_by: test:src/window_state.rs::restore_frame_picks_default_saved_or_fallback_by_record,
+test:src/window_state.rs::record_parser_rejects_corrupt_and_unsupported_state
+
+### R-CXWY8: The fit check
+
+Beyond R-PQG7D: where window positions are reported (not on Wayland, R-3P5K0), the complete saved frame must fit one
+connected monitor. The check uses the displays' full bounds, not their work areas (GPUI's visible bounds), and the
+fallback caps its size.
+
+enforced_by: test:src/window_state.rs::sliver_and_oversize_are_rejected,
+test:src/window_state.rs::removed_monitor_uses_bounded_primary_fallback,
+test:src/window_state.rs::outer_frame_validation_rejects_decoration_sized_overflow
+
+### R-BPZK4: Origin and content size
+
+Why: GPUI opens a macOS window by its content rectangle.
+
+enforced_by: review
+
+### R-19MF7: macOS considers only the primary display
+
+On macOS GPUI reports every display at the origin and a window's position relative to the display it is on, and opens a
+window on the primary display unless told otherwise, so only the primary display is considered and a position counts
+only while the window is on it.
+
+Gap: a window last moved to a secondary display reopens on the primary display.
+
+enforced_by: review
+
+### R-3P5K0: Wayland placement
+
+Beyond R-4DY53 (on Wayland Farhelm keeps a usable saved size and the maximized state but leaves placement to the
+compositor): Wayland reports no global window positions, so a reported position never replaces the remembered one.
+
+enforced_by: test:src/window_state.rs::without_positions_only_the_size_is_kept_and_the_placement_centers_it,
+test:src/window_state.rs::wayland_centers_size_without_saved_position
+
+### R-6M63Z: Fullscreen and a restored maximized window
+
+Beyond R-81K6B (a maximized window first appears zoomed, and Zoom returns it to its remembered ordinary frame): until a
+window restored maximized reports itself maximized, its reports are not saved.
+
+enforced_by: test:src/window_state.rs::maximize_keeps_the_ordinary_frame_and_fullscreen_is_not_saved,
+test:src/window_state.rs::a_window_restored_maximized_is_followed_only_once_it_is_maximized,
+test:src/window_state.rs::fullscreen_exit_preserves_maximized_state_for_the_first_close
+
+### R-M9CM3: Opening zoomed on macOS
+
+This is how R-81K6B is met on macOS, and it depends on the vendored GPUI's window opening
+(`vendor/gpui-pre-macos/src/window.rs`): GPUI positions the hidden window at its ordinary frame and calls AppKit's Zoom
+before showing it.
+
+enforced_by: review
+
+### R-345Y1: Writing the frame once it settles
+
+macOS reports each step of a zoom's animation as an ordinary frame, which must not become the remembered one. The window
+side says when the window has stayed unchanged for a second, so a drag is written once, when it ends.
+
+Why: GPUI gives the quit handlers 200 ms in all, which rules out a single write on close; the steps of a zoom must not
+be remembered.
+
+enforced_by: test:src/window_state.rs::the_steps_of_a_zoom_never_become_the_ordinary_frame,
+test:src/window_state.rs::reports_only_make_the_frame_pending_and_a_flush_writes_the_last_one, review
+
+### R-RHD38: What a crash or a failed save can lose
+
+The rename is atomic for readers. Failures warn without preventing startup.
+
+enforced_by: review
+
+### R-BC6W2: Download staging is cleaned only on quit
+
+An instance of R-7NVTN (crash and force-quit leftovers stay uncovered by default). The quit handler removes only this
+process's own staging directories (`crates/farhelm-helm/src/downloads.rs`).
+
+Accepted: the process that is quitting knows exactly which directories are its own, while a sweep at a later start would
+have to tell a live owner's directories from abandoned ones, including those older builds wrote. Leaving these leftovers
+is the default the maintainer confirmed on 2026-10-20.
+
+enforced_by: review
