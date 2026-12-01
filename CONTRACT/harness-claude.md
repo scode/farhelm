@@ -1,0 +1,313 @@
++++
+kind = "harness"
+scope = "Claude Code: Guarded flags, trust switch editing Claude's settings file and its removal, positional conversation capture with Stop hook and transcript check"
++++
+
+# Claude Code
+
+Claude Code's launch flags, credentials setup, the opt-in workspace trust edit, and the Claude-specific rules of
+conversation tracking. The Claude rules of Restart itself (the missing transcript, the transcript check) are in the
+sessions-restart part (R-KFY26, R-8DKG3). Muse shares Claude's positional attribution (R-4425D) and its pin rules
+(R-9V221, in the harness-muse part). R-ANTM3, in the launch-agent-options part, lists every harness's Guarded flags.
+
+## Summary
+
+**Launch and credentials**
+
+- R-7GQP7: Claude Code authenticates directly with a consumer subscription, unmodified.
+- R-BEPWX: On each host made from a recipe, Farhelm adds Claude Code's missing first-run setting to the default
+  ~/.claude.json once, in all three credential modes; existing choices win; whether R-AHMF8's list of allowed agent
+  configuration changes permits this edit is undecided (open question).
+- R-DJAXT: For disposable session hosts, setup also seeds the missing home-directory workspace trust entry for Claude;
+  whether R-AHMF8's list of allowed agent configuration changes permits this edit is undecided (open question).
+- R-3TB7V: On upgrade, Farhelm removes the three legacy keys from ~/.claude/settings.json once, and only when a previous
+  Farhelm delivery stamped that file; whether R-AHMF8's list of allowed agent configuration changes permits this cleanup
+  is undecided (open question).
+- R-C9DAM: Claude Code on Linux was observed to read BROWSER as an executable name, so Farhelm's BROWSER template does
+  not forward its opener; its agents can call `farhelm agent open-url` directly (known gap).
+
+**Workspace trust**
+
+- R-83Q6H: Settings → Agents → Claude Code has an off-by-default switch to answer Claude's trust question for structured
+  Claude launches in any directory outside the home checks; the edit is best effort and can be skipped (R-H5FQP,
+  R-AMEWY).
+- R-H5FQP: On hosts that follow Settings the Claude trust edit is opt-in; it is best effort on every host.
+- R-B1YP7: For agents whose trust needs a change to their own settings file, Farhelm applies trust at that agent's
+  launch, after preparing the working directory.
+- R-5CP6T: Changing the Claude trust switch does not invalidate an already displayed path preview.
+- R-CF5ZA: The Claude trust help leads with the mechanism: Claude has no supported switch, so Farhelm edits Claude's
+  settings file (normally ~/.claude.json), which also holds sign-in and state.
+- R-RBSN0: The Claude trust caution explains the unlocked exit-save race, possible future vendor changes, and that
+  continued safety cannot be promised (accepted limits).
+- R-0E0D6: Trust that Farhelm grants allows the repository's hooks and commands just as answering Yes does.
+- R-7B6RE: The Claude trust edit changes only that directory's trust key, by atomic replacement.
+- R-N049R: Farhelm waits on Claude's advisory lock and never takes over a stale one; a writer stalled past Claude's
+  stale-lock threshold can still lose an update (accepted).
+- R-40REP: The launch-time edit never adds trust for the session's home or its parents (root included); if the exact
+  home is already trusted, a launch there needs no edit or warning.
+- R-AMEWY: Farhelm skips the Claude trust edit when the login shell gives no usable absolute home or a relative
+  `CLAUDE_CONFIG_DIR`; the session still starts and Claude may ask.
+- R-MMSDP: A launch or Delete never fails because the Claude trust edit failed.
+- R-TG45F: Trust added on a new managed checkout's initial Claude launch is removed, best effort, at archive or
+  missing-retirement; other trust edits stay.
+- R-GBBY9: A structured Claude launch that creates a fresh checkout and applies trust records the trust entry for
+  removal at archive.
+
+**Conversation capture**
+
+- R-4425D: Claude and Muse attribution is positional (the first process above the hook's trampolines); Farhelm never
+  recognizes them by executable, command line or environment.
+- R-PEF8B: Claude's first admitted selecting report pins its emitter (pid and start token) and ancestry; later reports
+  from that process may change the conversation, and a nested Claude that inherited the credential cannot replace or
+  withdraw it (ancestor correction: R-KG3RV; release: R-SHFRY).
+- R-KG3RV: A recorded ancestor's Claude report corrects pin and conversation with one notification per launch; a nested
+  Claude that reports first may be followed until the parent next reports (known gap).
+- R-R4BC1: Claude's injected `Stop` hook is an ordinary selecting report under the same pin; a `Stop` refused by the pin
+  is acknowledged silently, with no warning or change.
+- R-SHFRY: A dead Claude pin releases only for an emitter whose chain lacks it, never on unavailable evidence; the pin
+  survives a supervisor restart, clears on relaunch, and an aborted relaunch does not restore it.
+- R-3RSJY: Farhelm subscribes to Claude's `SessionStart` and `Stop`, not `SubagentStop`, and the hook refuses reports
+  carrying a recognized sub-agent marker.
+- R-37YHE: Claude sessions running across the pinning upgrade start unpinned and keep their old command line without
+  `Stop` until relaunch; no upgrade machinery compensates (accepted).
+- R-F3C0Y: Farhelm keeps Claude's reported transcript path only to check at Restart, after the old agent stops, whether
+  it exists; the file is never read or watched.
+
+## Rules
+
+### R-7GQP7: Claude subscriptions are unmodified
+
+Farhelm does not modify or intermediate that authentication.
+
+enforced_by: review
+
+### R-BEPWX: Claude's first-run setting on recipe hosts
+
+The three credential modes are None, API endpoint and Subscription. Only the default config file is touched: a recipe
+that selects a different Claude config file can provide its own first-run choices there.
+
+Why: this lets Claude skip its introductory setup when it has credentials.
+
+open-question: P0433.12 (R-AHMF8) says "Farhelm may change an agent's configuration only for the opt-in Claude trust
+edit and the opt-in Grok and Antigravity hook files". P0059.6 has Farhelm add "Claude Code's missing first-run setting
+to its default `~/.claude.json` once on each host made from a recipe, in all three credential modes", which is not
+opt-in and not on that list; today's code makes the edit. Does P0433.12's "only" cover this edit too, or only the
+capture and launch paths its paragraph describes? The other side is R-AHMF8, and R-DJAXT, R-3TB7V and R-XM628 carry the
+same question. Under I0001.2 (now R-STXSN) the product spec governs observable behavior, but both passages are product
+spec, so the old precedence picks neither.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::claude_onboarding_retries_without_interrupting_credentials,
+review
+
+### R-DJAXT: The home trust entry on disposable hosts
+
+Existing choices take precedence, as for the first-run setting: setup only adds a missing entry.
+
+Why: so Claude can inherit that trust in checkouts below home.
+
+open-question: P0433.12 (R-AHMF8) says "Farhelm may change an agent's configuration only for the opt-in Claude trust
+edit and the opt-in Grok and Antigravity hook files". P0059.7 has setup seed "the missing home workspace trust entry" on
+disposable session hosts, which is not the opt-in Claude trust edit and not on that list; today's code makes the edit.
+Does P0433.12's "only" cover this edit too, or only the capture and launch paths its paragraph describes? The other side
+is R-AHMF8, and R-BEPWX, R-3TB7V and R-XM628 carry the same question. Under I0001.2 (now R-STXSN) the product spec
+governs observable behavior, but both passages are product spec, so the old precedence picks neither.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::disposable_claude_onboarding_adds_only_the_home_trust_key
+
+### R-3TB7V: One cleanup of Claude's legacy keys
+
+open-question: P0433.12 (R-AHMF8) says "Farhelm may change an agent's configuration only for the opt-in Claude trust
+edit and the opt-in Grok and Antigravity hook files". P0059.5 has the upgrade make "a one-time cleanup of the three
+legacy keys in `~/.claude/settings.json`" when a previous Farhelm delivery stamped that file, which is not opt-in and
+not on that list; today's code makes the cleanup. Does P0433.12's "only" cover this edit too, or only the capture and
+launch paths its paragraph describes? The other side is R-AHMF8 (see also R-9MA1H), and R-BEPWX, R-DJAXT and R-XM628
+carry the same question. Under I0001.2 (now R-STXSN) the product spec governs observable behavior, but both passages are
+product spec, so the old precedence picks neither.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/agent_endpoints.rs::claude_cleanup_preserves_unrelated_and_absent_settings,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::stamped_claude_cleanup_gates_only_its_launch_environment
+
+### R-C9DAM: Claude Code and BROWSER
+
+Not every harness reads BROWSER as a command template: Claude Code on Linux was observed (2.1.296) to pass the entire
+value as an executable name.
+
+enforced_by: review
+
+### R-83Q6H: Claude's trust switch
+
+The home-directory checks are R-40REP.
+
+enforced_by: test:crates/gui/farhelm-gui/src/settings/tests.rs::trust_agents_are_listed_at_their_own_numbers,
+test:crates/farhelm-supervisor/src/launch.rs::claude_trust_launch_is_opt_in_and_best_effort_after_ready
+
+### R-H5FQP: Opt-in, and best effort everywhere
+
+Best effort also holds in session-owned environments, where trust is automatic.
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::claude_trust_launch_is_opt_in_and_best_effort_after_ready
+
+### R-B1YP7: Trust is applied at launch
+
+Not when the checkout is created.
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::plain_claude_launch_applies_saved_workspace_trust_before_exec
+
+### R-5CP6T: The path preview stays valid
+
+enforced_by: review
+
+### R-CF5ZA: The trust help names the mechanism
+
+The settings file also holds sign-in, settings and per-directory state.
+
+enforced_by: review
+
+### R-RBSN0: The trust caution and its accepted limits
+
+The caution explains that Claude's unlocked exit save can lose either writer's update, that future Claude versions may
+change the file or its locking without notice, and that Farhelm cannot promise continued safety. Those are accepted
+limits of the edit: Claude's own unlocked exit save can race it and lose an update, and future vendor format or locking
+changes can break the integration; no check proves compatibility forever.
+
+enforced_by: review
+
+### R-0E0D6: Trust has the same effect as Yes
+
+enforced_by: review
+
+### R-7B6RE: Only that directory's key
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/claude/trust.rs::trust_round_trip_preserves_other_keys_mode_and_symlink,
+test:crates/farhelm-supervisor/src/agent_kind/claude/trust.rs::trust_refuses_non_objects_and_leaves_no_debris
+
+### R-N049R: Claude's advisory lock
+
+The advisory lock has the same accepted limit as Claude's own writers: a writer stalled past Claude's stale-lock
+threshold can publish an old snapshot after another writer takes over the lock, losing an update in either direction.
+This is an accepted trade-off of editing Claude's file.
+
+enforced_by: test:crates/farhelm-supervisor/src/agent_kind/claude/trust.rs::trust_waits_then_refuses_foreign_lock
+
+### R-40REP: Home and its parents
+
+Claude inherits trust in directories beneath a trusted project.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/claude/trust.rs::trust_resolves_only_projects_outside_the_home_ancestor_chain,
+test:crates/farhelm-supervisor/src/agent_kind/claude/trust.rs::an_already_trusted_canonical_home_needs_no_edit
+
+### R-AMEWY: When the edit is skipped
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/claude/trust.rs::trust_environment_requires_an_absolute_config_override,
+test:crates/farhelm-supervisor/src/agent_kind/claude/trust.rs::trust_environment_rejects_unset_empty_and_relative_home,
+test:crates/farhelm-supervisor/src/launch.rs::plain_claude_launch_skips_trust_when_home_is_unusable_or_is_the_working_directory
+
+### R-MMSDP: Trust edits never fail a launch or Delete
+
+This holds for adding and for removing trust.
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::claude_trust_launch_is_opt_in_and_best_effort_after_ready,
+review
+
+### R-TG45F: Removing trust Farhelm added
+
+An archive refusal leaves the directory and the trust in place. Trust added by a later launch in a checkout, or by a
+launch in a directory the user chose, stays.
+
+Accepted gap: removal is best effort.
+
+enforced_by: test:crates/farhelm-supervisor/src/service/teardown.rs::claude_trust_survives_a_refused_archive,
+test:crates/farhelm-supervisor/src/service/teardown.rs::claude_trust_cleanup_is_off_reply_path_and_fences_reuse
+
+### R-GBBY9: Recording trust for removal
+
+Beyond R-TG45F (trust added on a new managed checkout's initial launch is removed at archive): the record is made by the
+launch that creates the checkout and applies trust.
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::recovered_create_preserves_the_first_claude_trust_record
+
+### R-4425D: Positional attribution
+
+The emitter is the first process above the hook's narrow shell trampolines, at any depth below the session's agent
+terminal's root process, so resident wrapper chains keep reporting. No executable, command-line or environment rule
+recognizes Claude or Muse.
+
+Why: those are vendor details that change independently of Farhelm. Claude's native binary is named after its version
+and npm installs run under `node`, so an image rule would have to track install layouts, and the injected `--settings`
+hook may change on its own.
+
+enforced_by: test:crates/farhelm-supervisor/src/procs.rs::claude_attributes_a_hook_under_a_two_level_wrapper,
+test:crates/farhelm-supervisor/src/procs.rs::muse_admits_its_hook_below_resident_wrappers_without_image_identification,
+test:crates/farhelm/tests/e2e/hook_identity.rs::a_two_level_resident_wrapper_captures_and_resumes_claude, review
+
+### R-PEF8B: Claude's pin
+
+The first admitted selecting report pins its emitter by pid and start token and records every ancestor through the
+terminal's root process. Later reports from that process may change the conversation; a nested Claude that inherited the
+reporting credential cannot replace or withdraw it. Reports from the same emitter preserve the originally recorded
+ancestry.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/claude_pin.rs::claude_pin_refuses_descendants_rivals_and_reused_pids,
+test:crates/farhelm-supervisor/src/service/core/tests/claude_pin.rs::claude_stop_selects_without_session_start_and_preserves_pin_ancestors
+
+### R-KG3RV: Ancestor correction
+
+The notification explains what a Restart before the correction would have resumed.
+
+Known gap: a nested Claude that reports first may be followed until the parent next reports, at start, resume, `/clear`,
+compact or the end of a turn.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/claude_pin.rs::claude_pin_corrects_ancestors_once_and_keeps_version_zero_resume,
+test:crates/farhelm/tests/e2e/hook_identity.rs::child_first_claude_capture_is_corrected_by_stop_and_resumes_parent
+
+### R-R4BC1: Claude's `Stop` hook
+
+`Stop` reports the current conversation ID; it is not a confirmation of a prior `SessionStart`. It can establish the
+first pin, update the pinned process's conversation, or correct a child-first selection when a recorded ancestor
+reports, under the same capture rules. When the pin refuses a rival emitter's `Stop`, Farhelm acknowledges it without
+changing the binding, pin, offer or notifications and without a refusal warning.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/claude_pin.rs::claude_stop_selects_without_session_start_and_preserves_pin_ancestors,
+test:crates/farhelm-supervisor/src/service/core/tests/claude_pin.rs::claude_stop_corrects_child_first_capture_and_notifies_once,
+test:crates/farhelm-supervisor/src/service/core/tests/claude_pin.rs::claude_stop_silences_rivals_but_preserves_validation_and_write_errors
+
+### R-SHFRY: When the pin releases
+
+A pin proven gone, reused or not running releases only when its identity is absent from the incoming report's complete
+chain, so a descendant cannot inherit authority after the pinned process exits. Unavailable process evidence never
+releases it.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/claude_pin.rs::claude_pin_refuses_descendants_rivals_and_reused_pids,
+review
+
+### R-3RSJY: Which Claude hooks Farhelm subscribes to
+
+The hook refuses a report carrying a sub-agent marker its adapter recognizes.
+
+enforced_by: test:crates/farhelm/src/hook.rs::child_marked_claude_stop_callbacks_preserve_the_latest_report, review
+
+### R-37YHE: Sessions running across the pinning upgrade
+
+The upgrade is the one that introduced the pin and the injected `Stop`. If a parent's report was lost, a nested Claude
+carrying a reporting hook can report first and be followed until an ancestor reports at start, resume, `/clear`, compact
+or the end of a turn.
+
+enforced_by: review
+
+### R-F3C0Y: The transcript path is checked, never read
+
+The path is kept beside the conversation ID. Captures stored as bare IDs by older builds stay resumable unchecked.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/claude_pin.rs::only_a_claude_report_stores_its_transcript_beside_the_id,
+test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_bare_id_from_an_older_build_resumes_unchecked

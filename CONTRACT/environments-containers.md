@@ -1,0 +1,739 @@
++++
+kind = "area"
+scope = "Experimental rootless Podman container sessions: host requirements and claims, per-recipe images, launch, Delete flows, Suspend via pause, auto-start, proxies, Rebuild and leftovers, retired bind-mount containers"
++++
+
+# Container sessions
+
+NOTE: Container sessions are experimental.
+
+This part is what a container session is and how it behaves: the container hosts that can run one, the images built for
+it, its launch, Clone, Restart, Replace and Delete, Suspend and the container's own stops and starts, the leftovers list
+in Settings, and the retired containerized sessions of the earlier model. Container sessions reuse most of the sandbox
+session contract (the environments-sandbox-sessions part); recipes are in the environments-recipes part and recipe
+credentials in the environments-credentials part.
+
+## Summary
+
+**What a container session is**
+
+- R-2XF7D: Container sessions are experimental: each launch creates a rootless Podman container, booting systemd with
+  its own supervisor, on a registered local or SSH Linux host.
+- R-ADKGZ: Container sessions follow the sandbox sessions' ownership, launch cleanup, Clone, Restart, Replace, Delete
+  and visibility contracts, with the container details of this part.
+- R-GMYWK: A container's managed checkout is cloned inside it (default checkout folder, else home); folder destinations
+  use its home without Browse or recents.
+- R-R6CE3: The launcher says that deleting a container's last session removes the container and its files.
+- R-CEJ97: Inside a container, credentials, logins, tunnels, updates, hooks, capture, attachments, tabs, links and
+  downloads use the ordinary supervisor paths (list in detail).
+- R-0Y8GN: Container sessions' tabs, file links and downloads use the ordinary supervisor rules, applied inside their
+  container.
+- R-GCBXV: For localhost tunnels a container is remote even on the helm's machine, and loopback means the container's
+  loopback.
+- R-EAJQB: No host checkout, Farhelm socket or host account home is bind-mounted into a container.
+- R-CFVNN: Rootless Podman is the containment; containers reach internet, LAN, tailnet and cloud metadata, with no
+  network policy or CPU/memory limits.
+- R-JB4S7: Agents in containers follow the sandbox agents' rules, including Delete requests and Clone from other hosts.
+- R-G5AX6: Container session metadata reads "<recipe> container on <host>" with a container mark distinct from the
+  sandbox cube; the launch action's accessible name names the new container and its host.
+- R-YKTFS: There is no Add host → Podman, no Docker support and no macOS container host support.
+
+**Container hosts**
+
+- R-8A4M7: A usable container host has rootless Podman 4.9.3 or later, cgroup v2, the systemd cgroup manager and a
+  working `systemd-run --user`; new work also needs `sha256sum` and `tr`.
+- R-CNTV1: A background probe records each container host's Linux, architecture, version, machine and account, and each
+  requirement, with a timestamp; opening the launcher refreshes it.
+- R-KKFCJ: Container hosting needs no per-host opt-in, and an environment host cannot itself host containers.
+- R-CWJ7Q: The launcher and Settings → Containers show why a host is unusable for containers; a host refused for new
+  work still serves its existing containers.
+- R-31EF2: Container hosts identify the machine and account owning their Podman storage; new containers and image builds
+  use one host entry per machine and account.
+- R-EC0HD: New container work is refused through a duplicate entry for the same machine and account, a host now reaching
+  another machine or account while it holds container resources, or a refused Farhelm connection; existing containers
+  keep using the host.
+- R-H69T6: Podman claims that still hold containers, images or helpers stay in place for cleanup.
+- R-S6JK2: A container host cannot be removed or retargeted while environment rows or recipe images or helpers reference
+  it; the refusal names what to clean up.
+- R-45WQF: A container's session-owned host appears in Hosts, update eligibility and the attention area, but has no rail
+  icon and is no launch, template or agent destination.
+- R-A4AXM: If an SSH alias changes outside Farhelm, cleanup of a container with a recorded machine and account still
+  requires that identity.
+
+**Images**
+
+- R-6ECXQ: Container software and prepared images are kept per recipe and container host; the first launch builds what
+  is missing and ensures a fresh prepared image.
+- R-CNX5B: A prepared container image goes stale after 24 hours, a Farhelm version change, or a rebuilt source, as for
+  Tensorlake.
+- R-Y88XN: Launches during a Rebuild at that host wait for its outcome (a failed Rebuild's error reaches them); later
+  launches reuse the previous images if still fresh.
+- R-0YRVA: Rebuild swaps both images only when the new ones are ready; on failure the previous ones stay and the place
+  says new sessions use them.
+- R-YQE0R: Farhelm may pull a recipe's image when it is missing, and the pinned managed Ubuntu base.
+- R-APDPJ: Unused superseded Farhelm-built images are removed; recipe deletion removes owned images; user-owned bases
+  stay; checkpoint images cannot be a recipe base.
+- R-XJNJ2: A container inherits proxy variables from its host's systemd user manager at creation, for its user manager
+  and every session; later host changes affect only new containers.
+- R-W0PQ8: Recipe images Farhelm builds do not keep the building host's proxy settings (exception for images an earlier
+  release built, in detail).
+
+**Launching a container session**
+
+- R-778KG: Container launch progress names the preparing, creating and starting steps with fixed wording (strings in
+  detail).
+- R-0QNVS: Closing the client does not cancel a container launch task.
+- R-A0W0N: The helm records the session-owned row and a reserved-prefix container name before creating a container.
+- R-VJVZW: The helm records the container host's machine and account before the create and verifies both on the
+  connection that runs it.
+- R-0H1RR: The helm reaches a container's supervisor directly through `podman exec -i`, locally or over the container
+  host's SSH connection.
+- R-RQ73C: An ordinary failed initial container launch may discard its new container, including after a lost
+  session-create reply.
+- R-S1AE1: Failed cleanup and interrupted container launches stay discoverable for explicit deletion; nothing resumes an
+  interrupted launch at helm startup.
+- R-9E7MH: Recent setups keep the recipe, container host, explicit agent and repository-or-home intent after Delete;
+  applying one creates a fresh environment.
+
+**Clone, Restart and Replace**
+
+- R-AZ03K: Container Clone creates a new container from the recipe at its selected place, carrying repository intent,
+  never copying the disk.
+- R-ZKWC6: Container Restart and Replace stay in the existing container; Replace creates first and removes only its
+  source; a failed Replace keeps the container.
+
+**Delete**
+
+- R-313KE: Container session Delete asks the container's Farhelm to delete the session and seal the container if none
+  remain; its confirmation states both outcomes and is never skipped.
+- R-HKQQ0: If the container's Farhelm cannot be asked or does not answer, the helm offers whole-container Delete with a
+  destruction warning (a late answer loses the immediate offer, R-19PR4); it works paused or disconnected.
+- R-KWVGX: A container's row and cached sessions are forgotten only after confirmed absence, checked on a connection
+  that verifies the recorded machine and account.
+- R-8HYVR: Container status checks leave the state unanswered when the machine or account cannot be verified.
+- R-S51VJ: Containers created before Farhelm recorded host identity use the previous absence check on the current route.
+- R-HH78C: A failed container Delete keeps the resource and reason visible for retry; a sealed container whose
+  destruction failed shows as being deleted with Retry (late whole-container exceptions in detail).
+- R-19PR4: Container Deletes and Retry answer within 20 seconds; a late answer loses the count and the whole-container
+  offer (consequences in detail).
+- R-0RC7R: Host-level Delete container always destroys the whole container after its confirmation.
+- R-TCVAF: Whole-container deletion moves no checkout to the trash.
+- R-217GB: Removing a container, recipe-based or retired, asks Podman to clean up its unused anonymous volumes.
+
+**Suspend, Stop and the container's own stops**
+
+- R-DJ308: Container Suspend uses Podman pause, preserving processes and memory, with the exec connection closed first;
+  Resume unpauses a suspended container or starts a stopped one.
+- R-BNK7N: Container suspend controls, card, rows and Stop and suspend follow the sandbox pattern, saying freezing frees
+  CPU while memory stays in use on the host.
+- R-D683N: Plain Stop ends the selected agent and tabs and leaves the container running; Stop and suspend finishes
+  ordinary Stop before pausing the whole container.
+- R-H5CYA: Container Suspend and Resume affect any leftover sessions in the container too.
+- R-3B3G0: When the helm finds a container Stopped while connected to its host (reboot, external stop, OOM kill), it
+  attempts one automatic start.
+- R-0H0EZ: Stopped is a container state of its own and is never labelled Suspended.
+- R-ESEV3: A launch on a stopped container starts it and says **Starting**; failures speak of starting, never resuming,
+  and restore the draft with **Starting the host failed:**.
+- R-27AG8: While a stopped container starts, the unavailable card says Farhelm is starting it again; a failed start
+  shows the reason and offers Resume.
+- R-XNR62: After a container start, sessions get ordinary classification: a host reboot interrupts sessions last known
+  live, and known exits keep their outcome.
+- R-7SH56: After a container comes back, captured resumable conversations offer Restart, and agents never restart
+  automatically.
+- R-MJRF6: A helm restart reconnects running containers and leaves paused containers paused.
+
+**Settings → Containers and leftovers**
+
+- R-DNXMR: Settings → Containers shows probe status per host and a refreshable **Containers not on this helm** list with
+  confirmed Delete and retryable failure.
+- R-TV9YX: The leftovers list asks every container host at once; a listing or Delete waiting over 20 seconds says the
+  host did not answer, while Delete carries on.
+- R-0Z07M: Deleting a container's own host answers within the same 20-second bound; failures after the reply show by
+  whether the container was known sealed (in detail).
+- R-DBW0W: Podman leftover cleanup asks to delete a container only if it carries this helm's `farhelm.helm=<tag>` label
+  and a `farhelm.role` of session, build or prepare.
+- R-3C1FE: The legacy container name `farhelm-<session-id>` is reserved to Farhelm; Delete of a retired Podman session
+  uses it.
+
+**Retired containerized sessions**
+
+- R-6BR2C: Retired containerized sessions support Delete only; opening terminals or tabs, exec, Stop, Restart, Clone,
+  Replace and Replace with are refused.
+- R-SKATX: A retired (supervisor-outside) session refuses every lifecycle, terminal and exec path except Delete, plain
+  Replace included.
+- R-BNSTJ: Retired containerized sessions offer no terminal or tab access.
+- R-YMZW6: Switching to a retired containerized session still clears a blocked mark its agent left.
+- R-1ZSRD: Deleting a retired containerized session uses the legacy container-removal path and confirms absence; missing
+  Podman counts as nothing left to remove.
+- R-TS670: Stored retired container configurations (including `image_file`) still decode and their templates, setups and
+  history load, but using them drops or refuses the retired choice.
+- R-TWC9W: Retired container selections in a stored setup are dropped or refused, with an explanation.
+- R-J31KR: No path creates another old-style (supervisor-outside) Podman session.
+
+## Rules
+
+### R-2XF7D: Container sessions
+
+Container sessions are experimental disposable environments built from the shared recipe catalog. Each launch creates a
+rootless Podman container on a registered local or ordinary SSH Linux host. The container boots systemd and runs its own
+Farhelm supervisor under a login user's systemd user manager.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/podman_environments.rs::real_local_environment_lifecycle_and_owned_image_cleanup,
+test:crates/farhelm/tests/e2e/podman_environments.rs::real_ssh_environment_managed_checkout_and_ordinary_features
+
+### R-ADKGZ: The sandbox contract applies
+
+Both providers, Tensorlake and Podman, use the sandbox-session contract of the environments-sandbox-sessions part
+(R-NE49M, R-CGF1W, R-NNPK9 and the rest), with the container-specific details of this part.
+
+enforced_by: review
+
+### R-GMYWK: Checkout and folder inside a container
+
+The managed checkout is cloned inside the container, using the default checkout folder when set and the container's home
+otherwise. Folder destinations use the container's home, without Browse or recent folders. Agent and command launches
+use the ordinary launch rules.
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::entering_a_container_sets_the_home_folder,
+test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::new_container_refuses_folder_rows_and_takes_recent_setups_back_to_their_host,
+test:crates/farhelm/tests/e2e/podman_environments.rs::real_ssh_environment_managed_checkout_and_ordinary_features
+
+### R-R6CE3: The launcher's deletion note
+
+enforced_by: review
+
+### R-CEJ97: Ordinary supervisor paths inside the container
+
+Credentials, subscription logins, recipe tunnels, updates, hooks, conversation capture, attachments, terminal tabs, file
+links and downloads use the ordinary supervisor paths inside the container. Readable files anywhere in that account's
+container filesystem are available under the ordinary file-read rules, against the in-container supervisor.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::container_connections_resolve_shared_recipe_selections_and_delivery_records,
+test:crates/farhelm/tests/e2e/podman_environments.rs::real_ssh_environment_managed_checkout_and_ordinary_features,
+review
+
+### R-0Y8GN: Tabs, links and downloads in a container
+
+enforced_by:
+test:crates/farhelm/tests/e2e/podman_environments.rs::real_ssh_environment_managed_checkout_and_ordinary_features,
+review
+
+### R-GCBXV: Localhost tunnels treat a container as remote
+
+enforced_by: review
+
+### R-EAJQB: No bind mounts
+
+enforced_by: review
+
+### R-CFVNN: Containment and network
+
+Rootless Podman supplies the containment. Internet, LAN, tailnet and cloud metadata remain reachable from containers,
+and there is no network policy or CPU/memory limit. The container host's Podman configuration still applies.
+
+enforced_by: review
+
+### R-JB4S7: Agents in containers
+
+Agents in container sessions follow the same rules as sandbox agents (the agent-cli-environments part, R-53E06),
+including the rules for Delete requests and Clone from other hosts.
+
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::ordinary_agents_cannot_delete_or_target_other_environments,
+review
+
+### R-G5AX6: How a container session is named
+
+enforced_by: test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_machines_mark_is_named_by_its_provider,
+review
+
+### R-YKTFS: What is not supported
+
+Container hosts are not added through a dedicated Add host → Podman flow; Docker is not supported, and macOS container
+hosts are not supported.
+
+enforced_by: review
+
+### R-8A4M7: Container host requirements
+
+`sha256sum` and `tr` are needed for place verification.
+
+enforced_by:
+test:crates/farhelm-helm/src/environment/podman_probe.rs::podman_info_requires_version_rootless_and_systemd_cgroup_v2,
+review
+
+### R-CNTV1: The container host probe
+
+Opening the launcher refreshes the probes in the background.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::opening_the_launcher_checks_the_container_hosts,
+test:crates/farhelm-helm/src/environment/podman_probe.rs::refresh_is_background_deduplicated_and_route_bound
+
+### R-KKFCJ: No opt-in, no nesting
+
+An environment host is a sandbox or container host.
+
+enforced_by: review
+
+### R-CWJ7Q: Why a host is unusable
+
+The launcher and **Settings → Containers** show why a host is unusable as a container host. Runtime use of existing
+containers stays separate from admission of new work: a host refused for new work can still serve its existing
+containers through the place's command route.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::new_container_shows_its_rows_with_unusable_hosts_disabled,
+test:crates/farhelm-helm/src/environment/podman_probe.rs::twin_admission_does_not_take_away_runtime_capabilities,
+test:crates/farhelm-helm/src/environment/podman_probe.rs::unreadable_identity_only_refuses_new_work
+
+### R-31EF2: One host entry per machine and account
+
+Container hosts identify the machine and account that own their Podman storage, including on hosts without Farhelm
+installed.
+
+enforced_by: test:crates/farhelm-helm/src/store/podman.rs::podman_place_claim_follows_the_supervisor_only_when_unused,
+review
+
+### R-EC0HD: What refuses new container work
+
+The checks refuse new container work through a second host entry for the same machine and account, or through a host
+that reaches a different machine or account while it still has containers, images or helpers. A Farhelm connection
+refusal for a duplicate, changed or unverified installation also prevents new work through that host. Such an admission
+refusal still allows existing containers to use the place's command route (R-CWJ7Q).
+
+enforced_by:
+test:crates/farhelm-helm/src/environment/podman_probe.rs::ordinary_identity_mismatch_refuses_container_admission,
+test:crates/farhelm-helm/src/environment/podman_probe.rs::twin_admission_does_not_take_away_runtime_capabilities, review
+
+### R-H69T6: Claims that still hold resources
+
+A Podman claim that still holds containers, images or helpers is never released or transferred; it stays in place so
+those resources can be cleaned up.
+
+enforced_by: test:crates/farhelm-helm/src/store/podman.rs::podman_place_claim_follows_the_supervisor_only_when_unused
+
+### R-S6JK2: Removing or retargeting a container host
+
+A container host cannot be removed or retargeted while any environment row references it, including stopped environments
+and cleanup leftovers, or while recipe state records images or helpers there. The refusal names the environments or
+recipes to clean up first.
+
+Why: it keeps the route available for confirmed resource cleanup.
+
+enforced_by: test:crates/farhelm-helm/src/store/podman.rs::place_removal_and_retarget_name_all_referring_containers,
+test:crates/farhelm-helm/src/environment/podman/tests.rs::recipe_artifacts_keep_their_place_reachable_until_cleanup
+
+### R-45WQF: Where a container's host appears
+
+Host views keep the session-owned row in Hosts, update tracking and the ordinary attention area. Only the permanent rail
+icons and the ordinary launch, template and agent host choices leave it out.
+
+enforced_by: review
+
+### R-A4AXM: A changed SSH alias
+
+enforced_by:
+test:crates/farhelm-helm/src/environment/podman/tests.rs::leftover_cleanup_is_bound_to_the_claim_stored_before_the_route_moved,
+test:crates/farhelm-helm/src/environment/podman/tests.rs::a_second_ssh_route_cannot_list_or_delete_a_recorded_container_as_an_orphan
+
+### R-6ECXQ: Images per recipe and host
+
+A Podman session launch builds a missing software image. A Tensorlake session launch, by contrast, never starts a
+missing build, because builds bill (R-8N38Y).
+
+enforced_by:
+test:crates/farhelm-helm/src/environment/podman/failure_tests.rs::cold_provider_success_establishes_build_install_and_reuse_premise
+
+### R-CNX5B: When a prepared image goes stale
+
+enforced_by: review
+
+### R-Y88XN: Launches during a Rebuild
+
+Launches during a Rebuild at that host wait for its outcome, even when the previous images are still available. A launch
+that joins a failed Rebuild receives its error.
+
+enforced_by:
+test:crates/farhelm-helm/src/environment/podman/failure_tests.rs::launch_joins_rebuild_and_only_success_replaces_the_working_pair
+
+### R-0YRVA: Rebuild replaces images only when ready
+
+Rebuild replaces both the software and the prepared image only when the new ones are ready. If it fails, the previous
+images stay recorded, and a ready place explains that new sessions use the previous image.
+
+enforced_by:
+test:crates/farhelm-helm/src/environment/podman/failure_tests.rs::launch_joins_rebuild_and_only_success_replaces_the_working_pair
+
+### R-YQE0R: Images Farhelm may pull
+
+enforced_by: review
+
+### R-APDPJ: Image cleanup and the bases it never touches
+
+Superseded Farhelm-built images are removed once no container uses them. Recipe deletion cleans up the place's owned
+images. A user's base image is never deleted, and a checkpoint image Farhelm manages is refused as a recipe base.
+
+enforced_by:
+test:crates/farhelm-helm/src/environment/podman/tests.rs::retired_images_wait_for_users_and_never_force_user_storage,
+test:crates/farhelm-helm/src/environment/podman/tests.rs::projected_image_inspection_keeps_the_checkpoint_base_refusal,
+test:crates/farhelm/tests/e2e/podman_environments.rs::real_local_environment_lifecycle_and_owned_image_cleanup
+
+### R-XJNJ2: Proxy variables come from the container host
+
+The values come from the container host's systemd user manager environment at the container's creation.
+
+enforced_by:
+test:crates/farhelm-helm/src/environment/podman/failure_tests.rs::a_new_session_boots_with_only_the_current_proxies,
+test:crates/farhelm-helm/src/environment/podman_probe.rs::probe_preserves_proxy_values_and_collects_its_owned_scope
+
+### R-W0PQ8: Built images keep no proxy settings
+
+Exception: an image an earlier release built, and any image prepared on top of it since, keeps the building host's proxy
+settings until a Rebuild.
+
+enforced_by:
+test:crates/farhelm-helm/src/environment/podman/failure_tests.rs::image_builds_write_no_boot_proxy_file_and_scrub_before_each_capture,
+test:crates/farhelm-helm/src/environment/podman/failure_tests.rs::a_prepared_image_built_on_an_older_software_image_drops_its_boot_proxy_file,
+review
+
+### R-778KG: Container launch progress
+
+Progress shows **Preparing <recipe> on <host>…** (when needed with its first-launch, 24-hour or update explanation),
+**Creating a <recipe> container on <host>…**, **Starting Farhelm in the container…**, and then the ordinary session
+launch progress.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::cold_container_launch_progress_names_its_steps_in_container_words
+
+### R-0QNVS: The launch outlives the client
+
+enforced_by: review
+
+### R-A0W0N: Records before the create
+
+enforced_by: test:crates/farhelm-helm/src/store/podman.rs::container_registration_roundtrips_pending_and_canonical_id,
+review
+
+### R-VJVZW: The container host's identity at creation
+
+enforced_by:
+test:crates/farhelm-helm/src/store/podman.rs::container_install_admission_is_bound_to_the_inspected_coordinates, review
+
+### R-0H1RR: Reaching the container's supervisor
+
+Beyond R-AN2WP (Podman exec carries the same framed supervisor protocol as local IPC and SSH): the helm connects to the
+container's supervisor directly through `podman exec -i`, locally or through the container host's SSH connection.
+
+enforced_by: test:crates/farhelm-helm/src/access.rs::container_access_joins_the_current_place_destination, review
+
+### R-RQ73C: A failed initial launch
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::normal_launch_removes_a_definitely_refused_absent_container_without_waiting,
+test:crates/farhelm-helm/src/environment/podman/failure_tests.rs::cold_provider_command_failures_cleanup_each_reachable_phase
+
+### R-S1AE1: Leftovers of failed launches
+
+Containers left by failed cleanup and interrupted launches remain discoverable for explicit deletion through Hosts or
+**Containers not on this helm**. Nothing automatically continues an interrupted launch at helm startup.
+
+enforced_by:
+test:crates/farhelm-helm/src/environment/podman/tests.rs::incomplete_session_rows_are_listed_and_refuse_rowless_cleanup,
+test:crates/farhelm-helm/src/environment/podman/tests.rs::lost_session_create_records_login_and_refuses_an_automatic_second_run
+
+### R-9E7MH: Recent setups for containers
+
+Recent setups retain the recipe, the container host when applicable, the explicit agent selection and the
+repository-or-home intent after Delete removes the environment. Applying one creates a fresh environment. A missing
+recipe or container host stays unavailable until the user changes that choice.
+
+enforced_by: review
+
+### R-AZ03K: Clone of a container session
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::clone_describes_a_new_environment_for_an_environment_session,
+review
+
+### R-ZKWC6: Restart and Replace in a container
+
+A failed or ambiguous Replace preserves the container and its files, reports what is known, and identifies the
+container.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::replace_with_of_an_environment_session_keeps_its_environment,
+review
+
+### R-313KE: Deleting a container session
+
+User Delete of a container session follows the sandbox sessions' rule (R-NE49M, R-CGF1W): it asks the container's
+Farhelm to delete the session and seal the container if no other session remains, removes the container together with
+its last session, and otherwise reports that the container stays and how many other sessions are in it.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::a_containers_count_retires_when_it_is_deleted_and_its_notice_stays,
+review
+
+### R-HKQQ0: The whole-container Delete
+
+When the helm cannot ask the container's Farhelm (the container is paused or unreachable, or its Farhelm is a version
+this helm cannot talk to) or gets no answer, it offers the whole-container Delete. Its confirmation warns that the
+container, every session and process in it, its checkouts, files and unpushed work are destroyed, including sessions
+Farhelm does not list. That Delete works while the container is paused or while its supervisor is disconnected, when the
+container host can be reached, without Resume. An answer that comes after the 20-second reply bound loses the immediate
+offer of the whole-container Delete (R-19PR4).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::a_paused_containers_row_asks_the_whole_container_delete,
+test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::a_whole_container_delete_says_what_the_row_showed_running
+
+### R-KWVGX: Forgetting a container needs confirmed absence
+
+For a container with a recorded machine and account, the connection that checks for absence must verify both. If the
+container host's SSH destination now reaches another machine or account, the container and its sessions stay listed; the
+user restores the original destination and retries.
+
+enforced_by: test:crates/farhelm-helm/src/environment/podman_probe.rs::absence_needs_a_same_shell_place_proof,
+test:crates/farhelm-helm/src/environment/podman/tests.rs::moved_container_place_keeps_the_session_and_offers_delete_retry
+
+### R-8HYVR: Unverified identity leaves status unanswered
+
+enforced_by: review
+
+### R-S51VJ: Containers from before identity was recorded
+
+They use the previous absence check, on the current route, with no identity verification.
+
+enforced_by: review
+
+### R-HH78C: A failed Delete stays visible
+
+Exception: a whole-container Delete that fails after its 20-second reply keeps the reason visible with Retry only if the
+container was already known to be sealed when that Delete began; otherwise the reason reaches only the helm's log
+(R-19PR4, R-0Z07M).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::retry_on_a_failed_deletion_deletes_again_and_a_late_answer_is_a_refusal,
+review
+
+### R-19PR4: Container Deletes answer within 20 seconds
+
+These Deletes and Retry answer within 20 seconds, as the sandbox sessions' do (R-9DAVH). So a late answer loses the
+count of other sessions and the immediate offer of the whole-container Delete, and a late failure of the whole-container
+Delete reaches only the helm's log, unless the container was already known to be sealed when that Delete began, in which
+case it shows as being deleted with the reason and Retry.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::a_504_at_the_bound_is_not_a_failure_but_a_refusal_shows,
+review
+
+### R-0RC7R: Host-level Delete container
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::a_containers_menu_offers_delete_container_in_its_own_words,
+review
+
+### R-TCVAF: No trash for a whole container
+
+The checkouts are destroyed with the container.
+
+enforced_by: review
+
+### R-217GB: Anonymous volumes go with the container
+
+enforced_by: review
+
+### R-DJ308: Suspend is Podman pause
+
+The helm closes its `podman exec` connection to the container before pausing it. Resume unpauses a suspended container,
+or starts a stopped one.
+
+Why: a paused exec pipe can hang.
+
+enforced_by:
+test:crates/farhelm-helm/src/environment/podman/tests.rs::lifecycle_commands_distinguish_frozen_processes_from_stopped_filesystems,
+review
+
+### R-BNK7N: Suspend follows the sandbox pattern
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::the_suspended_detail_and_the_names_are_the_providers,
+test:crates/gui/farhelm-gui/src/session_pane/environment_tests.rs::the_cards_words_and_resume_follow_the_host
+
+### R-D683N: Stop and Stop and suspend
+
+Plain Stop and Stop and suspend keep their ordinary chosen-session meaning; Stop and suspend then suspends the whole
+container.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::stop_and_suspend_asks_after_its_read_and_sends_the_clicked_guards,
+review
+
+### R-H5CYA: Suspend acts on the whole container
+
+enforced_by: review
+
+### R-3B3G0: One automatic start of a stopped container
+
+A container host reboot stops the container while retaining its files. Whenever the helm finds a container Stopped while
+connected to its container host, it attempts one automatic start. This also covers an external `podman stop` or an
+out-of-memory kill.
+
+enforced_by:
+test:crates/farhelm-helm/src/manager.rs::stopped_autostart_is_owned_once_and_retains_failure_across_unanswered_reads,
+test:crates/farhelm-helm/src/manager.rs::stopped_container_waits_for_its_place_connection_before_starting
+
+### R-0H0EZ: Stopped is not Suspended
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::a_suspended_row_has_its_badge_and_a_stopped_container_never_does
+
+### R-ESEV3: Launching on a stopped container
+
+A launch on a stopped container that offers Resume starts it and waits for a fresh connection. Its preparation pill says
+**Starting**, and its failures speak of starting it and of it being stopped again, never of resuming or suspension: a
+failed start brings the draft back with **Starting the host failed:** and the reason.
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_stopped_container_starts_before_creating,
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_refused_container_start_says_start,
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_late_container_failure_before_starting_returns_the_draft_with_its_reason
+
+### R-27AG8: The card while a container starts
+
+The card is the ordinary unavailable card.
+
+enforced_by: review
+
+### R-XNR62: Sessions after a container start
+
+A successful start brings back the container's supervisor with ordinary session classification and no agent respawn. A
+host reboot interrupts sessions last known live, while known exits keep their outcome. A container stopped and started
+on the same host boot returns ended sessions through ordinary exit classification.
+
+enforced_by: review
+
+### R-7SH56: Restart after a container comes back
+
+enforced_by: review
+
+### R-MJRF6: A helm restart and containers
+
+enforced_by: review
+
+### R-DNXMR: Settings → Containers
+
+**Settings → Containers** shows cached probe results per host and a refreshable **Containers not on this helm** list
+with confirmed Delete and retryable failure, following the sandbox-leftovers pattern. A failed Delete's reason in this
+list lasts only for the current Settings opening; Hosts keeps its own reason and Retry for a known sealed host
+(R-0Z07M). Settings → Tensorlake's sandbox counterpart is in the tensorlake-hosts part.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::containers_lists_the_pushed_container_hosts_reads_the_leftovers_once_and_checks_each_host,
+test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_leftover_delete_asks_sends_its_place_and_id_and_shows_a_refusal
+
+### R-TV9YX: Listing and deleting leftovers within the bound
+
+The **Containers not on this helm** list asks every container host at once. A listing or Delete that waits on a
+container host for more than 20 seconds says the host did not answer in time. Such a Delete carries on, and the list
+shows whether the container is gone when it is read again.
+
+enforced_by:
+test:crates/farhelm-helm/src/environment/podman/tests.rs::the_listing_asks_its_container_hosts_concurrently,
+test:crates/farhelm-helm/src/environment/podman/tests.rs::a_leftover_listing_answers_at_the_reply_bound_when_its_host_stalls,
+test:crates/farhelm-helm/src/environment/podman/tests.rs::a_leftover_delete_answers_at_the_reply_bound_and_its_removal_finishes_after
+
+### R-0Z07M: Deleting a container's own host
+
+Deleting a container's own host (host-level **Delete container**, or Containers' Delete of a leftover that has a host
+row) answers within the same 20-second bound. The host leaves Hosts once its container is deleted. If deletion fails
+after the reply, a container already known to be sealed when Delete began stays listed as being deleted with the reason
+and Retry; any other container stays listed in its ordinary state, with the reason in the helm's log. Like every route
+the GUI sends that waits on a host, these replies are bounded.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/session_launch_failure_tests.rs::a_container_host_removal_answers_at_the_reply_bound_and_finishes_after,
+test:crates/gui/farhelm-gui/src/settings/containers_tests.rs::a_leftover_with_a_host_row_is_deleted_through_host_removal
+
+### R-DBW0W: Farhelm's Podman ownership labels
+
+In the place's Unix account, Farhelm's reserved Podman ownership labels are this helm's `farhelm.helm=<tag>` label
+together with a `farhelm.role` of `session`, `build` or `prepare`. Podman leftover cleanup requires both labels before
+it asks to delete a leftover.
+
+enforced_by: review
+
+### R-3C1FE: The legacy container name
+
+The legacy `farhelm-<session-id>` container name is part of Farhelm's reserved namespace; Delete of a retired Podman
+session uses that name to find the container.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/container.rs::legacy_delete_removes_the_existing_container_before_confirming_absence
+
+### R-6BR2C: Retired containerized sessions support Delete only
+
+These are existing sessions of the retired model, whose supervisor stayed outside the container and bind-mounted a host
+checkout.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/containerized_sessions.rs::retired_session_refuses_terminal_and_lifecycle_use,
+test:crates/farhelm-helm/src/agent_requests.rs::clone_of_a_retired_container_source_dispatches_nothing
+
+### R-SKATX: Every other path is refused
+
+Beyond the list of R-6BR2C, every other lifecycle, terminal and exec path of a retired (supervisor-outside) session is
+refused, including plain Replace.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/containerized_sessions.rs::retired_session_refuses_terminal_and_lifecycle_use,
+test:crates/farhelm/tests/e2e/containerized_sessions.rs::retired_session_refuses_prompts_uploads_and_downloads,
+test:crates/farhelm-helm/src/sessions_tests.rs::retired_container_plain_and_custom_replace_dispatch_no_create_or_delete
+
+### R-BNSTJ: No terminal for a retired session
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/retired_tests.rs::a_retired_session_opens_on_its_card_with_no_terminal,
+test:crates/farhelm/tests/e2e/containerized_sessions.rs::retired_session_refuses_terminal_and_lifecycle_use
+
+### R-YMZW6: A retired session's blocked mark
+
+Switching to the session clears the blocked mark as for any session (the session-status-row part).
+
+Why: nothing else but Delete could clear it.
+
+enforced_by: review
+
+### R-1ZSRD: Deleting a retired session
+
+Delete of a retired containerized session keeps the legacy container-removal path and confirms the container's absence.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/containerized_sessions.rs::retired_session_delete_keeps_stored_compatibility_and_confirms_absence,
+test:crates/farhelm-supervisor/src/container.rs::missing_podman_allows_deletion_and_revokes_creation
+
+### R-TS670: Stored retired configurations still load
+
+Stored sessions still decode their old container configuration, including `image_file`. Templates, recent setups and
+history with that choice still load. Using them drops or refuses the retired choice with an explanation and cannot
+create another old-style session.
+
+enforced_by: test:crates/farhelm-proto/src/launch.rs::container_archive_settings_decode_as_an_empty_local_image,
+test:crates/farhelm-supervisor/src/store.rs::container_archive_session_loads_with_an_empty_image,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_retired_container_template_is_refused_and_changes_nothing
+
+### R-TWC9W: Retired selections in a stored setup
+
+A stored setup is a template or a recent setup.
+
+enforced_by: test:crates/farhelm-proto/src/launcher.rs::container_template_preserves_clears_and_refuses_retired_edits,
+test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::a_retired_container_field_refuses_until_removed,
+test:crates/gui/farhelm-gui/src/launcher/recents_view_tests.rs::a_retired_container_setup_is_refused
+
+### R-J31KR: No new old-style sessions
+
+enforced_by:
+test:crates/farhelm/tests/e2e/containerized_sessions.rs::old_container_create_is_refused_without_registering_a_session,
+test:crates/farhelm-helm/src/sessions_tests.rs::retired_container_create_refuses_before_target_routing,
+test:crates/farhelm/src/main.rs::retired_container_helpers_have_no_cli_entry_point
