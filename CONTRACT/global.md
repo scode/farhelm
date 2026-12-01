@@ -1,0 +1,468 @@
++++
+kind = "global"
+scope = "Always read in full: concepts, standard operation without SSH/CLI, fault model, healthy filesystems, slow hosts, host isolation, path/username/shell limits and unsupported configs, trust-model essentials, outbound-connection inventory, global error rule, UI consistency, VCS neutrality, non-goals"
++++
+
+# Global product rules
+
+NOTE: Everyone reads this part in full: the concepts the other parts build on and the constraints every area honors. The
+other parts of `CONTRACT/` hold each area's promises; `CONTRACT/index.md` says how to find them.
+
+The problem Farhelm solves: run many coding agents (Claude Code, Codex and other terminal agents) on machines the user
+controls (their Mac and one or more Linux hosts) and supervise all of them from one interface, interacting with each
+agent through its real TUI. Durable remote execution, real-terminal fidelity, VCS neutrality and multi-host aggregation
+are the qualities Farhelm is built around.
+
+## Summary
+
+**Reading the product spec**
+
+- R-765KA: General statements about product behavior describe ordinary operation; a narrow exception specified where it
+  applies does not make them wrong or require qualifying them everywhere.
+- R-XFAPV: v1 decisions must not preclude behavior described as post-v1, though that behavior is not required to ship.
+- R-T9XA9: Published release notes and their screenshots stay as published, except to fix an absolutely catastrophically
+  major mistake with huge user impact.
+- R-VY0JW: The README introduction, docs Overview and their artwork are a short hook that may describe the main path
+  alone; qualifications for other agents and hosts belong in the guides.
+
+**Concepts**
+
+- R-S2AWK: A host is a machine that runs sessions (the desktop app's own machine and each remote Linux machine or Mac);
+  every host runs a supervisor, at most one per user, and Farhelm operates entirely within one user account per host.
+- R-Y06B7: The supervisor is the per-host service that manages that host's sessions and nothing else (no UI, no
+  knowledge of other hosts); it is the authority on its sessions, sessions outlive it, and it outlives clients and the
+  helm (known gap in detail).
+- R-D81RN: The user runs exactly one helm, the one embedded in the desktop app; it holds the host registry, connects
+  directly to each supervisor, aggregates their sessions and serves the UI, but holds no authoritative session state.
+- R-GQR9N: A client is a UI surface attached to the helm (the desktop app's window); a helm accepts one UI at a time,
+  and killing a client, or the helm itself, never affects a session.
+- R-VVQ91: A session has a working directory, a launch, a title, a main terminal and optional plain-shell tabs in the
+  same directory; its metadata is durable and lives with its supervisor; terminal output is stored only where that
+  directly helps the user.
+- R-DA25B: An environment is a disposable machine created for a session from a shared recipe (a Tensorlake sandbox or a
+  rootless Podman container); it runs its own supervisor, has a session-owned host entry, and holds its checkout.
+
+**Standard operation and errors**
+
+- R-AXJCJ: Standard operation never requires SSH or a separate command line, except three v1 carve-outs: transport,
+  bringing up the helm's own machine, and recovery from a release below the upgrade floor.
+- R-KJ5VF: Controls that perform exactly the same operation on the same target behave identically and share its state,
+  including a pending confirmation, differing only where the GUI strictly requires it.
+- R-0GZCQ: Every failed operation surfaces a concrete, actionable error in the client, and a dialog never closes as
+  though a failed operation succeeded (best-effort exceptions in detail).
+- R-X0VQ2: Logs are available for the helm, each supervisor, session creation, process/PTY lifecycle, attachment
+  transfer, reconnection and resume attempts.
+
+**VCS neutrality**
+
+- R-GQKEJ: Ordinary session operation is version-control-agnostic: any directory and VCS shape works, no VCS workflow is
+  required, nothing mutates VCS state implicitly except requested managed-checkout preparation and its bounded spare
+  builds, and the working directory and agent, never a cached branch model, are authoritative.
+
+**Fault model**
+
+- R-DCCV6: Each host's local filesystem is assumed healthy: I/O errors, hangs or a full disk may fail or halt that host,
+  even losing durable state, with no recovery machinery added; a remote host's broken filesystem still never freezes or
+  breaks the helm or stops it serving other hosts, except that for a malicious or arbitrarily broken host R-S4PS3
+  supersedes this.
+- R-2N1JJ: No complexity is added to compensate for a slow remote host or a slow helm machine, as long as the helm never
+  freezes and one slow host never stops it serving the others.
+- R-CZJE4: A remote host's failures or malicious behavior must not disrupt unrelated hosts or ordinary helm and GUI
+  controls, apart from permitted operations and accepted effects (exceptions in detail).
+- R-S4PS3: Denial of service of the helm or the desktop app by a malicious or arbitrarily broken host is accepted
+  outright, with no complexity added against it; a host corrupting the helm's state or affecting other hosts' security
+  or data is not accepted.
+
+**Supported environments**
+
+- R-039HR: Paths that are not valid UTF-8 are unsupported: every surface that meets one refuses it with a clear message
+  naming the path as well as it can, and nothing ever silently converts one into a different path.
+- R-3EAYV: bash and zsh are the supported login shells; Bash must also be available for command launches, resume
+  commands and wrapper prefixes; a Bash or Zsh session needs that shell on PATH; Farhelm neither requires nor looks for
+  tmux.
+- R-6HYTC: With the default state directories, usernames up to 20 characters work on Linux and macOS, including wherever
+  Farhelm places sockets, and longer ones may fail on path-length limits but should name the limit; whether a macOS
+  username whose shared SSH socket cannot fit, so that connection runs unshared and cannot ask sign-in questions,
+  satisfies this is undecided (open question).
+- R-EF0DR: A configuration Farhelm does not support is refused with a clear message rather than left to undefined
+  behavior, except the cases listed in detail.
+- R-RKENV: An install whose `farhelm` program path contains `$` is refused, and the supervisor refuses to start, naming
+  the folder, when the program folder put on session PATH contains `:` (the desktop app shows the same refusal).
+- R-GKP1N: Filesystem aliasing beyond symlinks (bind mounts, hard links and similar) is unsupported: Farhelm compares
+  canonical paths and need not detect aliases (one uninstall exception in detail).
+
+**Trust**
+
+- R-0T985: The local security boundary is the Unix account on a host: what the user runs there is trusted and Farhelm
+  gives no strong same-account isolation, only simple guards against accidents; permission-free agents in disposable
+  remote environments are an intended use (accepted gap in detail).
+- R-569FE: Farhelm defends against what an attached host or an agent's output can do and against mistakes a reasonable
+  user makes by accident; what the user deliberately set up outside Farhelm is their intent (limits in detail).
+- R-BN9KY: A supervisor trusts its owning helm, not the reverse: the helm and GUI treat remote supervisor messages and
+  agent-controlled output as untrusted, a remote host must not gain unauthorized execution or access to secrets on the
+  helm's machine or another host through Farhelm, and redaction holds even against senders with local authority.
+
+**Network**
+
+- R-7RVP9: Farhelm's components talk over the window-to-embedded-helm loopback edge and the helm's link to each
+  supervisor (local IPC, SSH or Podman exec); localhost tunnels ride that link.
+- R-X654M: Farhelm's outbound connections are limited to the inventory in detail.
+- R-9TEP1: SSH is the transport to remote hosts for provisioning, updates and supervisor traffic; how it reaches them is
+  the user's business, and no public relay, third-party rendezvous service or supervisor-to-supervisor relay is used.
+
+**Non-goals**
+
+- R-B9WN9: The non-goals listed in detail are out of scope for v1, not forever; structured agent protocols such as ACP
+  may come later but must never displace raw terminal mode.
+
+## Rules
+
+### R-765KA: General statements describe ordinary operation
+
+For example, "sessions survive updates and supervisor restarts" describes ordinary operation. This applies to reading
+and writing both the spec and the user documentation.
+
+Why: These are general principles and statements about how the product operates, not a lawyer's contract.
+
+enforced_by: review
+
+### R-XFAPV: Post-v1 behavior is not precluded
+
+This constrains current work; it is not only a reading convention.
+
+enforced_by: review
+
+### R-T9XA9: Published release notes stay as published
+
+Published release notes and their screenshots are the historical record. The only exception is an absolutely
+catastrophically major mistake with huge user impact, which may be corrected.
+
+Why: they are the historical record. The maintainer's principle: "We don't change unless it's an absolutely
+catastrophically major mistake with huge user impact."
+
+enforced_by: review
+
+### R-VY0JW: The introduction is a hook
+
+The README introduction, the docs Overview and their artwork may describe the main, first-class path. Qualifications for
+other agents and hosts belong in the guides, and a claim that holds on that main path is not a defect in the
+introduction.
+
+Why: the maintainer's principle, "The overview is meant to be short and a hook. We cannot be lawyers and make it 100
+pages of caveats."
+
+enforced_by: review
+
+### R-S2AWK: Hosts
+
+enforced_by: review
+
+### R-Y06B7: The supervisor
+
+It launches agents, owns their terminals, receives attachments and handles spawn requests. Session durability is in part
+`durability-and-upgrades`. Supervisors outlive clients and the helm: under systemd on remote Linux hosts, under launchd
+on remote Macs, and on the desktop app's own machine (Mac or Linux) because the app starts its supervisor detached, so
+quitting the app leaves the supervisor running. The helm lives in the app and stops with it.
+
+Known gap: nothing restarts that local supervisor if it crashes while the app is closed, and nothing starts it at login;
+opening the app does.
+
+enforced_by: review
+
+### R-D81RN: The helm
+
+The helm is the single control-plane process, on the Mac or a Linux desktop; there is no other way to run one. Its host
+registry and its last-known view of each host's sessions persist across helm restarts, so a helm restart neither affects
+sessions nor empties the session list.
+
+enforced_by: review
+
+### R-GQR9N: Clients
+
+The one-UI rule itself is R-JF0J0.
+
+enforced_by: review
+
+### R-VVQ91: Sessions
+
+The session is the unit of supervision; its main terminal runs its agent, shell or command. Its metadata (title, parent
+reference, stop annotations, captured conversation identity) survives helm loss and the host's re-registration. Stored
+output example: a bounded excerpt in a startup error.
+
+enforced_by: review
+
+### R-DA25B: Environments and places
+
+The Podman container runs on a local or ordinary SSH Linux host. A place identifies where an environment is created: the
+Tensorlake account or a registered container host. The environment's checkout and files live inside it.
+
+enforced_by: review
+
+### R-AXJCJ: No SSH or command line in standard operation
+
+Everything else, including session operations, template management and directory browsing, works from the client. SSH
+otherwise remains an escape hatch, never a requirement.
+
+Bringing up the helm's own machine means installing the desktop app there (on Linux, running it from a build); the helm
+never installs a supervisor on its own machine. On provisionable hosts, install and updates are the helm's job, over the
+user's SSH access; what may legitimately need manual host-side work is that same transport, on hosts provisioning does
+not cover.
+
+enforced_by: review
+
+### R-KJ5VF: Same operation, same behavior
+
+enforced_by: review
+
+### R-0GZCQ: Failed operations surface
+
+The exceptions are best-effort saves and signals that log a failure and stay silent, each with its reason in its own
+rule: the helm-side preferences for list order, last selection, compact layout and feedback contact (R-D9AFP); the
+automatic "mark seen" (R-M47XV); marking a session's notifications read when their list closes (R-82DE0); the automatic
+announcement check and recording a dismissed batch (R-9NRGH); recording an ordinary dismissal of upgrade highlights
+(R-SFWZ0); a trust hint's **Don't show again** after its session left the screen (R-CJ2QS); sidebar width, terminal text
+size and navigation rail expansion (R-WTXW1). Clipboard operations are best-effort and silent on failure (R-3FK26),
+though a file-contents copy still reports "Copy failed:" for what fails before Farhelm hands the contents to the system
+clipboard (R-NY7J3). A save result superseded by a newer choice reports nothing (R-FN7TM). Other rules make further
+narrow best-effort exceptions where they apply (R-765KA).
+
+enforced_by: review
+
+### R-X0VQ2: Diagnostic logs
+
+enforced_by: review
+
+### R-GQKEJ: VCS neutrality
+
+Sessions launch in any existing directory: detached HEAD, no `.git`, colocated or pure `jj` workspaces, nested
+repositories and plain directories all work identically. Nothing requires branches, one branch per session, Git
+worktrees, a default-branch workflow or any PR topology; stacked changes work because the control plane stays out of the
+way, not because it models them.
+
+Repository state is owned by the agent, repository instructions (`AGENTS.md` and kin) and user-chosen tools (`jj`,
+Graphite, plain Git, whatever). Managed checkouts and spare builds are in part `checkouts`. VCS-specific UI, if any
+exists, is informational and hides when not applicable.
+
+enforced_by: review
+
+### R-DCCV6: Healthy local filesystems
+
+It applies to every supervisor host and to the machine running the helm. Do not add complexity to recover from or bound
+those problems solely to keep the affected host making progress; the outcomes are accepted, not defects. A full disk is
+included, and accepted outcomes include losing durable state, such as a Resume offer whose restoration after a failed
+Restart with also fails.
+
+The boundary is host isolation: requests involving the affected host may fail or remain pending, but the helm must
+otherwise continue to function. The allowance concerns filesystem errors and hangs, not ordinary cancellation or
+disconnection while the filesystem is healthy, which keep their own requirements. For a malicious or arbitrarily broken
+host, R-S4PS3 supersedes this availability guarantee; the protections against corrupting the helm's state or affecting
+other hosts' security or data still apply.
+
+enforced_by: review
+
+### R-2N1JJ: A slow host is slow
+
+The slowness may be in the filesystem, the network or elsewhere. Work that is brief on a healthy host with ordinary
+amounts of data, such as scanning a folder for a checkout preview, may take as long as the host, or the size of what it
+scans, makes it take, and it may hold up that host's other work meanwhile, terminal input and output included. That is
+accepted, not a defect. Work that is long even on a healthy host is bounded by R-F7JYD. Provisioning transfers have
+their own rule in part `hosts-provisioning`.
+
+enforced_by: review
+
+### R-CZJE4: Remote host failures stay contained
+
+Permitted: link opening, OSC 52 clipboard writes, file transfers, tunnels, and agent commands under approval. Accepted:
+crowded views (remedied by removing the host), terminal-library slowness or memory and helm log filling (part
+`hosts-connection`), and denial of service of the helm or app (R-S4PS3). Supervisors need sensible recovery from
+ordinary failures, but need not defend their availability against hostile processes with the same local account
+authority. Choose proportionate remedies rather than assuming a quota or scheduling architecture is required.
+
+enforced_by: review
+
+### R-S4PS3: Denial of service by a hostile host is accepted
+
+This holds whether or not Farhelm could avoid it. Narrower examples elsewhere (such as a supervisor leaving requests
+unanswered, R-1A2AX) do not narrow it. Existing mitigations stay: the helm spaces the refreshes a host's "sessions
+changed" hints cause by the minimum gap the supervisor promises (R-ZHA8A).
+
+enforced_by: review
+
+### R-039HR: Paths must be valid UTF-8
+
+This covers a working directory, a checkout root, the location of the farhelm program and its state directory. Nothing
+converts such a path, for example by replacing the bytes it cannot decode and then using the result as a path. Showing
+such a path in a log line or a message with those bytes replaced is fine; acting on the replaced text is not.
+
+Coverage: the tests pin the state-directory and hook-setup refusals; other surfaces are review.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/attachment_uploads.rs::a_non_utf8_state_directory_is_refused_before_a_supervisor_starts,
+test:crates/farhelm-supervisor/src/agent_kind/persistent_hooks.rs::persistent_hook_setup_refuses_non_utf8_paths, review
+
+### R-3EAYV: Supported shells; no tmux
+
+The login shell matters for agent launches and terminal tabs alike. Other login shells are unsupported: Farhelm need not
+make them work, detect them, or refuse them with a tailored message. Bash must be available for command launches, their
+resume commands and agent wrapper prefixes even when the login shell is zsh, and inside containers that run wrapped
+agents. A Bash or Zsh session needs the selected shell on its host's PATH, independent of the user's login shell. A tmux
+the user runs in a session is one of their own programs, like any other they run there.
+
+enforced_by: review
+
+### R-6HYTC: Usernames up to 20 characters
+
+Apart from that open question, this holds on the helm's machine and on every host, including wherever Farhelm places
+sockets or other files whose paths the system limits in length. Beyond 20 characters, failures caused by those system
+limits are acceptable, but should say what limit was hit rather than reporting an unrelated error.
+
+open-question: P0694.1 says usernames of up to 20 characters "must work on Linux and macOS ... including wherever
+Farhelm places sockets", and P0695.3 (R-VE1SC) that the shared SSH connection's socket path must fit the operating
+system limit. I0283.4 (R-G3SZD) says the helm's shared-connection socket fits for the usernames supported on Linux and
+"most of them on macOS", and that a connection whose socket cannot fit runs with sharing off instead of failing. The
+code does the latter: `crates/farhelm-helm/src/ssh.rs` falls back to `ControlMaster=no`, `ControlPath=none` when the
+socket cannot fit. I0293.3 says such a path "takes the unshared batch path", which cannot prompt for an interactive
+sign-in. Whether that fallback satisfies "must work" for 20-character macOS usernames is unsettled. The other side is
+R-G3SZD; R-VE1SC holds the same question. Old precedence, not a resolution: P0694.1 and P0695.3 are in the old
+maintainer-confirmed decisions section, and under I0001.2 (now R-STXSN) the product spec governs observable behavior;
+both favour P0694.1's side, that usernames of up to 20 characters work wherever Farhelm places sockets.
+
+enforced_by: review
+
+### R-EF0DR: Unsupported configurations are refused
+
+Exempt: other login shells (R-3EAYV); filesystem aliasing outside the home-folder exception (R-GKP1N); out-of-band
+manipulation of managed checkouts and the trash, including uncommon filesystems under them (R-NCW8M), and a checkout
+root reachable from more than one host (R-CNXHS); one host's aliases through different ProxyCommand routes (R-GX5EV);
+and hand-edited Farhelm service units (R-8PRTJ, with plists under R-E9WDY). Other rules accept further unsupported
+configurations that Farhelm does not detect, such as a working-copy root (R-DAM8Y) or install directories (R-ZATXP) that
+other local accounts can write to.
+
+enforced_by: review
+
+### R-RKENV: Program path refusals
+
+The desktop app shows the colon refusal before starting its supervisor.
+
+Why: systemd does not decode `$$` in a service's program position, so a service written for a `$` path could not start;
+a colon would split the program folder into unintended command-search directories.
+
+Coverage: the unit and provisioning tests pin the `$` refusal; the supervisor and desktop tests pin the `:` refusal.
+
+enforced_by: test:crates/farhelm-helm/src/units.rs::the_supervisor_unit_refuses_dollars_in_the_program_path,
+test:crates/farhelm-helm/src/provisioning.rs::provisioning_plan_refuses_dollar_program_paths,
+test:crates/farhelm-supervisor/src/service/core.rs::a_colon_in_the_session_program_folder_is_refused_at_startup,
+test:crates/farhelm-desktop/src/lib.rs::a_program_folder_holding_a_colon_fails_the_desktops_prerequisites
+
+### R-GKP1N: Filesystem aliasing is unsupported
+
+This covers any mechanism that makes the same files or folders appear at more than one path even after symlinks are
+resolved. Farhelm compares canonical paths (symlinks resolved, as the checkout rules require) and treats each canonical
+path as the location it names: a session reaching a managed checkout, a working directory or any other folder Farhelm
+tracks through such an alias is not recognized as being there, and a file hard-linked between checkouts is not treated
+as shared.
+
+The one exception: uninstall from the hosts panel recognizes the host account's home folder reached through a second
+path, such as a bind mount, and still refuses layouts it cannot tell apart safely. Other aliases, including shared unit
+or installation folders, remain unsupported; sessions, working directories and managed checkouts do not gain the
+exception.
+
+Coverage: the tests pin the uninstall exception; the rest is review.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning.rs::uninstall_inspection_accepts_home_alias_for_unit_binary_and_state,
+test:crates/farhelm-helm/src/provisioning.rs::uninstall_inspection_refuses_home_aliased_state_inside_lib, review
+
+### R-0T985: The Unix account is the security boundary
+
+Trusted includes same-account processes that can reach Farhelm's terminal hosts (the processes that keep its terminals).
+Farhelm does not provide strong same-account isolation against deliberate interference with agents or those terminal
+hosts, and session credentials do not provide same-account containment. Container sessions have their own rootless
+Podman containment contract (part `environments-containers`).
+
+The simple local guards work where identity is available: a session's agent terminal and its tabs are told apart by
+their terminal hosts' tags in tab discovery and destructive tab cleanup.
+
+Accepted gap: if the user themselves edits ~/.ssh/config to re-alias or re-point hosts while Farhelm operates, behavior
+is undefined.
+
+enforced_by: review
+
+### R-569FE: Threat scope and deliberate setups
+
+The mistakes in scope are those a user plausibly makes in ordinary use of Farhelm or their machine; the test is whether
+a reasonable user would hit the trigger by accident. Conditions the user, or whoever administers their machine,
+deliberately set up outside Farhelm count as the user's intent: their shell environment, the OS certificate store and
+proxies, symlinks and files they reshape by hand. If the trigger takes a deliberate setup and the consequence follows
+from what that setup means, guarding against it is not Farhelm's job; for example, an intercepting proxy whose
+certificate the OS trusts can read feedback sent through it. Workspace trust likewise follows directory choices and
+changes the user deliberately made outside Farhelm, including changes made by their post-clone command.
+
+Accepted gaps: the line applies to files too, and the accidental guards need not handle a hand-made imitation of an
+installation record, a symlink whose target path contains a newline, a symlink planted at a path Farhelm reserves for
+its own marker files, or every name the installer would use to keep a user's file already being taken. When a session
+was launched through a symlink outside the checkout root and the user later points that symlink at an archived checkout,
+a new terminal tab can open inside that archive, and deleting it from the trash is not refused.
+
+Limits: this never relaxes the remote-host boundary; never removes a protection the spec states for a specific case
+(such as a container host's SSH destination moving, the foreign-replacement guard, the installer keeping a user's file,
+or uninstall refusing unknown app-bundle entries); and never accepts database corruption, a bricked installation or
+similar lasting damage.
+
+enforced_by: review
+
+### R-BN9KY: Directional trust
+
+The supervisor trusts its owning helm to administer it, launch processes and forward user input. A remote host must not
+gain unauthorized execution or access to secrets on the helm's machine or on another host through Farhelm. Existing
+redaction promises remain requirements even where the sender already has local account authority.
+
+enforced_by: review
+
+### R-7RVP9: How Farhelm's components connect
+
+A user-opened localhost tunnel adds a loopback listener on the Mac and a supervisor connection to a loopback service on
+the session host; the bytes between machines still ride the existing helm-to-supervisor connection.
+
+enforced_by: review
+
+### R-X654M: Outbound connection inventory
+
+- Provisioning's release downloads (part `hosts-provisioning`).
+- Feedback: when the user sends feedback, the helm posts that submission, and nothing else, to the project's feedback
+  endpoint, only on explicit user action.
+- The installed desktop app's updater asks get.farhelm.io which stable release is the latest and reads the advisories
+  and their signature, automatically at startup and about daily unless the user turned automatic updates off, and
+  whenever the user checks for updates. It sends nothing about the user or the machine beyond what any HTTPS request to
+  get.farhelm.io carries. Beyond that, its verification of a newer release is R-YPVHK.
+- The What's new file, the network announcement feed, ntfy alerts, and the Tensorlake API and SSH gateway: what each
+  sends, and when, is in part `security`.
+
+enforced_by: review
+
+### R-9TEP1: SSH is the transport
+
+Provisioning, updates and supervisor communication share that route, including Podman exec for containers. How SSH
+reaches the host (a tailnet, a LAN, whatever) is the user's business. Container traffic passes through the container
+host's Podman process: no supervisor relays another's protocol, so it never goes through the container host's
+supervisor.
+
+enforced_by: review
+
+### R-B9WN9: Non-goals for v1
+
+- Desktop or operating-system notifications other than configured ntfy waiting alerts.
+- Terminal history persistence beyond what the live terminal retains; v1 leans on agent conversation resume instead (a
+  durable history store is a possible future add-on).
+- A prompt composer or message-level abstraction over the terminal.
+- Multi-writer session sharing, or multiple concurrent helms.
+- A remote helm: the desktop app attaches only to the helm it embeds, so the window-to-helm edge needs no TLS, Tailscale
+  integration or tunneling (automatic SSH transport for the helm-to-supervisor edge is in scope). R-5XZ9E puts TLS
+  serving and non-loopback binding post-v1 together with any remote helm.
+- IDE functionality, diff viewers, code review UI.
+- Built-in Git branch management, stacked-PR tooling, or a `jj` graph editor.
+- Multi-user collaboration and cloud-hosted execution beyond Tensorlake sandboxes used as hosts or individual sessions.
+- Container providers other than rootless Podman on Linux, container resource limits and container network policy.
+- Reimplementing or wrapping agent internals.
+
+enforced_by: review
