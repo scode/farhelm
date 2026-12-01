@@ -1,0 +1,200 @@
+# Starting a session's program: internals
+
+Rules for changing the launch path itself: the launch spec files and their lifetime, the evidence shapes behind launch
+error classification, how command text is filled and turned into one Bash line, and where secrets enter the spawn.
+
+## Summary
+
+**Screens and launch evidence**
+
+- R-3K83N: A dead terminal shows exactly what its emulator holds: the supervisor takes no screen snapshot before
+  stopping, stores no frame and paints none; do not reintroduce one.
+- R-J7NRA: The one sentinel-less launch error is a login shell or scope wrapper that died before the shim ran,
+  recognized only by its full evidence shape; an absent or unreadable terminal does not qualify.
+- R-1MYE3: New specs carry `scope_waypoint_expected`, and only specs with it use the waypoint diagnosis; older scoped
+  specs keep the two-suspect explanation, unscoped commands blame the shell, and a failed wrapper exec writes the
+  ordinary sentinel.
+
+**Launch spec files**
+
+- R-SSCZG: A launch spec holds nothing the session's row does not already hold, except an agent-requested create's
+  initial prompt, of which the row keeps only a digest.
+- R-K3WHQ: Removing launch specs is tidiness, not a credential boundary; the shim, create, the startup sweep and Delete
+  remove them (list in detail).
+- R-39ZW1: The `.waypoint` follows the launch spec's generation cleanup and superseded-launch sweep; orphan waypoints
+  are removed too.
+- R-65KE4: `LaunchSpec::browser_command` is optional with a serde default and holds the absolute session `farhelm` plus
+  `agent open-url -- %s`.
+
+**Command text**
+
+- R-PXZD1: A command launch keeps two transient forms at spawn: the `shell_words` projection for metadata and policy,
+  and the original text for execution.
+- R-39VVF: Placeholder filling replaces only Bash-certified unquoted placeholder spans that match the literal slots,
+  with single-quoted values; all other source bytes survive.
+- R-PFKXB: Stored rows decode with the original shape checks only; the placement check runs at save and admission, at
+  spawn, and in Restart before the previous agent stops.
+- R-CFJJ1: Conversation decoding and working-directory and trust filling keep their existing boundaries; hook arguments
+  are computed once for both representations.
+- R-50Q1S: A wrapped agent launch keeps a literal vector for metadata and builds its line from the raw stored prefix
+  plus each composed suffix word single-quoted.
+- R-FCRXR: The editor keeps raw word slices but shape-checks with the literal splitter; stored wrapper vectors keep
+  their old validation and gain Bash meaning without a migration.
+- R-GWC6B: Display of a wrapped launch joins only the prefix raw, then shows the literal agent words quoted.
+
+**Secrets and tests**
+
+- R-1N0VC: Beyond R-4Z3DG, credential values reach the terminal host only through stdin for `ChildSpec.env`; the launch
+  spec, launch records, logs, host argv and host environment carry no bearer.
+- R-N26NZ: Host agent and tab spawns inject the GitHub token into `ChildSpec.env` after `host_child_env` and before the
+  login shell, managed clone and launch shim; Restart reuses the agent seam.
+- R-9T9EZ: Tests pass inherited browser state explicitly rather than editing or depending on their process environment.
+
+## Rules
+
+### R-3K83N: No painted frames
+
+Beyond R-8W4RD (no picture of a screen is ever taken to be painted into another terminal): what a dead terminal shows is
+exactly what its emulator holds and nothing more. The supervisor takes no screen snapshot before stopping a live process
+and stores no frame, and a Restart's new host starts with the old history above a blank screen with nothing painted into
+it (R-YHMHC).
+
+enforced_by: test:crates/farhelm/tests/e2e/session_lifecycle.rs::stop_takes_no_screen_capture_and_replays_none,
+test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_starts_a_new_host_that_keeps_the_history_on_a_blank_screen
+
+### R-J7NRA: The launch error with no sentinel
+
+The full evidence shape is an owned dead terminal, the launch spec still unconsumed, and no sentinel. The wrapper is the
+`systemd-run` scope wrapper.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/launch_artifacts.rs::a_wrapper_failure_is_recognized_only_by_its_full_shape,
+test:crates/farhelm/tests/e2e/session_lifecycle.rs::an_unscoped_login_shell_startup_failure_classifies_as_error
+
+### R-1MYE3: Older specs and the waypoint
+
+The supervisor sets the bit for a scoped launch. An older scoped spec without the bit keeps the two-suspect explanation
+(shell or wrapper), because it never promised a waypoint. An unscoped command has no wrapper, so its unconsumed spec
+already identifies the shell, including for older launches. A failed wrapper exec records the ordinary sentinel with the
+wrapper and errno.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/launch.rs::wrapped_launch_records_wrapper_exec_errno_without_consuming_spec, review
+
+### R-SSCZG: What a launch spec holds
+
+A launch spec carries the agent's command line and the session credential. Apart from one thing, it holds nothing the
+session's own database row does not already hold, in the same private state directory, for the session's whole lifetime
+(the plaintext invocation, and the credential kept so a restart can inject the same one). The exception is an
+agent-requested create's initial prompt: the create appends it to the command line, while the row keeps only its digest.
+
+enforced_by: review
+
+### R-K3WHQ: Who removes launch specs
+
+The shim unlinks its spec as soon as it has read it; creation removes it if the session never starts; the supervisor's
+startup sweep removes specs of sessions that do not exist and of launches a later generation superseded. A
+current-generation spec whose launch never reached the shim (a login shell that exited in its rc files, a reboot, or a
+stop before launch) may stay until the session is deleted, whichever path observed the outcome (startup reconciliation,
+the runtime observers, or Stop); Delete removes it.
+
+Why: the session's database row already holds the same data in the same private directory for the session's lifetime
+(R-SSCZG).
+
+enforced_by:
+test:crates/farhelm-supervisor/src/launch.rs::consuming_a_spec_preserves_sibling_evidence_and_rejects_absence,
+test:crates/farhelm-supervisor/src/service/launch_artifacts.rs::sweep_launch_dir_keeps_the_current_launch_and_removes_superseded_ones,
+test:crates/farhelm-supervisor/src/service/launch_artifacts.rs::remove_launch_artifacts_for_session_removes_its_staged_copy,
+review
+
+### R-39ZW1: Waypoint cleanup
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/launch_artifacts.rs::retaking_a_launch_clears_its_waypoint_fail_closed,
+test:crates/farhelm-supervisor/src/service/launch_artifacts.rs::settled_launch_cleanup_removes_the_shim_artifacts,
+review
+
+### R-65KE4: The browser command in the spec
+
+The serde default is for private specs already written on disk. The value is the absolute `session_farhelm_exe` plus
+`agent open-url -- %s`, kept separate from the harness reporter environment.
+
+enforced_by: review
+
+### R-PXZD1: Two forms of a command launch
+
+The existing `shell_words` projection supplies validation, hook policy, launch classification, conversation capture and
+the stored resume arguments. The original command or resume text (not the projection) supplies execution.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::command_shell_spec_preserves_source_and_quotes_filled_values,
+test:crates/farhelm/tests/e2e/command_shell.rs::restart_and_restart_with_use_their_command_resume_source
+
+### R-39VVF: Certified placeholder spans
+
+A native Bash syntax tree certifies the source spans of unquoted placeholder words; those spans must also match the
+existing literal (`shell_words`) placeholder slots. Only those spans are replaced, using single-quoted literal values.
+Backtick substitutions are decoded and reparsed with the same grammar before their marker spans are certified.
+
+Why: escaped nested backticks introduce another shell parsing stage, so backtick bodies must be reparsed before their
+spans can be certified.
+
+enforced_by: test:crates/farhelm-proto/src/command_shell.rs::original_bytes_survive_and_values_are_not_rescanned,
+test:crates/farhelm-proto/src/command_shell.rs::quoted_glued_escaped_and_nonargument_markers_are_refused,
+test:crates/farhelm-proto/src/command_shell.rs::real_bash_keeps_replacements_literal_through_backtick_stages
+
+### R-PFKXB: Where the placement check runs
+
+Stored-row decoding keeps the original shape checks, not the placement check. Restart runs the check before stopping the
+previous agent.
+
+Why: a previously accepted quoted placeholder must not prevent the supervisor from loading.
+
+enforced_by: review
+
+### R-CFJJ1: Existing boundaries stay
+
+Hook arguments are computed once and used for both the `shell_words` representation and the raw-text execution
+representation.
+
+enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::command_shell_values_reuse_filled_literal_slots, review
+
+### R-50Q1S: The wrapped launch line
+
+The prefix length comes from the stored selection; those raw prefix words are joined with spaces, followed by every
+composed suffix word single-quoted with the shared text quoting helper. The working directory and trust, hooks and the
+initial prompt are filled before the suffix is quoted.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/wrapper_launch.rs::a_structured_agent_wrapper_forwards_start_resume_and_environment,
+test:crates/farhelm-proto/src/launch.rs::wrapper_prefix_preserves_raw_spelling_and_join_roundtrips
+
+### R-FCRXR: Stored wrapper vectors
+
+enforced_by: review
+
+### R-GWC6B: Displaying a wrapped launch
+
+enforced_by: review
+
+### R-1N0VC: Credentials only through stdin
+
+Beyond R-4Z3DG (Farhelm never logs credentials or passes them as command-line arguments): the terminal host receives
+credential values through stdin for `ChildSpec.env`, and `LaunchSpec` contains only the nonsecret provider arguments.
+
+enforced_by: test:crates/farhelm/tests/e2e/host_creates.rs::the_host_holds_no_credential_or_marker, review
+
+### R-N26NZ: Where the GitHub token is injected
+
+Beyond R-865TB (the token is read afresh at every host-terminal agent spawn, tab spawn and Restart, before the login
+shell): the injection follows `host_child_env` in `ChildSpec.env` and precedes the login shell, managed clone and launch
+shim. No protocol or terminal-host change is needed for it.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/github_token.rs::each_injection_reads_the_current_file_and_preserves_unmanaged_environment,
+test:crates/farhelm/tests/e2e/host_creates.rs::managed_github_token_is_fresh_for_agents_tabs_and_restart,
+test:crates/farhelm/tests/e2e/github_checkouts.rs::a_host_checkout_clone_receives_the_managed_github_token
+
+### R-9T9EZ: Browser state in tests
+
+enforced_by: review

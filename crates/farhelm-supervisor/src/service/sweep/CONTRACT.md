@@ -1,0 +1,459 @@
++++
+summary = "Ending sessions: Delete's ordered teardown (every recorded host via records only, never a scan; 60+60 s budgets; viewer verdict ordering; residuals; DeleteSessionOrSeal admission) and process-tree cleanup (marker-union sweep with start-time validation, Stop guards, systemd scopes and their limits, Podman reaping, legacy container removal)."
+depends = ["crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/store"]
+implements = ["process-cleanup","sessions-delete","sessions-lifecycle","destructive-consent","terminal-tabs","environments-containers","environments-sandbox-sessions","attachments"]
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/container.rs"
+tag = "move"
+reason = "Delete-only removal of retired supervisor-outside containers; to service/sweep/"
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/scope.rs"
+tag = "move"
+reason = "per-launch systemd scopes that stop kills before the sweep; to service/sweep/ with a crate-root re-export (the CLI uses ScopeManager heavily)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/service/session_hosts.rs"
+tag = "move"
+reason = "(from teardown) a session's hosts as Delete sees them; to service/teardown/"
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/service/sweep.rs"
+tag = "permanent"
+reason = "module file beside its directory"
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/service/teardown.rs"
+tag = "move"
+reason = "(from teardown) whole-session teardown; to service/teardown/mod.rs"
+
+[[owns]]
+path = "crates/farhelm/tests/e2e/scoped_podman_real.rs"
+tag = "permanent"
+reason = "process-level test of this module through the real farhelm binary; stays in the CLI crate's tests"
+
+[[owns]]
+path = "crates/farhelm/tests/e2e/scoped_podman.rs"
+tag = "permanent"
+reason = "process-level test of this module through the real farhelm binary; stays in the CLI crate's tests"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "size"
+reason = "about 32 consumer rules: Delete's host and record teardown with its residuals, Stop's guards, the environment Delete and seal; splitting teardown from the sweep is a module redesign"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "share"
+reason = "many short consumer rules whose details are only their fields; the summary runs about six points over 22%"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "size"
+reason = "about 32 rules across the portable sweep, systemd scopes, Podman reaping and retired Podman sessions; a sweep/teardown split is a module redesign"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "share"
+reason = "many one-line mechanism rules with short details; the summary runs about seven points over 22%"
++++
+
+# Ending sessions: Delete's teardown and process cleanup
+
+What the helm, the GUI and the rest of the supervisor may rely on when a session's processes and terminal hosts are
+ended: what Delete does and never does to terminal hosts and launch records, Stop's guards, the environment Delete and
+its seal, and the residuals a caller can observe. The process-tree sweep and the systemd scopes behind these promises
+are in this module's INTERNALS.
+
+## Summary
+
+**Delete and terminal hosts**
+
+- R-DCQ1C: Delete ends every terminal host of the session, since a host outlives its program and carries no session
+  marker.
+- R-QNMRT: Delete acts only on what the session records (agent runtime, tab runtimes, launch records), never on a scan
+  of the socket directory.
+- R-FECXS: Delete treats a tab runtime like the agent's: pinned child as sweep root, tag's scope named, counted as open
+  while its shell runs, "cannot tell" when unreadable.
+- R-CKFZJ: The startup sweep of the launch directory keeps every host record; a record goes only with its session's
+  Delete or a confirmed end of its host.
+- R-M9NRD: A launch record's first line names its format (`farhelm launch host 1`); a record Delete cannot read or
+  decode makes it refuse and keep the session.
+- R-MARCS: Delete settles every record whose socket no runtime holds, all at once, as a retried create does: first stage
+  waited for then ended by the verified signal.
+- R-FDKYK: When nothing serves a recorded socket, Delete has nothing to end and removes a killed host's leftover socket
+  file after re-checking it is gone.
+- R-PEZB3: A recorded host whose tag names the session is counted by Delete's guard, its child pinned as sweep root, and
+  ended over that same connection.
+- R-EEMBV: A recorded socket serving a host whose tag names anything else makes Delete refuse and touch nothing.
+- R-JTD92: A recorded socket that does not answer usefully: guarded Delete refuses; unconditional Delete signals its
+  known process without a sweep root; an unknown process refuses.
+- R-FYA95: After the sweep Delete ends every host at once: `Shutdown`, else the verified signal to the adopted process,
+  never whatever now serves the socket.
+- R-1THJK: A host with no adopted process is shut down over a new connection only when its tag names the session; then
+  the socket file a signal leaves is removed.
+- R-DMQQK: For a startup-placeholder terminal Delete settles its launch record; a placeholder no record names is ended
+  only if its socket answers with this session's tag, else never signalled.
+- R-GPRZM: Delete gets 60 s to settle records and another 60 s to end hosts; anything unsettled or unconfirmed keeps the
+  session for a retry, so Delete never reports a session gone while a host may run.
+- R-6BWN3: While a Delete is in progress, a session's streams hold their natural verdicts; viewers hear "session
+  deleted" or why Delete failed (exceptions in detail).
+- R-75GZX: Delete does not find a host whose record was deleted by hand; a recorded host that answers nothing gets no
+  sweep root; a stuck kernel read holds a thread (known gap).
+- R-1P2ZG: Some host states keep a session undeletable until a person deals with them (known gap; list in detail).
+
+**Process markers across versions**
+
+- R-8R2J8: Process markers are ownership hints, not credentials; across versions they follow the running-sessions
+  surface, and nothing older than the markers is promised beyond the legacy case.
+
+**Stop**
+
+- R-JGQCF: Stop's tab and agent guards are checked before recording intent or signalling: no open tabs by a successful
+  listing, authoritative evidence the agent ended; uncertainty refuses.
+- R-2ABHP: Agent-approved Stop is otherwise unrestricted, but every Stop refuses an unconfirmed launch with no main
+  terminal (`terminal_less_launch_may_be_live`).
+- R-EY962: Protocol 70 gates the Stop guard behavior between helm and supervisor; the change is not treated as additive.
+- R-R9KTJ: Stop includes dead-but-unreaped tabs, tries the remaining tabs after a close failure, and returns unresolved
+  cleanup in `SessionStopped.notice`, shown by the GUI.
+- R-EJ80N: After a timed-out scope probe, Stop, Restart, Delete and tab close on a recorded scope refuse until the
+  minute passes; periodic dead-tab reaping warns each tick.
+
+**Environment Delete and the seal**
+
+- R-HGZ4T: A user's Delete of an environment session is `ControlMsg::DeleteSessionOrSeal` (protocol 76), accepted only
+  from the helm's full-authority connection.
+- R-Z0BR3: If admission exceeds its budget the busy environment gets a "nothing was deleted" `Conflict`; lookup,
+  preflight and the seal decision come after that bound.
+- R-YNYEV: A sealed supervisor answers `Sealed` to any such request; an unsealed one that lacks the session answers
+  `NotFound`, read as an earlier session-only delete.
+- R-5HNEH: After the read-only preflight, one transaction counts the other session rows in any state and sets
+  `supervisor_meta.sealed` when there are none.
+- R-51R52: A failed seal write is an error before anything destructive; the in-memory seal is set after the commit and
+  the supervisor hints a listing change.
+- R-7B71B: Counting under directory admission means a concurrent create is either counted or refused.
+- R-S3E58: A non-final Delete finishes ordinary teardown but discards the checkout's last reference instead of archiving
+  it, and answers `Deleted { remaining }`.
+- R-BDF96: A final Delete skips the archive move, finishes teardown and answers `Sealed`, reporting later teardown
+  failures as its notice.
+
+**Retired Podman sessions**
+
+- R-0HSCX: Unconfirmed cleanup of a retired Podman session, other than on a host without Podman, keeps the session for
+  retry.
+
+## Rules
+
+### R-DCQ1C: Delete ends every host of the session
+
+Delete ends every terminal host of the session (`crates/farhelm-supervisor/src/service/session_hosts.rs`), since nothing
+else would: a host outlives its program and carries no session marker, so marker sweeps and scope kills do not reach it.
+
+enforced_by: test:crates/farhelm/tests/e2e/host_terminals.rs::delete_guards_roots_and_ends_a_host_agent,
+test:crates/farhelm/tests/e2e/terminal_tabs.rs::deleting_a_session_takes_its_tabs_and_their_daemonized_descendants
+
+### R-QNMRT: Records only, never a scan
+
+Delete acts on the agent's host when its runtime holds one, the session's tab runtimes, and the session's launch records
+(`<state>/launch/<id>.<generation>.host`, and a tab host's `<state>/launch/<id>.tab-<tab id>.host`), which are written
+before every host start and kept until that host is confirmed ended.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/host_terminals.rs::delete_ends_another_generations_recorded_host_and_no_other_sessions,
+test:crates/farhelm/tests/e2e/host_terminals.rs::delete_finds_the_host_of_a_session_without_a_terminal, review
+
+### R-FECXS: Tab runtimes are treated as the agent's
+
+A tab runtime's child, as pinned at adoption, is a sweep root; its tag's scope is named for cleanup; Delete's guard
+counts it as an open tab while its shell runs, and as "cannot tell" when it cannot read its host; and it is ended by the
+same path as the agent's host. A tab's startup placeholder is settled from its record like the rest.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_roots_children_after_failed_agent_and_tab_reconnects,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_refuses_a_tab_that_becomes_unreadable_between_its_checks,
+test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_runtime_that_becomes_unreadable_is_untold_and_deleted
+
+### R-CKFZJ: Host records outlive the startup sweep
+
+The startup sweep of the launch directory keeps every host record, whoever owns it. A record of a session not on record
+stays too: it keeps that session known to the startup reclaim of orphaned hosts, which removes it only once its host is
+gone.
+
+enforced_by: test:crates/farhelm-supervisor/src/service/launch_artifacts.rs::sweep_launch_dir_keeps_every_host_record,
+test:crates/farhelm/tests/e2e/host_reclaim.rs::a_recorded_host_of_a_session_missing_from_the_database_is_left
+
+### R-M9NRD: The record's format line
+
+A record Delete cannot read or decode (a newer release's format, damage) makes Delete refuse and keep the session.
+
+Why: the host it names may still run.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/host_launch.rs::the_launch_record_round_trips_and_refuses_anything_else,
+review
+
+### R-MARCS: Settling unheld records
+
+Each record whose socket no runtime holds is settled as a retried create settles its own, all of them at once: its
+recorded first stage is waited for and then ended with the verified signal, so a start a crashed supervisor left half
+done cannot bind its socket after Delete looked. A socket nothing serves is gone only once no live process names it (a
+forked second stage may still be on its way to binding).
+
+enforced_by: test:crates/farhelm/tests/e2e/host_creates.rs::deleting_a_session_fences_its_unbound_recorded_start, review
+
+### R-FDKYK: Nothing at the socket
+
+After settling, what the recorded socket holds decides. When nothing serves it there is nothing to end, and a socket
+file a killed host left is removed, after judging it gone again first.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_removes_the_socket_file_a_killed_recorded_host_left
+
+### R-PEZB3: A host of this session
+
+A host at a recorded socket whose tag names the session: Delete's guard counts it (its program running is a live agent,
+of whatever launch generation), its child is pinned over the connection as a sweep root, and it is ended over that same
+connection.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/host_terminals.rs::delete_ends_another_generations_recorded_host_and_no_other_sessions,
+test:crates/farhelm/tests/e2e/host_terminals.rs::delete_guards_roots_and_ends_a_host_agent
+
+### R-EEMBV: Another terminal's host
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_record_naming_another_sessions_host_refuses_and_touches_nothing
+
+### R-JTD92: A recorded socket that does not answer usefully
+
+Something at a recorded socket that does not answer usefully (stopped, wedged, busy, another protocol, or a valid `Info`
+with a tag this build cannot read, which nothing but the socket's name ties to the record), whose process is known (the
+connection's peer credentials, or the process naming the socket): a guarded Delete refuses, since whether its program
+runs cannot be told; an unconditional Delete ends that process with the verified signal after the sweep, without
+connecting again, and gives the sweep no root, so the program is reached by the marker sweep, the scope kill and its
+hangup. One whose process is not known: Delete refuses.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_recorded_host_that_cannot_be_read_is_guarded_and_signalled,
+test:crates/farhelm/tests/e2e/host_terminals.rs::a_stopped_recorded_host_is_guarded_and_then_signalled, review
+
+### R-FYA95: How hosts are ended
+
+After the sweep, and before the attachment lock, every host is ended at once: the agent's through its runtime's
+`Shutdown`, then, whenever that does not confirm the end (its 15-second bound ran out, the runtime had ended, or an
+earlier Delete had stopped it), the verified signal to the process the runtime adopted, which the runtime keeps from its
+adoption whatever happens to it since. Never whatever now serves the socket: a process renamed over the socket is
+neither shut down nor signalled, and its socket file stays.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/host_terminals.rs::delete_ends_the_adopted_host_and_never_one_that_replaced_it,
+test:crates/farhelm/tests/e2e/host_terminals.rs::delete_ends_a_stopped_host_agent_with_the_verified_signal,
+test:crates/farhelm/tests/e2e/host_creates.rs::delete_ends_an_encoding_runtimes_host_by_its_process_after_a_rename
+
+### R-1THJK: Hosts with no adopted process
+
+A host the supervisor holds no adopted process for (a failed create's start, a platform that named no peer) is shut down
+over a new connection only when its tag names the session. The others are ended as R-FYA95 says, and then the socket
+file a signal leaves is removed.
+
+enforced_by: review
+
+### R-DMQQK: Startup placeholders
+
+A session whose agent terminal is a startup placeholder (a host a restarted supervisor could not adopt) has no runtime:
+the launch record naming its socket is settled like any other. A placeholder no record names is ended only when the host
+at its socket answers with a tag naming the session (then it is counted, rooted and shut down like a recorded host of
+the session); anything else there keeps the session and is never signalled.
+
+Why: nothing but the socket's name ties that process to the session.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_settles_the_record_of_a_startup_placeholders_socket,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_never_signals_an_unrecorded_placeholders_unreadable_socket
+
+### R-GPRZM: Delete's two budgets
+
+Beyond R-A2RY0 (Delete fails visibly when cleanup cannot be confirmed): settling the records gets 60 seconds, and ending
+the hosts another 60 seconds of its own, so the sweep and the rest of the teardown between them count against neither. A
+record not settled, or a host not confirmed ended, within its budget or at all, keeps the session and its records for a
+retry.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::deleting_a_sessions_hosts_gives_up_at_its_deadline_and_keeps_the_session,
+test:crates/farhelm-supervisor/src/service/session_hosts.rs::the_bounded_join_gives_up_at_its_deadline
+
+### R-6BWN3: Viewers hear the Delete
+
+A host's grid stream ends with its host, before Delete takes the attachment lock to detach the session's viewers. So
+until a Delete has detached them (or returned), every natural verdict of a stream of that session ("session terminal
+ended", a failed stream or input) waits (`Supervisor::deletes_in_progress`, one entry per session, added under its
+lifecycle claim). The viewer then hears the Delete's notice: "session deleted", or, when the Delete failed after
+detaching it, why it failed.
+
+Exceptions: only when the Delete failed before detaching the viewer is the natural verdict sent; a stall detach does not
+wait.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::a_natural_detach_waits_for_its_sessions_delete_to_be_over,
+test:crates/farhelm/tests/e2e/session_lifecycle.rs::delete_while_attached_detaches_the_client, review
+
+### R-75GZX: What Delete does not reach
+
+Known gap: a host the session does not record (a record deleted by hand) is not found by Delete; a recorded host that
+answers nothing gets the verified signal but gives no sweep root; and a read stuck in the kernel holds one thread until
+it returns.
+
+enforced_by: review
+
+### R-1P2ZG: Undeletable until a person acts
+
+Known gap: these keep a session undeletable until a person deals with them: a record that cannot be read or decoded; a
+record whose socket serves another terminal's host; a recorded host whose process is not known, whose command line the
+verified signal rejects (it does not end with `--socket` and that socket's path), or that survives SIGKILL; and a
+recorded host whose child runs but cannot be read to pin it.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_record_naming_another_sessions_host_refuses_and_touches_nothing,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_roots_an_unreadable_hosts_child_and_keeps_the_session_if_the_host_may_run,
+review
+
+### R-8R2J8: Markers are hints
+
+Beyond R-EMBB6 (the markers are part of what running sessions hold across versions): the environment markers
+(`FARHELM_SESSION_ID`, `FARHELM_AGENT_ID`, `FARHELM_TAB_ID`) are process-ownership hints, not authenticated credentials.
+Nothing older than the markers themselves is promised beyond the legacy case of a process with only the session marker
+(R-2YZEB).
+
+enforced_by:
+test:crates/farhelm/tests/e2e/marker_model.rs::a_session_marked_process_with_no_kind_marker_is_still_reaped_by_stop,
+review
+
+### R-JGQCF: Stop's guards
+
+Beyond R-9BG71 (a Stop is refused when the session has more alive than its click showed):
+`StopSession.refuse_if_tabs_open` and `refuse_if_agent_running` are default-false fields, omitted on the wire when
+false. Before recording intent or signalling anything, the tab guard requires a successful tab listing with no open
+tabs, and the agent guard requires authoritative evidence that the agent has ended, including for an entry without a
+terminal. Failed discovery or uncertain agent liveness refuses too.
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::stop_and_delete_json_shapes_are_pinned,
+test:crates/farhelm/tests/e2e/terminal_tabs.rs::stop_tab_consent_is_checked_for_host_tabs_and_for_an_ended_agent,
+test:crates/farhelm/tests/e2e/terminal_tabs.rs::ended_agent_stop_consent_refuses_a_restarted_host_agent, review
+
+### R-2ABHP: Every Stop refuses a terminal-less unconfirmed launch
+
+Beyond R-Y0HXW (Stop refuses a never-confirmed launch with no main terminal): apart from its guards, an agent-approved
+Stop is unrestricted. Every Stop, guarded or not, refuses an unconfirmed launch that has no main terminal, with the
+error `terminal_less_launch_may_be_live`.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/handlers.rs::stop_refuses_an_unconfirmed_terminal_less_launch_whoever_asks,
+test:crates/farhelm/tests/e2e/host_creates.rs::stop_refuses_an_unconfirmed_start_and_leaves_it_for_delete
+
+### R-EY962: Stop guards are not additive
+
+Protocol 70 gates the helm-to-supervisor Stop guard behavior. Although the guard fields have decode defaults and keep
+the empty success shape, the change is not treated as additive.
+
+Why: an older helm would send unrestricted Stop without asking about tabs; treating the change as additive would let
+that older helm close tabs it never received permission to close.
+
+enforced_by: review
+
+### R-R9KTJ: Stop's tabs and its notice
+
+Beyond R-PHXYW (a tab that cannot be closed does not stop the others, and the reply names it): Stop includes
+dead-but-unreaped tabs, attempts the other tabs after one tab's close fails, and returns the unresolved cleanup in
+`SessionStopped.notice`. The GUI shows that notice through its ordinary per-session action result.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/terminal_tabs.rs::stopping_the_agent_closes_a_host_tab_and_its_daemonized_child, review
+
+### R-EJ80N: Teardown waits out a timed-out probe
+
+After a scope probe timed out, teardown waits out the one-minute re-probe interval (R-YR8KD): Stop, Restart, Delete and
+tab close on a session or tab whose scope is recorded (a scoped launch row, or a tab whose host's tag records a scope)
+refuse until it has passed, and the periodic reaping of dead tabs warns on each tick for the same reason. Teardown does
+not probe again for each such request. A retry after the minute probes again and succeeds once the manager answers.
+
+Why: a scope that cannot be checked is an unconfirmed cleanup; probing again for every teardown would cost up to the
+probe's 15 seconds each while the manager stays slow, which is what the minute exists to avoid, and a timed-out probe is
+rare.
+
+enforced_by: test:crates/farhelm-supervisor/src/scope.rs::a_timed_out_probe_is_retried_after_the_interval_not_cached,
+review
+
+### R-HGZ4T: Who may send the environment Delete
+
+The helm sends `ControlMsg::DeleteSessionOrSeal` (protocol 76) only over its full-authority connection; a
+session-authenticated connection's request is refused like a create.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/handlers.rs::restricted_dispatch_refuses_an_off_list_message_and_any_create
+
+### R-Z0BR3: A busy environment
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/handlers.rs::a_delete_that_cannot_get_its_locks_in_time_refuses_and_changes_nothing
+
+### R-YNYEV: Sealed and NotFound answers
+
+A supervisor already sealed answers `Sealed` to any such request, whether or not the session still exists. An unsealed
+one that does not find the session answers `NotFound`, which the helm reads as an earlier attempt having deleted only
+that session.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/handlers.rs::a_missing_session_on_an_unsealed_supervisor_is_not_found,
+test:crates/farhelm-supervisor/src/service/handlers.rs::a_repeat_during_post_seal_cleanup_answers_sealed_at_once,
+test:crates/farhelm-supervisor/src/service/handlers.rs::the_last_sessions_delete_seals_and_refuses_every_new_session_or_run
+
+### R-5HNEH: The seal decision
+
+Beyond R-NE49M (the last session's Delete seals the sandbox, counting sessions still launching or restarting): after
+teardown's read-only preflight, one store transaction counts the other rows in `sessions` and, when there are none, sets
+`supervisor_meta.sealed`. Rows in any state count: a `Launching` row is written before its terminal starts, and a
+Restart keeps its row while its entry is off the in-memory map. A pending reservation with no row is not counted.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/store.rs::the_seal_counts_every_other_row_and_is_written_only_when_none_remain
+
+### R-51R52: A failed seal write
+
+enforced_by: review
+
+### R-7B71B: Concurrent creates
+
+A create holds directory admission until its launch settles, so counting under directory admission means it is either
+counted or refused.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/handlers.rs::a_delete_waits_for_a_create_holding_directory_admission_and_counts_it,
+test:crates/farhelm-supervisor/src/service/handlers.rs::a_delete_waits_for_the_sessions_agent_request_and_counts_what_it_created
+
+### R-S3E58: A non-final Delete
+
+Beyond R-NZZMZ (only the chosen session goes, its checkout discarded rather than trashed): the checkout's last reference
+is renamed into the trash folder for immediate removal and never listed. A checkout another session still uses stays, as
+it does for any Delete.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/handlers.rs::a_delete_with_other_sessions_left_removes_only_that_one_and_counts_the_rest,
+test:crates/farhelm-supervisor/src/service/teardown.rs::environment_deletes_discard_or_abandon_only_a_checkouts_last_reference
+
+### R-BDF96: A final Delete
+
+A teardown failure after the seal becomes the reply's notice: the environment's destruction ends what remains, and the
+sealed supervisor refuses to restart the session.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/handlers.rs::a_teardown_failing_after_the_seal_still_answers_sealed,
+test:crates/farhelm-supervisor/src/service/handlers.rs::the_last_sessions_delete_seals_and_refuses_every_new_session_or_run
+
+### R-0HSCX: Retired Podman cleanup is confirmed or retried
+
+A retired Podman session is one from the old supervisor-outside container model (R-WKW9D). A host without Podman has
+nothing left to remove (R-DVWP3); any other cleanup that is not confirmed keeps the session for retry.
+
+enforced_by: test:crates/farhelm-supervisor/src/container.rs::only_confirmed_absence_releases_the_cleanup_fence,
+test:crates/farhelm/tests/e2e/containerized_sessions.rs::retired_session_delete_keeps_stored_compatibility_and_confirms_absence

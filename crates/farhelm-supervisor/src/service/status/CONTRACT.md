@@ -1,0 +1,458 @@
++++
+summary = "What a session reads as: the ticker's sampled screens (sample-counted, provisional unknown after reload), screen_yolo latch, last_activity_at and last_work_started_at dating, the never-started excerpt, session notifications."
+depends = ["crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/store"]
+implements = ["session-status-row","session-creation","notifications-notices","host-operation-waits","sessions-restart","agent-integration","session-list","durability-and-upgrades","launch-agent-options","harness-omp","terminal-tabs"]
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/service/notifications.rs"
+tag = "move"
+reason = "session notifications (the status kinds they report); to service/status/"
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/service/status.rs"
+tag = "permanent"
+reason = "module file beside its directory"
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/service/ticker.rs"
+tag = "move"
+reason = "the supervisor heartbeat: sampling, capture passes, dead-tab reap; to service/status/"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "size"
+reason = "about 33 consumer rules (status readings, YOLO and trust flags, activity and work-start stamps, the excerpt, notifications on the wire); splitting needs a module redesign"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "share"
+reason = "many one-line consumer rules whose details are short; the summary runs a few points over 23%"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "share"
+reason = "one rule per notification kind with short details; the summary runs a few points over 21%"
++++
+
+# Session status
+
+What the helm, the GUI and the rest of the supervisor may rely on about how a session reads: its sampled status, the
+YOLO and workspace-trust evidence on the screen, the last-activity and work-start stamps, the excerpt a never-started
+launch quotes, and what the listing carries of session notifications. The supervisor's ticker
+(`crates/farhelm-supervisor/src/service/ticker.rs`) takes the samples; `crates/farhelm-supervisor/src/service/status.rs`
+maps them onto replies.
+
+## Summary
+
+**Status readings**
+
+- R-E37RX: A live agent terminal's status comes from periodic samples of its screen text, read by one screen reader per
+  agent kind.
+- R-Q4M6Z: Status sampling never sits on the attach or input path.
+- R-BDDCN: The ticker stores one reading per successful capture and replies only map it; a reading chooses only among
+  the live statuses of a terminal its host reports alive, below the recorded-error and dead-terminal rules.
+- R-XBHY2: The generic reader counts a session's own samples, never elapsed time: three consecutive unchanged samples
+  read idle, anything else live reads running, and it never reads waiting.
+- R-GPJJR: A new launch reads running before its first comparison; a reloaded live terminal reports provisional
+  `unknown` until fresh evidence (exceptions in detail).
+
+**Screen evidence: YOLO and workspace trust**
+
+- R-FFRWB: A run's first definite YOLO footer reading latches `screen_yolo`; later non-YOLO, unrecognized or covered
+  footers cannot clear it, and helms are hinted only when it changes.
+- R-30RW7: The YOLO latch belongs to the run: Rename keeps it, a restart starts it false, and after a supervisor restart
+  it is false until the next definite sample.
+- R-CB51Q: `screen_yolo` is an additive wire bool omitted when false; helm cache merges take the incoming value as
+  given, including a restart's false.
+- R-VJZ1J: The Claude trust-prompt flag starts false on reload or replacement, follows the sampled screen, is shared by
+  renames, hints on change, and is an additive wire bool omitted when false.
+- R-A8HRH: `workspace_trust_prompt` is separate from the Claude-only flag: read through the harness seam independently
+  of status, false by default in old cached snapshots, reset with the run, shared across renames.
+
+**Last activity**
+
+- R-8XQ6X: The ticker dates the work it sees into a persisted `last_activity_at` (session row and wire), which drives
+  the displayed age and the helm's seen/unseen comparison.
+- R-K16QN: `last_activity_at` starts at the session's creation time and is restored verbatim on supervisor restart.
+- R-R1Z4Y: A sample dates activity when it reads working (from change counting only on an actual change) or when waiting
+  begins; a question that stays on screen and an idle reading never do.
+- R-MENA7: As with work starts, the first sample that establishes a run's baseline never dates activity.
+- R-RRR6Z: `last_activity_at` advances only when the dated sample is at least a minute newer than the stored value.
+- R-QRGDS: A published activity value is always the time of the sample that observed it, never the time it was
+  published.
+- R-2Y4WV: Activity writes never move backwards, in SQL or in memory; a lost write costs only age precision after
+  restart.
+- R-88N50: A still-working session's shown age can lag by about two minutes plus sampler overrun; idle, waiting and
+  ended rows and the unseen dot are not delayed (accepted).
+- R-XK4BD: Activity held but not yet published when the supervisor stops is lost; the reloaded stamp can trail the last
+  observed activity by about two minutes (accepted).
+- R-G369D: A question asked within a minute of the last working stamp keeps that older stamp (accepted).
+
+**Work-start ordering**
+
+- R-YV3H2: `last_work_started_at` advances when a reading moves a session from idle or waiting to working, or from idle
+  or working to waiting.
+- R-89R2Z: Both sides of a work-start transition are readings of the same run; the first informative sample is only a
+  baseline, and a "can't tell" sample keeps it.
+- R-5TQY9: A new session's work-start key starts at its creation time in milliseconds.
+- R-E9Y4G: Work-start keys are epoch milliseconds allocated monotonically per supervisor, seeded from the greatest
+  loaded key; each start reserves `max(now_ms, previous + 1)`, saturating.
+- R-P5TXB: Across supervisors work-start order rests only on wall clocks and the helm's tie-breakers; no distributed
+  causality is claimed (accepted).
+- R-AY3K9: Rename shares the sampler state and work-start key; an explicit restart keeps the accepted work-start history
+  with fresh transition evidence; neither promotes the session on its own.
+- R-0MHPH: The badge and the ordering use the same reading, but while a lifecycle operation holds the session the badge
+  can show it before the ordering key is written (accepted).
+
+**The never-started excerpt**
+
+- R-J2H06: The excerpt follows Farhelm's diagnosis in the durable error detail with lines joined by `|`, and the
+  separators count toward its 500-byte bound.
+- R-NB4RF: The excerpt quotes only this launch's host's visible screen, and only after the host's exit record has been
+  processed.
+- R-HD3P3: Only the background observer and an already-dead Stop request the excerpt, after proving the never-started
+  shape; session lists and a live Stop never quote.
+- R-32XBD: After a Restart, lines from earlier runs can appear in the excerpt if the terminal grew before the failure
+  (known gap).
+
+**Notifications on the wire**
+
+- R-DDMCR: The listing carries a session's last 10 notifications as sequence, time, text and an additive `resolved`
+  bool; kind and launch generation never go on the wire.
+- R-XWYAY: A Podman cleanup failure that reports different containers updates its launch's warning with a new sequence.
+
+## Rules
+
+### R-E37RX: Status comes from sampled screens
+
+Beyond R-HSP22 (status is a best-effort reading of the agent's screen, one reader per agent type): the samples are taken
+periodically from each live agent terminal's visible screen, as its emulator's screen text in Farhelm's screen-text
+format (the format the captured agent screens under `crates/farhelm-supervisor/tests/fixtures/screens/` share), and read
+by the agent kind's screen reader in `crates/farhelm-supervisor/src/agent_kind/screen_reader.rs`.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/ticker.rs::a_prompt_on_a_real_terminal_classifies_waiting_through_the_sampler,
+test:crates/farhelm-supervisor/src/service/ticker.rs::a_busy_terminal_classifies_running_and_a_quiet_one_decays_to_idle
+
+### R-Q4M6Z: Sampling stays off the input path
+
+Beyond R-4MQ7F (status detection never gates or delays the user's interaction with the terminal): sampling must never
+sit on the attach or input path, so a saturated sampler cannot hold up a request.
+
+Why: R-4MQ7F forbids status from gating interaction.
+
+enforced_by: test:crates/farhelm-supervisor/src/service/ticker.rs::a_saturated_sampler_cannot_delay_a_request, review
+
+### R-BDDCN: One stored reading, below the lifecycle rules
+
+Beyond R-GK71Z (a reader never creates lifecycle state): the supervisor's own ticker takes the samples and stores one
+reading per successful capture; replies only map the stored reading. Classification sits below the recorded-error and
+dead-terminal rules, so a reading only chooses among the live statuses of a terminal its terminal host reports alive.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/status.rs::classification_precedence_between_live_probing_and_the_recorded_outcome,
+test:crates/farhelm-supervisor/src/service/status.rs::a_dead_terminal_is_never_reported_waiting_on_its_last_screen
+
+### R-XBHY2: The generic reader counts samples
+
+Beyond R-H041Z (the generic reader: running on change, idle after consecutive unchanged samples, never waiting): the
+count is three consecutive unchanged samples of the session's own, not elapsed time. Anything else live reads running,
+and it never reads waiting, since a blocked agent and a finished one are equally quiet.
+
+Why: the sampler works through live terminals on a budgeted round robin, so a session's real sampling period grows with
+the fleet; any wall-clock window would eventually report a continuously working agent as idle because the host was busy.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/status.rs::the_quiet_sample_threshold_decides_running_from_idle_at_both_edges,
+test:crates/farhelm-supervisor/src/service/status.rs::a_session_that_changes_at_every_sample_stays_running_at_any_cadence,
+test:crates/farhelm-supervisor/src/service/ticker.rs::a_busy_terminal_stays_running_when_the_rotation_samples_it_rarely
+
+### R-GPJJR: Before the first comparison
+
+A new launch reads running before its first comparison. A reloaded live terminal instead reports provisional `unknown`
+until a changed screen, a reading from recognized content, or three quiet comparisons give fresh status evidence, so a
+recognized idle prompt ends the gap on its first sample.
+
+Exceptions: a recognized waiting prompt is reported at once, and dead-terminal and recorded-error outcomes bypass the
+provisional state. What the helm shows for a provisional `unknown` is R-PR742.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/status.rs::a_session_that_has_not_been_watched_twice_is_running_rather_than_idle,
+test:crates/farhelm-supervisor/src/service/status.rs::a_reloaded_live_pane_waits_for_status_evidence,
+test:crates/farhelm-supervisor/src/service/ticker.rs::cant_tell_screens_do_not_end_the_startup_gap_but_a_recognized_one_does
+
+### R-FFRWB: The YOLO latch
+
+Beyond R-P951M (YOLO screen evidence holds for the run): the launch-harness reader returns an optional bool. The first
+definite YOLO reading of a run latches `ActivitySample::screen_yolo` to true, and connected helms are hinted only when
+that value changes. Later non-YOLO readings, unrecognized modes and covered footers cannot clear it.
+
+Why: restoring a safer shield would risk leaving it there if a later switch back to YOLO went unnoticed.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/ticker.rs::permission_evidence_reaches_replies_and_resets_with_the_run
+
+### R-30RW7: The latch lives in the run's sample cell
+
+Beyond R-P951M (a new run starts with no evidence): the latch is held in the run's activity sample cell. Rename shares
+that cell, so it keeps the latch; a restart replaces it. After a supervisor restart the value is false until the next
+definite sample.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/ticker.rs::permission_evidence_reaches_replies_and_resets_with_the_run,
+test:crates/farhelm-supervisor/src/service/core.rs::a_renamed_entry_shares_the_runs_cells_with_the_entry_it_replaces
+
+### R-CB51Q: `screen_yolo` on the wire
+
+The shared `entry_info` builder publishes the latch as an additive bool that is omitted when false. Helm cache merges
+take the incoming value as given, with no sticky merge on the helm side, including the false a supervisor restart
+produces.
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::screen_yolo_is_additive_and_false_is_omitted, review
+
+### R-VJZ1J: The Claude trust-prompt flag
+
+The supervisor's Claude trust-prompt flag starts false on reload or replacement, then follows the sampled screen. It
+lives in the run's sample cell, so renames share it. Its transitions publish a sessions-changed hint.
+`SessionInfo.claude_trust_prompt` defaults false and is omitted from the wire when false. Listing and rename read the
+same sample cell.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/ticker.rs::trust_evidence_reaches_replies_and_resets_with_the_run,
+test:crates/farhelm-supervisor/src/service/core.rs::a_renamed_entry_shares_the_runs_cells_with_the_entry_it_replaces,
+test:crates/farhelm-proto/src/lib.rs::workspace_trust_hint_defaults_off_and_roundtrips_independently
+
+### R-A8HRH: The workspace-trust flag
+
+Beyond R-T9ZDC (older stored snapshots default the hint evidence to absent; the legacy Claude hint stays Claude-only):
+`SessionInfo.workspace_trust_prompt` is a separate flag from the retained Claude-only one. The ticker reads workspace
+trust through the harness integration seam, independently of its activity reading. The flag defaults false in older
+cached snapshots, resets with the run, and shares the existing activity cell across renames. The GUI attributes the
+shared flag to the session's structured launch, which decides whose hint to show.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/ticker.rs::trust_evidence_reaches_replies_and_resets_with_the_run,
+test:crates/farhelm-proto/src/lib.rs::workspace_trust_hint_defaults_off_and_roundtrips_independently, review
+
+### R-8XQ6X: `last_activity_at` is dated by the ticker
+
+Beyond R-8V78A (last active drives the age and the unseen comparison): the same ticker that samples for status dates the
+work it sees into a `last_activity_at` column on the session row and onto the wire. Persisting it does not contradict
+the rule that liveness is never persisted.
+
+Why: a status is a claim about now and rots the instant the process it describes moves on, while this is a claim about a
+past instant that the passage of time cannot falsify.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/session_lifecycle.rs::a_session_dates_its_activity_to_creation_and_output_moves_it,
+test:crates/farhelm-supervisor/src/service/ticker.rs::a_sampling_pass_dates_a_changing_terminal_and_leaves_a_still_one_alone
+
+### R-K16QN: Seeded at creation, restored verbatim
+
+Why: a session that has never produced output then has an honest age.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::a_created_session_dates_its_activity_to_creation_everywhere,
+test:crates/farhelm/tests/e2e/session_lifecycle.rs::a_session_dates_its_activity_to_creation_and_output_moves_it
+
+### R-R1Z4Y: Which samples date activity
+
+Beyond R-4WQD3 (last active is the last time the agent was seen working or the moment it started waiting): a working
+reading from recognized content dates activity on every such sample; a working reading from change counting dates it
+only when the screen actually changed, since change counting's working also covers the quiet samples before it decays.
+The sample where waiting begins dates it. A question that stays on screen does not refresh it, and idle never does.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/ticker.rs::work_starts_and_activity_dates_follow_the_reading_transitions,
+test:crates/farhelm-supervisor/src/service/ticker.rs::codex_idle_redraws_neither_date_nor_start_work_but_a_running_title_does,
+test:crates/farhelm-supervisor/src/service/ticker.rs::codex_composer_redraws_do_not_date_a_real_terminal_but_output_does
+
+### R-MENA7: A baseline dates nothing
+
+As with work starts (R-89R2Z).
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/ticker.rs::the_first_sample_is_not_evidence_and_any_change_resets_the_streak,
+review
+
+### R-RRR6Z: The one-minute quantum
+
+The quantum is `ACTIVITY_STAMP_QUANTUM`. Its reason is blast radius rather than resolution (R-N51NF).
+
+Why: without it a single busy session would cause a durable write every two seconds and re-render every connected client
+on every drain.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/ticker.rs::an_observed_change_advances_the_stamp_only_across_the_quantum
+
+### R-QRGDS: The observed time is published
+
+An advance held for a later flush (R-3YG7J) publishes the time of the sample that observed the activity.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/ticker.rs::held_activity_is_published_by_the_flush_once_per_quantum
+
+### R-2Y4WV: Activity never moves backwards
+
+Writes of `last_activity_at` are monotonic in SQL as well as in memory, so a backwards clock step cannot make displayed
+activity younger or undo an unseen observation. A lost write costs age precision after restart until another dated
+sample crosses the quantum, and nothing else.
+
+enforced_by: test:crates/farhelm-supervisor/src/store.rs::record_activity_persists_and_never_moves_backwards,
+test:crates/farhelm-supervisor/src/service/ticker.rs::a_failed_activity_write_leaves_the_in_memory_advance_and_the_pass_standing
+
+### R-88N50: A working session's age can lag
+
+The lag is up to about two quanta, plus the sampler's rotation period beyond its per-tick budget, rather than one,
+because steady drift is held for the fleet-wide flush (R-3YG7J). An idle, waiting or ended row's age, and the unseen dot
+(which only idle rows show), are not delayed.
+
+Accepted gap: the lag is a cost of holding steady drift for one fleet-wide flush, which keeps the UI wake rare at scale
+(R-3YG7J).
+
+enforced_by: review
+
+### R-XK4BD: Held activity is lost on stop
+
+Held advances the supervisor never published before it stopped are lost: the reloaded stamp can trail the last observed
+activity by up to about two quanta.
+
+Accepted gap: this is the other cost of holding steady drift for one fleet-wide flush (R-3YG7J); a lost advance costs
+age precision after restart and nothing else.
+
+enforced_by: review
+
+### R-G369D: The quantum applies to waiting too
+
+The same quantum applies to the moment waiting begins, so a question asked within a minute of the last working stamp
+keeps that older stamp.
+
+Why: no user distinguishes two sessions whose last output was twenty seconds apart.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/ticker.rs::an_observed_change_advances_the_stamp_only_across_the_quantum,
+review
+
+### R-YV3H2: What advances the work-start key
+
+Beyond R-8TS0Q (the list promotes a session that starts working or starts waiting): the ticker advances
+`last_work_started_at`, separately from last activity, when a sample's reading moves a session from idle or waiting to
+working, or from idle or working to waiting.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/ticker.rs::work_starts_and_activity_dates_follow_the_reading_transitions,
+test:crates/farhelm-supervisor/src/service/ticker.rs::waiting_to_running_sample_persists_the_authoritative_work_start
+
+### R-89R2Z: Transitions within one run
+
+Beyond R-EW78F (a restart does not make a long-standing question read as new): both sides of a transition must be
+readings of the same run's samples. The first sample that says something about the agent establishes the baseline and
+advances nothing. A "can't tell" sample keeps the baseline.
+
+Why: this stops a question that has been on screen for hours from jumping to the top and reading "just now" after a
+supervisor or session restart.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/ticker.rs::work_starts_and_activity_dates_follow_the_reading_transitions,
+test:crates/farhelm-supervisor/src/service/ticker.rs::stale_generation_work_observations_are_discarded_before_allocation,
+review
+
+### R-5TQY9: A new session's work-start key
+
+enforced_by: review
+
+### R-E9Y4G: Work-start keys are monotonic per supervisor
+
+The key is milliseconds since the epoch, but allocation is supervisor-local monotonic state rather than a bare clock
+read: startup seeds it to the greatest effective key across every loaded row, ended rows included, and a start reserves
+`max(now_ms, previous + 1)` with saturation.
+
+Why: this orders same-millisecond bursts and survives a backward clock step on one supervisor.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/ticker.rs::work_start_allocator_is_seeded_and_monotonic_across_clock_steps,
+test:crates/farhelm-supervisor/src/service/ticker.rs::work_start_allocator_reloads_the_persisted_maximum
+
+### R-P5TXB: No causality across supervisors
+
+Separate supervisors have only their wall clocks and the helm's deterministic creation, id and host tie-breakers; this
+does not claim distributed causality across skewed hosts.
+
+enforced_by: review
+
+### R-AY3K9: Rename and restart keep the work-start history
+
+Rename shares the same sampler state and work-start key. An explicit restart keeps the session's accepted work-start
+history, including a pending key from a failed write, and starts fresh transition evidence for the new run.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::a_renamed_entry_shares_the_runs_cells_with_the_entry_it_replaces,
+test:crates/farhelm-supervisor/src/service/core.rs::a_relaunch_resets_the_activity_sample_rather_than_inheriting_the_dead_runs_screen,
+review
+
+### R-0MHPH: The badge can run ahead of the ordering key
+
+While the session is held, the work start waits for a later visit (R-WDXRG).
+
+enforced_by: review
+
+### R-J2H06: The excerpt's form
+
+The excerpt follows Farhelm's diagnosis in the existing durable error detail, with `|` between lines; the separators
+count toward the 500-byte bound.
+
+Why: the existing peer-text escaping in the badge and tooltip would otherwise turn framing newlines into visible
+control-character escapes.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/launch_artifacts.rs::launch_excerpt_reduction_bounds_sanitized_nonblank_lines
+
+### R-NB4RF: The excerpt quotes this launch's host only
+
+Each terminal host runs one child, so the excerpt quotes the visible screen of this launch's host, and only after the
+host's exit record has been processed, which follows the child's drained output.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_never_started_host_launch_quotes_the_emulators_screen,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_stop_before_the_exit_record_records_no_launch_failure
+
+### R-HD3P3: Who asks for the excerpt
+
+Only the background observer and an already-dead Stop classification request the quote, and only after proving the shape
+of a never-started launch (an unconsumed spec and no sentinel evidence). The Stop waits briefly for the exit record
+first and otherwise quotes nothing. Session lists never quote, and a live Stop never quotes. The excerpt leaves reboot
+and shim-reached classifications unchanged.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_stop_classifies_a_host_launch_from_its_exit_record,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_stop_before_the_exit_record_records_no_launch_failure,
+review
+
+### R-32XBD: Earlier runs' lines in the excerpt
+
+Restart seeds the new host with the terminal history it recovered from the same session, above a blank screen. If the
+terminal grows before the failure, it can bring lines from earlier runs into view, where they can appear in the quote.
+
+enforced_by: review
+
+### R-DDMCR: Notifications on the wire
+
+The listing carries the last 10 on `SessionInfo::notifications` as sequence number, time, text and an additive
+`resolved` bool (false is omitted and is the decode default). Kind and generation stay private to the store and the
+supervisor's in-memory notification snapshot. The field is additive with a decode default, so an older helm shows no
+bell and an older supervisor sends none, with no protocol bump.
+
+Why: an enum on `SessionInfo` that a newer supervisor extended would make the whole record fail to decode in an older
+helm, which drops a session it cannot decode.
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::notification_resolution_is_an_additive_wire_flag,
+test:crates/farhelm-supervisor/src/store.rs::session_notifications_cap_once_per_launch_and_follow_the_session, review
+
+### R-XWYAY: A new Podman report gets a new sequence
+
+Beyond R-0NRH2 (a later cleanup failure reporting different containers updates the warning and makes it unread again):
+the update carries a new sequence number.
+
+Why: so the helm does not hide it behind read or cleared marks on the previous report.
+
+enforced_by: test:crates/farhelm/tests/e2e/scoped_podman.rs::failed_podman_stop_warns_without_failing_stop_or_tab_close

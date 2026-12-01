@@ -1,0 +1,420 @@
++++
+summary = "The Supervisor state and its lifecycle verbs, plus report admission: create (bounds, seal, working-directory permission), plain Restart resumes (with exceptions), Restart with, named starts, custom-agent admission, prompt delivery, terminal_missing; per-harness stateful report admission (Codex, Grok, OMP), the shared positional admission and the process-pin judge."
+depends = ["crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/checkouts/trash","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/installation","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/status","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store"]
+implements = ["session-creation","sessions-lifecycle","sessions-restart","environments-sandbox-sessions","agent-cli-core","destructive-consent","host-operation-waits","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-custom","sessions-delete","checkouts-trash","harness-goose","terminal-tabs","process-cleanup","durability-and-upgrades","notifications-notices","agent-cli-launch","agent-integration"]
+mixed = ["crates/farhelm-supervisor/src/service/core"]
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/service/core.rs"
+tag = "permanent"
+reason = "module file beside its directory"
+
+[[owns]]
+path = "crates/farhelm/tests/e2e/restart_with_resume.rs"
+tag = "permanent"
+reason = "process-level test of this module through the real farhelm binary; stays in the CLI crate's tests"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "size"
+reason = "about 35 consumer rules across create admission, the seal, restart offers, Restart with, named starts and prompt delivery; splitting needs a module redesign"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "share"
+reason = "many one-line wire and refusal rules whose details are only their fields and tests"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "size"
+reason = "about 75 report-admission and restart rules, most of them per-harness admission (Codex, Grok, Muse, OMP) living in core until a harness module or crate takes it"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "share"
+reason = "many atomic admission rules whose details are short; the summary runs well over 28%"
++++
+
+# Supervisor lifecycle verbs
+
+What the rest of the supervisor, the helm and agents in sessions may rely on from the supervisor's lifecycle verbs: what
+create, Restart, Restart with and a tab open admit or refuse, what a restart offer means, named starts, and the dormant
+running-agent prompt, and how a starting supervisor tells a holder of its state directory on its way out from one
+serving. The product promises behind them are in the session-creation, sessions-restart and harness parts; how report
+admission decides is in this module's `INTERNALS.md`.
+
+## Summary
+
+**Admitting create, Restart and tab open**
+
+- R-RASGT: Create, Restart and tab open check search permission on the working directory as the host's user before
+  starting; the refusal names the folder and a refused create adds no session.
+- R-7DQPY: If permissions change after that check, the host can still fail to enter the directory and reports its own
+  launch error (known gap).
+- R-3J0VK: Every create that would launch, Restart, Restart with and tab open check the seal and refuse with
+  `ErrorKind::Sealed`, which means nothing was created (list in detail; a replay that only answers is R-KY294).
+- R-KY294: A replay that only answers an existing session still answers on a sealed supervisor.
+- R-HS1AQ: `SessionList.sealed` carries the seal on every listing, because the hello is sent only once per connection.
+- R-AR07K: The 64 KiB create bound counts the launch as its stored JSON (escapes and field names count), slightly
+  stricter than the typed text; Restart with applies the same bound.
+- R-D2NYC: A leading `~/` executable (after the wrapper prefix) must be expandable before create or retry allocates a
+  checkout or Restart stops the agent; spawn applies the same expansion.
+- R-8637G: Only a full-authority create or restart request can opt in to writing the Grok and Antigravity hook files.
+- R-1F0W7: A pending first attempt is relaunched only from its stored row and only if its launch, its folder (after `~`
+  expansion) and, when the retry gives one, its title agree with the retry's; otherwise the retry is refused with
+  `Conflict`.
+
+**Plain Restart resumes (with exceptions)**
+
+- R-JB9SF: Plain Restart resumes the session's own conversation (exceptions in detail); the agent relay has no selector
+  for a different conversation.
+- R-F9K19: `RestartOffer` is `resume` when the captured conversation can fill the resume command, else `not_captured`,
+  `no_conversation_reporting` or `no_resume_command` (meanings in detail).
+- R-28TJF: The `resume` offer keeps its spelling, because agents in running sessions read it.
+- R-8J5JV: A restart whose current offer is not `resume` is refused with a `Conflict` naming the reason, before anything
+  is stopped (named Restart with bypasses the captured-target offer: R-RG0ME).
+- R-AB6EZ: A resume command must contain `{conversation}`; a legacy session that stored one without it keeps it, but it
+  is never run.
+- R-CMP9H: Ordinary restarts keep the captured identity, its source and its ownership version; only the OMP
+  launch-provenance columns clear.
+- R-W4EKP: Plain Restart and capture use the saved custom-agent launch, even after the helm edits or deletes its
+  registration.
+- R-JVJKA: The Claude saved-transcript check assumes the supervisor sees Claude's filesystem; a home-remapping wrapper
+  or Claude's own retention cleanup makes Restart start fresh (known gap; see R-KFY26).
+- R-NMG3V: `SessionInfo::terminal_missing` is set when the supervisor holds no agent terminal or its host is known gone;
+  an unreadable terminal, or an exited agent whose terminal holds output, keeps it clear.
+
+**Restart with**
+
+- R-QN0AS: `RestartSession` optionally carries `with`, the replacement launch; the exact-version handshake refuses an
+  older peer that would ignore it.
+- R-VE4WN: The replacement launch is validated as create does, then, before destructive work, checked against the stored
+  launch and the current `Resume` offer (what named Restart with bypasses is R-RG0ME).
+- R-PHAQ3: Restart with publishes the new session entry, listing and reply (restart offer included) from the replacement
+  launch and its snapshot.
+- R-C0AHZ: Only a definitive relaunch failure (nothing outside the database left running) restores the previous launch;
+  every other outcome keeps the replacement.
+- R-E8RX5: Restart with is the only exception to the create-time immutability of a session's launch.
+
+**Named starts**
+
+- R-FKKYZ: Before admission a named start's agent-only eligibility, raw selector and bounded executable argv are
+  validated, with one whole Farhelm argument slot, no unfilled conversation slot and no placeholder program.
+- R-RG0ME: Named Restart with requires a stored resume command and bypasses only the captured-target offer, the legacy
+  Codex refusal, locator filling and report-only target verification.
+- R-K2W85: A named create uses the Resume hook phase and runs the transient argv while saving the ordinary launch.
+- R-QK7WW: A new managed checkout refuses a named start before its recovery encodings are involved.
+- R-TM4A8: Both the launch and the transient serialized inputs count toward the existing request bounds.
+- R-K6R66: The agent create request's named selector is protocol-gated, so an older peer cannot silently start the wrong
+  conversation.
+
+**Running-agent prompt delivery (dormant)**
+
+- R-BWH48: (Dormant) `PromptSession` is a supervisor-owned mutation, so losing the requesting connection does not cancel
+  a paste midway.
+- R-5AZYG: (Dormant) Prompt delivery holds the target's lifecycle claim through the last send and needs a live agent
+  terminal reading Running or Idle.
+- R-ZD519: (Dormant) Delivery is one bracketed paste then the submit bytes, as two confirmed sends without taking over a
+  viewer, and is refused unless the emulator records bracketed paste on.
+- R-E4NJS: (Dormant) Prompts have no queue, receipt store or idempotency key; a lost or failed reply may follow partial
+  or complete input, so a retry is a new send.
+- R-76E2N: Ordinary attached-client typing is never status-gated; the status check belongs only to the agent-requested
+  prompt.
+
+**Claiming the state directory**
+
+- R-SKQ6W: A new supervisor's state-directory claim treats a connection dropped before the hello as a holder on its way
+  out, not one serving.
+
+## Rules
+
+### R-RASGT: Working-directory admission
+
+Before starting a terminal, Create, Restart and tab open check that the host's effective user has search permission for
+the working directory. On failure they refuse, and the refusal names the folder. A create refused by this check adds no
+session.
+
+enforced_by: test:crates/farhelm/tests/e2e/launch_sentinel_error_status.rs::create_refuses_a_directory_it_cannot_enter,
+test:crates/farhelm/tests/e2e/terminal_tabs.rs::a_tab_refuses_a_directory_it_cannot_enter, review
+
+### R-7DQPY: The permission check is point-in-time
+
+The admission check of R-RASGT is a point-in-time check. If permissions change after it, the host can still fail to
+enter the working directory, and then reports its own launch error.
+
+enforced_by: review
+
+### R-3J0VK: Where the seal is checked
+
+Beyond R-GF2WF (a sealed sandbox refuses every new session and run): the seal is checked with `ErrorKind::Sealed`, which
+on its own says nothing was created. A sealed refusal records nothing, so `create_unaccepted`, which needs a durable
+refusal record, stays false. It is checked:
+
+- at the top of `create_session_admitted`, after reservation resolution, which every create passes through: the helm's
+  own create, Replace's replacement, agent spawns and creates, a keyed retry that would launch, and managed-checkout
+  recovery, whose inspect-only path offers no recovery on a sealed supervisor;
+- at Restart and Restart with, after their lifecycle claim;
+- at a tab open, after its lifecycle claim.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/handlers.rs::the_last_sessions_delete_seals_and_refuses_every_new_session_or_run,
+test:crates/farhelm-supervisor/src/service/handlers.rs::a_create_retry_after_the_seal_is_refused,
+test:crates/farhelm-supervisor/src/service/handlers.rs::recovering_an_accepted_checkout_launch_after_the_seal_is_refused,
+review
+
+### R-KY294: Replays still answer when sealed
+
+A keyed replay that only answers an existing session still answers on a sealed supervisor; only work that would launch
+is refused.
+
+enforced_by: review
+
+### R-HS1AQ: Every listing carries the seal
+
+Beyond R-3XMAB (a sealed sandbox reports the seal in every session listing): the field is `SessionList.sealed`.
+
+Why: the hello is sent once per connection.
+
+enforced_by: test:crates/farhelm-supervisor/src/service/handlers.rs::the_seal_outlives_a_supervisor_restart,
+test:crates/farhelm-supervisor/src/service/handlers.rs::a_sealed_supervisor_reports_the_seal_even_when_its_listing_fails
+
+### R-AR07K: How the create bound counts
+
+Beyond R-34SJ0 (create text must fit in 64 KiB): the bound counts the launch as the JSON it is stored and fingerprinted
+as, so quotes and backslashes in a command count twice and the field names count too. This is slightly stricter than
+counting the text the user typed (accepted). Restart with applies the same bound to its replacement launch.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/handlers.rs::an_oversized_resume_command_is_refused_before_anything_is_stored,
+review
+
+### R-D2NYC: A home-relative executable is checked before anything is allocated or stopped
+
+The supervisor checks that a leading `~/` at the executable slot after the wrapper prefix can expand before create or
+retry allocates a checkout or Restart stops the running agent. Spawn applies that same expansion.
+
+enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::create_refuses_unexpandable_wrapped_custom_program,
+test:crates/farhelm/tests/e2e/hook_identity.rs::custom_agent_resolves_home_relative_command_with_and_without_a_wrapper,
+review
+
+### R-8637G: Who may opt in to hook files
+
+Only a full-authority create or restart request can opt in to writing the Grok and Antigravity hook files.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/persistent_hooks.rs::persistent_hook_install_respects_consent_and_host_opt_out,
+review
+
+### R-1F0W7: A keyed retry relaunches only what it agrees with
+
+Beyond R-WS66A (keyed creates are judged by what they resolve to now): every attempt resolves afresh and the helm keeps
+no record of a key. A create the first attempt left pending is still relaunched from its stored row (`validate_retry`),
+never from the retry's resolution, and only when launches, folders and titles agree; a stored one that differs is
+refused as a `Conflict`. The folder is compared after `~` expansion; a title the retry leaves out is not compared.
+
+Why: under a request fingerprint the helm approved and YOLO-checked the retry's launch, folder and title, so a differing
+stored launch would run unseen.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::an_agent_retry_whose_launch_changed_is_not_relaunched_from_the_recorded_one,
+test:crates/farhelm-supervisor/src/service/core.rs::a_retry_whose_directory_was_repointed_is_refused_rather_than_relaunched
+
+### R-JB9SF: Plain Restart resumes the session's own conversation
+
+Beyond R-75ND8 (Restart resumes the session's own conversation): the agent relay has no selector for a different
+conversation. The exceptions are named Restart with (R-RG0ME) and a Claude Restart whose reported transcript does not
+exist, which runs the start command instead (R-0ZB62, R-KFY26) unless that start command fails the pre-stop checks
+(R-3NW63).
+
+enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::a_restart_runs_the_filled_resume_command, review
+
+### R-F9K19: What a restart offer says
+
+`RestartOffer` is `resume` when the supervisor can fill the session's resume command with a captured conversation it
+accepts. Otherwise it names why it cannot:
+
+- `not_captured`: an agent type that reports conversations but has no usable identity (nothing reported yet, an identity
+  from before ownership proofs, a Pi or OMP file that no longer matches);
+- `no_conversation_reporting`: a session with no integration at all;
+- `no_resume_command`: a launch with no stored resume command: a command launch that declared an agent type without
+  opting into Resume, or an older agent launch from before resume commands were stored.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::the_restart_offer_reflects_exactly_what_could_honestly_be_run
+
+### R-28TJF: The `resume` spelling is fixed
+
+The reason values replaced `fresh_only` and `fallback_template` (history).
+
+Why: agents in running sessions read the value.
+
+enforced_by: review
+
+### R-8J5JV: A restart without a `resume` offer is refused first
+
+enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::only_a_resume_offer_relaunches,
+test:crates/farhelm/tests/e2e/restart_with_resume.rs::restart_with_refuses_a_non_resume_offer_without_changing_settings
+
+### R-AB6EZ: Resume commands carry `{conversation}`
+
+No new session can carry a placeholder-free resume command.
+
+enforced_by: review
+
+### R-CMP9H: What an ordinary restart keeps
+
+Why: the OMP provenance columns describe the launch, not the conversation.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::a_resume_relaunch_keeps_the_identity_the_agent_reported,
+test:crates/farhelm-supervisor/src/store.rs::relaunch_clears_omp_provenance_when_the_publish_lands_nothing
+
+### R-W4EKP: Plain Restart uses the saved custom launch
+
+Beyond R-H4WEE (existing launches keep their commands and capabilities when a registration changes): plain Restart and
+capture run from the launch the supervisor saved, not from the helm's current registration, even after the helm edits or
+deletes that registration.
+
+enforced_by: review
+
+### R-JVJKA: The saved-transcript check and Claude's filesystem
+
+Beyond R-KFY26 (a missing Claude transcript starts fresh): the check (R-0ZB62) assumes the supervisor sees Claude's
+filesystem. A wrapper that gives Claude a different view of its home while keeping its process ancestry visible would
+make every Restart of a saved conversation start fresh. A transcript Claude's own retention cleanup removed starts fresh
+too, where Claude would have printed an error.
+
+enforced_by: review
+
+### R-NMG3V: `terminal_missing`
+
+A Restart reply describes the terminal published for the new run.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/status.rs::listing_marks_a_gone_terminal_missing_even_if_its_handle_is_retained,
+test:crates/farhelm/tests/e2e/host_terminals.rs::terminal_availability_follows_the_published_host_across_restart
+
+### R-QN0AS: `RestartSession` carries the replacement launch
+
+Why: a peer that ignored `with` would relaunch with the old settings and still report success.
+
+enforced_by: review
+
+### R-VE4WN: Validating the replacement launch
+
+The supervisor validates the launch exactly as create does before it looks the session up. Then, before destructive
+work, it checks it against the stored launch (same launch kind and agent type, a resume command, no legacy session) and
+the current `Resume` offer, and fills the new resume command with the captured conversation. Named Restart with bypasses
+the captured-target offer and locator filling (R-RG0ME).
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::restart_with_keeps_kind_and_type_and_needs_a_resume_command,
+test:crates/farhelm-supervisor/src/service/core.rs::restart_with_refuses_create_check_failures_before_lookup,
+test:crates/farhelm/tests/e2e/restart_with_resume.rs::restart_with_refuses_a_harness_mismatch,
+test:crates/farhelm/tests/e2e/restart_with_resume.rs::restart_with_refuses_a_launch_kind_change_without_changing_settings
+
+### R-PHAQ3: Restart with publishes the replacement
+
+enforced_by:
+test:crates/farhelm/tests/e2e/restart_with_resume.rs::restart_with_claude_yolo_updates_live_and_future_restarts, review
+
+### R-C0AHZ: Which launch survives a failed Restart with
+
+A definitive relaunch failure restores the previous launch with the rest of the previous run. Every other outcome keeps
+the replacement, because its process has started or may have: a relaunch that published its new process and then hit a
+cleanup or reply error, an ambiguous failure left for reload to reconcile, and a crash after the generation opened. The
+entry a failed relaunch republishes describes whichever launch the row then holds. A later restart uses the stored
+launch.
+
+enforced_by: test:crates/farhelm/tests/e2e/host_relaunches.rs::a_refused_restart_with_keeps_the_previous_launch,
+test:crates/farhelm/tests/e2e/host_relaunches.rs::an_interrupted_restart_with_keeps_its_launch_through_the_next_start,
+test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_with_whose_confirmation_fails_keeps_its_launch
+
+### R-E8RX5: A session's launch is otherwise immutable
+
+enforced_by: review
+
+### R-FKKYZ: Validating a named start
+
+The start-shape check is shared with ordinary starts.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::named_start_refuses_unsupported_destinations_and_commands,
+test:crates/farhelm/tests/e2e/restart_with_resume.rs::named_restart_with_refuses_malformed_argv_without_stopping_the_old_run
+
+### R-RG0ME: What a named Restart with bypasses
+
+Launch kind and harness, directory identity, stop consent and lifecycle claims still apply.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/restart_with_resume.rs::named_restart_with_uses_the_requested_target_and_only_reports_capture_it,
+review
+
+### R-K2W85: A named create saves the ordinary launch
+
+The transient argv is never saved as the session's launch.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/restart_with_resume.rs::named_create_runs_once_and_reports_identity_without_changing_saved_launch
+
+### R-QK7WW: Managed checkouts refuse named starts
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::named_start_refuses_unsupported_destinations_and_commands
+
+### R-TM4A8: Named starts and the request bounds
+
+The bound is the 64 KiB create bound (R-AR07K).
+
+enforced_by: review
+
+### R-K6R66: The named selector is protocol-gated
+
+An older peer would ignore the selector.
+
+enforced_by: review
+
+### R-BWH48: A prompt survives its requester's connection
+
+Delivery runs from the paste's opening marker to its submit.
+
+enforced_by: review
+
+### R-5AZYG: When a prompt may be delivered
+
+`PromptSession` takes the target's lifecycle claim through the final confirmed send and reads its stored activity
+synchronously.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::prompt_delivery_preserves_paste_bytes_and_submits_idle_and_working_agents,
+review
+
+### R-ZD519: How a prompt is typed
+
+Delivery writes to the session's agent terminal through its runtime: one bracketed paste, then the per-kind submit
+bytes, as two confirmed sends. Its internal bounded chunking keeps one opening and one closing paste marker around the
+whole message. The terminal's emulator must have caught up with its host and record the program's bracketed paste mode
+as on; otherwise delivery is refused.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::prompt_delivery_preserves_paste_bytes_and_submits_idle_and_working_agents,
+test:crates/farhelm-supervisor/src/service/core.rs::prompt_delivery_refuses_live_programs_with_paste_mode_off,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_prompt_to_a_host_agent_is_gated_on_its_paste_mode,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_prompt_waits_for_a_recovered_host_terminal_to_catch_up
+
+### R-E4NJS: No prompt queue or idempotency
+
+enforced_by: review
+
+### R-76E2N: Typing is never gated
+
+enforced_by: review
+
+### R-SKQ6W: A holder that drops connections is on its way out
+
+The claim also treats a connection dropped before the hello as a holder on its way out, not as one serving, for whatever
+starts a supervisor without the desktop app's wait for a stopped predecessor to finish exiting.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::a_waiting_claim_waits_for_a_holder_whose_socket_drops_connections_unanswered,
+test:crates/farhelm-supervisor/src/service/core.rs::a_hello_dropped_by_the_peer_is_told_apart_from_a_refusal
