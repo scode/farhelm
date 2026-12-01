@@ -145,10 +145,10 @@ systemd or SSH substrate ran.
 - `python3 scripts/record-test-run.py --kind development --selection 'workspace doctests' --concurrency '4 doctest threads' -- cargo test --locked --doc --workspace --exclude farhelm-desktop -- --show-output --test-threads=4`
   — preserves doctest coverage separately because nextest does not execute it.
 - `python3 scripts/record-test-run.py --runner nextest --kind development --selection 'terminal host' --concurrency '4 nextest slots; retries 0' -- cargo nextest run -p terminal-host`
-  — the terminal host crate (`crates/terminal-host/`, contract in its `SPEC.md`): real-pty tests of the built
-  `terminal-host` binary (lifecycle, input, resizes, busy and takeover, shutdown, SIGTERM and SIGKILL, the exit while a
-  descendant holds the pty, stuck input on the client's own connection, malformed peers, snapshots and trimming, the
-  child's signals, environment and descriptors, the host's own signal mask, descriptors and command line, terminal
+  — the terminal host crate (`crates/terminal-host/`, contract in `crates/terminal-host/SPEC.md`): real-pty tests of the
+  built `terminal-host` binary (lifecycle, input, resizes, busy and takeover, shutdown, SIGTERM and SIGKILL, the exit
+  while a descendant holds the pty, stuck input on the client's own connection, malformed peers, snapshots and trimming,
+  the child's signals, environment and descriptors, the host's own signal mask, descriptors and command line, terminal
   settings byte-equal to a new pty's with only erase and IUTF8 changed), in-process tests of its event loop (among them
   the order of replies and the stream's first record that clients rely on), golden fixtures of every version-1 frame
   (`tests/golden/v1/`), and property tests of the codec and of the journal against a model. Seconds. Part of the
@@ -1086,13 +1086,27 @@ systemd or SSH substrate ran.
   `AGENTS.md` loading). Run it whenever an instruction file changes or a Markdown heading is renamed or a file moved;
   the self-test when the script changes. Seconds, no network. CI runs it in the dprint job, which, unlike the formatting
   job, also runs for docs-only changes.
+- `python3 -B scripts/spec-for check` — the structural checks of the module spec tree, on the checkout as it stands:
+  module and manifest shape, claims that name tracked files and give each file one owner unless sharing is declared,
+  every file in a `mixed` directory claimed, every `implements` entry, dependency and rule-ID citation resolving,
+  dependencies that respect the tree's visibility, every product part implemented, summaries and detail sections
+  matching one to one with unique IDs, every `enforced_by` target and every path a spec file names existing, budgets
+  held or carrying a recorded allowance, shared contracts at their participants' nearest common module, every bullet of
+  the root `AGENTS.md` "Instructions by path" list parsing, and no citation of the old root specs outside the material
+  allowed to keep one. History words in current rules, code citing a part's rules that its module does not declare, and
+  old-citation allowlist entries whose line no longer exists are warnings (`--warnings` prints them) for the
+  spec-compliance review, never failures. Seconds, no network, nothing compiled. It is a gate, not a judgment call: run
+  it before creating or updating a PR that edits a spec file or manifest, adds, moves or deletes a file, or adds or
+  changes a rule-ID citation, and in every landing round after the careful rebase (`plans/.agents/landing.md`, "A
+  landing round", step 4). CI runs it in the dprint job with the self-test below.
 - `python3 -B scripts/test-spec-for.py` — the self-test of `scripts/spec-for`, the routing tool of the module spec tree
   (each module's contract and internals files, the product parts of the root contract, the shared contracts): the spec
   file grammar, ownership by directory, claims and mixed directories, the resolution order and its two tiers,
-  base-and-head resolution in throwaway git repositories (including a base with no module specs), `--part`, `--map`,
-  `--old`, `new-id`, and every structural check `spec-for check` runs. Seconds, no network, nothing compiled. Run it
-  when the script changes. The rule sets `scripts/spec-for` prints are the input of the spec-compliance review, whose
-  charter is `.agents/spec-compliance-review.md`.
+  base-and-head resolution in throwaway git repositories (including a base with no module specs), routing the retired
+  root specs, `--part`, `--map`, `--old` (citations, obligations split across rules, rules' current files, and the
+  reverse lookup by rule ID), `new-id`, every structural check `spec-for check` runs and its `--warnings PATH` filter.
+  Seconds, no network, nothing compiled. Run it when the script changes. The rule sets `scripts/spec-for` prints are the
+  input of the spec-compliance review, whose charter is `.agents/spec-compliance-review.md`.
 - `cd website && bun install --frozen-lockfile && bun run build` — the docs website (Astro + Starlight) must build; this
   is what catches a page with missing frontmatter, a sidebar slug that names no page, or a broken internal link or
   anchor. Bun is the package manager the Vercel project is configured with, so the lockfile is `bun.lock`; commit it

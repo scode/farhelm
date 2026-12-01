@@ -28,16 +28,16 @@ in synthesis). Suggested bucket: `other`. Confidence: likely.
   `submit` reads `field.text(cx)` as it is at that moment (`:102`) and POSTs `{action: send, answer}` (`:111`) with no
   empty or pending-paste check. The field is made read-only while sending, so the late paste is then dropped by Kit's
   editability check.
-- The SPEC.md change in this commit (`SPEC.md:3758-3760`, "Terminal experience" clipboard bullet) lists the ways a
-  pending field paste is dropped (typing, cursor move, leaving, pasting again) but not a submit overtaking it.
+- The spec change in this commit (the "Terminal experience" clipboard bullet, now R-5W6NH) lists the ways a pending
+  field paste is dropped (typing, cursor move, leaving, pasting again) but not a submit overtaking it.
 
 Fix options: have Farhelm's text input wrapper (`crates/gui/farhelm-gui/src/components/text_input.rs`) track a pending
 paste and hold `Submitted` until it resolves (bounded by the pipe timeout), or drop the pending paste on submit and add
-that case to SPEC.md beside the others.
+that case to R-5W6NH beside the others.
 
 Unverified premise: that with a normally responsive clipboard owner, Enter typed right after Ctrl+V is in practice
 handled before the answer is applied. Not observed; with a slow owner, the case this commit targets, it clearly is.
 Would move to `high` if shown common (for example a password manager or a Ctrl+V Enter habit regularly racing a normal
 clipboard owner).
 
-Possible cover: none known. The SPEC.md clipboard bullet quoted above is adjacent but does not name submit.
+Possible cover: none known. The clipboard rule quoted above (R-5W6NH) is adjacent but does not name submit.

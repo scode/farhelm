@@ -3,7 +3,8 @@
 How to find out what a real, installed agent (`claude`, `codex`, `cursor-agent`, `goose`, `grok`, `muse`, `omp`,
 `opencode`, `pi`) actually does in a terminal: which prompts it shows at start, what a screen looks like, how it reacts
 to a key. Reach for this whenever a claim about an agent's behavior matters and nothing in the repo already proves it,
-rather than trusting SPEC.md, a docs page, or memory of how the agent used to behave. Vendors change their TUIs often.
+rather than trusting a spec rule, a docs page, or memory of how the agent used to behave. Vendors change their TUIs
+often.
 
 NOTE: This is not a test suite and nothing in CI runs it. It drives real programs on this machine's vendor logins, so
 submitting a prompt spends a real turn. Recapturing the supervisor's screen-reader fixtures is a separate, dedicated

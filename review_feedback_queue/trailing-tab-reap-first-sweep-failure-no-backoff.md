@@ -27,8 +27,8 @@ Provenance: trailing review through `dbb153ec`, group g04 (tab close retry; Stop
   per-tick retry is the existing design for this path.
 - A realistic persistent `BeforeEnd` failure: `reap_tab_processes` for a scoped tab whose unit cannot be checked or
   confirmed gone fails the reap (`ScopeKillFailure::Refuse`, `core.rs:14400-14420`).
-- The commit's SPEC_impl.md text ("so a close that keeps failing holds the session's lifecycle claim and a reap slot
-  only that often") and SPEC.md text ("tries again on its own: after a second or two, then less and less often, at most
+- The commit's spec text, now R-P4JPM ("so a close that keeps failing holds the session's lifecycle claim and a reap
+  slot only that often") and R-W9PAV ("tries again on its own: after a second or two, then less and less often, at most
   about a minute apart") are worded for the marked cases, so this is a gap in the throttling rather than a strict spec
   contradiction. The unmarked first-close branch predates the commit.
 

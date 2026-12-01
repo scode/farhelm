@@ -42,10 +42,10 @@ footer after a different editor has already opened", and its test `old_save_and_
 followed by a press on the old frame's control. The commit added the instance check (`TemplatesDialog::is_open_editor`
 through the name field's focus handle) only to Save and Duplicate; Delete already carried its own snapshot. The value a
 stale handler applies is captured from the old editor's frame (for example the radio `value` or the field to add or
-remove) and applied to the new draft, so the new template gets a field or value nobody chose for it. SPEC_impl.md's rule
-is that a handler acts on what the render the user acted on showed ("This is the structural fix for the old GUI's
-largest bug class: an action that ran on state the user was not shown"). How to verify: in leave_tests.rs's setup, open
-one template, `click_before_redraw` on another template's row, then on the first editor's `templates-add-*` or
+remove) and applied to the new draft, so the new template gets a field or value nobody chose for it. The rule (R-DT3YT,
+R-CYFE7) is that a handler acts on what the render the user acted on showed ("This is the structural fix for the old
+GUI's largest bug class: an action that ran on state the user was not shown"). How to verify: in leave_tests.rs's setup,
+open one template, `click_before_redraw` on another template's row, then on the first editor's `templates-add-*` or
 `templates-remove-*` button or a permissions radio, and assert the new editor's draft is unchanged. Fix: give
 `on_editor`/`with_editor` the drawn editor's identity (the name field's focus handle, as the footer now captures it) and
 make them do nothing when `is_open_editor` is false, so every editor control gets the same guard in one place.

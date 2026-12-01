@@ -23,26 +23,26 @@ mpsc, `try_send` goes through `batch_semaphore::try_acquire`, which reads only t
 (tokio-1.54.1 src/sync/batch_semaphore.rs:294; same shape in 1.53.2). `add_permits_locked` (lines 336-376) assigns each
 released permit to a queued waiter and adds to the counter only once the waiter queue is empty. So while any sender is
 parked in `send().await` on the full queue, `try_send` cannot get a freed slot. That holds continuously during a
-scrollback catch-up or a history resend, which SPEC_impl.md line ~2894 itself calls the case where the sender fills its
-writer queue, and most of the time for live output faster than the link. The helm output pause does not relieve this.
-The helm sends `PauseOutput` only when its own per-attachment queue toward the window backs up (SPEC_impl.md
-~2883-2888), not when the supervisor-to-helm link is slow, so a slow ssh link with a fast local window never pauses the
-sender. The hint is therefore not dropped but can be put off indefinitely, and the 2 s debounce cuts its chances tenfold
-compared with the old attempt on every 200 ms mark. The helm own refresh is unaffected, because its ListSessions reply
-waits fairly in the queue, so the backstop poll (`REFRESH_INTERVAL` = 30 s, crates/farhelm-helm/src/manager.rs:171)
-still corrects the list eventually. SPEC_impl.md, the paragraph starting "Version 33 adds a second message" (~3205-3220
-at the tip), says the owed hint is retried "until one is queued". It also says the thirty-second poll, "since version
-95, when hints stopped being dropped, ... covers only a change no hint reports (a bug)". Under a saturated queue that is
-not true, and neither is the hints.rs module doc (lines 53-56) saying that keeping the hint owed "is what lets the helm
-rely on hints and poll rarely". How to verify: read the two tokio functions named above, then the waiting grid send. A
-fix is to have an owing link join the fair queue instead of sampling it: one spawned `send().await` or `reserve()` per
-link, guarded by the owed flag so it stays a single hint. That is the `notify_detached` shape (connection.rs:1128-1147),
-which never blocks the caller. Alternatively, keep the helm poll short while a host hints are being deferred.
-Established from source only; not reproduced or observed in execution.
+scrollback catch-up or a history resend, which R-1ARWD itself calls the case where the sender fills its writer queue,
+and most of the time for live output faster than the link. The helm output pause does not relieve this. The helm sends
+`PauseOutput` only when its own per-attachment queue toward the window backs up (R-9Z1BY), not when the
+supervisor-to-helm link is slow, so a slow ssh link with a fast local window never pauses the sender. The hint is
+therefore not dropped but can be put off indefinitely, and the 2 s debounce cuts its chances tenfold compared with the
+old attempt on every 200 ms mark. The helm own refresh is unaffected, because its ListSessions reply waits fairly in the
+queue, so the backstop poll (`REFRESH_INTERVAL` = 30 s, crates/farhelm-helm/src/manager.rs:171) still corrects the list
+eventually. R-B18YY (once the paragraph starting "Version 33 adds a second message") says the owed hint is retried
+"until one is queued". R-9HWHF says the thirty-second poll, "since version 95, when hints stopped being dropped, ...
+covers only a change no hint reports (a bug)". Under a saturated queue that is not true, and neither is the hints.rs
+module doc (lines 53-56) saying that keeping the hint owed "is what lets the helm rely on hints and poll rarely". How to
+verify: read the two tokio functions named above, then the waiting grid send. A fix is to have an owing link join the
+fair queue instead of sampling it: one spawned `send().await` or `reserve()` per link, guarded by the owed flag so it
+stays a single hint. That is the `notify_detached` shape (connection.rs:1128-1147), which never blocks the caller.
+Alternatively, keep the helm poll short while a host hints are being deferred. Established from source only; not
+reproduced or observed in execution.
 
 Reviewer revision notes: Revision 2, a complete restatement that supersedes earlier events: it adds two checks from the
-synthesis turn (the helm output pause does not relieve a slow link, SPEC_impl.md ~2883-2888; and REFRESH_INTERVAL is 30
-s at manager.rs:171) and restates every field.
+synthesis turn (the helm output pause does not relieve a slow link, R-9Z1BY; and REFRESH_INTERVAL is 30 s at
+manager.rs:171) and restates every field.
 
 ### Triage notes
 
@@ -69,11 +69,11 @@ Concerns known finding g25/f1 (an owed hint retried with try_send can keep losin
 deferring the change to the backstop poll). Not re-recorded as a finding; this note supplies g26's side for the
 commissioner. Since c2c9a634, REFRESH_INTERVAL is 30 s (manager.rs:171), so g25/f1's 'deferred to the backstop poll'
 means up to 30 s of stale session list, against up to 3 s before. Because of a lost hint the same window also delays the
-window's tab, exit and status updates. c2c9a634's premise (manager.rs:149-160, SPEC_impl.md:3218-3220: 'in normal
-operation every change arrives as a hint') is what g25/f1 undermines on a busy link. The waiting ntfy alert is only
-partly protected: once a listing has started a spell, its 3 s deadline refresh (manager.rs:5826) no longer needs a hint,
-but the listing that first reads Waiting is itself the one a lost hint delays. Set aside as a separate record so that
-g25/f1 is not duplicated. When triaging g25/f1, weigh its bucket against the 30 s window, not 3 s.
+window's tab, exit and status updates. c2c9a634's premise (manager.rs:149-160, then spec text now carried by R-9HWHF:
+'in normal operation every change arrives as a hint') is what g25/f1 undermines on a busy link. The waiting ntfy alert
+is only partly protected: once a listing has started a spell, its 3 s deadline refresh (manager.rs:5826) no longer needs
+a hint, but the listing that first reads Waiting is itself the one a lost hint delays. Set aside as a separate record so
+that g25/f1 is not duplicated. When triaging g25/f1, weigh its bucket against the 30 s window, not 3 s.
 
 ### Provenance
 

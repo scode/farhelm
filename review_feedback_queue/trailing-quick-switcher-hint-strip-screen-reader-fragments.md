@@ -32,17 +32,17 @@ whenever the query is empty. It is a plain div with id quick-switcher-hints and 
 key_chip and chips_and_words fragments, and in Mode::Templates the first item starts with
 command_glyph(Icon::BoltFilled) (components/command_surface.rs:116), an svg with no accessible name. ab455003b8
 (quick_switcher.rs:1351-1357 at tip) added .role(Role::Label).aria_label("Up and Down to move, Enter to {enter}, Escape
-to close") to footer_hints, citing that key caps alone read as fragments and that SPEC.md asks such text to reach
-assistive technology (SPEC.md:3886, "Consent, warning and status text in the desktop app must be available to assistive
-technology"). The launcher's own equivalent strips are labelled the same way (launcher/view/search/start.rs:446-450
-navigation_hint, Role::Label + aria_label). The header strip carries more meaning than the footer (it is the only place
-the switcher teaches tl: and the New-by-name behavior in words) and has the same fragment problem, so the fix is
-incomplete. Also, ab455003b8 added no test: nothing asserts the footer strip's label or role (grep for 'Up and Down to
-move' finds only the source), so a later restyle could drop it silently. Verify: read header_hints at the tip and the
-accessibility node the test driver reports for quick-switcher-hints. Fix: give the strip Role::Label and one sentence
-per mode (e.g. "Type tl: to search templates. Type a name and press Enter on no match to start a session with that
-name." / "Quick launch with <chord>; number keys <1> to <0> start their templates."), and add a driver assertion on both
-strips' labels in quick_switcher/tests.rs and template_list_tests.rs.
+to close") to footer_hints, citing that key caps alone read as fragments and that the spec asks such text to reach
+assistive technology (R-R6TZG, in the old spec's words: "Consent, warning and status text in the desktop app must be
+available to assistive technology"). The launcher's own equivalent strips are labelled the same way
+(launcher/view/search/start.rs:446-450 navigation_hint, Role::Label + aria_label). The header strip carries more meaning
+than the footer (it is the only place the switcher teaches tl: and the New-by-name behavior in words) and has the same
+fragment problem, so the fix is incomplete. Also, ab455003b8 added no test: nothing asserts the footer strip's label or
+role (grep for 'Up and Down to move' finds only the source), so a later restyle could drop it silently. Verify: read
+header_hints at the tip and the accessibility node the test driver reports for quick-switcher-hints. Fix: give the strip
+Role::Label and one sentence per mode (e.g. "Type tl: to search templates. Type a name and press Enter on no match to
+start a session with that name." / "Quick launch with <chord>; number keys <1> to <0> start their templates."), and add
+a driver assertion on both strips' labels in quick_switcher/tests.rs and template_list_tests.rs.
 
 Suggested bucket: other — accessibility wording gap with no data, security or work impact.
 

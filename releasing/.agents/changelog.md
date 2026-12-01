@@ -133,7 +133,7 @@ instruction for older sections; the checker accepts the historical formats that 
   ```
 
   Those references name the PRs that changed the protocol version, in merge order. Builds on different protocol versions
-  refuse to connect (SPEC.md's compatibility rules). Keep checking the version for the maintainer's release testing.
+  refuse to connect (R-KMQPJ). Keep checking the version for the maintainer's release testing.
 - v0.40.0 opens with a one-time `### Changes to release notes going forward` section. Its bullets describe editorial
   policy and carry no PR references. The first Changed entry also omits references because the desktop migration spanned
   hundreds of PRs.

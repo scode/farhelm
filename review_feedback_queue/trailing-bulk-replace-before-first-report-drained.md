@@ -52,9 +52,10 @@ Route 2, a queued row hidden at its turn (g08, f1):
   row hidden when the drain lands and at its turn. The drop check found no other shipped way for a hidden ended row to
   change state (status is recomputed from the terminal and the recorded outcome on every reply, `core.rs:7295-7306`).
 
-SPEC.md, "Session list" (bulk Restart/Replace paragraph): "each session whose conversation can be resumed gets its
-ordinary Restart, and every other one its ordinary Replace, so a session that can resume is never started over", and a
-queued row "whose state changed while it waited so that it would now get something else" is not sent and says so.
+The bulk Restart/Replace rules (R-CH7N8, R-T6SEX), in the old spec's words: "each session whose conversation can be
+resumed gets its ordinary Restart, and every other one its ordinary Replace, so a session that can resume is never
+started over", and a queued row "whose state changed while it waited so that it would now get something else" is not
+sent and says so.
 
 Fix sketch: have the helm or the supervisor drain reports (`capture_pass(true)`) and refuse a Replace whose source now
 offers Resume when it came from the bulk path, for example with an "only if not resumable" precondition checked before
@@ -68,12 +69,13 @@ shipped code. What would move it down:
 - The window exists only before a session's first report is applied, so only a conversation that just started, or that
   just gave its first reply (Pi and OMP report after the first reply), is at stake. The vendor's conversation record
   survives and can be resumed by naming it (Restart with or Replace with, user-named conversation).
-- With the report watcher working, the window is usually sub-second. SPEC.md, input timing ("Confirmed 2026-10-10: an
-  action a user takes inside a sub-second window before the screen updates ... may be carried out as delivered ...
-  Guards this spec names explicitly ... still hold"), may cover that part; whether "a session that can resume is never
-  started over" is such a named guard is for triage. The up-to-two-second case needs the watcher to have failed.
+- With the report watcher working, the window is usually sub-second. R-5NHH8 and R-YT23K, input timing ("Confirmed
+  2026-10-10: an action a user takes inside a sub-second window before the screen updates ... may be carried out as
+  delivered ... Guards this spec names explicitly ... still hold"), may cover that part; whether "a session that can
+  resume is never started over" is such a named guard is for triage. The up-to-two-second case needs the watcher to have
+  failed.
 - g08 found no shipped harness that reports its conversation only at exit, and no drain delay long enough for a human
   reaction in normal operation.
 
-Possible cover: the SPEC.md input-timing rule quoted above, for the sub-second part only. Nothing covers the window when
-the watcher is off, or route 2's skipped turn-time check.
+Possible cover: the input-timing rule quoted above (R-5NHH8), for the sub-second part only. Nothing covers the window
+when the watcher is off, or route 2's skipped turn-time check.

@@ -20,9 +20,9 @@ reproduced.
 
 ### Recording notes
 
-Reviewer's suggested bucket kept. The reviewer proposed a possible drop citing SPEC.md's Settings close rules ("New or
-changed drafts stay in Settings for a fresh action"); the independent drop check DISAGREED: that text covers the drafts
-staying, not a silent no-op. No other coverage source covers it.
+Reviewer's suggested bucket kept. The reviewer proposed a possible drop citing R-7HPJ6, the Settings close rules ("New
+or changed drafts stay in Settings for a fresh action"); the independent drop check DISAGREED: that text covers the
+drafts staying, not a silent no-op. No other coverage source covers it.
 
 ### Reviewer record
 
@@ -48,12 +48,12 @@ Suggested bucket: other — a confusing no-op with no data loss; the drafts are 
 Confidence: confirmed (source-established that the branch does nothing visible; that users find it confusing is
 judgment).
 
-proposed_drop: possibly — SPEC.md 'The close answers apply to the drafts listed when the question opened. ... New or
+proposed_drop: possibly — R-7HPJ6 'The close answers apply to the drafts listed when the question opened. ... New or
 changed drafts stay in Settings for a fresh action.' accepts that the drafts stay; it does not say the refusal is
 silent, and the Save answer does reveal the affected page, so the two answers behave inconsistently.
 
-possible_cover: SPEC.md Settings paragraph quoted above; later range commit f76edf9e (keep newer Settings confirmations
-open) touches the same close path but the tip Discard closure is unchanged.
+possible_cover: R-7HPJ6, quoted above; later range commit f76edf9e (keep newer Settings confirmations open) touches the
+same close path but the tip Discard closure is unchanged.
 
 Revision (turn 2), cross-commit check: a later range commit, b96abfbd1 (explain when a test blocks Settings from
 closing), fixed the same class for one cause: a close Save held by a running test used to stall silently and now records

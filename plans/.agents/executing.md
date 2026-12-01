@@ -27,16 +27,16 @@ the two lands second would have to redo design work, not just merge text. That i
 - one changes an interface, invariant, data format or wire message that the other's new code relies on (a shared test
   helper's guarantees included);
 - one moves, splits or renames code the other edits;
-- both amend the same SPEC.md or SPEC_impl.md rule in different directions.
+- both change the same rule of the module spec tree (the same rule ID) in different directions.
 
 The following kinds of overlap are not conflicts on their own: edits to different concerns in the same function;
 neighboring lines, or a comment next to the other plan's code; comments or docs describing behavior the other plan
-changes; adjacent spec paragraphs; each plan adding its own entries to an exhaustive match, a list, a registry, a
-manifest, a screenshot or golden set, or a shared test callback; renaming a local name inside a shared test helper that
-the other plan does not edit, where no caller or test can see a difference (no path, name or value they read changes);
-and a guess at which functions or files a plan with no PR yet will edit (what its goal file says it will change, in
-whatever terms, still counts under the cases above). The landing monitor's careful rebase absorbs overlap of those
-kinds, and skipping plans over it left executors idle beside eligible work.
+changes; adjacent rules in one spec file, their summary lines included; each plan adding its own entries to an
+exhaustive match, a list, a registry, a manifest, a screenshot or golden set, or a shared test callback; renaming a
+local name inside a shared test helper that the other plan does not edit, where no caller or test can see a difference
+(no path, name or value they read changes); and a guess at which functions or files a plan with no PR yet will edit
+(what its goal file says it will change, in whatever terms, still counts under the cases above). The landing monitor's
+careful rebase absorbs overlap of those kinds, and skipping plans over it left executors idle beside eligible work.
 
 Touching the same crate or the same file is not enough on its own either, and these shared bookkeeping files never
 count: `TODO.md`, `TRIAGE_OUTCOMES.md`, `TRIAGE_OUTCOMES_ARCHIVE.md`, `review_feedback_queue/` (its index and the
@@ -136,7 +136,13 @@ that changes GitHub. A failed `path` or `push` stops the flow before that step, 
    of the goal: each PR still leaves the changelog fragment `AGENTS.md`, "Changelog fragments", asks for, describing
    what that PR built. Where what got built departs from the plan's entry (a renamed control, a part left out, a
    limitation the entry does not mention), the fragment's context paragraphs say how, so the release agent can flag the
-   entry (`releasing/.agents/changelog.md`, "Plans' release notes"). Never edit the section itself.
+   entry (`releasing/.agents/changelog.md`, "Plans' release notes"). Never edit the section itself. Every PR that edits
+   a spec file (a module's CONTRACT or INTERNALS, a product part, a `SHARED/` contract, a manifest) gets the
+   spec-compliance review (`.agents/spec-compliance-review.md`) before the push that first carries the edit, given the
+   diff inputs that file's "Inputs" section names: the PR's base and head as git commit ids, the goal file with its
+   `## Decisions`, and its `## Spec compliance` section. That holds for every plan, including one whose goal file
+   predates the review or does not mention it. An incomplete outcome is not a pass: supply or fix what it names and run
+   the review again before that push, or block (step 10) when that cannot be done within the plan.
 9. Before every push of a plan bookmark, run `queue status` and confirm the line still carries your claim id. If it does
    not, stop pushing and treat the claim as released (step 1). Then push the records
    (`cargo xtask records push plan/<slug> executor -m 'push <bookmark>'`), then the bookmark. After each push, record
@@ -147,12 +153,21 @@ that changes GitHub. A failed `path` or `push` stops the flow before that step, 
     the maintainer could decide from this text alone and whether it breaks public-repo hygiene, and revise until it
     passes. Write `blocking` to the executor log, push `plan/<slug>` and `executor`, run
     `queue block <slug> --claim <id> --question <file>`, and close (step 12). Do not notify: the landing monitor answers
-    the block or notifies the maintainer about it (`plans/AGENTS.md`, "Notifications").
+    the block or notifies the maintainer about it (`plans/AGENTS.md`, "Notifications"). A rule change that needs the
+    maintainer (`.agents/spec-compliance-review.md`, "Rules that need the maintainer") and that the plan's
+    `## Spec compliance` section and Decisions do not approve is such a decision, whether you or the review found it:
+    block with the rule's ID and current text and the proposed new text, rather than editing the rule or building around
+    it.
 11. Finishing: when the done criterion holds, rebase the stack onto `main@origin` as a careful rebase if main has moved
-    in a way that touches it, so the report describes what would actually land. Then write the report
-    (`plans/.agents/maintainer-writing.md`, "Writing for the maintainer") and have a sub-agent cold-read it, asking
-    whether the maintainer could approve or ask for a follow-up from it alone and whether it breaks public-repo hygiene.
-    Revise until it passes, write `delivering` to the executor log, push `plan/<slug>` and `executor`, and run
+    in a way that touches it, so the report describes what would actually land. Then have the spec-compliance review run
+    on the whole stack, from its base on `main@origin` to its tip, with the inputs step 8 names. Fix every finding
+    tagged "fix in this work" in the stack, restructuring rather than correcting on top, and run the review again; a
+    finding tagged as needing the maintainer is a block (step 10). An incomplete outcome is never delivered on: supply
+    or fix what it names and run the review again, or block (step 10) when that cannot be done within the plan. Then
+    write the report (`plans/.agents/maintainer-writing.md`, "Writing for the maintainer"), saying what the review
+    concluded and any record-only finding the maintainer should see, and have a sub-agent cold-read it, asking whether
+    the maintainer could approve or ask for a follow-up from it alone and whether it breaks public-repo hygiene. Revise
+    until it passes, write `delivering` to the executor log, push `plan/<slug>` and `executor`, and run
     `queue deliver <slug> --claim <id> --report <file>`. The plan is now `[complete]`, and the monitor lands it from
     there.
 12. Close: return to clean `main` with the reset under `plans/.agents/close-reset.md`, "Clean-main boundary", prune

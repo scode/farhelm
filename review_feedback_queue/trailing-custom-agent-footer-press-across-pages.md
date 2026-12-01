@@ -23,12 +23,12 @@ handlers act on the editor whose footer was drawn at release time (`editor.save`
 editor's weak handle), with no `ActionFrame` presentation check. So: dirty agent A and B; mouse-down on A's Save;
 keyboard to B's nav button and Space (the same steps the new test uses); B's footer draws `custom-agent-save` at the
 same pinned footer spot; mouse-up clicks it and saves B. Discard the same way calls B's `restore`, losing B's unsaved
-typing. SPEC.md, "One GUI at a time" (a pointer action uses the target from the frame the user was shown) and
-SPEC_impl.md, "GUI: Dioxus" ("Answers bind to what was drawn") cover this; the new SPEC_impl paragraph only claims the
-page's own footer. Verify by reading custom_agents.rs:713-783 and settings.rs:1860-1930; a test mirroring
-`a_press_held_across_a_page_change_saves_nothing` across two custom agent pages would show it. Fix: name the editor
-footer buttons by the registration (e.g. `custom-agent-save-{section key}`) and, as the page footer now does, bind the
-press to a presented snapshot of the draft version it offered.
+typing. R-G9KB0 (a pointer action uses the target from the frame the user was shown) and R-DT3YT (act on what was drawn)
+cover this; the new spec paragraph (now R-2JC9M) only claims the page's own footer. Verify by reading
+custom_agents.rs:713-783 and settings.rs:1860-1930; a test mirroring `a_press_held_across_a_page_change_saves_nothing`
+across two custom agent pages would show it. Fix: name the editor footer buttons by the registration (e.g.
+`custom-agent-save-{section key}`) and, as the page footer now does, bind the press to a presented snapshot of the draft
+version it offered.
 
 Reviewer revision notes: Revision (synthesis turn): kept; the confidence premise re-checked and strengthened, no other
 change.

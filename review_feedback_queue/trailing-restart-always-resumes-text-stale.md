@@ -1,4 +1,4 @@
-# SPEC_impl.md's CLI restart paragraph and `farhelm agent restart`'s `--mode` refusal still state that every restart resumes the session's own conversation
+# The CLI restart rule (R-K9R36) and `farhelm agent restart`'s `--mode` refusal still state that every restart resumes the session's own conversation
 
 Reviewed commit: 4f0692f0387d6d35039f2e2125d2924569953d14
 
@@ -10,12 +10,12 @@ not exist is restarted fresh. The text is now slightly wrong for that case; no b
 
 ## Details
 
-4f0692f0 amended SPEC.md (Restart), SPEC_impl.md "Restart only resumes" and the capture-provenance paragraph with the
-Claude no-transcript exception, but left SPEC_impl.md:7850 ("Restart always resumes and forwards the consent unchanged
-... refused with a message saying every restart resumes"), the CLI message at crates/farhelm/src/main.rs:887-889
-("farhelm agent restart no longer takes --mode: every restart resumes the session's own conversation, so drop --mode")
-and the hidden flag's doc at crates/farhelm/src/main.rs:349. Fix: qualify the SPEC_impl sentence with a pointer to
-"Restart when Claude saved nothing", and reword the CLI refusal (for example "Restart has one kind; drop --mode") so it
+4f0692f0 amended the spec's Restart text (now R-KFY26), "Restart only resumes" and the capture-provenance paragraph with
+the Claude no-transcript exception, but left the CLI restart paragraph (now R-K9R36; in the old spec's words: "Restart
+always resumes and forwards the consent unchanged ... refused with a message saying every restart resumes"), the CLI
+message at crates/farhelm/src/main.rs:887-889 ("farhelm agent restart no longer takes --mode: every restart resumes the
+session's own conversation, so drop --mode") and the hidden flag's doc at crates/farhelm/src/main.rs:349. Fix: qualify
+R-K9R36 with a pointer to R-KFY26, and reword the CLI refusal (for example "Restart has one kind; drop --mode") so it
 does not promise a resume.
 
 Reviewer revision notes: Revision (turn 2): extended to the user-facing CLI text found on re-check.

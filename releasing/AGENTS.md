@@ -65,7 +65,7 @@ The workflow builds the release, validates it, and publishes its archives on a G
 never sees a signing key. A release reaches users only once the maintainer has signed its `SHA256SUMS` and published it
 on get.farhelm.io, from a trusted host with tooling that deliberately lives outside this repository; agents do not
 author, run, or replace that step. Until then nothing installs it: the installer and the helm read get.farhelm.io only.
-`dist-workspace.toml`'s header and SPEC_impl.md's "Verification chain (D3)" say why.
+`dist-workspace.toml`'s header and `SHARED/release-site.md` (R-H8H0A, R-KP123) say why.
 
 The signed `SHA256SUMS` lists exactly five files, sorted by name: the four archives
 `farhelm-aarch64-apple-darwin.tar.gz`, `farhelm-aarch64-unknown-linux-musl.tar.gz`,
@@ -82,11 +82,11 @@ release keys, or publish either file.
 
 Released helms also read `https://get.farhelm.io/announcements.json` and `announcements.json.minisig`. The network feed
 is published independently of the release, with trusted comment `farhelm announcements` and a signature from a
-compiled-in release key. The v1 JSON object and optional targeting fields are specified in SPEC_impl.md, "Shared
-preferences and announcements". The maintainer's external tooling owns signing and publication. The same purpose and
-keys apply to the standing `announcements-test.json` and `announcements-test.json.minisig` used at P2. Keep the test
-entry out of the production feed. Its title is **Farhelm brick test announcement** and it must target the candidate Mac
-without expiring before the test.
+compiled-in release key. The v1 JSON object and optional targeting fields are specified in R-DB2F5
+(`crates/farhelm-helm/src/notices/CONTRACT.md`). The maintainer's external tooling owns signing and publication. The
+same purpose and keys apply to the standing `announcements-test.json` and `announcements-test.json.minisig` used at P2.
+Keep the test entry out of the production feed. Its title is **Farhelm brick test announcement** and it must target the
+candidate Mac without expiring before the test.
 
 Main's version is always `0.0.0-unreleased`, in both the root `Cargo.toml` and `packaging/farhelm-desktop/dist.toml`.
 Every kind of release sets its real version in a release commit that lives only under its tag: a stable one on its

@@ -18,20 +18,21 @@ The test `closing_while_a_key_save_is_out_waits_and_asks_about_the_other_draft` 
 key in Credentials" and does not contain "You entered two different Tensorlake keys." The pre-commit version of the same
 test (`closing_with_conflicting_keys_does_not_replace_a_pending_key_save`, see
 `git show ee8ef7294a^:crates/gui/farhelm-gui/src/settings/tensorlake_tests.rs`) asserted the conflict message and "If
-that key is already saved, discard the draft." SPEC.md "Settings" says "Two different unsaved Tensorlake keys leave
-Settings open on Credentials with a message to save the desired key first"; once the first save has landed only one
-draft is unsaved, so the new behavior does not contradict the letter of that sentence, but the rule's purpose (Settings
-must not pick one of two keys the person typed) is undercut: the close question's Save picks the second key over the one
-the person explicitly saved a moment earlier, and the question's line and Save tooltip ("Save all the listed changes,
-then close Settings") do not mention replacement. The question opening is the person's fresh decision, so this is a
-judgment call rather than a contract break. A fix could keep the conflict check alive for a close that waited on a key
-save (treat a draft that differs from a key saved during the wait as a conflict, or add a line saying Save replaces the
-key just saved), or the maintainer may accept the new flow and record that in SPEC.md.
+that key is already saved, discard the draft." R-MBG7X says "Two different unsaved Tensorlake keys leave Settings open
+on Credentials with a message to save the desired key first"; once the first save has landed only one draft is unsaved,
+so the new behavior does not contradict the letter of that sentence, but the rule's purpose (Settings must not pick one
+of two keys the person typed) is undercut: the close question's Save picks the second key over the one the person
+explicitly saved a moment earlier, and the question's line and Save tooltip ("Save all the listed changes, then close
+Settings") do not mention replacement. The question opening is the person's fresh decision, so this is a judgment call
+rather than a contract break. A fix could keep the conflict check alive for a close that waited on a key save (treat a
+draft that differs from a key saved during the wait as a conflict, or add a line saying Save replaces the key just
+saved), or the maintainer may accept the new flow and record that in the spec.
 
 Reviewer revision notes: Revision (turn 2): line numbers are at the pinned tip b2d540a8dacfb94140e5eb0927d78e447ce46111
-(test at tensorlake_tests.rs:297, helper at 302); unchanged since the reviewed commit. Re-checked against SPEC.md
-"Settings": no sentence accepts or rejects this flow, so the bucket and proposed_drop stay. Title: Closing after saving
-one of two different typed Tensorlake keys offers to save the other over it, without the former warning.
+(test at tensorlake_tests.rs:297, helper at 302); unchanged since the reviewed commit. Re-checked against the then
+product spec's "Settings" (now R-MBG7X and its neighbours): no sentence accepts or rejects this flow, so the bucket and
+proposed_drop stay. Title: Closing after saving one of two different typed Tensorlake keys offers to save the other over
+it, without the former warning.
 
 ### Triage notes
 

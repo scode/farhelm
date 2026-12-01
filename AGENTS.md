@@ -1,12 +1,16 @@
 # Farhelm agent instructions
 
-Intent and preferences only — for what the system is and how it works, read SPEC.md (product behavior) and SPEC_impl.md
-(implementation choices and their motivations). Those documents are authoritative; do not restate them here and do not
-change behavior they specify without surfacing the conflict. The historical build-order docs (PLAN.md / PLAN_M*.md,
-cited by name throughout code comments) are archived under lore/ and are not maintained.
+Intent and preferences only. What the system is and how it works is in the module spec tree (CONTRACT and INTERNALS per
+module directory; the root's CONTRACT is the product spec), which is authoritative: do not restate it here or change
+behavior it specifies without surfacing the conflict. Before planning, changing or judging behavior, run
+`scripts/spec-for <paths>` (`--diff <base>` for a change, `--part <part>` for a product promise, `--old` for a citation
+of the old root specs), read its must-read list in full, then the details your work touches; give a delegate the
+command, not its output. A new file in a `mixed` directory needs a module manifest's claim. Planning, execution and
+landing run the spec-compliance review (`.agents/spec-compliance-review.md`); other work runs it when asked. The old
+build-order docs (PLAN.md / PLAN_M*.md, cited throughout code comments) are archived, unmaintained, under lore/.
 
-This project is either public now, or may become public in the future. No content in this project should contain
-personal information such as personal usernames, hostnames, details about the local environments, etc.
+This project is public or may become public. No content in it should contain personal information such as usernames,
+hostnames, or details of local environments.
 
 ## Reading these instructions
 
@@ -125,10 +129,10 @@ compose new commands in their style.
 
 ## Talking to the user
 
-Assume the user does not know the codebase. They know Farhelm as a product and its core concepts (the helm, the
-supervisor, sessions, hosts, and so on), but not the file names, functions, types, and other internal names behind them.
-Explain things in those product terms. Do not use an internal name unless it has already come up in the conversation, or
-you introduce it with enough context that it makes sense without opening the code.
+Assume the user knows Farhelm as a product and its core concepts (the helm, the supervisor, sessions, hosts, and so on),
+but not the codebase: not the file names, functions, types, and other internal names behind them. Explain things in
+product terms, and use an internal name only once it has come up in the conversation or with enough context to make
+sense without opening the code.
 
 ## Conventional Commits
 
@@ -149,12 +153,12 @@ Rules:
 
 A PR whose title type is `feat`, `fix`, `perf`, `style`, or `revert`, or whose type carries `!`, adds a changelog
 fragment under `releasing/changelog.d/` in the same commit as the change, without asking; the agent writes it. The file
-name is a free mnemonic (`cursor-launch.md`), nothing parses it, and `README.md` there is not a fragment. The content is
-a leading `---` front matter block holding a `kind:` line (`breaking`, `added`, `changed`, `fixed`, `removed`, or `none`
-for a change with nothing user-facing, with the reason as its body; a protocol bump alone is `none`), then a draft entry
-written for someone running Farhelm: what changed for them, with caveats, and without internal mechanics, following the
-maintainer's wording rules in `releasing/EDITORIAL_GUIDANCE.md`; its first paragraph is the entry candidate, and further
-paragraphs supply context for curation. It is not reviewed at PR time; the release-time curation rewrites it.
+name is a free mnemonic (`cursor-launch.md`); `README.md` there is not a fragment. The content is a leading `---` front
+matter block holding a `kind:` line (`breaking`, `added`, `changed`, `fixed`, `removed`, or `none` for a change with
+nothing user-facing, with the reason as its body; a protocol bump alone is `none`), then a draft entry written for
+someone running Farhelm: what changed for them, with caveats, and without internal mechanics, following the maintainer's
+wording rules in `releasing/EDITORIAL_GUIDANCE.md`; its first paragraph is the entry candidate, further paragraphs
+context for curation. It is not reviewed at PR time; the release-time curation rewrites it.
 `python3 releasing/check-changelog.py format` validates it. Other types add one only when the change has a user-facing
 effect.
 
@@ -168,12 +172,11 @@ description, say), say so in the body so the curator verifies it.
 
 ## Frozen material
 
-A repo-wide rename, sweep or cleanup leaves these alone; each changes only under a task that targets it:
+A repo-wide rename, sweep, refresh or cleanup leaves these alone; each changes only under a task that targets it:
 
-- `lore/`: historical artifacts, decision records written when the decision was made, never updated to track code
-  changes (`lore/AGENTS.md`).
-- Published releases' `CHANGELOG.md` sections, `website/src/release-notes/*.json`, and the published release shots are
-  never touched by a refresh, a sweep, or a cleanup, only by a task that targets them.
+- `lore/`: historical records, never updated to track code changes (`lore/AGENTS.md`).
+- `spec-lore/frozen/` and `spec-lore/ledger/` (the old root specs and the migration ledger).
+- Published releases' `CHANGELOG.md` sections, `website/src/release-notes/*.json`, and the published release shots.
 - `TRIAGE_OUTCOMES.md` and `TRIAGE_OUTCOMES_ARCHIVE.md` records (an entry still graduates to the archive per
   `review_feedback_queue/AGENTS.md`, "Lifecycle"), `FLAKES.md` and `FLAKES_ARCHIVE.md` entries (a closed flake's still
   move to the archive), and `plans/`, which has its own editing rules (`plans/AGENTS.md`).
@@ -194,8 +197,7 @@ layer, and say where a new per-harness capability goes. Read that map before add
 behavior, add to the places it names, and do not write `kind == X`, `matches!` over specific harnesses, or a `_` arm
 over harnesses in shared code: each of those hands a new harness whatever the branch does for the ones it does not name.
 
-Read `docs/harness-marks.md` before adding or changing a harness mark (`crates/gui/farhelm-gui/src/marks.rs` and the
-geometry under `crates/gui/farhelm-gui/src/marks/`); vendored geometry gets an entry in `THIRD_PARTY_NOTICES.md`.
+Vendored harness-mark geometry gets an entry in `THIRD_PARTY_NOTICES.md`.
 
 Every disposable-environment provider decision belongs in its implementation or an exhaustive method on the provider
 kind, place, binding, recipe base, recipe state, host kind or shared recipe projection. Read the module-doc map in
@@ -264,6 +266,8 @@ out, a stable re-cut's changelog PR, an RC's announcements PR, run-all-tests fix
   `.agents/validation.md` and the lists in `.agents/run-all-tests.md` in the same change.
 - Any change to an instruction file, or one that renames or removes a Markdown heading or moves or renames a file, runs
   `python3 scripts/check-agents-md.py`.
+- A PR that edits a spec file, adds, moves or deletes a file, or changes a rule-ID citation runs
+  `python3 -B scripts/spec-for check` before it is created or updated.
 
 ## Instructions by path
 
@@ -291,8 +295,7 @@ Before creating, editing or deleting anything under these paths, read the file n
 
 Each entry: trigger phrases, the file to read in full before the first action, and its fence.
 
-- **Release brick test** ("brick test release vX.Y.Z", "stop after P0 checks", "stop after P1 checks", "stop after P2
-  checks", "did P0 checks succeed?", "did P1 checks succeed?", "did P2 checks succeed?"):
+- **Release brick test** ("brick test release vX.Y.Z", "stop after P0/P1/P2 checks", "did P0/P1/P2 checks succeed?"):
   `releasing/mac-vm-test/BRICK-TEST.md`. Fence: no publication or promotion. Repair safe harness/setup issues and
   continue ("Repair and continue" there). OS/CUA/authentication blocks end that attempt: retain it and repair authorized
   setup separately, without manual approval or host UI rescue. Do not interrupt an operator, delete retained data,
@@ -317,24 +320,22 @@ Each entry: trigger phrases, the file to read in full before the first action, a
 - **Run all tests and fix** (and similar wording asking for every test to be run and the failures fixed):
   `.agents/run-all-tests.md`. Fence: an explicit request, never a finishing step; land straightforward fixes when their
   checks pass, and record non-trivial or scope-expanding work for a decision.
-- **Planning system** ("todo planning flow", "todo planning flow for <bucket>", "plan to implement <TODO items>", "use
-  the planning system to schedule these", "pick a plan to execute", "execute the next plan", "execute the next plan in
-  order", "execute plan X", "drain the plans", "drain the plans and keep monitoring", "monitor for complete plans",
-  "land the complete plans", "review the plans", "show blocked plans", "check for blocked plans", "release plan X",
-  "hold plan X", "unhold plan X", "plan help"): `plans/AGENTS.md`. Fence: every planning flow starts on a clean working
-  copy of the latest `main`, after reconciling any recorded claim of its own (a dirty working copy belonging to that
-  claim is resumed or reset, not reported); any other dirty working copy aborts the flow with a report; see also
-  "Unattended runs".
+- **Planning system** ("todo planning flow [for <bucket>]", "plan to implement <TODO items>", "use the planning system
+  to schedule these", "pick a plan to execute", "execute the next plan [in order]", "execute plan X", "drain the plans
+  [and keep monitoring]", "monitor for complete plans", "land the complete plans", "review the plans", "show/check for
+  blocked plans", "release plan X", "(un)hold plan X", "plan help"): `plans/AGENTS.md`. Fence: every planning flow
+  starts on a clean working copy of the latest `main`, after reconciling any recorded claim of its own (a dirty working
+  copy belonging to that claim is resumed or reset, not reported); any other dirty working copy aborts the flow with a
+  report; see also "Unattended runs".
 - **Review feedback** (recording it, commissioning a review that feeds the queue, "triage review feedback", "execute
   triage outcomes"): `review_feedback_queue/AGENTS.md`. Fence: triage is persistent; "fix this", "yes", "agreed" during
-  it are decisions to record, not permission to edit; execution needs a separate command that names it. When asked to
-  address a queued item, remove the item (or narrow it, if partially addressed) in the same commit, change, or PR as the
-  fix.
+  it are decisions to record, not permission to edit; execution needs a separate command that names it. A fix of a
+  queued item removes the item (or narrows it, if partial) in the same change.
 - **Trailing code review** ("perform trailing code review"): `review_feedback_queue/AGENTS.md`, "Trailing code review".
   Fence: unattended; see `review_feedback_queue/.agents/trailing-review.md`.
-- **Docs website** (writing or changing docs pages, "refresh the docs"): `website/AGENTS.md`. Fence: when the task's
-  main work changes the docs, start the preview and hand over page links when reporting, without being asked; unattended
-  runs and incidental docs edits start no preview server and name the changed page instead.
+- **Docs website** (writing or changing docs pages, "refresh the docs"): `website/AGENTS.md`. Fence: main docs work
+  starts the preview and hands over page links when reporting, unasked; unattended runs and incidental docs edits start
+  none and name the changed page.
 - **Screenshots, demo video, brand marks** ("refresh the README screenshot", "refresh the demo video", "refresh the docs
   screenshots", anything showing Farhelm's icon or name as a mark): `.agents/docs-media.md`. Fence: only the publish
   scripts push the screenshot refs; never commit captured media on main; never hand-edit the wordmark SVGs.
@@ -343,7 +344,7 @@ Each entry: trigger phrases, the file to read in full before the first action, a
 - **Real agent tests** ("run real harness tests", "run the drift tests"): `docs/harness-drift-tests.md`. Fence: opt-in
   only, spends vendor turns, upgrades the agents.
 - **Agent fleet** ("fleet flow", agent records, tokens, backups): `.agents/fleet.md`. Fence: loading it changes nothing.
-- **Agent TUI behavior**: before relying on a claim about how an installed agent behaves in a terminal, read
+- **Agent TUI behavior** (before relying on a claim about how an installed agent behaves in a terminal):
   `.agents/real-agent-tui.md`.
 
 # End of AGENTS.md
