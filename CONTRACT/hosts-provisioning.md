@@ -1,0 +1,534 @@
++++
+kind = "area"
+scope = "Discovery-first Setup and Update, refusal rules, Update all, automatic remote updates, remote-host uninstall, legacy tmux removal step, payload size and stall timeouts, idempotent re-registration"
++++
+
+# Setting up, updating and uninstalling hosts
+
+This part covers how the helm puts a supervisor on a remote host and keeps it current: discovery-first setup, the plan
+it shows, Update and its refusals, Update all, automatic updates, removing the tmux copy earlier releases installed,
+uninstall, and how payload transfers are bounded. Which hosts and setups are supported is in part
+`hosts-supported-setup`; how the Hosts panel and the attention list show this work is in part `hosts-ui`; Tensorlake
+sandboxes add their own setup in part `tensorlake-hosts`.
+
+## Summary
+
+**Discovery-first setup**
+
+- R-1GV0H: The helm can set up a remote supervisor itself, in the style of `herdr --remote`, with no separate host-side
+  setup.
+- R-TVFTQ: Adding a host is discovery-first: the helm connects over SSH and looks for that user's supervisor before
+  offering anything else.
+- R-5JEKM: If that user's supervisor is already running, even one started by hand, the helm uses it as-is and never
+  restarts or replaces it during discovery.
+- R-B0KKN: If no supervisor exists, the user is asked whether to set one up; one confirmed action installs it, sets up
+  its per-user background service and registers the host.
+- R-KTTYS: Before touching a host for initial setup, the helm states exactly what it will do (the files and where, the
+  service, persistence) and proceeds only on confirmation.
+- R-QS055: The setup question names the files and the systemd unit or launchd job it will write, and states persistence
+  and reboot behavior for the host's OS (details per OS).
+- R-7FTA7: Each setup path chip shows the helm's home-relative spelling where available and the full host path on hover;
+  Copy plan copies the helm's exact plain-text confirmation.
+- R-YPTV5: The user may skip the setup question for later additions from the same helm; the choice is shared by every
+  client and does not change discovery.
+- R-Y3802: Settings → Hosts has `Set up new hosts without asking` and `Remove hosts without asking`, on when that
+  confirmation is skipped; they mirror the host dialogs' permanent answers.
+- R-R7GRE: Provisioning is idempotent and doubles as recovery: re-running it, even from a new helm, re-registers the
+  host with its sessions intact (after Take over if another helm owns it).
+- R-CTVMY: Remote binary upload appears as its own step before installation.
+
+**What provisioning needs and does**
+
+- R-361EN: Provisioning needs only SSH access plus, on the helm's machine, get.farhelm.io or a staged payload directory;
+  reaching supervisors needs no port forwards, opened firewall ports or address configuration beyond the SSH
+  destination.
+- R-40358: Provisioning downloads go directly to get.farhelm.io, whose archive links redirect to the project's GitHub
+  releases; there is no other download source to configure.
+- R-5Z0H1: Neither get.farhelm.io nor GitHub relays or rendezvouses Farhelm sessions or connections; they are download
+  sources the helm's own machine reaches directly.
+- R-A3EK3: Nothing the supervisor does requires root: install, updates and operation run as the SSH user, in user-level
+  systemd or launchd and user-owned directories.
+- R-23V6X: If an optional provisioning step needs privileges on a host, provisioning says so and continues without it
+  rather than escalating.
+
+**Update**
+
+- R-WXT75: Remote updates use the same one-use plan mechanism as setup; an Update click or the enabled automatic-update
+  setting authorizes the update without a confirmation prompt.
+- R-V0PFN: Update never downgrades: it installs the helm's own build, and a host reporting a newer build is refused with
+  both versions named.
+- R-XFK4F: Update refuses a host whose supervisor reports a database schema newer than the helm's build can open; that
+  host needs a build at least that new.
+- R-DKVDX: The newer-schema refusal names the host's schema, and helms from v0.31.0 on refuse rather than install a
+  supervisor that would refuse the database.
+- R-KFY6N: A host build below this release's upgrade floor blocks Update, with a manual recovery remedy (stop the
+  service, remove the installation directory, remove and set up the host again).
+- R-67TBP: Hosts' `Update all` sends each remote host's ordinary Update when its Update is available at the click; busy
+  hosts are skipped, not queued, the local host is excluded, and each host keeps its own result.
+
+**Automatic updates**
+
+- R-TJ142: **Update remote hosts automatically** starts on for new and upgraded installations, even ones that turned it
+  off before automatic updates became the default; turning it off after that saves a persistent opt-out.
+- R-CST9V: The switch's help says the helm updates remote hosts as soon as updates are available while Farhelm is open
+  and never updates its own machine this way; the choice survives helm restarts and takes effect at once.
+- R-1JVBZ: While on, the helm starts the same authorized Update for every host the update badge marks, protocol updates
+  included, while Farhelm is open, even in the background.
+- R-39HEM: Automatic updates exclude the local host, busy hosts, hosts with newer builds and hosts running a development
+  build; busy hosts are reconsidered when their work finishes.
+- R-6WP69: Automatic update progress and failure are the ordinary Update progress and failure in Hosts; there is no
+  separate automatic failure surface.
+- R-ZXJSR: A failed automatic attempt or planning refusal is not retried until the host's connection incarnation changes
+  after the failure or the helm restarts.
+- R-8R68W: If an SSH host needs sign-in before an automatic update, the attention row offers **Answer** without taking
+  focus, and other hosts still update.
+- R-NNKM3: When a user-started Update or Uninstall shares that sign-in question, the user's action gets the answer
+  first, and the automatic update waits for that run or 30 seconds.
+- R-6F85B: A cancelled, expired or failed sign-in counts as a failed automatic update; reconnecting or an explicit retry
+  can give a fresh attempt, periodic probes cannot.
+- R-VCJH0: Turning automatic updates off stops new automatic starts, planning in flight included, and cancels sign-ins
+  opened only for them; shared sign-ins and accepted runs continue.
+- R-E14TW: With a locally staged host build directory, automatic updates skip all hosts; Update and Update all started
+  by the user still use that directory.
+- R-R4XDT: The helm may run background automatic updates one host at a time with bounded waits, as long as the other
+  hosts keep their interactive service.
+
+**The tmux copy earlier releases installed**
+
+- R-5E7BP: Setting up or updating a remote Linux host neither needs nor installs tmux.
+- R-01CAY: Every Linux setup and Update plan removes ~/.local/lib/farhelm/tmux as its own step after the supervisor
+  starts; a failed removal only warns and the run completes.
+- R-NBRP6: A tmux copy that an update before 0.18.0 put beside `farhelm` in a shared folder such as ~/.local/bin is not
+  removed, since it may be the user's own.
+
+**Uninstall**
+
+- R-GW9SV: Removing Farhelm from a remote host is the uninstall item in that host's menu, with no command-line
+  counterpart.
+- R-D9RM5: Uninstall shows its plan, naming each path, before touching the host, and changes nothing until confirmed;
+  the data directory stays (plan contents in detail).
+- R-8TA7N: When terminal hosts cannot be confirmed ended, uninstall keeps the lib directory and leaves the host listed
+  for a retry.
+- R-YWC78: Uninstall has no tmux step: an earlier release's private tmux server that outlived a supervisor stopped
+  before uninstall keeps running (accepted).
+- R-ZCG2R: Setup and uninstall planning show in the folded row; confirming expands the run once, the user may fold it,
+  success folds the row and failure opens it.
+- R-SJSYW: Uninstall refuses, naming them, while the host has any session not ended (unknown counts) or open terminal
+  tab, and checks again at confirmation (accepted gap in detail).
+- R-X4H7J: Uninstall refuses a disconnected host (offline retry: R-C8FF5), a supervisor running outside Farhelm's lib
+  directory, and a lib directory that is a symbolic link (a link further up is not refused).
+- R-RZVT2: Removing a host from the list never touches it and stays available whatever its layout; uninstall refusals
+  point to it, and offer Remove for host states the list already shows as broken.
+- R-8E8F5: A successful uninstall removes the host and its cached sessions from the list and shows a dismissible
+  one-line notice naming the kept data directory.
+- R-C8FF5: A partly failed uninstall keeps the host listed and continues on retry; an offline retry needs the unit file
+  or plist gone and the unit not running or the job not loaded.
+- R-EZXJ6: Uninstall leaves the user's linger setting on Linux as it is.
+- R-KA1G1: The helm's own machine has no uninstall in the hosts panel; Farhelm there is removed with
+  `farhelm uninstall`.
+- R-TR2ZQ: The hosts panel never installs a unit on the helm's own machine.
+
+**Payload transfers**
+
+- R-Q86B5: Each release-payload download the helm makes for provisioning has a simple size limit far above any real
+  release; an oversized one fails with a simple message.
+- R-AZHTV: Payload transfers while adding, installing on or updating a host have no fixed overall time limit; they time
+  out only after they stop making progress.
+- R-77V0C: An upload's stall clock starts once the file first exists on the host; before that it has no deadline of its
+  own, and SSH keepalives and ordinary SSH and TCP behavior bound it.
+
+## Rules
+
+### R-1GV0H: The helm sets up hosts itself
+
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::provisioning_and_update_over_ssh_preserve_an_operable_session
+
+### R-TVFTQ: Discovery first
+
+Beyond R-S2AWK (at most one supervisor per user per host): adding a host starts by looking for that user's supervisor
+over SSH.
+
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::probe_registers_an_answering_supervisor_as_is, review
+
+### R-5JEKM: A running supervisor is used as-is
+
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::probe_registers_an_answering_supervisor_as_is,
+test:crates/farhelm-helm/src/provisioning.rs::confirmed_add_reprobes_and_uses_a_new_supervisor_as_is
+
+### R-B0KKN: One confirmed setup action
+
+There is no separate host-side setup. From the helm on the Mac, with helm-side access to get.farhelm.io or a staged
+payload directory and nothing but passwordless SSH to a fresh Ubuntu host, the user provisions the host in one action:
+the supervisor is installed and started without root, the host is registered, and sessions work with no further network
+setup.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning.rs::positive_absence_returns_a_concrete_plan_without_touching_the_host,
+test:crates/farhelm-helm/src/provisioning.rs::provisioning_and_update_over_ssh_preserve_an_operable_session, review
+
+### R-KTTYS: Say exactly what setup will do
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning.rs::positive_absence_returns_a_concrete_plan_without_touching_the_host, review
+
+### R-QS055: What the setup question says
+
+On Linux it says the supervisor runs persistently and starts at boot, or at login when lingering is refused. On a remote
+Mac it names the job's label, says the job runs now and restarts after a crash, and states the measured reboot behavior.
+
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::update_confirmation_names_every_run_step_exactly, review
+
+### R-7FTA7: Path chips and Copy plan
+
+Copy plan copies the helm's exact plain-text confirmation, since selecting separate names and chips cannot produce that
+text. The helm supplies both spellings and the text (R-0GMZM).
+
+enforced_by: review
+
+### R-YPTV5: Skipping the setup question
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/hosts/setup/tests.rs::with_the_preference_on_a_plan_is_submitted_without_asking, review
+
+### R-Y3802: The Hosts confirmation switches
+
+Turning one off restores that confirmation; turning one on makes the same choice as the host dialog's permanent answer.
+Changes take effect immediately in the current client. Each switch explains the current behavior, and each host dialog's
+permanent answer points to the gear as the place to undo it.
+
+enforced_by: test:crates/gui/farhelm-gui/src/hosts/setup/tests.rs::the_permanent_answer_also_stops_asking,
+test:crates/gui/farhelm-gui/src/hosts/remove/tests.rs::the_permanent_answer_also_stops_asking, review
+
+### R-R7GRE: Provisioning is recovery
+
+Re-running provisioning against an already-provisioned host, including from a brand-new helm whose registry was lost,
+detects the existing supervisor and re-registers the host. When another helm owns that supervisor, it re-registers the
+host only after the user confirms Take over. Losing the helm never strands a provisioned host.
+
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::probe_registers_an_answering_supervisor_as_is,
+test:crates/farhelm-helm/src/provisioning.rs::takeover_discovery_waits_for_one_user_confirmation, review
+
+### R-CTVMY: Upload is its own step
+
+Why: so the user can tell when network transfer is still underway.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning.rs::failed_remote_upload_stops_before_install_and_update_can_retry, review
+
+### R-361EN: What provisioning needs
+
+The staged payload directory is a developer-facing, best-effort option (part `hosts-supported-setup`). With these in
+place, provisioning and everyday operation work out of the box.
+
+enforced_by: review
+
+### R-40358: The download source
+
+enforced_by: review
+
+### R-5Z0H1: Download sources are not relays
+
+The no-relay guarantee (R-9TEP1) still holds.
+
+enforced_by: review
+
+### R-A3EK3: No root
+
+The integration is user-level systemd on Linux or launchd on a remote Mac.
+
+enforced_by: review
+
+### R-23V6X: Privileged optional steps are skipped
+
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::any_remote_linger_failure_degrades_instead_of_failing_the_run
+
+### R-WXT75: Update shares setup's plan mechanism
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/hosts/update/tests.rs::the_menus_update_plans_then_confirms_under_the_hosts_key, review
+
+### R-V0PFN: Update never downgrades
+
+The user updates the helm instead.
+
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::update_refuses_a_host_running_a_newer_farhelm
+
+### R-XFK4F: A newer database schema
+
+This happens after a development build ran on the host.
+
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::update_refuses_a_host_whose_database_schema_is_newer
+
+### R-DKVDX: Older helms refuse a newer schema too
+
+Beyond R-XFK4F (Update refuses a host whose schema is newer than the helm's build can open): the refusal names the
+host's newer schema, and an older helm, from v0.31.0 on, refuses instead of installing a supervisor that would refuse
+the database.
+
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::update_refuses_a_host_whose_database_schema_is_newer, review
+
+### R-KFY6N: Below the upgrade floor
+
+The floor is checked against the build the supervisor reports. The remedy: stop the host's Farhelm supervisor service,
+then remove its dedicated Farhelm installation directory, then remove the host from Farhelm and set it up again. It
+names the executable the host reported; that executable's parent may be a shared or custom binary directory, in which
+case only Farhelm-owned files are removed and the shared directory stays. The host's data directory can stay, or the
+user can delete it too if they accept losing it.
+
+Accepted gap: a kept data directory comes with no promise that the new release can use every feature's old data.
+
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::update_refuses_a_host_below_its_upgrade_floor,
+test:crates/farhelm-helm/src/provisioning.rs::upgrade_floor_advice_preserves_shared_directories_and_unknown_data
+
+### R-67TBP: Update all
+
+It makes the same authorized request as each host's own Update. A host's Update is available when it is a remote host
+with nothing running or in flight on it that does not run a newer Farhelm. A host already busy with setup or another run
+is skipped rather than queued, so an add in flight cannot turn the click into a delayed update after its setup finishes.
+Each remote host keeps its own validation, progress and result, so one failure does not hide or delay the others.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/hosts/update/tests.rs::update_all_updates_every_available_remote_host_and_skips_the_rest,
+test:crates/gui/farhelm-gui/src/hosts/update/tests.rs::update_all_lets_each_host_keep_its_own_result
+
+### R-TJ142: Automatic updates start on
+
+The switch is in Settings. Installations that turned it off before automatic updates became the default are turned back
+on when they upgrade.
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::schema_91_clears_previous_automatic_host_update_opt_outs_once
+
+### R-CST9V: The automatic-update switch
+
+Beyond R-TJ142: the switch is in the Hosts section of Settings and is on unless explicitly turned off. The helm acts on
+a committed change immediately. A failed save restores the last known value and shows an adjacent error.
+
+enforced_by: review
+
+### R-1JVBZ: What automatic updates start
+
+Enabling the switch also considers hosts that already need an update.
+
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::automatic_updates_wake_without_a_window,
+test:crates/farhelm-helm/src/provisioning.rs::automatic_updates_wake_for_a_newly_eligible_host
+
+### R-39HEM: What automatic updates skip
+
+A busy host is reconsidered even if it became busy during planning.
+
+Why: for development builds, a devbuild under test put that build there, and the user's own Update can still put a
+release back.
+
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::automatic_updates_skip_off_and_busy_then_remember_refusals,
+test:crates/farhelm-helm/src/provisioning/automatic.rs::eligibility_uses_age_and_protocol_without_downgrading
+
+### R-6WP69: No separate failure surface
+
+enforced_by: review
+
+### R-ZXJSR: No automatic retry
+
+Switching the preference off and on does not clear this memory. A planning refusal starts no run: the helm logs the
+reason and remembers it as a failed attempt under the same rule. The badge remains, and a manual Update from the host
+menu can show the refusal.
+
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::automatic_failed_run_is_not_retried_by_its_completion,
+test:crates/farhelm-helm/src/provisioning.rs::automatic_updates_skip_off_and_busy_then_remember_refusals
+
+### R-8R68W: Sign-in before an automatic update
+
+Answering the Setup question lets Farhelm plan and run the update automatically.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/tests/automatic_sign_in.rs::waiting_for_setup_sign_in_does_not_stall_other_hosts_and_ready_runs_update,
+test:crates/gui/farhelm-gui/src/sign_in/tests.rs::an_automatic_setup_question_keeps_focus_in_an_untouched_window
+
+### R-NNKM3: A shared sign-in question
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/tests/automatic_sign_in.rs::manual_update_uses_a_shared_answer_before_automatic_update,
+test:crates/farhelm-helm/src/provisioning/tests/automatic_sign_in.rs::a_shared_uninstall_answer_defers_automatic_update_until_expiry
+
+### R-6F85B: A failed sign-in is a failed attempt
+
+The no-retry rule is R-ZXJSR. A fresh attempt comes from reconnecting to a host with an older protocol, or explicitly
+retrying that connection. Periodic probes that keep seeing the same protocol mismatch preserve the previous attempt.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/tests/automatic_sign_in.rs::cancelling_an_automatic_setup_question_waits_for_a_new_incarnation
+
+### R-VCJH0: Turning automatic updates off
+
+Cancelling a sign-in opened only for automatic updates preserves its retry opportunity: it does not count as a failed
+attempt. A sign-in shared with an explicit Update or Uninstall continues.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/tests/automatic_sign_in.rs::opt_out_cancels_only_automatic_checks_and_leaves_the_connection_eligible,
+test:crates/farhelm-helm/src/provisioning.rs::accepted_automatic_run_outlives_listener_cancellation,
+test:crates/farhelm-helm/src/provisioning.rs::automatic_admission_rechecks_committed_opt_out_without_consuming_retry
+
+### R-E14TW: Staged builds turn automatic updates off
+
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::staged_payloads_require_manual_updates
+
+### R-R4XDT: Automatic updates one host at a time
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/tests/automatic_sign_in.rs::waiting_for_setup_sign_in_does_not_stall_other_hosts_and_ready_runs_update
+
+### R-5E7BP: No tmux
+
+Provisioning neither inspects, downloads, uploads nor installs any tmux.
+
+enforced_by: review
+
+### R-01CAY: Removing the old bundled tmux
+
+After the step a `tmux` typed in a session does not run that copy. A host without the file finds the step already done.
+A failed removal ends the step with a warning that the file may have been left in place (a command that timed out or
+lost its connection may still have removed it).
+
+Why: the new supervisor already runs and the install does not depend on the file, so a failed removal need not fail the
+run.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning.rs::linux_plans_remove_the_bundled_tmux_once_the_new_supervisor_runs,
+test:crates/farhelm-helm/src/provisioning.rs::a_failed_bundled_tmux_removal_warns_and_the_run_completes
+
+### R-NBRP6: A shared folder's tmux stays
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning.rs::update_plan_removes_the_bundled_tmux_from_the_private_directory_only
+
+### R-GW9SV: Uninstall is a host action
+
+enforced_by: review
+
+### R-D9RM5: Uninstall's plan
+
+The helm plans the removal over SSH. The plan: the supervisor's user service and its unit file or launchd plist go; any
+terminal hosts are ended; Farhelm's private lib directory with the binary is removed, together with any tmux binary an
+earlier release left there. Each file or directory is named by its path on the host, terminal hosts without their socket
+paths. The host's Farhelm data directory stays, named by its path, with a note that deleting it by hand removes the data
+too.
+
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::uninstall_plans_the_removals_and_names_the_kept_data,
+test:crates/gui/farhelm-gui/src/hosts/uninstall/tests.rs::the_menus_uninstall_plans_asks_runs_and_leaves_a_notice
+
+### R-8TA7N: Terminal hosts that cannot be confirmed ended
+
+enforced_by: review
+
+### R-YWC78: No tmux step in uninstall
+
+Stopping the supervisor's service ends whatever still runs under it, an earlier release's private tmux server included.
+The server that survives is one that outlived a supervisor stopped before uninstall: on a host never updated to a
+release that ends it at startup, or one whose startup ending failed and whose supervisor was later stopped.
+
+enforced_by: review
+
+### R-ZCG2R: Setup and uninstall progress in the row
+
+While the helm prepares a dialog, neither action changes the global details switch. Confirming closes the dialog, and
+the running row expands once to show the helm's steps on the same rail as the plan. A folded run stays folded until
+another run begins; the inline status still says setting up or uninstalling and shows the step count, the current step
+and the elapsed time. Failure opens the row for the step and its reason.
+
+enforced_by: test:crates/gui/farhelm-gui/src/hosts/tests.rs::a_running_setup_opens_its_row_once_and_collapse_folds_it,
+test:crates/gui/farhelm-gui/src/hosts/progress/tests.rs::a_running_setup_opens_its_row_until_folded,
+test:crates/gui/farhelm-gui/src/hosts/tests.rs::a_failed_setup_opens_its_row_with_the_step_and_the_reason
+
+### R-SJSYW: Uninstall refuses while sessions run
+
+Accepted gap: a session or tab started on the host while removal runs may be ended with it. The confirmation-time check
+is sufficient, though an implementation may check more strictly; nothing requires another check during the removal.
+
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::uninstall_refuses_running_sessions_and_live_tabs_by_name,
+test:crates/farhelm-helm/src/provisioning.rs::a_session_started_after_planning_fails_the_run_before_any_change
+
+### R-X4H7J: Uninstall's other refusals
+
+A host it cannot check because it is not connected is refused (R-C8FF5 has the offline retry). The symbolic-link refusal
+names where the link points; a link further up the path, such as a linked home directory, is not refused.
+
+Why: removing a symlinked lib directory would remove only the link.
+
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::uninstall_refuses_a_lib_directory_that_is_a_symlink,
+test:crates/farhelm-helm/src/provisioning.rs::uninstall_refuses_hosts_whose_removal_farhelm_does_not_own,
+test:crates/farhelm-helm/src/provisioning.rs::an_unconnected_host_is_refused_unless_its_unit_file_is_gone
+
+### R-RZVT2: Remove is the way out
+
+The refusal points to Remove as the way to stop using the host without uninstalling. The broken states are those the
+host list already shows: incompatible versions, an unverified or changed identity, or two entries reaching the same
+machine; for those, uninstall's refusal also explains the remedy.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/hosts/uninstall/tests.rs::a_refused_plan_opens_the_refusal_dialog_with_remove_only_when_marked,
+test:crates/farhelm-helm/src/provisioning/http.rs::only_typed_uninstall_remedy_sets_the_remove_header
+
+### R-8E8F5: A successful uninstall
+
+The host goes as removing it does. The window that confirmed shows the notice; its hover text names the kept data
+directory, a copy control copies that path, and × dismisses it.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/hosts/uninstall/tests.rs::the_menus_uninstall_plans_asks_runs_and_leaves_a_notice,
+test:crates/farhelm-helm/src/provisioning.rs::a_confirmed_uninstall_runs_in_order_and_forgets_the_host
+
+### R-C8FF5: A partly failed uninstall
+
+The host's steps show what is left, and choosing uninstall again continues from there. A loaded launchd job counts as
+able to start even with no running process, so deleting its plist alone does not permit an offline retry.
+
+Why: a running or startable supervisor may have sessions the retry cannot check.
+
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::a_failed_uninstall_keeps_the_host_and_a_retry_finishes_it,
+test:crates/farhelm-helm/src/provisioning.rs::an_unconnected_host_is_refused_unless_its_unit_file_is_gone,
+test:crates/farhelm-helm/src/provisioning/macos.rs::inspection_keeps_idle_jobs_active_and_preserves_path_spaces
+
+### R-EZXJ6: Linger stays
+
+enforced_by: review
+
+### R-KA1G1: No uninstall for the helm's own machine
+
+The command is in part `install-local`.
+
+enforced_by: review
+
+### R-TR2ZQ: No unit on the helm's own machine
+
+Beyond R-KA1G1: the panel installs nothing there either; R-8E43S says what the local row offers instead.
+
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::an_absent_local_supervisor_cannot_be_installed_through_update
+
+### R-Q86B5: A sanity limit on payload downloads
+
+The threshold is an implementation choice with ample headroom. It is only a check against pathological responses, not a
+quota system or a general resource-isolation feature; keep the implementation simple rather than adding elaborate
+recovery or UX. It concerns the helm's release-payload downloads, not the standalone installer (`scripts/install.sh`) or
+attachment uploads.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/release_payloads.rs::an_oversized_asset_content_length_is_refused_before_reading,
+test:crates/farhelm-helm/src/provisioning/release_payloads.rs::an_oversized_asset_stream_is_removed_at_the_cap
+
+### R-AZHTV: Transfers time out only on stalls
+
+This covers the helm downloading a release and sending its files to the host. It is a deliberate exception to R-2N1JJ: a
+payload transfer is long on any link, so a fixed limit there is a failure, not a missed accommodation.
+
+Why: a release is tens of megabytes, and a fixed limit fails a slow but working connection at the same point on every
+retry with nothing pointing at the link speed; a stall limit still catches a transfer that has stopped receiving bytes.
+
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::transfer_capture_uses_remote_bytes_after_slow_setup,
+test:crates/farhelm-helm/src/provisioning.rs::transfer_capture_stalls_after_input_and_progress_stream_close, review
+
+### R-77V0C: When an upload's stall clock starts
+
+Before the file appears, a slow SSH connection setup has no byte-progress signal to tell it from a stall. Ordinary SSH
+and TCP behavior bounds setup before SSH establishes a connection, and once a shared connection is established its
+keepalives can end it when the host stops answering.
+
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::transfer_capture_uses_remote_bytes_after_slow_setup, review

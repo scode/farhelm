@@ -1,0 +1,416 @@
++++
+kind = "area"
+scope = "Transports and network detail: loopback window-helm edge and credential, helm-supervisor transports, spawn IPC credential, SSH policy and recipe tunnels, per-item network fetch rules, reserved names, display escaping, file permissions, copyable commands, client hardening"
++++
+
+# Security
+
+This part holds the detail behind the global trust model and outbound-connection inventory: how each of Farhelm's
+connections is made and guarded, what each network request sends, what Farhelm escapes before showing it, and the
+hygiene rules for files and copyable commands. The trust boundaries themselves (the Unix account, a supervisor trusting
+its owning helm, hostile hosts) and the inventory of outbound connections are in the global part. Trust in the user's
+own local configuration (shell setup, custom command flags, agent settings files) is in the session-creation part
+(R-H0FBP).
+
+## Summary
+
+**The window and its embedded helm**
+
+- R-0RTR8: The window reaches its embedded helm over loopback only: a fresh port per launch, bound only to `127.0.0.1`,
+  accepting only that launch's in-memory credentials.
+- R-G4T33: Helm credentials never reach the database and no request can obtain one, so the window has no credential to
+  lose or renew.
+- R-HPHZ9: Establishing the desktop app as a client relies only on the credential the app's own process holds, the one
+  credential the helm accepts; there is no browser sign-in.
+- R-8EG9Z: The desktop app never involves a user-visible credential: its credentials are minted for each launch, so it
+  never signs in.
+- R-PDQWA: The helm refuses browser-sent requests: any request with an `Origin` header, or a `Sec-Fetch-Site` of
+  `cross-site` or `same-site`, has no authority.
+- R-W6BCG: The window cannot tell its helm from another local user's process that binds the same port while the helm is
+  down; accepted for the desktop app.
+- R-5XZ9E: TLS serving and non-loopback binding are post-v1 (with any remote helm); the helm serves no browser UI and no
+  token exchange.
+- R-1X954: The desktop app is held to a high bar: proportionate hardening that limits a hypothetical flaw's reach or
+  stops other software passing for it is wanted.
+
+**Helm to supervisor, and sessions to their supervisor**
+
+- R-AN2WP: Remote supervisors are reached through the user's SSH access, containers through a Podman exec pipe, and the
+  helm's own machine through local IPC, all carrying one supervisor protocol.
+- R-Q11V7: SSH to supervisors authenticates with the user's own configuration and can ask for sign-in in the desktop
+  app; Tensorlake sandboxes use Farhelm's separate key.
+- R-MX8V1: Supervisors listen on no network port, except IPv4 loopback listeners claimed for configured environment
+  recipe tunnels, which the helm allows only on environment hosts.
+- R-PHRDP: A supervisor does not know its provider or host kind, and there is no supervisor token to manage.
+- R-RXWXY: The spawn CLI inside a session reaches its own supervisor over local IPC only, never the network.
+- R-QH4C2: The per-session spawn credential identifies the asking session and dies with it; it neither limits operations
+  to that session nor contains same-account processes.
+
+**SSH**
+
+- R-6DKB4: Provisioning rides the user's existing SSH access (keys, agent, config), with the Tensorlake identity policy
+  as the exception.
+- R-XJC7V: Farhelm stores no SSH credentials except one ed25519 key pair for Tensorlake, never replaced while it exists
+  and never offered to other hosts; whether an explicit Tensorlake Add probe may generate it, or only a request in
+  Settings, is undecided (open question).
+- R-R70J7: SSH config governs reaching and authenticating to a host only; Farhelm's ssh connections always disable
+  agent, X11 and port forwarding and override remote and local commands.
+- R-X13TX: Right after an upgrade, a helm started within a minute of the old one stopping can reuse its shared ssh
+  connection, whose port forwards last until it closes (accepted).
+- R-ZRGPV: Explicit localhost tunnels are a separate, consented raw-TCP relay inside Farhelm's protocol, from the Mac to
+  the session host's loopback only, not SSH forwarding.
+
+**Environment recipe tunnels**
+
+- R-DP4DG: Recipe tunnels relay raw TCP from environment loopback ports over the supervisor connection to destinations
+  in the helm's recipe snapshot only.
+- R-D2FPQ: Recipe tunnels stop on disconnect, suspend or removal, retry with backoff while connected, show status per
+  mapping, and turn the host's dot amber on failure.
+- R-RXATZ: Tunnel listeners close within seconds if the helm process dies and within about two minutes if its machine
+  goes silent; disconnecting leaves no separate tunnel connection that could keep a sandbox awake.
+
+**What each network request sends**
+
+- R-8YYQY: An installed stable Mac app starting on a newer release with upgrade highlights on fetches whats-new.json
+  after its startup dialogs, as a plain HTTPS GET with no redirects, sending no credentials, cookies, release versions
+  or helm state.
+- R-VYXY7: Fresh installs, apps that already showed or skipped this release, and apps with highlights off never fetch
+  whats-new.json; the automatic-update toggle does not control it.
+- R-5RV5D: A screenshot link from whats-new.json can only open an entry on the HTTPS Release notes page on farhelm.io.
+- R-1E8H3: The announcement check fetches the announcement feed and its `.minisig` with plain HTTPS GETs, following no
+  redirects and sending no credentials, cookies, or user, machine or release metadata.
+- R-H7RX5: The helm verifies the feed's signature and its exact announcement purpose with the compiled-in release keys
+  before parsing the body.
+- R-QTSYK: Announcement targeting is evaluated locally, with local information only.
+- R-BGQ6A: An announcement link opens only if it is HTTPS on `farhelm.io` without user information or a custom port.
+- R-TJ3KT: With ntfy configured, the helm posts waiting and test alerts, carrying session titles and host names, to the
+  saved server and topic, following no redirects; whether this must also name blocked alerts and their reason (R-0880Z)
+  is undecided (open question).
+- R-NBT3T: Settings allow HTTP for a private ntfy server, which then receives titles, host names and any token without
+  TLS (known gap).
+- R-QC2AG: With a Tensorlake API key saved, the helm calls Tensorlake's REST API with it as bearer token, only for the
+  Tensorlake actions the user takes (list in detail).
+- R-XYM7C: Tensorlake API requests follow no redirects and are not retried, and the key appears in no reply, error
+  message or log.
+- R-75P3H: Tensorlake sandbox SSH goes through Tensorlake's gateway offering Farhelm's registered ed25519 key first; the
+  user's proxy and jump configuration still apply.
+- R-2RE4K: The Tensorlake gateway's host key is recorded on first use in a known_hosts file in the helm's state
+  directory, never in the user's own.
+
+**Reserved names**
+
+- R-8HR8Y: A resource matching Farhelm's reserved names or carrying its ownership labels is treated as Farhelm's under
+  the cleanup rules, even if made outside Farhelm.
+
+**Showing host-supplied text**
+
+- R-07RYQ: Host-supplied text the GUI shows outside a terminal is escaped so invisible and direction-changing characters
+  are visible, accessible names included; terminal output is exempt.
+- R-ZTSHZ: Identity labels the user compares, such as installation ids in the adopt prompt, also show spaces visibly, so
+  two different identities never look alike.
+
+**Files and copyable commands**
+
+- R-2CQ24: Farhelm follows good permission practice for files and directories it creates, such as restricting a file
+  right after creating it, whether or not the spec names the file.
+- R-Y02XN: Farhelm spends no significant complexity defending against a broad umask, such as closing the gap between
+  creating a file and restricting it.
+- R-4MRGE: In copyable commands Farhelm trusts the user's own host names, SSH destinations and state directory path not
+  to hold characters a shell or terminal interprets; remote-supplied text gets no such trust.
+
+## Rules
+
+### R-0RTR8: Loopback only
+
+The helm chooses a fresh, kernel-selected loopback port at each launch, binds only the IPv4 literal `127.0.0.1` and
+refuses to bind any other address, and accepts only the credentials minted in memory for that launch and handed to the
+window directly. It serves no web page.
+
+enforced_by: test:crates/farhelm-helm/src/middleware.rs::hosts_other_than_this_helms_ipv4_loopback_literal_are_refused,
+test:crates/farhelm-helm/src/auth.rs::credentials_are_scoped_to_the_minting_process, review
+
+### R-G4T33: No credential to lose
+
+enforced_by: review
+
+### R-HPHZ9: The app's own credential is the only one
+
+Nothing that establishes the desktop app as a client may rely on anything but the credential the app's own process
+holds; any hardening that keeps other software from passing for the app goes through that credential. No HTTP route
+mints a credential. The credential dies with the helm process, so nothing persists or accumulates across launches, and
+the desktop app keeps none on disk.
+
+enforced_by: test:crates/farhelm-helm/src/auth.rs::credentials_are_scoped_to_the_minting_process, review
+
+### R-8EG9Z: No user-visible credential
+
+enforced_by: review
+
+### R-PDQWA: Browser requests have no authority
+
+A page in the user's browser on the same machine therefore cannot reach the helm.
+
+Why: Farhelm's own clients never send `Origin`, so a request that carries one came from a web page and is refused
+whatever its value.
+
+enforced_by: test:crates/farhelm-helm/src/middleware.rs::any_origin_is_refused,
+test:crates/farhelm-helm/src/middleware.rs::cross_site_and_same_site_fetches_are_refused
+
+### R-W6BCG: A port taken over while the helm is down
+
+The credential keeps other local processes and users out, but it does not let the window tell the helm apart from
+another local user's process that binds the same port while the helm is down. `docs/security.md` records the reasoning.
+
+Why: the gap barely exists for the desktop app: its embedded helm holds the port for the app's whole life, and the app
+exits when its helm ends, so no window is left talking to a port the helm gave up.
+
+enforced_by: review
+
+### R-5XZ9E: No TLS, remote binding or browser UI in v1
+
+enforced_by: review
+
+### R-1X954: Client hardening is wanted
+
+Hardening that narrows what a hypothetical flaw in the desktop app could reach, or that keeps other software from
+passing for it, is wanted as long as it stays proportionate.
+
+enforced_by: review
+
+### R-AN2WP: Three transports, one protocol
+
+Containers on a remote container host are reached through SSH to that host, then the Podman exec pipe.
+
+enforced_by: review
+
+### R-Q11V7: SSH authentication
+
+The Tensorlake key is R-XJC7V's.
+
+enforced_by: review
+
+### R-MX8V1: Supervisors listen on no network port
+
+Recipe tunnel listeners are owned by the full-authority (helm) connection that claimed them (R-DP4DG).
+
+enforced_by: review
+
+### R-PHRDP: Supervisors are host-kind blind
+
+enforced_by: review
+
+### R-RXWXY: The spawn CLI uses local IPC
+
+enforced_by: review
+
+### R-QH4C2: The spawn credential is an interface credential
+
+Fleet operations follow the agent CLI's contract and the confirmed trust boundaries, not a per-session scope. The
+credential is not containment against processes with the same Unix account authority.
+
+enforced_by: review
+
+### R-6DKB4: Provisioning uses the user's SSH access
+
+The Tensorlake exceptions are R-75P3H and R-XJC7V.
+
+enforced_by: review
+
+### R-XJC7V: Farhelm's one SSH key
+
+Common ground: Farhelm stores no SSH credentials of its own, with one exception for Tensorlake sandboxes. For those
+hosts alone the helm keeps an ed25519 key pair of its own in its state directory (private key mode 0600, no passphrase),
+generated with `ssh-keygen` and never replaced while it exists; Settings then shows the command that registers it.
+Farhelm never offers this key to any other host.
+
+Why: Tensorlake's SSH gateway admits only keys registered with the user's Tensorlake account, and only a user login, not
+an API key, can register one.
+
+open-question: P0560.2 says the key is "generated with `ssh-keygen` only when the user asks for it in Settings"; I0633.2
+says a Tensorlake add probe "checks the saved key, recipe and alias locally, ensures Farhelm's SSH key exists". The code
+generates the key during an explicit add probe (`Tensorlake::ensure_host_key` in
+`crates/farhelm-helm/src/tensorlake/mod.rs`, "Generate the helm's key during an explicit add probe, before billing"),
+and sandbox session preparation calls the same function. Does an explicit Add probe count as asking for the key? The
+other side is R-E9DEE. Old precedence, not a resolution: under I0001.2 (now R-STXSN) the product spec governs observable
+behavior, which favours P0560.2's side (the key is generated only when the user asks for it in Settings).
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/tests.rs::the_ssh_key_is_created_only_on_request_with_private_permissions,
+test:crates/farhelm-helm/src/tensorlake/tests.rs::a_damaged_key_is_reported_not_replaced,
+test:crates/farhelm-helm/src/tensorlake/ssh.rs::options_name_farhelms_key_and_known_hosts_and_never_share
+
+### R-R70J7: What the user's SSH config governs
+
+The user's SSH config governs reaching and authenticating to the host (keys, the ssh agent for authentication,
+ProxyJump, Match blocks), not what rides Farhelm's connections. Whatever the config says, Farhelm's own ssh connections
+(the supervisor connection and every provisioning step alike) disable SSH agent, X11 and port forwarding, and override
+the settings that would replace or wrap Farhelm's own remote command: a `RemoteCommand`, a forced terminal, and a
+`LocalCommand`. A remote host therefore cannot reach the helm machine's ssh agent, display or local ports through SSH
+forwarding on a connection that stays up around the clock.
+
+enforced_by: test:crates/farhelm-helm/src/ssh.rs::every_connection_overrides_forwarding_and_the_remote_command
+
+### R-X13TX: Port forwards on a reused shared connection
+
+The previous version's shared connection stays open for its 60 seconds of persistence, which is the ordinary path for
+the Mac app (quit, install, reopen). Its forwards last until it exits: left unused for over a minute, its connection to
+the host dropped, or `ssh -O exit` on its socket.
+
+enforced_by: review
+
+### R-ZRGPV: Localhost tunnels are not SSH forwarding
+
+enforced_by: test:crates/farhelm/tests/e2e/tcp_relays.rs::supervisor_refuses_non_loopback_zero_port_and_missing_session,
+review
+
+### R-DP4DG: Recipe tunnels
+
+They run in the other direction from localhost tunnels. The supervisor listens on the configured environment IPv4
+loopback ports, and the helm connects only to destinations in its own recipe snapshot, as reached from the helm's
+machine. Anything in the environment, agents included, can use them.
+
+enforced_by: review
+
+### R-D2FPQ: Recipe tunnel lifecycle
+
+The host details show the tunnels' status and each mapping; a failure makes the host's dot amber and shows the reason.
+Recipe edits take effect on the next connection.
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/tunnels.rs::retries_recover_with_the_original_recipe_until_the_next_connection,
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::failed_forwards_paint_the_rows_status_amber,
+test:crates/gui/farhelm-gui/src/session_list/host_rail/tests.rs::failed_forwards_paint_the_rail_dot_amber, review
+
+### R-RXATZ: Recipe tunnels die with the helm
+
+A helm machine that goes silent is caught by the supervisor connection's existing stdin watchdog. Held connections close
+with the listeners.
+
+enforced_by: review
+
+### R-8YYQY: The upgrade highlights request
+
+The app reads `https://farhelm.io/whats-new.json`.
+
+enforced_by: test:crates/farhelm-desktop/src/whats_new.rs::only_an_enabled_upgrade_needs_the_website, review
+
+### R-VYXY7: When the highlights request is not made
+
+enforced_by: test:crates/farhelm-desktop/src/whats_new.rs::only_an_enabled_upgrade_needs_the_website
+
+### R-5RV5D: Screenshot links
+
+Any other destination is not opened.
+
+enforced_by: test:crates/farhelm-desktop/src/whats_new.rs::screenshots_open_only_the_official_release_notes_page
+
+### R-1E8H3: The announcement request
+
+The feed is `https://get.farhelm.io/announcements.json`. The request sends no credentials, cookies, or user, machine or
+release metadata.
+
+enforced_by:
+test:crates/farhelm-helm/src/network_announcements.rs::transport_distinguishes_absence_redirects_and_oversized_bodies,
+review
+
+### R-H7RX5: Announcements are verified before parsing
+
+enforced_by: test:crates/farhelm-helm/src/network_announcements.rs::unauthenticated_and_unsupported_feeds_are_refused
+
+### R-QTSYK: Local targeting
+
+Version bounds, OS and expiry are evaluated locally; nothing about the installation is sent to decide them.
+
+enforced_by:
+test:crates/farhelm-helm/src/network_announcements.rs::an_active_feed_filters_locally_and_retains_text_from_unsafe_links
+
+### R-BGQ6A: Announcement links
+
+enforced_by:
+test:crates/farhelm-helm/src/network_announcements.rs::an_active_feed_filters_locally_and_retains_text_from_unsafe_links
+
+### R-TJ3KT: ntfy alerts
+
+The post carries the optional access token (the notifications part).
+
+open-question: P0554.1 says the helm posts "waiting alerts and explicit test alerts" and "this connection sends session
+titles and host display names", without saying "only". P0326.1 (R-0880Z) also sends a blocked alert over the same
+connection, "<title> on <host> is blocked: <reason>", with the reason the agent wrote, and P0328.1 (R-645Y8) says no
+screen contents, prompts, command lines or other paths are added to an alert without saying whether that covers the
+reason. Whether this disclosure must name blocked alerts and their reason is unsettled, as is whether the reason may
+carry the kinds of data P0328.1 excludes. The open queue item
+`review_feedback_queue/trailing-ntfy-disclosure-omits-blocked-reason.md` raises the disclosure side. The other side is
+R-0880Z (see also R-645Y8).
+
+enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::refusal_and_redirect_do_not_leak_or_retry, review
+
+### R-NBT3T: Plain-HTTP ntfy
+
+enforced_by: review
+
+### R-QC2AG: Tensorlake API calls
+
+The API is `https://api.tensorlake.ai`. The actions: Settings' **Test** lists the account's sandboxes; a snapshot build
+or preparation creates, snapshots and deletes sandboxes and snapshots; a sandbox-session launch creates its own sandbox,
+whose Delete terminates it and removes its snapshots.
+
+enforced_by: test:crates/farhelm-helm/src/tensorlake/tests.rs::test_lists_sandboxes_with_the_saved_key, review
+
+### R-XYM7C: Tensorlake requests stay quiet
+
+enforced_by: test:crates/farhelm-helm/src/tensorlake/tests.rs::an_echoed_key_is_redacted, review
+
+### R-75P3H: Tensorlake SSH identity
+
+Snapshot builds, preparation and sandbox-host connections reach the sandbox with `ssh` through Tensorlake's gateway.
+Public-key authentication offers Farhelm's registered key first, excluding configured certificates and hardware-token
+keys that could take priority. Other configured key files may follow it.
+
+enforced_by: test:crates/farhelm-helm/src/tensorlake/ssh.rs::options_name_farhelms_key_and_known_hosts_and_never_share,
+review
+
+### R-2RE4K: The gateway's host key
+
+enforced_by: test:crates/farhelm-helm/src/tensorlake/ssh.rs::options_name_farhelms_key_and_known_hosts_and_never_share
+
+### R-8HR8Y: The reserved namespace is Farhelm's
+
+That holds when a resource was created outside Farhelm, reuses a reserved name, or is a copy that kept Farhelm's labels.
+The names and labels are R-B9R0S (Tensorlake sandbox prefixes), R-3C1FE (the legacy container name) and R-DBW0W (Podman
+labels).
+
+enforced_by: review
+
+### R-07RYQ: Host text is escaped
+
+This holds wherever the text appears and however it reached the helm (example: a model name saved into a template from a
+cloned session).
+
+Exception: terminal output is the remote program's own display and is not part of this rule.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/host_text.rs::every_spoofing_string_is_shown_escaped_and_kept_raw_for_editing,
+test:crates/gui/farhelm-gui/src/host_text.rs::a_sentence_is_named_with_its_host_parts_escaped,
+test:crates/farhelm-desktop/src/local_host.rs::directional_and_invisible_characters_are_escaped_rather_than_rendered
+
+### R-ZTSHZ: Compared identities show spaces
+
+enforced_by: test:crates/gui/farhelm-gui/src/host_text.rs::an_identity_spells_everything_but_plain_ascii,
+test:crates/gui/farhelm-gui/src/host_text.rs::look_alike_values_are_different_values
+
+### R-2CQ24: Permission practice
+
+enforced_by: test:crates/farhelm-supervisor/src/files.rs::write_private_file_is_0600_and_never_overwrites, review
+
+### R-Y02XN: No defence in depth against a broad umask
+
+enforced_by: review
+
+### R-4MRGE: Trusted values in copyable commands
+
+The trusted values include the working directory a relative state directory path resolves against. Farhelm need not
+defend against such values in these commands, nor detect or refuse them.
+
+Exception: text a remote host supplies is never trusted this way; R-07RYQ still applies.
+
+enforced_by: review

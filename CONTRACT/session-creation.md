@@ -1,0 +1,726 @@
++++
+kind = "area"
+scope = "What a launch is and how it starts: agent/shell/command kinds, command launch through bash -c and placeholders, declared agent and {farhelm_args}, resume command composition, conversation selector, initial prompt, title rules, working directory, session environment contract and PATH, idempotent creation, launch-failure reporting"
++++
+
+# Session creation
+
+This part is what a launch is and what happens when a session is created: the launch kinds, how commands and resume
+commands are composed and checked, the one-time conversation selector and initial prompt, titles, the working directory
+and environment a session starts in, how a create happens once, and how a failed launch is reported. The launcher's
+other controls are in the launcher parts, Restart's promises in the sessions-restart part, and the operations on an
+existing session in the sessions-lifecycle part.
+
+The spec also calls an agent type a harness, after the vendor program behind it.
+
+## Summary
+
+**What a launch is**
+
+- R-DTKM4: A launch is what a session runs, as the user chose it in the launcher; the Agent tab starts a known agent
+  type or a Bash or Zsh shell.
+- R-QH23V: An agent launch carries that agent type's own choices, such as model and permissions.
+- R-Z9SJZ: Custom permission flags replace Farhelm's permission flags and always count as YOLO.
+- R-1R3C6: An optional wrapper prefix puts user-written Bash text before the composed command and keeps the selected
+  launch type and its choices.
+- R-68T8R: A shell launch shares the Agent tab's launch path and may use a wrapper, but has no agent settings or resume
+  command.
+- R-M92Q2: A command launch is a command line the user writes with an assertion of whether it bypasses safety checks
+  (YOLO); a custom agent declaration supplies that assertion.
+- R-TG9PR: The optional agent type on a command launch accepts only agent programs, not shells.
+- R-A5AER: Declaring an agent type on a command launch gives it status reading and conversation reporting, and Resume
+  when the user also writes a resume command.
+- R-RH97X: Built-in agent types select Farhelm's own status reading and conversation reporting; a command launch with no
+  declared agent type gets generic treatment.
+- R-PAZRA: Custom agent arguments, a directory placeholder in the wrapper, or a separately written resume command need a
+  command launch, not an agent launch.
+- R-6PA0Z: Wording that also applies to Bash or Zsh names the shell or uses a program-neutral term.
+- R-DMGBE: Farhelm composes and stores the run and resume commands at create and Restart with; Replace and agent clone
+  copy them, while Clone and Replace with compose anew.
+
+**Titles**
+
+- R-MB1V6: A session title is optional, generated when omitted, and renameable later.
+- R-EGXWB: A title the user supplies is refused if it holds control characters; a generated title has them replaced with
+  U+FFFD instead.
+- R-34SJ0: A create's text (directory, commands, title and the rest of the launch) must fit in 64 KiB together; a
+  rename's title alone has the same bound.
+- R-H5ZXN: Renaming has no conflict detection: concurrent renames both succeed and the later write sticks.
+
+**The conversation selector**
+
+- R-8P0EV: New, Clone and Replace with offer an optional one-time conversation selector under More options for agent
+  launches; empty means a fresh start.
+- R-QD59H: The selector's label is per harness: conversation id, session id, chat id or session file (list in detail).
+- R-ZHT0B: Selecting a different agent type or a shell clears the conversation selector.
+- R-TGTSF: The selector is never saved in templates, recent setups, defaults or the session's stored launch, so a later
+  Clone starts fresh.
+- R-EKYNT: The selector's value is passed literally as one argument, with no shell and no check that the conversation
+  exists.
+- R-Q5V18: Selector values with a leading dash, reserved locator tokens, placeholders, spaces, quotes, backslashes or
+  control characters, or oversized, are refused.
+- R-2H1PS: A session-file selector may be absolute or relative to the session directory; a leading `~` is refused.
+- R-ANCKG: A launch to a new managed checkout and any command launch refuse a conversation selector.
+- R-CY72P: For Cursor and OpenCode the selector says Farhelm will not capture the named conversation and a later Restart
+  will be unavailable.
+
+**The initial prompt**
+
+- R-EJHF8: For supported agents the Agent tab offers a multiline Initial prompt box above More options that grows to a
+  cap, then scrolls.
+- R-W7G0Z: The box's label says it is sent once as the first message; its hover help says Restart, Clone and Replace do
+  not send it again.
+- R-BE9N5: Enter in the Initial prompt box inserts a line break and does not launch.
+- R-0Z8G0: Goose, Pi, shells and command launches offer no Initial prompt box.
+- R-VR614: The prompt draft survives recent-setup selection and tab switches, is not sent for a selection that does not
+  support it, and is cleared by a Clone or Replace with prefill.
+- R-C4JRZ: A template prompt holding invisible formatting shows escaped and read-only until cleared; plain newlines and
+  tabs stay editable.
+- R-KY4QV: The initial prompt travels with the create request; under an idempotency key its exact value is part of the
+  retry identity.
+- R-Y27QW: A supported agent receives the initial prompt in its start argv, after Farhelm's own arguments, without
+  waiting for terminal readiness.
+- R-P62NG: The initial prompt is not part of the stored launch, so Restart, Clone and Replace never repeat it; templates
+  may supply one on every create.
+
+**Command launches**
+
+- R-J5W6K: A command launch runs its command line through non-login, non-interactive `bash -c`.
+- R-4Z1DT: Start and resume commands are first checked with a literal shell-word splitter, which may refuse valid Bash
+  source (accepted).
+- R-9811D: Accepted command text reaches Bash unchanged except for placeholders, so tilde, variables, globs, pipes and
+  the rest keep their Bash meaning.
+- R-YQCPT: In the launcher's editable command fields a spelled-out invisible character such as `<U+200B>` stands for
+  that character.
+- R-14MQV: Each placeholder must be its own unquoted Bash word and a whole word of the literal split; violations are
+  refused at save and again at spawn.
+- R-9J7NV: Farhelm inserts each filled placeholder value as a single-quoted word, one word per argument for
+  `{farhelm_args}`.
+- R-GR9KH: A command may reference the session's working directory as `{cwd}`.
+- R-TFMRJ: A command launch is YOLO if it declares a custom agent or the user asserts it bypasses safety checks; the
+  assertion is believed and covers the resume command.
+- R-Z3TQ4: Farhelm never reads a command line to decide whether it is YOLO, what agent it runs, or how to resume it.
+- R-4Y697: A declared agent type requires `{farhelm_args}` exactly once as a whole argument; `{farhelm_args}` without a
+  declared type is refused.
+- R-SRHNS: Farhelm turns its agent integration on with launch arguments and sets reporter settings on the process, never
+  in the command; whether the environment may switch Goose's reporter on resume is undecided (open question).
+- R-FZ2CQ: A declared agent type gives the session that type's status reading and conversation reporting, and allows
+  opting into Resume.
+- R-2XND9: Resume needs a resume command with `{conversation}` and `{farhelm_args}` each exactly once as whole
+  arguments, otherwise run as written (Codex trust markers excepted); `{conversation}` in the start command is refused.
+- R-G0SAA: A command launch without a declared agent type, or not opting into Resume, can never be restarted.
+- R-GV6GH: On the command tab, search still offers agents, models and recent setups (taking one switches to the agent
+  tab); folder, host and name keep the tab.
+
+**Resume commands**
+
+- R-Q5K2X: An agent launch's resume command is composed from its start command's choices plus a per-harness resume
+  selector (list in detail).
+- R-C1SZ9: A command launch opting into Resume supplies its own resume command, never derived from the start command;
+  Farhelm fills its placeholders and runs the rest through `bash -c`.
+- R-T396D: For Pi, OMP, Codex, Grok and Claude, `{conversation}` is the harness's verified resume selector, never
+  Farhelm's internal locator (per harness in detail).
+- R-BPK4S: A resume command never runs with `{conversation}` unfilled: without a captured conversation Restart is not
+  offered, and the reason is shown.
+- R-PGWQ6: Farhelm fills `{cwd}` on every launch and Restart wherever it is a whole argument (for a command launch, a
+  whole word of the literal split).
+
+**Starting the program**
+
+- R-XSBCZ: Creation launches an interactive agent, shell or command (an official Claude Code session in one action, even
+  in an existing `jj` workspace where Git reports detached HEAD); Bash or Zsh runs as plain `bash` or `zsh` from the
+  session's PATH, not as a login shell.
+- R-MKK54: Every launch has a working directory.
+- R-VFWW4: Every launch starts in the session's working directory; one that cannot enter it fails naming the directory
+  and never starts elsewhere.
+- R-EVPRA: Agent launches enter the session directory after login-shell startup, overriding a startup-file `cd`, and
+  supply a matching `PWD`.
+- R-KFP3H: Terminal tabs enter the directory before their shell starts, so a `cd` in the shell's own startup files still
+  applies.
+- R-4YZGR: An agent launch without a wrapper, and a legacy session, keep direct exec instead of Bash parsing.
+- R-C35HY: Command and resume text, and a wrapper prefix with quoted composed arguments, are parsed by non-login,
+  non-interactive Bash whatever the login shell (inheritance and accepted gaps in detail).
+
+**The session environment**
+
+- R-06JRG: A session process behaves as if the user had SSHed in and typed the command in their interactive shell (PATH,
+  rc-file variables, locale); that test settles sourcing disputes.
+- R-T38X6: A bare `claude` in a command launch works exactly as from the user's own shell; "command not found because a
+  daemon launched it" is a bug.
+- R-HV33S: The directory of the Farhelm binary that launched the session comes first on its PATH, so `farhelm` reaches
+  that build; in the Mac version layout it holds the app's forwarder, which reaches the running version (accepted gap in
+  detail).
+- R-G7PC5: The session environment is evaluated at each launch: rc-file edits apply to the next launch or Restart, not
+  to running sessions.
+- R-H0FBP: Farhelm trusts the user's own local configuration.
+- R-0Q0JE: The desktop app reads the login-shell PATH once at startup for the programs it, its helm and its local
+  supervisor run by name (session shells keep the inherited PATH); on failure or after five seconds it logs a warning
+  and uses its inherited PATH.
+- R-ESR6G: The user owns the flags in a custom command, including Muse hook settings that can clash with Farhelm's hooks
+  (accepted).
+- R-9MA1H: The user manages unusually large agent settings files; the one-time Claude and Codex settings cleanups read
+  files of at most 1 MiB.
+
+**Creating once**
+
+- R-VQ08N: One intended create (a double-click, say) yields one session or a clear error, never two silently, except
+  around a lost connection to the helm (R-DEQC2).
+- R-DEQC2: Around a lost connection to the helm, a duplicate create is accepted.
+- R-V9SA6: Deliberately creating several sessions with identical parameters is sanctioned and never suppressed as a
+  duplicate.
+- R-2DHS2: Idempotency keys from the command line and agents are a create's retry keys; the GUI sends none.
+- R-J2SY6: A retry key lasts as long as the session it created, a retained error session included; a refusal that left
+  no session is replayed for 24 hours.
+- R-Z4PSC: Delete removes the session's retry record, including an unfinished create's record.
+- R-TC9Y9: After Delete or a refusal's expiry, the same key is a fresh request that re-validates and, for an agent,
+  needs approval again.
+
+**When a launch fails**
+
+- R-WN0VK: Precondition failures (nonexistent directory, unknown template, unreachable host) fail the create with a
+  visible error and no session.
+- R-158VX: A created session's launch failure shows on it: Error if the program handed to exec could not start, Exited
+  if it started then ended (detail).
+- R-0WZW2: A missing bare program makes the session Error naming the program; a wrapper that exits 127 makes it Exited.
+- R-Q8HQG: In the session launcher, every refused launch shows a bordered warning alert beside the action, starting "Not
+  launched." (or "Restart error." in Restart mode).
+- R-EZ7S8: A quick launch that could not be prepared and opened New says why on one plain warning-colored line, as do
+  errors that are not a refused launch.
+- R-6F1W6: A folder refusal also marks the folder field and says so under it, naming the host, for as long as the form
+  names that host, connection and folder.
+
+## Rules
+
+### R-DTKM4: A launch
+
+The known agent types are Claude Code, Codex and the other harnesses the global part lists.
+
+enforced_by: review
+
+### R-QH23V: Agent launches carry their type's choices
+
+enforced_by: review
+
+### R-Z9SJZ: Custom permission flags
+
+enforced_by: review
+
+### R-1R3C6: Wrapper prefixes
+
+A wrapper does not turn the launch into a command launch.
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::wrapper_prefix_surrounds_every_agent_start_and_resume, review
+
+### R-68T8R: Shell launches
+
+enforced_by: review
+
+### R-M92Q2: Command launches
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/request_tests.rs::the_command_tab_needs_a_command_and_a_yolo_answer, review
+
+### R-TG9PR: Declared types are agents
+
+enforced_by: review
+
+### R-A5AER: What declaring an agent type gives
+
+R-FZ2CQ, R-2XND9 and the Restart rules hold the details.
+
+enforced_by: test:crates/farhelm/tests/e2e/command_shell.rs::restart_and_restart_with_use_their_command_resume_source,
+review
+
+### R-RH97X: Built-in and undeclared agent types
+
+Beyond R-A5AER (declaring an agent type on a command launch gives it status reading and conversation reporting): a
+built-in agent type selects Farhelm's own status reading and conversation reporting for that harness, and a command
+launch with no declared agent type gets generic treatment.
+
+enforced_by: review
+
+### R-PAZRA: What needs a command launch
+
+enforced_by: review
+
+### R-6PA0Z: Shell-neutral wording
+
+Such wording does not call a shell an agent or harness.
+
+enforced_by: review
+
+### R-DMGBE: Composed commands are stored
+
+The per-operation detail is in the sessions-lifecycle part.
+
+enforced_by: review
+
+### R-MB1V6: Titles
+
+enforced_by: test:crates/farhelm/tests/e2e/session_lifecycle.rs::created_sessions_are_listed_with_a_derived_title,
+test:crates/farhelm/tests/e2e/session_rename.rs::a_renamed_title_survives_a_supervisor_restart
+
+### R-EGXWB: Control characters in titles
+
+Control characters include escape sequences, newlines and tabs.
+
+Why: a title is a single-line label; a generated title comes from a legitimate directory and the user did not choose it.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::a_title_with_control_characters_is_rejected_before_anything_is_stored,
+test:crates/farhelm-supervisor/src/service/core.rs::a_title_derived_from_a_control_character_cwd_is_sanitized_not_refused
+
+### R-34SJ0: The 64 KiB bound
+
+The bound is the same for both verbs.
+
+enforced_by: test:crates/farhelm/tests/e2e/session_rename.rs::an_oversized_title_is_refused_before_anything_changes,
+test:crates/farhelm/tests/e2e/session_rename.rs::a_title_of_exactly_the_cap_is_accepted_end_to_end, review
+
+### R-H5ZXN: Last rename wins
+
+enforced_by: review
+
+### R-8P0EV: The conversation selector
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::prompt_and_conversation_rows_follow_the_agents_capabilities
+
+### R-QD59H: Selector labels
+
+Claude, Antigravity, Codex, Grok and Muse label it **conversation id**; Goose and OpenCode **session id**; Cursor **chat
+id**; Pi and OMP **session file**.
+
+enforced_by: review
+
+### R-ZHT0B: The selector clears on a type change
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::enter_after_a_shell_switch_starts_a_fresh_conversation, review
+
+### R-TGTSF: The selector is one-time
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::named_start_uses_resume_argv_without_storing_the_selector,
+test:crates/farhelm/tests/e2e/restart_with_resume.rs::named_create_runs_once_and_reports_identity_without_changing_saved_launch
+
+### R-EKYNT: Passed literally
+
+enforced_by: review
+
+### R-Q5V18: Refused selector values
+
+These are the existing conversation-id checks.
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::named_start_refuses_flag_and_placeholder_inputs,
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::a_conversation_id_spelled_like_a_placeholder_is_refused, review
+
+### R-2H1PS: Session-file selectors
+
+Pi and OMP take a session file.
+
+Why: the value is passed literally, without a shell, so a leading `~` would not expand.
+
+enforced_by: review
+
+### R-ANCKG: Where the selector is refused
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::named_start_refuses_unsupported_destinations_and_commands,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::a_checkout_reveals_the_folded_conversation_it_refuses
+
+### R-CY72P: No capture for Cursor and OpenCode
+
+enforced_by: review
+
+### R-EJHF8: The Initial prompt box
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::prompt_and_conversation_rows_follow_the_agents_capabilities,
+review
+
+### R-W7G0Z: The box's wording
+
+enforced_by: review
+
+### R-BE9N5: Enter edits the prompt
+
+enforced_by: review
+
+### R-0Z8G0: Where there is no Initial prompt box
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::prompt_and_conversation_rows_follow_the_agents_capabilities
+
+### R-VR614: The prompt draft
+
+enforced_by: review
+
+### R-C4JRZ: Invisible formatting in a template prompt
+
+enforced_by: review
+
+### R-KY4QV: The prompt in the create request
+
+This includes managed checkouts and named conversations where supported. The keyed creates are those the command line or
+an agent sends; a retry with a different prompt is not the same request.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::initial_prompt_retry_keeps_request_identity_and_refuses_changed_pending_text
+
+### R-Y27QW: The prompt in the start argv
+
+With no initial prompt, the user types the first message into the agent's terminal.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::initial_prompt_is_appended_after_expansion_only_for_its_create,
+test:crates/farhelm-proto/src/launch.rs::initial_prompt_arguments_preserve_literal_text_for_each_harness
+
+### R-P62NG: The prompt is not stored
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::initial_prompt_is_appended_after_expansion_only_for_its_create,
+test:crates/farhelm-helm/src/agent_launch.rs::initial_prompt_resolution_is_transient_and_explicit_flags_win
+
+### R-J5W6K: bash -c
+
+enforced_by: test:crates/farhelm/tests/e2e/command_shell.rs::command_text_keeps_bash_expansion_and_statement_boundaries
+
+### R-4Z1DT: The literal splitter
+
+enforced_by: review
+
+### R-9811D: Bash meaning is kept
+
+`~`, variables, globs, newlines, comments, compound commands, pipes and redirection all have their Bash meaning.
+
+enforced_by: test:crates/farhelm/tests/e2e/command_shell.rs::command_text_keeps_bash_expansion_and_statement_boundaries
+
+### R-YQCPT: Spelled-out invisible characters
+
+enforced_by: review
+
+### R-14MQV: Placeholder placement
+
+A quoted placeholder, or one joined to other text where it cannot be substituted safely, is refused when saving a launch
+or a template, and again at spawn for an older stored command.
+
+enforced_by: test:crates/farhelm-proto/src/launcher.rs::template_save_checks_placeholder_placement_in_both_commands,
+test:crates/farhelm-helm/src/templates.rs::template_put_refuses_bad_placeholder_placement_without_writing,
+test:crates/farhelm-proto/src/command_shell.rs::quoted_glued_escaped_and_nonargument_markers_are_refused
+
+### R-9J7NV: Filled values are single-quoted
+
+enforced_by:
+test:crates/farhelm/tests/e2e/command_shell.rs::command_cwd_placeholder_does_not_execute_or_expand_its_value, review
+
+### R-GR9KH: {cwd}
+
+enforced_by:
+test:crates/farhelm/tests/e2e/command_shell.rs::command_cwd_placeholder_does_not_execute_or_expand_its_value
+
+### R-TFMRJ: Command-launch YOLO
+
+The user states whether the command bypasses human, classifier, AI-reviewer and sandbox safety checks; Farhelm believes
+the statement and does not parse the command line to second-guess it (R-Z3TQ4).
+
+enforced_by: review
+
+### R-Z3TQ4: Command lines are never read for meaning
+
+YOLO, the agent type and how to resume come only from the user's explicit declarations.
+
+enforced_by: review
+
+### R-4Y697: {farhelm_args}
+
+`{farhelm_args}` marks where Farhelm places the declared agent type's own launch integration arguments (including the
+conversation-reporting hook, the instructions pointer and Codex's `--no-daemon`). For an agent type that takes no such
+arguments it is replaced by nothing, so the requirement never depends on which agent type was declared.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::farhelm_args_expand_at_the_placeholder_per_kind_phase_and_setting,
+review
+
+### R-SRHNS: Integration is not switched through the environment
+
+Common ground: Farhelm passes what turns its agent integration on at launch as arguments. The environment carries the
+settings that Farhelm's own reporter reads once an argument has turned it on; they are set on the launched process
+directly and never written into the command.
+
+Why: every process the agent starts inherits the environment, including another agent of the same type it shells out to,
+so a hook carried there would reach runs that are not the session's.
+
+open-question: P0128.11 says "Farhelm passes whatever turns its integration on as arguments, never through the
+environment" and names no exception. I0855.10 says "Goose is the one kind whose integration the environment still
+switches: its reporter is persisted in the resumed session, so a resume carries no argument and only
+`FARHELM_GOOSE_REPORTER_ENABLED` turns it on or off." Today the code does what I0855.10 says, and its Goose module calls
+it the one accepted use of the environment to control integration. May the environment switch Goose's reporter on
+resume? The other side is R-Y307A. Old precedence, not a resolution: under I0001.2 (now R-STXSN) the product spec
+governs observable behavior, which favours P0128.11's side (integration is never switched through the environment).
+
+enforced_by: review
+
+### R-FZ2CQ: A declared type on a command launch
+
+enforced_by: test:crates/farhelm/tests/e2e/command_shell.rs::restart_and_restart_with_use_their_command_resume_source,
+review
+
+### R-2XND9: Opting into Resume
+
+Farhelm fills `{conversation}`, `{farhelm_args}` and `{cwd}` and otherwise runs the resume command as written.
+
+Exception: Codex's workspace-trust markers are filled in either command too (R-AFG7P, in the harness-codex part).
+
+enforced_by: review
+
+### R-G0SAA: Command launches that cannot restart
+
+enforced_by: review
+
+### R-GV6GH: Search on the command tab
+
+Accepting a template keeps the tab unless the template sets a launch kind. The command tab's YOLO assertion, declared
+agent type and Resume choice are set only in that tab's own fields, not through search.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::a_model_taken_on_the_command_tab_switches_to_the_agent_tab,
+test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::a_name_row_on_the_command_tab_keeps_the_tab_and_its_command,
+review
+
+### R-Q5K2X: Agent resume commands
+
+The resume selector Farhelm adds:
+
+- Claude `--resume <conversation-id>`;
+- Codex and Muse `resume <conversation-id>`;
+- Goose `session --resume --session-id <conversation-id>`;
+- Pi `--session <verified-absolute-file>`;
+- OMP `--resume <verified-absolute-file>`;
+- Grok `--no-leader --resume <verified-conversation-id>`;
+- Antigravity `--conversation <conversation-id>`.
+
+enforced_by: review
+
+### R-C1SZ9: Command resume commands
+
+`{conversation}`, `{cwd}` and `{farhelm_args}` are filled as single-quoted words, and the rest goes to `bash -c`
+unchanged.
+
+enforced_by: test:crates/farhelm/tests/e2e/command_shell.rs::restart_and_restart_with_use_their_command_resume_source
+
+### R-T396D: What {conversation} means
+
+For Pi and OMP, the verified file path, not Farhelm's internal durable locator; for Codex, the verified persistent
+thread ID, not the runtime session ID or encoded locator; for Grok, the verified UUID, not the `grok:` locator or either
+evidence path; for Claude, the reported session ID, not the `claude:` locator or its transcript path.
+
+enforced_by: review
+
+### R-BPK4S: No garbled resume
+
+Restart is not offered rather than running a garbled command line.
+
+enforced_by: review
+
+### R-PGWQ6: Filling {cwd}
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::a_raw_create_accepts_a_cwd_placeholder_in_an_argument_slot,
+test:crates/farhelm/tests/e2e/command_shell.rs::command_cwd_placeholder_does_not_execute_or_expand_its_value
+
+### R-XSBCZ: What creation launches
+
+The acceptance case: an official Claude Code session is created and launched in one action in an existing `jj` workspace
+where Git reports detached HEAD.
+
+enforced_by: review
+
+### R-MKK54: A working directory always
+
+enforced_by: review
+
+### R-VFWW4: The launch starts in the working directory
+
+A new agent, Restart, Replace and a terminal tab all start there. Resolving a symlink to its target is acceptable.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/restart_with_resume.rs::a_vanished_working_directory_refuses_the_restart_and_keeps_the_annotation,
+test:crates/farhelm/tests/e2e/terminal_tabs.rs::opening_a_tab_after_the_working_directory_vanished_names_it, review
+
+### R-EVPRA: Agents enter the directory after startup files
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::agent_command_sets_pwd_after_launch_environment
+
+### R-KFP3H: Tabs enter it before
+
+As it would in an ordinary terminal.
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::tab_window_command_enters_directory_before_login_shell
+
+### R-4YZGR: Direct exec
+
+A legacy session is one from before launch kinds.
+
+enforced_by: review
+
+### R-C35HY: Bash parses commands and wrappers
+
+Login-shell aliases and unexported functions are not inherited. The session's restored PATH, markers and working
+directory still reach Bash.
+
+Accepted gap: Bash honors an inherited `BASH_ENV` startup file and exported Bash functions, which can change the
+environment it runs the command in.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/command_shell.rs::command_bash_honors_configured_startup_and_exported_functions, review
+
+### R-06JRG: The SSH-and-type test
+
+This holds even though the supervisor starts at boot. The test settles disputes such as login vs. non-login, or
+`.profile` vs. `.bashrc`.
+
+enforced_by: review
+
+### R-T38X6: A bare claude works
+
+enforced_by: review
+
+### R-HV33S: Farhelm's own directory first on PATH
+
+This is the one deliberate exception to R-06JRG. In the Mac app's side-by-side version layout that directory holds the
+app's forwarder instead, so `farhelm` reaches the version of Farhelm now running, which after an update and restart is
+the newer one.
+
+Accepted gap: other programs in the same directory take precedence over the user's own PATH order.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::a_supervisor_in_the_versioned_layout_hands_sessions_the_forwarder,
+review
+
+### R-G7PC5: Evaluated at each launch
+
+enforced_by:
+test:crates/farhelm/tests/e2e/restart_with_resume.rs::an_rc_file_change_between_launches_reaches_the_relaunched_agent
+
+### R-H0FBP: Local configuration is trusted
+
+That covers shell setup, custom command flags and agent settings files; R-0Q0JE, R-ESR6G and R-9MA1H are its
+consequences.
+
+enforced_by: review
+
+### R-0Q0JE: The login-shell PATH
+
+This applies on macOS and Linux. The app, its helm and a local supervisor it starts use that PATH for programs they run
+by name, including ssh and Linux's `pw-play`. Session shells start from the PATH the app originally inherited, and a
+supervisor already running keeps the PATH it started with.
+
+enforced_by: test:crates/farhelm-desktop/src/login_path.rs::timeout_ends_the_startup_process_group, review
+
+### R-ESR6G: Custom command flags are the user's
+
+Farhelm does not guard against such clashes. Accepted: Farhelm trusts the user's own local configuration.
+
+enforced_by: review
+
+### R-9MA1H: Large agent settings files
+
+Larger files are not read by those cleanups.
+
+enforced_by: review
+
+### R-VQ08N: One intended create
+
+enforced_by:
+test:crates/farhelm/tests/e2e/create_idempotency.rs::concurrent_creates_under_one_intent_key_yield_one_session, review
+
+### R-DEQC2: A duplicate around a lost connection
+
+The helm-connection part has the details.
+
+enforced_by: review
+
+### R-V9SA6: Identical sessions are sanctioned
+
+The same directory and the same launch, several times, is a sanctioned workflow.
+
+enforced_by: review
+
+### R-2DHS2: Retry keys
+
+The keys are the ones the agent CLI sends.
+
+enforced_by: review
+
+### R-J2SY6: How long a retry key lasts
+
+Every keyed create (agent `create` and `clone`, spawn, or any other create that carries a key) keeps its key reserved
+for the created session's lifetime on the target supervisor, whether or not that supervisor knows the asking session; a
+retained error session keeps it until Delete, with no age limit. A refusal that left no surviving session keeps its
+fingerprint and error detail for 24 hours.
+
+Why: a key that outlives its session protects nothing.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/create_idempotency.rs::a_retried_create_returns_the_same_session_across_a_supervisor_restart,
+test:crates/farhelm-supervisor/src/service/handlers.rs::ordinary_and_spawn_refusals_replay_until_their_window_expires,
+review
+
+### R-Z4PSC: Delete removes the retry record
+
+enforced_by:
+test:crates/farhelm/tests/e2e/create_idempotency.rs::deleting_a_pending_create_frees_its_key_without_relaunching_its_identity
+
+### R-TC9Y9: A reused key after Delete or expiry
+
+An agent request then needs the approval any new request needs.
+
+enforced_by: test:crates/farhelm/tests/e2e/create_idempotency.rs::a_retry_after_delete_creates_a_fresh_session,
+test:crates/farhelm-supervisor/src/service/core.rs::a_deleted_sessions_retry_key_can_create_a_new_session, review
+
+### R-WN0VK: Precondition failures
+
+enforced_by: test:crates/farhelm/tests/e2e/session_lifecycle.rs::create_in_missing_directory_errors, review
+
+### R-158VX: Error and Exited
+
+For a command launch or a wrapped agent the program handed to exec is Bash, so a missing command inside the line exits
+with Bash's code 127 and its message in the terminal instead. Exited shows the exit code; a session the user stopped
+before its agent finished starting is Exited with that annotation.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/launch_sentinel_error_status.rs::exec_that_succeeds_and_exits_126_or_127_is_exited_never_error,
+test:crates/farhelm/tests/e2e/launch_sentinel_error_status.rs::unexecutable_invocation_lists_as_error_and_outranks_a_reboot,
+test:crates/farhelm/tests/e2e/command_shell.rs::a_missing_command_program_exits_127_without_an_exec_failure_sentinel,
+test:crates/farhelm/tests/e2e/session_lifecycle.rs::stopping_during_login_shell_startup_keeps_the_stop_annotation
+
+### R-0WZW2: The short form
+
+This is R-158VX's split applied to a bare program and a wrapper.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/launch_sentinel_error_status.rs::exec_that_succeeds_and_exits_126_or_127_is_exited_never_error,
+test:crates/farhelm/tests/e2e/launch_sentinel_error_status.rs::unexecutable_invocation_lists_as_error_and_outranks_a_reboot,
+review
+
+### R-Q8HQG: The refused-launch alert
+
+This covers New, Clone, Replace with and quick launch. The alert has a warning icon, sits beside Launch (or Restart),
+puts its prefix before the refusal's own words, and is announced to assistive technology.
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::the_refusal_beside_launch_is_an_alert,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::restart_with_starts_on_cancel_and_says_restart_error
+
+### R-EZ7S8: The plain warning line
+
+A quick launch could not be prepared when its templates or the host's recent setups could not be read. The line sits
+below the command field. An error that is not a refused launch, such as "Save as template" refusing a wrapper, also
+keeps the plain line.
+
+enforced_by: review
+
+### R-6F1W6: Folder refusals mark the field
+
+This applies when the refusal says the folder does not exist, is not a directory or is not usable.
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/folder_check_tests.rs::a_folder_refusal_marks_the_field

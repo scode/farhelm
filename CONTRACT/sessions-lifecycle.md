@@ -1,0 +1,555 @@
++++
+kind = "area"
+scope = "Lifecycle operations other than the spanning promises: per-session exclusion, results surviving switching, Rename, Stop, Restart with, Clone, Replace, Replace with"
++++
+
+# Session lifecycle operations
+
+What the user can do to an existing session besides opening it: Rename, Stop, Restart with, Clone, Replace and Replace
+with, and how those operations exclude each other and survive switching sessions. Restart's own promise is the
+sessions-restart part, Delete's teardown the sessions-delete part, the consent rules and Skip session confirmations the
+destructive-consent part, the marked bar the session-list part, and the environment-wide effect of Suspend and Resume
+the environments-sandbox-sessions and environments-containers parts.
+
+## Summary
+
+**Operations and how they exclude each other**
+
+- R-6YE9T: The client supports create, open, rename, restart, restart with, clone, replace, replace with, stop and
+  delete on sessions.
+- R-3QQC4: Sandbox and container sessions also offer Suspend, Resume and Stop and suspend.
+- R-MCT2Z: Retired containerized sessions support only Delete.
+- R-5EYGS: Marked sessions can be stopped, deleted, or restarted or replaced together from the session list's marked
+  bar.
+- R-NJQ00: A pending Stop, Restart, Replace or Delete does not block opening other sessions, marking, clearing marks, or
+  acting on other sessions.
+- R-DEXZZ: While a session has an open lifecycle confirmation or pending request, another lifecycle action, New terminal
+  or Clone on it is refused; opening it stays possible, even while its Delete is pending.
+- R-FYHV7: Lifecycle actions and their results survive switching sessions; a failure or partial result shows on the
+  source row and at the top when reopened.
+- R-RZT7J: A view opened during a Stop or Restart observes that operation's completion, including any terminal refresh
+  or reattachment it needs.
+- R-WPQ75: A completed Replace opens its replacement only if the source is still selected; otherwise the user stays
+  where they are.
+
+**Rename**
+
+- R-W077Z: A list rename opens in a list-owned modal editor whose draft, selection, composition and source identity
+  survive listing updates.
+- R-XRY0V: A successful rename closes the editor; a refusal leaves the draft and error visible for correction.
+- R-SPGRC: Rename disables submission on the basis of a missing source only when a complete, authoritative listing omits
+  it, and keeps the draft.
+- R-HT9A2: The rename editor has the title field in its header with Close on the right, a status line when the row is
+  known, and a footer "Rename session", Cancel, Save.
+- R-SA17S: Rename editor Tab order is Close, title, Cancel, Save; focus starts in the title field; Close behaves like
+  Cancel.
+
+**Stop**
+
+- R-B6ZV0: Stop ends the agent, shell or command with its whole process tree, then closes the session's terminal tabs;
+  the session and its main terminal view remain.
+- R-94YRK: With tabs open, Stop asks "Stop the agent and close N terminal tabs?" (or names the remaining tabs if the
+  program exited), unless session confirmations are skipped.
+- R-PHXYW: A tab that cannot be closed does not stop Stop from closing the others; the reply names the failed tabs and
+  the client shows that notice.
+- R-CBH9A: Restart and an agent exiting on its own leave tabs running; tabs can be opened after Stop, and another Stop
+  closes them too.
+- R-Y0HXW: Stop is refused, for anyone and changing nothing, on a session whose latest launch was never confirmed and
+  that has no main terminal.
+- R-2VNK1: A Stop shows a spinner and "Stopping…" on the session's row and at the top of the open session until it
+  finishes.
+- R-VZ9N7: Stop, Stop and suspend, and the teardown in Delete and Replace send Bash or Zsh a hangup so the shell can
+  save its history.
+
+**Restart with**
+
+- R-XF9CS: Restart with opens the launcher in restart mode, editing only launch settings and the conversation before
+  resuming.
+- R-2YBBH: Restart with holds launch kind, agent type, host, folder or destination, session name and initial prompt;
+  held agent type, host and folder stay visible.
+- R-JCMPE: A template may repeat a held value as a no-op, but any actual change to a held field is refused without
+  applying any edit (comparison rules in detail).
+- R-THAT6: In Restart with, search results and recent setups that set a held field never apply, even when they name its
+  current value, and their help says which field is fixed; whether they show disabled or are refused when taken is
+  undecided (open question).
+- R-RXD4A: The Restart with launcher shows current settings, marks edited fields, and keeps its primary action inactive
+  until a setting changes or a conversation is entered.
+- R-0B625: An agent launch with a stored resume command offers Restart with even without a captured conversation, then
+  requiring a conversation (registration rules in detail).
+- R-V600X: The Restart with action reads "Restart", or "Stop and restart" while the shown agent is working; the
+  launcher's ordinary controls and rules apply.
+- R-6S5D7: Restart with stops a working agent only with confirmation on its action; a live agent in any other status is
+  stopped without asking, as for Restart.
+- R-19H3A: Restart with validates the edited launch as a create would before stopping anything; an invalid edit or
+  refusal keeps the dialog and edits open with the reason.
+- R-QV5GD: Restart with's held folder never uses or updates the per-host folder default; the folder's advisory check
+  still applies.
+- R-Q07H8: Restart with runs the resume command, so an edited start command of a command launch takes effect only on the
+  next Clone or Replace.
+- R-GAJC1: A command launch offers Restart with exactly when it offers Restart; otherwise the Restart menu's Restart
+  with entry stays visible, greyed, with a tooltip saying why.
+
+**Clone**
+
+- R-EFS5P: Clone opens an ordinary editable create form pre-filled from the source's host, title and launch, starting a
+  fresh conversation unless one is named.
+- R-4M5QD: Cloning a managed-checkout session starts on a new managed checkout named `<title>-clone` (first free numeric
+  suffix); other clones keep the directory.
+- R-33S1Z: Clone leaves the source untouched and is an independent create through the same form and confirmation, fully
+  editable and cancellable.
+- R-YXP5M: Clone carries the source's stored launch verbatim (including omitted default fields), never re-derived by
+  parsing the composed command.
+- R-1E95E: Cloning does not deduplicate titles; a duplicate title is allowed.
+
+**Replace**
+
+- R-FHFW5: Replace creates a new session (new id, fresh conversation) with the same host, directory and title, then
+  deletes the source.
+- R-QK6P5: Replace copies the stored launch exactly; on a YOLO question, "Replace as guarded instead" recompiles it; a
+  command launch reruns its saved start command.
+- R-P1BHA: Replace from the row menu asks for inline confirmation without opening the launcher.
+- R-5ET5A: Replace creates before it deletes, so a failed create leaves the source untouched; if the following removal
+  fails, the reply names both sessions and the user resolves it by hand (accepted gap in detail).
+- R-2RVX3: Replace is offered wherever Clone is offered.
+- R-4WWSV: After about two seconds, a pending Replace shows a shared spinner, host and elapsed seconds; a refusal keeps
+  its ordinary explanation.
+
+**Replace with**
+
+- R-VXX1F: Replace with opens the clone form pre-filled from the source to change what runs in place: agent or command,
+  model, effort, permissions, prompt, title.
+- R-8885F: Replace, plain or with an override, never changes the source's host or destination; Replace with holds them
+  as Restart with does, a template may repeat them and is refused only when it would change them, and whether search
+  results and recent setups that set them show disabled or are refused when taken is undecided (open question).
+- R-FZD2N: Replace with creates then deletes the source under exactly Replace's contract and failure reporting, and is
+  offered wherever Clone and Replace are.
+- R-KAVJ2: Clone, Replace with and New are one launcher, differing only in what is pre-filled, what is held, and what
+  launching does.
+- R-2PHC8: Replace with's launch button confirms the delete; it shows Replace's live-source warning and launches with
+  the precondition shown at the click (known gap in detail).
+
+## Rules
+
+### R-6YE9T: The lifecycle operations
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_row_draws_stop_restart_replace_clone_and_delete_in_the_old_order,
+review
+
+### R-3QQC4: Suspend and Resume for environment sessions
+
+Their environment-wide consequences are in the environments-sandbox-sessions and environments-containers parts.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/environment_tests.rs::the_header_suspends_and_resumes_beside_stop,
+test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::an_environment_sessions_stop_question_offers_stop_and_suspend
+
+### R-MCT2Z: Retired containerized sessions offer only Delete
+
+A retired containerized session offers no lifecycle operation other than Delete.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/retired_tests.rs::a_retired_rows_menu_holds_delete_alone_and_says_why,
+test:crates/farhelm/tests/e2e/containerized_sessions.rs::retired_session_refuses_terminal_and_lifecycle_use
+
+### R-5EYGS: Acting on marked sessions together
+
+The marked bar itself is in the session-list part.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_bulk_stop_asks_about_tabs_and_freezes_each_rows_preconditions,
+test:crates/gui/farhelm-gui/src/session_list/bulk_start_tests.rs::each_session_restarts_when_it_can_and_is_replaced_only_when_nothing_runs,
+review
+
+### R-NJQ00: Pending requests block nothing else
+
+While a Stop, Restart, Replace or Delete request is pending, the user can still open another session from the sidebar or
+the quick switcher, mark rows, clear marks, and act on other sessions.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_pending_stop_shows_beside_the_title_and_refuses_only_its_own_sessions_actions,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_pending_restart_survives_opening_another_session_and_leaves_its_stop_alone,
+review
+
+### R-DEXZZ: Each session excludes its own competing actions
+
+Exception: opening the session is not excluded, even while its Delete is pending.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_pending_stop_shows_beside_the_title_and_refuses_only_its_own_sessions_actions,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::an_open_yolo_question_refuses_the_sessions_other_lifecycle_actions,
+review
+
+### R-FYHV7: Results survive switching sessions
+
+Switching to another session does not cancel or lose a lifecycle action or its result.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_refusal_stays_on_its_own_row_whatever_another_rows_stops_do,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_pending_restart_survives_opening_another_session_and_leaves_its_stop_alone,
+review
+
+### R-RZT7J: A view opened mid-operation sees it finish
+
+enforced_by: review
+
+### R-WPQ75: Where a finished Replace leaves the user
+
+Otherwise the replacement just appears in the list.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_replace_of_the_open_session_opens_its_replacement_and_focuses_it,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_replace_after_the_user_opened_another_session_leaves_them_there,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_opens_its_replacement_only_where_the_source_was_open
+
+### R-W077Z: The rename editor belongs to the list
+
+The editor is owned by the list, not by the row-actions popup. Listing updates may reorder, filter, or temporarily fail
+without moving the editor's text field, so its draft, selection, composition (IME) and source session identity stay
+intact.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::a_reorder_under_an_open_editor_keeps_its_draft_caret_and_focus,
+review
+
+### R-XRY0V: Rename success and refusal
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::an_untouched_save_sends_the_raw_title_and_success_closes_the_editor,
+test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::a_refusal_keeps_the_draft_and_shows_the_helms_words_escaped
+
+### R-SPGRC: Only proof of absence disables rename
+
+A filtered, truncated, failed or stale listing that lacks the session does not disable submission on that basis.
+
+Why: a filtered, truncated, failed or stale listing is not proof that the session disappeared.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::a_complete_listing_without_the_session_disables_save_and_keeps_the_draft,
+test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::a_listing_that_proves_nothing_keeps_save_enabled
+
+### R-HT9A2: Rename editor layout
+
+The title field is in the header with Close (×) on its right. When the session's row is available, a line below the
+field shows the session's agent, host, directory and status with their marks. A body appears for unavailability or a
+refusal. The footer shows "Rename session", Cancel and Save.
+
+enforced_by: review
+
+### R-SA17S: Rename editor keyboard
+
+Close uses the same cancellation and busy-state rules as Cancel.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::tab_walks_close_the_field_cancel_and_save_and_wraps,
+test:crates/gui/farhelm-gui/src/session_list/rename/tests.rs::the_header_close_closes_the_editor_like_escape, review
+
+### R-B6ZV0: What Stop ends
+
+Stop terminates the agent, shell or command and its entire process tree, including dev servers and other descendants,
+then closes the session's terminal tabs and their processes under the same lifecycle claim. The process-cleanup part
+states how far Farhelm can find a process tree.
+
+enforced_by: test:crates/farhelm/tests/e2e/session_lifecycle.rs::stop_kills_the_whole_process_tree,
+test:crates/farhelm/tests/e2e/terminal_tabs.rs::stopping_the_agent_closes_a_host_tab_and_its_daemonized_child, review
+
+### R-94YRK: Stop's question about tabs
+
+The question uses "shell" instead of "agent" for Bash or Zsh. When the main program has already exited, the question
+names the remaining tabs instead. Skip session confirmations (R-CR7XB) skips it.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::stop_asks_only_about_tabs_and_carries_what_its_row_showed,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::skipped_confirmations_stop_and_replace_on_the_click_with_their_rows_guards,
+review
+
+### R-PHXYW: A tab that will not close
+
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::stop_session_forwards_tab_guard_and_cleanup_notice, review
+
+### R-CBH9A: Tabs outlive Restart and an agent's own exit
+
+Delete and Replace's teardown end tabs as well (the sessions-delete part).
+
+enforced_by:
+test:crates/farhelm/tests/e2e/terminal_tabs.rs::restarting_the_agent_leaves_a_tab_attached_running_and_unswept, review
+
+### R-Y0HXW: No Stop for an unconfirmed launch without a terminal
+
+Examples: a create that was interrupted; a create whose host reported an error while its agent may still start; a
+Restart that failed without knowing whether its agent started. The refusal applies to the GUI and every other client,
+and changes nothing, open terminal tabs included. It says so and names Delete, which settles such a launch, and Restart,
+which settles it too where Restart is offered.
+
+Why: with no terminal to probe, Stop cannot tell what is running.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/handlers.rs::stop_refuses_an_unconfirmed_terminal_less_launch_whoever_asks,
+test:crates/farhelm/tests/e2e/host_creates.rs::stop_refuses_an_unconfirmed_start_and_leaves_it_for_delete
+
+### R-2VNK1: Stop shows its progress
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_pending_stop_shows_beside_the_title_and_refuses_only_its_own_sessions_actions,
+review
+
+### R-VZ9N7: Shells get a hangup so they save history
+
+The signal is SIGHUP. The supervisor's signal policy that delivers it is R-W2K13.
+
+Why: so the shell can save its history on exit.
+
+enforced_by: test:crates/farhelm-supervisor/src/service/sweep.rs::a_sigterm_ignoring_main_shell_ends_by_hangup, review
+
+### R-XF9CS: Restart with edits launch settings
+
+Restart with opens the session launcher in restart mode before resuming the session's own or a user-named conversation.
+For an agent launch it edits model, effort, permissions, wrapper prefix and conversation; for a command launch, command,
+resume command and YOLO assertion. What Restart with may never change is R-2S4A6.
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_marks_an_edited_command,
+review
+
+### R-2YBBH: What Restart with holds
+
+The held fields' editing controls are hidden. The primary action's accessible name includes the held agent type, host
+and folder. For contrast: Replace with can change the harness, and Clone can change the folder or host.
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::restart_with_holds_its_destination, review
+
+### R-JCMPE: Templates against held fields
+
+Templates and template shortcuts may repeat a held value as a no-op; an actual change is refused without applying any of
+the template's edits. Equality: kind and agent compare with the active launch kind and its agent; host with its usable
+recorded install identity; folder with the same text ignoring trailing slashes; name with the raw title, byte for byte.
+Paths are not expanded or resolved. Initial prompts, and clearing a command's resume choice, remain refused. A template
+holding only equal held values applies silently as nothing.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::restart_with_applies_equal_held_values_as_nothing,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::restart_with_refuses_a_change_to_a_held_field,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::restart_with_refuses_clearing_a_commands_resume
+
+### R-THAT6: Search results and recent setups against held fields
+
+Common ground: a search result or recent setup that sets a held field never applies, even when it names the field's
+current value, and its help explains which field stays fixed.
+
+open-question: P0214.4 says such rows "show as disabled even when they name its current value"; P0217.2 (R-8885F), for
+Replace with, says they "are refused even when they name the current values", "As there" (in Restart with). Shown
+disabled and refused may be the same behavior worded twice, or differ (selectable, then refused). Today the code does
+both: a recent setup that sets a held field is shown but cannot be taken by clicking, with help saying the field stays
+fixed (`replace_and_restart_show_recent_setups_disabled`), while a search result is refused when taken with Enter, the
+reason shown above the search box and the draft unchanged (`restart_with_refuses_a_held_field_and_says_why`). Which
+wording is the rule? The other side is R-8885F.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::restart_with_refuses_a_held_field_and_says_why,
+test:crates/gui/farhelm-gui/src/launcher/recents_view_tests.rs::replace_and_restart_show_recent_setups_disabled
+
+### R-RXD4A: Restart with starts from the current settings
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_marks_an_edited_command,
+review
+
+### R-0B625: Restart with without a captured conversation
+
+For an agent launch with a stored resume command, Restart with is available even without a captured conversation; its
+conversation field is then required and explains why. A registered custom agent also needs a current registration that
+supports resumption. The editor can open on the saved resume command while the registration list is loading or
+unreadable: it keeps the required conversation field visible, explains the wait beside it, and holds Restart until it
+has a usable entry. A known deletion of the registration, or its loss of resumption, explains why Restart is unavailable
+and removes the conversation requirement.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::unread_custom_registration_keeps_the_required_restart_conversation_visible,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::disabling_custom_resumption_updates_restart_with
+
+### R-V600X: Restart with's action and ordinary rules
+
+The launcher's ordinary controls, templates, validation and Enter rules apply in restart mode.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_stops_a_working_agent_with_consent, review
+
+### R-6S5D7: When Restart with asks before stopping
+
+The "Stop and restart" action is the confirmation for a working agent. The working rule is Restart's (R-ZHVGQ).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_stops_a_working_agent_with_consent,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_an_idle_agent_asks_no_consent
+
+### R-19H3A: Validation before anything stops
+
+An invalid edit leaves the agent running.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/restart_with_resume.rs::restart_with_refuses_a_bundle_loading_would_refuse_and_stops_nothing,
+review
+
+### R-QV5GD: The held folder and the folder default
+
+enforced_by: review
+
+### R-Q07H8: Restart with runs the resume command
+
+enforced_by: test:crates/farhelm/tests/e2e/command_shell.rs::restart_and_restart_with_use_their_command_resume_source
+
+### R-GAJC1: When a command launch offers Restart with
+
+The greyed entry's explanation is both a hover tooltip and the entry's accessible description.
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_names_why_it_is_not_offered,
+review
+
+### R-EFS5P: Clone is a pre-filled create
+
+Clone is the fresh-conversation counterpart to Restart's resumed one, unless the user names a conversation for this
+start.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::the_menus_clone_and_replace_with_open_the_launcher_on_their_row,
+review
+
+### R-4M5QD: Where a clone starts
+
+Beyond R-KEN4X (a managed-checkout session clones onto a new managed checkout of its repository): the summary is the
+lifecycle view of the checkouts part's rules. The `<title>-clone` naming and its suffixes are R-YVWZJ, other sessions'
+directories R-ZBF54, and choosing an existing folder, which restores the source's directory and title, R-6F4CH.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_clone_of_a_managed_checkout_starts_on_its_repository_named_clone
+
+### R-33S1Z: Clone is an independent create
+
+Cloning starts a brand-new create through the same form and the same confirmation as an ordinary create (the
+session-creation part), so every field can be edited before submitting and the request can be cancelled like any other
+create.
+
+enforced_by: review
+
+### R-YXP5M: Clone carries the stored launch verbatim
+
+For an agent launch, Clone carries its choices including omitted default fields; for a command launch, its command, YOLO
+assertion, declared agent type and resume command.
+
+enforced_by: review
+
+### R-1E95E: Clone allows duplicate titles
+
+The same as any other create.
+
+enforced_by: review
+
+### R-FHFW5: What Replace does
+
+Restart, by contrast, keeps the existing session's id and conversation.
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::replace_of_a_live_raw_session_creates_a_new_id_and_removes_the_old
+
+### R-QK6P5: What Replace launches
+
+The usual answers copy the stored launch exactly. When the host asks for YOLO confirmation, **Replace as guarded
+instead** recompiles the launch as the session-creation part describes. For a command launch Farhelm runs the saved
+start command; a command such as `claude --continue` resumes a conversation itself.
+
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::replace_of_an_agent_launch_copies_its_stored_launch,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::guarded_answer_replaces_with_the_saved_choices_and_delete_guard
+
+### R-P1BHA: Replace from the row menu
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::replace_always_asks_and_carries_the_delete_guard_of_its_row,
+review
+
+### R-5ET5A: Create first, then delete
+
+Replace, plain or with an override, runs the create before the delete. If the create succeeds and the removal that
+follows fails, the reply names both sessions.
+
+Accepted gap: whether the source is still there after a failed removal depends on how the removal failed; the user
+checks or removes it by hand. Replace never rolls the create back, which would kill an agent the caller just asked for,
+and never claims success, which would hide a session or an uncertainty the caller needs to see.
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_with_override_whose_create_fails_leaves_the_source_untouched,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_with_override_whose_delete_fails_after_a_successful_create_reports_both_ids
+
+### R-2RVX3: Where Replace is offered
+
+enforced_by: review
+
+### R-4WWSV: A slow Replace shows its wait
+
+After about two seconds waiting for the reply, the sidebar, session header and interrupted-session card share a spinner,
+the host and elapsed seconds, updated about once a second. The status disappears on the reply. A refusal keeps its
+ordinary explanation, including partial failure of the source's removal.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_replace_says_after_two_seconds_how_long_it_has_waited,
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::the_cards_replace_shows_its_wait_and_refusal_in_the_card
+
+### R-VXX1F: Replace with changes what runs in place
+
+Replace with opens the same create form Clone opens, pre-filled with the source's host, existing directory, title and
+launch. The agent or command, model, effort, permissions, wrapper prefix, initial prompt, conversation selector and
+title can all be edited before launching. The key use is starting an equivalent session on a different harness or
+effort.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_prefills_the_source_and_holds_its_host,
+review
+
+### R-8885F: Replace keeps the host and destination
+
+Beyond R-J31VM (Replace with keeps the source's directory and cannot choose a managed checkout). Common ground: the host
+and the destination stay the source's, for plain Replace and for Replace with: its folder, and the managed checkout or
+repository that folder belongs to. In Replace with their controls are held as Restart with's are (Folder is shown
+read-only, with no Where switch, Browse or repository field). A template may repeat them, and is refused only when it
+would change them. A search result or recent setup that sets them never applies, even when it names the current values.
+Clone is the way to start a session in a different folder, repository or host.
+
+open-question: P0217.2 says search results and recent setups that set the held host or destination "are refused even
+when they name the current values", "As there" (in Restart with); P0214.4 (R-THAT6) says for Restart with that they
+"show as disabled even when they name its current value". Shown disabled and refused may be the same behavior worded
+twice, or differ (selectable, then refused). Today the code shows such a recent setup without letting a click take it,
+with help saying the destination stays fixed for replace (`replace_and_restart_show_recent_setups_disabled`), and
+refuses a search result when it is taken. Which wording is the rule? The other side is R-THAT6.
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_with_body_naming_another_folder_is_refused_before_anything_is_created,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_with_body_naming_another_host_is_refused_before_anything_is_created,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::replace_with_drops_an_equal_folder_and_refuses_another_destination,
+test:crates/gui/farhelm-gui/src/launcher/recents_view_tests.rs::replace_and_restart_show_recent_setups_disabled
+
+### R-FZD2N: Replace with is a Replace
+
+It has the same asymmetry as R-5ET5A: an untouched source on a failed create, both ids named on a failed removal.
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_with_override_whose_create_fails_leaves_the_source_untouched,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_with_override_whose_delete_fails_after_a_successful_create_reports_both_ids,
+review
+
+### R-KAVJ2: One launcher
+
+Clone, Replace with and New share the same layout, controls, search and validation. Launching either creates, or creates
+then deletes the source.
+
+enforced_by: review
+
+### R-2PHC8: Replace with's launch button is the delete's confirmation
+
+While the source's main program or any tab is alive, the launcher shows Replace's warning about the source beside it,
+following the source's state as the client sees it while the launcher stays open. Launching carries the precondition
+matching what the launcher showed at the click (the consent rules R-MSEN9 and R-9BG71).
+
+Known gap: a source that has more alive by then, such as one restarted while the launcher was open, is kept. The new
+session is still created first, with no liveness check before it, and the user gets Replace's both-sessions-exist error.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_warns_about_a_running_source_and_sends_its_guard,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_follows_the_source_and_sends_the_guard_it_shows,
+review

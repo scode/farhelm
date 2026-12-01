@@ -1,0 +1,525 @@
++++
+kind = "area"
+scope = "Main pane: automatic selection from visit history, top row and bottom bar, Restart unavailability reasons, recovery card, empty pane and loading, unreachable-host card"
++++
+
+# The session view
+
+The main pane beside the session list: which session it shows and how it chooses one, the top row of actions and the
+bottom details bar, the cards that stand in for a terminal, and the empty pane. What Restart itself promises is in the
+sessions-restart part, what Skip session confirmations skips in the destructive-consent part, the list's rows and
+filters in the session-list part, and the terminal's own behavior in the terminal parts.
+
+## Summary
+
+**Tabs in the session view**
+
+- R-5H8MK: For as long as the app runs, the session view remembers each session's tab choice; it shows the main terminal
+  if chosen or if the remembered tab is gone or unavailable.
+- R-G7VND: The main tab is labelled **Shell** when the session is known to run Bash or Zsh, and **Agent** otherwise.
+- R-7HFD2: The main terminal is available while the tab list loads; the remembered tab opens when it arrives only if the
+  user has not yet pressed a key or clicked.
+
+**Cards in place of the terminal**
+
+- R-ZW3YM: When a reachable host reports a session has no agent terminal, the pane shows its metadata and a recovery
+  card offering Restart (if resumable) and Replace, or Replace with for a legacy launch.
+- R-S4T8H: While the recovery card shows, the pane makes no attach attempt and hides the terminal tab strip.
+- R-2ASCV: An Interrupted session keeps its explanation about the reboot or update.
+- R-5Z5D9: Lifecycle operations on an unreachable host are refused with a clear error and never queued (environment
+  Suspend/Resume and Delete excepted).
+- R-08DR0: A session on an unreachable host shows one calm card with cause, remedy and diagnostics; its title, directory
+  and last-known status stay available.
+- R-WHJ9X: An already-open terminal keeps its last screen and tabs dimmed and inert under the unreachable card; a
+  session opened while unreachable has no terminal.
+- R-58N4A: When the host returns, retained terminals retry promptly and automatically; a rebooted session still shows
+  its interrupted card.
+- R-48MNQ: A dropped terminal stream between window and helm shows the same card with
+  `Session unavailable — reconnecting` and Reconnect now, not a red banner (exceptions in detail).
+
+**The empty pane**
+
+- R-H0KM3: When the session listing proves the fleet is empty, the main pane shows **Welcome to Farhelm**.
+- R-TSY1J: The welcome pane's agent marks follow the launcher's order, with a name for each supported agent.
+- R-07QD0: **Start a session** opens the same launcher as New and is disabled whenever New is unavailable.
+- R-RGF7Y: **Add a remote host** and **Send feedback** open their dialogs and get focus back when the dialog closes;
+  **Read Get started** opens the first-session guide.
+- R-D7RP7: Before the session listing is read, the main pane shows **Loading sessions…**.
+- R-17JBZ: The main pane stays blank while there are sessions but none is open, or while the listing cannot prove the
+  fleet is empty.
+
+**Which session is open**
+
+- R-9V7NV: Changes made outside the window (command line, agents, the sessions themselves) appear in it automatically;
+  agent-spawned sessions are one instance.
+- R-SXBM3: Opening a session attaches to it, and opening a client counts as opening a session.
+- R-6B2BH: Automatic selection picks the first listed session in the shared visit history (excluding one just removed),
+  else the newest-created listed session (details in detail).
+- R-FK99M: Until visit history exists, automatic choice treats a retained legacy last selection as one visit, under the
+  usual listed-row and removed-session rules.
+- R-M95F6: The helm keeps the 32 most recent distinct visits across resets and restarts; row clicks, quick switching,
+  creation, replacement and automatic selection record visits.
+- R-K4AJW: An automatic pick uses shared preferences as the helm last pushed them, without rereading, and remembers its
+  result.
+- R-GBEB2: Removing an unselected session leaves the pane alone; removing the last session leaves it empty.
+- R-269TH: Inferring an external deletion needs a complete unfiltered reply, except for the open session: once the helm
+  has answered the query naming it, a successful filtered reply that omits it and has no mark that its host's list was
+  cut before reaching it means it was deleted.
+- R-G9MQX: Otherwise, filtering, a capped reply, or a reply marked cut at the open session's host does not unselect an
+  already-open session.
+- R-ZA9CQ: Under a filter, deletion elsewhere of an open session on a host past its 500-session cap is not noticed
+  through the list (accepted).
+- R-H7K1G: Replace selects its replacement if its source is still selected when it finishes; closing a terminal tab is
+  not a session removal.
+- R-09JCZ: Launching the app attaches its chosen session exactly as clicking it would, including when the new window
+  takes the seat.
+- R-ECG0P: The sidebar visibly marks the selected session's row whenever it is listed.
+- R-KFDYW: A filter excluding the selected session leaves no row marked; the bottom bar names it and the main pane stays
+  put (filtering is not deselecting).
+
+**The attached terminal**
+
+- R-0BN45: The attached client owns input and terminal dimensions: the PTY resizes to it, and the last size sticks when
+  nothing is attached.
+- R-RSRBF: Reconnecting replays the terminal so the session looks as if the client had stayed attached, apart from
+  redraws caused by dimension changes.
+- R-KXZG3: The host-side terminal retains, and replay covers, at least the current screen plus 10,000 lines of
+  scrollback.
+
+**The top row**
+
+- R-81NFE: The top row has terminal tabs and the tunnel pill on the left and text size, Stop, Restart ▾, Replace ▾,
+  Clone and Delete on the right, followed by the terminal and the details bar.
+- R-3TSBX: Restart and Replace are split buttons: the main part does the ordinary action with its confirmation; the
+  caret menu offers it and Restart with… or Replace with….
+- R-57121: Top-row buttons are 26 pixels high; from a 650px pane every control and the tunnel pill stay fully visible
+  and keyboard reachable, and only the tab strip shrinks and scrolls.
+- R-C4V0D: Panes narrower than 650px may clip the top row, which never wraps.
+- R-46TP5: Restart and its menu's matching entries are greyed out when the session cannot resume its conversation, with
+  tooltips and accessible descriptions giving the specific reason (an independently available Restart with stays
+  available: R-CTR2H).
+- R-1DHJ0: For conversation-reporting agents, the reason names the agent and when Restart normally becomes available, or
+  says the conversation was never captured, and invites feedback.
+- R-C34JG: The supervisor's refusal of such a Restart and the agent instructions state the same timing, without the
+  feedback invitation.
+- R-CTR2H: An unavailable plain Restart does not hide an independently available Restart with; the menu stays available
+  to inspect reasons.
+- R-GG433: Replace has its own anchored danger confirmation with neutral cancellation.
+- R-PWN9D: Delete is styled as the danger action and asks first in the same anchored way, even for an ended session,
+  with the row prompt's consequence text (unless confirmations are skipped, within R-CR7XB's limits).
+- R-RDWSH: Restart's confirmation is anchored under its button; Escape cancels these top-row questions and returns focus
+  to the terminal.
+- R-3VXG8: Skip session confirmations applies to the top row's Stop, Delete, Replace and Restart questions, the
+  interrupted card's Replace and tab Close, with the screen's consent and existing guards (limits in R-CR7XB).
+- R-TB8SP: Split menus follow the shared keyboard rules: hover focuses without scrolling, arrows and Home/End move, only
+  the focused enabled choice is highlighted (more in detail).
+
+**The bottom bar**
+
+- R-F7DP1: The bottom bar is about one tab-strip row high and shows status, session name, host, age, the branch mark
+  when present, directory and command line, in that order.
+- R-TTZPZ: The bar's host icon follows the session list's rules and shows the full display name; a missing host name
+  omits the host; the home directory shows as `~`.
+- R-HD5JQ: Keyboard order is top row, terminal, then bottom bar; the terminal loses no height in the steady state.
+- R-PKGSY: Conditional notices sit between top row and terminal; a stale session's status appears only in its stale
+  notice, not again in the bottom bar.
+- R-2RQ74: Directory and command line are muted click-to-copy buttons that ellipsize before name or host when short of
+  room; a click confirms locally for about 1.5 seconds.
+- R-C2K7Y: A hidden-characters copy warning opens upward from the bottom bar and stays within the window.
+- R-0JFPE: Bottom-bar clipboard writes use the system clipboard and fail silently.
+
+## Rules
+
+### R-5H8MK: Each session's tab choice is remembered
+
+The view remembers the selection in each session, including the choice made after a tab closes. It shows the main
+terminal if the user chose it, or if the remembered tab is gone or unavailable to attach.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::reopening_a_session_focuses_the_remembered_tab_until_agent_is_chosen,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_missing_tab_falls_back_to_agent_without_erasing_the_choice,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::closing_the_second_tab_remembers_its_predecessor_after_remount
+
+### R-G7VND: Shell or Agent
+
+enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_shell_sessions_main_tab_names_the_shell, review
+
+### R-7HFD2: The main terminal while the tab list loads
+
+Beyond R-Z88Y9 (the fallback to the main terminal when a remembered shell tab cannot attach): the main terminal is
+available while the tab list loads, and the remembered tab opens when the list arrives only if the user has yet to press
+a key or click.
+
+enforced_by: review
+
+### R-ZW3YM: The recovery card
+
+The card explains the missing terminal. It offers Restart when the session can resume, plus Replace, or Replace with for
+a legacy launch.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::missing_terminal_opens_on_recovery_until_the_host_reports_one,
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::a_legacy_sessions_card_offers_replace_with_in_place_of_replace
+
+### R-S4T8H: No attach behind the recovery card
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::missing_terminal_opens_on_recovery_until_the_host_reports_one
+
+### R-2ASCV: Interrupted sessions keep their explanation
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::an_interrupted_session_opens_on_its_card_with_no_terminal,
+test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::a_host_back_with_the_session_interrupted_hands_focus_to_the_interrupted_card
+
+### R-5Z5D9: Nothing queues for an unreachable host
+
+Lifecycle operations against an unreachable host are refused with a clear error; nothing queues for later delivery in
+v1.
+
+Exception: environment Suspend/Resume and Delete use their provider paths, specified in the
+environments-sandbox-sessions and environments-containers parts.
+
+enforced_by: review
+
+### R-08DR0: The unreachable-host card
+
+A session on an unreachable host shows one calm accent card naming the cause, with the helm's remedy and smaller
+diagnostics beneath it. Its metadata (title, directory, last-known status) remains available, with the last-known status
+and age in exactly one band.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::the_cards_words_name_the_cause_the_remedy_and_the_evidence,
+test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::the_band_keeps_the_last_known_status_and_age_of_a_stale_session_only
+
+### R-WHJ9X: The terminal under the unreachable card
+
+A terminal already open keeps its last screen and tab strip dimmed and inert beneath the card, clearly not live. A
+session opened while unreachable has no terminal or tab strip.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::a_session_whose_host_drops_away_keeps_its_terminal_inert_under_the_card,
+test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::a_session_opened_unreachable_shows_the_card_and_mounts_no_terminal
+
+### R-58N4A: When the host returns
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::a_host_that_answers_again_reattaches_the_open_terminal_at_once,
+test:crates/gui/farhelm-gui/src/session_pane/unavailable_tests.rs::a_host_back_with_the_session_interrupted_hands_focus_to_the_interrupted_card
+
+### R-48MNQ: A dropped window-helm stream
+
+A dropped terminal stream between the window and the helm uses the same card with `Session unavailable — reconnecting`
+and a neutral `Reconnect now` button. Recoverable drops show no red detach banner.
+
+Exceptions: the recovery card (R-ZW3YM) takes over when a reachable host reports no agent terminal; stall decisions keep
+their explicit banners; and a window displaced from the seat says so in place of everything else (the helm-connection
+part's one GUI at a time).
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::a_refused_delete_shows_the_notices_it_held,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::detached_and_refused_offer_reconnect, review
+
+### R-H0KM3: Welcome to Farhelm
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_list/tests.rs::an_empty_fleet_says_so_in_the_list_and_the_pane,
+test:crates/gui/farhelm-gui/src/session_list/tests.rs::only_a_complete_available_empty_listing_is_an_empty_fleet
+
+### R-TSY1J: The welcome pane's agent marks
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::welcome_marks_name_the_built_in_agents_in_launcher_order
+
+### R-07QD0: Start a session
+
+**Start a session** opens the same launcher as New in the session list.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::with_no_sessions_enter_opens_the_launcher_from_welcome,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::while_start_is_disabled_focus_rests_on_the_root_and_returns_to_welcome
+
+### R-RGF7Y: The welcome pane's links
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::welcome_links_open_their_destinations_and_keep_the_users_place
+
+### R-D7RP7: Loading sessions
+
+enforced_by: review
+
+### R-17JBZ: When the pane stays blank
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/tests.rs::only_a_complete_available_empty_listing_is_an_empty_fleet, review
+
+### R-9V7NV: Changes made elsewhere appear on their own
+
+Changes made outside the window by the command line, an agent or the sessions themselves (creates, renames, stops,
+deletes, status transitions) appear in it automatically. Agent-spawned sessions are one instance of this general rule,
+not a special case.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::a_removal_pushed_from_elsewhere_selects_the_next_session_whose_terminal_takes_focus,
+test:crates/gui/farhelm-gui/src/session_list/tests.rs::rows_follow_the_pushed_order_and_the_selection_follows_its_session,
+review
+
+### R-SXBM3: Opening a session attaches it
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::selecting_a_session_attaches_it_and_only_it
+
+### R-6B2BH: Automatic selection
+
+Beyond R-0D2WF (the list preferences every client shares, which also carry the visit history): a freshly loaded client
+and a client whose open session disappears use the same choice. It is the first currently listed session in the helm's
+shared visit history, excluding the session just removed, else the newest-created listed session. While the history is
+empty, the retained last selection counts as one visit under those same rules (R-FK99M). A filter or the listing's cap
+narrows the candidates; exited sessions and sessions on disconnected hosts still count.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/tests.rs::the_automatic_choice_prefers_history_then_the_last_selection_then_the_newest,
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::after_a_delete_the_visit_history_beats_a_newer_session_and_an_ended_one_counts
+
+### R-FK99M: A legacy last selection counts as one visit
+
+This applies to installations migrated from before visit history. Its normal selection save then records the visit.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/tests.rs::the_automatic_choice_prefers_history_then_the_last_selection_then_the_newest
+
+### R-M95F6: The visit history
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::selection_visits_prepend_deduplicate_cap_and_persist,
+test:crates/gui/farhelm-gui/src/session_list/tests.rs::a_click_opens_a_session_remembers_it_and_marks_it_seen_once,
+review
+
+### R-K4AJW: Automatic picks use the pushed preferences
+
+The helm pushes preferences together with the session changes that prompt a pick.
+
+enforced_by: review
+
+### R-GBEB2: Removals and the open session
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::a_delete_of_another_session_leaves_the_open_terminal_alone,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::removing_the_last_session_sends_focus_to_welcome
+
+### R-269TH: Noticing that the open session was deleted elsewhere
+
+Removal detection needs a complete, unfiltered fleet reply to infer an external deletion or host removal, with one
+exception for the open session. The client's list query names it, and once the helm has answered that query it keeps the
+open session in every reply while the session exists and its host's list reaches it, and marks the reply when that
+host's list was cut before reaching it. So a successful, filtered reply without the open session and without that mark
+means it was deleted elsewhere, and the client moves on as for any removal.
+
+enforced_by:
+test:crates/farhelm-helm/src/ui_channel_tests.rs::the_open_session_rides_outside_a_filter_that_leaves_it_out,
+test:crates/farhelm-helm/src/ui_channel_tests.rs::an_open_session_its_capped_host_cut_away_is_marked_cut_and_the_list_is_not,
+test:crates/gui/farhelm-gui/src/session_list/tests.rs::a_selection_moves_only_once_a_complete_listing_shows_it_gone
+
+### R-G9MQX: What does not unselect the open session
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::a_filter_that_hides_the_open_session_keeps_its_stream_and_reselects_its_row,
+test:crates/farhelm-helm/src/ui_channel_tests.rs::the_open_session_rides_outside_the_listing_cap
+
+### R-ZA9CQ: A deletion past the cap goes unnoticed under a filter
+
+Accepted gap: under a filter, a deletion elsewhere of an open session on a host past its 500-session cap is not noticed
+through the list.
+
+enforced_by: review
+
+### R-H7K1G: Replace and tab closes
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::a_replace_from_the_card_holds_until_its_reply_and_opens_the_replacement,
+review
+
+### R-09JCZ: Launching the app is a deliberate act
+
+Launching the app is itself the deliberate act the attach semantics key off. Opening the app therefore attaches its
+chosen session exactly as clicking that session there would, including when the new window takes the seat from one that
+held it (the helm-connection part's one GUI at a time).
+
+enforced_by: review
+
+### R-ECG0P: The selected row is marked
+
+The mark makes the session the main pane is interacting with readable at a glance, rather than only from the bottom
+bar's session name.
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_list/tests.rs::the_open_sessions_list_item_says_it_is_selected,
+review
+
+### R-KFDYW: Filtering is not deselecting
+
+The bottom bar's session name remains the identifier in that state, and the main pane deliberately stays put.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::a_filter_that_hides_the_open_session_keeps_its_stream_and_reselects_its_row
+
+### R-0BN45: The attached client owns input and size
+
+enforced_by: test:crates/farhelm/tests/e2e/session_lifecycle.rs::attach_replay_uses_the_requested_geometry,
+test:crates/farhelm/tests/e2e/session_lifecycle.rs::resize_from_a_kicked_connection_is_ignored, review
+
+### R-RSRBF: Reconnecting replays the terminal
+
+enforced_by: test:crates/farhelm/tests/e2e/session_lifecycle.rs::reattach_replays_content_scrolled_off_screen
+
+### R-KXZG3: The scrollback floor
+
+This is a floor: the host-side terminal may keep more.
+
+enforced_by: review
+
+### R-81NFE: The top row
+
+The typical session view has one top row: terminal tabs and the desktop tunnel pill on the left; on the right text size
+(zoom out, size in points, zoom in), Stop, Restart ▾, Replace ▾, Clone and Delete. The terminal follows, with a slim
+details bar below it.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_row_draws_stop_restart_replace_clone_and_delete_in_the_old_order,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::clone_and_the_split_carets_sit_in_the_old_order_with_the_old_words
+
+### R-3TSBX: Split buttons
+
+The main part performs the ordinary action, including its existing confirmation; the caret opens a menu offering that
+action and Restart with… or Replace with….
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_menus_plain_choice_asks_the_main_parts_question,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_with_choices_and_clone_open_the_launcher_and_return_focus_on_cancel
+
+### R-57121: The top row at 650 pixels
+
+The ordinary buttons are 26 pixels high, and the row uses condensed controls when it runs short of width. Text size,
+Stop, both parts of each split button, Clone, Delete and the tunnel pill remain fully visible and keyboard reachable
+from a 650px main pane; only the tab strip takes the remaining width, and its tabs scroll horizontally when needed.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::every_action_is_whole_and_reachable_in_a_650_pixel_pane,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_narrowed_strip_keeps_its_tabs_reachable_at_650_pixels,
+review
+
+### R-C4V0D: Narrower panes may clip
+
+enforced_by: review
+
+### R-46TP5: Why Restart is unavailable
+
+R-3XDE5 says when Restart is unavailable. Its tooltips and accessible descriptions explain the specific reason, such as
+an agent type without conversation reporting, a command launch that declared no agent type or did not opt into Resume,
+or a conversation not captured yet.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::restart_says_why_it_is_unavailable_and_sends_nothing
+
+### R-1DHJ0: Restart's reason for a reporting agent
+
+For an agent that reports conversations, a running session's explanation says, naming the agent, when Restart normally
+becomes available for it (Codex, for instance, once the first prompt is submitted), and an ended session's explanation
+says its conversation was never captured. Both invite the user to send feedback if that is not what happened.
+
+Why: Farhelm cannot tell a report still to come from one that never will.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::restart_says_why_it_is_unavailable_and_sends_nothing,
+review
+
+### R-C34JG: The same timing everywhere
+
+The timing is the same per-agent timing as the UI explanation of R-1DHJ0.
+
+enforced_by: review
+
+### R-CTR2H: Restart with stays reachable
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::an_unavailable_choice_stays_in_its_menu_with_its_reason
+
+### R-GG433: Replace's confirmation
+
+enforced_by: review
+
+### R-PWN9D: Delete in the top row
+
+Delete asks first even for a session that has ended. Skip session confirmations can skip the question (R-3VXG8), within
+the limits of R-CR7XB.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_headers_delete_asks_even_with_nothing_alive_and_its_progress_replaces_the_actions
+
+### R-RDWSH: Restart's confirmation and Escape
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::escape_returns_to_the_terminal_and_cancel_to_the_button
+
+### R-3VXG8: Skipped questions in the session view
+
+Beyond R-CR7XB (what the switch skips, and its limits for environment sessions and sessions with open tabs): the session
+view's skipped questions are the top row's Stop, Delete, Replace and Restart, the interrupted card's Replace, and tab
+Close, and each acts with the screen's consent and the existing guards.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_skipped_restart_question_goes_ahead_with_consent_for_the_working_agent,
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::skipped_confirmations_replace_from_the_card_at_once
+
+### R-TB8SP: Split menus and the keyboard
+
+Split menus follow the app's shared keyboard rules: mouse or pen movement focuses the hovered choice without scrolling,
+arrows and Home/End move between choices, and only the focused enabled choice has the highlight fill. Leaving the menu
+keeps that focus. Escape or Tab closes the menu and returns focus to its caret. Cancelling Restart with returns to that
+persistent caret.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_caret_menu_walks_its_choices_and_escape_or_tab_returns_to_the_caret,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_caret_menus_pointer_and_arrows_move_one_fill_and_enter_runs_the_hovered_choice,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_with_choices_and_clone_open_the_launcher_and_return_focus_on_cancel
+
+### R-F7DP1: The bottom bar
+
+The branch mark is the managed-checkout branch mark.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/details_tests.rs::the_bar_draws_status_title_host_and_age_in_order_for_each_kind_of_status,
+test:crates/gui/farhelm-gui/src/session_pane/details_tests.rs::the_checkout_mark_names_the_repository_and_explains_the_checkout
+
+### R-TTZPZ: The host and directory in the bar
+
+The host's name is prominent beside the session name. A missing host name omits the host rather than inventing one.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/details_tests.rs::no_host_name_draws_no_host_and_an_unplaced_host_no_mark,
+test:crates/gui/farhelm-gui/src/session_pane/details_tests.rs::a_remote_host_is_named_in_full_and_only_the_local_host_reads_local,
+test:crates/gui/farhelm-gui/src/session_pane/details_tests.rs::the_directory_folds_its_home_unless_the_fold_hides_a_character
+
+### R-HD5JQ: Keyboard order and the terminal's height
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/details_tests.rs::the_copy_fields_follow_the_terminal_in_tab_order,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::cancelling_the_headers_question_gives_the_terminal_its_height_back,
+review
+
+### R-PKGSY: Conditional notices
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_pane/details_tests.rs::a_stale_session_draws_no_badge_and_no_age
+
+### R-2RQ74: Click-to-copy fields
+
+The fields take the width their values need.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/details_tests.rs::the_copy_fields_give_way_before_the_title_and_host,
+test:crates/gui/farhelm-gui/src/session_pane/details_tests.rs::the_copy_fields_show_name_help_and_copy_their_values
+
+### R-C2K7Y: The hidden-characters warning
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/details_tests.rs::copying_hidden_characters_warns_upward_while_the_click_is_confirmed,
+test:crates/gui/farhelm-gui/src/session_pane/details_tests.rs::the_warning_wraps_inside_a_narrow_window
+
+### R-0JFPE: Bottom-bar clipboard writes
+
+enforced_by: review

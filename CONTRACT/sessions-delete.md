@@ -1,0 +1,215 @@
++++
+kind = "spanning"
+scope = "Delete in any state: confirmations for open tabs, partial progress without rollback, archive never blocks Delete, late/agent-requested Delete notices, viewer state after a failed Delete"
++++
+
+# Deleting a session
+
+This part is the promise of what Delete does to a session, from the confirmation to the notices it leaves behind. It
+spans the GUI, the helm, the supervisor and its checkout archive: any of them can break it. Skip session confirmations
+itself is in the destructive-consent part, the checkout archive and its trash in the checkouts and checkouts-trash
+parts, and the notices bell in the notifications-notices part.
+
+## Summary
+
+**What Delete does**
+
+- R-K3WPG: Delete removes the session and its stored state in any state, terminating the agent or shell and its terminal
+  tabs if they are running.
+- R-PAD9D: Delete's confirmation names the live program or open tabs; a single Delete from the row menu, the header or
+  the Delete shortcut of a session with an open tab always asks, even with session confirmations skipped (bulk Delete
+  follows the switch).
+- R-W1MDY: Delete gives a live agent or shell its own chance to exit first, and the row stays until the supervisor
+  confirms the whole process tree is gone.
+- R-GDF5Z: The client that started a Delete shows it as an expected wait on the row, the header and a scrim over the
+  terminal, holding back the terminal's "Detached" notice until the answer arrives.
+
+**Partial progress**
+
+- R-1N89H: A failed Delete may leave partial progress with no rollback; it reports the failure visibly and a later
+  Delete can finish cleanup.
+- R-QV14R: Partial deletion alone is not a defect and needs no transactional recovery; the allowance covers Delete only,
+  not removing attachment files during Stop.
+
+**The checkout archive never blocks Delete**
+
+- R-0H21T: Archiving never blocks deleting a session: if the checkout cannot be archived safely, Delete still removes
+  the session, releases the checkout and leaves the folder (after a failed move, possibly at its journaled archive
+  destination: R-74JV4).
+- R-74JV4: A Delete that leaves a checkout unarchived is never silent: it shows a not-archived notice naming the path
+  and, where known, why, wherever Delete's result is shown.
+
+**Late and agent-requested Delete notices**
+
+- R-CP3RF: If Delete or Replace already answered with a timeout, the checkout notice appears in the rail's notices bell
+  once the host reports the removal outcome.
+- R-3SVK0: An agent-requested Delete (`farhelm agent delete`) always puts its Delete notices in the notices bell as well
+  as in the agent's answer, even when its reply is timely.
+- R-BBMQG: A late or agent-requested Delete notice in the bell names the host and shows the cleanup details (checkout
+  left behind with path and reason, unconfirmed container stop).
+- R-FN8KY: Reading a late or agent-requested Delete notice marks it resolved so it can be cleared.
+
+**After a failed Delete**
+
+- R-69EG5: If Delete fails after disconnecting a viewer, reconnecting to a surviving terminal and staying detached are
+  both acceptable; implement the simpler, and neither is a defect.
+- R-5ZTSZ: After a failed Delete, the cleanup failure stays visible.
+- R-NGMQG: Recovery after a failed Delete must not restart an agent.
+- R-FKDYP: A session record retained after a failed Delete does not promise that its terminal or scrollback survived
+  cleanup (accepted).
+
+## Rules
+
+### R-K3WPG: Delete removes the session in any state
+
+Delete removes the session and its stored state, in any state, terminating the agent or shell and each of its terminal
+tabs if they are running.
+
+enforced_by: test:crates/farhelm/tests/e2e/session_lifecycle.rs::delete_removes_session_terminal_and_row,
+test:crates/farhelm/tests/e2e/session_lifecycle.rs::delete_works_on_a_terminal_less_session,
+test:crates/farhelm/tests/e2e/terminal_tabs.rs::deleting_a_session_takes_its_tabs_and_their_daemonized_descendants
+
+### R-PAD9D: Delete's confirmation and open tabs
+
+Delete's confirmation names the main program or open tabs when present, unless session confirmations are skipped. A
+session with an open terminal tab is always asked about, whether its Delete comes from the row menu, the header or the
+Delete shortcut, even with Skip session confirmations on; this is judged from the row as drawn, like any consent.
+
+Exception: a bulk Delete of marked sessions still follows the Skip session confirmations switch, open tabs or not.
+
+Why: so that a keystroke meant for a tab cannot end the session and every tab.
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_list/delete.rs::a_shell_sessions_delete_question_names_the_shell,
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::skipped_confirmations_still_ask_before_deleting_a_session_with_open_tabs,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::open_tabs_keep_the_header_delete_asking_with_questions_skipped,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::the_delete_shortcut_asks_with_questions_skipped_while_tabs_are_open,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::skip_session_confirmations_runs_bulk_stop_and_delete_unasked,
+review
+
+### R-W1MDY: Delete stops the process tree before the row goes
+
+Stopping a live agent or shell during Delete can take a few seconds, since it gets its own chance to exit first.
+
+enforced_by: test:crates/farhelm/tests/e2e/session_lifecycle.rs::delete_kills_the_whole_process_tree, review
+
+### R-GDF5Z: A committed Delete is shown as an expected wait
+
+From the moment a Delete is committed until the supervisor's answer arrives, the client that started it shows it
+prominently, as an expected wait rather than an error:
+
+- the row shows a spinner and what is happening in place of its title: stopping the agent or shell; stopping its
+  terminal tabs when only those are alive; or deleting if both have ended;
+- the open session's header shows the same in place of its actions;
+- a scrim over its terminal says it again.
+
+The terminal's own "Detached" notice, which the Delete itself causes, is held back meanwhile. If the Delete fails, the
+row and header come back with the refusal shown, and a held notice appears. Other clients are not covered by this rule.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::a_pending_delete_shows_on_its_row_refuses_another_and_leaves_the_rest_alone,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::the_headers_delete_asks_even_with_nothing_alive_and_its_progress_replaces_the_actions,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::a_pending_delete_puts_a_scrim_over_the_terminal_until_the_helm_answers,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::the_terminal_holds_back_what_the_delete_does_to_it,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::a_refused_delete_shows_the_notices_it_held
+
+### R-1N89H: Partial progress without rollback
+
+Deletion may make partial progress before failing, including removing attachment files while retaining the session row
+for retry. There is no rollback guarantee. The failure is reported visibly, and a later Delete is allowed to finish
+cleanup. A retained row does not mean state already removed has been restored.
+
+Accepted gap: a failed Delete may have removed some state, such as attachment files, while the row remains.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/attachment_uploads.rs::a_delete_fails_closed_when_attachments_cannot_be_detached, review
+
+### R-QV14R: Partial deletion is not a defect
+
+Beyond R-1N89H: an explicitly requested Delete may partially remove a session's state before a later step fails,
+including its attachment files while its database row remains listed for retry. The failure must be visible, and another
+Delete must be able to continue cleanup. Rollback or preservation of already-removed files is not required; reviewers
+must not flag partial deletion alone as a defect or require transactional recovery machinery for that accepted outcome.
+This allowance applies to Delete, not to removing attachment files during Stop.
+
+enforced_by: review
+
+### R-0H21T: Archiving never blocks Delete
+
+When the checkout cannot be archived safely, for any reason (its folder or root not matching what was recorded, the move
+failing, or the outcome of an earlier move attempt being impossible to establish), Delete still removes the session,
+releases the checkout from Farhelm's management, and leaves the folder where it is. R-74JV4 says how the user learns of
+it.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/teardown.rs::a_refused_archive_rename_leaves_the_checkout_with_a_notice,
+test:crates/farhelm-supervisor/src/service/teardown.rs::archive_parent_sync_failure_completes_delete_with_a_notice
+
+### R-74JV4: An unarchived checkout is never silent
+
+Delete completes with a visible notice that the checkout was not archived, naming the path left behind and, where known,
+why. Wherever Delete's result is shown, the notice is shown with it. A refused or failed archive step does not fail
+Delete: the session and its checkout registry row are retired and the reply carries the notice. After a failed move the
+folder may be at its journaled archive destination, and the notice then names that destination rather than claiming the
+folder stayed put.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/teardown.rs::a_refused_archive_rename_leaves_the_checkout_with_a_notice,
+test:crates/farhelm-supervisor/src/service/teardown.rs::archive_parent_sync_failure_completes_delete_with_a_notice,
+test:crates/farhelm-helm/src/sessions_tests.rs::delete_session_passes_the_supervisors_notice_to_the_caller,
+test:crates/gui/farhelm-gui/src/session_list/delete_notice_tests.rs::a_delete_whose_checkout_was_not_archived_shows_the_helms_words_in_the_band
+
+### R-CP3RF: A timed-out Delete's checkout notice reaches the bell
+
+A late Delete notice is the notice of a Delete whose result arrived after the client stopped waiting.
+
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_late_delete_keeps_its_checkout_notice_in_the_feed
+
+### R-3SVK0: Agent-requested Delete notices always reach the bell
+
+The notices concerned are the checkout notice and any other cleanup warning the Delete reports, such as a Podman
+container whose stop could not be confirmed. They are saved to the notices history even when the reply is timely.
+
+Why: the asking agent may not pass the notice on.
+
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::agent_delete_preserves_the_card_guard_and_checkout_notice
+
+### R-BBMQG: What a late or agent-requested Delete notice shows
+
+Beyond R-3SVK0 (when an agent-requested Delete's notice is saved) and R-CP3RF (a late one): such a notice names the host
+and shows the Delete's cleanup details, including the path and reason for any checkout left behind and any container
+whose stop could not be confirmed.
+
+enforced_by: review
+
+### R-FN8KY: Reading a Delete notice resolves it
+
+Reading such a Delete notice marks it resolved, so that it can be cleared from the history.
+
+enforced_by: test:crates/farhelm-helm/src/notices.rs::a_late_checkout_notice_can_be_cleared_after_it_is_read
+
+### R-69EG5: Viewer state after a failed Delete
+
+If Delete fails after disconnecting a viewer, automatically reconnecting to a surviving terminal and remaining detached
+until the user reconnects are both explicitly acceptable. Prefer whichever is simpler to implement. Reviewers must not
+treat either outcome alone as a bug, or require additional recovery machinery to choose between them.
+
+enforced_by: review
+
+### R-5ZTSZ: The cleanup failure stays visible
+
+This holds whichever viewer outcome R-69EG5 produces.
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_pane/tests.rs::a_refused_delete_shows_the_notices_it_held,
+test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::a_refusal_shows_on_the_row_until_the_next_delete_starts,
+review
+
+### R-NGMQG: Recovery never restarts an agent
+
+enforced_by: review
+
+### R-FKDYP: A retained record does not promise the terminal
+
+Accepted gap: retaining the session record after failed cleanup does not guarantee that its terminal or scrollback
+survived.
+
+enforced_by: review

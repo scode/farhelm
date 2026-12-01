@@ -1,0 +1,365 @@
++++
+kind = "area"
+scope = "Session-wide process ownership and reaping on restart/stop/delete: systemd scopes, machine-wide sweep, macOS limits, SIGHUP-ignoring programs, Podman containers in scopes, unconfirmed cleanup fails visibly, shared per-user programs"
++++
+
+# Process cleanup
+
+This part is what Restart, Stop, Replace, Delete and closing a terminal tab promise about the processes a session
+started: what is reaped, what may survive, and when an operation must fail rather than claim it cleaned up. Which
+operations exist and when they ask first are in the session lifecycle and destructive-consent parts; a terminal tab's
+own containment is in the terminal-tabs part. This part also holds what Restart and opening a tab do when the working
+directory has vanished (R-2S528).
+
+## Summary
+
+**What cleanup covers**
+
+- R-6EZDQ: Process-tree ownership is session-wide: Restart reaps leftover descendants before relaunching, and Stop and
+  Delete reap the agent's processes, all within the containment limits of this part (exceptions in detail).
+- R-KSHJ6: An agent exiting on its own does not trigger a hunt for daemonized survivors; the session's next Restart or
+  its teardown does.
+- R-QVMJE: Cleanup targets ordinary agent descendants, including accidentally daemonized ones, not same-account
+  processes deliberately escaping it.
+- R-690V3: Session teardown covers ordinary agent descendants, background servers included (limits in detail).
+- R-TC54G: Teardown need not reach shell-startup services, programs that left the session's groups, tmux jobs moved out,
+  or unscoped detached descendants whose environment cannot be read (list in detail).
+- R-91B8Y: Whatever tears down an agent or a tab as the user sees it, by any button or flow, ends the programs that
+  agent or tab started first, within the same limits.
+- R-2S528: If the working directory vanished since creation, Restart and opening a tab fail with an error naming it; the
+  session remains and Delete still works.
+
+**Scoped launches (Linux with a usable user manager)**
+
+- R-YQ043: For a launch or tab in a systemd scope, cleanup trusts the scope instead of scanning every process; a program
+  that moved itself out of the scope, or carries the session's marker without ever having been in it, survives.
+- R-V41AF: The machine-wide sweep is omitted only when every listed containment condition holds; Delete with incomplete
+  tab discovery, or any doubt, keeps it (conditions in detail).
+- R-WYGMZ: Jobs a user-run tmux moves outside the session's scopes may survive Stop, Restart, Replace, Delete or tab
+  close; the tmux server inside the scope still ends.
+
+**Unscoped launches (macOS, or Linux with no usable user manager)**
+
+- R-VWAAM: Without a scope, cleanup covers only processes still descended from the session's terminal or whose
+  environment marker Farhelm can still read.
+- R-EWWP0: On unscoped launches and tabs, a detached process that hides or overwrites its environment survives Stop and
+  Delete (examples in detail).
+- R-3MGAF: Without a cgroup, a create retried after a supervisor crash that also lost the terminal may launch again
+  while the first attempt's detached processes run on.
+- R-MMTRR: The limits of hosts without a usable scope are accepted limits, not defects to engineer around.
+- R-CWRRM: Detached services started by shell initialization before the agent launches are outside the agent's cleanup
+  guarantee.
+
+**Programs that ignore the hangup**
+
+- R-MP3CE: Farhelm adds no significant complexity for programs that ignore SIGHUP when their terminal host is killed
+  with SIGKILL; only cheap sanity checks.
+- R-SB991: An agent that ignored the hangup is reaped with what it started by Stop, Restart and Delete, even unscoped; a
+  hangup-ignoring child of an agent that died is found only within the containment limits.
+- R-M5PQW: Until Stop, Restart or Delete runs, such a session reads as ended and nothing watches for survivors; consent
+  given for an ended agent covers reaping them.
+
+**Podman containers**
+
+- R-WTDKM: On Linux with systemd scopes, cleanup first asks Podman to stop containers whose main monitor belongs to a
+  scope being cleaned (scope coverage per operation in detail).
+- R-S3YVB: Farhelm leaves container removal to Podman: `--rm` containers are removed, other stopped containers are kept,
+  including on Delete.
+- R-13V78: Farhelm ends a `podman exec` session's processes without stopping the container it joined; an exec without a
+  terminal can keep running inside it.
+- R-A55V1: Docker, `sudo podman`, the macOS Podman machine and unscoped launches get no container cleanup, and a pod's
+  infra container can be left behind.
+
+**Unconfirmed cleanup**
+
+- R-A2RY0: When Farhelm cannot confirm an operation's cleanup finished, the operation fails visibly: Restart does not
+  relaunch, and Stop, Delete and tab close report it (exceptions in detail).
+- R-TMNM3: Cleanup counts as confirmed only under every mechanism used: a scoped launch or tab needs its scope confirmed
+  gone even if the sweep found nothing, and an unexaminable process counts as unconfirmed.
+- R-M2CHK: Processes Farhelm has no way to identify on hosts without a usable user manager do not make an operation
+  fail.
+- R-WJ1HG: If Podman cannot confirm a container stopped, process cleanup decides; Stop, Restart and tab close notify,
+  and Delete warns in its reply unless it destroys the environment.
+
+**Shared per-user programs**
+
+- R-XEDC6: A per-user shared program (the user's tmux server, an ssh ControlMaster) belongs to whichever agent or tab
+  started it first and ends with it, along with all later work in it (limits in detail).
+- R-XV11R: On scoped hosts, tmux pane jobs moved out of the session's scopes may survive; Farhelm does not try to tell
+  its sessions' work in a shared server from the user's.
+
+## Rules
+
+### R-6EZDQ: Ownership is session-wide
+
+Restart reaps leftover descendants before relaunching. Stop and Delete reap the agent's processes. Both hold within the
+containment limits R-YQ043, R-WYGMZ, R-VWAAM, R-EWWP0, R-3MGAF and R-CWRRM.
+
+Exceptions: coinciding rare faults and exactly timed crashes (R-XJFA6).
+
+enforced_by: test:crates/farhelm/tests/e2e/restart_with_resume.rs::a_restart_reaps_a_daemon_left_by_a_self_exited_agent,
+test:crates/farhelm/tests/e2e/session_lifecycle.rs::stop_kills_the_whole_process_tree,
+test:crates/farhelm/tests/e2e/session_lifecycle.rs::delete_kills_the_whole_process_tree
+
+### R-KSHJ6: No hunt when the agent exits on its own
+
+enforced_by: test:crates/farhelm/tests/e2e/restart_with_resume.rs::a_restart_reaps_a_daemon_left_by_a_self_exited_agent,
+review
+
+### R-QVMJE: Ordinary descendants, not hostile ones
+
+Agent descendants run with the user's own privileges by design, so a descendant determined to outlive its session can
+always arrange to. The honest claim is that cleanup reaps what a normal program leaves behind.
+
+Accepted gap: hostile same-account processes that deliberately escape cleanup are not covered.
+
+enforced_by: review
+
+### R-690V3: Teardown covers background servers
+
+The limits are R-TC54G's and the containment limits of this part (R-MMTRR).
+
+enforced_by: test:crates/farhelm/tests/e2e/session_lifecycle.rs::stop_kills_a_reparented_marked_daemon, review
+
+### R-TC54G: What teardown need not reach
+
+Outside the teardown guarantee:
+
+- detached services started by shell initialization before the agent launches (R-CWRRM);
+- under scope-only cleanup, programs that deliberately moved to a separate group or merely carry a session marker
+  (R-YQ043);
+- jobs a user-run tmux moves outside those groups, while its server inside the scope ends (R-WYGMZ);
+- under unscoped cleanup, detached descendants whose environment cannot be read or has been overwritten (R-EWWP0).
+
+enforced_by: review
+
+### R-91B8Y: Any teardown ends what the agent or tab started first
+
+Stop, Restart, Replace, Delete and tab close are examples: whatever tears down the agent or the tab as the user sees it,
+whichever button or flow does it, ends the programs that agent or tab started first (R-XEDC6), within the cleanup limits
+of this part.
+
+enforced_by: review
+
+### R-2S528: A vanished working directory
+
+The operations that need the working directory (Restart, opening a terminal tab) fail with a clear error naming the
+directory when it has vanished since creation. The session itself remains, and Delete still works.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/restart_with_resume.rs::a_vanished_working_directory_refuses_the_restart_and_keeps_the_annotation,
+test:crates/farhelm/tests/e2e/terminal_tabs.rs::opening_a_tab_after_the_working_directory_vanished_names_it, review
+
+### R-YQ043: Scope-only cleanup and what it lets go
+
+This trades the backstop of the machine-wide scan for cheaper cleanup; whether the scan is actually skipped follows
+R-V41AF.
+
+Accepted gaps: a program that moves itself into a separate group (for example with `systemd-run --user --scope`, which
+migrates it into a sibling unit under the same user manager) survives, even when its environment marker remains. So does
+a process that carries the session's environment marker without ever having been in the scope, such as a manually
+started program or a daemon left from before markers existed. Containing a deliberate migration would need a delegation
+boundary (a parent slice the supervisor owns, with the manager refusing migrations out of it); Farhelm does not build
+one and does not promise it.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/session_lifecycle.rs::a_scope_launched_stop_kills_through_the_cgroup_without_the_marker_sweep,
+review
+
+### R-V41AF: When the machine-wide sweep is omitted
+
+Farhelm omits the machine-wide sweep (the marker scan and the parent-process walk) only when all of these hold:
+
+- containment is established for every target;
+- at least one named scope can be checked through a usable user manager;
+- every named scope is observed live, then confirmed gone;
+- no explicitly identified process (a validated root) remains alive afterwards. Farhelm checks only those roots'
+  identities, not the process table, before deciding.
+
+Delete also keeps the sweep when tab discovery is incomplete, including a session with no terminal and one that has been
+restarted at least once. Unscoped or uncertain containment, a scope failure, a surviving explicit process, and a scope
+already gone (or not confirmed) before cleanup all keep the full sweep too.
+
+Why: a restarted session keeps the sweep on Delete because an earlier release's Restart could have moved it from an old
+tmux terminal, leaving tabs nothing lists any more.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/sweep.rs::complete_confirmed_scopes_never_invoke_the_portable_sweep,
+test:crates/farhelm-supervisor/src/service/sweep.rs::an_already_gone_scope_keeps_the_portable_sweep,
+test:crates/farhelm-supervisor/src/service/sweep.rs::a_surviving_explicit_root_invokes_the_portable_sweep,
+test:crates/farhelm-supervisor/src/service/sweep.rs::unscoped_targets_keep_the_sweep_when_the_manager_is_usable,
+test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_later_host_generation_keeps_tab_discovery_incomplete,
+test:crates/farhelm-supervisor/src/service/teardown.rs::delete_without_a_terminal_sweeps_former_unscoped_tab_jobs
+
+### R-WYGMZ: tmux jobs outside the scope
+
+A stock systemd-linked tmux moves its pane jobs into sibling `tmux-spawn-*.scope` units, which is why they can leave the
+session's scope. Their surviving is accepted as the intent of running them under tmux. Cleanup does not inspect scopes
+for tmux membership or keep the sweep because of it.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/session_lifecycle.rs::a_scoped_stop_leaves_jobs_in_a_session_started_stock_tmux_server
+
+### R-VWAAM: Unscoped cleanup reaches what Farhelm can still identify
+
+Unscoped covers macOS and a Linux launch made while no usable systemd user manager answered. There is no cgroup to
+contain a detached descendant there. A server that stays in the foreground under the agent remains in the terminal's
+process tree and is still reaped. The same limit applies to a terminal tab's processes when the tab is closed, reaped or
+deleted.
+
+Accepted gap: detached descendants Farhelm cannot identify escape cleanup on unscoped launches and tabs.
+
+enforced_by: test:crates/farhelm/tests/e2e/session_lifecycle.rs::stop_kills_a_reparented_marked_daemon,
+test:crates/farhelm/tests/e2e/session_lifecycle.rs::stop_kills_a_reparented_daemon_with_no_live_pane_to_walk_from,
+review
+
+### R-EWWP0: Processes that hide or overwrite their environment
+
+That covers a process whose environment the system withholds from its own user, such as a non-dumpable `ssh-agent`
+(observed, and it also calls `setsid`) or a setuid program, and a daemon that rewrites its process title, which
+overwrites the environment the marker is read from (nginx with its default settings, or Postgres started through
+`pg_ctl`, for example). The marker is read from the memory where the kernel placed the environment at exec, on Linux and
+on macOS alike, and that memory is live. An unreadable environment counts as unmarked, so once such a process has left
+the terminal's tree nothing claims it. Only cgroup containment closes this; the terminal's session-ID would not, because
+`setsid` gives the process a new one.
+
+enforced_by: review
+
+### R-3MGAF: A retried create on an unscoped host
+
+With no cgroup to consult, the retry cannot see the first attempt's detached processes.
+
+enforced_by: review
+
+### R-MMTRR: Unscoped limits are accepted
+
+The limits of R-VWAAM, R-EWWP0 and R-3MGAF belong to macOS and to Linux without a usable systemd user manager.
+
+Why: macOS offers no cgroup equivalent that an unprivileged process can use.
+
+enforced_by: review
+
+### R-CWRRM: Shell-startup services are outside the agent's guarantee
+
+Containment starts at the agent launch, after login-shell initialization, so services started by the shell's startup
+files are not inside it. A child that stays in the terminal's process tree can still be found by the ordinary descendant
+walk: this is an exclusion from guaranteed cleanup, not a promise that every startup-file child survives. Terminal tabs
+are the deliberate opposite (the terminal-tabs part).
+
+Why: such a service may serve the user's login environment beyond this session.
+
+enforced_by: review
+
+### R-MP3CE: No strong guarantee for SIGHUP-ignoring programs
+
+Basic sanity checking (simple, cheap things that make the experience more reasonable) is fine. Such a program runs on
+after its host is gone and is a leftover process, handled by R-SB991 and R-M5PQW.
+
+Why: an extremely strong guarantee is not worth the complexity it would carry.
+
+enforced_by: review
+
+### R-SB991: Reaping hangup-ignoring programs
+
+When the agent itself ignored the hangup, Stop, Restart (before relaunching) and Delete reap it, with what it started,
+from the agent process the supervisor identified when it took up the host, even on a launch with no scope.
+
+Accepted gap: when the agent died of the hangup and only a process it started ignored it, that process is found only
+within the containment limits (R-YQ043, R-VWAAM, R-EWWP0).
+
+enforced_by: test:crates/farhelm/tests/e2e/host_terminals.rs::stop_reaps_a_child_that_outlived_its_killed_host,
+test:crates/farhelm/tests/e2e/host_terminals.rs::restart_reaps_a_child_that_outlived_its_killed_host, review
+
+### R-M5PQW: A session with a hangup survivor reads as ended
+
+Accepted gap: the session reads as ended while a hangup-ignoring survivor still runs, and nothing watches for it.
+
+enforced_by: test:crates/farhelm/tests/e2e/host_terminals.rs::stop_reaps_a_child_that_outlived_its_killed_host, review
+
+### R-WTDKM: Podman containers in a scope are stopped first
+
+Podman can also put its monitor in a separate scope. Scope coverage per operation: Stop and Restart cover the agent's
+scope; closing a tab covers that tab's scope; Delete covers all the session's scopes. Stop also cleans up any tabs it
+closes. Cleanup of failed launches and old terminals follows the same rule.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/scoped_podman.rs::lifecycle_stops_containers_in_the_selected_scopes_before_signalling
+
+### R-S3YVB: Container removal is Podman's
+
+enforced_by: test:crates/farhelm/tests/e2e/scoped_podman_real.rs::real_scoped_stop_respects_storage_auto_remove_and_exec
+
+### R-13V78: podman exec sessions
+
+An exec with a terminal ends by hangup.
+
+Accepted gap: a `podman exec` without a terminal can keep running inside the container.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/scoped_podman_real.rs::real_scoped_stop_respects_storage_auto_remove_and_exec,
+test:crates/farhelm-supervisor/src/service/sweep/podman/tests.rs::ignores_exec_and_incomplete_or_mismatched_monitors
+
+### R-A55V1: Containers outside this cleanup
+
+Pod members get the same individual stop attempts, so an infra container that refuses to stop while its members run can
+be left behind.
+
+enforced_by: review
+
+### R-A2RY0: Unconfirmed cleanup fails the operation
+
+The operation fails visibly instead of reporting success or carrying on. A later attempt may retry the cleanup.
+
+Exceptions: the accepted limits of hosts without a usable user manager (R-M2CHK), and coinciding rare faults and exactly
+timed crashes (R-XJFA6, in the durability part).
+
+enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::restart_refuses_while_the_prior_scope_is_unconfirmed,
+test:crates/farhelm-supervisor/src/service/teardown.rs::stop_refuses_when_the_scope_cannot_be_confirmed,
+test:crates/farhelm-supervisor/src/service/teardown.rs::delete_keeps_a_session_when_scope_kill_fails_and_retries,
+test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_close_whose_last_sweep_fails_keeps_the_tab_for_the_reap
+
+### R-TMNM3: Confirmed means confirmed under every mechanism
+
+"Confirmed" is judged by every mechanism the processes in question were placed under. A current belief that the host has
+no usable systemd user manager does not excuse skipping a scope that such a launch or tab may have: a broken manager
+does not silently pass. Scope-only cleanup is the maintainer's decision to trust containment and trade the always-run
+sweep for cost, with R-V41AF's exceptions; where no user manager exists, the sweep is the whole mechanism.
+
+Why: the scope can hold processes the sweep cannot see.
+
+enforced_by: test:crates/farhelm-supervisor/src/service/sweep.rs::an_unreadable_root_process_is_unconfirmed_not_gone,
+test:crates/farhelm-supervisor/src/service/teardown.rs::stop_refuses_when_a_recorded_scope_cannot_be_checked,
+test:crates/farhelm-supervisor/src/service/sweep.rs::a_recorded_tab_scope_the_manager_cannot_check_fails_the_reap
+
+### R-M2CHK: Unidentifiable processes do not fail an operation
+
+The accepted limits of R-MMTRR are not unconfirmed cleanup.
+
+enforced_by: review
+
+### R-WJ1HG: A container Podman could not stop
+
+Farhelm falls back to process cleanup and judges whether it completed by R-A2RY0, R-TMNM3 and R-M2CHK. Stop, Restart and
+tab close tell the user about the Podman failure in the session's notifications.
+
+enforced_by: test:crates/farhelm/tests/e2e/scoped_podman.rs::failed_podman_stop_warns_without_failing_stop_or_tab_close,
+test:crates/farhelm/tests/e2e/scoped_podman.rs::failed_podman_stop_warns_on_restart_and_in_the_delete_reply
+
+### R-XEDC6: Shared per-user programs belong to whoever started them first
+
+Agents and tabs run without `TMUX`, so a plain `tmux` there reaches the user's own server, or starts it when none runs.
+One the agent started first ends with the agent's processes (Stop, Restart, Replace, Delete); one a terminal tab started
+first ends with that tab (closing it, Stop, or Delete), as the session-view part describes. It ends along with
+everything later run in it or through it, including windows and work the user started in it from outside Farhelm (for
+example over an SSH login), within this part's cleanup limits, including those of hosts without a usable systemd user
+manager.
+
+enforced_by: review
+
+### R-XV11R: Farhelm does not sort a shared server's work
+
+This is intended, not a defect (R-WYGMZ).
+
+enforced_by:
+test:crates/farhelm/tests/e2e/session_lifecycle.rs::a_scoped_stop_leaves_jobs_in_a_session_started_stock_tmux_server,
+review
