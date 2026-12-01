@@ -1,0 +1,43 @@
+# History: crates/farhelm-helm/src/manager
+
+History behind the rules of the host registry and the connection manager. Read before changing or removing a cited rule;
+nothing here is a current rule.
+
+## Decisions
+
+- 2026-08-04 (R-542A7): the user chose the retry ladder and the 45-second re-probe cadence ("snappy"); source: I0527.1.
+- 2026-10-11 (R-ZHA8A, R-S4PS3): the maintainer confirmed that denial of service by a hostile host is accepted while the
+  existing mitigations remain, among them the helm spacing hint-triggered host refreshes by the supervisor's minimum
+  hint gap with at most one more pending; source: P0676.2.
+- 2026-11-26 (R-7P9NS, R-9HWHF, R-611TM): a connected host's session list used to refresh every 3 seconds, matching the
+  old Dioxus GUI's own poll, while a dropped change hint was only caught by that poll. Since hints are retried rather
+  than dropped, the maintainer chose a 30-second backstop poll instead, because each poll re-reads and re-decodes the
+  host's whole session list, which at fleet scale was a large share of an idle helm's CPU; the 3-second pace survives
+  only for retrying a failed hinted refresh; source: I0527.2, I0338.9 (the decision and its date are in the
+  `REFRESH_INTERVAL` doc comment in `crates/farhelm-helm/src/manager.rs`; C20).
+- 2026-11-26 (R-68S0P): the maintainer accepted that a connected supervisor that stops answering is caught only when a
+  refresh runs, up to about a minute on a quiet host instead of about half of one; source: I0338.12.
+
+## Registry
+
+- undated (R-FMHRZ, R-R1B7Z, R-Y5ZYK): the first draft of the multi-host registry (PLAN_M6.md item 3, archived under
+  lore/) made the local registry row optional; review caught that a row-less local host would have nowhere to cache
+  into, breaking the promise that stale sessions survive a down host; source: I0514.2.
+- undated (R-46YC8, R-NCM7A): helm schema 62 added `hosts.entry_uuid`. The migration backfilled existing entries in the
+  same transaction as the schema change, added a unique index, and appended the column without rebuilding `hosts`,
+  because deleting that table would cascade into host-owned state; source: I0515.3.
+- undated (R-PHTF0): the migration that added the identity-claim constraint resolved existing databases: the lowest host
+  ID kept the claim, and later rows were demoted to unclaimed and lost the cache that was only meaningful under it, so
+  they re-learn at next contact and freeze as duplicates properly; source: I0520.2.
+- undated (R-NV97H, R-P7EN8): the `hosts.icon` and `hosts.color` columns came in helm schema 44 with SSH-only checks
+  (`CHECK (kind = 'ssh' OR icon IS NULL)`); schema 58 removed those checks, rebuilding the columns, which let the local
+  and other host kinds store a choice; source: I0912.2.
+
+## Diagnostics
+
+- undated (R-2PEHE, R-57E84, R-AXV8P, R-BZN5Z, R-MTDDE): build-order attribution: milestone M1 introduced the structured
+  lifecycle and failure events, and M6's connection manager added the host spans; the session half and resume's own
+  trail were scheduled for later milestones (the PLAN_M* documents, archived under lore/); source: I0699.6.
+- undated (R-57E84, R-BZN5Z): the host's destination used to be a span field fixed when the actor was created, so every
+  line about a retargeted host named the address it no longer used; the old text still said the span carried the
+  destination after that changed; source: I0699.1.

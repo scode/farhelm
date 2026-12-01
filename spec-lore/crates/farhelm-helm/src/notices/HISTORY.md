@@ -1,0 +1,20 @@
+# History: crates/farhelm-helm/src/notices
+
+Read before changing or removing a cited rule; nothing here is a current rule.
+
+## Alerts
+
+- undated (R-30P76, R-441ZS, R-898F6, R-DGH04, R-KXXRN, R-PZ5XH, R-Q0EM9, R-QMEWR): before the grace period existed, the
+  reconnect blip window was only the 3-second settling time; source: I0568.4.
+- undated (R-0880Z, R-8QPR7, R-AW5H3, R-QDESX): until helm schema 105 an agent's blocked report was an `agent_blocked`
+  notice in the rail's bell instead of a session mark; schema 104 had widened the notice kinds for it; source: I0570.5.
+
+## Schema changelog
+
+- undated (R-QC9C7): helm schema 47 added the dedicated ntfy settings singleton; source: I0572.1.
+- undated (R-MQ9HK, R-2QSFJ): helm schema 69 added the durable announcement queue and the database's creation build;
+  source: I0482.1.
+- undated (R-809DX, R-6FGS2): helm schema 101 admitted the app-wide announcement notice and added its nullable
+  preference, which the store's schema 101 step shows is `check_announcements`; source: I0488.1.
+- undated (R-87XKZ): the 104 to 105 step created `session_blocked` and deleted the `agent_blocked` notices the mark
+  replaced, without rebuilding `notices`; source: I0563.12.

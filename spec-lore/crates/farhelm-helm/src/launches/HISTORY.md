@@ -1,0 +1,72 @@
+# History: crates/farhelm-helm/src/launches
+
+History behind the rules of the helm's launch side: checkout configuration, trust switches, the launch compiler, the
+custom agent and templates catalogs, and composer and repository history. Read before changing or removing a cited rule;
+nothing here is a current rule.
+
+## Checkout configuration and trust switches
+
+- undated (R-0ME9H): helm schema 27 added the global checkout settings, per-host overrides and the monotonically
+  increasing revision; source: I0462.1.
+- undated (R-AWZFT, R-RFSYZ): protocol 51 added the `claude_trust` bool beside `post_clone` in `ResolvedGithubCheckout`;
+  supervisors older than 51 read its absence as no post-clone trust; source: I0382.1, I0382.2.
+- undated (R-VGJG0): helm schema 53 added `checkout_config.claude_trust` and the nullable
+  `preferences.claude_trust_hint_dismissed`; source: I0382.3.
+- undated (R-F6ZGS, R-P8B0C, R-RPWDP): helm schema 57 added the independent `codex_trust`, `muse_trust` and `pi_trust`
+  checkout settings; helm schema 93 added `antigravity_trust` and its nullable hint dismissal beside the existing
+  per-agent preferences; source: I0390.4.
+- undated (R-HZ6W7, R-MN0BY): protocol 91 removed the supervisor's repository search request and reply; the repository
+  list is served from the helm's own history since; source: I0466.3.
+
+## Launch compilation
+
+- undated (R-1BHCK, R-1HHAJ, R-4HZX0, R-BW4QS, R-QVD9Y, R-DN4FH, R-EQPCN, R-JB7V7, R-KAHKF, R-RW6WD, R-S3SEB, R-S701A,
+  R-Y5W0R, R-YC8TH, R-YPZ4N, R-Z7D9B): helm schema 36 dropped the `profiles` catalog and its remembered default with no
+  conversion; helm schema 37 converted every cached session for launch kinds; source: I0512.1.
+- undated (R-1BHCK, R-1HHAJ, R-4HZX0, R-BW4QS, R-QVD9Y, R-DN4FH, R-EQPCN, R-JB7V7, R-KAHKF, R-RW6WD, R-S3SEB, R-S701A,
+  R-Y5W0R, R-YC8TH, R-YPZ4N, R-Z7D9B): protocol milestones for structured harnesses: protocol 27 added the Cursor
+  harness variant (not a new runtime integration kind); protocol 29 added Grok as both a structured harness and a
+  durable agent kind; protocol 39 ended resume-command derivation; protocol 81 added the Bash and Zsh harness variants
+  on the Generic kind; protocol 82 introduced the whole-argument Antigravity trust placeholder. Grok's compiler once
+  emitted a different form of its flags; source: I0512.4.
+- undated (R-7PZ55, R-9YE65, R-B4ZCE, R-DHX8N, R-DQ8F0, R-FJ9PW, R-JXPGW, R-K84W7, R-KXBBT, R-NQHRB, R-V7NRR, R-Y307A):
+  launch kinds removed the command-line YOLO classifier, resume derivation (`default_resume_template`, the
+  ambiguous-selector refusals, the selector strippers) and agent-kind derivation from the program's basename; source:
+  I0855.13.
+- undated (R-0BF8P, R-5JQT6, R-96WEK, R-DV4XK, R-XZ82Q): protocol 50 added `NamedConversationStart`; source: I0847.6.
+
+## Custom agents
+
+- undated (R-128QJ, R-6YCB0, R-BRQ2H, R-H36J6): helm schema 100 introduced the `custom_agents` table; schema 103 rekeyed
+  it on `registration_seq`; source: I0851.6.
+- undated (R-1V5XT, R-5F6K3, R-AM9K5, R-68J0J): helm schema 103 moved a custom agent's remembered wrapper prefix from
+  the `remembered_wrapper_prefixes` map, whose one `custom` key every registration shared, onto the agent's catalog row;
+  the migration rebuilt the catalog with an `AUTOINCREMENT` `registration_seq`, numbering existing rows in ID order with
+  none remembering a prefix; source: I0479.1, I0479.3.
+- undated (R-8B4V6, R-CMJ6R, R-D2NYC, R-K6R66, R-VFZYM, R-W4EKP): protocol 88 introduced the custom launch and report
+  types; protocol 89 added the named selector to the agent create request so an older peer could not silently drop the
+  selector and start the wrong conversation; source: I0852.7.
+
+## Templates
+
+- undated (R-ZRHPM): helm schema 38 added the `launch_templates` table; source: I0863.1.
+- undated (R-2ZF2Q, R-4X5BZ, R-5ETNV, R-E1FN4, R-HQ281, R-MDN9D, R-N5PTQ, R-QWZHF, R-TQZ9Q, R-Y9CTY, R-ZRHPM): protocol
+  61 added the strict `name_kind` field: an older same-protocol supervisor would have refused a fixed-template reply
+  while decoding the control frame and dropped its helm connection, so the bump refuses it at hello instead, with the
+  normal update path still available; source: I0863.4.
+
+## Composer and repository history
+
+- undated (R-MBK41, R-P31HZ): helm schema 24 dropped schema-23 composer history during the upgrade. Schema 23 kept
+  neither the cutoff timestamp a truthful fallback switch needs nor whether a folder's canonical path came from an
+  accepted create rather than later browsing; composer history is convenience data, so an empty, coherent window was
+  judged safer than inventing either fact; source: I0495.1.
+- undated (R-2BTA1): helm schema 25 reset schema-24 composer history. Schema 24 kept only the timestamp attached to its
+  sequence eviction cutoff, which cannot be turned into a safe timestamp/ID frontier when sequence and clock order
+  disagree; resetting bounded suggestion data was the only honest upgrade, because the missing eviction history cannot
+  be reconstructed; source: I0507.1.
+- undated (R-FHEFS, R-S3MJX, R-SDCQG): helm schema 28 introduced repository provenance in the bounded create-admission
+  transaction; source: I0496.4.
+- undated (R-8RHAP, R-V97RC): helm schema 102 added the helm-wide repository history. Its migration seeded it from
+  preserved ordinary and environment launch intent, using the stored timestamps across installations and, for a launch
+  represented in both tables, the helm's admission time; source: I0497.3.
