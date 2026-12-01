@@ -1,0 +1,448 @@
++++
+summary = "Hosts as the helm tracks them: the registry REST surface (add, retarget, remove, adopt, retry, alias, appearance words, the reserved local row, ensure-hosts, which build is newer) and the connection manager (one actor per registry row, connection states and remedies, retry ladder, deadlines, host identity recorded and verified, shutdown that joins actors)."
+depends = ["crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api"]
+wire_depends = ["crates/farhelm-supervisor/src/service"]
+implements = ["hosts-connection","hosts-ui","tensorlake-hosts","environments-sandbox-sessions","host-operation-waits","durability-and-upgrades","agent-cli-launch","session-identity","notifications-alerts","session-status-row","hosts-provisioning"]
+
+[[owns]]
+path = "crates/farhelm-helm/src/ensure.rs"
+tag = "move"
+reason = "(from hosts) ensure-hosts file, the same registration path run at startup"
+
+[[owns]]
+path = "crates/farhelm-helm/src/hosts.rs"
+tag = "move"
+reason = "(from hosts) registry REST surface"
+
+[[owns]]
+path = "crates/farhelm-helm/src/manager.rs"
+tag = "permanent"
+reason = "module file beside its directory"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "size"
+reason = "about 35 consumer rules (registry rows and names, appearance, management verbs, the full connection-state list, ensure-hosts); splitting registry from connection manager needs a module redesign"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "share"
+reason = "many one-line registry rules whose detail is only their tests; the summary runs over 24%"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "share"
+reason = "many short timing and storage rules whose detail is a line or two; the summary runs over 29%"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "size"
+reason = "44 rules, one per reviewable promise; 23.5 KB, over the 20.0 KB budget; not folded to fit"
++++
+
+# Hosts: the registry and the connection manager
+
+What the GUI, the agent request handler, the session routes and the rest of the helm may rely on from the host registry
+(`crates/farhelm-helm/src/hosts.rs`, `crates/farhelm-helm/src/ensure.rs`) and the connection manager
+(`crates/farhelm-helm/src/manager.rs`): the registry's rows and names, the host-management verbs, the connection states
+a host can be in, and what the ensure-hosts file and shutdown do. A rule that starts "Beyond R-..." adds only what this
+module promises on top of that product rule.
+
+## Summary
+
+**The registry and host names**
+
+- R-FMHRZ: The registry always has one local row, created at open if absent; the management API never registers,
+  retargets or removes it, but its alias is editable.
+- R-NCM7A: Each registry entry has a helm-minted UUID, kept across a converging registration, edit, retarget and
+  adoption; removing and adding the entry again mints a new one.
+- R-PBV73: A host alias is nullable display data that, when set, replaces the derived SSH destination or the local
+  `this machine` label as the host's name.
+- R-YDGWJ: Alias input is trimmed and an empty result clears it; a nonempty alias rejects control characters and is at
+  most 64 Unicode characters.
+- R-3WFN8: The helm owns alias collision checks and is the authority for accepting an alias write; the desktop only
+  mirrors the syntax checks.
+- R-S6C8B: Setting an alias is checked against every other host's current display name, alias or derived.
+- R-4V6T5: Writes that touch a destination (register, retarget, clearing an alias) are checked only against other hosts'
+  current aliases.
+- R-FP9RZ: The alias rides the connection manager's host snapshot, so session rows, single-session reads and agent relay
+  views derive one coherent host name.
+- R-NV97H: A null icon or color means the host kind's default (local: laptop, red; every other kind: cloud, default);
+  choosing the defaults stores null.
+- R-G6P48: `POST /api/hosts/{id}/appearance` requires both the icon and color words and refuses extra fields and an
+  unknown host.
+- R-NT66D: A helm-owned task writes the appearance atomically under the host write lock and bumps the hosts feed only
+  when the stored choice changes.
+- R-YBD2Z: The hosts listing carries both appearance choices, and every surface draws them from the pushed store, so a
+  change redraws session rows without another read.
+- R-10W5P: Host registry commits survive a process crash but may be lost on an OS crash or power loss (known gap).
+
+**Host management verbs**
+
+- R-MBSGY: Host probe, Update plan, uninstall plan and destination or alias change answer within the 20-second host
+  reply bound, each saying where its late outcome shows (list in detail).
+- R-VW8VG: Host management commits its registry write first and converges the live connection actors after it.
+- R-1A68K: Add rolls its registry row back if no actor could be started for the host.
+- R-KNKQM: Retarget keeps its durable write when converging the actor fails, so convergence is not guaranteed
+  (exceptions in detail).
+- R-H7FQC: Editing a row's connection fields reconnects at once: the connection is torn down, a non-connected state is
+  published with the new row, and the actor gets a fresh active window.
+- R-AGKEP: An explicit retry makes one attempt and returns to the re-probe cadence; on a connected host it is a real
+  reconnect.
+- R-2K0SM: Retry reports whether it found the host, and retrying a retired host respawns its actor from the current row;
+  nothing else restarts a retired actor.
+- R-B3258: Adoption is a separate, explicit compare-and-swap that only a user's adopt choice may invoke.
+- R-3XSY1: An adopt request names the identity the user was shown and is refused if the host now reports a different
+  one.
+- R-ZC715: After an agent's host edit or remove is allowed, the helm re-reads the row under the GUI writers' locks,
+  refuses if the destination or a shown field changed, and writes while still holding them.
+
+**Connection states**
+
+- R-SKZ9H: A row's connection is always in exactly one state, and the refusal states stay distinct from unreachable
+  (list in detail).
+- R-SRMYE: The version-skew state carries both protocol versions, the peer's build and remediation text.
+- R-ZE16Y: When SSH asks a question the host shows that it waits for sign-in, unless it already shows an ownership
+  refusal, which stays.
+- R-K156Q: First contact checks for another entry holding the reported identity before comparing with its own; an adopt
+  prompt shown before another entry recorded that identity becomes the duplicate state when its adoption is refused.
+- R-6E0GJ: A row with a recorded identity meeting a peer that reports none freezes as identity-unverified, connects
+  nothing and keeps serving its cache stale.
+- R-DRFP1: Identity-unverified offers no adopt; its ways out are fixing the host, retargeting or removing the entry, and
+  it is re-probed automatically.
+- R-VHDXM: An entry whose actor stopped (a panic, or an actor that outlived its row) reads as retired with no client,
+  unless the actor was cancelled on purpose.
+- R-VDBMV: A host's state and its live client are read together, from one borrow; a client exists exactly while the
+  state is connected.
+- R-NH767: For a remote host with no supervisor (`internal stdio` exits 75), the row shows the helm's own start command
+  from the entry's program and state directory.
+
+**Ensure-hosts and shutdown**
+
+- R-408VG: The ensure-hosts file adds only missing hosts; an already registered destination keeps its fields and learned
+  identity.
+- R-7W95T: Ensure-hosts validation is all-or-nothing: a malformed file, unusable destination or duplicate fails helm
+  startup naming the entry, and nothing is written.
+- R-NGYDM: Sessions keep running on their supervisors when the embedded helm shuts down.
+
+## Rules
+
+### R-FMHRZ: The reserved local row
+
+The registry reserves one row for the machine running the helm. Its destination and its existence are not user
+management surface; its alias is user-editable on the same terms as any other host's.
+
+Why: the local host then has a cache row to serve stale sessions from while its own supervisor is down; a row-less local
+host would have nowhere to cache into.
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::fresh_open_creates_the_current_schema_with_the_local_row_present,
+test:crates/farhelm-helm/src/store.rs::concurrent_double_open_mints_exactly_one_local_row,
+test:crates/farhelm-helm/src/store.rs::remove_ssh_host_refuses_the_local_row,
+test:crates/farhelm-helm/src/store.rs::update_ssh_destination_refuses_the_local_row,
+test:crates/farhelm-helm/src/hosts.rs::the_local_host_accepts_an_alias
+
+### R-NCM7A: The registry entry UUID
+
+The UUID (`hosts.entry_uuid`) is canonical and independent of the supervisor's reported installation identity. The local
+entry and every new SSH entry receive one, and the column has a unique index.
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::host_entry_uuids_follow_the_entry_lifetime
+
+### R-PBV73: Aliases are display data
+
+Beyond R-SD8RV (a host can have an alias, unique among host names).
+
+enforced_by:
+test:crates/farhelm-helm/src/hosts.rs::setting_an_alias_renames_the_listing_without_touching_the_destination,
+test:crates/farhelm-helm/src/hosts.rs::clearing_an_alias_with_null_restores_the_derived_name
+
+### R-YDGWJ: Alias syntax
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::validate_alias_trims_and_empty_clears,
+test:crates/farhelm-helm/src/store.rs::validate_alias_refuses_control_characters,
+test:crates/farhelm-helm/src/store.rs::validate_alias_caps_at_64_characters
+
+### R-3WFN8: The helm decides alias writes
+
+The desktop app's Add host dialog mirrors the alias syntax checks. A host's settings dialog sends an edited alias as
+typed, except that a blank one (empty or only whitespace) is sent as `null`.
+
+enforced_by:
+test:crates/farhelm-helm/src/hosts.rs::an_invalid_alias_is_refused_with_400_and_leaves_the_stored_alias_untouched,
+test:crates/farhelm-helm/src/hosts.rs::aliasing_onto_another_hosts_name_is_a_conflict, review
+
+### R-S6C8B: Alias collisions
+
+Beyond R-SD8RV (aliases are unique among host display names).
+
+Why: a stored alias is arbitrary text with no uniqueness index of its own, so this is the only check that can catch it
+colliding with anything.
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::update_alias_rejects_a_collision_with_another_hosts_alias,
+test:crates/farhelm-helm/src/store.rs::update_alias_rejects_a_collision_with_another_hosts_derived_name,
+test:crates/farhelm-helm/src/store.rs::update_alias_allows_a_host_to_alias_itself_to_its_own_derived_name
+
+### R-4V6T5: Destination writes and aliases
+
+Clearing an alias restores the derived name, so it touches a destination too. Destination-versus-destination collisions
+are the `hosts_ssh_destination` partial unique index's job; checking against every display name would re-detect what the
+index refuses, under the wrong error. The destination-side check cannot be skipped entirely.
+
+Why: skipping it would let a registration, retarget or clear reintroduce the exact ambiguous name an alias write had
+just been refused for.
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::add_ssh_host_rejects_a_destination_matching_another_hosts_alias,
+test:crates/farhelm-helm/src/store.rs::update_ssh_destination_rejects_a_collision_with_another_hosts_alias,
+test:crates/farhelm-helm/src/store.rs::update_alias_clearing_rejects_a_collision_with_another_hosts_alias,
+test:crates/farhelm-helm/src/store.rs::update_ssh_destination_allows_aliased_host_to_match_another_alias
+
+### R-FP9RZ: One coherent host name
+
+The snapshot carries the alias together with the destination and connection state, so no consumer joins the registry on
+its own.
+
+enforced_by: test:crates/farhelm-helm/src/hosts.rs::session_rows_carry_the_alias_in_host_name,
+test:crates/farhelm-helm/src/manager.rs::a_reconcile_applying_an_alias_edit_announces_it
+
+### R-NV97H: Default appearance is null
+
+Beyond R-2W26P (the local host shows a red laptop and other hosts a cloud in the default color by default): the choice
+is kept in nullable `hosts.icon` and `hosts.color` columns. Resetting to the kind's defaults restores null, so an
+untouched host and an explicitly reset one have the same durable shape, and an untouched local row keeps the red laptop
+without a backfill.
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::schema_58_opens_local_appearance_and_preserves_remote_words, review
+
+### R-G6P48: The appearance route
+
+enforced_by: test:crates/farhelm-helm/src/hosts.rs::appearance_route_validates_stores_and_announces_only_changes
+
+### R-NT66D: How the appearance is written
+
+The router owns the operation, so a client leaving does not cancel it. The ordinary host write lock serializes it with
+removal. An agent's approved host edit uses the same write.
+
+enforced_by: test:crates/farhelm-helm/src/hosts.rs::appearance_route_validates_stores_and_announces_only_changes, review
+
+### R-YBD2Z: Appearance reaches every surface from the pushed store
+
+Beyond R-2W26P (the appearance is kept by the helm and shared with every client).
+
+enforced_by: review
+
+### R-10W5P: Host registry durability
+
+Ordinary helm commits run in SQLite WAL mode with the NORMAL synchronous level.
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::open_selects_durability_by_ownership_and_preserves_the_cli_exception
+
+### R-MBSGY: Host management answers within the bound
+
+These routes answer within the same 20-second `HOST_REPLY_BOUND` as session operations (R-JEEEJ), and each says where
+its late outcome shows:
+
+- a host probe: a supervisor that answers late is still registered, so it appears in the pushed hosts list; otherwise
+  the user probes again;
+- an Update's plan: nothing changed, so the user asks again;
+- an uninstall's plan: nothing changed, so the user chooses uninstall again;
+- a destination or alias change: it waits for any setup or update running on that host (the host-operation-waits part)
+  and lands when the run ends.
+
+The destination and alias changes first refuse at once what the registry already refuses, so the "still waiting" reply
+is never given for a change that cannot land as things stand.
+
+enforced_by:
+test:crates/farhelm-helm/src/hosts.rs::registry_edits_behind_a_running_setup_answer_within_the_bound_and_land_after,
+review
+
+### R-VW8VG: Registry first, then actors
+
+The verbs that write the registry are add, retarget, remove and adopt; retry writes nothing and only converges the actor
+(R-2K0SM).
+
+enforced_by: test:crates/farhelm-helm/src/manager.rs::sync_registry_starts_and_stops_actors_to_match_the_registry,
+review
+
+### R-1A68K: Add fails closed
+
+Why: a registered host with no actor is invisible and never dialed, while its destination is taken.
+
+enforced_by: review
+
+### R-KNKQM: Retarget does not roll back
+
+Exception: with an unreadable registry, reviving a dead actor fails (and that failure is reported), and a live actor
+keeps its old row.
+
+Why: the durable write is what the user asked for, and the actor can be told to reconnect.
+
+enforced_by: test:crates/farhelm-helm/src/hosts.rs::retargeting_a_host_reconnects_it_to_the_new_destination, review
+
+### R-H7FQC: Editing connection fields reconnects
+
+The edit does not wait for the current connection to end. Publishing the non-connected state together with the new row
+means a hosts list can never pair an edited destination with the old connection's state. The fresh active window is the
+same treatment resolving a freeze earns.
+
+enforced_by: test:crates/farhelm-helm/src/manager.rs::editing_a_connected_hosts_destination_reconnects_to_the_new_one,
+test:crates/farhelm-helm/src/manager.rs::a_refresh_racing_a_retarget_cannot_republish_the_old_connection
+
+### R-AGKEP: An explicit retry
+
+A retry is the same restart as an edit without the fresh active window.
+
+Why: a user clicking retry is not evidence that a down host is back.
+
+enforced_by: test:crates/farhelm-helm/src/manager.rs::retry_now_on_a_connected_host_reconnects_rather_than_refreshing,
+test:crates/farhelm-helm/src/manager.rs::retry_now_on_an_unreachable_host_is_a_single_probe
+
+### R-2K0SM: Retry revives a retired actor
+
+Why: without it an actor that panicked would leave its host permanently dark.
+
+enforced_by: test:crates/farhelm-helm/src/hosts.rs::retrying_a_retired_host_respawns_its_actor_and_reconnects,
+test:crates/farhelm-helm/src/hosts.rs::a_retry_racing_a_removal_leaves_no_ghost
+
+### R-B3258: Adoption is explicit
+
+Changing a recorded identity is never a side effect of connecting.
+
+enforced_by: test:crates/farhelm-helm/src/manager.rs::adopting_a_host_that_is_not_mismatched_is_refused,
+test:crates/farhelm-helm/src/hosts.rs::adopting_resolves_an_identity_mismatch_and_purges_the_old_cache, review
+
+### R-3XSY1: Adopt names what the user saw
+
+Beyond R-NEN0F (the helm asks whether to adopt a changed host and never silently merges).
+
+Why: a re-probe between the decision and the request would otherwise adopt something nobody approved.
+
+enforced_by: test:crates/farhelm-helm/src/hosts.rs::adopting_without_the_displayed_identity_is_refused,
+test:crates/farhelm-helm/src/manager.rs::adopting_a_superseded_identity_is_refused_and_writes_nothing,
+test:crates/farhelm-helm/src/store.rs::adopt_identity_rejects_a_stale_expected_old
+
+### R-ZC715: Checked host edit and remove
+
+Beyond R-4H358 (an agent's approved host change is refused if the host was retargeted or a shown field changed while it
+waited): `hosts::edit_identity_checked` and `hosts::remove_host_checked` read the row again under the locks the GUI's
+writers of the same fields take, refuse if the destination, or a field the card showed, changed during the wait, and
+otherwise write while still holding them, through the cores the settings dialog's and the hosts panel's routes share
+(`write_alias_locked`, `write_appearance_locked`, `forget_host_locked`).
+
+enforced_by: test:crates/farhelm-helm/src/hosts.rs::a_checked_host_edit_compares_and_writes_under_the_gui_writers_locks,
+test:crates/farhelm-helm/src/hosts.rs::a_checked_host_remove_compares_under_the_provisioning_lock
+
+### R-SKZ9H: Connection states
+
+The states are:
+
+- **connecting**: active retries in progress;
+- **unreachable-reprobing**: the active window is spent, background probes continue forever, with no give-up;
+- **sign-in needed**: SSH asked a question and did not connect; an explicit retry or an edit of the host's connection
+  settings starts another attempt; whether a new helm also does is R-MX1T3's open question;
+- **connected**;
+- **version-skew**: the hello was answered and refused;
+- **identity-mismatch**: frozen, carrying both identities, connecting nothing until the user adopts or fixes the
+  destination;
+- **identity-unverified**: the peer cannot confirm the recorded identity, so nothing is connected (R-6E0GJ);
+- **duplicate**: this entry's identity is already another entry's; frozen like identity-mismatch, connecting nothing
+  until a Retry, an edit of the entry or a helm restart asks again, while the entry stays visible naming the other one;
+- **retired** (R-VHDXM).
+
+Environment hosts add **suspended** (the provider reports suspension or a failed resume, and nothing is dialed), a
+reason-bearing changing state during a lifecycle transition, and Podman's distinct stopped/start-failed state (the
+environments-sandbox-sessions and tensorlake-hosts parts).
+
+Why: folding the refusal states into "unreachable" would throw away the only information that makes the situation
+fixable.
+
+enforced_by: test:crates/farhelm-helm/src/hosts.rs::phase_matches_the_serialized_tag,
+test:crates/farhelm-helm/src/manager.rs::the_environment_gate_decides_every_status, review
+
+### R-SRMYE: Version skew is actionable
+
+Why: errors must be actionable, not merely diagnostic.
+
+enforced_by:
+test:crates/farhelm-helm/src/manager.rs::version_skew_names_both_versions_and_recovers_when_the_host_upgrades,
+test:crates/farhelm-helm/src/hosts.rs::a_version_skewed_host_reports_both_versions_and_its_remediation
+
+### R-ZE16Y: Waiting for sign-in
+
+enforced_by: review
+
+### R-K156Q: Duplicates win over mismatches
+
+An entry that recorded one install and now reaches another entry's machine is therefore a duplicate. An adopt prompt
+shown before the other entry recorded the identity turns into the duplicate state when its adoption is refused, because
+the refusal starts the entry's next attempt.
+
+enforced_by: test:crates/farhelm-helm/src/manager.rs::a_second_entry_reaching_a_known_identity_is_a_duplicate,
+test:crates/farhelm-helm/src/manager.rs::a_refused_adoption_of_a_claimed_identity_becomes_a_duplicate,
+test:crates/farhelm-helm/src/store.rs::record_first_contact_reports_a_claimed_identity_as_a_collision_over_a_mismatch
+
+### R-6E0GJ: An identified row meeting an identity-less peer
+
+Serving without an identity is only for a row with no identity on record.
+
+Why: the mismatch check cannot see this case; connecting anyway would put an unverified peer in charge of a host whose
+cache describes a different install, a silent merge.
+
+enforced_by: test:crates/farhelm-helm/src/manager.rs::an_identified_row_meeting_an_identity_less_peer_freezes
+
+### R-DRFP1: The identity-unverified remedy
+
+It is distinct from identity-mismatch because the remedy differs: nothing was presented, so there is nothing to adopt.
+Unlike a mismatch it is re-probed automatically, because there is no human decision to wait for.
+
+Why: offering the wrong remedy would be worse than offering none.
+
+enforced_by: review
+
+### R-VHDXM: The retired state
+
+Retired describes this side rather than the host. Each actor is supervised by the task the manager actually holds, which
+publishes the retired state (client dropped) when the actor finishes for any reason other than being cancelled on
+purpose.
+
+Why: otherwise an actor's last published status stands forever after it is gone, so a task that died mid-connection
+would leave the entry reading connected, with a routable client, and nothing left to correct it.
+
+enforced_by: test:crates/farhelm-helm/src/manager.rs::a_panicking_actor_is_retired_rather_than_left_claiming_its_host,
+test:crates/farhelm-helm/src/manager.rs::a_refresh_for_a_deleted_row_ends_the_connection_and_retires
+
+### R-VDBMV: State and client are read together
+
+The pair comes from one borrow of the actor's published status, and session routing is built on the invariant: routing
+reads the host's state and its live connection from that single borrow.
+
+Why: two separate reads straddling a transition would let a caller refuse an operation against a host that is up, or
+route one onto a connection that is already gone (a fresh connected state paired with a dead connection).
+
+enforced_by: test:crates/farhelm-helm/src/manager.rs::the_status_pair_is_coherent_across_a_transition
+
+### R-NH767: The remote start command
+
+`internal stdio` also prints a start command of its own, which shows in the helm's log and to someone running it by
+hand.
+
+enforced_by: test:crates/farhelm-helm/src/manager.rs::start_remedy_is_exact_after_the_final_escaping_or_descriptive,
+review
+
+### R-408VG: Ensure-hosts is a floor
+
+Why: helm.db is the durable authority; a startup file that overwrote user edits every boot would make the two fight.
+
+enforced_by: test:crates/farhelm-helm/src/ensure.rs::re_running_the_same_file_neither_duplicates_nor_overwrites,
+test:crates/farhelm-helm/src/ensure.rs::re_ingesting_preserves_a_hosts_learned_identity_and_cache,
+test:crates/farhelm-helm/src/ensure.rs::a_host_absent_from_the_file_is_never_removed
+
+### R-7W95T: Ensure-hosts is all-or-nothing
+
+Why: a helm that came up with three of five guaranteed hosts looks healthy and is not.
+
+enforced_by: test:crates/farhelm-helm/src/ensure.rs::a_bad_file_fails_loudly_and_registers_nothing,
+test:crates/farhelm-helm/src/store.rs::ensure_ssh_hosts_rejects_a_batch_entry_matching_another_hosts_alias_atomically
+
+### R-NGYDM: Helm shutdown does not end sessions
+
+enforced_by: review
