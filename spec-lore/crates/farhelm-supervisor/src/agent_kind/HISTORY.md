@@ -1,0 +1,59 @@
+# History: crates/farhelm-supervisor/src/agent_kind
+
+Read before changing or removing a cited rule; nothing here is a current rule.
+
+## Vendor observations
+
+- undated (R-7DXMB): the configuration-file precedence the Claude trust edit follows was observed for Claude 2.1.300;
+  source: I0385.1
+- undated (R-CYWCE): Claude 2.1.300 was observed to use `<selected-config-path>.lock` even when the selected
+  configuration is a symlink; source: I0386.2
+- undated (R-PQ813): the trust recognizers were pinned to captured menus of Codex 0.159.0, Muse 1.4.10-R6427.1 and
+  1.4.14, and Antigravity 1.5.13; source: I0393.2
+- undated (R-SGKRV): the `running Stop hook · ` prefix before Claude's timer was observed in Claude Code 2.1.310;
+  source: I0434.8
+- undated (R-H5FRR): Muse's dedicated reader was built from manually captured Muse 1.4.14 screens; source: I0434.16
+- undated (R-ZW5KV, R-89EZQ): source evidence for the shared-server hazard, from OpenAI Codex `rust-v0.163.0` (commit
+  `83086188`), as consequences of sharing execution rather than observations from a live daemon test:
+  `codex-rs/app-server-daemon/README.md` documents the inherited environment and the lack of per-client environment
+  isolation; `codex-rs/app-server-daemon/src/background_command.rs` preserves the starting environment (making
+  process-scoped paths absolute); `codex-rs/app-server-daemon/src/backend/pid_start.rs` spawns the server with
+  `setsid()` on Unix, which detaches its Unix session and process group but does not give each client a separate Farhelm
+  ownership boundary; source: I0448.3
+- undated (R-ZW5KV, R-89EZQ): why an explicit flag rather than relying on the hook flags, from Codex `rust-v0.163.0`:
+  the hook flags already force embedded mode, but only as a side effect, because `codex-rs/tui/src/daemon_startup.rs`
+  excludes both `--dangerously-bypass-hook-trust` and CLI configuration overrides outside a narrow allowlist that
+  excludes `features.hooks` and `hooks.*`. With hooks off neither exclusion protects Farhelm, and a future Codex could
+  widen the allowlist. `--no-daemon` is the explicit supported switch, declared in `codex-rs/tui/src/cli.rs`. The
+  inspected version had no equivalent configuration key or environment variable: `features.daemon_auto_start=false`
+  prevents starting a missing server but still attaches to an existing one
+  (`codex-rs/tui/src/startup_orchestration.rs`), and auto-start defaults to true (`codex-rs/features/src/lib.rs`);
+  source: I0448.4
+- undated (R-ZW5KV): the explicit `--no-daemon` flag was observed to disable the auto-start path that builds the
+  "Running without the shared background server" warning, so that warning disappears and the flag adds no line of its
+  own (`codex-rs/tui/src/startup_orchestration.rs`, `codex-rs/tui/src/app/startup.rs`); the separate hook-trust warning
+  remains when the hook's bypass is passed; source: I0448.5
+- undated (R-ZW5KV, R-SDCTZ): source evidence for the command shapes that cannot take the flag, in the inspected Codex:
+  `codex-rs/cli/src/main.rs` tests the flag before and after `resume` and `fork`; `codex-rs/exec/src/cli.rs` and its
+  flattened `codex-rs/utils/cli/src/shared_options.rs` declare no such flag (exec already uses an in-process server,
+  `codex-rs/exec/src/lib.rs`); the `--remote`, `codex agents` and `codex queue` refusals are in
+  `codex-rs/cli/src/main.rs` and `codex-rs/tui/src/session_queue_commands.rs`, with rejection tests in
+  `codex-rs/cli/tests/features.rs`; source: I0448.9
+- undated (R-ZW5KV, R-0VWHZ): `--no-daemon` first shipped in stable Codex 0.156.0: `codex-rs/tui/src/cli.rs` has it at
+  `rust-v0.156.0` (https://github.com/openai/codex/blob/rust-v0.156.0/codex-rs/tui/src/cli.rs) and not at
+  `rust-v0.155.1`; source: I0448.11
+
+## Retired designs
+
+- undated (R-K29Q0, R-H5DBS): the earlier Codex-only masking of its composer out of change comparison is gone: wherever
+  it applied, the Codex reader now recognizes the composer and answers from content, so the comparison no longer decides
+  anything there; source: I0434.15
+- undated (R-9T27D, R-DHX8N): OMP's selector stripping and its end-of-options refusal were removed together with resume
+  derivation in protocol 39, when the helm began composing the resume command from launch choices; source: I0452.9
+
+## Protocol changes
+
+- undated (R-9T27D): protocol 22 introduced the OMP agent kind, protocol 23 added `LaunchHarness::Omp`, and protocol 24
+  also carries the owned-checkout vocabulary; source: I0452.16
+- undated (R-A2G8C): protocol 84 made the stored workspace-trust choice active for Claude launches, so a supervisor
+  needs to apply the settings edit in its launch shim; source: I0819.1

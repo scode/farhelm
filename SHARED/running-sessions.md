@@ -1,0 +1,221 @@
++++
+participants = ["crates/farhelm","crates/farhelm/src/agent","crates/farhelm/src/hook","crates/farhelm/src/uninstall","packaging/installer","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/installation","crates/farhelm-supervisor/src/hosts","crates/terminal-host","crates/farhelm-terminal-emulator","crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/provisioning","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/store","crates/farhelm-desktop","packaging"]
+parts = ["sessions-restart","durability-and-upgrades","agent-integration","agent-cli-core","terminal-core","harness-goose","harness-pi","harness-omp"]
++++
+
+# What running sessions hold across versions
+
+Sessions outlive the binary that started them. This file is the umbrella promise that what a running or resumable
+session was handed keeps working under any newer `farhelm`, the practice that keeps it so, and the decided exceptions.
+The rules for each surface live with the module that owns it and are listed in R-A2BX8; the terminal host's permanent
+surfaces are its own, in `crates/terminal-host/SPEC.md`.
+
+## Summary
+
+**The surface**
+
+- R-A2BX8: A newer `farhelm` must accept everything a running or resumable session was handed and will hand back; these
+  values are a compatibility surface held to wire-format care (the surfaces are listed in detail).
+- R-9GJ9F: The injected hook command line outlives the binary that wrote it, so newer binaries must keep accepting it.
+- R-KGEXY: Every path a session holds (hook program, reporter variables, PATH entry, `-e` asset, supervisor socket) must
+  keep naming a working `farhelm` or file; nothing may move or remove one while a session can reach it.
+- R-SNEXS: Supervisor-private state (database, launch records, scope unit names) follows its own migration and adoption
+  rules, and terminal hosts have their own permanent surfaces, outside this surface.
+- R-PR8CE: The supervisor's `LaunchSpec` JSON under `launch/` and its status file are outside the surface: in the Mac
+  versioned layout the shim is the supervisor's own versioned program, never removed while it runs.
+- R-8373X: On Linux, a session launched between provisioning's binary rename and the supervisor restart runs the new
+  shim against the old supervisor's launch description; this window is not covered (accepted gap).
+
+**Changing the surface**
+
+- R-ZD671: On the session surface, add new spellings beside old ones, never make an optional argument required, and
+  never give an existing spelling a new meaning.
+- R-V6CP2: An old spelling may become an alias or no-op but stays accepted; retiring one is a decision to surface to the
+  maintainer, not a cleanup.
+- R-V7BFG: Anything between a session and the binary it reaches `exec`s the binary rather than running it as a child and
+  passes arguments and environment through unchanged (apart from the shell and version-lock additions R-YMYVG names);
+  for every invocation but a custom agent's conversation reporter it also passes standard streams and exit status
+  through unchanged and prints nothing on success; whether that reporter may be quieted is undecided (open question).
+- R-6TQQR: Reviewers check every change touching the session surface against this file.
+
+**Decided exceptions**
+
+- R-6W088: This file is the maintainer's compatibility decision for what sessions hold, applying from here on; breaks
+  already decided stay as they were (list in detail).
+- R-20Q1W: Entry-bound session identity is an explicit exception: spawn, create and clone print full session IDs, and
+  bare targets learned earlier are refused as R-XY671 says.
+- R-48TET: The exact authenticated own-bare ID stays accepted on its requesting entry, with equality checked before full
+  parsing.
+- R-TR19B: Self-Delete and self-Prompt compare resolved (entry, session) pairs.
+- R-HDD92: Discovery host IDs become entry UUIDs, the JSON envelope became schema version 7 with a full caller ID (today
+  version 8, R-K8HYX), and own-session/own-host markers derive from entry-bound identity.
+- R-WYR92: Across the entry-bound identity update, supervisors, credentials and their typed relay are unchanged and
+  sessions keep running across the helm update.
+- R-DZJJT: Approval targets, asking keys and deletion counters carry the internal (entry, session) pair through waits,
+  so a removed entry cannot redirect consent to a re-added one.
+
+## Rules
+
+### R-A2BX8: A newer farhelm accepts what sessions hold
+
+A newer `farhelm` must accept everything a running or resumable session was handed and will hand back to whatever
+`farhelm` it reaches. An update replaces the installed `farhelm` while sessions keep running, and once Farhelm restarts
+on the new version, the sessions it adopts and the conversations it resumes reach the new binary with whatever the old
+one handed them. So these values are a compatibility surface, held to the same care as a wire format. Each owner's rules
+state its part of the surface:
+
+- The hook command lines, their flags and outer timeouts, the supervisor's syntactic recognition of them, and the
+  versioned report files they write: R-P6AC4, R-ESFX7, R-WH6NC, R-HP63B
+  (`crates/farhelm-supervisor/src/service/capture`), and R-9GJ9F here.
+- Goose's stored reporter declaration: R-4XC14 (`crates/farhelm-supervisor/src/agent_kind`).
+- The Pi and OMP reporters, their hook JSON and their materialized `-e` assets: R-TA0BV
+  (`crates/farhelm-supervisor/src/agent_kind`).
+- The environment a launch sets, including the `farhelm` directory first on `PATH`: R-EMBB6, R-3SVDF
+  (`crates/farhelm-supervisor/src/launch`).
+- What agents were taught (`farhelm spawn`, the `farhelm agent` verbs, their flags, aliases and the output agents read):
+  R-ZZXEG (`crates/farhelm/src/agent`).
+- In the Mac app's side-by-side layout, the forwarder, the Running record and the version claim: R-5AK0E, R-271E8,
+  R-XK559 (`crates/farhelm-supervisor/src/installation`), with the layout itself in the Mac bundle layout shared
+  contract.
+
+The terminal host is the exception that outlives every binary; its protocol, client tag and snapshots are permanent
+surfaces with rules of their own: R-66XZH, R-57NB0, R-MAH6H, R-X6EM7, R-AY60M and R-F9ZKP (`crates/terminal-host`), and
+`crates/terminal-host/SPEC.md`.
+
+Why: sessions outlive the binary that started them, nothing re-issues their values, and the protocol hello does not
+help, since no handshake stands between a session's command line and the program it ends up running.
+
+enforced_by: check:scripts/test-install-sh.sh, review
+
+### R-9GJ9F: Injected hook command lines outlive their writer
+
+The hook command line the supervisor injects into a launch is part of what newer binaries keep accepting.
+
+enforced_by: review
+
+### R-KGEXY: Held paths keep naming a working farhelm
+
+Every path among those values (the hook's program, the reporter variables, the `PATH` entry, the `-e` asset, the
+supervisor socket) must keep naming a working `farhelm` or file after an update. An installer, a change of layout, or a
+cleanup of old versions may not move or remove one while a session can still reach it.
+
+enforced_by: test:crates/farhelm-supervisor/src/installation/install/tests.rs::a_busy_or_running_version_is_kept,
+test:crates/farhelm/tests/version_lock_forwarder.rs::a_program_started_through_the_forwarder_holds_its_version_while_it_runs,
+review
+
+### R-SNEXS: What is outside the surface
+
+State the supervisor keeps for itself, such as its database, its launch records and its scope unit names, follows its
+own migration and adoption rules instead of this surface. A terminal host is the exception that outlives every binary:
+its protocol, its client tag and the snapshots it keeps are permanent surfaces with rules of their own (R-66XZH,
+R-57NB0; R-A2BX8 lists them).
+
+enforced_by: review
+
+### R-PR8CE: The launch shim's description is outside the surface
+
+The launch description a supervisor writes for its launch shim (the `LaunchSpec` JSON under `launch/` and its status
+file) is outside this surface: in the Mac app's versioned layout the shim is the supervisor's own versioned program,
+which an update never removes while that supervisor runs (the Mac bundle layout shared contract).
+
+enforced_by: review
+
+### R-8373X: The Linux rename window
+
+Accepted gap: on a Linux host, provisioning renames a new binary over the running one before it restarts the supervisor,
+and a session launched in between runs the new shim against the old supervisor's description. This file does not cover
+that window.
+
+enforced_by: review
+
+### R-ZD671: Add beside, never replace
+
+enforced_by: review
+
+### R-V6CP2: Old spellings stay accepted
+
+An old spelling may become an alias or a no-op, but it keeps being accepted. Retiring one is a decision to surface to
+the maintainer, not a cleanup.
+
+enforced_by: review
+
+### R-V7BFG: Nothing stands between a session and its binary
+
+Common ground: anything placed between a session and the binary it reaches, such as a launcher that picks which
+installed version to run, replaces itself with that binary (`exec`) rather than running it as a child and passes
+arguments and environment through unchanged (apart from what R-YMYVG lists: the shell's `PWD`, `SHLVL` and `_`, and
+`FARHELM_VERSION_LOCK_FD` on a claimed start). For every invocation other than a custom agent's conversation reporter it
+also passes stdin, stdout, stderr and exit status through unchanged and prints nothing of its own when it succeeds.
+
+Why: hook attribution walks the reporter's process ancestry to the session's agent terminal's root process, and an extra
+process in that chain is an unclassified intermediary that gets the report refused.
+
+open-question: I0837.3 says such a launcher passes all of these through unchanged, with no exception. The Mac forwarder
+that `scripts/install.sh` writes sends a custom agent's `report-conversation` output to /dev/null and exits 0 even when
+the forwarder itself fails, which is what the code does today. Is that quiet reporter an accepted exception? R-YMYVG
+holds the same question for the forwarder. The forwarder's comment ties the quieting to R-6GZAH (P0434.2: the reporter
+"stays silent and exits successfully even if it cannot write a report"). Old precedence, not a resolution: under I0001.2
+(now R-STXSN) the product spec governs observable behavior, which favours P0434.2's silent reporter, which the
+forwarder's quieting serves.
+
+enforced_by: check:scripts/test-install-sh.sh, review
+
+### R-6TQQR: Changes to the surface are reviewed against it
+
+Reviewers check every change that touches the surface R-A2BX8 lists against this file.
+
+enforced_by: review
+
+### R-6W088: The compatibility decision for what sessions hold
+
+Beyond R-JPMV3 (the upgrade floor governs update mechanics; data compatibility is decided with the maintainer per
+feature): this file is that decision for what sessions hold, and it applies from here on. Breaks already decided before
+it stay as they were: R-GFN9V, R-ZZF7A, R-AZYTS, R-Q21HW, R-YD6ZS, R-97ZB5, R-EY4Z6, R-E1GAQ, R-NE68J, R-YM73E, R-FTXSA
+and R-K80C8. Entry-bound session identity is one further explicit exception (R-20Q1W, R-48TET, R-TR19B, R-HDD92,
+R-WYR92, R-DZJJT).
+
+enforced_by: review
+
+### R-20Q1W: Entry-bound identity: full IDs and refused bare targets
+
+Beyond R-XY671 (bare IDs remembered from before entry-bound identity are refused, except the exact own-bare case, with
+`farhelm agent sessions` as the remedy): spawn, create and clone now print full session IDs.
+
+enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::target_references_bind_the_entry_and_own_bare_equality_wins_first,
+review
+
+### R-48TET: The own bare ID stays accepted
+
+Beyond R-XY671: the exact authenticated own-bare ID remains accepted on its requesting entry, with equality checked
+before full parsing.
+
+enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::target_references_bind_the_entry_and_own_bare_equality_wins_first
+
+### R-TR19B: Self checks compare resolved pairs
+
+Self-Delete and self-Prompt compare resolved (entry, session) pairs, not bare IDs.
+
+enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::full_self_targets_cannot_enter_delete_or_prompt_request_fences
+
+### R-HDD92: Taught fields under entry-bound identity
+
+Beyond R-XY671: discovery host IDs become entry UUIDs, the JSON envelope becomes schema version 7 with a full caller ID
+(a later version bumped it to 8, which R-K8HYX states as today's), and own-session and own-host markers derive from
+entry-bound identity rather than global bare ownership. This exception covers those taught fields, values and markers
+together.
+
+enforced_by: review
+
+### R-WYR92: What the entry-bound identity update leaves alone
+
+Beyond R-XY671: supervisors, credentials and their typed relay remain unchanged by the entry-bound identity change, and
+sessions keep running across the helm update.
+
+enforced_by: review
+
+### R-DZJJT: Consent stays with its entry
+
+enforced_by: review

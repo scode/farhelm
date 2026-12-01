@@ -1,0 +1,34 @@
+# History: crates/farhelm-helm/src/session_list
+
+History behind the rules of the helm's session list and viewer marks. Read before changing or removing a cited rule;
+nothing here is a current rule.
+
+## Serving the list
+
+- undated (R-327YV, R-44NN4, R-DS2K6, R-MTH87, R-JM7BE, R-JZ83D, R-NPGCW): versions 8 through 13 of the session list
+  were cursor-paginated at the REST layer on top of a cursor-paginated wire, with per-order ordering columns and
+  host-leading indexes in `helm.db` (schema 11 and earlier), a Rust-side title fold cut to 128 characters with a batched
+  backfill, a byte budget as a second page cut, a matching-count cache keyed to a store generation, and a client-side
+  "underfilled listing" predicate. All of it existed because sorting by mutable keys under pagination lets a row cross
+  the cursor between two pages. Helm schema 13 dropped the ordering columns and their indexes and added the per-host cap
+  flag; source: I0536.5
+- undated (R-327YV, R-44NN4, R-DS2K6, R-MTH87, R-JM7BE, R-JZ83D, R-NPGCW, R-CPAG8): helm schema 29 removed the retired
+  archive column and stripped the retired member from valid object payloads; malformed and non-object payload bytes were
+  left untouched so the migration did not turn pre-existing corruption into invented data; source: I0536.7
+- undated (R-1CGAR, R-2K9Y4, R-7P4ZT): helm schema 65 removed the global bare-id unique index, and with it contested-id
+  handling; source: I0538.4
+
+## The session cache
+
+- undated (R-0QZ1T, R-TA3J8): `last_work_started_at` was added within protocol version 20 under the additive rule, with
+  no version bump; source: I0335.3
+- undated (R-2WM17, R-DGZFS): recording create and restart replies' `unknown` verbatim once answered a successful
+  restart with a badge saying the helm had no idea, for a session it had definite knowledge about a moment earlier;
+  source: I0541.3
+
+## Viewer-state tables
+
+- undated (R-5D6N1): `session_pins` has been keyed by `(host_id, session_id)` since helm schema 63 and has had its NOT
+  NULL signed `position` since schema 74; source: I0564.1
+- undated (R-9J9CJ): helm schema 87 added session groups; source: I0565.1
+- undated (R-M52H9): helm schema 105 added `session_blocked`; source: I0563.1
