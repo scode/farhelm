@@ -1,0 +1,431 @@
++++
+kind = "area"
+scope = "How Farhelm integrates any harness: first-class policy (Claude Code, Codex), supported harness versions, heuristic screen readers and their stance, opt-in hooks setup, launch-attached hooks invisible, instructions pointer, blocked-agent instruction"
++++
+
+# Agent integration
+
+This part is how Farhelm integrates with agent harnesses in general: how it reads an agent's activity from its screen,
+which harnesses get first-class treatment, the opt-in hook setup for agents whose hooks live in their own configuration,
+what a launch-attached hook may and may not show inside the session, and the two things Farhelm tells an agent at start
+(the instructions pointer and the blocked-agent instruction). Each harness's own facts are in its harness part; how
+conversations are captured and resumed is the sessions-restart part.
+
+## Summary
+
+**Reading agent status**
+
+- R-HSP22: Running/waiting/idle detection for raw TUIs is heuristic best-effort screen observation, waiting vs idle
+  especially (accepted).
+- R-H041Z: The generic reader reports running on changing text and idle after consecutive unchanged samples, and never
+  reports waiting.
+- R-9PXZ6: Claude Code, Codex and Muse have dedicated readers of busy, at-rest and verified-dialog screens; Antigravity
+  recognizes only workspace trust (details in detail).
+- R-FN3KM: OMP and Grok use generic activity only; their and Antigravity's approval prompts show running/idle, never
+  waiting, by settled decision.
+- R-GK71Z: A status reader never creates lifecycle state.
+- R-4MQ7F: Wrong status must be cosmetic only: status detection never gates or delays the user's interaction with the
+  terminal (one narrow exception: R-6Z7RJ).
+- R-6Z7RJ: For agent-requested prompt delivery, the supervisor refuses a target reading waiting or unknown; this never
+  gates the user's own typing.
+- R-4ANQM: Status decides whether Restart and Restart with ask before stopping a live agent; a wrong reading costs at
+  most a skipped or extra confirmation.
+- R-ESV8A: A recognized dialog defers the missing-conversation warning's clock until an Enter outside it, without
+  delaying input delivery.
+
+**Which harnesses get what**
+
+- R-X67KB: Claude Code and Codex are first-class harnesses: a clear, definite gap in how Farhelm reads their activity is
+  a defect and gets fixed.
+- R-RW2D3: Activity tracking, session tracking and similar integration features for other harnesses are intentionally
+  partial; their gaps are not worth raising in review unless they cause lost work, launch or run failures, effects on
+  other sessions, other hosts or the helm, or a security consequence.
+- R-WACKN: The conversation-tracking limits apply to every harness; a resume they accept is not excluded lost work
+  (Goose and Pi cases in detail).
+- R-J5SR4: An agent harness version is supported until a newer release has been out for two weeks; no code or complexity
+  supports older versions.
+
+**Vendor configuration and hook setup**
+
+- R-VPWKV: Farhelm-supplied integration must not make vendor configuration a condition of launching an agent.
+- R-KPPX6: Grok and Antigravity hook setup is a helm-wide per-agent opt-in, off by default; when on, the supervisor
+  installs or updates hooks before each start.
+- R-VH2PB: Installed hooks persist and run outside Farhelm, only answering the agent; turning setup off leaves them and
+  names the path; both agents launch without them.
+- R-XCQ5R: Explicitly selecting Grok or Antigravity offers Set up and launch, Launch without, Don't ask again, once
+  settings confirm setup off and the offer on.
+- R-MDAXG: Set up and launch saves the setting before launching; Launch without writes no setting and keeps the offer
+  for the next launcher.
+- R-5BEXS: Both launch answers carry the displayed destination and stop/replace permission; an unavailable draft or
+  changed destination needs a fresh press.
+- R-3D40R: Don't ask again saves the agent's shared dismissal and leaves the draft open.
+- R-0WHNW: The launcher explains the lasting change setup makes to the agent's configuration.
+- R-SF10P: A live Grok or Antigravity session whose launch did not request setup shows a nonmodal, focus-free hint above
+  the terminal while Restart awaits a conversation.
+- R-DWXAQ: The hint opens Settings at the setup switch, saves the shared dismissal with Don't show again, or hides once
+  with ×; Settings can restore both.
+- R-RNA6K: An accepted conversation ends the hint when Restart can resume it.
+- R-3S0KP: A failed hook install has its own notification and Restart explanation; a host policy disabling setup gives a
+  Restart reason with no notification.
+
+**What a launch-attached hook may show**
+
+- R-EM332: Anything Farhelm attaches to a launch is invisible inside the session whether it works or fails: no terminal
+  output, no non-zero exit, no agent-visible error (exceptions in detail).
+- R-Z9T8Q: A hook that cannot do its job gives up silently within a bounded time (the bound covers payload read and
+  report) and leaves diagnostics only in Farhelm's state directory.
+- R-T520N: Accepted exception to hook invisibility: a line the vendor prints because of a flag Farhelm passes (Codex's
+  hook-trust warning), which must be documented.
+
+**The instructions pointer**
+
+- R-ANJE2: On a hooked launch the hook prints exactly one line for the agent (plus the blocked-agent instruction when
+  enabled) pointing at `farhelm agent`; nothing reaches the user's terminal or disk (exceptions: R-035YF, R-B7TTN).
+- R-035YF: The instructions pointer is on by default; `FARHELM_AGENT_INSTRUCTIONS=off` in the supervisor's environment
+  removes it without affecting identity capture.
+- R-V10HW: A launch with no hook has no instructions pointer.
+- R-ZJ8DX: The full agent instructions are printed only when `farhelm agent instructions` runs; a session that never
+  mentions farhelm pays only the pointer line (and blocked instruction).
+- R-B7TTN: Farhelm's Grok and Antigravity hooks omit `--announce` and carry no instructions pointer, because they also
+  run outside Farhelm.
+
+**The blocked-agent instruction**
+
+- R-0QJFB: **Blocked agents** has **Ask agents to notify when blocked**, naming those agents, and an optional **What
+  counts as blocked** field with Farhelm's wording shown read-only while empty and Reset to default.
+- R-B8NGY: Settings saved before the ask-when-blocked switch existed keep asking exactly when they did: while ntfy
+  alerts and their blocked switch were both on.
+- R-WZ1M0: While Ask agents to notify when blocked is on, sessions started or restarted afterwards get the blocked-agent
+  instruction after the pointer (Claude, Codex, Muse, Goose, Pi, OMP).
+- R-MS2CB: The blocked-agent instruction asks an agent about to stop unfinished because it is blocked to run
+  `farhelm agent notify` first instead of stopping silently; it is not a request to try harder.
+- R-ZVSZZ: "What counts as blocked" uses Farhelm's wording or the user's own; the stored choice is "Farhelm's" or
+  "mine", so never-chosen configurations follow Farhelm's wording changes.
+- R-2353K: `FARHELM_AGENT_INSTRUCTIONS=off` withholds the blocked-agent instruction together with the pointer.
+- R-ZWYMS: Turning the blocked-agent setting on affects only sessions started or restarted afterwards; running sessions
+  keep what they started with, and it is never stored with a session.
+- R-3Y98W: A GitHub checkout create that Farhelm finishes after an interruption, from what it recorded, starts without
+  the blocked-agent instruction.
+
+## Rules
+
+### R-HSP22: Status is a heuristic
+
+The bar is best-effort observation of the agent's screen, through one screen reader per agent type.
+
+Accepted gap: telling running, waiting and idle apart from a raw TUI's screen is inherently heuristic, so status may be
+wrong, especially at the boundary between waiting and idle.
+
+enforced_by: review
+
+### R-H041Z: The generic reader
+
+Every agent without a dedicated reader uses it.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::kinds_without_a_dedicated_reader_use_change_counting_alone,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::generic_reading_needs_a_comparison_and_a_full_quiet_streak,
+test:crates/farhelm-supervisor/src/service/status.rs::the_quiet_sample_threshold_decides_running_from_idle_at_both_edges
+
+### R-9PXZ6: Dedicated readers
+
+The dedicated readers of Claude Code, Codex and Muse recognize what those agents draw (their busy indicators, their
+input prompt at rest, and verified question dialogs, of which Muse's reader knows only workspace trust) and answer from
+that, so an idle agent's own redraws read idle. A screen they recognize as carrying no state (a menu the user opened)
+leaves the previous status in place, and a screen they do not recognize at all falls back to the generic reader
+(R-H041Z). Antigravity recognizes the workspace trust question and uses generic activity for other screens.
+
+enforced_by: test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::claude_working_line_is_recognized_by_shape,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::codex_composer_is_recognized_by_layout_not_content,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::muse_reader_recognizes_only_a_current_trust_question,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::unrecognized_claude_and_codex_screens_fall_back_to_change_counting,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::antigravity_reads_only_the_current_trust_menu, review
+
+### R-FN3KM: No dedicated reader for OMP and Grok
+
+This is a settled scope decision, not a reader waiting to be written.
+
+Accepted gap: the approval prompts of OMP, Grok and Antigravity never read as waiting.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::kinds_without_a_dedicated_reader_use_change_counting_alone,
+review
+
+### R-GK71Z: Readers never create lifecycle state
+
+A reader only classifies running, waiting or idle.
+
+enforced_by: review
+
+### R-4MQ7F: Wrong status is cosmetic
+
+The one exception is agent-requested prompt delivery (R-6Z7RJ).
+
+enforced_by: review
+
+### R-6Z7RJ: Agent-requested prompt delivery reads status
+
+The owning supervisor refuses a target reading waiting or unknown.
+
+Why: rather than risk answering a dialog.
+
+Accepted gap: a mistaken reading may refuse that request, or let it reach a dialog the reader did not recognize.
+
+Agent prompt is turned off (R-JWP00, in the agent-cli-core part): the helm refuses every request before contacting a
+supervisor, so no such delivery currently reaches one.
+
+enforced_by: review
+
+### R-4ANQM: Status decides whether Restart asks
+
+R-ZHVGQ is the Restart rule this feeds.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/restart.rs::only_a_working_agent_asks_and_a_skipped_question_consents_only_for_it,
+review
+
+### R-ESV8A: A recognized dialog defers the missing-conversation clock
+
+The clock is the one of R-C7QWK: it waits for an Enter outside the recognized dialog. Delivering input is never delayed.
+
+enforced_by: review
+
+### R-X67KB: First-class harnesses
+
+An example of a clear, definite gap is a screen either agent draws in ordinary use that its reader classifies wrongly.
+
+enforced_by: review
+
+### R-RW2D3: Partial integration for other harnesses
+
+Activity tracking, session tracking and similar integration features for every harness other than Claude Code and Codex
+(Goose, Pi, OMP, Grok, and any added later) are intentionally partial; gaps there are expected and are not worth raising
+in code review. This may change as those integrations mature.
+
+Exceptions: the allowance stops at those features. It does not cover lost user work (resuming the wrong conversation
+included), a session that fails to launch or run, an effect on other sessions, other hosts or the helm, or a security
+consequence.
+
+enforced_by: review
+
+### R-WACKN: Tracking limits apply to every harness
+
+The limits are those of the sessions-restart part, and they apply first-class or not. Among them, beyond R-F0MC1 (a
+Goose sub-agent or nested Goose run can replace the Resume target): the session's Resume target may be replaced by a
+child Pi that loads Farhelm's reporter, or withdrawn by such a Pi.
+
+enforced_by: review
+
+### R-J5SR4: The harness support window
+
+Why: things move fast in this space.
+
+enforced_by: review
+
+### R-VPWKV: Agents launch without Farhelm's configuration changes
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/persistent_hooks.rs::persistent_hook_install_failure_preserves_the_launch,
+review
+
+### R-KPPX6: Opt-in hook setup for Grok and Antigravity
+
+Both agents can capture conversations through hooks in their own configuration. Each has its opt-in on its page under
+Settings → Agents. When it is on, the supervisor installs or updates Farhelm's hook files before each start of that
+agent on any host or in any Farhelm environment.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/persistent_hooks.rs::persistent_hook_install_arms_the_launch_before_spawn,
+test:crates/farhelm-supervisor/src/service/core/tests/persistent_hooks.rs::persistent_hook_install_respects_consent_and_host_opt_out,
+review
+
+### R-VH2PB: Installed hooks outlive the setting
+
+The hook change persists on the machine, and the hooks run in sessions outside Farhelm too, where they only answer the
+agent. Turning setup off leaves the files in place, and the setting names the path to remove.
+
+enforced_by: review
+
+### R-XCQ5R: The launcher's setup offer
+
+Picking another agent's model from the full Model list counts as an explicit selection. Returning to a tab that restores
+the same agent rechecks its unanswered offer.
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::choosing_an_antigravity_model_offers_hook_setup,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::an_unanswered_hook_offer_survives_tab_round_trips
+
+### R-MDAXG: Set up and launch, Launch without
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::hook_setup_success_continues_the_launch_once,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::hook_setup_launch_waits_for_consent_and_keeps_the_one_off_answer
+
+### R-5BEXS: The launch answers act on what was displayed
+
+Both answers carry the destination and any permission to stop or replace the source, as displayed with the answer. If
+the draft was unavailable to launch in that frame, or the destination changes, a fresh press is needed; after a
+successful save in that case the launcher says "Restart setup was saved" and asks for a fresh press. An available
+sleeping host can still wake and prepare its folder or checkout.
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::hook_setup_success_can_resume_the_shown_host,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::a_hook_setup_answer_keeps_the_replace_warning_it_showed,
+test:crates/gui/farhelm-gui/src/launcher/folder_default_tests.rs::hook_setup_reports_the_save_after_the_user_edits_the_destination
+
+### R-3D40R: Don't ask again
+
+The dismissal is helm-wide.
+
+enforced_by: review
+
+### R-0WHNW: The offer explains the lasting change
+
+enforced_by: review
+
+### R-SF10P: The hint for a session without setup
+
+The hint is announced to assistive technology without taking focus.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/hook_band.rs::hook_setup_hint_follows_the_reported_run_without_a_settings_read,
+review
+
+### R-DWXAQ: The hint's actions
+
+The Settings page can restore both the launcher's offer (R-XCQ5R) and the hint.
+
+enforced_by: test:crates/gui/farhelm-gui/src/settings/tests.rs::the_hint_switches_are_the_shared_dismissals_inverted,
+test:crates/gui/farhelm-gui/src/session_pane/hook_band.rs::hook_hint_dismissals_start_over_after_a_ui_reset, review
+
+### R-RNA6K: The hint ends with a captured conversation
+
+enforced_by: review
+
+### R-3S0KP: A failed install and a host policy
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/restart.rs::restart_hover_explains_grok_hook_setup_from_the_launch,
+test:crates/farhelm-supervisor/src/service/core/tests/persistent_hooks.rs::persistent_hook_install_respects_consent_and_host_opt_out,
+review
+
+### R-EM332: Launch-attached integration is invisible
+
+This covers an agent launch, and a command launch that declares an agent type. Invisible means no output on the agent's
+terminal, no non-zero exit, and no error the agent's own UI can show, both when it works and when it fails.
+
+Exceptions: a line the vendor prints because of a flag Farhelm passes (R-T520N); a custom Codex command that cannot
+accept `--no-daemon` (R-TYPC1); Codex before 0.156.0 refusing that flag (R-0VWHZ); and Farhelm's own instructions
+pointer for the agent (R-ANJE2).
+
+enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::a_hook_with_no_supervisor_is_silent_and_leaves_its_report,
+test:crates/farhelm/tests/e2e/hook_identity.rs::a_hook_outside_a_farhelm_session_does_nothing_silently, review
+
+### R-Z9T8Q: A failing hook gives up silently
+
+Diagnostics never go to the user's session. The bound is on the part the agent waits for, reading the vendor's payload
+and reporting the result; writing the diagnostic happens afterwards, is best-effort, and is not itself bounded.
+
+Why: reading the payload and reporting is the whole of what can hold the agent up.
+
+enforced_by: test:crates/farhelm/src/hook.rs::a_blocking_payload_reader_gives_up_at_the_budget,
+test:crates/farhelm/tests/e2e/hook_identity.rs::a_hook_whose_stdin_is_never_closed_still_finishes_in_budget
+
+### R-T520N: A vendor line caused by Farhelm's flag
+
+Beyond R-V4SDY (Codex's hook-trust warning on injected launches): any such vendor-printed line is an accepted exception
+only when it is documented.
+
+enforced_by: review
+
+### R-ANJE2: The instructions pointer line
+
+This is Farhelm's own exception to R-EM332, deliberate rather than tolerated. On a launch that gets the hook, the hook
+prints exactly one line for the agent to read: that `$farhelm <request>` in the user's message means "use the
+`farhelm agent` CLI", and that `farhelm agent instructions` explains the rest. While agents are asked to notify when
+blocked, the blocked-agent instruction follows it (R-WZ1M0).
+
+Exceptions: `FARHELM_AGENT_INSTRUCTIONS=off` removes the line (R-035YF), and Farhelm's Grok and Antigravity hooks carry
+no pointer (R-B7TTN).
+
+enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::an_announcing_hook_prints_exactly_the_pointer_line,
+test:crates/farhelm/src/hook.rs::announce_writes_one_line_and_nothing_else,
+test:crates/farhelm/src/hook.rs::an_announcing_hook_prints_extra_instructions_after_the_pointer
+
+### R-035YF: The pointer is on by default
+
+Why: an agent that has never heard of the CLI will not go looking for it.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/hook_identity.rs::farhelm_agent_instructions_off_suppresses_announce_through_the_real_cli,
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::agent_instructions_announces_only_when_on
+
+### R-V10HW: No hook, no pointer
+
+There is nothing to print it.
+
+enforced_by: review
+
+### R-ZJ8DX: Full instructions only on request
+
+enforced_by: test:crates/farhelm/tests/agent_cli.rs::instructions_print_every_verb_without_a_session, review
+
+### R-B7TTN: Persistent hooks carry no pointer
+
+Why: those hooks also run outside Farhelm.
+
+enforced_by: test:crates/farhelm/src/hook.rs::antigravity_hook_response_ignores_announce, review
+
+### R-0QJFB: The Blocked agents settings
+
+The switch decides whether the agents Farhelm starts are asked to run `farhelm agent notify` instead of stopping
+silently (R-WZ1M0), and names those agents. While the **What counts as blocked** field is empty, Farhelm's own wording
+is shown read-only under it; **Reset to default** appears once the user has typed their own. It works with or without
+ntfy: a blocked session shows as waiting in the session list either way.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/tests.rs::the_blocked_criteria_field_shows_the_default_and_resets_to_it,
+test:crates/gui/farhelm-gui/src/settings/ntfy.rs::the_blocked_switch_names_the_agents_that_get_the_instruction,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::asking_agents_when_blocked_turns_on_without_ntfy
+
+### R-B8NGY: The switch's upgrade default
+
+enforced_by: test:crates/farhelm-proto/src/ntfy.rs::asking_agents_when_blocked_upgrades_from_the_ntfy_switches,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::asking_agents_when_blocked_upgrades_and_saves_independently_of_ntfy
+
+### R-WZ1M0: Who gets the blocked-agent instruction
+
+Beyond R-0QJFB (the switch, under Settings → Notifications → Blocked agents, with or without ntfy): the instruction is
+delivered after the pointer wherever the pointer is delivered, to Claude, Codex, Muse, Goose, Pi and OMP. The switch
+names these agents from the same list the supervisor's delivery is tested against.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/hook_identity.rs::extra_instructions_reach_the_injected_claude_start_hook_and_print_after_the_pointer,
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::extra_instructions_ride_the_start_expansion_once_where_instructions_are_delivered
+
+### R-MS2CB: What the instruction says
+
+It applies when the agent is going to stop without finishing what the user asked because it is blocked.
+
+enforced_by: test:crates/farhelm-proto/src/ntfy.rs::the_blocked_instruction_is_the_framing_and_the_chosen_criteria
+
+### R-ZVSZZ: What counts as blocked
+
+The user's own wording is what they wrote in Settings.
+
+enforced_by: test:crates/farhelm-proto/src/ntfy.rs::the_blocked_instruction_is_the_framing_and_the_chosen_criteria,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::the_blocked_switch_shows_and_saves_the_stored_choice
+
+### R-2353K: The instructions switch withholds it too
+
+enforced_by: review
+
+### R-ZWYMS: Only later starts get the instruction
+
+Turning the setting on does not affect existing sessions, whether they are waiting or not. Running sessions keep what
+they started with until their next Restart.
+
+enforced_by: review
+
+### R-3Y98W: A finished interrupted checkout create goes without it
+
+The instruction is not stored, so a create finished from what Farhelm recorded before the interruption cannot carry it.
+
+enforced_by: review

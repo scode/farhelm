@@ -1,0 +1,293 @@
++++
+kind = "area"
+scope = "Paste/drop uploads to the session host, pasted text as file, storage outside the workspace, cancel and failure semantics, typing never blocked, Desktop Quit interrupts transfers"
++++
+
+# Attachments
+
+This part is what happens when the user pastes or drops files, images or text into a session's terminal: what is
+uploaded to the session's host, where it lands, how long it stays, and what the user sees when a transfer fails or is
+cut off. It also holds the maintainer's decision that desktop Quit is prompt and interrupts transfers.
+
+## Summary
+
+**What a paste or drop uploads**
+
+- R-ZT4FW: Paste or drop into any session terminal is classified by flavor: file references first, then image data, then
+  plain text; path-like text is still text.
+- R-PGWZB: Pasted or dropped files and images are uploaded to the session's host and their host-side path is inserted at
+  the cursor.
+- R-DMFXM: Pasted plain text passes through as ordinary terminal input (Paste via file upload intercepts it: R-E2PP7).
+- R-9A5T9: Dropped directories are rejected with a visible error in v1.
+- R-6KW0W: File and image interception is unconditional, for remote and local sessions alike, regardless of the agent's
+  native paste handling.
+
+**Paste via file upload**
+
+- R-E2PP7: **Paste via file upload** also uploads plain text, as exact UTF-8 bytes named `pasted-<n>.txt` (numbered with
+  pasted images), and inserts the host path instead of the text.
+- R-MV5XQ: Paste via file upload is Shift+Cmd+V on macOS and Ctrl+Alt+V on Linux; it works from a focused terminal,
+  never reaches the program, and uploads once while held.
+- R-Q3Z6C: The Mac app's Edit menu lists **Paste via File Upload**, enabled only while a terminal has focus.
+- R-5VAXZ: Under Paste via file upload, files and images upload as for an ordinary paste, and an empty clipboard does
+  nothing.
+- R-ZQQ17: A terminal that is not connected refuses Paste via file upload visibly, as it refuses files and images,
+  rather than dropping the text.
+
+**Where attachments live**
+
+- R-3N6VC: Attachment files land in a per-session directory under the supervisor's own data area, never in the working
+  directory.
+- R-A24HN: Attachment files are removed when their session is deleted; a failing Delete may remove them first, with a
+  visible failure and no rollback.
+- R-FGZ0Q: Stop does not remove attachment files.
+- R-49MEY: Attachment bytes go client → helm → supervisor; there is no direct client-to-supervisor path, and the window
+  only needs to reach the helm's machine.
+
+**Transfers and their failures**
+
+- R-FSQB0: An upload must not block the terminal: typing continues, and the path is inserted at the cursor position
+  current when the transfer completes.
+- R-EDBS2: Upload failures must be visible; an attachment must never disappear silently.
+- R-DYVZK: An upload cut off by leaving its session gets a notice that stays until dismissed, naming the file and, when
+  a nonempty title is available, the session; one notice per interruption (details in detail).
+- R-8QVF2: Before publication starts, ordinary staging cleanup applies; partial files must never become published
+  attachments.
+- R-632BV: An upload failure response must distinguish a definitely unpublished upload from one whose publication
+  outcome is unknown.
+- R-EH4TX: Cancelling or disconnecting during final publication (Quit included) may leave a complete attachment with no
+  acknowledged path; stopping the wait does not roll back (known gap).
+- R-Z73JE: An unacknowledged published file is an ordinary attachment kept until session deletion, not removed on
+  startup or Stop; a retry may add another copy.
+- R-ZG8YS: The attachment failure guarantee covers Farhelm's own failures and crashes; surviving a power loss or system
+  crash right after upload is best effort.
+
+**Desktop Quit and expected use**
+
+- R-WP6AH: Quit closes the desktop app promptly without waiting for in-flight uploads or requests; no
+  graceful-completion window may delay it.
+- R-W5BYY: Quitting the desktop app interrupts unfinished transfers rather than keeping the app open for them.
+- R-ZBSXP: Ordinary cleanup of work interrupted by Quit still applies, with the accepted final-publication race; a
+  completed attachment is not rolled back.
+- R-KJ9BA: Agent sessions outlive the desktop app under the existing durability contract.
+- R-254X4: Giant bulk uploads (such as 50 GB files) are not an expected attachment use case, yet no new numeric upload
+  limit is imposed.
+- R-80P3Q: Attachments are meant for ordinary inputs (screenshots, documents), not giant bulk transfers; this is
+  expected use, not a required numeric size limit.
+- R-EMQZT: Credential rotation is a separate operation from Quit and keeps its admission-only contract.
+
+## Rules
+
+### R-ZT4FW: Paste and drop are classified by flavor
+
+This holds for any of a session's terminals, the agent's or a tab's. A file reference means an actual file object on the
+clipboard or in a drag; pasted text that merely looks like a path is still text.
+
+enforced_by: test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::precedence_is_files_then_images_then_text,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::pasted_text_that_looks_like_a_path_is_typed,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_drop_on_a_tab_reaches_only_that_tab
+
+### R-PGWZB: Files and images are uploaded and their path typed
+
+The client transfers the file to the session's host and inserts the resulting host-side path into the terminal input at
+the cursor, so the agent picks it up with no manual copying. This holds for a remote session too: a Mac screenshot
+pasted into a remote session's terminal puts the uploaded file's path at the cursor, and the agent (Claude, say) reads
+the file.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_pasted_file_is_uploaded_and_its_host_path_typed,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_pasted_image_is_uploaded_under_a_generated_name,
+test:crates/farhelm/tests/e2e/attachment_uploads.rs::an_upload_lands_in_the_sessions_attachments_directory_at_the_reported_path,
+review
+
+### R-DMFXM: Plain text passes through
+
+enforced_by: test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::pasted_text_that_looks_like_a_path_is_typed
+
+### R-9A5T9: Directories are refused
+
+enforced_by: test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_dropped_directory_is_refused_visibly,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_pasted_directory_is_refused_visibly
+
+### R-6KW0W: Interception is unconditional
+
+The agent's own paste handling in a plain local terminal does not matter.
+
+enforced_by: review
+
+### R-E2PP7: Paste via file upload intercepts text too
+
+It pastes the same way as an ordinary paste, except that plain text is intercepted too: its exact UTF-8 bytes become an
+attachment named `pasted-<n>.txt`, numbered with pasted images, and the host-side path is inserted instead of the text,
+so a large block of text never reaches an agent's input as typing.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::the_chord_uploads_clipboard_text_once_and_types_its_path_instead
+
+### R-MV5XQ: The Paste via file upload chord
+
+On Linux, Ctrl+Shift+V is ordinary paste. Holding the chord does not repeat the upload.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::the_chord_uploads_clipboard_text_once_and_types_its_path_instead,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::the_keymap_and_the_input_mapping_agree_on_terminal_keys,
+test:crates/gui/farhelm-gui/src/shortcuts/tests.rs::every_chord_the_table_shows_runs_the_action_its_row_names, review
+
+### R-Q3Z6C: The Edit menu item
+
+enforced_by: test:crates/gui/farhelm-gui/src/desktop/tests.rs::the_mac_menu_is_the_old_apps_with_no_close_window,
+test:crates/gui/farhelm-gui/src/desktop/tests.rs::the_menus_commands_are_handled_app_wide_and_the_edit_items_by_a_focused_field,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::the_edit_menus_copy_paste_and_select_all_reach_a_focused_terminal,
+review
+
+### R-5VAXZ: Files, images and an empty clipboard
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::paste_via_file_upload_treats_files_and_images_as_paste_does
+
+### R-ZQQ17: A disconnected terminal refuses visibly
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::paste_via_file_upload_into_a_terminal_that_is_not_live_is_refused_visibly
+
+### R-3N6VC: Attachments stay out of the workspace
+
+Why: dropping untracked files into a workspace would be exactly the kind of implicit mutation Farhelm promises not to
+make.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/attachment_uploads.rs::an_upload_lands_in_the_sessions_attachments_directory_at_the_reported_path
+
+### R-A24HN: Delete removes attachments
+
+An explicitly requested Delete may remove the attachment files before a later step fails and leaves the session row for
+retry. That partial deletion is acceptable, with a visible failure and no rollback guarantee.
+
+Accepted gap: a Delete that fails after removing the attachments leaves the session without them.
+
+enforced_by: test:crates/farhelm/tests/e2e/attachment_uploads.rs::deleting_a_session_removes_its_attachments_directory,
+review
+
+### R-FGZ0Q: Stop keeps attachments
+
+Only deleting the session removes them.
+
+enforced_by: review
+
+### R-49MEY: Attachments ride the existing edges
+
+The window never needs to reach any machine but the helm's.
+
+enforced_by: review
+
+### R-FSQB0: Uploads never block typing
+
+For a typical screenshot the transfer is imperceptible; that is an expectation, not a measured requirement.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::typing_goes_on_during_an_upload_and_the_path_lands_after_it
+
+### R-EDBS2: Failures are visible
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::each_failure_says_whether_the_file_was_attached,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::with_no_helm_client_a_paste_fails_visibly,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_failure_and_a_cut_off_upload_outlive_their_terminal
+
+### R-DYVZK: A cut-off upload is reported
+
+The notice names the file and the session (the session when a nonempty title is available) and stays until dismissed.
+Separate interruptions each get a notice, even if they name the same file in the same session. If the open session
+settles without a terminal, the window also shows its pending upload interruptions.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_closed_tab_reports_its_cut_off_uploads_in_the_agent_terminal,
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::interrupted_upload_batches_use_the_first_nonempty_title,
+test:crates/gui/farhelm-gui/src/session_pane/tests.rs::deleting_the_only_filtered_session_shows_interrupted_uploads_without_a_terminal,
+review
+
+### R-8QVF2: Partial files are never published
+
+enforced_by: test:crates/farhelm/tests/e2e/attachment_uploads.rs::an_upload_shorter_than_it_declared_publishes_nothing,
+test:crates/farhelm/tests/e2e/attachment_uploads.rs::a_storage_failure_mid_stream_aborts_the_transfer_and_publishes_nothing,
+test:crates/farhelm/tests/e2e/attachment_uploads.rs::startup_reconciliation_sweeps_staging_and_keeps_published_attachments
+
+### R-632BV: Failure responses say whether anything may have landed
+
+When the publication outcome is unknown, an error response must not claim that nothing was stored. This does not change
+staging cleanup before publication, no-clobber publication, prompt desktop Quit (R-WP6AH), or the assumption of a
+healthy local filesystem.
+
+enforced_by:
+test:crates/farhelm-helm-client/src/transfers/tests.rs::a_dead_connection_fails_visibly_and_says_whether_an_upload_may_have_landed,
+test:crates/farhelm-helm-client/src/transfers/tests.rs::an_early_refusal_of_a_large_upload_fails_truthfully_either_way,
+test:crates/farhelm-helm-client/src/transfers/tests.rs::a_file_cut_short_mid_upload_fails_as_unpublished
+
+### R-EH4TX: An abandoned publication may still land
+
+Cancellation, disconnection (desktop Quit included) or a disk-stage timeout may stop waiting for the final publication
+without stopping it, so a complete attachment may exist although the client never received its path. Stopping the wait
+does not roll back publication, and there is no deduplication or background undo; R-Z73JE says what becomes of the file.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/attachment_uploads.rs::a_cancelled_publication_can_leave_an_attachment_and_a_retry_copy,
+test:crates/farhelm/tests/e2e/attachment_uploads.rs::a_publication_that_outlives_its_bound_frees_the_session
+
+### R-Z73JE: An unacknowledged file is an ordinary attachment
+
+Retrying may create an additional copy under a different name.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/attachment_uploads.rs::a_cancelled_publication_can_leave_an_attachment_and_a_retry_copy,
+test:crates/farhelm/tests/e2e/attachment_uploads.rs::startup_reconciliation_sweeps_staging_and_keeps_published_attachments,
+review
+
+### R-ZG8YS: Power loss is best effort
+
+The guarantee covered is: failures are visible, nothing disappears silently, and no partial file is published. The same
+allowance for downloads and checkouts is R-45469.
+
+enforced_by: review
+
+### R-WP6AH: Quit is prompt
+
+Interrupting in-flight work is intentional product behavior, not merely an acceptable simplification.
+
+enforced_by: review
+
+### R-W5BYY: Quit interrupts transfers
+
+R-WP6AH is the fuller rule.
+
+enforced_by: review
+
+### R-ZBSXP: Cleanup after Quit
+
+The final-publication race is R-EH4TX.
+
+enforced_by: review
+
+### R-KJ9BA: Sessions outlive the desktop app
+
+Quitting the desktop app does not end agent sessions.
+
+enforced_by: review
+
+### R-254X4: No numeric upload limit
+
+Quit interrupting a giant upload is acceptable because such uploads are not an expected use.
+
+enforced_by: review
+
+### R-80P3Q: Attachments are for ordinary inputs
+
+Beyond R-254X4 (no new numeric upload limit): the intended inputs are ordinary session inputs such as screenshots and
+documents.
+
+enforced_by: review
+
+### R-EMQZT: Credential rotation is not Quit
+
+The prompt-Quit rule does not change credential rotation.
+
+enforced_by: review

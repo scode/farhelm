@@ -1,0 +1,816 @@
++++
+kind = "area"
+scope = "Session-owned Tensorlake sandboxes: launch gating and confirmation, creation phases and failure cleanup, idle/suspend, Clone/Replace/restart in a sandbox, last-session Delete and the seal, toolbar Suspend/Resume"
++++
+
+# Sandbox sessions
+
+This part covers sessions that run in a Tensorlake sandbox created for them from a recipe: how such a launch is offered,
+confirmed and created, what happens when it fails, idling and suspension, which session actions stay in the sandbox, and
+how Delete removes the sandbox with its last session. Recipes and their snapshots are in the environments-recipes part,
+Tensorlake hosts added by hand in the tensorlake-hosts part, and container sessions in the environments-containers part.
+"The sandbox's Farhelm" means the supervisor running inside the sandbox.
+
+## Summary
+
+**What a sandbox session is**
+
+- R-QNERE: A sandbox session is an ordinary session in a named Tensorlake sandbox made from a recipe for that launch,
+  using ordinary host machinery; ordinary creates from the GUI or other hosts' agents cannot target its session-owned
+  host.
+- R-E8CPJ: A sandbox's host has no permanent rail icon, is not an ordinary launch destination and is hidden from outside
+  agents' host listings.
+- R-PKRT6: Hosts lists a sandbox with ordinary diagnostics and controls; sidebar attention and updates include it; no
+  separate management surface is needed.
+- R-9V9W1: A sandbox session's host label is `<recipe> sandbox`, with the cube mark in session metadata.
+
+**Launching in a new sandbox**
+
+- R-X40DV: After New sandbox, Recipe lists options with cube mark and size; no snapshot, no API key or no readable SSH
+  key disables a recipe.
+- R-DHHS2: Once Farhelm's SSH key exists, New sandbox shows the copyable key-registration command and says Farhelm
+  cannot check registration.
+- R-8N38Y: A sandbox session launch never starts a missing software snapshot build; Add host keeps its build-if-missing
+  behavior.
+- R-HD03Q: The sandbox launch action's accessible name includes "new <recipe> sandbox".
+- R-CTE70: A note by the destination explains the sandbox is per session, bills while running, Suspend stops CPU/memory
+  billing, last Delete removes it.
+- R-G5A4N: In a new sandbox, managed checkout uses the default checkout folder or else the sandbox home; Folder is fixed
+  to the home, without Browse or recents.
+- R-1FQYB: Launching asks "Create a sandbox for this session?" with size, pricing and deletion warnings; Cancel creates
+  nothing.
+- R-NHF77: If the size changed since the question, the helm refuses before registering or creating; the launcher keeps
+  the draft and re-asks.
+- R-H5QV0: Only "Create Tensorlake sandboxes without asking" skips the sandbox question; templates, quick launches and
+  Clone use the same path.
+- R-708AY: Before any billed launch work (preparing a fresh snapshot or creating the sandbox) the helm records the
+  session-owned host and a name starting `farhelm-sess-<helm tag>-`.
+- R-KGN2Y: The helm creates the sandbox from a fresh prepared snapshot with a 30-minute idle timeout and automatic
+  resume off, then connects normally.
+- R-NV79D: Session sandboxes are always created with a fixed 30-minute idle timeout, which the creation switch's help
+  explains.
+- R-XVXMX: Sandbox launch progress names Preparing, Creating a sandbox, Starting Farhelm in the sandbox, then session
+  launch, each with elapsed time; no placeholder session is shown.
+- R-EDWSR: The sandbox launch task belongs to the helm; closing a client cancels neither it nor its cleanup.
+- R-5J4XP: If SSH later refuses the key, launch fails with the registration remedy and tries to delete the new sandbox
+  and snapshots (accepted gap in detail).
+
+**When a launch fails**
+
+- R-DS5H8: A new sandbox launch failing before confirmed session creation (incl. a lost reply) tries to delete only that
+  new sandbox and its snapshots, showing "Not launched."
+- R-F4YP1: That cleanup may end an agent that had started before its create reply was lost (known gap).
+- R-7EY82: Failed cleanup or a helm crash leaves the named sandbox visible in Hosts, or under Sandboxes not on this helm
+  without a host record, for explicit deletion (known gap).
+- R-QXVS1: After confirmed creation, an agent, clone or hook failure is an ordinary session error.
+- R-5TXJT: Nothing resumes, continues or cleans up an interrupted sandbox launch at helm startup; transparent recovery
+  is not promised (known gap).
+
+**Idling and suspension**
+
+- R-AM9XZ: An open supervisor connection counts as Tensorlake activity; Farhelm adds no idle timer and relies on
+  Tensorlake's 30-minute idle timeout.
+- R-G76VW: If the helm vanishes while the gateway keeps the connection open, the environment's remote helper exits so a
+  leaked SSH session cannot keep the sandbox running.
+- R-D7275: Ordinary SSH hosts and connections from older helms have no input-silence deadline (known gap).
+- R-ZCW1J: Named sandboxes keep files on suspension, and snapshot storage still bills.
+- R-4TF9J: A helm restart reconnects a running sandbox and leaves a suspended one suspended; Farhelm never resumes one
+  automatically.
+- R-0AT2H: Status decides whether Suspend asks about activity; a wrong reading can skip or add that question, and
+  Suspend still preserves frozen processes.
+
+**Templates, Clone, Restart and Replace**
+
+- R-43XN2: Templates store an immutable recipe name and place apart from host identity; missing recipes or non-home
+  Folder recipes are inapplicable.
+- R-SM6K2: Recent setups for a sandbox restore the recipe and place and obtain a fresh environment, never the old host.
+- R-QFTN1: Clone of a sandbox session targets the recipe for a fresh sandbox with the source's launch and repository
+  intent, never a disk copy.
+- R-9Y3T0: With a sandbox session open, New preselects its recipe for a new sandbox with that sandbox's home Folder
+  default, never the old host or folder.
+- R-NNPK9: Restart, Restart with, Replace and Replace with stay in the existing sandbox.
+- R-9XTR3: Replace in a sandbox creates the replacement first; removing the source is session-only and never destroys
+  the sandbox or files.
+- R-MSM0D: A failed or ambiguous sandbox Replace keeps the sandbox and reports what is known; leftovers or manual
+  recovery are accepted.
+- R-SQ92G: Replace vs Delete race: if the replacement is admitted first, Delete removes only the source; otherwise the
+  seal refuses Replace's create.
+- R-KCWCF: Save as template from an environment launch and bulk Suspend/Resume/Stop and suspend are deferred (not
+  offered).
+
+**Delete and the seal**
+
+- R-21Z2X: A user Delete of a sandbox session removes the sandbox only with its last session, or through the warned
+  whole-sandbox Delete.
+- R-CNY1E: No Delete decides from the helm's list, a cache or helm-side storage that a session is the sandbox's last
+  one.
+- R-NE49M: A connected Delete asks the sandbox's Farhelm, in one step after in-flight commands, to delete the session
+  and seal if none remain.
+- R-GF2WF: A sealed sandbox permanently refuses every new session and run from any source, with or without a helm (list
+  in detail).
+- R-TQ7SN: The seal survives a restart of the sandbox's Farhelm and is never lifted.
+- R-CGF1W: The sandbox session Delete confirmation states both outcomes (session only, or whole sandbox if last) and is
+  never skipped.
+- R-T5Y4Q: A sandbox session's Delete confirmations are never skipped.
+- R-KDK57: The Delete confirmation says it stops the session's running processes and closes its tabs, even in a sandbox
+  or container that stays.
+- R-NZZMZ: A non-last Delete removes only the session, discarding its checkout (unless shared), and reports how many
+  sessions remain if known within 20 s.
+- R-CWXNF: If it was the last session, the helm destroys the sandbox through the ordinary Tensorlake deletion path.
+- R-3XMAB: A sealed sandbox's Farhelm reports the seal in every session listing, so the helm can finish deletion after a
+  lost Delete reply.
+- R-TDR5H: The helm saves the seal before its first destruction attempt and, after a restart, tries once to finish each
+  remembered deletion.
+- R-4S0RT: During deletion Hosts and the sidebar show the sandbox and its sessions as being deleted; a failure shows the
+  reason and waits for Retry.
+- R-DVKFK: Deleting the last two sessions at once can briefly show "the sandbox stays" for one Delete before the other
+  seals; the list then corrects it (known gap).
+
+**When Delete cannot ask the sandbox**
+
+- R-T9JPD: If the helm cannot send the session Delete (e.g. suspended, needs update) nothing was decided; an unanswered
+  sent Delete may still act.
+- R-ADJTZ: When the helm cannot confirm an outcome and answers within 20 s with the whole-sandbox option, the window
+  offers it if the user has not moved on.
+- R-HE8FA: The whole-sandbox confirmation warns everything in the sandbox (incl. unlisted sessions) will be removed and
+  that resuming/updating avoids it.
+- R-9953G: Delete sandbox in Hosts always destroys the whole sandbox after its own confirmation, whether or not its
+  Farhelm answers.
+- R-XTYXT: Sandbox and snapshot cleanup finish before the host and its session entries are forgotten; a failure within
+  20 s shows a reason and allows retry.
+- R-GEPV5: A sandbox sealed then suspended or unreachable before the helm read the seal shows no sessions until reached;
+  Delete sandbox in Hosts is the way out (known gap).
+
+**Bounded replies**
+
+- R-9DAVH: A session's sandbox Delete, the whole-sandbox Delete and Retry each answer within 20 seconds and carry on
+  past that.
+- R-1CJK0: A session Delete still running at 20 s answers that it may still delete the session (and sandbox); the list
+  later shows the outcome.
+- R-6T8VQ: A late "nothing decided" does not offer the whole-sandbox Delete at once; the next Delete offers it once the
+  sandbox shows not connected.
+- R-AJ1SR: A late whole-sandbox Delete shows the sandbox as being deleted; a later failure shows Retry only if the seal
+  was known when it began (else log only; accepted gap).
+- R-7MKHY: A Retry still running past 20 s shows its outcome on the sandbox in Hosts, a new failure with its reason and
+  Retry again.
+
+**Bulk Delete**
+
+- R-YKQTS: Bulk Delete sends one per-session Delete per marked session of a connected sandbox; its Farhelm takes them
+  one at a time and the last one seals if nothing else remains.
+- R-F6ZZ7: Marked sessions of a sandbox the helm could not ask when the bulk modal opened get the whole-sandbox Delete
+  once per sandbox, and the modal says which rows are which.
+- R-V1F7P: A refusal or missing answer partway through a bulk Delete leaves that row with its reason and never becomes a
+  whole-sandbox Delete without the warned confirmation.
+- R-0KDNY: Whole-sandbox deletion moves nothing to the checkout trash and shows no archive cue or not-archived notice;
+  checkout tooltip and Delete text explain sandbox destruction.
+
+**Suspend and Resume from a session**
+
+- R-WK9P2: A sandbox session's toolbar offers Suspend immediately left of Stop, with a pause glyph.
+- R-W3T7H: Suspend freezes processes without stopping them and Resume continues them; both act on the whole sandbox,
+  including leftover sessions.
+- R-N0VYH: Session Suspend reuses the ordinary host Suspend activity check and confirmation.
+- R-HE14H: While suspended, Resume is the filled primary control with a play glyph; Stop, Restart and Replace are
+  disabled; Clone and Delete stay available.
+- R-N6RSX: The suspended unavailable card says "Session suspended", explains preserved processes and snapshot-storage
+  billing, and offers Resume.
+- R-VX6TW: Existing host wording covers suspend transitions and when suspension was noticed, without inventing who
+  suspended it.
+- R-14BD4: Suspended sandbox rows have grey titles and a pause-marked Suspended badge.
+- R-39JPZ: A sandbox session's row menu offers Suspend/Resume and explains that Clone creates a new sandbox.
+
+**Stop and suspend**
+
+- R-5Y41Z: Plain Stop ends the agent and tabs but keeps the sandbox running and billing; its inline question says so and
+  also offers Stop and suspend.
+- R-JNWNQ: The sandbox row menu always offers Stop and suspend, so it stays reachable when ordinary confirmations are
+  skipped.
+- R-CCZG5: Stop and suspend completes ordinary Stop before requesting host Suspend; a failed or incomplete Stop means
+  the sandbox is not suspended.
+- R-KND66: If Stop and suspend has not finished within 20 seconds, the answer says it may still be running and that
+  suspension requires a clean Stop.
+- R-QNYE5: The desktop shows the helm's Stop-and-suspend deadline as a neutral notice in the row, menu and header until
+  the host is suspended/deleting or another action starts.
+- R-J29DE: A supervisor timeout during Stop and suspend appears as a Stop failure.
+
+## Rules
+
+### R-QNERE: An ordinary session in its own sandbox
+
+The sandbox is named and created from a recipe for that launch. Its session-owned host uses the ordinary Tensorlake
+connection, credentials, tunnels, updates and lifecycle machinery. Ordinary creates from the GUI or from agents on other
+hosts cannot target the session-owned host row; its initial launch, internal Restart and Replace paths and creates from
+its own agents use it (R-E9HP7).
+
+enforced_by:
+test:crates/farhelm-helm/src/store.rs::session_sandbox_registration_persists_ownership_without_changing_defaults, review
+
+### R-E8CPJ: The sandbox's host stays out of the way
+
+The sandbox's sessions appear under All.
+
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::ordinary_agents_cannot_delete_or_target_other_environments,
+review
+
+### R-PKRT6: Managed like any host
+
+Opening Hosts lists the sandbox with its ordinary diagnostics and applicable controls; updates, problems and progress
+also appear in the existing sidebar attention area. Update all and automatic updates include it under their ordinary
+rules.
+
+enforced_by: review
+
+### R-9V9W1: The host label
+
+The label is the recipe's name followed by "sandbox".
+
+enforced_by: review
+
+### R-X40DV: Choosing a recipe
+
+After **New sandbox** is chosen in the host picker, Recipe lists its options with a cube mark and CPU and memory size. A
+recipe without a built snapshot is disabled with **No snapshot yet**. A missing API key, or an absent or unreadable
+local Farhelm SSH key, also disables it.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::sandbox_recipes_are_listed_with_their_mark_size_and_refusal,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::entering_new_sandbox_chooses_the_first_built_recipe_and_names_the_missing_key,
+test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::a_new_sandbox_is_refused_for_each_missing_prerequisite_in_the_old_order
+
+### R-DHHS2: The key registration note
+
+The note shows whether or not a recipe is chosen.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::the_registration_note_shows_and_copies_the_command,
+review
+
+### R-8N38Y: Launch never builds
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_preflight_never_builds_a_missing_software_snapshot
+
+### R-HD03Q: The launch action's name
+
+The name includes **new <recipe> sandbox** when the destination is a new sandbox.
+
+enforced_by: review
+
+### R-CTE70: The destination note
+
+The note says that the sandbox is for this session, that it bills while running, that Suspend stops CPU and memory
+billing, and that deleting its last session removes the sandbox and its files.
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/environment_view_tests.rs::the_note_follows_the_recipe_place,
+review
+
+### R-G5A4N: Folder and checkout in a new sandbox
+
+Managed checkout uses the default checkout folder when set and the sandbox's own home otherwise, including when the
+recipe's GitHub token is used for a private clone.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::the_home_folder_is_fixed_while_a_recipe_is_chosen,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::new_sandbox_uses_global_repositories_without_the_source_hosts_checkout_folder
+
+### R-1FQYB: The creation question
+
+The question **Create a sandbox for this session?** names the recipe, CPU, memory and disk, links Tensorlake pricing,
+and explains suspension, the idle timeout and irreversible file deletion. **Create and launch** confirms the size shown
+in the question.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::a_press_asks_before_creating_a_sandbox_with_cancel_focused,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::cancel_creates_nothing_and_keeps_the_draft,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::create_and_launch_sends_the_size_shown_before_a_catalog_edit
+
+### R-NHF77: A changed size asks again
+
+The next press asks with the updated size.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_consent_refuses_stale_size_before_allocating,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::create_and_launch_sends_the_size_shown_before_a_catalog_edit
+
+### R-H5QV0: Only one setting skips the question
+
+Recipe templates, their quick launches and Clone use the same launch and confirmation path.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::only_a_sandbox_asks_before_creating_unless_its_setting_skips_it,
+test:crates/gui/farhelm-gui/src/launcher/sandbox_view_tests.rs::the_setting_skips_the_question_with_an_unconfirmed_create,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_sandbox_template_on_a_number_key_comes_back_to_ask_before_creating
+
+### R-708AY: Ownership is recorded before billed work
+
+The helm records the session-owned host row and the reserved sandbox name before any billed work, including preparing a
+fresh snapshot and creating the sandbox, so nothing billed exists that Farhelm has not recorded as its own. The prefix
+is how leftovers are found under Sandboxes not on this helm.
+
+enforced_by:
+test:crates/farhelm-helm/src/store.rs::session_sandbox_registration_persists_ownership_without_changing_defaults, review
+
+### R-KGN2Y: Creating the sandbox
+
+The helm ensures a fresh prepared snapshot, creates the named sandbox with a 30-minute idle timeout and automatic resume
+off, connects, uses ordinary credential delivery and tunnel setup, and creates the session. Credential and tunnel
+problems keep their ordinary warning behavior.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::setup_retry_on_a_leftover_session_owned_row_keeps_the_idle_timeout,
+review
+
+### R-NV79D: A fixed idle timeout
+
+The creation switch's help covers both hosts and sessions.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::setup_retry_on_a_leftover_session_owned_row_keeps_the_idle_timeout,
+review
+
+### R-XVXMX: Launch progress
+
+Launch progress and errors reuse the existing operation surfaces. The progress names, in order:
+
+1. **Preparing <recipe> for sessions…**, when needed, with the first-launch, 24-hour or update explanation;
+2. **Creating a <recipe> sandbox…**;
+3. **Starting Farhelm in the sandbox…**;
+4. ordinary session launch.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_progress_names_its_steps_in_sandbox_words,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_progress_leaves_selection_when_preparation_begins
+
+### R-EDWSR: The helm owns the launch
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_failure_cleanup_runs_after_the_202_and_retains_failed_cleanup,
+review
+
+### R-5J4XP: A refused key
+
+Other failures keep their own reason.
+
+Accepted gap: brief billing and visible failed cleanup.
+
+enforced_by: review
+
+### R-DS5H8: Cleaning up after a failed launch
+
+If an ordinary new launch fails before the helm has confirmed session creation, including a lost create reply, it
+attempts to delete that newly created sandbox and its snapshots and shows **Not launched.** with the reason. It never
+destroys any other sandbox.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_task_publishes_success_and_cleans_a_connected_create_failure,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_failure_cleanup_runs_after_the_202_and_retains_failed_cleanup
+
+### R-F4YP1: Cleanup after a lost reply
+
+enforced_by: review
+
+### R-7EY82: Leftovers stay findable
+
+Resources whose cleanup failed or whose launch was interrupted are kept for explicit deletion: in Hosts when the host
+record exists, otherwise discoverable by the reserved prefix under **Sandboxes not on this helm**.
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::failed_session_sandbox_cleanup_stays_visible_for_explicit_retry,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::recipe_session_failure_cleanup_runs_after_the_202_and_retains_failed_cleanup
+
+### R-QXVS1: After creation, failures are ordinary
+
+The sandbox is not cleaned up for them.
+
+enforced_by: review
+
+### R-5TXJT: No recovery of an interrupted launch
+
+enforced_by: review
+
+### R-AM9XZ: Idling is Tensorlake's
+
+After the helm goes away, the existing two-minute silence limit ends the supervisor connection; Tensorlake's 30-minute
+idle timeout then suspends the sandbox.
+
+enforced_by: review
+
+### R-G76VW: A leaked connection cannot keep a sandbox running
+
+The remote helper exits after the input-silence limit.
+
+Why: a leaked SSH session must not keep the sandbox running, and billing, indefinitely.
+
+enforced_by: test:crates/farhelm/tests/stdio_exit.rs::silent_open_stdin_exits_at_the_idle_limit
+
+### R-D7275: Where the deadline does not apply
+
+Known gap: the input-silence deadline applies only to environment hosts reached by current helms.
+
+enforced_by: test:crates/farhelm-helm/src/ssh.rs::tensorlake_stdio_always_passes_the_idle_option, review
+
+### R-ZCW1J: Suspension keeps files
+
+enforced_by: review
+
+### R-4TF9J: No automatic resume
+
+enforced_by: test:crates/farhelm-helm/src/manager.rs::a_suspended_sandbox_is_never_dialed_and_resumes_by_itself, review
+
+### R-0AT2H: Status and Suspend's question
+
+Accepted gap: a mistaken status reading can skip or add Suspend's activity question.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::suspend_asks_when_a_session_works_or_its_activity_is_unknown,
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::suspend_goes_at_once_when_every_session_there_is_idle
+
+### R-43XN2: Recipe targets in templates
+
+Recipe templates, Clone, quick launch and recent setups carry the recipe and its selected place (Tensorlake or a
+container host) separately from an installed-host identity, never both. Missing recipes and missing place hosts are
+inapplicable, and so is a recipe with a non-home Folder.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_missing_recipe_or_removed_place_host_is_refused_with_nothing_applied,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_legacy_recipe_template_becomes_a_sandbox_target,
+test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::a_clone_whose_recipe_is_gone_keeps_it_unavailable, review
+
+### R-SM6K2: Recent setups
+
+Recipe recent setups carry recipe and place, never the disposable host's install identity.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/environment_recents_tests.rs::an_environment_setup_shows_by_a_chosen_recipe_with_no_host_connected,
+test:crates/gui/farhelm-gui/src/launcher/environment_recents_tests.rs::an_environment_setup_brings_its_own_destination
+
+### R-QFTN1: Clone creates a new sandbox
+
+Clone resolves the source to its recipe and creates a new sandbox from it.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::clone_of_an_environment_session_starts_a_fresh_one_from_its_recipe
+
+### R-9Y3T0: New beside an open sandbox session
+
+Beyond R-WF938 (New beside an environment session preselects its environment): this includes the quick switcher's New
+row. The quick switcher's Quick launch row instead uses the quick-launch placement rule. A missing recipe stays
+unavailable rather than silently choosing another host. The normal creation confirmation still applies.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::new_beside_an_open_environment_session_preselects_its_recipe_and_place,
+review
+
+### R-NNPK9: These stay in the sandbox
+
+None of them creates a new sandbox.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/environment_tests.rs::restart_with_and_replace_with_keep_the_existing_environment,
+test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::replace_with_of_an_environment_session_keeps_its_environment
+
+### R-9XTR3: Replace never destroys the sandbox
+
+Replace keeps the ordinary create-before-source-removal order. Its removal of the source is ordinary session deletion on
+the sandbox's Farhelm, which never seals and never destroys the sandbox, and every failed or ambiguous outcome keeps the
+sandbox and its existing files.
+
+enforced_by: review
+
+### R-MSM0D: A failed Replace
+
+A failed or ambiguous Replace keeps the existing sandbox, reports what is known, and identifies its name.
+
+Accepted gap: partial failures can leave several sessions, and rare failures may require manual data recovery. Farhelm
+adds no transparent recovery to hide this case.
+
+enforced_by: review
+
+### R-SQ92G: Replace racing Delete
+
+If a Replace's new session is admitted before a user Delete of its source, that Delete is not the sandbox's last and
+removes only the source, and Replace's own removal of the source finding it already gone counts as success. In the other
+order the sealed sandbox refuses Replace's create, and Replace reports that the sandbox is being deleted.
+
+enforced_by: review
+
+### R-KCWCF: Deferred conveniences
+
+Accepted gap: Save as template from an environment launch, and bulk Suspend, Resume and Stop and suspend, are not
+offered.
+
+enforced_by: review
+
+### R-21Z2X: The sandbox goes with its last session
+
+A user Delete of a sandbox session goes to the sandbox's Farhelm and removes the sandbox only with its last session. The
+warned whole-sandbox Delete (R-HE8FA) instead destroys the whole sandbox, including unlisted sessions and files, without
+any proof of which sessions it holds.
+
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_delete_with_other_sessions_left_keeps_the_environment,
+test:crates/farhelm-helm/src/agent_requests.rs::the_last_sessions_delete_destroys_the_environment
+
+### R-CNY1E: Only the sandbox knows its sessions
+
+Why: only the Farhelm running inside the sandbox knows which sessions it holds; the helm's list can miss some (a Replace
+whose reply was lost, sessions started there while the helm was not connected).
+
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_delete_with_other_sessions_left_keeps_the_environment,
+test:crates/farhelm-helm/src/agent_requests.rs::the_last_sessions_delete_destroys_the_environment, review
+
+### R-NE49M: Delete and seal in one step
+
+When the helm is connected to the sandbox's Farhelm, Delete asks it, in one step that waits for the session's in-flight
+Farhelm commands to finish, to delete this session and, if no other session of any kind remains (one still launching or
+restarting counts), to **seal** the sandbox.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/handlers.rs::the_last_sessions_delete_seals_and_refuses_every_new_session_or_run,
+test:crates/farhelm-supervisor/src/store.rs::the_seal_counts_every_other_row_and_is_written_only_when_none_remain
+
+### R-GF2WF: What the seal refuses
+
+A sealed sandbox refuses, permanently, from any source and with or without a helm connected: creates, Replace's
+replacement, agent spawns and creates, a retry of an earlier create that would launch, recovery of a managed-checkout
+launch, Restart, Restart with and new terminal tabs. A replay that only answers for an existing session still answers
+(R-KY294).
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/handlers.rs::the_last_sessions_delete_seals_and_refuses_every_new_session_or_run,
+test:crates/farhelm-supervisor/src/service/handlers.rs::a_create_retry_after_the_seal_is_refused,
+test:crates/farhelm-supervisor/src/service/handlers.rs::recovering_an_accepted_checkout_launch_after_the_seal_is_refused,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::setup_of_a_sealed_sandbox_is_refused_before_it_takes_the_host
+
+### R-TQ7SN: The seal is permanent
+
+enforced_by: test:crates/farhelm-supervisor/src/service/handlers.rs::the_seal_outlives_a_supervisor_restart
+
+### R-CGF1W: The Delete confirmation
+
+The confirmation says that the session and its checkout are deleted, and that if it is the last session in the sandbox,
+the sandbox, every process and file in it and its snapshots are deleted too. Its action is **Delete session**. Skip
+session confirmations does not skip it.
+
+Why: it may destroy the sandbox.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::a_connected_sandboxs_delete_asks_its_farhelm_and_says_what_stays,
+test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::the_header_and_the_shortcut_always_ask_an_environment_delete
+
+### R-T5Y4Q: Delete always asks
+
+This holds whatever the Skip session confirmations switch says. The same promise appears in R-CGF1W (the confirmation's
+wording) and R-KZ5JW (in the destructive-consent part, for every environment session).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::the_header_and_the_shortcut_always_ask_an_environment_delete,
+review
+
+### R-KDK57: Delete names what it stops
+
+enforced_by: review
+
+### R-NZZMZ: A Delete that is not the last
+
+Only the chosen session is removed, with its checkout discarded rather than moved to the checkout trash (unless another
+session still uses that checkout). The result says the sandbox stays and how many other sessions it holds, as its
+Farhelm counted them, when that answer comes within 20 seconds.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/handlers.rs::a_delete_with_other_sessions_left_removes_only_that_one_and_counts_the_rest,
+test:crates/farhelm-supervisor/src/service/teardown.rs::environment_deletes_discard_or_abandon_only_a_checkouts_last_reference
+
+### R-CWXNF: The last Delete destroys the sandbox
+
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::the_last_sessions_delete_destroys_the_environment
+
+### R-3XMAB: The seal is reported in listings
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/handlers.rs::a_sealed_supervisor_reports_the_seal_even_when_its_listing_fails,
+test:crates/farhelm-supervisor/src/service/handlers.rs::a_sealed_listing_too_large_for_a_frame_still_reports_the_seal,
+test:crates/farhelm-helm/src/agent_requests.rs::a_listed_seal_is_finished_by_the_helm_and_a_failure_waits_for_retry
+
+### R-TDR5H: The helm remembers the seal
+
+The one attempt after a helm restart is made as soon as the helm can take the host, including for a sandbox it cannot
+reach.
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::startup_finishes_a_remembered_seal_on_a_suspended_sandbox,
+test:crates/farhelm-helm/src/store.rs::schema_89_remembers_only_the_first_seal_attempt_until_host_removal
+
+### R-4S0RT: Showing a deletion
+
+While deletion runs, Hosts and the sidebar attention area show the sandbox as being deleted, and its sessions show as
+being deleted with their actions unavailable. If deletion fails, Hosts and the sidebar show the reason and wait for
+**Retry**.
+
+enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::a_listed_seal_is_finished_by_the_helm_and_a_failure_waits_for_retry,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::the_bars_stop_and_delete_are_unavailable_while_every_marks_environment_is_being_deleted,
+review
+
+### R-DVKFK: Two last Deletes at once
+
+Known gap: deleting a sandbox's last two sessions at once (from the window and an agent, say) can briefly show "the
+sandbox stays" for one Delete just before the other seals it.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/handlers.rs::two_deletes_of_the_last_two_sessions_end_with_one_deleted_and_one_sealed,
+review
+
+### R-T9JPD: When the Delete cannot be sent
+
+A sent request that goes unanswered may still be running, or may already have deleted the session and sealed the sandbox
+if it was the last.
+
+enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::a_delete_that_cannot_be_decided_offers_nothing_but_the_warning
+
+### R-ADJTZ: Offering the whole-sandbox Delete
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::a_rows_unasked_delete_offers_the_whole_sandbox_delete,
+test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::an_unasked_answer_after_the_user_moved_on_stays_on_the_row
+
+### R-HE8FA: The whole-sandbox Delete's warning
+
+The confirmation warns that every session, process, file, checkout, unpushed change and snapshot in the sandbox will be
+removed, including sessions Farhelm does not list because they were started while it was not connected, and that
+resuming or updating the sandbox first lets Farhelm delete just this session. **Delete session and sandbox** proceeds;
+it works while the sandbox is suspended or disconnected, through the ordinary Tensorlake deletion path.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::a_suspended_sandboxs_delete_is_the_warned_whole_sandbox_delete,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::session_delete_destroys_the_whole_suspended_sandbox_with_explicit_consent,
+review
+
+### R-9953G: Delete sandbox in Hosts
+
+Host Delete sandbox always uses the whole-sandbox removal path and its own confirmation.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/hosts/environment_tests.rs::delete_sandbox_always_asks_naming_the_sandbox_and_what_goes_with_it,
+test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::a_sandbox_hosts_menu_offers_delete_sandbox_and_no_remove
+
+### R-XTYXT: Cleanup before forgetting
+
+A later failure is covered by the bounded-reply rules (R-AJ1SR).
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::the_rest_removal_deletes_the_sandbox_before_forgetting_the_host,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::failed_session_sandbox_cleanup_stays_visible_for_explicit_retry
+
+### R-GEPV5: A seal the helm has not read
+
+enforced_by: review
+
+### R-9DAVH: Deletes answer within 20 seconds
+
+Why: the maintainer prefers bounded replies.
+
+enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::an_environment_delete_answers_at_the_bound_and_its_late_answer_lands,
+test:crates/farhelm-helm/src/agent_requests.rs::a_whole_environment_delete_answers_at_the_bound_and_carries_on
+
+### R-1CJK0: A slow session Delete
+
+The list then shows how it ended, without the count of other sessions the sandbox holds. A Delete that decided nothing
+leaves the session listed to delete again.
+
+enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::an_environment_delete_answers_at_the_bound_and_its_late_answer_lands,
+test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::a_504_at_the_bound_is_not_a_failure_but_a_refusal_shows
+
+### R-6T8VQ: A late "nothing decided"
+
+While the sandbox stays connected but its Farhelm does not answer, **Delete sandbox** in Hosts is the way out, once the
+earlier Delete has ended.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/environment_delete_tests.rs::the_lane_is_whole_only_when_a_current_read_lists_the_host_not_connected
+
+### R-AJ1SR: A slow whole-sandbox Delete
+
+A whole-sandbox Delete still running past the bound shows the sandbox as being deleted until it ends. If it then fails,
+a sandbox already known to be sealed when that Delete began shows as being deleted with the reason and **Retry**.
+
+Accepted gap: any other sandbox stays listed in its ordinary state, with the reason only in the helm's log, as for a
+host removal.
+
+enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::a_whole_environment_delete_answers_at_the_bound_and_carries_on, review
+
+### R-7MKHY: A slow Retry
+
+enforced_by: review
+
+### R-YKQTS: Bulk Delete in a connected sandbox
+
+Each request is the per-session Delete of R-NE49M.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_connected_environments_marked_sessions_each_get_their_own_delete
+
+### R-F6ZZ7: Bulk Delete in a sandbox the helm cannot ask
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::an_unconnected_environments_marked_sessions_share_one_whole_delete
+
+### R-V1F7P: A bulk Delete never escalates by itself
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_504_settles_its_row_quietly_and_stops_its_environments_queue,
+review
+
+### R-0KDNY: No archive for a destroyed sandbox
+
+The ordinary checkout archive cue and not-archived notice of managed checkouts do not apply.
+
+enforced_by: review
+
+### R-WK9P2: Suspend in the toolbar
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/environment_tests.rs::the_header_suspends_and_resumes_beside_stop
+
+### R-W3T7H: Suspend and Resume act on the whole sandbox
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::lifecycle_suspend_resume_preserves_the_host_and_is_idempotent,
+review
+
+### R-N0VYH: The same activity check as Hosts
+
+There is no separate session-level confirmation design.
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_pane/environment_tests.rs::the_headers_suspend_asks_after_its_read,
+test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::suspend_reads_its_hosts_own_listing_before_going_ahead
+
+### R-HE14H: Controls while suspended
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/environment_tests.rs::the_header_suspends_and_resumes_beside_stop, review
+
+### R-N6RSX: The suspended card
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_pane/environment_tests.rs::the_suspended_card_says_so_and_resumes
+
+### R-VX6TW: Suspension wording
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::the_suspended_detail_and_the_names_are_the_providers,
+review
+
+### R-14BD4: Suspended rows
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::a_suspended_row_has_its_badge_and_a_stopped_container_never_does
+
+### R-39JPZ: The row menu
+
+enforced_by: review
+
+### R-5Y41Z: Plain Stop keeps the sandbox running
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::an_environment_sessions_stop_question_offers_stop_and_suspend,
+test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_bulk_stop_of_an_environment_session_says_what_keeps_running
+
+### R-JNWNQ: Stop and suspend is always reachable
+
+With session confirmations skipped, Stop's inline question, which also offers it, is not shown.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::stop_and_suspend_from_the_menu_describes_only_the_remaining_tabs,
+review
+
+### R-CCZG5: Suspend only after a clean Stop
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_never_suspends_before_its_stop_finishes
+
+### R-KND66: A slow Stop and suspend
+
+The answer says the action may or may not still be running and that suspension requires a clean Stop. The row and its
+host show the current state.
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_answers_at_the_reply_bound_and_suspends_after
+
+### R-QNYE5: The deadline notice
+
+The notice shows even when the host phase is still unchanged. It clears when the host is suspended or deleting, or when
+the user starts another action on the session.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::a_marked_stop_and_suspend_timeout_shows_until_the_host_suspends,
+test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::deletion_and_the_next_session_action_clear_stop_and_suspend_notices
+
+### R-J29DE: A supervisor timeout is a Stop failure
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::stop_and_suspend_returns_supervisor_timeout_without_helm_marker,
+test:crates/gui/farhelm-gui/src/session_list/environment_tests.rs::an_unmarked_stop_and_suspend_timeout_is_a_stop_failure
