@@ -1,0 +1,321 @@
++++
+summary = "Conversation capture framework: only accepted reports introduce identities, report files and their drain, the five-step admission and default process attribution, ownership provenance and the offer gate, the per-launch identity hook and instructions pointer, the silent-hook warning."
+depends = ["crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/store"]
+implements = ["sessions-restart","agent-integration","session-status-row","durability-and-upgrades","notifications-notices","harness-claude","session-creation"]
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/hook_report.rs"
+tag = "move"
+reason = "report file format shared with the CLI's hook; to service/capture/ with a crate-root re-export (or to the harness crate, follow-up 6)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/service/capture.rs"
+tag = "permanent"
+reason = "module file beside its directory"
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/service/report_files.rs"
+tag = "move"
+reason = "applying hook-dropped report files; to service/capture/"
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/service/report_watch.rs"
+tag = "move"
+reason = "report folder watcher; to service/capture/"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "size"
+reason = "report files, the hook command lines every running session holds, the offer gate and the silent-hook warning are about 24 consumer rules; splitting needs a module redesign"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "share"
+reason = "many one-line consumer rules whose details are short; the summary runs above 27%"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "size"
+reason = "about 69 rules for reconciliation, attribution, admission, provenance columns, the report drain, hook injection and the instructions pointer; splitting needs a module redesign (submodules)"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "share"
+reason = "many one-line rules whose details are short; the summary runs above 27%"
++++
+
+# Conversation capture
+
+What the agent hooks, the rest of the supervisor and newer Farhelm binaries may rely on about conversation capture: how
+a hook's report reaches the supervisor, which hook command lines a running session holds, when a captured conversation
+may be resumed, and when a launch that never reports is flagged. A session's conversation identity comes only from an
+accepted report (R-H4XZZ); this module is where reports are accepted. The user-facing account of hook injection is
+`website/src/content/docs/docs/how-it-works/agent-hook-injection.md`.
+
+## Summary
+
+**Report files**
+
+- R-FEZ5T: Report files sit in the supervisor's private state directory, and the supervisor checks the reporting
+  process's ancestry before using one.
+- R-NMAB1: Each session has fixed report slots replaced by rename: latest.json, or selection.json plus enrichment.json
+  for Codex and Grok; at most two files, no queue.
+- R-0ZHE4: Two hooks firing at once race for a report slot, and the later rename wins (accepted).
+- R-H7ARM: An unmarked nested runtime or an Antigravity subagent can take a report slot; the pin, the transcript check
+  or ancestor correction deal with it (accepted gap in detail).
+- R-D1NGW: Report pickup can lag, reports wait on disk while no supervisor runs, and a supervisor older than the hook
+  may briefly miss reports mid-update (accepted).
+- R-EKKH5: `--vendor` is the report envelope's discriminator, taken from the installed entry point, never inferred from
+  the payload.
+- R-1Q22S: Reports carry a required closed-enum discriminator the doorway gates on; senders predating a required variant
+  fail closed at decode and at the CLI flag.
+- R-GFN9V: Hooks that predate the required `--vendor` discriminator fail closed.
+- R-MJPB2: Pre-discriminator senders and outdated OMP reporter assets fail closed; neither is grandfathered.
+
+**Hook command lines across versions**
+
+- R-P6AC4: The hook command lines and flags a session holds (`farhelm internal hook --vendor <adapter>`, `--announce`,
+  `--extra-instructions`, Muse's `--session-id` and `--supervisor-socket`) are a cross-version surface (list in detail).
+- R-ESFX7: The outer hook timeouts in those declarations are part of the surface and bound how long a newer hook, and
+  anything in front of it, may take (accepted gap in detail).
+- R-WH6NC: Hook attribution matches the reporter's `<farhelm> internal hook …` argv and its `sh -c` trampoline
+  syntactically, never by path, so an upgraded supervisor accepts an older hook.
+- R-HP63B: Hook command lines run whatever binary is installed when they fire; the report file format is versioned, and
+  a supervisor refuses a version it does not read.
+
+**Per-launch hooks**
+
+- R-32V9K: Per-launch hooks write nothing to Claude's or Codex's configuration homes, leave no trust state and cannot
+  outlive the process.
+- R-G0FD4: Sessions launched before Stop was injected keep their old argv until relaunch: a Codex pending clear cannot
+  be confirmed, and Claude's correction waits for another SessionStart (accepted).
+- R-CB872: For Grok's and Antigravity's hook files, the session hint and Restart wording use the per-generation setup
+  result (so they explain an earlier launch after the opt-in changes), and a capture from an existing callback makes a
+  launch with a resume command eligible for Restart at once.
+- R-6K6BY: The helm resolves the blocked-agent instruction from its ntfy settings at each create and Restart and sends
+  it as `extra_instructions`; it is never stored or fingerprinted.
+
+**The offer gate**
+
+- R-YNEAA: Exact Resume of a kind that needs an ownership proof requires ownership version 1 on every surface; unknown
+  versions keep their data but refuse Resume and promotion (Codex exception: R-ZFRHN).
+- R-ZFRHN: Valid `codex:` v1 tokens admitted before the provenance column existed stay resumable at version 0; nothing
+  ever upgrades a version after the fact.
+- R-X4A5H: Codex, Grok and OMP require ownership version 1 for exact Resume through one per-kind predicate every surface
+  consults (Codex exception: R-ZFRHN); Claude, Muse, Antigravity and custom agents need positional pin checks at version
+  0; Goose and Pi keep their existing behavior (accepted gap in detail).
+- R-JCX4P: Claude takes no versioned ownership proof: no transcript verification, ownership version 0 and a false
+  per-kind offer predicate, so existing captures stay resumable.
+
+**The silent-hook warning**
+
+- R-JWRWJ: An injected launch holding no identity warns once, 65 s after the first post-handoff input frame holding an
+  Enter not preceded by ESC (exceptions in detail).
+- R-SQ4MM: A bracketed paste never counts as an Enter for that clock, and the terminal's automatic replies to the agent
+  never carry one.
+- R-RT1AZ: The silent-hook warning changes no Restart offer and no report admission rule.
+
+## Rules
+
+### R-FEZ5T: Where report files live
+
+enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::a_shelled_out_child_cannot_replace_the_foreground_report,
+review
+
+### R-NMAB1: Report slots
+
+latest.json serves the single-report integrations, including Claude, Muse and Antigravity: their admitted SessionStart
+and Stop each select a conversation under the pin, so a verified report needs no separate confirmation slot. Codex and
+Grok use selection.json (`SessionStart`) and enrichment.json (Codex Stop; Grok's later events), drained selection first.
+Enrichment is refused without its selection, and the separate slot keeps a long outage's enrichments from evicting it.
+The directory is therefore bounded at two files with no queue, cap or eviction rule.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/hook_report.rs::selecting_integrations_keep_enrichment_in_a_separate_slot,
+test:crates/farhelm-supervisor/src/hook_report.rs::a_report_replaces_its_slot_atomically,
+test:crates/farhelm-supervisor/src/service/report_files.rs::a_pass_applies_selection_before_enrichment_for_both_integrations
+
+### R-0ZHE4: The slot race
+
+enforced_by: review
+
+### R-H7ARM: Nested runtimes and the slot
+
+A nested runtime that carries no sub-agent marker (a second Grok started inside a Grok session, or any `agy` run inside
+a Farhelm session, whose user-installed hooks are global) can take the slot within one pass or across an outage. The
+existing pin can refuse it when applied. With no pin, the first admitted report can select its own conversation. An
+Antigravity subagent sharing the main process can take the slot the same way before its transcript check (R-NEACN)
+refuses it. A later verified report from a recorded ancestor can correct a child-first selection.
+
+enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::grok_parent_corrects_a_child_first_selection, review
+
+### R-D1NGW: Pickup lag and mid-update misses
+
+macOS backend batching can add latency; pickup on Linux is normally well below a second. A report made while no
+supervisor runs waits on disk for the next one. A supervisor older than the hook binary (mid-update) may miss reports
+briefly.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/hook_identity.rs::a_report_made_while_no_supervisor_runs_is_applied_when_one_starts,
+review
+
+### R-EKKH5: The vendor flag
+
+The Goose helper supplies its own value internally, so the persisted declaration keeps invoking the same command. The Pi
+and OMP assets pass theirs on the spawned command line and keep their JSON `vendor` field purely as a consistency check.
+
+enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::a_hook_without_a_vendor_flag_fails_closed_at_parse,
+test:crates/farhelm-supervisor/src/service/handlers.rs::a_report_whose_vendor_disagrees_with_the_session_kind_is_rejected
+
+### R-1Q22S: The closed discriminator
+
+The report discriminator, agent kind and launch harness are separate closed vocabularies; adding a kind's discriminator
+does not require a new launch-harness variant when its harness already exists.
+
+enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::a_hook_without_a_vendor_flag_fails_closed_at_parse,
+test:crates/farhelm-supervisor/src/hook_report.rs::the_report_file_shape_is_pinned
+
+### R-GFN9V: Hooks without `--vendor`
+
+The gate is R-1Q22S's discriminator.
+
+enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::a_hook_without_a_vendor_flag_fails_closed_at_parse
+
+### R-MJPB2: No grandfathering
+
+enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::a_hook_without_a_vendor_flag_fails_closed_at_parse,
+test:crates/farhelm-supervisor/src/service/core.rs::omp_report_with_an_unverifiable_asset_file_fails_closed
+
+### R-P6AC4: Hook command lines are a cross-version surface
+
+The surface is `farhelm internal hook --vendor <adapter>`, with or without `--announce` (and, beside it,
+`--extra-instructions <text>`), and for Muse also `--session-id` and `--supervisor-socket` (which name the session and
+its supervisor even when Muse scrubs the hook's environment), as injected into Claude's `--settings`, Codex's
+`-c hooks.…` overrides and Muse's `-c hooks=…` (R-YD5T9), and as the user installs it for Grok and Antigravity. The
+durable rule is every hook command line a session holds; the list grows with the harnesses. It is part of what running
+sessions hold across versions (`SHARED/running-sessions.md`).
+
+enforced_by: review
+
+### R-ESFX7: Outer hook timeouts
+
+Accepted gap: sessions launched before an earlier upgrade still hold Claude's or Codex's old five-second limit, which a
+hook that only writes a file fits easily; only a vendor holding stdin open could push one past it.
+
+enforced_by: review
+
+### R-WH6NC: Recognizing hook shapes
+
+This holds for Claude, Codex, Muse, Grok, OMP and Antigravity.
+
+enforced_by: test:crates/farhelm-supervisor/src/procs.rs::a_reporter_without_hook_shape_is_refused,
+test:crates/farhelm-supervisor/src/procs.rs::a_shell_trampoline_invoking_only_the_hook_is_admitted, review
+
+### R-HP63B: Hooks run the installed binary
+
+An already-running session's hooks start writing report files from the new binary after an update, with nothing
+re-issued. A refused format version is the brief update gap of R-D1NGW.
+
+enforced_by: test:crates/farhelm-supervisor/src/hook_report.rs::the_report_file_shape_is_pinned, review
+
+### R-32V9K: Per-launch hooks leave nothing behind
+
+Beyond R-TMZS8 (a hook passed on the command line for one launch writes nothing the vendor owns): nothing is written to
+~/.claude or to Codex's active configuration home (`$CODEX_HOME` when set, ~/.codex otherwise), and the flags cannot
+outlive the process they were passed to.
+
+Why: this keeps the rule against changing agent configuration (R-AHMF8) intact rather than merely bent.
+
+enforced_by: review
+
+### R-G0FD4: Launches from before Stop injection
+
+Beyond R-37YHE (running Claude launches keep their old command line without Stop until relaunch): no polling or upgrade
+machinery compensates for these gaps.
+
+enforced_by: review
+
+### R-CB872: The per-generation setup result
+
+This concerns Grok's and Antigravity's persistent hook files. Beyond R-AHMF8 (their hook files are opt-in): a capture
+from an existing callback immediately makes such a launch eligible for Restart if it has a resume command.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/restart.rs::restart_hover_explains_grok_hook_setup_from_the_launch, review
+
+### R-6K6BY: Extra instructions on create and Restart
+
+Beyond R-ZWYMS (the instruction applies at start and Restart and is never stored with a session): the blocked-agent
+instruction is sent as `extra_instructions` on `CreateSession` and `RestartSession` (protocol 94), and since it is not
+fingerprinted a retried create uses the retry's value. Delivery is R-E8CAF's.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::a_retry_takes_its_own_extra_instructions_and_is_not_refused_for_them
+
+### R-YNEAA: Resume needs a proven binding
+
+The surfaces are reload, the list and replay views, direct restart requests and pre-spawn verification, each with the
+stored row's version beside the identity.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::an_unknown_provenance_version_is_preserved_with_no_resume,
+test:crates/farhelm-supervisor/src/service/core.rs::a_historical_codex_row_without_provenance_offers_no_resume_after_reload
+
+### R-ZFRHN: The Codex exception
+
+The exception is deliberate and runs through the existing exact-record verifier. Bare IDs stay excluded, nothing is
+backfilled, and file existence or a valid header can never upgrade a version.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/codex.rs::codex_resume_requires_provenance_except_its_documented_v1_tokens,
+test:crates/farhelm-supervisor/src/agent_kind/codex.rs::a_legacy_bare_codex_thread_never_offers_resume,
+test:crates/farhelm-supervisor/src/store.rs::codex_pin_migration_preserves_old_capture_without_backfill
+
+### R-X4A5H: Proofs per kind
+
+Codex and Grok admission require foreground and record proofs, and their exact resume additionally requires versioned
+proof that the binding was admitted under those proofs (version 1), subject to R-ZFRHN; OMP requires version 1 too.
+Claude, Muse, Antigravity and custom-agent admission require the positional attribution and pin checks (R-24QZG), and
+these captures use version 0; Antigravity also verifies the reported transcript at admission (R-NEACN). Goose and Pi
+keep their existing admission, resume and offer behavior.
+
+Accepted gap: for Goose and Pi the discriminator alone adds no foreground protection.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::a_historical_codex_row_without_provenance_offers_no_resume_after_reload,
+test:crates/farhelm-supervisor/src/service/core.rs::omp_proven_parent_report_admits_version_1_with_resume,
+test:crates/farhelm-supervisor/src/service/core/tests/claude_pin.rs::muse_pin_corrects_ancestors_once_and_keeps_version_zero_resume,
+review
+
+### R-JCX4P: Claude stays at version 0
+
+Claude's transcript proves nothing about ownership, so its existing captures stay resumable across the ownership change.
+
+Why: changing the predicate would withdraw existing Restart offers, and the pin needs no versioned offer gate.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/claude_pin.rs::claude_pin_corrects_ancestors_once_and_keeps_version_zero_resume
+
+### R-JWRWJ: When the silent-hook clock starts
+
+Beyond R-C7QWK (a minute after the first Enter the user sent once the agent started): the exact delay is 65 seconds,
+counted from the first input frame queued for the agent's terminal after handoff that holds an Enter
+(`capture::submits_a_line`): a carriage return not preceded by ESC (Farhelm's own Shift+Enter sends `ESC CR` to insert a
+newline), in a frame the grid input path queued for the agent's terminal host. Exceptions: R-SQ4MM, and an Enter that
+answers a recognized dialog (R-F0RZ4).
+
+enforced_by: test:crates/farhelm-supervisor/src/service/capture.rs::hooked_launches_warn_once_after_input,
+test:crates/farhelm-supervisor/src/service/capture.rs::only_a_real_enter_submits_a_line
+
+### R-SQ4MM: Pastes and terminal replies
+
+Beyond R-C7QWK: a bracketed paste is judged whole and never counts; its newlines reach the agent as carriage returns
+(the supervisor's grid input encoder converts them), inside the paste markers. The terminal's automatic replies to the
+agent TUI's own queries (device attributes, cursor position, colour answers, focus reports) never carry a carriage
+return, so an agent the user opened but has not typed into cannot trip the warning.
+
+enforced_by: test:crates/farhelm-supervisor/src/service/capture.rs::only_a_real_enter_submits_a_line, review
+
+### R-RT1AZ: The warning is diagnostic only
+
+enforced_by: review

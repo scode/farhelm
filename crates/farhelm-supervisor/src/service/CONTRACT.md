@@ -1,0 +1,411 @@
++++
+summary = "The supervisor's protocol server: connections and the one owning helm, writer queues and flow control, the agent relay (upcalls, error classes, mutation fence; contract in crates/SHARED/agent-relay.md), change hints, the whole session list, file downloads, attachment uploads, TCP relays and tunnel listeners."
+depends = ["crates/farhelm-proto","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/grid","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/store"]
+wire_depends = ["crates/farhelm-helm/src/agent_requests"]
+exports = ["crates/farhelm-supervisor/src/service/capture"]
+implements = ["hosts-connection","security","agent-cli-core","agent-cli-approvals","attachments","file-links","open-url-and-tunnels","terminal-core","destructive-consent","host-operation-waits","sessions-delete","sessions-restart","session-list","durability-and-upgrades"]
+mixed = ["crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/grid_stream"]
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/attachments.rs"
+tag = "move"
+reason = "per-session attachment directory and naming behind uploads.rs; to src/service/ (re-exported for the CLI, which uses attachments::session_dir)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/service/agent_relay.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-supervisor/src/service"
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/service/channels.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-supervisor/src/service"
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/service/connection.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-supervisor/src/service"
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/service/downloads.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-supervisor/src/service"
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/service/handlers.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-supervisor/src/service"
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/service/hints.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-supervisor/src/service"
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/service/listing.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-supervisor/src/service"
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/service/mod.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-supervisor/src/service"
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/service/request_modes.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-supervisor/src/service"
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/service/tcp_relays.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-supervisor/src/service"
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/service/terminals.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-supervisor/src/service"
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/service/uploads.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-supervisor/src/service"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "size"
+reason = "the protocol server's consumer surface (ownership, hints, the session list, file reads, attachments, TCP relays and tunnels) is about 31 wire rules; splitting needs a module redesign"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "share"
+reason = "many one-line wire rules whose details are short; the summary runs above 30%"
++++
+
+# The supervisor's protocol server
+
+What the helm and other peers of a supervisor may rely on over its socket: who owns the supervisor, change hints, the
+session list, file reads, attachment uploads, and TCP relays and tunnel listeners. The agent relay's contract is in
+`crates/SHARED/agent-relay.md`; the helm-side meaning of these messages is in the product parts this module implements.
+
+## Summary
+
+**Hello and ownership**
+
+- R-3SF5E: The supervisor reads the peer's hello before replying, and still sends its actual protocol and build on a
+  version mismatch.
+- R-TNCXY: With the same protocol, a supervisor refusing a different helm returns `helm_owner_refusal` with the owner's
+  tag, whether it is connected, its last accepted host hello's time and an opaque ownership revision.
+- R-0FP2B: The supervisor database (version 36) holds the owner record, left empty on upgrade; provisioning probes never
+  populate it.
+- R-J9RA4: A known host's helm includes the recorded host identity in its hello; a takeover hello must match both that
+  identity and the owner revision the user approved.
+- R-Q8FVZ: The supervisor assigns a new owner revision on every ownership change, so one approval cannot be spent on a
+  later owner.
+- R-R9QBW: The supervisor keeps its non-displacing attach only so older helms keep working; the current helm never uses
+  it.
+
+**Change hints**
+
+- R-R609P: `SessionsChanged` is a content-free hint; the helm still learns what changed by listing, and the hint only
+  moves that listing earlier.
+- R-MQYER: The supervisor owes a hint whenever a value it would list actually changes, never merely because a listing
+  was served (list in detail).
+- R-ZD6E6: Hints are coalesced to at most one per 200 ms and sent on every admitted host connection's writer queue
+  without waiting for room (a connection that owes one is tried at most once per two seconds, R-B18YY).
+- R-B18YY: A hint that meets a full queue is owed, not dropped, and retried every two seconds for that connection until
+  queued; while it owes one, the connection gets at most one attempt per two seconds, fresh changes included, and one
+  slow connection never holds back another.
+- R-FGV3A: Listing replies never run a capture sweep or commit outcomes; a terminal exit hints before observation and an
+  outcome change hints again.
+
+**The session list**
+
+- R-0XJD7: The session list is served whole: `ListSessions` carries only a request id, and `SessionList` is cut at
+  `LIST_SESSIONS_CAP` with `truncated` set when the cut applied.
+- R-F0JX5: The session-list wire has no cursor, page size or order contract; the helm sorts every host's rows itself.
+- R-17MFR: A session-list reply too large for a frame is refused at the writer's size backstop, so the host reports a
+  failed listing, not a short one.
+
+**File reads**
+
+- R-FVFVW: File stat and download messages on the supervisor wire are helm-only.
+- R-VRBXS: File paths resolve on the supervisor against the session's recorded working directory and the account home
+  captured at daemon startup.
+- R-TN67E: Stat opens the file to prove readability, follows symlinks and reports the resolved absolute path, size and a
+  typed refusal; a download's begin opens and checks the file again independently.
+- R-BRQB7: Only regular files up to 100,000,000 bytes are readable; the cap is enforced per chunk, so growth past it
+  fails the whole transfer.
+
+**Attachments**
+
+- R-AR0S4: Attachments land in `~/.local/state/farhelm/attachments/<session-id>/` and are deleted with the session.
+- R-61HN9: Attachments have no size cap in v1; every hop streams under a credit window, so a large file costs time, not
+  memory.
+- R-69QAJ: A write or fsync failure reported before publication publishes nothing and shows a visible error, never a
+  truncated file at the published path.
+- R-YWXPG: Publication fsyncs the staging file and hard-links it to the first free candidate name without clobbering
+  another attachment.
+
+**TCP relays and tunnels**
+
+- R-TC4QA: Raw TCP relay channels are helm-only; `BeginTcpRelay` fixes a nonzero channel's bidirectional byte meaning
+  (message roles in detail).
+- R-VG85N: Session-authenticated peers cannot open, acknowledge or close TCP relay channels.
+- R-QRNR9: Before dialing, the supervisor refuses missing and retired containerized sessions and confines the target to
+  loopback without DNS.
+- R-1WFYD: Relays use the attachment chunk cap and byte window both ways, acknowledging cumulatively only after the
+  target socket accepts the bytes.
+- R-ZMAJE: Relay TCP reads, short ones included, are forwarded immediately, never held to fill a frame.
+- R-X1Z12: `TcpRelayEof` half-closes only its sender's direction after the data before it; both ends finishing completes
+  the relay, and a failure cancels both pumps and is never overwritten by success.
+- R-4B8XT: Channel ids stay reserved after ending or cancellation; a relay cannot inherit an earlier terminal, upload or
+  download channel.
+- R-W6A8Z: A full-authority connection claims tunnel ports once (a failed claim may be retried), at most 32 distinct
+  nonzero ports other than 22, and the supervisor binds every IPv4 loopback listener or none.
+- R-BWV30: Tunnel listeners, pending accepted sockets and active relays belong to the claiming connection, with no
+  release or takeover, and are withdrawn before its unrelated teardown waits.
+
+## Rules
+
+### R-3SF5E: Hello order and version skew
+
+The actual protocol and build serve the other peer's version-skew and Update workflow.
+
+enforced_by: review
+
+### R-TNCXY: The owner refusal
+
+Beyond R-FS03P (the supervisor refuses a different helm and reports who owns it and when that helm last connected): the
+refusal rides in the hello as `helm_owner_refusal`, with the connected flag and the ownership revision. The host
+identity and schema remain in the hello. After a takeover, the previous owner sees the refusal on its next dial.
+
+enforced_by: test:crates/farhelm-supervisor/src/service/connection.rs::helm_owner_admission_probe_and_takeover,
+test:crates/farhelm-supervisor/src/service/connection.rs::supervisor_hello_reports_the_owners_identity_to_a_claimless_reader
+
+### R-0FP2B: The owner record
+
+enforced_by: test:crates/farhelm-supervisor/src/service/connection.rs::helm_owner_admission_probe_and_takeover, review
+
+### R-J9RA4: Hellos carry the recorded identity
+
+Why: so an endpoint that has since changed cannot be claimed or taken over by mistake.
+
+enforced_by: test:crates/farhelm-supervisor/src/service/connection.rs::helm_owner_admission_probe_and_takeover, review
+
+### R-Q8FVZ: A new revision per ownership change
+
+A retry after a lost reply cannot spend the user's approval on a later owner.
+
+enforced_by: test:crates/farhelm-supervisor/src/service/connection.rs::helm_owner_admission_probe_and_takeover, review
+
+### R-R9QBW: The non-displacing attach
+
+The non-displacing attach is the protocol's `ControlMsg::Attach::if_unowned`.
+
+enforced_by: review
+
+### R-R609P: A hint carries no content
+
+`ControlMsg::SessionsChanged` is a message in the upward direction: a content-free hint that something a user can see
+about the host's sessions changed.
+
+enforced_by: test:crates/farhelm/tests/e2e/change_hints.rs::supervisor_side_changes_reach_the_helm_without_its_poll
+
+### R-MQYER: When a hint is owed
+
+A hint is owed for a terminal exiting, a status transition, the activity and work-start stamps advancing, a restart
+offer changing, and every lifecycle mutation.
+
+Why: so hints and the refreshes they cause cannot feed each other.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/capture.rs::an_advance_that_changes_the_restart_offer_hints_at_once,
+test:crates/farhelm-supervisor/src/service/ticker.rs::a_liveness_wake_commits_an_exit_and_hints,
+test:crates/farhelm-supervisor/src/service/ticker.rs::publishing_held_activity_moves_the_stamp_at_once_and_hints, review
+
+### R-ZD6E6: Coalescing and sending hints
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/hints.rs::marks_coalesce_into_one_hint_per_gap_and_keep_the_trailing_edge,
+review
+
+### R-B18YY: A full queue owes the hint
+
+A connection that owes a hint holds a single flag, however many changes follow, and the sender tries again two seconds
+later on its own timer until one is queued. While a connection owes a hint it gets at most one attempt per two seconds,
+fresh changes included, so a queue that keeps filling and draining (a busy terminal over a slow link) costs the helm at
+most one refresh per two seconds rather than one per 200 ms. A healthy connection keeps the 200 ms pace, and one slow
+connection never holds back another.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/hints.rs::a_full_writer_queue_owes_the_hint_and_gets_it_at_the_retry,
+test:crates/farhelm-supervisor/src/service/hints.rs::an_owing_connection_is_tried_once_per_retry_period_whatever_is_marked
+
+### R-FGV3A: Replies only read
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/ticker.rs::a_wake_caches_uncommitted_launch_errors_without_sweeping_reports,
+test:crates/farhelm-supervisor/src/service/ticker.rs::a_liveness_wake_commits_an_exit_and_hints, review
+
+### R-0XJD7: The whole list
+
+`LIST_SESSIONS_CAP` is a few hundred rows, one constant in farhelm-proto that every layer reads.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/handlers.rs::list_sessions_honors_the_session_cap_at_the_handler_level,
+test:crates/farhelm-supervisor/src/service/listing.rs::the_cap_keeps_the_newest_rows_and_flags_only_a_real_cut
+
+### R-F0JX5: No paging or order contract
+
+The helm sorts in memory, for whichever order a client asks, so the sequence a supervisor chooses is not part of the
+protocol.
+
+enforced_by: review
+
+### R-17MFR: An oversized listing is an error
+
+A host with a single record too large to ship reports a failed listing rather than a silently shortened one.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/handlers.rs::list_sessions_call_site_refuses_a_record_too_large_to_fit_alone,
+test:crates/farhelm-supervisor/src/service/connection.rs::reply_frame_substitutes_error_for_oversized_reply
+
+### R-FVFVW: Helm-only file reads
+
+Beyond R-MCW64 (only the helm can ask the supervisor for file reads): the messages are `StatFile`/`FileStat` and
+`BeginDownload`/`DownloadStarted`, with `DownloadAck`, `AbortDownload` and `DownloadEnded` for the streamed read.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/handlers.rs::restricted_dispatch_refuses_an_off_list_message_and_any_create,
+review
+
+### R-VRBXS: Where file paths resolve
+
+enforced_by: test:crates/farhelm-supervisor/src/service/downloads.rs::paths_use_session_cwd_and_captured_home
+
+### R-TN67E: Stat and begin each check
+
+A hover reserves nothing.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/downloads.rs::stat_checks_kind_readability_size_and_symlink_target,
+test:crates/farhelm/tests/e2e/file_downloads.rs::stat_and_credit_paced_download_use_the_session_host
+
+### R-BRQB7: The download size cap
+
+Beyond R-XRKHP (readable regular files no larger than 100 MB, including while transferring): the cap is exactly
+100,000,000 bytes, and reads run to EOF with the cap enforced before each chunk is forwarded.
+
+enforced_by: test:crates/farhelm-supervisor/src/service/downloads.rs::credit_paces_read_and_growth_past_limit_fails,
+test:crates/farhelm/tests/e2e/file_downloads.rs::oversized_file_refusals_preserve_the_shared_connection
+
+### R-AR0S4: Where attachments land
+
+Beyond R-3N6VC (a per-session directory under the supervisor's data area, never the working directory): the directory is
+`~/.local/state/farhelm/attachments/<session-id>/` under the default state directory.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/attachment_uploads.rs::an_upload_lands_in_the_sessions_attachments_directory_at_the_reported_path,
+test:crates/farhelm/tests/e2e/attachment_uploads.rs::deleting_a_session_removes_its_attachments_directory
+
+### R-61HN9: No attachment size cap
+
+Beyond R-80P3Q (expected use, not a required numeric size limit): there is no cap in v1, and every hop streams the bytes
+under a credit window.
+
+Why: the bytes are the user's, on the user's own machine.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/attachment_uploads.rs::acks_are_cumulative_and_never_precede_the_write_they_claim, review
+
+### R-69QAJ: Failures publish nothing
+
+Beyond R-8QVF2 (partial files never become published attachments): a write or fsync failure reported before publication
+produces a visible error.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/attachment_uploads.rs::a_storage_failure_mid_stream_aborts_the_transfer_and_publishes_nothing,
+test:crates/farhelm/tests/e2e/attachment_uploads.rs::a_commit_time_filesystem_fault_is_a_correlated_error_with_no_debris
+
+### R-YWXPG: Publication without clobbering
+
+Final publication runs on a blocking thread.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/attachment_uploads.rs::two_uploads_of_one_name_both_publish_under_distinct_paths,
+test:crates/farhelm-supervisor/src/attachments.rs::collision_candidates_suffix_the_stem_then_fall_back_to_generated_names
+
+### R-TC4QA: TCP relay channels
+
+The channels carry the Mac app's localhost tunnels. `TcpRelayStarted` correlates admission, while `TcpRelayAck`,
+`CloseTcpRelay` and `TcpRelayEnded` belong to the channel.
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::tcp_relay_wire_preserves_literal_and_request_reply_classification,
+review
+
+### R-VG85N: Session peers cannot relay
+
+The restricted operation allowlist does not admit them.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/handlers.rs::restricted_dispatch_refuses_an_off_list_message_and_any_create,
+review
+
+### R-QRNR9: What a relay may dial
+
+Beyond R-RNSFG (IPv4 then IPv6 loopback for named localhost and wildcard targets): the supervisor refuses missing
+sessions and retired containerized sessions before dialing, confines the target to literal loopback otherwise, and does
+no DNS lookup.
+
+enforced_by: test:crates/farhelm/tests/e2e/tcp_relays.rs::supervisor_refuses_non_loopback_zero_port_and_missing_session,
+test:crates/farhelm/tests/e2e/tcp_relays.rs::websocket_round_trip_uses_ipv6_loopback_fallback,
+test:crates/farhelm/tests/e2e/containerized_sessions.rs::retired_session_refuses_tcp_relays
+
+### R-1WFYD: Relay flow control
+
+The wire's chunk cap, window and acks are R-YQ1ZW and R-HPH6N; this is the supervisor's side of them.
+
+enforced_by: test:crates/farhelm/tests/e2e/tcp_relays.rs::bidirectional_tcp_bytes_cross_more_than_one_credit_window,
+review
+
+### R-ZMAJE: Short reads go out at once
+
+The supervisor's side of R-YX8B6. A shared bounded byte inbox coalesces arbitrary packet boundaries without the
+file-download queue's full-frame assumption.
+
+Why: waiting to fill a file-sized frame would deadlock a short HTTP request whose client is waiting for a response.
+
+enforced_by: test:crates/farhelm/tests/e2e/tcp_relays.rs::short_http_request_receives_response_without_half_closing
+
+### R-X1Z12: Half-close and completion
+
+The receiver drains the bytes that preceded `TcpRelayEof` in the same FIFO and shuts down its socket's write half while
+the opposite pump continues.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/tcp_relays.rs::reader_accepted_relays_exceed_the_window_with_both_half_close_orders,
+test:crates/farhelm-supervisor/src/service/tcp_relays.rs::shared_bridge_preserves_response_after_request_half_close
+
+### R-4B8XT: Channel ids are never reused
+
+enforced_by: test:crates/farhelm/tests/e2e/tcp_relays.rs::cancelled_tcp_channel_cannot_become_a_file_or_terminal_stream,
+test:crates/farhelm-supervisor/src/service/channels.rs::a_refused_relay_channel_cannot_be_reused_by_any_stream
+
+### R-W6A8Z: Claiming tunnel ports
+
+The same relay pump carries supervisor-accepted connections. The claim message is `ClaimTcpTunnelPorts`; a failed claim
+can be retried.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/tcp_relays.rs::claims_are_validated_all_or_nothing_and_retry_only_after_failure
+
+### R-BWV30: Tunnels belong to their connection
+
+Beyond R-V1HRE (listeners belong to the claiming connection and close when it ends): nothing releases a claim early or
+lets another connection take it over, and the claim's listeners, pending sockets and relays are withdrawn before the
+connection's unrelated teardown waits.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/tcp_relays.rs::other_connections_cannot_take_over_or_consume_pending_sockets,
+test:crates/farhelm-supervisor/src/service/tcp_relays.rs::reader_teardown_closes_tunnels_before_waiting_for_a_held_handler
