@@ -107,9 +107,9 @@ mod tests {
     /// limit.
     ///
     /// Why: a state directory whose `supervisor.sock` just fits must not
-    /// become one whose terminals cannot start (SPEC_impl.md, "Terminal
-    /// host"). Spec: in a state directory under `/tmp` padded so that
-    /// `supervisor.sock` is exactly 103 bytes long, the premise holds (that
+    /// become one whose terminals cannot start (R-R41GB). Spec: in a state
+    /// directory under `/tmp` padded so that `supervisor.sock` is exactly
+    /// 103 bytes long, the premise holds (that
     /// path binds), and a host socket path from a real socket directory there
     /// is shorter and binds too.
     #[test]

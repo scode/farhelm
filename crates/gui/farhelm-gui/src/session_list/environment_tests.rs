@@ -239,13 +239,13 @@ fn menu_items(cx: &mut VisualTestContext) -> Vec<String> {
 
 // ---- Marks and words -----------------------------------------------------------------------------------------------
 
-/// SPEC.md names a sandbox session's host "<recipe> sandbox" and a container's "<recipe> container on <host>", each with
-/// its own mark in the session's metadata, and every mark that carries meaning has hover text. Reading the provider
-/// from the host's kind string, or naming the registry's internal name, would label the row wrongly. Specified: a
-/// sandbox session's locality mark is named "Sandbox", draws the cube, and helps with "Sandbox: runs in its own
-/// disposable Tensorlake sandbox", and its last line reads "dev sandbox"; a container session's is named "Container",
-/// draws the box, helps with "Container: runs in its own disposable container on one of your hosts", and reads "dev
-/// container on Build machine"; the menu's header ends with " · dev sandbox".
+/// R-9V9W1 and R-G5AX6 name a sandbox session's host "<recipe> sandbox" and a container's "<recipe> container on
+/// <host>", each with its own mark in the session's metadata, and every mark that carries meaning has hover text.
+/// Reading the provider from the host's kind string, or naming the registry's internal name, would label the row
+/// wrongly. Specified: a sandbox session's locality mark is named "Sandbox", draws the cube, and helps with "Sandbox:
+/// runs in its own disposable Tensorlake sandbox", and its last line reads "dev sandbox"; a container session's is
+/// named "Container", draws the box, helps with "Container: runs in its own disposable container on one of your hosts",
+/// and reads "dev container on Build machine"; the menu's header ends with " · dev sandbox".
 #[gpui::test]
 fn an_environment_rows_mark_and_host_name_are_its_providers(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Sandbox, connected());
@@ -294,11 +294,12 @@ fn an_environment_rows_mark_and_host_name_are_its_providers(cx: &mut TestAppCont
     );
 }
 
-/// SPEC.md: "Suspended rows have grey titles and a pause-marked **Suspended** badge", but a stopped container "has its
-/// own state and is never labelled Suspended". A badge on a stopped container would promise that Resume continues its
-/// processes, which a start does not. Specified: a session on a suspended sandbox draws the badge named "Suspended" with
-/// its help "Suspended: this session's environment is frozen; Resume continues its processes" in place of the stale
-/// cause; once the host is a stopped container, no badge is drawn and the cause reads "Environment stopped".
+/// R-14BD4: "Suspended sandbox rows have grey titles and a pause-marked Suspended badge", but (R-0H0EZ) a stopped
+/// container "is a container state of its own and is never labelled Suspended". A badge on a stopped container would
+/// promise that Resume continues its processes, which a start does not. Specified: a session on a suspended sandbox
+/// draws the badge named "Suspended" with its help "Suspended: this session's environment is frozen; Resume continues
+/// its processes" in place of the stale cause; once the host is a stopped container, no badge is drawn and the cause
+/// reads "Environment stopped".
 #[gpui::test]
 fn a_suspended_row_has_its_badge_and_a_stopped_container_never_does(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Sandbox, suspended_at(0));
@@ -414,12 +415,12 @@ fn the_menu_offers_the_environment_commands_by_phase(cx: &mut TestAppContext) {
     );
 }
 
-/// The focus coordinator's reveal (its module docs, after SPEC.md's "Reaching everything by keyboard"): the control
-/// focus lands on is scrolled into view. An environment session's two extra commands make its menu's commands taller
-/// than the menu's cap in the smallest window, and Up on the closed button opens the menu on its last command, Delete,
-/// which the layer manager focuses before the menu has a position to scroll to. Specified: in a window of the app's
-/// least size, where the menu opened on Rename leaves Delete below its bottom, a sandbox session's menu opened with Up
-/// from its focused button focuses Delete, drawn wholly inside the menu, with Rename scrolled out above the menu's top.
+/// The focus coordinator's reveal (its module docs, after R-4XB1H): the control focus lands on is scrolled into view.
+/// An environment session's two extra commands make its menu's commands taller than the menu's cap in the smallest
+/// window, and Up on the closed button opens the menu on its last command, Delete, which the layer manager focuses
+/// before the menu has a position to scroll to. Specified: in a window of the app's least size, where the menu opened
+/// on Rename leaves Delete below its bottom, a sandbox session's menu opened with Up from its focused button focuses
+/// Delete, drawn wholly inside the menu, with Rename scrolled out above the menu's top.
 #[gpui::test]
 fn up_opens_an_environment_menu_scrolled_to_its_delete(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Sandbox, connected());
@@ -495,13 +496,13 @@ fn clone_describes_a_new_environment_for_an_environment_session(cx: &mut TestApp
 
 // ---- Suspend's activity read ----------------------------------------------------------------------------------------
 
-/// SPEC.md: "Immediate Suspend requires a connected host after the activity read and a complete listing with
-/// conclusive non-working statuses." The pushed list is filtered by the window's query and may be cut, so a Suspend
-/// authorized from it could freeze an agent the list never showed. Specified: with the pushed list showing only idle a,
-/// Suspend from a's menu first sends `GET /api/sessions?host=2` and nothing else; a complete answer listing idle a
-/// sends `POST /api/hosts/2/suspend` with no body and asks nothing; the same Suspend answered with a listing that also
-/// holds a running b, and then with an idle but truncated listing, asks "Suspend sandbox?" each time, sending nothing
-/// before the answer.
+/// R-0QQ0X: Suspend asks first unless the host reads connected after the activity read and a complete, fresh listing
+/// shows no session working or of unknown status. The pushed list is filtered by the window's query and may be cut, so
+/// a Suspend authorized from it could freeze an agent the list never showed. Specified: with the pushed list showing
+/// only idle a, Suspend from a's menu first sends `GET /api/sessions?host=2` and nothing else; a complete answer
+/// listing idle a sends `POST /api/hosts/2/suspend` with no body and asks nothing; the same Suspend answered with a
+/// listing that also holds a running b, and then with an idle but truncated listing, asks "Suspend sandbox?" each time,
+/// sending nothing before the answer.
 #[gpui::test]
 fn suspend_reads_its_hosts_own_listing_before_going_ahead(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Sandbox, connected());
@@ -622,8 +623,8 @@ fn a_suspend_answered_after_the_phase_changed_still_suspends(cx: &mut TestAppCon
     one(&mut fake, Method::Post, "/api/hosts/2/suspend");
 }
 
-/// SPEC.md, "Creation": "Suspend and Resume are not changes to the host registry … Launches on other hosts and host
-/// changes elsewhere proceed while one is pending" (the old `tensorlake-sandbox-sessions.spec.ts`, "a held sandbox
+/// R-0762X: "Suspend and Resume are not host-registry changes", and (R-X9EF2) launches on other hosts and host
+/// changes elsewhere proceed while one is pending (the old `tensorlake-sandbox-sessions.spec.ts`, "a held sandbox
 /// Suspend and a launch on another host proceed side by side"). A provider can take a while to freeze a sandbox, and a
 /// Suspend counted as a launch-excluding change would block New or Launch for all of it. A typed folder lets this
 /// draft proceed without waiting for the ordinary folder default. The test observes the create while the Suspend
@@ -785,15 +786,14 @@ fn stop_and_suspend_keeps_its_verb_and_guards_across_a_push(cx: &mut TestAppCont
     );
 }
 
-/// SPEC.md: "The row menu always offers Stop and suspend, so it remains reachable when ordinary confirmations are
-/// skipped", and it keeps "the host-wide activity confirmation"; its request carries the Stop guards its click saw,
-/// even when the listing refreshes during the read (the old e2e "Stop and suspend sends the guards its click saw").
-/// Specified: with confirmations skipped and a running shell listed with no tabs, Stop and suspend reads the host's
-/// activity and asks "Stop and suspend sandbox?" The question names the shell and says the other processes freeze.
-/// A push meanwhile giving it a tab and an ended shell changes nothing. The answer sends exactly
-/// `POST /api/sessions/a/stop-and-suspend` with `{refuse_if_tabs_open: true, refuse_if_agent_running: false}` and no
-/// separate Suspend; the helm's 409 shows on a's row as "Stop: <its words>", and the same line below the open
-/// session's header.
+/// R-JNWNQ: "The sandbox row menu always offers Stop and suspend, so it stays reachable when ordinary confirmations are
+/// skipped", and R-HXPNJ keeps "the host-wide activity confirmation" for it; its request carries the Stop guards its
+/// click saw, even when the listing refreshes during the read (the old e2e "Stop and suspend sends the guards its click
+/// saw"). Specified: with confirmations skipped and a running shell listed with no tabs, Stop and suspend reads the
+/// host's activity and asks "Stop and suspend sandbox?" The question names the shell and says the other processes
+/// freeze. A push meanwhile giving it a tab and an ended shell changes nothing. The answer sends exactly `POST
+/// /api/sessions/a/stop-and-suspend` with `{refuse_if_tabs_open: true, refuse_if_agent_running: false}` and no separate
+/// Suspend; the helm's 409 shows on a's row as "Stop: <its words>", and the same line below the open session's header.
 #[gpui::test]
 fn stop_and_suspend_asks_after_its_read_and_sends_the_clicked_guards(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Sandbox, connected());
@@ -1203,7 +1203,7 @@ fn a_container_suspend_past_the_bound_stays_pending_and_held(cx: &mut TestAppCon
 const SANDBOX_DELETING: &str =
     "This session's sandbox is being deleted, so its actions are unavailable";
 
-/// SPEC.md, "Sandbox sessions": while the helm destroys an environment, "its sessions show as being deleted with their
+/// R-4S0RT: while the helm destroys an environment, "its sessions show as being deleted with their
 /// actions unavailable". The generic stale cause ("Host being deleted") says nothing about the actions, so the old row
 /// put the host's phase in its place with why as its help. Specified: a stale session on a sandbox being deleted draws,
 /// in place of its cause, a mark named "Deleting…" helped by "This session's sandbox is being deleted, so its actions
@@ -1256,7 +1256,7 @@ fn a_row_being_deleted_shows_the_phase_in_place_of_its_cause(cx: &mut TestAppCon
     );
 }
 
-/// SPEC.md, "Sandbox sessions": a session whose environment is being deleted has its actions unavailable, Delete and
+/// R-4S0RT: a session whose environment is being deleted has its actions unavailable, Delete and
 /// Clone included. The helm is destroying the environment, so a Delete would be a doomed request and a Clone would copy
 /// a session on its way out; the old menu disabled every command and said why in Clone's and Delete's descriptions.
 /// Specified: with idle a on a sandbox being deleted, the menu lists Rename, Mark unread, Pin to top, Mute, Suspend, Stop and

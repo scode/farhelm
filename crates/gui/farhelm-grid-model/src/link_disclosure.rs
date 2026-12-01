@@ -5,7 +5,7 @@
 //! the current disclosure is visible before opening. The destination is disclosed in full, never shortened: a long one
 //! hides its differing part in the omitted middle as easily as anywhere else, and the desktop app wraps it instead. The
 //! label's and address's presentation (their escaping and shortening) ports terminal-links.js (LICENSE-PORTED); the
-//! warning does not, and follows SPEC.md's terminal links paragraph.
+//! warning does not, and follows CONTRACT/terminal-links.md.
 //!
 //! The warning has five reasons, in the order the hover lists them:
 //!
@@ -170,7 +170,7 @@ fn visible(text: &str) -> String {
 /// text, just as a native text widget would render the JS slice's unpaired surrogate.
 ///
 /// The quoted text is evidence for the reasons above it, and the destination below it is what the user decides on, so
-/// only the destination has to be whole (SPEC.md: the hover shows the full destination).
+/// only the destination has to be whole (R-EFMN6: the hover shows the full destination).
 fn shortened(text: &str) -> String {
     let units: Vec<_> = text.encode_utf16().collect();
     if units.len() <= 300 {
@@ -251,7 +251,7 @@ impl GridModel {
     /// The hover's text for a program hyperlink with a web destination, `None` for any other link.
     ///
     /// The label is read and judged afresh on every call. A resting hover's display keeps the answer it got when the
-    /// hover started; [`TerminalLink`]'s equality is how the display learns it must ask again (SPEC.md: the warning
+    /// hover started; [`TerminalLink`]'s equality is how the display learns it must ask again (R-7ED6A: the warning
     /// need not follow later redraws of other rows while the pointer rests).
     pub fn link_disclosure(&self, link: &TerminalLink) -> Option<LinkDisclosure> {
         let target = web_target(&link.uri, matches!(link.kind, LinkKind::Text))?;
@@ -717,7 +717,7 @@ mod tests {
         policy
     }
 
-    /// The old web client's recorded answers no longer bind the warning (SPEC.md's terminal links paragraph replaced its
+    /// The old web client's recorded answers no longer bind the warning (CONTRACT/terminal-links.md replaced its
     /// address-shape rule), but they still guard one direction: a label the old client warned on, whose destination is a
     /// web address, must still warn, unless a checked-in exception names the behavior that makes it quiet. Answers it
     /// was quiet on are not asserted; the address tables in `link_claims/tests.rs` are the quiet side's specification.

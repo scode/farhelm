@@ -53,7 +53,7 @@ fn keyboard_focus_centers_existing_scroll_box_help(cx: &mut TestAppContext) {
     assert!((centered - target.center().y).abs() <= px(1.));
 }
 
-/// Why this matters: SPEC.md, "Reaching everything by keyboard", gives a region whose content holds nothing focusable
+/// Why this matters: R-A06TZ gives a region whose content holds nothing focusable
 /// "its own tab stop with an accessible name", in every engine Farhelm ships on. An approval card's command and prompt
 /// are such regions, and GPUI scrolls nothing from the keyboard by itself, so without the box's stop and keys a long
 /// command could be read only with the pointer. On macOS with Keyboard navigation off, the system default, plain Tab

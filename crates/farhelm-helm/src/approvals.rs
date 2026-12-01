@@ -1,5 +1,5 @@
 //! The helm asks the user before it carries out an acting `farhelm` command
-//! from inside a session (SPEC.md, Agent-spawned sessions).
+//! from inside a session (R-RS4TZ).
 //!
 //! # Where the decision lives, and why there
 //!
@@ -50,7 +50,7 @@
 //! of those per connection; because a wait ends when its connection does, a
 //! host has at most that many cards up at once. While it does, every other
 //! agent request from that host, listings included, is refused with the slots'
-//! ordinary "too many in flight" message; SPEC_impl.md records that as
+//! ordinary "too many in flight" message; R-5G46G records that as
 //! accepted.
 
 use std::collections::{BTreeMap, HashMap};
@@ -359,7 +359,7 @@ impl Drop for PendingGuard<'_> {
 }
 
 /// Whether a GUI that would show the card is connected: a UI channel holds
-/// the helm's seat (SPEC.md, "One GUI at a time").
+/// the helm's seat (R-HCTK3).
 ///
 /// The seat is what a GUI holds for its whole life, and the channel is what
 /// pushes the card to it. A displaced or disconnected window gives the seat
@@ -739,7 +739,7 @@ pub(crate) async fn list_approvals(
 /// the reason) when the request's connection is no longer live, or when the
 /// host row no longer holds the install the request came from: the card was
 /// raised by that install, and an adoption in between resets the setting so
-/// that a new install is judged afresh (SPEC.md, Topology). One window stays
+/// that a new install is judged afresh (R-NQMYN). One window stays
 /// open: the request can expire in the instant between the setting being
 /// stored and the approval, leaving the setting on with the request refused
 /// as not answered. That is accepted; the user did ask for the setting.
@@ -1639,7 +1639,7 @@ pub(crate) mod tests {
     /// approval is refused at once as Unavailable, saying there is no Farhelm
     /// window to ask in, and no card is created.
     ///
-    /// Why: SPEC.md has the request fail fast rather than sit nine minutes
+    /// Why: R-6AHKM has the request fail fast rather than sit nine minutes
     /// waiting for an answer nobody can give; an agent that waited would hit
     /// its own tool timeout and learn nothing.
     #[farhelm_testtrace::test]
@@ -1932,7 +1932,7 @@ pub(crate) mod tests {
     /// is not asked about, with or without a GUI; turning the setting back off
     /// asks again.
     ///
-    /// Why: the setting is SPEC.md's per-host way to stop asking, and it is
+    /// Why: the setting is R-M77NW's per-host way to stop asking, and it is
     /// the helm's to read from its own registry, never from the request.
     #[farhelm_testtrace::test]
     async fn a_host_set_to_run_commands_without_asking_is_not_asked() {
@@ -2322,7 +2322,7 @@ pub(crate) mod tests {
     /// Spec: Deny refuses the request as Unauthorized with a message saying
     /// the user declined it, and leaves the host's setting alone.
     ///
-    /// Why: SPEC.md makes declined a distinct, readable refusal after which
+    /// Why: R-23SV0 makes declined a distinct, readable refusal after which
     /// nothing is carried out.
     #[farhelm_testtrace::test]
     async fn a_denied_card_refuses_the_request() {
@@ -2341,10 +2341,10 @@ pub(crate) mod tests {
     /// Spec: Always allow turns the requesting host's setting on, then
     /// approves this request.
     ///
-    /// Why: SPEC.md's "Always allow from <host>" is the setting change and
-    /// the approval together; approving without storing the setting would
-    /// keep asking, and storing it without approving would leave the agent
-    /// waiting on a card the user already answered.
+    /// Why: R-J5RH7's Always allow is the setting change and the approval
+    /// together; approving without storing the setting would keep asking,
+    /// and storing it without approving would leave the agent waiting on a
+    /// card the user already answered.
     #[farhelm_testtrace::test]
     async fn always_allow_turns_the_host_setting_on_and_approves() {
         let harness = rest_harness::idle_helm().await;
@@ -2424,7 +2424,7 @@ pub(crate) mod tests {
     /// Spec: a request nobody answers within the wait is refused as
     /// Unavailable, saying nobody answered, and its card is gone.
     ///
-    /// Why: SPEC.md bounds the wait so an agent always gets an answer before
+    /// Why: R-DKHMF bounds the wait so an agent always gets an answer before
     /// its own tool timeout, and a card left behind would offer the user an
     /// approval that can no longer reach anything.
     #[farhelm_testtrace::test]

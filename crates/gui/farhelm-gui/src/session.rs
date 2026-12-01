@@ -1,6 +1,6 @@
 //! The connection to the helm and the resettable UI-session owner.
 //!
-//! SPEC_impl.md, "One failure path: the reset", and SPEC.md, "Losing the connection to the helm". The GUI holds one
+//! R-XC6EG, and `CONTRACT/helm-connection.md` for the reset the user sees. The GUI holds one
 //! [`Connection`] for the life of the app. It drains the UI channel's event feed in order and turns it into three
 //! things a view can read: the channel's state (which decides whether the window is live or inert), the current
 //! [`UiSession`] (everything that came from the helm, and the work started on its behalf), and the notices a reset
@@ -15,7 +15,7 @@
 //! lost, so those failures land on nobody. When the channel is back, its snapshot builds a brand-new session, and the
 //! connection posts the generic connection-lost notice. Nothing in between tracks what became of an individual action.
 //!
-//! Terminal streams are not on the UI channel (SPEC_impl.md, "Bulk data stays separate"), but they are opened through
+//! Terminal streams are not on the UI channel (R-GTBE3), but they are opened through
 //! the UI session all the same ([`UiSession::terminal_opener`]), so that a terminal view made for a session that a
 //! reset retired cannot attach anything afterwards. The streams themselves stay with their owners, which close them
 //! when they see the session retire.
@@ -209,11 +209,11 @@ fn receive(connection: &WeakEntity<Connection>, event: ChannelEvent, cx: &mut Ap
             });
             if let Some(session) = retiring {
                 retire(&session, cx);
-                // SPEC.md: open dialogs and menus start over on a reset. Popovers would close anyway, with the live
+                // R-KD04V: open dialogs and menus start over on a reset. Popovers would close anyway, with the live
                 // ground they are anchored to, but a dialog closes only when its opener or its subject says so, and
                 // its veil would cover Take back or Retry on the inert window.
                 layers::close_all(cx);
-                // SPEC.md: "Everything else starts over", half-typed launcher drafts included, and so does a mode
+                // R-KD04V: "Everything else starts over", half-typed launcher drafts included, and so does a mode
                 // that takes every key (the quick-launch sequence), which would otherwise go on eating keys.
                 actions::reset_key_capture(cx);
             }
@@ -265,8 +265,8 @@ fn receive(connection: &WeakEntity<Connection>, event: ChannelEvent, cx: &mut Ap
 ///
 /// Only a complete, successful read can show that: the sessions collection is the channel's session query, cut at the
 /// helm's listing cap, and a failed read arrives as `Unavailable` with no entries. A missing row in a truncated,
-/// filtered or unavailable list is not evidence that the session was deleted (SPEC_impl.md, "What is pushed, and how
-/// changes are found"), so this says `false` then, as it does before the collection has arrived at all.
+/// filtered or unavailable list is not evidence that the session was deleted (R-CTQCG), so this says `false`
+/// then, as it does before the collection has arrived at all.
 pub(crate) fn listing_proves_gone(collections: &Collections, key: &str) -> bool {
     let complete = collections.meta(Collection::Sessions).is_some_and(|meta| {
         meta.availability == Availability::Available
@@ -577,8 +577,8 @@ impl UiSession {
     /// has retired the session by then, or the session is gone, it opens nothing and hands back a stream that is already
     /// closed, whose feed holds only `Closed`. So an opener kept across a reset never attaches a terminal for a window
     /// that went inert. For a displaced window that matters beyond tidiness: every attach displaces, reconnects
-    /// included, so it could take the terminal from the window that now holds the helm (SPEC_impl.md, "The seat: one
-    /// UI per helm"). Retiring does not close streams opened before it; their owners do that when they see the session
+    /// included, so it could take the terminal from the window that now holds the helm (R-JF0J0).
+    /// Retiring does not close streams opened before it; their owners do that when they see the session
     /// retire.
     pub fn terminal_opener(&self) -> OpenStream {
         let retired = Rc::downgrade(&self.retired);

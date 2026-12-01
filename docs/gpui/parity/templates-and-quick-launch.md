@@ -1,8 +1,9 @@
 # Parity: Templates and quick launch
 
 Old Playwright specs (reference commit `24bc0580`; read one with `git show 24bc0580:e2e/<path>`) and what replaces them
-in the GPUI app. Port behavior from SPEC.md and these specs' acceptance cases, not one spec file at a time. SPEC.md
-sections: Creation (the Templates dialog, quick launch, number keys, launcher sequences and the Cmd+J template list).
+in the GPUI app. Port behavior from the product spec and these specs' acceptance cases, not one spec file at a time.
+Product spec parts: `CONTRACT/templates.md`, `CONTRACT/templates-quick-launch.md` (the Templates dialog, quick launch,
+number keys, launcher sequences and the Cmd+J template list).
 
 ### `tests/templates.spec.ts`
 
@@ -483,9 +484,9 @@ Its file: foundations.
 
 Template cases: the number-key menu when the ⚡ moves or a rename moves its button (six cases).
 
-superseded: SPEC.md "Things changing underneath" (an open menu moves with its thing), as the foundations row records.
-The remaining case that row names, a menu whose anchor is gone closing, is
-`templates::dialog_tests::the_key_menu_closes_when_its_template_is_gone`; no old case removed the menu's own template
+superseded: R-ZQ9X6 (an open menu moves with its thing), as the foundations row records. The remaining case that row
+names, a menu whose anchor is gone closing, is `templates::dialog_tests::the_key_menu_closes_when_its_template_is_gone`;
+no old case removed the menu's own template
 
 - `templates::dialog_tests::the_key_menu_follows_its_button_through_what_the_helm_pushes` (the six cases, inverted: the
   menu stays open through each ⚡ transfer and rename, moving with its button)
@@ -519,9 +520,9 @@ later template's host (`templates::apply_tests::a_container_template_enters_a_ne
 `a_legacy_recipe_template_becomes_a_sandbox_target`,
 `a_missing_recipe_or_removed_place_host_is_refused_with_nothing_applied`, `a_template_host_leaves_the_environment`,
 `restart_with_refuses_a_placement`, `a_template_folder_is_refused_in_a_new_environment`); Save as template left out for
-a recipe as well as on a host an environment owns, as the old footer left it out (SPEC.md, "Sandbox sessions", keeps
-Save as template from an environment launch deferred; decided 2026-11-16 by the GPUI migration's coordinator, in place
-of capturing the placement), tested by `templates::save_tests::an_environments_host_offers_no_save_as_template` and
+a recipe as well as on a host an environment owns, as the old footer left it out (R-KCWCF keeps Save as template from an
+environment launch deferred; decided 2026-11-16 by the GPUI migration's coordinator, in place of capturing the
+placement), tested by `templates::save_tests::an_environments_host_offers_no_save_as_template` and
 `a_launch_into_a_new_environment_offers_no_save_as_template`. The Podman check the old place read started for a host
 never checked is the launcher's: a quick launch made out of sight asks for every container host's check and comes back
 shown until one answers
@@ -540,10 +541,10 @@ hidden launch with the pill still up (after the pill shows, where the old test r
 refusal taking the pill down
 (`templates::dispatch_tests::the_chords_held_launch_names_its_session_and_host_in_the_pill`,
 `a_number_keys_held_launch_names_its_session_and_host_in_the_pill`). The old test then saw the refusal reveal the
-launcher as a modal again; under today's SPEC.md ("Keyboard focus", "Who may move focus") the switcher's key presses
-count as moving on, so the refusal leaves the "launch not started" notice instead, and the old alert's words come back
-through its Open launcher. The `[inert]` check has no counterpart: the pill is a layer that takes neither focus nor the
-pointer, and there is no inert page
+launcher as a modal again; under today's R-8E0C9 and R-V4P1S the switcher's key presses count as moving on, so the
+refusal leaves the "launch not started" notice instead, and the old alert's words come back through its Open launcher.
+The `[inert]` check has no counterpart: the pill is a layer that takes neither focus nor the pointer, and there is no
+inert page
 
 ### `tests/tensorlake-sandbox-sessions.spec.ts`
 
@@ -666,7 +667,7 @@ orchestrator.
 - **Shortcut names in one platform's form.** The Templates dialog's help, hint lines and the Templates button's hover
   name the ⚡ chord, number keys and the sequence prefix as this platform spells them (⌘P on a Mac, Ctrl+Shift+P on
   Linux). The old app, a web page that could not tell which form its client handled, printed both ("⌘P / Ctrl+Shift+P").
-  The desktop app knows, and SPEC.md's Keyboard shortcuts rule is "Each shortcut shows only the form this client
+  The desktop app knows, and the Keyboard shortcuts rule R-1W0T8 is "Each shortcut shows only the form this client
   handles". Tested by `templates::dialog_tests::the_button_help_names_the_chord_and_the_marked_template`.
 - **The dialog's header stays on screen.** The old Templates dialog scrolled as one piece, its header included. The GPUI
   dialog frame keeps the header (title and Close) pinned and scrolls the body, as every other dialog of the app does; at
@@ -709,7 +710,7 @@ orchestrator.
   control here needs.
 - **Where focus returns from a Templates opened by a shortcut.** The old dialog returned focus to the marked-menu toggle
   or the Templates button by name, whoever opened it. A Templates the ⚡ or a number key opens with a hint returns focus
-  to what held it before it opened (usually the terminal), under SPEC.md's general rule that closing something returns
+  to what held it before it opened (usually the terminal), under R-DK175's general rule that closing something returns
   focus to where it was before it opened: a shortcut is a key press that moved no focus, and the GPUI dialog has no
   handle on the sidebar's Templates button. Opened from the Templates button, it still returns focus to that button.
   Tested by `templates::dialog_tests::closing_a_hint_opened_dialog_returns_focus_where_it_was` and
@@ -750,9 +751,9 @@ orchestrator.
   name is refused against it; as before, a write by someone else between that check and the PUT is not caught. Tested by
   `templates::save_tests::a_spaced_or_taken_name_is_refused_without_a_write`.
 - **Where a saved template opens.** The old launcher always opened Templates on the saved template. Here a completion
-  follows SPEC.md's "Who may move focus": the launcher closes, and Templates opens on the template only if the user
-  pressed nothing while it was saved; otherwise the template just shows in the list. Either way any edit made to the
-  launcher's draft while the save was out is discarded with the launcher, as in the old app. Tested by
+  follows R-8E0C9: the launcher closes, and Templates opens on the template only if the user pressed nothing while it
+  was saved; otherwise the template just shows in the list. Either way any edit made to the launcher's draft while the
+  save was out is discarded with the launcher, as in the old app. Tested by
   `templates::save_tests::enter_saves_the_checked_fields_and_opens_the_new_template` and
   `a_save_the_user_moved_on_from_opens_no_dialog`.
 - **How far opening the panel scrolls.** The old panel focused its name field with WebKit's `focus()`, which centers a
@@ -807,7 +808,7 @@ orchestrator.
   exception is the launcher area's, which was told when the frame changed.
 - **The sequence pill fades in without scaling up.** The old pill faded and scaled up from 96% over 200 ms (off under
   reduced motion). The GPUI pill keeps the fade (the component layer's one-shot entrance, also off under reduced motion)
-  but not the scale: GPUI cannot scale a box (SPEC_impl.md, "Animation time").
+  but not the scale: GPUI cannot scale a box (R-20AN9).
 - **The sequence pill's place follows the selected session, not the details bar.** Otherwise the pill sits where the old
   one did. Outside the launcher it is centered on the main pane, 9 pixels lower in the Mac window with a session open;
   with the 30-pixel top row (48 on the Mac) and the 30-pixel details bar, that is the terminal's center. It sits above
@@ -823,7 +824,7 @@ orchestrator.
   Mac's lowering were checked by reading the code and the old stylesheet, not by a test. Its look was compared with the
   old `.launch-sequence-*` rules, since there is no reference screenshot of the pill; the golden is `sequence-pill`.
 - **Cancels the GPUI app sees differently.** A lone Alt no longer cancels a sequence (GPUI reports a modifier alone as a
-  modifier change, with no key-down; SPEC.md names only Meta, Control and Shift as not cancelling). A dialog that opens
+  modifier change, with no key-down; R-APRGK names only Meta, Control and Shift as not cancelling). A dialog that opens
   while a sequence is armed without a click or key (a result the user started finishing) ends the sequence at the next
   key, which goes to the dialog, rather than when it opens, since nothing tells the sequence a layer opened; the pill
   shows until then. Tested by
@@ -840,10 +841,10 @@ orchestrator.
   `templates::dispatch_tests::an_incomplete_mark_opens_new_with_its_choices_and_banner`,
   `a_refused_mark_opens_new_unchanged_with_the_refusal` and `a_shortcut_refusal_shows_over_a_press_reason`.
 
-- **Template refusals sit above the search box, following the old app.** SPEC.md said a template refusal in the launcher
-  appears "beneath search"; it was corrected on 2026-11-15 to match the old app, so every template refusal in New (a
-  `tl:` row's, a shortcut's, a sequence's, and a quick launch's "Not launched." one) sits above the box in one plain
-  amber line, like the launcher's own refusal of a held field. Tested by
+- **Template refusals sit above the search box, following the old app.** The product spec said a template refusal in the
+  launcher appears "beneath search"; it was corrected on 2026-11-15 to match the old app, so every template refusal in
+  New (a `tl:` row's, a shortcut's, a sequence's, and a quick launch's "Not launched." one) sits above the box in one
+  plain amber line, like the launcher's own refusal of a held field. Tested by
   `launcher::search_view_tests::a_refused_tl_row_changes_nothing_and_says_why_above_the_box`.
 
 - **An unreadable template list is a reason in the results.** With the helm's templates unavailable, `tl:` shows
@@ -852,10 +853,10 @@ orchestrator.
   back by themselves, and no "Loading templates…" state, since before the first snapshot the window is inert. Tested by
   `launcher::search_view_tests::unavailable_templates_are_the_reason_in_the_results`.
 
-- **Every quick-launch banner expires.** SPEC.md gives the number-key banner its six-second expiry and has the
+- **Every quick-launch banner expires.** R-S53ZM gives the number-key banner its six-second expiry and R-KANNM has the
   sequence's follow it; it says nothing for the ⚡ chord's, Cmd+J's and the switcher's. The old launcher expired every
   one of them six seconds after it was drawn, and the GPUI launcher does the same, counting from when the templates
-  applied (SPEC.md's "after application finishes"). A quick launch the user moved on from, which waits behind the launch
+  applied (R-S53ZM's "after application finishes"). A quick launch the user moved on from, which waits behind the launch
   notice, spends those seconds there, so New opened from the notice later may show no banner. Tested by
   `templates::dispatch_tests::a_partial_number_key_opens_new_with_the_prefix_banner_for_six_seconds`,
   `a_sequence_that_cannot_launch_opens_new` and
@@ -865,13 +866,13 @@ orchestrator.
   its model catalog out of sight (helm-local, usually a frame or two), and then, for a press that launches out of sight,
   the host's launch history while New's folder default is pending and the templates chose neither a folder nor a managed
   checkout; the launcher's slot holds it meanwhile, so New, the template shortcuts and the sequence prefix treat the
-  launcher as busy. SPEC.md has hidden preparation "block page input without focusing its hidden fields"; pointer input
+  launcher as busy. R-QSX65 has hidden preparation "block page input without focusing its hidden fields"; pointer input
   on the page is not blocked, and a click or key during either read counts as moving on, so the completion falls back as
-  SPEC.md says (the session appears without being opened, or New is offered by a notice). This is the templates goal's
+  R-12PKE says (the session appears without being opened, or New is offered by a notice). This is the templates goal's
   default for a hidden preparation; blocking the page would need a layer that draws nothing and takes no focus. The old
   app opened Replace with over the preparation, leaving Launch to the user; the GPUI app refuses it, as it refuses New.
 
-- **A switcher template pick shows no loading state.** SPEC.md has New show "a cancellable loading state until the
+- **A switcher template pick shows no loading state.** R-5Q8F9 has New show "a cancellable loading state until the
   template inputs are ready". The GPUI launcher has no loading state: a pick opens New on its prefill at once, as the
   old switcher did, and applies the template once New's catalog read answers, helm-local and usually a frame or two. In
   that frame or two New takes edits, which the template then applies over, and a press of Launch starts New's plain
@@ -910,7 +911,7 @@ orchestrator.
   app refused every press on a failed read, a sequence of words and a Cmd+J pick included; here a press that names its
   templates by name reads no binding and is not refused, so a sequence is refused only when it holds a number key or ⚡.
   And a sequence is judged by whether the bindings were known when its prefix was accepted, since its copy of them is
-  what Enter resolves (SPEC.md: "Bindings refresh when the prefix starts"), where the old app judged it by its read at
+  what Enter resolves (R-BK6BT: "Bindings refresh when the prefix starts"), where the old app judged it by its read at
   Enter: one armed while they were unknown is refused after they come back, and one armed while they were known launches
   its keys even if they become unknown before Enter. The Quick launch row's label follows the old row, which showed its
   own copy of the preferences: "Quick launch: Mark a template" before they arrive, and the last mark the helm pushed
@@ -938,16 +939,16 @@ orchestrator.
   rows are the templates the helm pushed, read on every frame, so a template deleted elsewhere loses its row as soon as
   the push arrives, and an added one appears. The choice is kept by name, and what is drawn selected is latched on each
   frame, so neither moves it to another template: a deleted chosen template stays chosen with no row drawn selected, and
-  Enter then opens New with "Not launched. Template … is no longer available", as the old list's Enter did and SPEC.md
-  asks, also when no row matches any more (SPEC.md's no-match sentence says so since 2026-11-15). There is no "Loading
+  Enter then opens New with "Not launched. Template … is no longer available", as the old list's Enter did and R-CD1K3
+  asks, also when no row matches any more (R-MVFNJ's no-match sentence says so since 2026-11-15). There is no "Loading
   templates…" state and no refresh of the bindings on opening, since both are pushed state the window already holds.
   Tested by `session_list::quick_switcher::template_list_tests::a_pick_uses_the_template_as_the_store_holds_it_now`.
 
 ## Superseded
 
 - **The phone-width one-pane layout** (below 620 pixels wide: the list or the editor, with a "‹ Templates" back link).
-  The desktop window cannot be made narrower than 720 pixels, so the layout has no place; SPEC.md's sentence was
-  reworded when the dialog was ported (decided by the migration's orchestrator on 2026-11-14).
+  The desktop window cannot be made narrower than 720 pixels, so the layout has no place; the product spec's sentence
+  was reworded when the dialog was ported (decided by the migration's orchestrator on 2026-11-14).
 - **Retry beside a failed template list.** The old dialog read the list itself and offered Retry when the read failed.
   The GPUI app's templates are a collection the helm pushes and pushes again on every change, so there is nothing for
   the dialog to ask for: it says "Templates unavailable:" with the helm's words and keeps showing the last templates.
@@ -969,7 +970,7 @@ orchestrator.
   `templates::dispatch_tests::presses_during_a_preparation_wait_and_its_result_respects_the_moved_on_rule`.
 - **A quick launch's retry after a lost reply.** The old app retried a create whose reply was lost with the same intent
   key, reapplying the template if it had changed. The GUI sends no create keys, and a duplicate around a lost connection
-  is accepted (SPEC.md, "Creation"; the launcher parity file's `tests/terminal-create-idempotency.spec.ts` row).
+  is accepted (R-8BYNK; the launcher parity file's `tests/terminal-create-idempotency.spec.ts` row).
 - **Save as template's refusal after focus was lost.** The old panel disabled its name field while the save was out,
   which dropped focus to the page's body, and its "lost" case checked that a refusal put focus back in the name field.
   Here the panel holds still without giving up focus (its name field read-only, its buttons busy), so focus is never

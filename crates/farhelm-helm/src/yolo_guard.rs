@@ -13,7 +13,7 @@
 //! with its YOLO question and retries the same request with the override
 //! set. An agent has no override: its launches go through [`check_agent_wrapper`]
 //! instead, which refuses outright what [`check`] would ask about, and more
-//! (SPEC.md, Agent-spawned sessions).
+//! (R-HB607, R-8C1PK).
 
 use crate::AppState;
 use crate::store::HostId;
@@ -37,7 +37,7 @@ pub(crate) struct YoloNeedsConfirmation {
 /// Whether admission must treat a launch as YOLO, as the launch itself says
 /// ([`farhelm_proto::SessionLaunch::yolo`]): an agent launch by its
 /// stored permission, a command launch by the user's assertion. Farhelm
-/// never reads a command line to second-guess either (SPEC.md). A legacy
+/// never reads a command line to second-guess either (R-Z3TQ4). A legacy
 /// launch carries no verdict and is never created anew, so it reads as not
 /// YOLO here; nothing that can reach this check holds one.
 pub(crate) fn create_is_yolo(launch: &farhelm_proto::SessionLaunch) -> bool {

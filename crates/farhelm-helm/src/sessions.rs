@@ -48,7 +48,7 @@
 //! refresh interval.
 //!
 //! The HTTP router owns these mutations through their recording, cleanup and
-//! event tails (SPEC_impl.md, "Who owns an accepted action"). These handlers
+//! event tails (R-S6GA7). These handlers
 //! therefore do not spawn their own copies. Stop and tab operations remain
 //! explicitly cancellable at their registrations. Shared operation helpers
 //! also serve the agent relay, whose caller supplies its own ownership.
@@ -82,10 +82,10 @@ pub(crate) use sandbox::{
 pub(crate) use sandbox::{create_environment_session, stop_and_suspend};
 
 /// Query parameters for `GET /api/sessions`: the filters and order. There is
-/// no cursor and no page size, by contract (SPEC.md's
-/// Session list section): the reply is the whole list.
+/// no cursor and no page size, by contract (R-BC26T):
+/// the reply is the whole list.
 ///
-/// The filter parameters are SPEC.md's session-list dimensions: host,
+/// The filter parameters are the dimensions of `CONTRACT/session-list.md`: host,
 /// parent, directory, status, and title, plus `id`, which no control offers:
 /// it is the UI channel's read of the open session. Their match semantics live on
 /// [`store::SessionFilter`], which is also where both the persisted and the
@@ -688,9 +688,9 @@ fn list_sort(q: &ListQuery) -> anyhow::Result<store::ListSort> {
 /// The rows are every registered host's sessions in ONE order across the
 /// fleet — creation time by default, recent activity or title on request
 /// (`?sort=`) — each tagged with the host it lives on and marked `stale` when
-/// that host is not currently connected. SPEC.md's "sessions on an
-/// unreachable host stay in the list, clearly marked" is this handler plus
-/// the cache behind it, and nothing else.
+/// that host is not currently connected. R-MYHGM's "Sessions on an
+/// unreachable host stay listed from the helm's last-known data" is this
+/// handler plus the cache behind it, and nothing else.
 ///
 /// The order is produced in memory from the helm's own cache; no host is
 /// asked to sort anything (see [`aggregate`]'s module docs).
@@ -701,7 +701,7 @@ fn list_sort(q: &ListQuery) -> anyhow::Result<store::ListSort> {
 /// are applied. `truncated` means the
 /// client is not looking at the whole view — some host's reply or the
 /// merge hit `farhelm_proto::LIST_SESSIONS_CAP` — and is the only thing
-/// behind SPEC.md's "could not read to the end" notice.
+/// behind R-39S32's "could not read to the end" notice.
 ///
 /// The filter parameters narrow the list server-side, which is what makes
 /// "N matching of M" a claim about the whole view rather than about the
@@ -871,8 +871,8 @@ pub(crate) async fn resolve_owner(
 /// The refusal sentence a non-connected host produces, for a session
 /// operation and for a create alike.
 ///
-/// Written once because SPEC.md requires the host's state to be IN the
-/// error and requires errors to be actionable: two hand-written versions
+/// Written once because R-85V5V requires the host's state to be IN the
+/// error and R-0GZCQ requires errors to be actionable: two hand-written versions
 /// would drift, and the one that drifted would be the one a user actually
 /// read. The phase label is the same vocabulary the hosts list chips and
 /// the log lines use ([`manager::HostState::phase`]), so a user comparing
@@ -952,8 +952,8 @@ fn refusal_text(
 }
 
 /// The create-body fields launch kinds retired, decoded only to refuse them
-/// by name (the compatibility rule in SPEC_impl.md's "What running sessions
-/// hold across versions": a retired spelling is refused with its
+/// by name (the compatibility rule R-97ZB5:
+/// a retired spelling is refused with its
 /// replacement named, never silently ignored).
 #[derive(Clone, Deserialize, Default)]
 pub(crate) struct RetiredCreateFields {
@@ -1016,8 +1016,8 @@ pub(crate) struct CreateReq {
     /// `command` must be present; the helm never guesses which should win.
     launch: Option<farhelm_proto::LaunchSelection>,
     /// A command launch: the user's command, YOLO assertion, optional
-    /// declared agent type and resume command, checked by SPEC.md's
-    /// command-launch rules and otherwise sent as written.
+    /// declared agent type and resume command, checked by the
+    /// command-launch rules of `CONTRACT/session-creation.md` and otherwise sent as written.
     command: Option<farhelm_proto::CommandLaunch>,
     /// Fields retired with launch kinds (protocol 39), accepted by the
     /// decoder only so a body that still sends one (an old script, say)
@@ -1036,7 +1036,7 @@ pub(crate) struct CreateReq {
     /// `GET /api/hosts` (PLAN_M6.md item 5).
     ///
     /// Optional, defaulting to the reserved LOCAL row. That is the tail of
-    /// SPEC.md's own creation default ("the host of the currently open
+    /// R-8X97J's own creation default ("the host of the currently open
     /// session, else the helm's own host"): the first half needs to know
     /// what the user is looking at and is therefore the client's to supply,
     /// while the fallback is a server-side fact the helm can state itself.
@@ -1109,7 +1109,7 @@ impl CreateReq {
     }
 
     /// The create a new environment's first session runs when an agent asked
-    /// for it (SPEC.md, "Agents and environments"), in the shape the
+    /// for it (R-VZRF9, R-9BKGJ), in the shape the
     /// launcher's own environment launch sends: the new home as its folder,
     /// or a managed checkout of `repo` there, and no host, which the launch
     /// task supplies once the environment exists. These launches start fresh, as
@@ -1288,8 +1288,7 @@ impl CreateReq {
 /// where version 1 carried `invocation`, `agent_kind` and
 /// `resume_template`. A fresh-checkout retry crossing that upgrade presents
 /// a version 2 identity against its version 1 reservation and is refused as
-/// a different request, never launched twice (SPEC_impl.md, "Launch-kinds
-/// reservations").
+/// a different request, never launched twice (R-Z29RZ).
 fn fresh_create_request_identity(req: &CreateReq) -> String {
     let ordinary = serde_json::to_string(&(
         "github_create_request_v2",
@@ -1519,10 +1518,10 @@ pub(crate) fn host_client(
 /// row when the body named none (see [`CreateReq::host`]).
 ///
 /// A create against a host in ANY non-connected state is a PRECONDITION
-/// FAILURE, exactly as SPEC.md's creation section demands — a visible error
+/// FAILURE, exactly as R-WN0VK demands — a visible error
 /// naming the host's state, and no session anywhere. That refusal is
 /// [`host_client`]'s, shared with the lifecycle routes on purpose:
-/// "unreachable host" is listed in SPEC.md beside "nonexistent directory"
+/// "unreachable host" is listed in R-WN0VK beside "nonexistent directory"
 /// as one of the preconditions that fail a create, and every other
 /// non-connected state is the same failure with a different cause.
 ///
@@ -1594,8 +1593,8 @@ fn create_target(
 ///
 /// BEST EFFORT for a stale claim, and deliberately not fatal: the session
 /// exists and the caller must be told about it, since reporting a create
-/// that actually succeeded as a failure is the one outcome SPEC.md's
-/// creation contract rules out. Every such failure is self-healing within
+/// that actually succeeded as a failure is the one outcome the
+/// creation contract rules out (R-TD4PH). Every such failure is self-healing within
 /// one refresh — the host has the session and will report it.
 ///
 /// References remain bound to the captured entry even if seeding fails.
@@ -1651,10 +1650,10 @@ async fn forget_session(state: &AppState, claim: &manager::SessionClaim, session
     }
 }
 
-/// `POST /api/sessions` — the creation API SPEC_impl.md calls the one true
-/// path. The UI's create dialog and any script land on the same supervisor
-/// call this reaches; there is no side door, and as of PLAN_M6.md item 5
-/// there is no argv path either.
+/// `POST /api/sessions` — the creation API, the one true path. The UI's
+/// create dialog and any script land on the same supervisor call this
+/// reaches; there is no side door, and as of PLAN_M6.md item 5 there is no
+/// argv path either.
 ///
 /// The body's `host` selects which registered host to create on, defaulting
 /// to the local row; a host that is not connected fails the create as a
@@ -1697,8 +1696,7 @@ async fn forget_session(state: &AppState, claim: &manager::SessionClaim, session
 ///
 /// The wait for the host runs under [`HOST_REPLY_BOUND`], as Rename, Delete,
 /// Stop, Restart and Replace do, so the GUI's ordered channel never holds a
-/// later click behind a host that does not answer (SPEC_impl.md, "The UI
-/// channel"). Past the bound the reply says the host timed out while the
+/// later click behind a host that does not answer (R-FECK4). Past the bound the reply says the host timed out while the
 /// create carries on in its own task; if it succeeds, the pushed session list
 /// shows the new session. A fresh GitHub checkout's clone runs in the new
 /// session's terminal after the create, so it is not part of this wait.
@@ -2111,7 +2109,7 @@ struct CreateAcceptance {
     /// The launch the user explicitly selected in the GUI for this create,
     /// or `None`. Remembered permission/trust defaults and the recent-setups
     /// history come from this and never from the supervisor's reply, which
-    /// a remote host controls (SPEC.md: only explicit GUI selections shape
+    /// a remote host controls (R-0S4WZ: only explicit GUI selections shape
     /// GUI defaults and suggestions).
     explicit_selection: Option<farhelm_proto::LaunchSelection>,
     /// The registration `explicit_selection` was compiled from, for a custom
@@ -2309,7 +2307,7 @@ pub(crate) struct CreateSpec {
     /// Such a create is user-initiated but expresses no choice of launch
     /// settings: they came from what the owning host listed, which a remote
     /// host controls. It therefore records no explicit selection, and so no
-    /// remembered defaults or recent setup (SPEC.md: only explicit GUI
+    /// remembered defaults or recent setup (R-0S4WZ: only explicit GUI
     /// selections shape GUI defaults and suggestions).
     pub(crate) settings_from_source: bool,
     /// The custom agent registration `mode` was compiled from, when this
@@ -2321,11 +2319,11 @@ pub(crate) struct CreateSpec {
     pub(crate) custom_registration: Option<crate::custom_agents::Registration>,
     /// The organizational parent a `farhelm spawn` records, forwarded to the
     /// supervisor as given. `None` for every other create: the GUI and
-    /// `farhelm agent create` record none (SPEC.md, Session list).
+    /// `farhelm agent create` record none (R-FP4NW).
     pub(crate) parent: Option<String>,
     /// The create is a `farhelm spawn` on the asking session's own host: its
     /// key is spent only while the child exists, as a spawn's key is when the
-    /// session's own supervisor answers it (SPEC.md, Agent-spawned sessions).
+    /// session's own supervisor answers it (R-76B1T).
     pub(crate) spawned: bool,
     /// The digest of an agent's request that a keyed retry is compared by on
     /// the target, instead of the resolved launch; see
@@ -2717,8 +2715,8 @@ async fn create_mode(
 
 /// Resolve what a caller asked to launch into the launch a supervisor
 /// runs: an agent type and its choices composed by this helm's catalog
-/// (`launches::compile`), or a command launch checked by SPEC.md's
-/// command-launch rules. Both refusals are the caller's to fix, so both are
+/// (`launches::compile`), or a command launch checked by the
+/// command-launch rules of `CONTRACT/session-creation.md`. Both refusals are the caller's to fix, so both are
 /// `InvalidRequest`. Incoming workspace trust is retained on the wire only
 /// for compatibility; the destination-aware composition phase supplies it
 /// from Settings after this local validation succeeds.
@@ -2790,8 +2788,8 @@ mod workspace_trust_tests {
     /// Spec: an agent's environment launch request carries the launch its card
     /// showed, including its trust choice, and speaks with the agent's origin,
     /// its direct-Allow answering any wrapper the agent supplied; a request
-    /// decoded from a client body carries neither (SPEC.md, "Agents and
-    /// environments").
+    /// decoded from a client body carries neither
+    /// (`CONTRACT/agent-cli-environments.md`).
     ///
     /// Why: the create runs minutes after the Allow, through the launcher's
     /// user path. Recomposing there would let a Settings change alter the
@@ -3063,7 +3061,7 @@ pub(crate) async fn do_stop_session(
             refuse_if_agent_running,
         )
         .await?;
-    // A stopped agent is no longer blocked on anything (SPEC.md, Status).
+    // A stopped agent is no longer blocked on anything (R-KAMR0).
     crate::attention::clear_blocked(state, key).await;
     Ok(outcome)
 }
@@ -3123,7 +3121,7 @@ pub(crate) async fn stop_session(
 /// ## Read, not operation — which is why it is not refused
 ///
 /// This is the ONE `/api/sessions/{id}` route that a non-connected host
-/// does not refuse, and the exception is SPEC.md's own: "opening such a
+/// does not refuse, and the exception is R-08DR0's own: "opening such a
 /// session shows its metadata — title, directory, last-known status —
 /// behind a clear host-unreachable notice". Refusing here would leave the
 /// UI nothing to put behind that notice. Every route that CHANGES
@@ -3356,7 +3354,7 @@ pub(crate) struct RestartReq {
 }
 
 /// `POST /api/sessions/{id}/restart` — relaunch the session's agent
-/// (SPEC.md's restart; the resume offered when opening an interrupted
+/// (R-8NVQA's restart; the resume offered when opening an interrupted
 /// session is this same operation, not a separate one).
 ///
 /// The restart fields pass through unchanged, including the refusals that
@@ -3582,7 +3580,7 @@ async fn do_restart_session_named(
         )
         .await?;
     // A restarted agent starts over, so whatever it said it was blocked on is
-    // gone with the run that said it (SPEC.md, Status).
+    // gone with the run that said it (R-KAMR0).
     crate::attention::clear_blocked(state, &store::SessionKey::new(claim.host, id)).await;
     // Cache publication is best effort; the supervisor's successful reply stands.
     record_session(state, claim, &session).await;
@@ -3650,7 +3648,7 @@ pub(crate) async fn do_rename_session(
     Ok((claim, session))
 }
 
-/// `POST /api/sessions/{id}/rename` — SPEC.md's rename verb (PLAN_M5.md
+/// `POST /api/sessions/{id}/rename` — R-6YE9T's rename verb (PLAN_M5.md
 /// item 4).
 ///
 /// The title is passed through deliberately: the supervisor is the sole
@@ -3728,7 +3726,7 @@ pub(crate) async fn rename_session(
 /// the reason only in the log, if it fails
 /// (`environment::podman::list_leftovers` and `delete_leftover`,
 /// `hosts::remove_host`). The Tensorlake settings routes that wait on
-/// Tensorlake's API use the same bound (SPEC_impl.md, "The UI channel").
+/// Tensorlake's API use the same bound (R-FECK4).
 ///
 /// So is a recipe's Delete, whose cleanup waits on Tensorlake and on container
 /// hosts: once its cleanup has started, it replies that the deletion carries
@@ -3907,8 +3905,7 @@ async fn log_late_failure(
 /// where dropping the handler is already the contract, or are GETs, which the
 /// owned group runs inline, so dropping one abandons nothing it owns.
 /// Bounding it keeps a host that never answers from holding every later
-/// command on the GUI's ordered channel behind it (SPEC_impl.md, "The UI
-/// channel").
+/// command on the GUI's ordered channel behind it (R-FECK4).
 pub(crate) async fn within_host_read_bound<T>(
     read: impl std::future::Future<Output = anyhow::Result<T>>,
 ) -> anyhow::Result<T> {
@@ -3967,8 +3964,8 @@ pub(crate) struct DeleteQuery {
 }
 
 /// `DELETE /api/sessions/{id}` — remove a session and all its stored state
-/// (SPEC.md's "delete"). The helm itself enforces nothing about liveness.
-/// SPEC.md's confirm-when-alive rule is the client's to ask; what the helm
+/// (R-K3WPG's "delete"). The helm itself enforces nothing about liveness.
+/// R-PAD9D's confirm-when-alive rule is the client's to ask; what the helm
 /// adds is the `?only_if_nothing_alive=true` / `?only_if_agent_ended=true`
 /// precondition ([`DeleteQuery`]),
 /// which the supervisor checks at the moment of deletion so a client's
@@ -3976,7 +3973,7 @@ pub(crate) struct DeleteQuery {
 /// Like `stop_session`, an ordinary success is an empty object; a delete
 /// which completed but left something the user must know about answers
 /// `{"notice": "..."}` (today a checkout it could not archive and left in
-/// place; SPEC.md "Managed checkouts"). An unknown `id` maps to 404.
+/// place; R-74JV4). An unknown `id` maps to 404.
 ///
 /// A successful delete FORGETS the session from the helm's own records
 /// before it answers ([`forget_session`]), so the merged list stops showing
@@ -3985,15 +3982,14 @@ pub(crate) struct DeleteQuery {
 /// what the removed browser suite's shared-session reset did on every test.
 ///
 /// It also clears the session's `session_seen` and
-/// `session_notification_marks` rows (SPEC_impl.md's `session_seen`
-/// paragraph and its notification storage note).
+/// `session_notification_marks` rows (R-FT2PX and R-C0QKK).
 /// These tables reference the host entry rather than its refreshable cache:
 /// cache replacement, retarget and adoption preserve them. A genuine session
 /// delete clears them explicitly on its captured entry. Best-effort like
 /// the manager-side forget below: the session is already gone on the host by
 /// this point, and refusing the whole delete over a local bookkeeping table
-/// would contradict SPEC.md's "changes ... appear in all other connected
-/// clients automatically" for the one fact — deletion — that matters most
+/// would contradict R-TD4PH (recording a result never fails the mutation)
+/// for the one fact — deletion — that matters most
 /// here.
 pub(crate) async fn delete_session(
     State(state): State<Arc<AppState>>,
@@ -4125,7 +4121,7 @@ pub(crate) async fn do_delete_session(
 }
 
 /// Session-only deletion inside a disposable environment, for an agent that
-/// runs in that same environment (SPEC.md, "Agents and environments").
+/// runs in that same environment (R-G6MD5).
 ///
 /// The caller is responsible for that pairing: the asking session lives on
 /// `key.host`, so the environment keeps at least one session and destroying
@@ -4219,14 +4215,14 @@ async fn forget_deleted_session(state: &AppState, claim: &manager::SessionClaim,
 }
 
 /// `PUT /api/sessions/{id}/seen` — record or clear this session's "last
-/// seen" activity stamp (SPEC.md, Status), the state behind the idle dot's
+/// seen" activity stamp (R-S6QD9), the state behind the idle dot's
 /// grey/blue split and the row's read/unread toggle.
 ///
 /// Deliberately NOT routed through [`route_session`], unlike every
 /// lifecycle verb above: marking a session seen is a helm-local write to
 /// `store::HelmStore::mark_seen`/`clear_seen`, with no host to ask and
 /// nothing for a down host to refuse. A session on an unreachable host is
-/// still listed and clearly marked stale (SPEC.md), and its dot still has a
+/// still listed and clearly marked stale (R-MYHGM), and its dot still has a
 /// colour — so it must still be markable. The existence check is the SAME
 /// "no host has ever reported this id" lookup [`get_session`] uses
 /// ([`resolve_owner`]) rather than a bespoke one. The resolved host scopes the
@@ -4477,7 +4473,7 @@ pub(crate) struct NotificationMarkReq {
 
 /// `PUT /api/sessions/{id}/notifications/read` — mark this session's
 /// notifications read through `through`, the write the UI issues when the
-/// bell's list closes (SPEC.md, Status).
+/// bell's list closes (R-ACM8Z).
 pub(crate) async fn mark_notifications_read(
     State(state): State<Arc<AppState>>,
     AxPath(id): AxPath<String>,
@@ -4574,7 +4570,7 @@ async fn raise_notification_marks(
 /// The body of `POST /api/sessions/{id}/replace`: an optional idempotency
 /// key, forwarded to the CREATE half of the operation (see
 /// [`do_replace_session`]), and an optional override of what that create
-/// launches — SPEC.md's "replace with".
+/// launches — R-VXX1F's "replace with".
 ///
 /// The delete half deliberately gets no key of its own: the desktop app fires one
 /// request per confirmation and never retries a replace on its own, so the
@@ -4603,7 +4599,7 @@ pub(crate) struct ReplaceReq {
     /// (`create_mode`) — and used in place of the source's live row. Four
     /// fields on it mean something DIFFERENT here than on an ordinary
     /// create, because replace-with is deliberately not an ordinary create:
-    /// it keeps the source's destination (SPEC.md, "Replace with"), so none
+    /// it keeps the source's destination (R-8885F), so none
     /// of the first three may point anywhere the source is not.
     ///
     /// - `cwd`: required as on any create body, but it must be exactly the
@@ -4614,7 +4610,7 @@ pub(crate) struct ReplaceReq {
     /// - `github_checkout`: a replacement never starts in a new managed
     ///   checkout, so any value is refused with `InvalidRequest` (400) before
     ///   routing, ahead of every other check on the body.
-    /// - `host`: replace never changes machine (SPEC.md's contrast with
+    /// - `host`: replace never changes machine (R-8885F's contrast with
     ///   clone, which is the one way to start a session elsewhere). A
     ///   `with.host` naming anything other than the SOURCE's own host (the
     ///   `claim` [`route_session`] resolved for `id`, not a live re-read of
@@ -4651,7 +4647,7 @@ pub(crate) struct ReplaceReq {
 }
 
 /// One replace: a fresh session with the source's cwd, title, and agent
-/// (SPEC.md's "replace", contrasted there with restart), then the source's
+/// (R-FHFW5's "replace", contrasted with restart), then the source's
 /// removal.
 ///
 /// ## Why create comes before delete, and the two failures are asymmetric
@@ -4700,7 +4696,7 @@ pub(crate) struct ReplaceReq {
 ///
 /// `with` (see [`ReplaceReq::with`]) overrides WHAT the create half
 /// launches — title, agent or command, prompt, dimensions — never WHERE
-/// (SPEC.md, "Replace with"): the source's own host and connection (`claim`
+/// (R-8885F): the source's own host and connection (`claim`
 /// below) are used for both the create and the delete regardless of `with`,
 /// and the replacement starts in the source's own folder. Each way of asking
 /// for somewhere else is refused before either mutation runs: a
@@ -4728,7 +4724,7 @@ pub(crate) async fn do_replace_session(
                 .and_then(|row| row.kind.environment_view(row))
             {
                 // The environment's supervisor refuses every new session once
-                // a Delete sealed it (SPEC.md, "Sandbox sessions"): the user's
+                // a Delete sealed it (R-SQ92G): the user's
                 // Delete of the source got there first and took the last
                 // session, so the environment is about to be destroyed.
                 if crate::error_kind(&error) == ErrorKind::Sealed {
@@ -4783,8 +4779,8 @@ async fn replace_session_inner(
     let mut with = with;
     let with_mode = match with.as_mut() {
         Some(with) => {
-            // Replace with keeps the source's destination (SPEC.md,
-            // "Replace with" and "Managed checkouts"), so a body asking for a
+            // Replace with keeps the source's destination (R-8885F,
+            // R-J31VM), so a body asking for a
             // new managed checkout is not a replace at all. Refused first and
             // without routing: the field alone decides it, whatever else the
             // body says, and silently dropping it would launch in a folder the
@@ -4813,7 +4809,7 @@ async fn replace_session_inner(
         )));
     }
     let (claim, client) = route_session(state, key).await?;
-    // "Replace with" keeps the source's own host — SPEC.md draws this line
+    // "Replace with" keeps the source's own host — R-8885F draws this line
     // explicitly, since clone already exists for "start this elsewhere".
     // Checked against the CLAIM (the connection this whole operation is
     // pinned to), not any live-read row, and BEFORE the live read below:
@@ -4896,9 +4892,9 @@ async fn replace_session_inner(
     let conversation = with.as_mut().and_then(|body| body.conversation.take());
     // An initial prompt is only ever the user's explicit entry in a "replace
     // with" body, sent in the same body an ordinary create sends
-    // (`SPEC_impl.md`, "Launch templates"). A plain Replace has none: the
+    // (R-2MM5W). A plain Replace has none: the
     // source's first message is not part of its stored launch, and Replace
-    // never sends it again (SPEC.md's initial-prompt rules).
+    // never sends it again (R-P62NG).
     // `do_create_session` validates it against the launch mode.
     let prompt = with.as_mut().and_then(|body| body.prompt.take());
     let (mode, custom_registration, cwd, title, cols, rows) = match (with, with_mode) {
@@ -5038,8 +5034,8 @@ async fn finish_replacement(
     };
     // Replace keeps the source's folder, so the replacement normally keeps
     // the source's checkout referenced and this delete releases nothing. Its
-    // notice is still the host's answer to a Delete, and SPEC.md ("Managed
-    // checkouts") shows a checkout notice wherever a Delete's result is
+    // notice is still the host's answer to a Delete, and R-74JV4
+    // shows a checkout notice wherever a Delete's result is
     // shown, so whatever the host reports is passed on rather than assumed
     // away.
     let delete_notice = match client.delete_session_with(id, guard).await {
@@ -5053,8 +5049,8 @@ async fn finish_replacement(
         }
         // In a disposable environment the user's own Delete of the source can
         // land between Replace's create and this removal: the replacement
-        // was counted there, so that Delete removed only the source (SPEC.md,
-        // "Sandbox sessions"). The source is gone and the replacement lives,
+        // was counted there, so that Delete removed only the source
+        // (R-SQ92G). The source is gone and the replacement lives,
         // which is what Replace set out to do.
         Err(delete_error)
             if crate::error_kind_is_a_supervisor_reply(&delete_error)
@@ -5128,10 +5124,10 @@ pub(crate) struct Replaced {
 }
 
 /// `POST /api/sessions/{id}/replace` — recreate `id` under a brand-new id on
-/// the same host, then remove `id` (SPEC.md's "replace"). Absent `with`,
+/// the same host, then remove `id` (R-FHFW5's "replace"). Absent `with`,
 /// the replacement carries the same directory, title, and agent as `id`; a
 /// present `with` overrides the title and launch instead, while the host and
-/// directory stay `id`'s own (SPEC.md's "replace with").
+/// directory stay `id`'s own (R-8885F's "replace with").
 /// See [`do_replace_session`] for the operation and its failure rule.
 pub(crate) async fn replace_session(
     State(state): State<Arc<AppState>>,

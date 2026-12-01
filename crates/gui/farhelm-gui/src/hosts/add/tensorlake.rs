@@ -1,7 +1,7 @@
 //! Add host's Tensorlake sandbox: the body Add host shows once its host kind is "Tensorlake sandbox", with the Name and
 //! Recipe of the sandbox to create.
 //!
-//! SPEC.md, "Topology" (adding a Tensorlake host). Ported from the old app's `TensorlakeAddDialog`
+//! `CONTRACT/tensorlake-hosts.md` (adding a Tensorlake host). Ported from the old app's `TensorlakeAddDialog`
 //! (`tensorlake/add_host.rs` at reference commit `24bc0580`) and the `.add-tensorlake-*` rules in `app.css`. Here's the
 //! TLDR of its rules:
 //!

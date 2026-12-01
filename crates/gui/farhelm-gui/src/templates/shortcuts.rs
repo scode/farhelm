@@ -1,17 +1,17 @@
 //! The ⚡ mark and the number keys: which template holds them, how a change is written, and how the Templates list
 //! words them.
 //!
-//! SPEC.md, "Quick launch" and "Template number shortcuts". Both are shared preferences on the helm, not template
-//! fields: the mark is one nullable template name (`quick_launch_template`), the keys one map from a digit to a template
-//! name (`template_shortcuts`). Ported from the old app's `list/templates.rs` (`bind_number`, `NumberShortcutMenu` and
-//! the bolt's and key's hover help) at reference commit `24bc0580`.
+//! R-KXXMT and R-8J3MK. Both are shared preferences on the helm, not template fields: the mark is one nullable template
+//! name (`quick_launch_template`), the keys one map from a digit to a template name (`template_shortcuts`). Ported from
+//! the old app's `list/templates.rs` (`bind_number`, `NumberShortcutMenu` and the bolt's and key's hover help) at
+//! reference commit `24bc0580`.
 //!
-//! Here's the TLDR of the write rules, which SPEC.md's "One GUI at a time" confirmed on 2026-10-21:
+//! Here's the TLDR of the write rules, which R-EJJ1R and R-TSDZ2 state (maintainer-confirmed on 2026-10-21):
 //!
 //! - **The mark** is written as the name it now holds, or `null` to clear it, and only when the store does not already
 //!   say so: a click meant to mark a template an agent has just marked writes nothing.
 //! - **The keys** are written as the whole map, built from the map the store holds at the moment of the click, so a
-//!   concurrent change to another key can be lost, which SPEC.md accepts ("a GUI save, which re-reads the bindings
+//!   concurrent change to another key can be lost, which R-8J3MK accepts ("a GUI save, which re-reads the bindings
 //!   first, can undo an agent's or the command line's binding change that lands between that read and its write").
 //!   The store is that re-read: it holds what the helm pushed last, and the channel delivers a change before the reply
 //!   of anything sent after it.
@@ -33,7 +33,7 @@ use crate::host_text::{HostSentence, HostText};
 use crate::operations::Command;
 use crate::session;
 
-/// The ten keys, in the order the menu offers them: 1 to 9, then 0 (SPEC.md: "one of ten shared keys, 1–9 then 0").
+/// The ten keys, in the order the menu offers them: 1 to 9, then 0 (R-Q0EMW: "one of ten shared number keys (1–9, 0)").
 pub const KEYS: [&str; 10] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"];
 
 /// The mark and the keys as the store holds them now.
@@ -101,8 +101,8 @@ impl Bindings {
     }
 
     /// The map after giving `name` the key `key` (or none): the key `name` held is freed, and `key` moves to `name`
-    /// from whichever template held it (SPEC.md: "choosing one moves it"; "A template has at most one key and each key
-    /// has at most one template").
+    /// from whichever template held it (R-JPF35: "choosing moves the key"; R-W02KS: "A template has at most one number
+    /// key and each key at most one template").
     pub fn keys_with(&self, name: &str, key: Option<&str>) -> BTreeMap<String, String> {
         let mut keys: BTreeMap<String, String> = self
             .keys
@@ -141,7 +141,7 @@ impl Unread {
 }
 
 /// The number keys after a rename of `old` to `new`: every key `old` held is held by `new` instead, and nothing else
-/// changes (SPEC.md: "Rename keeps a key"; the old app's `rename_number_binding`).
+/// changes (R-NE523: "Renaming a template keeps its key"; the old app's `rename_number_binding`).
 pub fn keys_renamed(
     keys: &BTreeMap<String, String>,
     old: &str,
@@ -156,10 +156,10 @@ pub fn keys_renamed(
 }
 
 /// What a click on `name`'s bolt writes, given whether the bolt was drawn lit when the user clicked it and what the
-/// store holds now: `Some(new mark)` to write, or `None` when the store already says what the click asks for. The intent
-/// comes from the drawn bolt, never from the store at the moment the click is handled, so a click meant to mark a
-/// template an agent has just marked writes nothing rather than clearing that mark (SPEC.md, "One GUI at a time": "A
-/// GUI write must not undo a change an agent or the command line made").
+/// store holds now: `Some(new mark)` to write, or `None` when the store already says what the click asks for. The
+/// intent comes from the drawn bolt, never from the store at the moment the click is handled, so a click meant to mark
+/// a template an agent has just marked writes nothing rather than clearing that mark (R-EJJ1R: "A GUI write must not
+/// undo a change an agent or the command line made").
 pub fn mark_write<'a>(
     name: &'a str,
     was_lit: bool,

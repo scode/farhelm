@@ -76,7 +76,7 @@ impl Render for Field {
 
 /// Why this matters: an editor keeps its draft in step with the field from the field's change events, and saves on
 /// Enter; with neither reported, the Rename editor could not mark its draft touched or submit from the keyboard
-/// (SPEC_impl.md, "Drafts"). A value the editor itself puts into the field (a rename the helm pushes) must not count as
+/// (R-67WK1). A value the editor itself puts into the field (a rename the helm pushes) must not count as
 /// the user's edit, or following a push would mark the draft touched and stop it following.
 ///
 /// Specification: each typed character reports one `Changed`; `set_text` reports nothing, also for a value holding a
@@ -136,7 +136,7 @@ fn growing_box(window: &mut Window, cx: &mut gpui::App) -> TextInputState {
 }
 
 /// The growing box holds multi-line text (a launch's first message, a template's prompt), so Enter must type a line
-/// break rather than submit, as the old `<textarea>` did, and a tab in the value must stay in it (SPEC.md: "Newline and
+/// break rather than submit, as the old `<textarea>` did, and a tab in the value must stay in it (R-FFS9P: "Newline and
 /// tab remain editable"); Tab itself moves focus on, as it did out of the old textarea, or a keyboard user could not
 /// leave the box. Specified: typing a letter, Enter and a letter gives a two-line value reported as three edits and no
 /// submission; a value set with a tab keeps it, and Tab then leaves it unchanged and moves focus to the next field.
@@ -210,12 +210,12 @@ fn a_masked_input_holds_what_was_typed_and_paints_none_of_it(cx: &mut TestAppCon
     );
 }
 
-/// SPEC.md's multi-line boxes have no resize corner any more (decided by the maintainer on 2026-11-13): they grow with
-/// their text up to a cap and then scroll, so a long prompt neither hides behind a fixed box nor pushes a dialog's
-/// answers off the window. Specified: the box starts at its rows; five lines make it taller; it is still growing one
-/// line short of the cap and stops at the cap's twelve lines, and thirty lines leave it at that height. (Line breaks
-/// set the rows here, not wrapping, so the test context's stand-in text system measures the same as the real one; the
-/// golden shows real wrapping.)
+/// R-FFS9P's and R-EJHF8's multi-line boxes have no resize corner any more (decided by the maintainer on 2026-11-13):
+/// they grow with their text up to a cap and then scroll, so a long prompt neither hides behind a fixed box nor pushes
+/// a dialog's answers off the window. Specified: the box starts at its rows; five lines make it taller; it is still
+/// growing one line short of the cap and stops at the cap's twelve lines, and thirty lines leave it at that height.
+/// (Line breaks set the rows here, not wrapping, so the test context's stand-in text system measures the same as the
+/// real one; the golden shows real wrapping.)
 #[gpui::test]
 fn a_growing_box_grows_with_its_lines_up_to_its_cap(cx: &mut TestAppContext) {
     let (cx, fields) = open_fields(cx, &[("box", growing_box)]);
@@ -295,7 +295,7 @@ fn take(cx: &mut VisualTestContext, field: &gpui::Entity<Field>) -> (String, Vec
     })
 }
 
-/// Why this matters: SPEC.md refuses a supplied session title that holds a newline, and the refusal belongs to the
+/// Why this matters: R-EGXWB refuses a supplied session title that holds a newline, and the refusal belongs to the
 /// supervisor. A field that quietly dropped a pasted line break would save "fixbug" for a pasted "fix\nbug": a title
 /// the user never typed, saved without a word, which is what the old Rename field's textarea existed to prevent. The
 /// old field also stayed one row tall on purpose, rather than growing to show the pasted lines.
@@ -410,7 +410,7 @@ fn typing_enter_in_the_field_that_keeps_line_breaks_submits_and_inserts_nothing(
 // ---- A held Enter ---------------------------------------------------------------------------------------------------
 
 /// Why this matters: Kit's field submits on every auto-repeat of a held Enter, and an owner whose main action must run
-/// once per press (SPEC.md for the launcher: "A held Enter never launches") can tell a repeat from a press only by what
+/// once per press (R-9RDJC for the launcher: "A held Enter never launches") can tell a repeat from a press only by what
 /// the event says. A flag read from the wrong key-down would launch on a repeat or drop a real press.
 ///
 /// Specification: in the single-line field and in the field that keeps line breaks, a fresh Enter reports
@@ -658,7 +658,7 @@ fn clipboard_arrives(cx: &mut VisualTestContext) -> usize {
 
 /// Why this matters: on Wayland another program's clipboard arrives through a pipe that program writes when it gets
 /// around to it, and a text field used to wait for it on the window's own thread, so a slow or hung program froze
-/// the whole window for up to four seconds per paste (SPEC.md, "Terminal experience": Farhelm stays responsive
+/// the whole window for up to four seconds per paste (R-4YZ96: Farhelm stays responsive
 /// during clipboard operations). The vendored GPUI's synchronous read now gives nothing for another program's
 /// clipboard, and the field's paste must then take the async read rather than paste nothing. Both ways a user pastes
 /// into a field reach that path: the keyboard's shortcut, and the Edit menu's Paste, which the field hands to Kit.
@@ -717,7 +717,7 @@ fn a_paste_waits_for_another_programs_clipboard_from_the_keyboard_and_the_menu(
 /// for Farhelm's fields on the path a Wayland paste now always takes.
 ///
 /// The same Kit check drops the second of two pastes made before the first one's text arrives (both were aimed at the
-/// field as it was, and the first one changed it), so a held or doubled Ctrl+V pastes once; SPEC.md says so.
+/// field as it was, and the first one changed it), so a held or doubled Ctrl+V pastes once; R-5W6NH says so.
 ///
 /// Specification: with another program holding the clipboard, a paste into a field that holds "ab", followed before
 /// the contents arrive by typing "c", by moving the cursor left, by focusing the other field, or by pasting again,
@@ -954,7 +954,7 @@ fn text_of(cx: &mut VisualTestContext, state: &TextInputState) -> String {
     cx.update(|_, cx| state.text(cx).to_string())
 }
 
-/// SPEC.md: a launcher text field "starts a sequence only when no text is selected; with a selection it keeps Cut". On
+/// R-NJ651: a launcher text field "starts a sequence only when no text is selected; with a selection it keeps Cut". On
 /// a Mac the prefix is Cmd+X, Kit's Cut, so the rule must hold at Kit's Cut action, which this build's own keys cannot
 /// reach on Linux. Specified, by the Mac rule: with nothing selected, Kit's Cut runs the handler once and leaves `ab`;
 /// with the text selected (Select All), Cut cuts it and the handler does not run.

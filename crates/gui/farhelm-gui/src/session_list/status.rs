@@ -2,29 +2,29 @@
 //! nothing for a status nobody has classified yet.
 //!
 //! Ported from the old app's `status.rs` (`status_badge`) and the stylesheet's `.status-badge` and `.status-dot` rules
-//! at the reference commit. SPEC.md, "Status", is the rule set. A live session draws only a mark, because a word per row
-//! would crowd the sidebar; its shape and color together say which status it is (running a filled circle, waiting a
-//! triangle, idle with new output a filled diamond, plain idle a ring), so the list can be read without telling hues
-//! apart. The word still reaches assistive technology, through the row's description. An ended session keeps its words
-//! visible instead (an exit code, a stop annotation, a launch failure's detail are facts a mark cannot carry), on a line
-//! of their own under the title. `Unknown` is plumbing, not a status, and draws nothing at all.
+//! at the reference commit. CONTRACT/session-status-row.md is the rule set. A live session draws only a mark, because a
+//! word per row would crowd the sidebar; its shape and color together say which status it is (running a filled circle,
+//! waiting a triangle, idle with new output a filled diamond, plain idle a ring), so the list can be read without
+//! telling hues apart. The word still reaches assistive technology, through the row's description. An ended session
+//! keeps its words visible instead (an exit code, a stop annotation, a launch failure's detail are facts a mark cannot
+//! carry), on a line of their own under the title. `Unknown` is plumbing, not a status, and draws nothing at all.
 //!
 //! A compact row has no line to spare, so there an ended status is a mark too, one shape per way a session ends
 //! ([`EndedGlyph`]: stopped, exited, interrupted, error), with the complete wording as its words and hover help; and a
-//! stale row's cause becomes a clock after the title ([`stale_mark_color`]). SPEC.md, "Status": those details "remain in
-//! accessible text and tooltips without expanding the row".
+//! stale row's cause becomes a clock after the title ([`stale_mark_color`]). R-FPF2W: those details "stay in accessible
+//! text and tooltips without expanding the row".
 //!
 //! The running mark pulses ([`pulses`]): its opacity steps down to a shallow minimum and back every two seconds
 //! ([`pulse_opacity`]), at the ticker's shared pulse phase, so every running dot in the list steps together. The pulse
 //! is a claim about the present, so a running session on a host that is not connected draws a grey, still mark, as
-//! SPEC.md asks.
+//! R-XV0HA asks.
 //!
 //! A session on a host the helm cannot reach (a stale row) keeps its last-known status and also says why it is only
 //! last-known: a neutral cause such as `Waiting for supervisor` or `Host needs update` ([`stale_cause`]), from the
-//! host's connection state and from whether the host list was read at all. SPEC.md, "Session list": such sessions stay
-//! in the list "with a neutral cause mark ... rather than vanishing". Ported from the old app's
-//! `hosts::session_unavailable_cause`. The cause is the app's own wording, never the host's: retry counts and the
-//! transport's error text belong to the session view's card, so a cause stays put while the helm keeps retrying.
+//! host's connection state and from whether the host list was read at all. R-MYHGM: such sessions stay listed "with a
+//! neutral cause mark, rather than vanishing". Ported from the old app's `hosts::session_unavailable_cause`. The cause
+//! is the app's own wording, never the host's: retry counts and the transport's error text belong to the session view's
+//! card, so a cause stays put while the helm keeps retrying.
 //!
 //! Other surfaces show the same badge ([`badge`]): the quick switcher, the menu header and the session pane's details
 //! bar. The bar keeps an ended status on one line and cuts it short, which a wrapping sentence cannot do, so it lays out
@@ -130,7 +130,7 @@ impl Live {
 
     /// The mark's color on a row: its status color, except that on the selected row every mark turns `--on-fill`
     /// (the status hues are not calibrated against the solid selection), and that a row on a host that is not
-    /// connected (`stale`) is grey whatever its status says. SPEC.md, "Status": a cached status is no longer evidence
+    /// connected (`stale`) is grey whatever its status says. R-XV0HA: a cached status is no longer evidence
     /// for any live color, so such a session "shows a grey, still dot" (the old sheet's `.session-row.stale
     /// .status-dot`, `--fg-2`). The shape stays, so the last-known status is still there to read.
     pub(crate) fn mark_color(self, palette: &Palette, selected: bool, stale: bool) -> Token {
@@ -218,9 +218,10 @@ impl Ended {
 }
 
 /// The mark a compact row draws in its status column for an ended session, in place of the live dot: the old
-/// `EndedStatusIcon`'s four shapes. SPEC.md, "Status": "Compact mode uses distinct stopped, exited, interrupted, and error
-/// icons". Stopped is not a status of its own (a user's Stop yields an exit with an annotation), so it is told apart from
-/// a plain exit by the annotation alone, as the old row did: either of the two stop annotations the supervisor writes.
+/// `EndedStatusIcon`'s four shapes. R-FPF2W: compact mode's icons "are distinct for stopped, exited, interrupted and
+/// error". Stopped is not a status of its own (a user's Stop yields an exit with an annotation), so it is told apart
+/// from a plain exit by the annotation alone, as the old row did: either of the two stop annotations the supervisor
+/// writes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum EndedGlyph {
     Stopped,
@@ -329,7 +330,7 @@ pub(crate) fn live(row: &SessionRow) -> Option<Live> {
 
 /// Whether the session has output nobody has looked at: its latest activity is newer than the stamp the helm recorded
 /// the last time a client had it open, or nothing is recorded at all (never opened, or marked unread). Muted work
-/// stays out of the unseen state on every surface. SPEC.md, "Status".
+/// stays out of the unseen state on every surface (R-EYMQM).
 pub(crate) fn unseen(row: &SessionRow) -> bool {
     !muted(row)
         && row
@@ -349,7 +350,7 @@ pub(crate) fn badge(row: &SessionRow, id: SharedString) -> Option<Badge> {
 }
 
 /// What `row`'s status shows in its sidebar row: [`badge`], except that an exit with no code says so,
-/// `Exited (code unknown)`. SPEC.md, "Status": an exit the supervisor did not witness shows "an explicit unknown
+/// `Exited (code unknown)`. R-RSKP3: an exit the supervisor did not witness shows "an explicit unknown
 /// otherwise — never a guess", and the row is where the complete ended wording lives; the old app made that change on
 /// the sidebar alone (`rows::session_row_detail`) and kept plain `Exited` in its summary card and menu header.
 pub(crate) fn row_badge(row: &SessionRow, id: SharedString) -> Option<Badge> {

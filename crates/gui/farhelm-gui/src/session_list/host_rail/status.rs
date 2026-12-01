@@ -1,7 +1,7 @@
 //! Host status on the rail: what an avatar draws over its host's mark and adds to its name, and the `↑` the Hosts
 //! control carries while some avatar shows an update.
 //!
-//! SPEC.md, "Session list" (per-host connection state on the rail, the Hosts control's `↑`). Ported from the old app's
+//! R-CF9KE (per-host connection state on the rail) and R-8NRSF (the Hosts control's `↑`). Ported from the old app's
 //! `hosts.rs` (`rail_presentation`, `HostRailAvatar`), `hosts/updates.rs` (`HostUpdates::toggle_label`), the Hosts
 //! toggle in `list/view.rs`, and the stylesheet's `.host-rail-state`, `.host-rail-update`, `.host-rail-attention`,
 //! `.hosts-toggle-update` and progress-ring rules, at reference commit `24bc0580`.

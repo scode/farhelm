@@ -1,14 +1,14 @@
 //! A session's plain Restart: whether it is offered and why not, whether it asks, what the question says, the consent
 //! the request carries, and how its wait and its refusal show.
 //!
-//! SPEC.md, "Lifecycle operations": Restart relaunches the agent in the same directory and resumes the session's own
-//! conversation; it is offered only when Farhelm can resume it, and is unavailable rather than starting fresh
-//! otherwise. Ported from the old app's `restart_consequence`, `restart_prompt_stops_agent` (`status.rs`), the header's
-//! Restart button, `direct_restart_stops_agent`, `offer_clause`, `feedback_note`, `not_captured_clause` and
-//! `restart_button_label` (`session_view.rs`), and `restart_session` (`api.rs`) at the reference commit. The old row
-//! menu had no Restart, and neither does this app's: the open session's header and its interrupted card offer it for one
-//! session, and the marked bar's Restart/Replace (`super::bulk`) sends it for each marked session that can resume.
-//! Here's the TLDR of the rules:
+//! R-75ND8, R-3XDE5: Restart relaunches the agent in the same directory and resumes the session's own conversation; it
+//! is offered only when Farhelm can resume it, and is unavailable rather than starting fresh otherwise. Ported from the
+//! old app's `restart_consequence`, `restart_prompt_stops_agent` (`status.rs`), the header's Restart button,
+//! `direct_restart_stops_agent`, `offer_clause`, `feedback_note`, `not_captured_clause` and `restart_button_label`
+//! (`session_view.rs`), and `restart_session` (`api.rs`) at the reference commit. The old row menu had no Restart, and
+//! neither does this app's: the open session's header and its interrupted card offer it for one session, and the marked
+//! bar's Restart/Replace (`super::bulk`) sends it for each marked session that can resume. Here's the TLDR of the
+//! rules:
 //!
 //! - **Offered only when the conversation can be resumed.** The session's `restart_offer` (the supervisor's, never
 //!   re-derived here) decides. When it is not Resume, the header still draws Restart, greyed but focusable, and its
@@ -19,8 +19,8 @@
 //! - **The consent is what the user was shown.** The question opens only on a working agent and says it is stopped
 //!   first, so a confirmed question authorizes that; a click that asked nothing authorizes it only when Skip session
 //!   confirmations let a working agent go ahead unasked. The supervisor refuses a restart of a working agent without
-//!   that consent, so an agent that turned working after the click is refused rather than stopped unconfirmed (SPEC.md,
-//!   "Confirmed 2026-10-01").
+//!   that consent, so an agent that turned working after the click is refused rather than stopped unconfirmed
+//!   (R-9BG71).
 //! - **A host change comes first.** Restart waits for one ([`super::menu::launch_wait`]).
 //! - **A long wait says so, as Replace's does.** After two seconds the open session's header and the session's row show
 //!   "Restarting on <host>… <n> s" ([`super::outcome`]'s clock, shared with Replace's, and its
@@ -55,7 +55,7 @@ pub(crate) fn offered(row: &SessionRow) -> bool {
 }
 
 /// Restart's accessible name for `offer`: the offer rather than the action, because "Restart" alone would leave the
-/// user guessing whether the conversation survives, which SPEC.md requires an honest answer to before the click.
+/// user guessing whether the conversation survives, which R-3XDE5 requires an honest answer to before the click.
 pub(crate) fn offer_label(offer: RestartOffer) -> &'static str {
     if offer.can_restart() {
         "Resume conversation"
@@ -112,7 +112,7 @@ fn offer_continuation(sentence: HostSentence, row: &SessionRow, menu: bool) -> H
 }
 
 /// Whether a restart resumes the conversation, and why not when it cannot, as one clause without its period. Every
-/// unavailable clause names Replace, since SPEC.md makes Replace the way such a session starts over. No "Restart is
+/// unavailable clause names Replace, since R-3XDE5 makes Replace the way such a session starts over. No "Restart is
 /// unavailable" here: the accessible name says so, and the hover help joins the two. The interrupted card's text
 /// (`session_pane/card.rs`) is built from the same clause, so the card and the hover help cannot drift apart.
 pub(crate) fn offer_clause(
@@ -216,7 +216,7 @@ pub(crate) fn append_restart_blocker(
 
 /// The invitation to send feedback when an uncaptured conversation's Restart never arrives, after the explanation's own
 /// period; empty for every other offer. The app cannot tell a report still coming from one that never will, so it says
-/// what normally happens and asks to hear about it when that is wrong (SPEC.md, "Terminal experience").
+/// what normally happens and asks to hear about it when that is wrong (R-1DHJ0).
 pub(crate) fn feedback_note(info: &SessionInfo, ended: bool) -> &'static str {
     if info.agent_kind.offers_persistent_hooks()
         && info.persistent_hook_setup != farhelm_proto::PersistentHookSetup::Installed
@@ -498,7 +498,7 @@ mod tests {
         assert!(hover_help(&row).contains("after your first prompt"));
     }
 
-    /// SPEC.md: a working agent's Restart confirms, and an idle, waiting or unknown one does not, "because a prompt
+    /// R-ZHVGQ: a working agent's Restart confirms, and an idle, waiting or unknown one does not, "because a prompt
     /// shown on every live agent gets clicked through unread"; and a skipped question carries consent only for what
     /// the click showed working. Specified: only Running asks with confirmations on; nothing asks with them skipped;
     /// a click that asked nothing consents only when skipped on a Running agent.

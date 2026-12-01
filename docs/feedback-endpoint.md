@@ -6,8 +6,8 @@ which is the agreed behavior.
 
 The app's dialog sends through the helm to `https://farhelm.io/api/feedback`. That URL is a Vercel function in the docs
 website's project (`website/api/feedback.js`, logic in `website/feedback/handler.js`). For every accepted submission it
-creates one issue in a private GitHub repository that serves as the inbox. SPEC.md's Feedback section says what the user
-sees; SPEC_impl.md's "Feedback forwarding" records why it is built this way.
+creates one issue in a private GitHub repository that serves as the inbox. `CONTRACT/feedback-announcements-help.md`
+says what the user sees; the endpoint's rules in `website/CONTRACT.md` record why it is built this way.
 
 ## What the function assumes about the Vercel project
 

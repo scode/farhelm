@@ -1,15 +1,15 @@
 //! Bulk marking: Shift-click, Shift-drag and Cmd-click (Ctrl-click on Linux) mark sessions without opening them, and
 //! the heading's bar acts on the marked sessions that are shown.
 //!
-//! SPEC.md, "Session list" (the marks paragraphs). Ported from the old app's `list/marking.rs` (`Gesture`, `mark`,
-//! `effective`, `MetadataAction`, `admitted_targets`, `MarkedBar`) at reference commit `24bc0580`. Here's the TLDR of
-//! its rules:
+//! CONTRACT/session-list.md (its "Marking rows" and marked-bar rules). Ported from the old app's `list/marking.rs`
+//! (`Gesture`, `mark`, `effective`, `MetadataAction`, `admitted_targets`, `MarkedBar`) at reference commit `24bc0580`.
+//! Here's the TLDR of its rules:
 //!
 //! - **Gestures.** Shift-click marks the range from the open session to the clicked row in the order the list shows
 //!   (pins first, as the order hold keeps it) and replaces every earlier mark; with the open session not shown, it
 //!   marks only the clicked row. Cmd-click or Ctrl-click toggles one row, the open one included;
 //!   [`Gesture::from_modifiers`] takes either key on every platform, but on macOS the platform layer turns a Ctrl-click
-//!   into a secondary click before it reaches the row, so there Cmd-click is the toggle, as SPEC.md now says.
+//!   into a secondary click before it reaches the row, so there Cmd-click is the toggle, as R-XMZWD now says.
 //!   Shift wins when both are held, and Alt changes nothing. Shift-drag takes the start row as the range anchor and
 //!   reuses the grip's drag owner ([`super::pin_drag`]). A plain click opens the session and clears every mark.
 //!   Marking never changes which session is open. Only the row's open control reads a gesture: its menu button, its
@@ -389,8 +389,8 @@ pub(super) struct Offer {
 }
 
 /// What one frame shows of `marks` over `listed`, the rows the list shows in their order ([`Projection`]). The list
-/// projects nothing while marks do not count (the Hosts panel shows, or its listing is not available: SPEC.md, "failed
-/// listings expose no targets"); the stored marks are kept either way.
+/// projects nothing while marks do not count (the Hosts panel shows, or its listing is not available: R-PTEYX, "a
+/// failed listing exposes no targets"); the stored marks are kept either way.
 pub(super) fn project(listed: &[Listed], marks: &Marks) -> Projection {
     let displayed: Vec<&str> = listed.iter().map(|session| session.key).collect();
     let shown = effective(&displayed, marks);
@@ -446,7 +446,7 @@ pub(super) struct Kept {
     /// Where the ⋯ was last drawn. It refers to the element weakly, so a toggle no longer drawn opens nothing.
     anchor: Option<Anchor>,
     /// What the last frame projected, or `None` when marks did not count in it: the Hosts panel showed, or the listing
-    /// was not available. A failed read keeps its rows on screen (the list's module docs), but SPEC.md has it expose
+    /// was not available. A failed read keeps its rows on screen (the list's module docs), but R-PTEYX has it expose
     /// no targets, so no gesture marks over it.
     projection: Option<Projection>,
     /// Whether the marked menu last opened was a right press's, which offers the lifecycle actions too: the list then
@@ -663,7 +663,7 @@ impl SessionList {
     }
 
     /// Escape reached the list's column: clear the marks as Clear does, focus handback included, and let the key go on
-    /// to the window's own Escape (SPEC.md: Escape clears marks "without preventing default handling"). Anything that
+    /// to the window's own Escape (R-14JB5: Escape clears marks "without preventing default handling"). Anything that
     /// owns Escape inside the column (an inline question) takes it before it gets here, and layers and the terminal are
     /// outside the column.
     pub(super) fn escape_in_list(&mut self, cx: &mut Context<Self>) {
@@ -936,7 +936,7 @@ impl SessionList {
     /// It is anchored to the row's ⋯ button, so it closes with that row, and it is recorded as that row's open menu,
     /// so the button shows it open, a click on the button closes it rather than stacking the row's own menu on it, and
     /// the next right press closes it as it closes any row menu. Closing it returns focus where it was before the press
-    /// or the key (SPEC.md, "Keyboard focus": a right press moves no focus, so that is usually the terminal). So do the
+    /// or the key (R-WRNKE: a right press moves no focus, so that is usually the terminal). So do the
     /// dialogs its items open, the bulk Stop or Delete question and Move to group's New group…, however they close
     /// without going ahead: the menu closes before they open, which puts focus back there, and they return to it,
     /// where the same dialogs opened from the bar return to the bar's ⋯ ([`super::bulk`]). Nothing opens for a row the

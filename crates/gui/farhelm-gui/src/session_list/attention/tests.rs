@@ -354,14 +354,14 @@ fn auto_on_write() -> (Method, String, Value) {
 
 // ---- Classification, as pure functions -------------------------------------------------------------------------------
 
-/// Why this matters: a host has one reason to be in the list, and SPEC.md fixes which wins ("Live setup, update or
-/// uninstall progress takes precedence over a problem, which takes precedence over an available update") and the order
-/// ("Problems appear first, then working hosts, then updates, in rail order within each group"), so a host whose Update
+/// Why this matters: a host has one reason to be in the list, and R-2CZJV fixes which wins (live setup, update or
+/// uninstall progress in preference to a problem, and a problem in preference to an available update) and R-8VXDR the
+/// order (problems first, then working hosts, then updates, in rail order within each group), so a host whose Update
 /// loses its connection stays one working row instead of jumping groups. Specified: over a registry listing an optional
-/// update, a working host that is also unreachable and warned, a problem host with an update badge, a host with
-/// nothing to say, a required update and a second problem, the rows are the two problems, then the working host, then
-/// the two updates, each group in registry order; the working row is "Setting up" with its steps, the problem with an
-/// update is a problem, and the idle host has no row.
+/// update, a working host that is also unreachable and warned, a problem host with an update badge, a host with nothing
+/// to say, a required update and a second problem, the rows are the two problems, then the working host, then the two
+/// updates, each group in registry order; the working row is "Setting up" with its steps, the problem with an update is
+/// a problem, and the idle host has no row.
 #[test]
 fn rows_group_problems_then_work_then_updates_in_registry_order() {
     let steps = Steps {
@@ -415,12 +415,12 @@ fn rows_group_problems_then_work_then_updates_in_registry_order() {
     );
 }
 
-/// Why this matters: a problem row's words are all the list says about what is wrong, and SPEC.md names the problems
-/// and the hosts that need no row ("Connecting, a connected current host, a usable connected host running a newer
-/// build"); a lower protocol whose Update is on offer is an update row, not a problem, while one without an Update is a
-/// problem, and a higher protocol is always one. Specified: the words for each phase that waits for someone, both skews,
-/// the warning alone and after a phase's words, and no words for connecting, connected, newer and an offered required
-/// update.
+/// Why this matters: a problem row's words are all the list says about what is wrong, and R-JPHQX and R-9Z36J name the
+/// problems and the hosts that need no row ("Connecting, a connected current host, a usable connected host running a
+/// newer build"); a lower protocol whose Update is on offer is an update row, not a problem, while one without an
+/// Update is a problem, and a higher protocol is always one. Specified: the words for each phase that waits for
+/// someone, both skews, the warning alone and after a phase's words, and no words for connecting, connected, newer and
+/// an offered required update.
 #[test]
 fn each_problem_has_its_words_and_healthy_hosts_have_none() {
     let words = |state: HostStateView, status: HostStatus| {
@@ -649,11 +649,11 @@ fn credentials_and_tunnels_join_a_rows_words() {
     );
 }
 
-/// Why this matters: SPEC.md: "A close control dismisses only the optional Update rows; required updates, problems and
-/// working hosts cannot be dismissed", and the reminders stay hidden "until a host outside the dismissed update set
-/// gains an update". Specified: dismissed, an optional update has no row while a required one, a problem with an update
-/// and a working host keep theirs; a dismissal of hosts 2 and 3 ends when host 4 gains an update but not when the set
-/// shrinks or host 3's update returns.
+/// Why this matters: R-Y6P3D: the close control dismisses only optional Update rows; required updates, problems and
+/// working hosts cannot be dismissed, and R-M8TK3 keeps the reminders hidden "until a host outside the dismissed update
+/// set gains an update". Specified: dismissed, an optional update has no row while a required one, a problem with an
+/// update and a working host keep theirs; a dismissal of hosts 2 and 3 ends when host 4 gains an update but not when
+/// the set shrinks or host 3's update returns.
 #[test]
 fn dismissal_hides_only_optional_updates_until_a_new_host_has_one() {
     let listed = [
@@ -678,11 +678,11 @@ fn dismissal_hides_only_optional_updates_until_a_new_host_has_one() {
     assert!(dismissal.ended_by(&HashSet::from([3, 4])));
 }
 
-/// Why this matters: the menus below the list close when the list moves them (SPEC.md: changes in its rows, and
-/// "Button and error visibility changes retire session menus anchored below the attention list ... ordinary progress
-/// ticks still do not"), so what counts as a change decides whether a progress tick closes a menu the user is in.
-/// Specified: a working row's steps, step count and current step leave the key unchanged; its verb, a row's kind or
-/// words, Always update showing and the failure line showing each change it; buttons waiting for a launch do not.
+/// Why this matters: the menus below the list close when the list moves them (R-M37S7: a change in what the list draws
+/// closes the session menus below it; a step or step-count progress tick does not), so what counts as a change decides
+/// whether a progress tick closes a menu the user is in. Specified: a working row's steps, step count and current step
+/// leave the key unchanged; its verb, a row's kind or words, Always update showing and the failure line showing each
+/// change it; buttons waiting for a launch do not.
 #[test]
 fn the_layout_key_follows_copy_and_buttons_but_not_progress() {
     let listed = [
@@ -747,14 +747,13 @@ fn the_layout_key_follows_copy_and_buttons_but_not_progress() {
 
 // ---- The list in the window -------------------------------------------------------------------------------------------
 
-/// Why this matters: the list is how a host's trouble reaches a user who is looking at sessions (SPEC.md: "When hosts
-/// need attention, a compact host list sits ... above the session list's title"), and each row says what is wrong and
-/// offers what fixes it; the old case "attention groups problems, work and updates". Specified: over the local host, a
-/// current remote, a host on a newer build, an optional update, an unreachable host, a setup going on and a required
-/// update, the list sits above the order title, says "4 hosts need attention", and draws the unreachable host, the
-/// setup, then the two updates, each named "<identity>: <state>...; open Hosts for details"; the problem row offers
-/// Details only, the working row no button and a bar, the update rows Update, and the required one says sessions stay
-/// unreachable.
+/// Why this matters: the list is how a host's trouble reaches a user who is looking at sessions (R-BTJAS: "When hosts
+/// need attention, a compact host list sits ... above the list title"), and each row says what is wrong and offers what
+/// fixes it; the old case "attention groups problems, work and updates". Specified: over the local host, a current
+/// remote, a host on a newer build, an optional update, an unreachable host, a setup going on and a required update,
+/// the list sits above the order title, says "4 hosts need attention", and draws the unreachable host, the setup, then
+/// the two updates, each named "<identity>: <state>...; open Hosts for details"; the problem row offers Details only,
+/// the working row no button and a bar, the update rows Update, and the required one says sessions stay unreachable.
 #[gpui::test]
 fn the_list_draws_one_row_per_host_with_its_words_and_action(cx: &mut TestAppContext) {
     let listed = [
@@ -823,9 +822,9 @@ fn the_list_draws_one_row_per_host_with_its_words_and_action(cx: &mut TestAppCon
     assert!(!required("host-attention-row-3"));
 }
 
-/// Why this matters: SPEC.md: the list "is absent when nothing needs attention and while Hosts is open", and a failed
-/// Always update save "does not keep an otherwise empty attention list visible". Specified: over current hosts, after
-/// a failed preference save, no list is drawn; once a host is unreachable the list shows; opening Hosts hides it and
+/// Why this matters: R-6SPBZ: the list "is absent when nothing needs attention and while Hosts is open", and a failed
+/// Always update save "does not keep an otherwise empty attention list visible". Specified: over current hosts, after a
+/// failed preference save, no list is drawn; once a host is unreachable the list shows; opening Hosts hides it and
 /// closing Hosts shows it again.
 #[gpui::test]
 fn the_list_is_absent_when_nothing_needs_attention_and_while_hosts_shows(cx: &mut TestAppContext) {
@@ -851,10 +850,10 @@ fn the_list_is_absent_when_nothing_needs_attention_and_while_hosts_shows(cx: &mu
     assert!(drawn(cx, "host-attention-list"));
 }
 
-/// Why this matters: a working row stands for a run the sidebar is too narrow to show (SPEC.md: "followed by the current
-/// step's name when known", and the bar "filled as steps complete"), so its step and bar must follow the pushed run.
-/// Specified: a setup three steps long, one done, names its running step and fills a third of its bar; pushed on to
-/// two done, it names the next step and fills two thirds. A retry also names the unresolved setup warning.
+/// Why this matters: a working row stands for a run the sidebar is too narrow to show (R-7PNC1: "followed by the
+/// current step's name when known", and the bar "filled as steps complete"), so its step and bar must follow the pushed
+/// run. Specified: a setup three steps long, one done, names its running step and fills a third of its bar; pushed on
+/// to two done, it names the next step and fills two thirds. A retry also names the unresolved setup warning.
 #[gpui::test]
 fn a_working_row_names_its_step_and_fills_its_bar(cx: &mut TestAppContext) {
     let (mut fake, cx) = open(
@@ -899,9 +898,9 @@ fn a_working_row_names_its_step_and_fills_its_bar(cx: &mut TestAppContext) {
     ));
 }
 
-/// Why this matters: a working row's hover is the host progress card (SPEC.md: "Hovering anywhere on a working row opens
-/// the identity button's shared progress card ... Moving within that row keeps the card in place ... Before step data
-/// arrives, the whole row shares the button's plain tooltip"), beside the sidebar. The tooltip's text is the same
+/// Why this matters: a working row's hover is the host progress card (R-S21X7: "Hovering anywhere on a working row
+/// opens the identity button's shared progress card ... Moving within that row keeps the card in place ... Before step
+/// data arrives, the whole row shares the button's plain tooltip"), beside the sidebar. The tooltip's text is the same
 /// sentence either way, so only the card's own element tells the two apart. Specified: while only the setup's request
 /// is out, resting the pointer on the row's open control shows its plain help and no card; once the run is pushed,
 /// resting it there again draws the card `host-card-5`, wholly right of the session list's column, and moving onto the
@@ -949,13 +948,13 @@ fn a_working_rows_hover_is_the_progress_card_once_its_run_shows(cx: &mut TestApp
     assert!(card(cx).is_some(), "moving onto the bar keeps the card");
 }
 
-/// Why this matters: the list's actions must reach exactly the hosts it shows (SPEC.md: Update all "sends the ordinary
-/// authorized Update request for exactly those displayed Update hosts", and "only when more than one displayed row
-/// offers Update"), never a problem or busy host; the old cases "one listed update uses its own Update action" and
-/// "Update all includes required and optional rows but no other attention". Specified: with one update row and a
-/// problem row there is no Update all, and the row's Update sends that host's plan request alone; once an optional and
-/// a required update join while that host is still busy with its request, Update all sends one plan request each for
-/// the two newcomers and nothing for the busy or the problem host.
+/// Why this matters: the list's actions must reach exactly the hosts it shows (R-KNYCP: Update all "sends that request
+/// for exactly the displayed Update hosts", and "only when more than one displayed row offers Update"), never a problem
+/// or busy host; the old cases "one listed update uses its own Update action" and "Update all includes required and
+/// optional rows but no other attention". Specified: with one update row and a problem row there is no Update all, and
+/// the row's Update sends that host's plan request alone; once an optional and a required update join while that host
+/// is still busy with its request, Update all sends one plan request each for the two newcomers and nothing for the
+/// busy or the problem host.
 #[gpui::test]
 fn update_and_update_all_send_exactly_the_displayed_hosts(cx: &mut TestAppContext) {
     let mut listed = vec![
@@ -977,7 +976,7 @@ fn update_and_update_all_send_exactly_the_displayed_hosts(cx: &mut TestAppContex
     assert_eq!(sent(&mut fake), [plan_request(6), plan_request(7)]);
 }
 
-/// Why this matters: Always update both updates the hosts shown and turns the preference on (SPEC.md: "It requests the
+/// Why this matters: Always update both updates the hosts shown and turns the preference on (R-4NQ49: "It requests the
 /// same displayed hosts as Update all, then turns on that preference"), and is offered only while the preference is
 /// off and a row offers Update; the old cases "Always update requests exactly N displayed hosts" and "is absent when
 /// automatic updates are already enabled". Specified: with the preference off, one update row and a problem row,
@@ -1067,12 +1066,12 @@ fn update_actions_wait_visibly_while_a_launch_is_in_flight(cx: &mut TestAppConte
     );
 }
 
-/// Why this matters: a failed opt-in must not vanish behind Hosts or a later redraw (SPEC.md: the error "survives opening
-/// and closing Hosts while attention remains", "with **Try again** saving only the preference"), and its line appearing
-/// moves the sessions under the list, so it closes a session menu opened while the save was out; the old cases
-/// "Always update retains a hidden save failure and recovers through Try again" and "save failure retires a session
-/// menu measured while the save was pending". Specified: with b's row menu opened after Always update's press, the
-/// refused save closes the menu and shows "Could not turn on automatic updates. Later updates will still wait for
+/// Why this matters: a failed opt-in must not vanish behind Hosts or a later redraw (R-Q69SB: the error "survives
+/// opening and closing Hosts while attention remains", "with **Try again** saving only the preference"), and its line
+/// appearing moves the sessions under the list, so it closes a session menu opened while the save was out; the old
+/// cases "Always update retains a hidden save failure and recovers through Try again" and "save failure retires a
+/// session menu measured while the save was pending". Specified: with b's row menu opened after Always update's press,
+/// the refused save closes the menu and shows "Could not turn on automatic updates. Later updates will still wait for
 /// you." with Try again, through opening and closing Hosts; Try again sends the preference write alone, and once the
 /// preference reads on the line is gone.
 #[gpui::test]
@@ -1124,9 +1123,9 @@ fn a_failed_always_update_shows_its_line_until_try_again_saves(cx: &mut TestAppC
     assert!(!drawn(cx, "host-attention-save-error"));
 }
 
-/// Why this matters: dismissing optional reminders must neither hide anything else nor last past a new update (SPEC.md:
-/// "The dismissal leaves the rail badges and hides those reminders until a host outside the dismissed update set gains
-/// an update"; "a reset after a lost connection shows optional reminders again"); the old case "optional dismissal
+/// Why this matters: dismissing optional reminders must neither hide anything else nor last past a new update (R-M8TK3:
+/// the dismissal leaves the rail badges and hides those reminders until a host outside the dismissed update set gains
+/// an update, and "a reset after a lost connection shows optional reminders again"); the old case "optional dismissal
 /// leaves other attention visible and revives only for new updates". Specified: the close control hides the two
 /// optional rows, keeps the problem row and the rail's badges, and hands focus to the Hosts control; host 3 turning
 /// required shows it alone; host 7 gaining an update shows every update again, which stays so after host 7's update
@@ -1180,14 +1179,14 @@ fn dismissal_hides_optional_rows_until_another_host_gains_an_update(cx: &mut Tes
     assert_eq!(row_ids(cx), [4, 2, 3], "a reset shows the reminders again");
 }
 
-/// Why this matters: Details is how the user gets from a row to the host's diagnosis (SPEC.md: "**Details**, or choosing
-/// a row outside its action button, opens Hosts with that host's row in view and its menu button focused, without
-/// changing the session filter. This uses the existing acknowledgement of warnings when Hosts opens"); the old cases
-/// "attention groups problems, work and updates and opens the exact host" and "many attention rows ... opening the last
-/// host must scroll its management row into view". Specified: in a short window over thirty current hosts and, last
-/// in the registry, one whose setup failed unseen and one with an update, Details on the failed host shows Hosts,
-/// clears its warning, focuses its menu toggle inside the panel's visible part, leaves All pressed and sends nothing;
-/// back on Sessions, a press on the update row's open control focuses that host's toggle the same way.
+/// Why this matters: Details is how the user gets from a row to the host's diagnosis (R-QSNZS: Details, or a press on a
+/// row outside its action button, opens Hosts with that host's row in view and its menu toggle focused, without
+/// changing the session filter, and acknowledges warnings as any opening of Hosts does); the old cases "attention
+/// groups problems, work and updates and opens the exact host" and "many attention rows ... opening the last host must
+/// scroll its management row into view". Specified: in a short window over thirty current hosts and, last in the
+/// registry, one whose setup failed unseen and one with an update, Details on the failed host shows Hosts, clears its
+/// warning, focuses its menu toggle inside the panel's visible part, leaves All pressed and sends nothing; back on
+/// Sessions, a press on the update row's open control focuses that host's toggle the same way.
 #[gpui::test]
 fn details_opens_hosts_at_the_host_with_its_toggle_focused(cx: &mut TestAppContext) {
     let mut listed: Vec<HostView> = (10..40)
@@ -1234,12 +1233,12 @@ fn details_opens_hosts_at_the_host_with_its_toggle_focused(cx: &mut TestAppConte
 }
 
 /// Why this matters: the list sits above the sessions, so a row coming or going moves every session menu's button,
-/// while progress repaints in place (SPEC.md: changes in its rows "retire session menus anchored below the attention
-/// list ... ordinary progress ticks still do not"; old cases "progress-only publications preserve an open session
-/// menu", "attention insertion and removal retire existing compact session menus" and, shared with bulk marking, "host
-/// attention movement closes the marked menu and reopening remeasures"). Specified: b's row menu stays open through a
-/// progress tick of a working row; a new unreachable host closes it; reopened, it sits beside b's moved button as it
-/// did before; the marked menu likewise closes when that host leaves and reopens at its toggle's new place.
+/// while progress repaints in place (R-M37S7: changes in what it draws close the session menus below it, while a
+/// progress tick does not; old cases "progress-only publications preserve an open session menu", "attention insertion
+/// and removal retire existing compact session menus" and, shared with bulk marking, "host attention movement closes
+/// the marked menu and reopening remeasures"). Specified: b's row menu stays open through a progress tick of a working
+/// row; a new unreachable host closes it; reopened, it sits beside b's moved button as it did before; the marked menu
+/// likewise closes when that host leaves and reopens at its toggle's new place.
 #[gpui::test]
 fn menus_below_close_when_the_list_moves_and_stay_through_progress(cx: &mut TestAppContext) {
     let listed = [remote(5, "busy", connected())];
@@ -1296,12 +1295,12 @@ fn menus_below_close_when_the_list_moves_and_stay_through_progress(cx: &mut Test
     assert!(same_place(offset(cx, MENU_ID, MENU_TOGGLE_ID), below));
 }
 
-/// Why this matters: many hosts needing attention must not push the sessions off a small window (SPEC.md: "It stays
-/// visible while sessions scroll; its own bounded row region scrolls when needed"); the old case "many attention rows
-/// scroll above usable sessions in a short narrow sidebar". Specified: in a 420-pixel-high window with twelve update
-/// rows under long aliases, the list is at most 280 pixels and 45% of the window high, a session row shows whole below
-/// it, and the last row, below the rows' fold at first, is scrolled into the rows' visible part when Tab reaches its
-/// open control, with the list itself not moving.
+/// Why this matters: many hosts needing attention must not push the sessions off a small window (R-BTJAS: it "stays
+/// visible while sessions scroll", and "Its own bounded row region scrolls when needed"); the old case "many attention
+/// rows scroll above usable sessions in a short narrow sidebar". Specified: in a 420-pixel-high window with twelve
+/// update rows under long aliases, the list is at most 280 pixels and 45% of the window high, a session row shows whole
+/// below it, and the last row, below the rows' fold at first, is scrolled into the rows' visible part when Tab reaches
+/// its open control, with the list itself not moving.
 #[gpui::test]
 fn many_rows_scroll_inside_a_bounded_list(cx: &mut TestAppContext) {
     let listed: Vec<HostView> = (20..32)

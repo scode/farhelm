@@ -2,11 +2,11 @@
 //! the path stops changing, and said under the folder field when it does not; and the same marking for a launch the
 //! helm refused because of its folder.
 //!
-//! SPEC.md, "Creation" ("Folder check"): "in plain-folder mode on a connected host, the launcher checks the folder
-//! 150 ms after the host or path stops changing. A missing folder or a path that is not a directory marks the field
-//! and says so underneath, naming the host. The warning is advisory and never disables Launch ... Permission errors, timeouts,
-//! busy hosts and other inconclusive answers show no warning. An answer for an earlier host, connection or path is
-//! discarded"; and "a folder refusal also marks the folder field naming the host". Ported from the old launcher's
+//! R-6S59J: "In plain-folder mode on a connected host, the launcher checks the folder 150 ms after the host or path
+//! stops changing. A missing folder, or a path that is not a directory, marks the field and says so underneath, naming
+//! the host"; R-WEB5Y: the warning is advisory and never disables Launch; R-X1DWV: "Permission errors, timeouts, busy
+//! hosts and other inconclusive answers show none", and an answer for an earlier host, connection or path is discarded;
+//! and R-6F1W6: "a folder refusal also marks the folder field ... naming the host". Ported from the old launcher's
 //! `FolderProblem`, `FolderRefusal` and `BrowseAuthority` (`list/create_form.rs` at reference commit `24bc0580`).
 //! Here's the TLDR:
 //!
@@ -22,7 +22,7 @@
 //! - **Words, not codes.** The supervisor refuses a folder in fixed words, which the helm passes on (sometimes inside a
 //!   sentence of its own); [`FolderProblem::recognize`] finds them. Anything else, a timeout or a busy host included,
 //!   is inconclusive and shows nothing. So is "not usable" from the check: the supervisor says that for a permission
-//!   error, which SPEC.md lists as inconclusive, as the old check did; a launch refused that way still marks the
+//!   error, which R-X1DWV lists as inconclusive, as the old check did; a launch refused that way still marks the
 //!   field. Matching words is acceptable here, unlike for consent, because the marking only
 //!   points at the field and authorizes nothing; if the words ever change, the launcher falls back to showing no mark.
 //! - **Advisory.** Nothing here refuses Launch; the supervisor still validates the folder at launch time, and a launch
@@ -47,7 +47,7 @@ use crate::operations;
 use crate::theme::{self, metrics};
 use crate::ticker;
 
-/// How long the folder must stay unchanged before it is checked: SPEC.md's 150 ms.
+/// How long the folder must stay unchanged before it is checked: R-6S59J's 150 ms.
 const CHECK_AFTER: Duration = Duration::from_millis(150);
 
 /// What a host's words say is wrong with a folder, when they say so.

@@ -30,7 +30,7 @@ impl Render for Spinner {
     }
 }
 
-/// SPEC_impl.md, "Animation time: the ticker": nothing redraws on its own more than 10 times a second, and nothing
+/// R-YHQG8: nothing redraws on its own more than 10 times a second, and nothing
 /// animates in a window that is not active. Without the shared ticker one animating row redraws its list at the
 /// display's rate, and a background window keeps a CPU core busy. Activity comes from GPUI's own window state here (no
 /// override), the path the shipped app takes.
@@ -663,10 +663,10 @@ fn a_live_motion_change_pauses_drawing_without_pausing_time(cx: &mut TestAppCont
 }
 
 /// A wait's "5s" and a host setup's elapsed time must count on in a window the user is not typing into and under
-/// reduced motion, like an age (a count is information, not motion), and SPEC.md asks for the wait to move on about
+/// reduced motion, like an age (a count is information, not motion), and R-E733N asks for the wait to move on about
 /// once a second. Specified: with the window inactive and reduced motion on, a view holding the one-second `Clock` is
 /// not redrawn before a whole second has passed, and is redrawn exactly once per second after that. The test counts
-/// literal seconds rather than `SECONDS_PERIOD`, so the constant cannot drift from what SPEC.md asks unnoticed.
+/// literal seconds rather than `SECONDS_PERIOD`, so the constant cannot drift from what R-E733N asks unnoticed.
 #[gpui::test]
 fn a_second_clock_redraws_its_view_every_second_in_an_inactive_window(cx: &mut TestAppContext) {
     test_support::install(cx);

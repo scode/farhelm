@@ -5,9 +5,9 @@
 //! local supervisor against the same state directory, so the machine it runs on is itself a host. The helm serves this
 //! app's GUI only. Its credential is minted in memory by the embedded helm and handed over at startup
 //! ([`farhelm_helm::EmbeddedReady`]), never written to disk, and worthless once the process exits, so the window never
-//! has to sign in (SPEC.md, "Security", "Client to helm").
+//! has to sign in (R-0RTR8, R-8EG9Z).
 //!
-//! This crate is the only place the GUI and the helm meet (SPEC_impl.md, "GUI architecture"): GUI crates never depend
+//! This crate is the only place the GUI and the helm meet (R-9ET1B): GUI crates never depend
 //! on the helm, and reach it through its API with the credential [`DesktopBootstrap`] holds. The bootstrap, the
 //! startup refusal surface and the updater moved here unchanged from the old Dioxus UI crate when that UI was deleted
 //! in the GPUI migration. [`run`] starts them and then hands the main thread to the GPUI app (`farhelm-gui`).
@@ -130,8 +130,7 @@ const TERMINAL_FONT_NOTICE: &str =
 /// code Farhelm ported from other projects that this binary links (the GUI terminal crates' ports from xterm.js and VS
 /// Code, and, through the embedded supervisor, its xterm.js-derived input encoding and the emulator's Unicode tables),
 /// its crates.io and vendored dependencies' notices, and the license of the fonts it embeds. Code ported later and
-/// linked into this binary adds its notice here in the change that first links it (SPEC_impl.md, "Dependencies and
-/// licenses").
+/// linked into this binary adds its notice here in the change that first links it (R-973H7).
 ///
 /// The app's "Open-Source Notices" window shows this same text: the bootstrap's `Host::licenses` is this function,
 /// which the window calls each time it opens. The maintainer decided on 2026-11-13 that the notices live in that
@@ -1284,8 +1283,8 @@ static INHERITED_PATH: std::sync::OnceLock<Option<std::ffi::OsString>> = std::sy
 /// environment. Without this the next instance would take the login PATH as
 /// the PATH it was started with and hand it to a supervisor it starts as the
 /// sessions' starting PATH, so sessions' login shells would run their startup
-/// files over another login shell's result (SPEC_impl.md, "Side-by-side
-/// versions inside Farhelm.app", on why that reorders PATH).
+/// files over another login shell's result (R-C9ZH7, on why that reorders
+/// PATH).
 fn restore_inherited_path(command: &mut Command) {
     apply_inherited_path(command, INHERITED_PATH.get());
 }
@@ -1582,8 +1581,8 @@ fn not_connected_in_time(spawned: bool) -> anyhow::Error {
 ///
 /// The remedy differs by state. A version mismatch with a supervisor the
 /// app did not spawn is the usual trigger: one the user started by hand,
-/// still running across an upgrade (SPEC.md, Supported host setup: such a
-/// supervisor may be refused, with a clear message), so the message tells
+/// still running across an upgrade (R-HNJRC: such a supervisor may be
+/// refused, with a clear message), so the message tells
 /// the user to stop it. The helm's own remediation ("update the farhelm
 /// binary") is left out there, because the app's binary is already the
 /// current one. An identity refusal is NOT fixed by stopping a hand-started
@@ -1856,12 +1855,12 @@ mod tests {
     /// instance with this one's environment, so both pass their command
     /// through [`restore_inherited_path`]; otherwise the next instance would
     /// hand the login PATH to a supervisor as the sessions' starting PATH
-    /// (SPEC_impl.md, "Side-by-side versions inside Farhelm.app"). This checks
-    /// only the mapping from the recorded value to the command's PATH, without
-    /// touching the test process's environment: a launch that kept its PATH
-    /// changes nothing, a replaced one restores the original, and a launch
-    /// that had no PATH starts the next instance without one. That the two
-    /// relaunch commands call it is not covered here.
+    /// (R-NGYT5). This checks only the mapping from the recorded value to the
+    /// command's PATH, without touching the test process's environment: a
+    /// launch that kept its PATH changes nothing, a replaced one restores the
+    /// original, and a launch that had no PATH starts the next instance
+    /// without one. That the two relaunch commands call it is not covered
+    /// here.
     #[test]
     fn a_relaunch_gets_the_path_this_instance_was_started_with() {
         let path_of = |command: &Command| {

@@ -68,7 +68,7 @@ pub(crate) struct Refusal {
     /// The host's name as its row shows it.
     name: HostText,
     /// The host's full destination (its name for a host without one), which the body shows whole however the title is
-    /// cut (SPEC.md: "A shortened heading retains the full destination in the body").
+    /// cut (R-E05H7: a shortened heading keeps the full destination in the body).
     destination: HostText,
     icon: HostIcon,
     color: HostColor,
@@ -112,8 +112,8 @@ pub(crate) fn open(
         layer: None,
         remove_frame: ActionFrame::default(),
     });
-    // Close is the dialog's main action, which Enter presses while the dialog itself holds focus (SPEC.md: "If a dialog
-    // container itself has focus, Enter presses its enabled main action"), as the old dialog's Enter closed it. A click
+    // Close is the dialog's main action, which Enter presses while the dialog itself holds focus (R-JM7S7: Enter on
+    // a focused dialog container presses its enabled main action), as the old dialog's Enter closed it. A click
     // on its empty space keeps focus on Close, so in practice that is Close's own Enter.
     let weak = dialog.downgrade();
     let main_action: layers::MainAction = std::rc::Rc::new(move |window, cx| {
@@ -131,7 +131,7 @@ pub(crate) fn open(
             start: dialog.read(cx).close.clone(),
             subject: None,
             main_action: Some(main_action),
-            // SPEC.md, "Opening and closing": the dialogs that share the host and Settings installer keep focus on the
+            // R-K8WN2: the dialogs that share the host and Settings installer keep focus on the
             // control in use when their empty space is clicked.
             keeps_focus_on_empty_click: true,
             returns_to: ReturnTo::Opener,

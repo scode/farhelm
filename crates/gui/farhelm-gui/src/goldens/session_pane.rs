@@ -270,7 +270,7 @@ pub(super) fn claude_trust_hint(state: &SceneState, _: &mut Window, cx: &mut App
 /// (no mark) needs a host list that was never read, which this scene's registry rules out; the details tests pin it.
 /// Every session has the helm fixture's managed checkout but the one without a host name, so one bar shows no branch
 /// mark, and a short command line but the exited one. The copy fields give up their width before the title and host
-/// do (SPEC.md): a crowded bar shows them cut or not at all while its title and host are whole, and only a bar whose
+/// do (R-2RQ74): a crowded bar shows them cut or not at all while its title and host are whole, and only a bar whose
 /// title and host alone do not fit (the exited one's, the launch failure's) cuts those. The fake, its connection and
 /// the bars' (idle) copy confirmations are kept for the scene's life.
 pub(super) fn session_details_bar_setup(state: &SceneState, _: &mut Window, cx: &mut App) {

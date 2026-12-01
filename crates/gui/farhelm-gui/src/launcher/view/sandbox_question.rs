@@ -1,10 +1,10 @@
 //! The launcher's "Create a sandbox for this session?": the inline question it asks before sending a create that would
 //! make a billed environment, and the consent its "Create and launch" gives that create.
 //!
-//! SPEC.md, "Sandbox sessions" (the question, its words, the setting that skips it) and "Keyboard focus" (a question
-//! with a risky answer starts on its harmless one). Ported from the old launcher's sandbox question in
-//! `list/create_form.rs` at reference commit `24bc0580`, drawn by the prompt foundation's inline question in the
-//! launcher's notices region, where the YOLO question goes (`yolo_question` is the pattern). Here's the TLDR:
+//! R-1FQYB and R-H5QV0 (the question, its words, the setting that skips it) and R-4PAGG (a question with a risky answer
+//! starts on its harmless one). Ported from the old launcher's sandbox question in `list/create_form.rs` at reference
+//! commit `24bc0580`, drawn by the prompt foundation's inline question in the launcher's notices region, where the YOLO
+//! question goes (`yolo_question` is the pattern). Here's the TLDR:
 //!
 //! - **When.** A press of Launch (or anything that submits the draft) whose request is a new environment the provider
 //!   asks about ([`crate::environment_ui::ProviderUi::creation_question`]) asks first and sends nothing. The provider
@@ -18,8 +18,8 @@
 //! - **The answers.** Cancel ("create no sandbox and keep the launcher open") sends nothing and leaves the launcher and
 //!   its draft as they were. "Create and launch" submits the same draft once more, with consent, which sends exactly
 //!   one create with `confirmed` set and the size shown in the question. Focus starts on Cancel, the harmless answer
-//!   required by SPEC.md, "Opening and closing". A
-//!   "Tensorlake pricing" link sits between the words and the answers ([`crate::prompt::Question::link`]).
+//!   required by R-4PAGG. A "Tensorlake pricing" link sits between the words and the answers
+//!   ([`crate::prompt::Question::link`]).
 //! - **Consent is for one create.** Create and launch's consent is an argument of the one submit it makes; any later
 //!   submit asks again, a press after the helm refused that create included, as the old launcher's did.
 //! - **The skip is spent by one create.** The setting is read once, as the launcher opens, so it may be stale: turned

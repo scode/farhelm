@@ -138,11 +138,11 @@ fn seen_marks(fake: &mut FakeHelm) -> Vec<String> {
 
 // ---- The row -------------------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Retired containerized sessions", leaves such a session Delete only; the old row said so in its title in
-/// every density, because a compact row has no other line that could. Without the prefix a retired row looks like any
-/// other whose every action fails. Specified: a retired session titled `historical` is named and painted
-/// "Retired container · historical" and an ordinary one keeps its plain title; once the helm pushes the compact
-/// preference on (premise: a's last line, its `~/src/a`, is gone), the retired row still reads the same.
+/// R-6BR2C leaves such a session Delete only; the old row said so in its title in every density, because a compact row
+/// has no other line that could. Without the prefix a retired row looks like any other whose every action fails.
+/// Specified: a retired session titled `historical` is named and painted "Retired container · historical" and an
+/// ordinary one keeps its plain title; once the helm pushes the compact preference on (premise: a's last line, its
+/// `~/src/a`, is gone), the retired row still reads the same.
 #[gpui::test]
 fn a_retired_rows_title_says_so_in_either_density(cx: &mut TestAppContext) {
     let rows = [session("b"), retired("a").title("historical")];

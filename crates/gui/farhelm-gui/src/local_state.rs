@@ -1,8 +1,8 @@
 //! The selected session's survivor: the one piece of window state that outlives a reset of the connection to the helm.
 //!
-//! SPEC.md, "Losing the connection to the helm": a reset throws away everything the window got from the helm, but the
+//! R-KD04V and R-TQH4R: a reset throws away everything the window got from the helm, but the
 //! selected session stays selected, by id, if the new snapshot still has it. The id lives here, outside every UI
-//! session, so retiring a session cannot reach it (SPEC_impl.md, "One failure path: the reset").
+//! session, so retiring a session cannot reach it (R-EKCCH).
 //!
 //! Two owners write it, each through [`select`] and [`clear`]. The session list ([`crate::session_list`]) owns the
 //! selection rules: a click, the automatic choice when nothing is selected, and dropping a session a complete listing,

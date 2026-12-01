@@ -14,7 +14,7 @@ use farhelm_proto::ErrorKind;
 /// a client may answer by waiting: the lock is released when that operation
 /// ends, while every other refusal here (not an environment host, no account
 /// key, a vendor failure) stays true however long the client waits. A launch
-/// waking its host retries on it (SPEC_impl.md, "Tensorlake hosts").
+/// waking its host retries on it (R-A4G88).
 /// `http_error` answers it with 409 and the helm-only
 /// [`farhelm_proto::http::HOST_BUSY_HEADER`], so a provider's error text or a
 /// remote supervisor's reply can never make a client wait.

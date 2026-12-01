@@ -134,7 +134,7 @@ fn at(all: &[String], text: &str) -> usize {
 
 // ---- Tests ---------------------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Announcements": blank lines separate paragraphs, and whitespace-only paragraphs are not drawn (the old
+/// R-NVX5W: blank lines separate paragraphs, and whitespace-only paragraphs are not drawn (the old
 /// dialog's `split("\n\n")` with blank parts dropped). Specified: a body with three paragraphs, one of them only
 /// spaces, splits into the two with text, unchanged; a single line is one paragraph.
 #[test]
@@ -146,7 +146,7 @@ fn bodies_split_into_paragraphs_at_blank_lines() {
     assert_eq!(super::paragraphs("Only one."), vec!["Only one."]);
 }
 
-/// SPEC.md, "Announcements": the history opens "the same dialog with all shown announcements, newest shown first, and
+/// R-V6067, R-Q3A03: the history opens "the same dialog with all shown announcements, newest shown first, and
 /// reopening writes nothing", and "closing this history view returns focus to Help"; the old dialog's look is the
 /// title over "Updates and information from Farhelm.", each announcement's title, detail and paragraphs, and Got it.
 /// Specified: with three shown announcements whose ids are in neither ascending nor descending order (the helm sends
@@ -191,7 +191,7 @@ fn the_history_shows_shown_announcements_newest_first_and_writes_nothing(cx: &mu
     );
 }
 
-/// SPEC.md: "Got it, the × and Escape all close it", and closing the history returns focus to Help either way.
+/// R-2TR71: "Got it, × and Escape all close it", and closing the history returns focus to Help either way.
 /// Specified: from focus away from the `?` button, Escape closes the history with focus on the button; with focus moved
 /// away again and the history reopened, the header's Close does the same.
 #[gpui::test]
@@ -220,9 +220,9 @@ fn escape_and_the_header_close_close_the_history(cx: &mut TestAppContext) {
     }
 }
 
-/// SPEC.md, "Opening and closing": "If a dialog container itself has focus, Enter presses its enabled main action", and
-/// the old dialog's main action was Got it. Specified: after a click on the dialog's empty space puts focus on the
-/// dialog itself, Enter closes the history with focus back on the `?` button.
+/// R-JM7S7: "Enter on a focused dialog container presses its enabled main action", and the old dialog's main action was
+/// Got it. Specified: after a click on the dialog's empty space puts focus on the dialog itself, Enter closes the
+/// history with focus back on the `?` button.
 #[gpui::test]
 fn enter_on_the_dialog_itself_presses_got_it(cx: &mut TestAppContext) {
     // With a link, so the body has no stop of its own: a click on a linkless body puts focus on its stop instead.
@@ -250,7 +250,7 @@ fn enter_on_the_dialog_itself_presses_got_it(cx: &mut TestAppContext) {
     assert!(focused(cx, &toggle), "focus is back on the ? button");
 }
 
-/// SPEC.md: an announcement's text "is never interpreted as markup". Its labelled link opens in the browser through
+/// R-NVX5W: an announcement's text "is never interpreted as markup". Its labelled link opens in the browser through
 /// the app's one opener (`cx.open_url`), and the old app's end-to-end test (`announcements.spec.ts` at reference commit
 /// `24bc0580`) had the dialog stay open meanwhile. Specified: a body holding HTML and Markdown syntax is
 /// painted exactly as written; the link is named by its label with the ↗ the old dialog showed, and clicking it opens
@@ -277,7 +277,7 @@ fn text_is_never_markup_and_the_link_opens_in_the_browser(cx: &mut TestAppContex
     assert!(any_open(cx), "following the link leaves the dialog open");
 }
 
-/// SPEC.md: the Help item "appears after the first successful showing", so before any showing there is no history to
+/// R-V6067: the Help item "appears after the first successful showing", so before any showing there is no history to
 /// open; pending announcements are not history. Specified: with one pending and nothing shown, opening the history
 /// opens nothing.
 #[gpui::test]
@@ -343,11 +343,11 @@ fn pending(ids: &[&str]) -> Vec<CollectionState> {
     ]
 }
 
-/// SPEC.md: "Once per window start or reset, after the initial preference decision, the client reads pending
-/// announcements", the dialog shows "pending entries ... newest first", and "A failed preference read does not prevent
-/// this separate check". The helm sends pending entries oldest first, so drawing them as sent would put the oldest
-/// news on top. Specified: over a seen card and two pending entries, the batch opens by itself with the newer first
-/// and focus on Got it; after a reset whose snapshot holds the queue but no preferences, it opens again.
+/// R-ZQ22V, R-DKAM9: "Once per window start or reset the client checks pending announcements", the dialog's "pending
+/// entries show newest first", and a failed preference read does not prevent this separate check. The helm sends
+/// pending entries oldest first, so drawing them as sent would put the oldest news on top. Specified: over a seen card
+/// and two pending entries, the batch opens by itself with the newer first and focus on Got it; after a reset whose
+/// snapshot holds the queue but no preferences, it opens again.
 #[gpui::test]
 fn the_pending_batch_opens_at_window_start_newest_first(cx: &mut TestAppContext) {
     let (mut helm, cx, _toggle, _home) =
@@ -370,12 +370,12 @@ fn the_pending_batch_opens_at_window_start_newest_first(cx: &mut TestAppContext)
     );
 }
 
-/// SPEC.md: "**Got it**, the × and Escape all close it. Dismissal records only the entries that dialog showed", which
-/// the helm's `POST /api/announcements/shown` takes as an explicit list, so a newer entry the dialog did not show is
-/// never drained. A reset is not a dismissal: the entries stay pending for the next UI session. Specified: for Got it,
-/// the × and Escape in turn, closing the batch sends exactly one `POST /api/announcements/shown` naming the two shown
-/// ids, newest first, and returns focus home; a reset (over the fake, which keeps them pending) opens the batch again;
-/// a reset while it is open sends nothing.
+/// R-2TR71, R-ZVVKE: "Got it, × and Escape all close it", and "Dismissal records only the entries that dialog
+/// showed", which the helm's `POST /api/announcements/shown` takes as an explicit list, so a newer entry the dialog did
+/// not show is never drained. A reset is not a dismissal: the entries stay pending for the next UI session. Specified:
+/// for Got it, the × and Escape in turn, closing the batch sends exactly one `POST /api/announcements/shown` naming the
+/// two shown ids, newest first, and returns focus home; a reset (over the fake, which keeps them pending) opens the
+/// batch again; a reset while it is open sends nothing.
 #[gpui::test]
 fn each_dismissal_records_exactly_the_shown_entries_once(cx: &mut TestAppContext) {
     let (mut helm, cx, _toggle, home) =
@@ -406,9 +406,9 @@ fn each_dismissal_records_exactly_the_shown_entries_once(cx: &mut TestAppContext
     assert!(helm.commands().is_empty(), "a reset records nothing");
 }
 
-/// SPEC.md: "A failed write still closes the dialog and leaves them queued for a later window start or reset." A batch
-/// that stayed up behind a write the user cannot fix would trap them. Specified: Got it closes the batch; the helm
-/// refuses the record; the batch stays closed, nothing is retried, and the next reset shows it again.
+/// R-ZVVKE: "A failed write still closes the dialog and leaves those entries queued for a later window start or
+/// reset." A batch that stayed up behind a write the user cannot fix would trap them. Specified: Got it closes the
+/// batch; the helm refuses the record; the batch stays closed, nothing is retried, and the next reset shows it again.
 #[gpui::test]
 fn a_failed_record_still_closes_the_batch(cx: &mut TestAppContext) {
     let (mut helm, cx, _toggle, _home) =
@@ -426,11 +426,11 @@ fn a_failed_record_still_closes_the_batch(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md: "An empty queue opens nothing; a failed announcement read is logged silently", and "there is no live
-/// announcement event reader today": the check runs once per window start or reset, so an entry pushed later waits for
-/// the next one. Specified: over a seen card and an empty queue nothing opens; an entry pushed afterwards opens nothing
-/// either; a reset whose snapshot holds no queue at all opens nothing; a reset that brings the entry opens the batch;
-/// nothing was written before that.
+/// R-ZQ22V: "an empty queue opens nothing", and the client checks "Once per window start or reset", so an entry pushed
+/// later waits for the next one; R-MVTNR: "A failed announcement read is logged silently". No live announcement event
+/// reader exists. Specified: over a seen card and an empty queue nothing opens; an entry pushed afterwards opens
+/// nothing either; a reset whose snapshot holds no queue at all opens nothing; a reset that brings the entry opens the
+/// batch; nothing was written before that.
 #[gpui::test]
 fn an_empty_queue_or_a_later_push_opens_nothing(cx: &mut TestAppContext) {
     use farhelm_proto::ui_channel::CollectionChanges;

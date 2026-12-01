@@ -61,7 +61,7 @@ fn painted(cx: &mut VisualTestContext) -> Vec<String> {
     painted_under(&frame(cx), FIELD).0
 }
 
-/// SPEC.md, "Terminal experience": "a click confirms locally for about 1.5 seconds", and the old bar's per-click record
+/// R-2RQ74: "a click confirms locally for about 1.5 seconds", and the old bar's per-click record
 /// existed because a plain flag let the first of two quick clicks clear the flag the second had just set, cutting its
 /// confirmation short. And a copy that differed from the recorded value would be useless, so the click copies the raw
 /// bytes whatever the field shows. Specified: the field shows `~/src` and is named so; a click puts `/home/user/src` on

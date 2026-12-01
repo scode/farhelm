@@ -1,17 +1,17 @@
 # Parity: Foundations (M1)
 
 Old Playwright specs (reference commit `24bc0580`; read one with `git show 24bc0580:e2e/<path>`) and what replaces them
-in the GPUI app. Port behavior from SPEC.md and these specs' acceptance cases, not one spec file at a time. SPEC.md
-sections: Keyboard focus, Things changing underneath, Losing the connection to the helm, One GUI at a time; and
-SPEC_impl.md, GUI architecture.
+in the GPUI app. Port behavior from the product spec and these specs' acceptance cases, not one spec file at a time.
+Product spec parts: `CONTRACT/keyboard-focus.md`, `CONTRACT/helm-connection.md`; and the GUI's module specs
+(`crates/gui/INTERNALS.md`, `crates/gui/farhelm-gui/INTERNALS.md` and those of its owner modules).
 
 NOTE: The screenshot goldens named here (`buttons`, `session-list` and the rest) do not run in nextest. They are ignored
 in ordinary test runs because they need the real renderer (`crates/gui/farhelm-gui/src/goldens/mod.rs`), and run through
 `scripts/check-gui-goldens.py` instead. Every test named by its function runs in the workspace's ordinary nextest suite.
 
-The popover-movement specs asserted that a menu closes when its anchor moves. SPEC.md now says an open menu moves with
-its session, so those rows are superseded. The case they keep, a menu whose session or anchor is gone closing (SPEC.md,
-"Keyboard focus"), is ported for every kind of menu:
+The popover-movement specs asserted that a menu closes when its anchor moves. R-ZQ9X6 now says an open menu moves with
+its session, so those rows are superseded. The case they keep, a menu whose session or anchor is gone closing (R-2805S),
+is ported for every kind of menu:
 
 - crates/gui/farhelm-gui/src/layers_tests.rs `a_popover_follows_its_anchor_and_closes_when_the_anchor_is_gone` (any
   popover of the layer manager, which draws the host menus and the bell's notification list as well as the session
@@ -23,8 +23,8 @@ its session, so those rows are superseded. The case they keep, a menu whose sess
 - crates/gui/farhelm-gui/src/templates/dialog_tests.rs `the_key_menu_closes_when_its_template_is_gone` (the Templates
   dialog's number-key menu)
 
-One closing rule still stands: changes in the Hosts attention list retire session menus anchored below it (SPEC.md,
-"Session list"); that case belongs to the attention-list row of `tests/host-updates.spec.ts` in
+One closing rule still stands: changes in the Hosts attention list retire session menus anchored below it (R-M37S7);
+that case belongs to the attention-list row of `tests/host-updates.spec.ts` in
 [Sidebar and session view](sidebar-and-session-view.md), which names
 `crates/gui/farhelm-gui/src/session_list/attention/tests.rs`
 `menus_below_close_when_the_list_moves_and_stay_through_progress`.
@@ -137,8 +137,8 @@ Not yet ported:
   ([Desktop integration and Linux packaging](desktop-integration-and-linux-packaging.md)), in
   crates/gui/farhelm-gui/src/update_readout/view/tests.rs
 
-The first case's New button in the interface face has no port: the list heading's New is an icon button (SPEC.md,
-"Session list"), whose words are its accessible name and hover help, and it paints no text for a face to draw.
+The first case's New button in the interface face has no port: the list heading's New is an icon button (R-E2SJQ), whose
+words are its accessible name and hover help, and it paints no text for a face to draw.
 
 "A bundled face loaded" has no case here, since the fonts are built into the app (`assets.rs`). The row's pin glyph is
 not measured: no bundled face but the monospace one has it, so the text system draws it from that face whichever face
@@ -336,8 +336,8 @@ Kit's own tooltip methods. Nothing is left to check at run time. The template ca
 
 Tests: 18. Covers: Sort dismisses an open ${kind} before Compact moves its anchor.
 
-superseded: SPEC.md "Things changing underneath" (an open menu moves with its session); the case that remains, a menu
-whose session or anchor is gone closing, is ported by the tests listed at the top of this file
+superseded: R-ZQ9X6 (an open menu moves with its session); the case that remains, a menu whose session or anchor is gone
+closing, is ported by the tests listed at the top of this file
 
 - crates/gui/farhelm-gui/src/session_list/menu_tests.rs `an_open_menu_follows_its_button_through_what_the_helm_pushes`
   (a keyboard-opened row menu stays open and follows its button through a pushed reorder that moves its row down or up
@@ -359,8 +359,8 @@ hold ([Sidebar and session view](sidebar-and-session-view.md), "Deviations from 
 
 Tests: 10. Covers: a completed Delete notice moves the anchor and closes an open ${kind}.
 
-superseded: SPEC.md "Things changing underneath" (an open menu moves with its session); the case that remains, a menu
-whose session or anchor is gone closing, is ported by the tests listed at the top of this file
+superseded: R-ZQ9X6 (an open menu moves with its session); the case that remains, a menu whose session or anchor is gone
+closing, is ported by the tests listed at the top of this file
 
 - crates/gui/farhelm-gui/src/session_list/delete_notice_tests.rs
   `an_open_row_menu_stays_open_and_follows_its_button_when_the_band_appears` (the band's appearance moves an open row
@@ -387,8 +387,8 @@ whose session or anchor is gone closing, is ported by the tests listed at the to
 
 Tests: 8. Covers: a concealed same-height host reorder leaves the session ${kind} open.
 
-superseded: SPEC.md "Things changing underneath" (an open menu moves with its session); the case that remains, a menu
-whose session or anchor is gone closing, is ported by the tests listed at the top of this file
+superseded: R-ZQ9X6 (an open menu moves with its session); the case that remains, a menu whose session or anchor is gone
+closing, is ported by the tests listed at the top of this file
 
 - crates/gui/farhelm-gui/src/session_list/menu_tests.rs `an_open_menu_follows_its_button_through_what_the_helm_pushes`
   (a pushed host registry reorder leaves an open session row menu open and in place)
@@ -405,8 +405,8 @@ whose session or anchor is gone closing, is ported by the tests listed at the to
 
 Tests: 6. Covers: expanded progress growth moves and closes the lower host menu.
 
-superseded: SPEC.md "Things changing underneath" (an open menu moves with its session); the case that remains, a menu
-whose session or anchor is gone closing, is ported by the tests listed at the top of this file
+superseded: R-ZQ9X6 (an open menu moves with its session); the case that remains, a menu whose session or anchor is gone
+closing, is ported by the tests listed at the top of this file
 
 - crates/gui/farhelm-gui/src/layers_tests.rs `a_popover_follows_its_anchor_and_closes_when_the_anchor_is_gone` (a host
   menu is a popover of the layer manager, so it follows its button when growth above moves it, and closes only when the
@@ -426,8 +426,8 @@ grows there is the dial failure.
 
 Tests: 9. Covers: pin wrapping above closes the lower actions menu.
 
-superseded: SPEC.md "Things changing underneath" (an open menu moves with its session); the case that remains, a menu
-whose session or anchor is gone closing, is ported by the tests listed at the top of this file
+superseded: R-ZQ9X6 (an open menu moves with its session); the case that remains, a menu whose session or anchor is gone
+closing, is ported by the tests listed at the top of this file
 
 - crates/gui/farhelm-gui/src/session_list/delete_notice_tests.rs
   `an_open_row_menu_stays_open_and_follows_its_button_when_the_band_appears` and
@@ -451,8 +451,8 @@ whose session or anchor is gone closing, is ported by the tests listed at the to
 
 Tests: 6. Covers: rename ${moves ? "closes a displaced" : "keeps an unchanged"} template number popup.
 
-superseded: SPEC.md "Things changing underneath" (an open menu moves with its session); the case that remains, a menu
-whose session or anchor is gone closing, is ported by the tests listed at the top of this file
+superseded: R-ZQ9X6 (an open menu moves with its session); the case that remains, a menu whose session or anchor is gone
+closing, is ported by the tests listed at the top of this file
 
 - crates/gui/farhelm-gui/src/templates/dialog_tests.rs `the_key_menu_follows_its_button_through_what_the_helm_pushes`
   (the six cases, inverted: a pushed ⚡ transfer or rename that moves the number-key menu's button leaves the menu open
@@ -465,8 +465,8 @@ whose session or anchor is gone closing, is ported by the tests listed at the to
 
 Tests: 8. Covers: the actual activity clock moves a 9m bell at 10m and closes it.
 
-superseded: SPEC.md "Things changing underneath" (an open menu moves with its session); the case that remains, a menu
-whose session or anchor is gone closing, is ported by the tests listed at the top of this file
+superseded: R-ZQ9X6 (an open menu moves with its session); the case that remains, a menu whose session or anchor is gone
+closing, is ported by the tests listed at the top of this file
 
 - crates/gui/farhelm-gui/src/layers_tests.rs `a_popover_follows_its_anchor_and_closes_when_the_anchor_is_gone` (a bell's
   notification list and a row menu are popovers of the layer manager, so a growing age or a Trash count that wraps the
@@ -489,7 +489,7 @@ cannot arise. No test replaces it.
 
 Tests: 11. Covers: the invalidation feed.
 
-superseded by the UI channel (SPEC_impl "The UI channel")
+superseded by the UI channel (R-59V36)
 
 - crates/gui/farhelm-gui/src/main_view_tests.rs `an_idle_window_sends_the_helm_nothing` (a healthy feed performs no
   periodic reads on the list, with a session view open, and with a stale session view open: one test, in which an idle
@@ -499,8 +499,8 @@ superseded by the UI channel (SPEC_impl "The UI channel")
   ("reader snapshots retain queued work and follow session selection": there are no reader snapshots, and the pushed
   rows and the selection follow their sessions)
 - crates/farhelm-helm/src/ui_channel_tests.rs `taking_the_seat_displaces_the_holder_and_its_release_keeps_the_successor`
-  ("a rename in one client appears in another without a refresh": superseded by SPEC.md, "One GUI at a time", since a
-  helm serves one window), and `a_preference_write_outside_the_channel_reaches_an_idle_connected_ui`,
+  ("a rename in one client appears in another without a refresh": superseded by R-JF0J0, since a helm serves one
+  window), and `a_preference_write_outside_the_channel_reaches_an_idle_connected_ui`,
   `a_template_saved_outside_the_channel_reaches_an_idle_connected_ui`,
   `dismissing_an_announcement_outside_the_channel_moves_it_to_history_on_the_ui` and
   `marking_a_notice_read_outside_the_channel_reaches_an_idle_connected_ui` (a write made outside the window's channel
@@ -508,18 +508,18 @@ superseded by the UI channel (SPEC_impl "The UI channel")
 - crates/farhelm-helm-client/tests/real_helm.rs `a_dropped_connection_reconnects_with_a_consistent_snapshot` and
   crates/farhelm-helm/src/ui_channel_tests.rs `the_snapshot_on_open_holds_every_collection_as_served` ("a dead feed
   falls back to polling and recovers on its own" and "a mutation that lands while the socket is down is seen at the
-  handshake": there is no polling fallback, since SPEC.md, "Losing the connection to the helm", resets the window
-  instead, and the reconnect brings a whole fresh snapshot, so a write made during the outage is in it; the second test
-  pins that a snapshot holds every collection as served)
+  handshake": there is no polling fallback, since R-PT9X1 resets the window instead, and the reconnect brings a whole
+  fresh snapshot, so a write made during the outage is in it; the second test pins that a snapshot holds every
+  collection as served)
 - crates/farhelm-helm/src/ui_channel_tests.rs `a_feed_bump_pushes_changes_and_a_failed_read_removes_nothing` and
   `a_provisioning_step_transition_reaches_the_connected_ui` (a status transition arrives through the feed without a
   refresh)
 - "build skew stops the feed and the fallback poll both", "a skewed page still reads after an explicit host choice" and
   "a page that latched skew before the feed asset loaded never subscribes": superseded, decided by the migration's
   orchestrator on 2026-11-16. The desktop app runs its own embedded helm from the same binary, so a window and a helm of
-  different builds cannot meet, and the window checks no build (SPEC_impl.md, "Version and skew"). The same goes for the
-  old build-skew banner, whose reference scene `build-skew-banner` in `docs/gpui/screenshot-scenes.json` has no picture
-  to port; the scene list records only whether a scene is ported, so the batch page still lists it as not yet ported.
+  different builds cannot meet, and the window checks no build (R-01SVB, R-X5BBH). The same goes for the old build-skew
+  banner, whose reference scene `build-skew-banner` in `docs/gpui/screenshot-scenes.json` has no picture to port; the
+  scene list records only whether a scene is ported, so the batch page still lists it as not yet ported.
 
 ### `tests/readers.spec.ts`
 
@@ -537,9 +537,8 @@ so and clears once the next listing is read, is ported
 Tests: 2. Covers: a pre-${operation} listing cannot close the newly selected session.
 
 superseded by the UI channel's serial admission: the window reads no listings, and every change a command causes reaches
-it before the command's reply (SPEC.md, "Losing the connection to the helm"), so a listing from before a create or a
-replace cannot arrive after it. The remaining case, the selection leaving a session only once a complete listing shows
-it gone, is ported.
+it before the command's reply (R-E2H8W), so a listing from before a create or a replace cannot arrive after it. The
+remaining case, the selection leaving a session only once a complete listing shows it gone, is ported.
 
 - crates/farhelm-helm/src/ui_channel_tests.rs `a_command_waits_for_the_one_before_it_while_heartbeats_are_answered` and
   `the_changes_a_command_causes_arrive_before_its_reply` (the helm admits one command at a time and sends its changes

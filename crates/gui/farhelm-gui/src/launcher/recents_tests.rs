@@ -311,10 +311,9 @@ fn in_container(recipe: &str, created_at: i64) -> LaunchHistoryEntry {
 
 /// A launch into a new environment is offered whatever folder the draft holds, since it started in that environment's
 /// own home, but under a chosen repository only with that repository; and its recipe and place group it as its choices
-/// do, so the same choices in two recipes, or in a container and on a host, are separate setups. Why: SPEC.md,
-/// "Creation", recent setups restore "recipe and place together", and one row for two placements would launch one of
-/// them where the user did not pick it (old `ranked_recents`, which let a target through the folder match and grouped
-/// by it).
+/// do, so the same choices in two recipes, or in a container and on a host, are separate setups. Why: R-RHA5A, recent
+/// setups carry "the recipe and place together", and one row for two placements would launch one of them where the user
+/// did not pick it (old `ranked_recents`, which let a target through the folder match and grouped by it).
 #[test]
 fn environment_launches_pass_the_folder_and_group_by_their_placement() {
     let mut checkout = in_container("rust", 0);
@@ -469,8 +468,8 @@ fn the_guarded_default_goes_unsaid() {
     assert_eq!(permission_value(&selection(LaunchHarness::Pi)), "YOLO");
 }
 
-/// A setup's past workspace trust neither splits it into two rows nor shows in its words. Why: SPEC.md, "A recent
-/// setup's historical trust value is ignored" (old `recent_trust_is_ignored_for_grouping_display_and_application`).
+/// A setup's past workspace trust neither splits it into two rows nor shows in its words. Why: R-QGM1Z, a recent
+/// setup's "historical trust value is ignored" (old `recent_trust_is_ignored_for_grouping_display_and_application`).
 #[test]
 fn trust_neither_splits_nor_shows() {
     let trusted = LaunchSelection {
@@ -493,7 +492,7 @@ fn trust_neither_splits_nor_shows() {
 
 /// The folder a host's history makes New's default is where its newest launch into a plain folder started: a newer
 /// launch into a fresh managed checkout or a disposable environment does not count, and a history with neither, or
-/// with no launches, gives `~`. Why: SPEC.md, "Working directory" ("the directory of the newest recent setup on that
+/// with no launches, gives `~`. Why: R-FB2G4 ("the directory of the newest recent setup on that
 /// installation that launched into a plain folder (a fresh managed checkout does not count), else `~`"); old
 /// `remembered_folder_is_the_newest_plain_folder_launch`.
 #[test]

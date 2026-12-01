@@ -10,9 +10,9 @@
 //! of the session cache. Everything a host's CONNECTION can be is one of
 //! the six [`HostState`] variants PLAN_M6.md item 4 fixes (plus
 //! [`HostState::Retired`], which describes this side rather than the host),
-//! and every transition between them is logged, because SPEC.md requires
+//! and every transition between them is logged, because R-8E8QE requires
 //! per-host connection state to be *always visible* and its reconnection
-//! trail to be *available*.
+//! trail to be *available* (R-X0VQ2).
 //!
 //! ## Why `manager.rs` and not `hosts.rs`
 //!
@@ -95,9 +95,9 @@ use tracing::{Instrument, debug, info, info_span, warn};
 // requirement: a host that comes back must be noticed within about a
 // minute of returning, without a healthy fleet paying for that in constant
 // polling. These are implementation choices rather than product promises —
-// SPEC.md's Errors section owns the CONTRACT (bounded retries, then
+// R-HJNNB owns the CONTRACT (bounded retries, then
 // periodic re-probing, phase visible) and says nothing about the values —
-// so they are recorded in SPEC_impl.md's helm-internals section alongside
+// so they are recorded in R-542A7 (`crates/farhelm-helm/src/manager/INTERNALS.md`) alongside
 // the rest of the helm's settled internals.
 
 /// The active-retry ladder: how long to wait BEFORE each retry, after the
@@ -432,7 +432,7 @@ fn stage_failure_context(stage: ConnectionStage) -> &'static str {
 /// ARE the connection's state machine, and three of them (`VersionSkew`,
 /// `IdentityMismatch`, `Duplicate`) exist specifically because collapsing
 /// them into "unreachable" would destroy the only information that makes
-/// the situation fixable. SPEC.md's rule that errors be *actionable*, not
+/// the situation fixable. R-0GZCQ's rule that errors be *actionable*, not
 /// merely diagnostic, is what forces each of those three to carry its own
 /// evidence rather than a shared error string.
 ///
@@ -464,9 +464,9 @@ pub enum HostState {
     /// The active window is spent and background re-probing has taken
     /// over, at [`Cadence::reprobe`], forever.
     ///
-    /// SPEC.md's "a host that comes back overnight resurfaces by itself"
-    /// is this state: there is no terminal give-up, and no user action is
-    /// required to leave it.
+    /// R-HJNNB's "a host that comes back overnight reappears without user
+    /// action" is this state: there is no terminal give-up, and no user
+    /// action is required to leave it.
     Unreachable {
         cause: UnreachableCause,
         /// The last connection failure verbatim, including the ssh or
@@ -494,7 +494,7 @@ pub enum HostState {
     /// two call for opposite responses — waiting does not fix skew, and
     /// upgrading a binary does not fix an unplugged network cable. Carries
     /// both versions (so the user can see WHICH side is behind) and the
-    /// remediation text (so SPEC.md's actionable-error rule is satisfied
+    /// remediation text (so R-7H7DZ's actionable-error rule is satisfied
     /// by the state itself rather than by whatever prose a renderer
     /// improvises). Re-probed on [`Cadence::reprobe`], so an upgraded host
     /// resurfaces on its own with no user action here.
@@ -513,7 +513,7 @@ pub enum HostState {
     ///
     /// Nothing is connected and nothing is written (the store's
     /// first-contact API refuses the write itself — see
-    /// [`HelmStore::record_first_contact`]), because SPEC.md forbids
+    /// [`HelmStore::record_first_contact`]), because R-NEN0F forbids
     /// silently merging two installs. The ONLY exits are user decisions:
     /// [`ConnectionManager::adopt`] (accept the new identity, purging the
     /// old one's cache) or fixing the destination and calling
@@ -542,7 +542,7 @@ pub enum HostState {
     /// this helm has a cache written under a name it can no longer confirm
     /// belongs to whatever is there — connecting anyway would merge two
     /// installs through an unverified peer, which is the silent merge
-    /// SPEC.md forbids arriving by the one door the mismatch check cannot
+    /// R-NEN0F forbids arriving by the one door the mismatch check cannot
     /// see through.
     ///
     /// Nothing is connected and nothing is written. The recorded identity's
@@ -566,7 +566,7 @@ pub enum HostState {
     /// This entry reaches an identity that ANOTHER registry entry already
     /// holds — two rows, one machine.
     ///
-    /// Connects nothing (SPEC.md: Farhelm never connects two entries to one
+    /// Connects nothing (R-JWFRY: Farhelm never connects two entries to one
     /// machine and never resolves this on its own), so the machine is
     /// reached only through `twin`, while this entry stays visible with a
     /// message that names `twin` and asks the user to remove it or change
@@ -675,8 +675,7 @@ pub enum HostState {
     ///
     /// A failed destruction releases the hold like any other, and the actor
     /// reconnects. For most machine-deleting removals that replaces this
-    /// state. When the machine's supervisor is sealed (SPEC_impl.md,
-    /// "Environment Delete and the seal"), the failure stays shown anyway:
+    /// state. When the machine's supervisor is sealed (R-9WKD8), the failure stays shown anyway:
     /// the actor reconnects to the sealed supervisor and keeps listing it,
     /// but the manager's in-memory seal record (`ConnectionManager::sealed`)
     /// makes `status` and `snapshots` report this state, with the failure
@@ -1035,7 +1034,7 @@ struct ActorStatus {
     live_sessions: Option<Arc<Vec<SessionInfo>>>,
     /// Whether this host's most recent successful drain was cut at the
     /// wire's cap (`farhelm_proto::LIST_SESSIONS_CAP`) — the per-host half
-    /// of SPEC.md's "could not read to the end" notice, which the merged
+    /// of R-39S32's "could not read to the end" notice, which the merged
     /// list raises when any contributing host says so.
     ///
     /// Refresh state: the last successful drain's own
@@ -1445,8 +1444,8 @@ pub struct ConnectionManager {
     /// Hosts whose supervisor said it is sealed and whose environment is not
     /// destroyed yet, with the last destruction's failure (which then waits
     /// for Retry). Filled by the actors from their drains and by the
-    /// environment Delete, emptied by a successful removal (SPEC_impl.md,
-    /// "Environment Delete and the seal"). Startup restores the seals whose
+    /// environment Delete, emptied by a successful removal (R-9WKD8,
+    /// R-5PPA5). Startup restores the seals whose
     /// destruction was attempted. A previous failure's reason lives only here.
     ///
     /// Also what such a host SHOWS: [`Self::status`] and [`Self::snapshots`]
@@ -2300,7 +2299,7 @@ impl ConnectionManager {
             agent_requests: Arc::clone(&self.agent_requests),
             foreign_seal: std::sync::atomic::AtomicBool::new(false),
         };
-        // One span per actor, entered for the task's whole life: SPEC.md
+        // One span per actor, entered for the task's whole life: R-X0VQ2
         // wants a reconnection trail whose every line names the host, and
         // a span is how that becomes a property of the code's structure
         // rather than a field every call site must remember to attach.
@@ -2920,8 +2919,8 @@ impl ConnectionManager {
     ///
     /// Separate from the cache-write lock so a long run never stalls the
     /// host's session write-backs and refreshes, which take only that one:
-    /// SPEC.md "Waiting between operations on one host" lets registry edits
-    /// wait for an install or update, never the session list. Stable across
+    /// R-F39XV lets registry edits wait for an install or update, and R-1QVQG
+    /// never the session list. Stable across
     /// actor replacement; see [`Self::provision_locks`].
     pub async fn host_provision_lock(&self, host: HostId) -> ProvisionLockGuard {
         let provision_lock = self.provision_lock_entry(host);
@@ -3145,7 +3144,7 @@ impl ConnectionManager {
     /// provisioning run (or another registry edit) holds it.
     ///
     /// For removal, which must answer promptly whatever the host is doing
-    /// (SPEC.md "Waiting between operations on one host"): a run can sit in a
+    /// (R-09A25): a run can sit in a
     /// throttled download or a stalled upload for a long time, and the user
     /// asked for removal to refuse while busy rather than abort the run.
     pub fn try_host_provision_lock(&self, host: HostId) -> Option<ProvisionLockGuard> {
@@ -3259,7 +3258,7 @@ impl ConnectionManager {
     /// Accept the identity a mismatched host is reporting, purging the old
     /// identity's cached sessions, and reconnect.
     ///
-    /// The user decision half of SPEC.md's never-silently-merge rule: the
+    /// The user decision half of R-NEN0F's never-silently-merge rule: the
     /// helm refuses to merge two installs on its own, and this is the
     /// explicit acknowledgment that performs the merge the user chose.
     ///
@@ -3358,7 +3357,7 @@ impl ConnectionManager {
         {
             drop(publication);
             // Another entry holds the identity this mismatch offered, which
-            // no adoption can take (SPEC.md: never two entries on one
+            // no adoption can take (R-JWFRY: never two entries on one
             // machine). That is a duplicate, and the actor would only learn
             // so on its next attempt, which a mismatch never makes on its
             // own; it is typical for a reinstalled host whose new entry was
@@ -3380,7 +3379,7 @@ impl ConnectionManager {
         // Logged with the actor's own metadata — host, kind, destination —
         // because this decision happens on the MANAGER, outside the actor's
         // span, and an adoption line with no host context would be the one
-        // hole in the identity trail SPEC_impl.md claims falls out of the
+        // hole in the identity trail R-57E84 claims falls out of the
         // span discipline.
         info!(
             host,
@@ -3860,7 +3859,7 @@ struct HostActor {
     /// form, refreshed every time the row is reloaded.
     ///
     /// Held here rather than read off the row at each call site because
-    /// every diagnostic this actor writes has to name it — SPEC.md wants a
+    /// every diagnostic this actor writes has to name it — R-X0VQ2 wants a
     /// reconnection trail, and a trail that cannot say WHERE the failing
     /// attempts were going is not one — while the row itself is owned by
     /// [`Self::run`]'s stack and the logging happens several frames down.
@@ -4326,7 +4325,7 @@ impl HostActor {
     /// outright — but it means a removal this actor somehow outlived
     /// cannot leave it dialing a host the registry no longer knows.
     ///
-    /// `active` tracks which of the two regimes SPEC.md's Errors section
+    /// `active` tracks which of the two regimes R-HJNNB
     /// describes this pass belongs to, and getting it wrong is the bug
     /// this comment exists to prevent: without it, every re-probe would
     /// unfold a whole fresh sixty-second retry ladder, so a host that has
@@ -4710,7 +4709,7 @@ impl HostActor {
     /// existing state alone while it dials: an entry that has been
     /// unreachable overnight must read as unreachable, not flicker into
     /// "connecting" and back every forty-five seconds — which would both
-    /// mislead the UI and drown the reconnection trail (SPEC.md's actual
+    /// mislead the UI and drown the reconnection trail (R-X0VQ2's actual
     /// requirement) in two phase-transition lines per probe per host. The
     /// probe's outcome is what changes the state, if anything does.
     /// Every wait AND every attempt in this phase is racing the manager's
@@ -5457,7 +5456,7 @@ impl HostActor {
                 // an unverified peer in charge of a host whose cache —
                 // written under the recorded identity, and still in scope
                 // for the merged list — describes a DIFFERENT install. That
-                // is precisely the silent merge SPEC.md forbids, arriving
+                // is precisely the silent merge R-NEN0F forbids, arriving
                 // by the one door the mismatch check cannot see through:
                 // there is no reported identity to compare, so the
                 // comparison never happens.
@@ -5910,7 +5909,7 @@ impl HostActor {
         // The policy that settled this connection's waiting spells goes with
         // it, so nothing would ever end them: withdraw the waiting alerts
         // still in the grace period. The next connection baselines afresh
-        // (SPEC.md, "Ntfy alerts"). Blocked alerts stay: their marks outlive
+        // (R-XZV0T). Blocked alerts stay: their marks outlive
         // the connection, and the next accepted listing clears a mark whose
         // session is over, which withdraws its alert.
         self.ntfy.cancel_host_waiting(self.id);
@@ -5930,7 +5929,7 @@ impl HostActor {
 
     /// Clear the blocked mark of every session on this host that the listing
     /// just read says is over: it ended, or the host no longer lists it
-    /// (SPEC.md, Status). An agent that exited, or a session deleted outside
+    /// (R-KAMR0). An agent that exited, or a session deleted outside
     /// this helm, is not blocked on anything any more.
     ///
     /// Only an accepted listing's fresh readings count (`observations`), the
@@ -6807,12 +6806,12 @@ fn incarnation_start_from(bits: u64) -> u64 {
 
 /// The remediation text a version-skewed host carries.
 ///
-/// SPEC.md demands errors be actionable, not merely diagnostic. When the
+/// R-7H7DZ demands errors be actionable, not merely diagnostic. When the
 /// host is behind, the action is to update the farhelm binary on the host;
 /// when the host is AHEAD (its protocol is the higher one), the helm is the
 /// one to update, and recommending the host's update would be wrong twice
 /// over: the panel's Update refuses it, since it would install this helm's
-/// older build over a newer one (SPEC.md: Update never downgrades a host).
+/// older build over a newer one (R-V0PFN: Update never downgrades a host).
 /// The destination is named because a user staring at a hosts list needs to
 /// know WHICH machine to go to, and the local row is named as such because
 /// "update the binary on <local>" would be nonsense.
@@ -8070,7 +8069,7 @@ mod tests {
     /// old identity-bound cache still in scope for the merged list, and an
     /// unverified peer now answering for it. Old and new installs merge and
     /// operations route through whatever is there, which is exactly the
-    /// silent merge SPEC.md forbids.
+    /// silent merge R-NEN0F forbids.
     ///
     /// The freeze is a state of its OWN rather than a mismatch, because the
     /// remedy differs: nothing was presented, so there is nothing to adopt.
@@ -9387,8 +9386,9 @@ mod tests {
     }
 
     /// A host that comes back while it is being re-probed must reconnect
-    /// on its own, with no user action — SPEC.md's "a host that comes back
-    /// overnight resurfaces by itself", pinned at the cadence it promises.
+    /// on its own, with no user action — R-HJNNB's "a host that comes back
+    /// overnight reappears without user action", pinned at the cadence it
+    /// promises.
     #[farhelm_testtrace::test(start_paused = true)]
     async fn a_returning_host_reconnects_on_the_reprobe_cadence() {
         let fixture = fixture(Cadence::default(), |store, transport| async move {
@@ -9670,7 +9670,7 @@ mod tests {
     /// A supervisor speaking another protocol version must land in its own
     /// state carrying BOTH versions and a remediation — never in
     /// `Unreachable`, where the user would be told to check the network
-    /// about a problem only a binary upgrade fixes (SPEC.md: actionable,
+    /// about a problem only a binary upgrade fixes (R-7H7DZ: actionable,
     /// not merely diagnostic).
     ///
     /// The recovery half is what makes the state worth having: once the
@@ -10122,7 +10122,7 @@ mod tests {
     }
 
     /// A destination reporting a DIFFERENT identity than the one on record
-    /// freezes the host and writes nothing — SPEC.md's never-silently-merge
+    /// freezes the host and writes nothing — R-NEN0F's never-silently-merge
     /// rule, observed from both sides at once.
     ///
     /// Three separate claims, each of which has failed independently in
@@ -10393,7 +10393,7 @@ mod tests {
     /// settling time into the spell, and a session that stays waiting sends no
     /// further hint. With the poll at thirty seconds (protocol 95) the alert
     /// would come up to thirty seconds late unless the deadline schedules a
-    /// refresh, which SPEC.md's "remains so for 3 seconds" rules out. The
+    /// refresh, which R-5M4P1's 3-second wait rules out. The
     /// poll is an hour away here, so only the deadline can explain the
     /// refresh; the paused clock makes the timing exact.
     #[farhelm_testtrace::test(start_paused = true)]
@@ -11977,7 +11977,7 @@ mod tests {
     /// and nothing resolves it before the Retry.
     ///
     /// Why it matters: this is the remedy the duplicate message tells the
-    /// user to take (SPEC.md: remove that entry or change this one's
+    /// user to take (R-JWFRY: remove that entry or change this one's
     /// destination, then press Retry), so it has to work end to end. The
     /// state has no timer of its own any more, so the entry must stay
     /// frozen until the Retry even though its cause is gone.
@@ -12137,7 +12137,7 @@ mod tests {
     /// it is a claim about the network, not about the state label:
     /// discovering the collision costs exactly one connection, and after
     /// that the entry waits for the user. A timer that dialed would mean two
-    /// entries holding connections to one machine, which SPEC.md forbids,
+    /// entries holding connections to one machine, which R-JWFRY forbids,
     /// in the one place it is hardest to notice, since the extra connection
     /// is invisible in the state. The dial count is pinned across several
     /// re-probe intervals, which is what distinguishes "not dialing" from
@@ -14485,7 +14485,7 @@ mod tests {
 
     // ---- The diagnostic trail -----------------------------------------
 
-    /// SPEC.md requires a reconnection trail, and a trail is only usable if
+    /// R-X0VQ2 requires a reconnection trail, and a trail is only usable if
     /// every line says WHICH host it is about and WHERE that host is —
     /// including after the answer to "where" changes.
     ///
@@ -14748,7 +14748,7 @@ mod tests {
     /// The local row has no destination, so the remote-shaped sentence
     /// ("update the farhelm binary on <dest>") would render as nonsense at
     /// best and as advice about a machine that does not exist at worst —
-    /// and skew is precisely the state SPEC.md requires to carry an
+    /// and skew is precisely the state R-7H7DZ requires to carry an
     /// actionable remedy rather than a diagnosis.
     #[farhelm_testtrace::test(start_paused = true)]
     async fn a_skewed_local_row_is_told_to_update_this_machine() {

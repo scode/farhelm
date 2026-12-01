@@ -2887,12 +2887,12 @@ async fn claude_start_hook_command(
         .to_owned()
 }
 
-/// Spec (SPEC.md, `farhelm agent notify`'s instruction): with blocked alerts on, the helm sends the blocked-agent
-/// instruction with each create, and the agent reads it from its start hook. A real, out-of-process supervisor must
-/// put it on the injected Claude SessionStart command, and that command, run, must print it after the pointer, still
-/// as plain text Claude does not take for JSON. Specified: a Claude-kind session created with extra instructions gets
-/// a SessionStart command carrying `--extra-instructions`; running that command with no stdin and no session
-/// credential prints the pointer line and then the instructions, and exits zero.
+/// Spec (R-WZ1M0, R-ANJE2): with blocked alerts on, the helm sends the blocked-agent instruction with each create, and
+/// the agent reads it from its start hook. A real, out-of-process supervisor must put it on the injected Claude
+/// SessionStart command, and that command, run, must print it after the pointer, still as plain text Claude does not
+/// take for JSON. Specified: a Claude-kind session created with extra instructions gets a SessionStart command carrying
+/// `--extra-instructions`; running that command with no stdin and no session credential prints the pointer line and
+/// then the instructions, and exits zero.
 #[farhelm_testtrace::test]
 async fn extra_instructions_reach_the_injected_claude_start_hook_and_print_after_the_pointer() {
     let _slot = SLOTS.acquire().await.expect("semaphore is never closed");
@@ -2995,7 +2995,7 @@ async fn farhelm_agent_instructions_non_utf8_falls_back_to_default_through_the_r
 /// An unhooked Claude launch cannot be restarted, even after input creates
 /// an on-disk record, and a restart request launches nothing.
 ///
-/// Why: SPEC.md identifies a conversation only from the harness's own
+/// Why: R-H4XZZ identifies a conversation only from the harness's own
 /// report, so a record on disk is not an identity, and Restart always
 /// resumes: a session with no captured conversation has Restart
 /// unavailable ("rather than starting fresh or running some other
@@ -3076,7 +3076,7 @@ async fn a_historical_identity_survives_restart_and_reaches_resume_argv() {
     legacy.conversation_source = None;
     legacy.capture_ownership_version = 0;
     // A session from before launch kinds: its stored command, kind and
-    // resume command as that release kept them (SPEC.md, the upgrade).
+    // resume command as that release kept them (R-XAK2B).
     legacy.launch = farhelm_proto::SessionLaunch::Legacy {
         // Without `{farhelm_args}`: no release before launch kinds wrote
         // one, which is why a legacy session gets the old injection.

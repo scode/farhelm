@@ -194,8 +194,8 @@ fn row(edit: impl FnOnce(&mut Value)) -> SessionRow {
 }
 
 /// The header greys Restart with with the old app's reason whenever the session's launch cannot be restarted with
-/// edits (SPEC.md, "Restart with": "visible but greyed out otherwise, with a hover tooltip and accessible description
-/// explaining why"), so its reasons are pinned. Specified: a resumable agent launch has none; a command launch without a
+/// edits (R-GAJC1: the entry "stays visible, greyed, with a tooltip saying why"; R-46TP5 adds the accessible
+/// description), so its reasons are pinned. Specified: a resumable agent launch has none; a command launch without a
 /// resume command, a legacy launch and a harness without conversation reporting name theirs; an agent launch with a
 /// stored resume command is offered even before its conversation is captured (the conversation field is then required).
 #[test]
@@ -470,14 +470,14 @@ fn restart_with_explains_antigravity_hook_setup_from_the_launch() {
     );
 }
 
-/// SPEC.md, "Restart with": the action reads "Stop and restart" while the shown agent is working, the launcher says it
+/// R-V600X and R-6S5D7: the action reads "Stop and restart" while the shown agent is working, the launcher says it
 /// stops the agent first, and a press is the consent to that stop; Restart with sends the edited launch through the
 /// session's own restart route. Specified: with a running, Restart with of a after an effort edit marks the effort
 /// "● Changed · was high" and nothing else, draws "Stop and restart" and the working warning, and Launch sends one
-/// `POST /api/sessions/a/restart` whose `with` carries the Medium effort and not the stored workspace trust (SPEC.md,
-/// "Creation": the old remembered trust value is neither read nor written; restart-with.spec's "restart with choice
-/// Enter applies effort and permissions without old trust") and whose `stop_if_running` is set; the pill then says
-/// "Restarting on host9…" and a's row waits.
+/// `POST /api/sessions/a/restart` whose `with` carries the Medium effort and not the stored workspace trust (R-3WWNF:
+/// the old remembered trust value is neither read nor written; restart-with.spec's "restart with choice Enter applies
+/// effort and permissions without old trust") and whose `stop_if_running` is set; the pill then says "Restarting on
+/// host9…" and a's row waits.
 #[gpui::test]
 fn restart_with_stops_a_working_agent_with_consent(cx: &mut TestAppContext) {
     let (mut helm, cx) = window_with(cx, Some("a"));
@@ -586,7 +586,7 @@ fn restart_with_settles_as_plain_restart_does(cx: &mut TestAppContext) {
     assert_eq!(line.work, Work::Restart);
 }
 
-/// SPEC.md, "Creation": the YOLO question offers "Start guarded session instead" for Restart with "only when the result
+/// R-F8ZQN: the YOLO question offers "Start guarded session instead" for Restart with "only when the resulting draft
 /// still differs from the stored launch"; a guarded restart equal to the stored launch would have nothing to send (the
 /// old `restart_guarded_changes`). Specified: Restart with of a guarded Codex launch switched to YOLO would return to
 /// the stored launch on the guarded answer, so it is not offered; of the fixture's YOLO launch, guarded changes it.

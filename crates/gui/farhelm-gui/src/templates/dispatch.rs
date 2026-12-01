@@ -1,7 +1,7 @@
 //! The quick-launch dispatcher: what every template shortcut does once it knows which templates it names.
 //!
-//! SPEC.md, "Creation": "Quick launch", "Template number shortcuts" and "Quick-launch sequences" share one path, and
-//! "Keyboard focus" says what a launch's completion may do once the user has moved on. Ported from the old app's
+//! The ⚡ chord, the number keys and the sequences of `CONTRACT/templates-quick-launch.md` share one path, and R-8E0C9
+//! and R-V4P1S say what a launch's completion may do once the user has moved on. Ported from the old app's
 //! `quick_launch` in `list/view.rs`, `QuickLaunchOrigin` and `PartialTemplateBanner` in `launch_sequence.rs`, and the
 //! auto-launch and shortcut-batch parts of `list/create_form.rs`, at reference commit `24bc0580`. The old dispatcher's
 //! worker queue, press snapshots, opening generations, modal epochs and fresh template reads are not ported: GPUI hands
@@ -12,12 +12,12 @@
 //! the handler of the user's press, which is the answer the launch's completion counts from:
 //!
 //! - **Where the press lands.** In the session launcher, when it is the dialog holding the keyboard, the press applies
-//!   to its draft and leaves Launch to the user. On the page it launches or opens New. Under any other layer that
-//!   takes the keyboard, a dialog or a menu with focus, it does nothing (SPEC.md: "Other visible dialogs keep the
-//!   keyboard"); a list that never takes focus, as the launcher's Host and Folder lists, does not stop it, which is
-//!   the old app's rule too (its shortcuts yielded only to a modal dialog). And while the launcher is busy (a quick
-//!   launch being prepared, a launch pending, a refused launch waiting behind its notice, a host change in flight) it is
-//!   taken and changes nothing.
+//!   to its draft and leaves Launch to the user. On the page it launches or opens New. Under any other layer that takes
+//!   the keyboard, a dialog or a menu with focus, it does nothing (R-SNQ66: "visible dialogs other than the launcher
+//!   keep the keyboard"); a list that never takes focus, as the launcher's Host and Folder lists, does not stop it,
+//!   which is the old app's rule too (its shortcuts yielded only to a modal dialog). And while the launcher is busy (a
+//!   quick launch being prepared, a launch pending, a refused launch waiting behind its notice, a host change in
+//!   flight) it is taken and changes nothing.
 //! - **Resolving.** Each reference becomes the template the store holds under that name now. On the page, a ⚡ or number
 //!   key with nothing usable bound opens Templates with its hint, and a name the store no longer has opens New with a
 //!   refusal saying so; in the launcher both are refusals shown there, and nothing opens. While the helm reports its
@@ -50,9 +50,8 @@
 //! against are read from the store when they apply, which for a press that waited is a frame or two later and
 //! fresher.
 //!
-//! The banner New opens with goes about six seconds after the templates applied, or at the user's first edit (SPEC.md,
-//! "Template number shortcuts", which the sequence's banner follows); the launcher keeps that deadline
-//! (`launcher::view::BANNER_SHOWS_FOR`).
+//! The banner New opens with goes about six seconds after the templates applied, or at the user's first edit (R-S53ZM,
+//! which the sequence's banner follows); the launcher keeps that deadline (`launcher::view::BANNER_SHOWS_FOR`).
 //!
 //! A pick in the quick switcher's templates section ([`pick_from_switcher`]) does not go through [`dispatch`]: it opens
 //! New at once and applies the template there as a press in the open launcher does, never launching.
@@ -75,7 +74,8 @@ use crate::{layers, local_state, session, session_list};
 
 /// Where a quick launch came from. It decides only the banner New shows when the templates cannot launch on their own:
 /// a number key's explains the sequence prefix, a sequence's speaks of the combined setup (it already used the prefix),
-/// and the rest say the template needs more choices (SPEC.md; the old `QuickLaunchOrigin::incomplete_banner`).
+/// and the rest say the template needs more choices (R-4FH5Z, R-S53ZM, R-KANNM; the old
+/// `QuickLaunchOrigin::incomplete_banner`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Origin {
     /// The ⚡ chord.
@@ -130,7 +130,7 @@ pub fn dispatch(origin: Origin, references: &[Reference], window: &mut Window, c
 }
 
 /// Show `refusal` where the shortcut was pressed, changing no draft: in the open launcher as its refusal with
-/// [`Refusal::launcher_sentence`] (SPEC.md: "A missing mark or failed read shows its refusal where `tl:` does, without
+/// [`Refusal::launcher_sentence`] (R-Y78T9: "A missing mark or failed read shows its refusal where `tl:` does, without
 /// opening Templates"); on the page, Templates with the binding hint when [`Refusal::hint`] names one, otherwise New
 /// on its prefill with "Not launched." and [`Refusal::sentence`]. Call it from the press's handler. Nothing happens
 /// where [`dispatch`] would do nothing.
@@ -237,14 +237,13 @@ fn template_by_name(
         })
 }
 
-/// The edit a taken `tl:` row makes in the open launcher (`launcher::view::search`): the template the store holds
-/// under `name` when the batch applies, through [`apply::apply`] against the launcher's catalog, as a press of a
-/// template shortcut there is (SPEC.md: "`tl:name` in the search box offers templates by name, and accepting one
-/// applies it"). It keeps the launch kind unless the template sets one, as applying a template always does. Its
-/// refusals are the old launcher's words for a `tl:` acceptance, changing nothing: a failed template read is
-/// "Couldn't load templates: <the helm's words>; search tl: and retry", a name the store no longer has is "No
-/// template is named \"<name>\"; it may have been deleted", and a template that does not apply says why in
-/// [`apply::apply`]'s words alone.
+/// The edit a taken `tl:` row makes in the open launcher (`launcher::view::search`): the template the store holds under
+/// `name` when the batch applies, through [`apply::apply`] against the launcher's catalog, as a press of a template
+/// shortcut there is (R-5D77E: "`tl:name` in launcher search offers templates by name; accepting one applies it"). It
+/// keeps the launch kind unless the template sets one, as applying a template always does. Its refusals are the old
+/// launcher's words for a `tl:` acceptance, changing nothing: a failed template read is "Couldn't load templates: <the
+/// helm's words>; search tl: and retry", a name the store no longer has is "No template is named \"<name>\"; it may
+/// have been deleted", and a template that does not apply says why in [`apply::apply`]'s words alone.
 pub(crate) fn search_row_batch(
     name: String,
 ) -> impl FnOnce(&mut LaunchDraft, Catalog<'_>, &App) -> Result<BatchApplied, HostSentence> + 'static
@@ -289,12 +288,12 @@ fn apply_in_launcher(
 }
 
 /// A pick of the template named `name` in the quick switcher's templates section: open New on its prefill at once and
-/// apply the template to it, never launching (SPEC.md: "Picking one opens New with its edits applied, without using
-/// the query as the session name ... Neither name nor template pick launches a session"), as the old switcher opened
-/// New and then accepted the template there. The template is applied as a press in the open launcher is
-/// ([`Launcher::apply_batch`]), so it waits for New's catalog read; until then New shows its prefill. A template that
-/// cannot launch on its own is followed by the needs-more-choices banner once it applies. The template is the one the
-/// store holds under `name` at the pick.
+/// apply the template to it, never launching (R-5Q8F9, R-C13SA: "Picking a template in the switcher opens New with its
+/// edits applied (query not used as the name)"; "Neither a name pick nor a template pick in the quick switcher launches
+/// a session"), as the old switcher opened New and then accepted the template there. The template is applied as a press
+/// in the open launcher is ([`Launcher::apply_batch`]), so it waits for New's catalog read; until then New shows its
+/// prefill. A template that cannot launch on its own is followed by the needs-more-choices banner once it applies. The
+/// template is the one the store holds under `name` at the pick.
 ///
 /// Its refusals are the old switcher pick's, shown in the open New with no "Not launched.", since nothing was
 /// launching: a failed template read is "Couldn't load templates: <the helm's words>; search tl: and retry", a name
@@ -446,9 +445,9 @@ fn on_the_page(
 // ---- The open launcher -----------------------------------------------------------------------------------------------
 
 /// The launcher's half of [`dispatch`]: `references` applied to the open `launcher`'s draft as one batch, or refused
-/// there with the launcher's words, changing nothing (SPEC.md: "Consecutive presses apply in order; a refusal changes
-/// nothing from that press and does not discard a later press"). The references are resolved at the press; the
-/// templates are checked against the catalog the launcher has read, once it has, and the store as it is then.
+/// there with the launcher's words, changing nothing (R-Y78T9: "presses apply in order", and "A refusal changes nothing
+/// from that press and does not discard a later press"). The references are resolved at the press; the templates are
+/// checked against the catalog the launcher has read, once it has, and the store as it is then.
 fn in_launcher(
     launcher: &Entity<Launcher>,
     references: &[Reference],
@@ -456,8 +455,8 @@ fn in_launcher(
     window: &mut Window,
     cx: &mut App,
 ) {
-    // SPEC.md, "Quick launch": "while saving a template, the chord is consumed without changing the draft"; Save as
-    // template's panel captures the draft as it stands, so a press while it is open is taken and changes nothing.
+    // R-Y78T9: "while saving a template, the chord is consumed without changing the draft"; Save as template's panel
+    // captures the draft as it stands, so a press while it is open is taken and changes nothing.
     if launcher.read(cx).save_panel_open() {
         return;
     }
@@ -482,8 +481,9 @@ fn in_launcher(
 ///
 /// A missing name wins over any unusable binding, as in the old dispatcher, which looked for one before falling back to
 /// the binding hint; among unusable bindings the first in order is reported, named alone when it was the whole batch. A
-/// ⚡ or key bound to a name no template has is as unusable as an unbound one: SPEC.md's "With no usable mark it opens
-/// Templates with an explanation". Names match exactly; a binding names one template, never a case variant of it.
+/// ⚡ or key bound to a name no template has is as unusable as an unbound one: R-K4BPH's "With no usable ⚡ mark and no
+/// dialog open, the chord opens Templates with an explanation". Names match exactly; a binding names one template,
+/// never a case variant of it.
 pub(super) fn resolve(
     references: &[Reference],
     bindings: &Bindings,

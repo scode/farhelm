@@ -1,14 +1,14 @@
 //! Status sounds: which sound an observation of the fleet calls for, the sounds themselves, the owner that plays them,
 //! and the seam a platform player plugs into.
 //!
-//! SPEC.md, "Status" (the sounds paragraph). Each open client plays a sound when a session starts waiting, when a new
+//! R-5SAXR (the sounds). Each open client plays a sound when a session starts waiting, when a new
 //! agent approval request arrives, when a session goes from running to idle, and when SSH has a question. Each
 //! cue has its own switch and eligibility rules. The parts:
 //!
 //! - [`rules`]: given the previous and the current observation, at most one [`Sound`] to play. Plain Rust.
 //! - [`synth`]: each [`Sound`] rendered once into a small mono WAV in memory. Plain Rust.
-//! - [`StatusSounds`] ([`owner`]): the one owner that decides when a sound plays (SPEC_impl.md, "Notices: the notice
-//!   center", leaves the sounds to it). It builds an observation from the current UI session's store on every
+//! - [`StatusSounds`] ([`owner`]): the one owner that decides when a sound plays (R-48FS7's notice
+//!   center leaves the sounds to it). It builds an observation from the current UI session's store on every
 //!   change, runs the rules and hands the chosen sound to the player. The main view keeps it for the window's life.
 //! - The player seam ([`Player`], [`install_player`]): what actually makes the sound. The bootstrap installs the player
 //!   the host hands it (`bootstrap::Host::player`), and a host without one plays nothing; tests install a fake that

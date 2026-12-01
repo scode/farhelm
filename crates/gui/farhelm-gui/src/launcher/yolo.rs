@@ -1,6 +1,6 @@
 //! The YOLO question's words: why a refused launch counts as YOLO, and whether it may offer to start guarded instead.
 //!
-//! SPEC.md, "Creation", the YOLO paragraph: a YOLO launch on a host that asks first is refused by the helm, and the GUI
+//! R-YA7TT and R-1QBY8: a YOLO launch on a host that asks first is refused by the helm, and the GUI
 //! answers with a confirmation that names the host and explains YOLO using
 //! the launch's permission choices or the command's assertion. The
 //! GUI supplies the explanation because the helm's refusal serves CLI users.
@@ -45,9 +45,9 @@ impl YoloReason {
     }
 
     /// Whether the question may offer starting the same launch guarded instead: only for an explicit YOLO choice on an
-    /// agent type that offers guarded mode (SPEC.md: "an explicit YOLO choice on an agent that offers guarded mode also
-    /// offers starting the same launch guarded instead"). This is for the
-    /// composer, where the permission is an explicit choice in the draft.
+    /// agent type that offers guarded mode (R-F8ZQN: "An explicit YOLO choice on an agent with a guarded mode also
+    /// offers launching guarded instead"). This is for the composer, where the permission is an explicit choice in the
+    /// draft.
     pub(crate) fn offers_guarded(self, selection: Option<&LaunchSelection>) -> bool {
         self == YoloReason::ChosenPermission
             && selection.is_some_and(|selection| {

@@ -10,10 +10,10 @@ use crate::components::{CommandWell, HoverHelp};
 use crate::host_text::HostText;
 use crate::test_support::{click, label, open};
 
-/// A pasted command must be the helm's exact bytes while the screen escapes what a host could hide (SPEC_impl.md,
-/// "Host-supplied text"), and Tensorlake's "Command copied" must follow a copy the user can already paste. Specified:
-/// a command holding a BEL is named with `<U+0007>` under the well's id; with the clipboard empty, a click on
-/// `{id}-copy` puts the raw command on it, and `on_copy` runs once, with the command already there.
+/// A pasted command must be the helm's exact bytes while the screen escapes what a host could hide (R-BHA03), and
+/// Tensorlake's "Command copied" must follow a copy the user can already paste. Specified: a command holding a BEL is
+/// named with `<U+0007>` under the well's id; with the clipboard empty, a click on `{id}-copy` puts the raw command on
+/// it, and `on_copy` runs once, with the command already there.
 #[gpui::test]
 fn copy_writes_the_raw_command_and_then_tells_the_owner(cx: &mut TestAppContext) {
     let raw = "ssh -- 'dev@build\u{7}box'";

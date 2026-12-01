@@ -1086,7 +1086,7 @@ fn a_repeated_container_start_failure_returns_the_draft_at_once(cx: &mut TestApp
 }
 
 /// A stopped container's start refused in the reply itself names the start, not a resume: the reply's lead is the
-/// provider's, like the rest of the container's wake (SPEC.md, "Container sessions").
+/// provider's, like the rest of the container's wake (R-ESEV3).
 #[gpui::test]
 fn a_refused_container_start_says_start(cx: &mut TestAppContext) {
     let (mut helm, cx, _) = open_on(cx, stopped_container(None));

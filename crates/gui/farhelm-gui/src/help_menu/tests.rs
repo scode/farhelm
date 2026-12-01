@@ -111,14 +111,14 @@ fn open_menu(cx: &mut VisualTestContext) {
 
 // ---- The order of the items ----------------------------------------------------------------------------------------
 
-/// SPEC.md fixes the menu's order ("in order: **Send feedback**, **Chat on Discord**, **Documentation**, **Keyboard
-/// shortcuts**, **Release notes** and **Welcome**", "Announcements appears directly after Release
-/// notes", "Check for updates last"), and the Linux-only notices item has no place in SPEC.md, so it goes at the very
-/// end where it moves nothing else. An item out of place is a menu the documentation no longer describes. Specified,
-/// for all eight combinations: Send feedback, Discord, Documentation, Keyboard shortcuts, Release notes and
-/// Welcome always, in that order, Send feedback first; a shown announcement adds Announcements right after Release
-/// notes; an updater adds Check for updates after the fixed items; Linux adds Open-Source Notices after everything,
-/// including after Check for updates.
+/// R-QDVED fixes the menu's order ("in order: **Send feedback**, **Chat on Discord**, **Documentation**, **Keyboard
+/// shortcuts**, **Release notes** and **Welcome**", "Announcements appears directly after Release notes", "Check for
+/// updates last"), and the Linux-only notices item has no place in R-QDVED's order, so it goes at the very end where it
+/// moves nothing else. An item out of place is a menu the documentation no longer describes. Specified, for all eight
+/// combinations: Send feedback, Discord, Documentation, Keyboard shortcuts, Release notes and Welcome always, in that
+/// order, Send feedback first; a shown announcement adds Announcements right after Release notes; an updater adds Check
+/// for updates after the fixed items; Linux adds Open-Source Notices after everything, including after Check for
+/// updates.
 #[test]
 fn the_items_keep_specs_order_with_the_update_check_and_the_linux_notices_last() {
     for updater in [false, true] {
@@ -153,7 +153,7 @@ fn the_items_keep_specs_order_with_the_update_check_and_the_linux_notices_last()
 
 // ---- The button at the rail's foot ---------------------------------------------------------------------------------
 
-/// SPEC.md: "The host rail's foot has a **?** button below the settings gear." A button that drifted or lost its name
+/// R-QDVED: "The host rail's foot has a **?** button below the settings gear." A button that drifted or lost its name
 /// would leave keyboard and screen reader users without the way into help. Specified: in a 1200 by 700 window, the
 /// button named "Help" is a 40-pixel square 7.5 pixels from the window's left edge, directly below the gear, with its
 /// bottom 48 pixels above the window's (the rail's Expand control and the old foot's padding below it); its hover help
@@ -187,7 +187,7 @@ fn the_help_button_sits_below_the_gear_with_its_name_and_help(cx: &mut TestAppCo
 
 // ---- Opening and closing -------------------------------------------------------------------------------------------
 
-/// SPEC.md's "Opening and closing": closing something the user opened returns focus to where it was, "including those
+/// R-DK175: closing something the user opened returns focus to where it was, "including those
 /// where clicking the button that opened it did not move focus to the button", which is macOS, so this runs under that
 /// click rule. The menu is the user's way to every help surface, so its header, its items and their order are its
 /// interface. GPUI's driver record has no expanded field, so the button's expanded state is not read back here; the
@@ -245,7 +245,7 @@ fn a_second_press_on_the_button_closes_the_menu(cx: &mut TestAppContext) {
 
 // ---- What the items do ---------------------------------------------------------------------------------------------
 
-/// SPEC.md names each link's address and says they open in the system browser through the app's one opener, whether or
+/// R-5RMR8 names each link's address and says they open in the system browser through the app's one opener, whether or
 /// not an update waits; a wrong address sends users somewhere else. Each item also closes the menu, leaving focus on
 /// the `?` button. Specified: Chat on Discord opens `https://discord.gg/G3bukxTjXR`, Documentation
 /// `https://farhelm.io/docs/`, Release notes `https://farhelm.io/docs/release-notes/`; with focus away from the `?`
@@ -276,7 +276,7 @@ fn the_link_items_open_their_pages_and_close_the_menu(cx: &mut TestAppContext) {
     }
 }
 
-/// SPEC.md's Send feedback opens the feedback dialog, and the old app returned focus to its Help toggle when it closed,
+/// R-6M9NX's Send feedback opens the feedback dialog, and the old app returned focus to its Help toggle when it closed,
 /// whether it was dismissed or closed itself after a send. (Closing the menu has already put focus on the button when
 /// the dialog opens, so this pins where focus ends up; the dialog's own tests open it with focus elsewhere.) Specified:
 /// choosing Send feedback, the menu's first item, from the keyboard closes the menu and opens the dialog with focus
@@ -305,11 +305,11 @@ fn send_feedback_opens_the_dialog_and_returns_focus_to_the_button(cx: &mut TestA
     assert_eq!(focused_id(cx).as_deref(), Some(BUTTON_ID));
 }
 
-/// SPEC.md: "The installed desktop app's menu adds **Check for updates** last", and every update surface asks whether
-/// an updater runs before drawing anything. Without that check a devbuild or the Linux app would offer an item that
-/// does nothing; with it, the item must reach the updater. Specified: with an updater, the menu draws the items
-/// [`items`] gives with an updater, the button's hover help names the update check, and choosing Check for updates asks
-/// the updater for one check and closes the menu.
+/// R-CZ05J: "The installed desktop app's ? menu adds Check for updates as the last item", and every update surface
+/// asks whether an updater runs before drawing anything. Without that check a devbuild or the Linux app would offer an
+/// item that does nothing; with it, the item must reach the updater. Specified: with an updater, the menu draws the
+/// items [`items`] gives with an updater, the button's hover help names the update check, and choosing Check for
+/// updates asks the updater for one check and closes the menu.
 #[gpui::test]
 fn check_for_updates_is_offered_only_with_an_updater_and_asks_it_to_check(cx: &mut TestAppContext) {
     let checks = Rc::new(Cell::new(0));
@@ -357,8 +357,8 @@ fn open_source_notices_dispatches_the_app_menus_action_on_linux(cx: &mut TestApp
 
 // ---- Announcements -------------------------------------------------------------------------------------------------
 
-/// SPEC.md: "After at least one successful showing, Announcements stays in the ? menu directly after Release notes",
-/// and it opens the history, "returning focus to Help" when that closes. The item reads the pushed queue when the menu
+/// R-KRCD6: "After the helm has shown an announcement, Help lists Announcements directly after Release notes", and it
+/// opens the history, whose closing "returns focus to Help" (R-Q3A03). The item reads the pushed queue when the menu
 /// draws, so it appears as soon as the helm pushes a history. Specified: with nothing shown, the menu has no
 /// Announcements item; once the helm pushes a queue whose history holds one announcement, the menu draws Announcements
 /// directly after Release notes. Hover and Up place each item's help outside the menu so its neighbors stay visible.

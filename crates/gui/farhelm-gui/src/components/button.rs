@@ -27,10 +27,10 @@
 //! its own ([`Button::on_secondary_click`]): the host rail's avatars open their host's menu that way.
 //!
 //! A button activates on click, and on Enter or Space while it has keyboard focus (a held key does not repeat it:
-//! SPEC.md, "Repeated or composing Enter cannot answer the new question"). Focus is the focus coordinator's: an enabled
-//! button is a tab stop tracked through [`focus::track`], which applies the coordinator's click rule (on Linux a click
-//! focuses it, on macOS it does not, as in WebKit there) in place of GPUI's own focus-on-press.
-//! A disabled button is not a tab stop and takes no focus on a click (SPEC.md: Tab stays within a dialog's "visible,
+//! R-9K1CK). Focus is the focus coordinator's: an enabled button is a tab stop tracked through [`focus::track`], which
+//! applies the coordinator's click rule (on Linux a click focuses it, on macOS it does not, as in WebKit there) in
+//! place of GPUI's own focus-on-press.
+//! A disabled button is not a tab stop and takes no focus on a click (R-FSJA7: Tab stays within a dialog's "visible,
 //! enabled controls"). A busy button ([`Button::busy`]) is the old app's `aria-disabled` control, different in that it
 //! keeps focus, its place in Tab's order and its hover help, and does nothing when pressed. The old app used it for
 //! two cases: an action in flight (a Save while the save runs, so the control the user chose stays focused while its
@@ -302,8 +302,8 @@ pub enum Condensed {
 }
 
 /// Which part of a split button a button is ([`Button::split`]): the session header's Restart and Replace, whose main
-/// part performs the ordinary action and whose caret opens a menu of that action and its "with…" variant (SPEC.md,
-/// "Terminal experience"). The two parts square their inner corners and sit one pixel apart.
+/// part performs the ordinary action and whose caret opens a menu of that action and its "with…" variant (R-3TSBX). The
+/// two parts square their inner corners and sit one pixel apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SplitPart {
     /// The main part: its right corners are square.
@@ -484,7 +484,7 @@ impl Button {
     /// A main action that would be refused now (the launcher's Launch while its draft is incomplete): drawn as
     /// unavailable, with the retired fill for primary and danger, but still focusable and still pressed, so a press
     /// runs the handler, which says why nothing happened. The old launcher's submit button was `aria-disabled` rather
-    /// than `disabled` for exactly this (`create_form.rs` at reference commit `24bc0580`; SPEC.md, "Creation": "an
+    /// than `disabled` for exactly this (`create_form.rs` at reference commit `24bc0580`; R-ZVB57: "an
     /// incomplete attempt says why beside Launch, as does a refused Launch press").
     pub fn refused(mut self, refused: bool) -> Self {
         self.refused = refused;

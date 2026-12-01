@@ -516,9 +516,8 @@ pub(super) fn codex(
     }
 }
 
-/// SPEC.md, "Creation": New opens a dialog on the Agent tab with no agent type, the search box first, then the
-/// destination rows, and focus in the search box ("Ordinary launches still start focus on search"). The header names
-/// the mode.
+/// R-RCSSY and R-E3V4R: New opens a dialog on the Agent tab with no agent type, the search box first, then the
+/// destination rows, and focus in the search box (the command field). The header names the mode.
 #[gpui::test]
 fn new_opens_on_the_agent_tab_with_focus_in_the_search_box(cx: &mut TestAppContext) {
     let (_helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None));
@@ -867,15 +866,15 @@ fn the_clone_header_names_its_mode_and_keeps_focus(cx: &mut TestAppContext) {
     assert!(drawn(cx, "launcher-command-hints"));
 }
 
-/// A press of Launch on an incomplete draft says why beside it, "Not launched." first (SPEC.md, "Creation": "an
-/// incomplete attempt says why beside Launch"); before the press the reason is Launch's hover help only, and an edit
-/// takes the line away until the next press (launcher-enter.spec's "launcher ${attempt} explains an incomplete setup
-/// beside Launch"). Why: Launch stays pressable while refused, so that a press can say why (`Button::refused`), and its
-/// hover help is how a user learns the reason without trying, as the old `aria-disabled` button's tooltip was. The
-/// refused look follows the same refusal and is not read here. Specified: New with no agent type gives "Choose a
-/// structured harness before launching" as Launch's help and says nothing beside it; a press says it after "Not
-/// launched."; an edit of the folder takes it away and Enter there says it again; once Codex completes the draft,
-/// Launch's help is its own, "Launch: start the session".
+/// A press of Launch on an incomplete draft says why beside it, "Not launched." first (R-ZVB57: "an incomplete attempt
+/// says why beside Launch"); before the press the reason is Launch's hover help only, and an edit takes the line away
+/// until the next press (launcher-enter.spec's "launcher ${attempt} explains an incomplete setup beside Launch"). Why:
+/// Launch stays pressable while refused, so that a press can say why (`Button::refused`), and its hover help is how a
+/// user learns the reason without trying, as the old `aria-disabled` button's tooltip was. The refused look follows the
+/// same refusal and is not read here. Specified: New with no agent type gives "Choose a structured harness before
+/// launching" as Launch's help and says nothing beside it; a press says it after "Not launched."; an edit of the folder
+/// takes it away and Enter there says it again; once Codex completes the draft, Launch's help is its own, "Launch:
+/// start the session".
 #[gpui::test]
 fn a_refused_press_says_why_beside_the_main_action(cx: &mut TestAppContext) {
     let (_helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None));
@@ -953,7 +952,7 @@ fn typing_in_the_folder_edits_the_draft(cx: &mut TestAppContext) {
     assert!(draft.folder.is_touched());
 }
 
-/// The tabs (SPEC.md: "two tabs, Agent and Command, each showing only its own fields; switching tabs keeps each tab's
+/// The tabs (R-RCSSY: "Agent and Command are two tabs, each showing only its own fields, and switching keeps each tab's
 /// draft"): Right on the focused tab switches to Command with focus on it, its fields show, and the Agent tab's typed
 /// wrapper prefix is still there, in the draft and in its field, when the user comes back with Home.
 #[gpui::test]
@@ -990,8 +989,7 @@ fn the_tabs_switch_fields_and_keep_each_draft(cx: &mut TestAppContext) {
 }
 
 /// Restart with starts on Cancel, hides the tabs (it holds the launch kind) and the initial prompt (it holds that too;
-/// a Codex start offers one elsewhere), and a refused press says "Restart error." first (SPEC.md, "Restart with" and
-/// "Creation").
+/// a Codex start offers one elsewhere), and a refused press says "Restart error." first (R-VHSJ2 and R-Q8HQG).
 #[gpui::test]
 fn restart_with_starts_on_cancel_and_says_restart_error(cx: &mut TestAppContext) {
     let mut source = super::draft_tests::session(codex(None, None, None));
@@ -1053,9 +1051,9 @@ fn reset_choices_empties_the_wrapper_field(cx: &mut TestAppContext) {
     assert_eq!(shown, "");
 }
 
-/// Cancel, the header Close and Escape each close the launcher, discarding its draft (SPEC.md, "Creation"; the old
-/// Cancel: "close without starting anything"). Why this matters: a launcher that stayed open, or kept its draft for the
-/// next New, would leave the user's way out broken.
+/// Cancel, the header Close and Escape each close the launcher, discarding its draft (`CONTRACT/launcher-composer.md`;
+/// the old Cancel: "close without starting anything"). Why this matters: a launcher that stayed open, or kept its draft
+/// for the next New, would leave the user's way out broken.
 #[gpui::test]
 fn cancel_close_and_escape_close_the_launcher(cx: &mut TestAppContext) {
     for way in ["cancel", "close", "escape"] {
@@ -1264,12 +1262,12 @@ fn painted(cx: &mut VisualTestContext, words: &str) -> bool {
         .any(|node| node.texts.iter().any(|text| text.text.contains(words)))
 }
 
-/// A harness chip chooses its agent type, which then offers its own effort and permissions (SPEC.md, "Creation": the
-/// Agent tab's choices follow the agent type; the old launcher's harness row, effort and permission segments). Why
-/// this matters: an effort or a permission the agent type does not offer would be refused at launch with no way to
-/// see why. Specified: before any agent type, effort offers only Default and permissions Guarded and YOLO; after Codex,
-/// with a catalog model offering low, medium and high, effort offers Default and those three, and permissions Guarded,
-/// YOLO and Custom with the "About permission modes" help beside them.
+/// A harness chip chooses its agent type, which then offers its own effort and permissions (R-GGZXH: the Agent tab's
+/// choices follow the agent type; the old launcher's harness row, effort and permission segments). Why this matters: an
+/// effort or a permission the agent type does not offer would be refused at launch with no way to see why. Specified:
+/// before any agent type, effort offers only Default and permissions Guarded and YOLO; after Codex, with a catalog
+/// model offering low, medium and high, effort offers Default and those three, and permissions Guarded, YOLO and Custom
+/// with the "About permission modes" help beside them.
 #[gpui::test]
 fn a_harness_chip_chooses_the_agent_and_its_offered_choices(cx: &mut TestAppContext) {
     let (mut helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None));
@@ -1328,9 +1326,9 @@ fn many_efforts_are_a_select(cx: &mut TestAppContext) {
     );
 }
 
-/// Enter on a harness chip chooses it and then presses Launch (SPEC.md, "Creation": "Enter on a choice button ...
-/// applies that choice and then launches"). Specified, with no host chosen so the press is refused and says why: Tab
-/// from the focused Codex chip reaches Claude, and Enter there chooses Claude and shows the refusal.
+/// Enter on a harness chip chooses it and then presses Launch (R-YPHS5: "Enter on one applies that choice and then
+/// launches"). Specified, with no host chosen so the press is refused and says why: Tab from the focused Codex chip
+/// reaches Claude, and Enter there chooses Claude and shows the refusal.
 #[gpui::test]
 fn enter_on_a_harness_chip_chooses_it_and_presses_launch(cx: &mut TestAppContext) {
     let (_helm, cx) = launcher_on(cx, LaunchDraft::new(None, "~".into(), None));
@@ -2258,9 +2256,9 @@ fn the_model_list_filters_and_enter_picks_the_highlighted_row(cx: &mut TestAppCo
 }
 
 /// Enter on typed text with no row moved to applies what the text means: a custom id under the chosen agent type is
-/// kept exactly; another agent type's model is said, not applied, since typing never switches the agent (SPEC.md,
-/// "Creation"). Enter in New only chooses: it presses nothing, which the launcher, having no host, would otherwise
-/// answer with its refusal.
+/// kept exactly; another agent type's model is said, not applied, since typing never switches the agent (R-58YZZ).
+/// Enter in New only chooses: it presses nothing, which the launcher, having no host, would otherwise answer with its
+/// refusal.
 #[gpui::test]
 fn enter_on_typed_text_applies_a_custom_id_or_says_who_owns_it(cx: &mut TestAppContext) {
     let (_helm, cx) = model_field_open(cx, None);
@@ -2774,7 +2772,7 @@ fn restart_with_model_enter_chooses_without_restarting(cx: &mut TestAppContext) 
 }
 
 /// Show-all lists every agent type's models, each with its agent's name; clicking another agent's model switches to
-/// that agent on purpose (SPEC.md: "choosing another harness's model from the full model list switches the harness on
+/// that agent on purpose (R-98DHP: "choosing another harness's model from the full model list switches the harness on
 /// purpose").
 #[gpui::test]
 fn show_all_lists_every_agents_models_and_picking_one_switches_the_agent(cx: &mut TestAppContext) {
@@ -3209,7 +3207,7 @@ fn host_focused(cx: &mut VisualTestContext) -> bool {
 
 /// The Host row names the chosen host, and its list shows every host in the registry's order but those a disposable
 /// environment owns, each with its phase while not connected, so an unavailable host is seen as one; a click picks a
-/// host and closes the list, re-seeding a folder the user has not typed (SPEC.md, "Working directory"). Why this
+/// host and closes the list, re-seeding a folder the user has not typed (R-QNDMB). Why this
 /// matters: the host is where the session runs, and a list that hid unavailable hosts or offered an environment's own
 /// host would send the user somewhere they did not mean.
 #[gpui::test]
@@ -3310,7 +3308,7 @@ pub(super) fn pick_host_menu_row(cx: &mut VisualTestContext, id: &'static str) {
     );
 }
 
-/// SPEC.md, "Launch templates": Save as template checks the host "only after a hand pick", and the old picker counted
+/// R-VB8K5: Save as template checks the host "only after a hand pick", and the old picker counted
 /// re-picking the host already shown as one. A picker that skipped the shown host would leave New's prefilled host
 /// unchecked however the user confirmed it. Specified: picking host1, already chosen, marks the host the user's own
 /// choice and leaves the folder as it was.
@@ -3339,8 +3337,8 @@ fn re_picking_the_shown_host_counts_as_a_hand_pick(cx: &mut TestAppContext) {
 
 /// The keyboard: with the button focused, Down opens the list at the chosen host and moves on, Enter picks the
 /// highlighted host and closes the list; a typed folder survives the host change. Enter on the closed button presses
-/// the main action, under the choice controls' Enter rule (SPEC.md, "Creation": "Enter on the closed pickers ...
-/// launches with the shown values").
+/// the main action, under the choice controls' Enter rule (R-YPHS5: "Enter on the closed host picker ... launches with
+/// the values shown").
 #[gpui::test]
 fn the_host_picker_browses_with_arrows_and_enter(cx: &mut TestAppContext) {
     let cx = host_picker_on(cx, "~");
@@ -3397,8 +3395,8 @@ fn typeahead_finds_a_host_and_escape_cancels(cx: &mut TestAppContext) {
     assert_eq!(draft(cx).host, Some(1), "and chose nothing");
 }
 
-/// Restart with keeps the source's host, so the row shows it as text and draws no picker (SPEC.md, "Restart with": the
-/// held host stays visible).
+/// Restart with keeps the source's host, so the row shows it as text and draws no picker (R-2YBBH: the held host stays
+/// visible).
 #[gpui::test]
 fn restart_with_shows_its_held_host_as_text(cx: &mut TestAppContext) {
     let mut source = super::draft_tests::session(codex(None, None, None));
@@ -3598,8 +3596,8 @@ fn a_press_outside_closes_the_host_list_without_picking(cx: &mut TestAppContext)
 }
 
 /// While the chosen host is not in the registry the helm pushed (before hosts arrive, or with none registered, which
-/// the button cannot tell apart), the button shows nothing and is named just "Host" (SPEC.md: the host's value is
-/// empty before hosts arrive), rather than naming a host that is not there. Specified with an empty hosts collection.
+/// the button cannot tell apart), the button shows nothing and is named just "Host" (R-BN12N: the host picker is empty
+/// before hosts arrive), rather than naming a host that is not there. Specified with an empty hosts collection.
 #[gpui::test]
 fn the_host_button_is_empty_before_hosts_arrive(cx: &mut TestAppContext) {
     let (_helm, cx) = launcher_with_hosts(
@@ -3697,10 +3695,10 @@ fn home_end_up_and_space_in_the_host_list(cx: &mut TestAppContext) {
 
 // ---- The Command tab's declared agent type -----------------------------------------------------------------------------
 
-/// The Command tab's agent type says which agent the command runs, so Farhelm can track and resume it (SPEC.md,
-/// "Command launch": the optional declared agent type); declaring one offers the `{farhelm_args}` hint and Resume, and
-/// None takes them away again. Why this matters: Resume is only meaningful for a declared agent, so without the choice
-/// a command launch could never be resumed, and Resume offered without it would promise something Farhelm cannot do.
+/// The Command tab's agent type says which agent the command runs, so Farhelm can track and resume it (R-FZ2CQ: the
+/// optional declared agent type); declaring one offers the `{farhelm_args}` hint and Resume, and None takes them away
+/// again. Why this matters: Resume is only meaningful for a declared agent, so without the choice a command launch
+/// could never be resumed, and Resume offered without it would promise something Farhelm cannot do.
 #[gpui::test]
 fn declaring_the_commands_agent_type_offers_resume(cx: &mut TestAppContext) {
     let (_helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None));
@@ -3731,10 +3729,10 @@ fn declaring_the_commands_agent_type_offers_resume(cx: &mut TestAppContext) {
 }
 
 /// Enter on the closed agent type select or on the Resume checkbox presses Launch with the values shown, changing
-/// neither (the old spec "launcher value-control Enter keeps the shown choices"; SPEC.md, "Creation": Enter on the
-/// closed pickers and checkboxes "launches with the shown values"). Specified with no host chosen, so each press is
-/// refused and says so: Enter on the select after choosing Codex shows the refusal and keeps Codex; after an edit takes
-/// the refusal away, Enter on the focused Resume checkbox shows it again and leaves Resume as it was.
+/// neither (the old spec "launcher value-control Enter keeps the shown choices"; R-YPHS5: Enter on the closed pickers
+/// and checkboxes "launches with the values shown"). Specified with no host chosen, so each press is refused and says
+/// so: Enter on the select after choosing Codex shows the refusal and keeps Codex; after an edit takes the refusal
+/// away, Enter on the focused Resume checkbox shows it again and leaves Resume as it was.
 #[gpui::test]
 fn enter_on_the_commands_agent_type_and_resume_presses_launch(cx: &mut TestAppContext) {
     let (_helm, cx) = launcher_on(cx, LaunchDraft::new(None, "~".into(), None));
@@ -3791,8 +3789,8 @@ fn sequence_armed(cx: &mut VisualTestContext) -> bool {
         .any(|line| line.contains("Apply sequence:"))
 }
 
-/// SPEC.md, "Quick-launch sequences": "In the launcher's own text fields it starts a sequence only when no text is
-/// selected; with a selection it keeps Cut", while every other text field keeps the chord
+/// R-NJ651: "in the launcher's own text fields the prefix starts a sequence only when no text is selected"; with a
+/// selection it keeps Cut, while every other text field keeps the chord
 /// (`templates::armed_tests::a_text_field_keeps_the_prefix`). The user composes a launch in these fields, so a prefix a
 /// field swallowed would leave sequences out of reach there. Specified: with New open on `~`, `abc` typed in the search
 /// box, where focus starts, and nothing selected there, the prefix arms the launcher's form of the sequence and leaves

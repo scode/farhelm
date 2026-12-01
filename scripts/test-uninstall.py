@@ -253,7 +253,7 @@ class InstalledUninstall(unittest.TestCase):
         """Uninstall and the installer exclude each other through the lock
         beside the app.
 
-        Why: SPEC.md ("Concurrent and interrupted runs") requires a correct
+        Why: R-JWE42 requires a correct
         outcome when uninstall overlaps an install or update. Both take
         ~/Applications/.farhelm-app.lock without waiting. Spec: with the lock
         held, the real installer refuses naming it, uninstall refuses naming

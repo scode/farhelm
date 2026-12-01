@@ -619,7 +619,7 @@ async fn a_helm_that_never_answers_times_the_request_out() {
 /// out at the ordinary budget.
 ///
 /// Why: the helm waits up to nine minutes for the user before it answers an
-/// acting verb (SPEC.md, Agent-spawned sessions). A relay that kept the
+/// acting verb (R-DKHMF). A relay that kept the
 /// 30-second budget for those would report every card answered after half a
 /// minute as an unknown outcome while the user's approval still went
 /// through, and would keep the asking session fenced besides. Listings are

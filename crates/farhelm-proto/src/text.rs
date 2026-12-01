@@ -82,7 +82,7 @@ pub fn check_session_title_printable(title: &str) -> Result<(), &'static str> {
 /// mangle every legitimately non-English title. A format character added by a
 /// later Unicode version renders as itself until it is listed, which is why
 /// the desktop app also draws host text in its own direction-isolated element
-/// (SPEC_impl.md, "Host-supplied text").
+/// (R-V21EK).
 pub fn is_presentation_unsafe(ch: char) -> bool {
     ch.is_control()
         || matches!(
@@ -129,7 +129,7 @@ pub fn notation(ch: char) -> String {
 /// borrowed Unicode scalar or an owned escape in [`notation`]. A caller that
 /// truncates can count scalars in a unit and drop the whole unit at a cut.
 ///
-/// The literal-notation rule is SPEC.md's for terminal-link disclosures ("make
+/// The literal-notation rule is R-KBW56's for terminal-link disclosures ("make
 /// presentation-unsafe characters visible, distinguish literal escape notation
 /// from escaped characters"). The `<` of any literal `<U+` becomes its own
 /// `<U+003C>` escape, so a peer cannot pass raw text off as an escape.

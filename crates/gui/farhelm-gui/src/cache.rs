@@ -1,7 +1,7 @@
 //! The one way to cache a view: compute its inputs from shared state, and redraw only when they differ.
 //!
 //! GPUI's `.cached()` replays a view's last frame until that view notifies, and a missed notification leaves it showing
-//! stale state with nothing to say so (SPEC_impl.md, "The store, and how views redraw"; the prototype shipped five such
+//! stale state with nothing to say so (R-KDK16; the prototype shipped five such
 //! bugs, all found by review). This wrapper removes the notification from the hands of feature code: it observes the
 //! entity the view draws from, recomputes the view's inputs from it on every change, and notifies only when the inputs
 //! differ. A view behind it cannot go stale by forgetting to notify, because it never notifies; and it does not redraw
@@ -102,7 +102,7 @@ impl<S: 'static, I: PartialEq + 'static> Render for Cached<S, I> {
 /// a definite size: a cached view is laid out from this style alone, never measured from its content.
 #[allow(
     clippy::disallowed_methods,
-    reason = "the cache wrapper is the one owner of view caching (SPEC_impl.md, \"The store, and how views redraw\")"
+    reason = "the cache wrapper is the one owner of view caching (R-KDK16)"
 )]
 pub fn element<S: 'static, I: PartialEq + 'static>(
     view: &Entity<Cached<S, I>>,
@@ -182,7 +182,7 @@ mod tests {
         cx
     }
 
-    /// The point of the wrapper (SPEC_impl.md, "The store, and how views redraw"): a change to one row's input redraws
+    /// The point of the wrapper (R-KDK16): a change to one row's input redraws
     /// that row and nothing else, and a notification that changes no row's input redraws no row. Measured at 200 rows,
     /// the goal's early check of the wrapper at the session list's scale; the counts are the evidence (a debug build on
     /// the fake platform says nothing about time).

@@ -208,7 +208,7 @@ fn viewport_resets_on_relayout_and_hides_primary_history_on_alt_screen() {
 
 /// After a recovery the supervisor numbers the rebuilt history from line 0 and marks it trimmed. The notice line
 /// saying earlier output was lost must sit above line 0 rather than on it: numbered as a line, it once took line 0's
-/// place and hid the oldest recovered line for good. SPEC.md asks for the notice above the scrollback.
+/// place and hid the oldest recovered line for good. R-RVW58 asks for the notice above the scrollback.
 #[test]
 fn the_notice_line_sits_above_history_that_starts_at_line_zero() {
     let mut model = opened(8, 3, 4);

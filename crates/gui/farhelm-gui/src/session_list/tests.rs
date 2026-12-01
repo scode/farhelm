@@ -724,7 +724,7 @@ fn item_selection(nodes: &[DriverNode]) -> Vec<(String, Option<bool>)> {
     items
 }
 
-/// GPUI draws nothing for a window that is hidden, minimized or behind other windows, yet SPEC.md, "Status", records
+/// GPUI draws nothing for a window that is hidden, minimized or behind other windows, yet R-G6GBH records
 /// the open session as seen in "a window behind other apps" the same way as in a focused one, and the selection must
 /// not wait for the window to show either. So the rules run from what the list observes, never from drawing; before
 /// that, they ran after each frame. Specified: a session list in no window at all, made before the first snapshot,
@@ -791,7 +791,7 @@ fn a_selection_moves_only_once_a_complete_listing_shows_it_gone(cx: &mut TestApp
     assert_eq!(sent(&mut fake), [remembered("c"), named("c")]);
 }
 
-/// SPEC.md, "Status": the open session's output counts as seen as it arrives, but a manual "mark unread" of the open
+/// R-G6GBH, R-91S3P: the open session's output counts as seen as it arrives, but a manual "mark unread" of the open
 /// session must stick until there is new output (the old app keyed its mark on the activity, never on the stamp, for
 /// exactly this). A stale or ended session is marked like any other (the maintainer's decision of 2026-11-16, reversing
 /// the old app, which skipped both). A stale row's activity is the helm's last-known report, so it advances only when
@@ -881,13 +881,13 @@ fn opening_an_ended_or_stale_session_marks_it_seen(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md, "Losing the connection to the helm": after a reset the list is rebuilt from the new snapshot alone, the open
-/// session stays open if it is still listed, the generic notice says the connection was lost, and Dismiss withdraws
-/// it. The seen mark's memory belonged to the old connection and starts over too ("Everything else starts over"), so
-/// the open session's unseen output is marked again even though its activity did not move. Specified: with b open and
-/// seen at its activity, a break and a snapshot of a, b and c in which b's stamp is gone but its activity is the same
-/// draws a, b, c, keeps b open, names b in the new channel's session query, sends b's seen mark at that same activity
-/// and posts the notice; clicking the banner's Dismiss withdraws it.
+/// R-J5DDH, R-SWM7Z: after a reset the list is rebuilt from the new snapshot alone, the open session stays open if it
+/// is still listed, the generic notice says the connection was lost, and Dismiss withdraws it. The seen mark's memory
+/// belonged to the old connection and starts over too ("Everything else starts over"), so the open session's unseen
+/// output is marked again even though its activity did not move. Specified: with b open and seen at its activity, a
+/// break and a snapshot of a, b and c in which b's stamp is gone but its activity is the same draws a, b, c, keeps b
+/// open, names b in the new channel's session query, sends b's seen mark at that same activity and posts the notice;
+/// clicking the banner's Dismiss withdraws it.
 #[gpui::test]
 fn a_reset_rebuilds_the_list_keeps_a_listed_selection_and_shows_a_dismissable_notice(
     cx: &mut TestAppContext,
@@ -1071,10 +1071,10 @@ fn an_empty_fleet_says_so_in_the_list_and_the_pane(cx: &mut TestAppContext) {
 
 /// The old `sidebar.spec.ts` case "the empty-fleet placeholder appears only when proven and yields to auto-select":
 /// the placeholder is a statement about the fleet, so it must go with the first session the helm reports, one made
-/// from the command line or by an agent included, and that session opens by the ordinary automatic choice (SPEC.md,
-/// "Session list"). The rule is a pure function tested on its own (`a_selection_settles_only_on_evidence`); this pins
-/// the list and the pane applying it to a pushed listing. A pushed listing of p opens p, which is remembered and
-/// named in the session query. Welcome and the list's empty label disappear, and the details bar shows p's title.
+/// from the command line or by an agent included, and that session opens by the ordinary automatic choice (R-6B2BH).
+/// The rule is a pure function tested on its own (`a_selection_settles_only_on_evidence`); this pins the list and the
+/// pane applying it to a pushed listing. A pushed listing of p opens p, which is remembered and named in the session
+/// query. Welcome and the list's empty label disappear, and the details bar shows p's title.
 #[gpui::test]
 fn a_session_pushed_into_an_empty_fleet_replaces_the_placeholder_and_opens(
     cx: &mut TestAppContext,
@@ -1187,7 +1187,7 @@ fn running_rows_redraw_the_list_four_times_a_second(cx: &mut TestAppContext) {
     assert_eq!(list_renders_in_a_second(cx), 4);
 }
 
-/// SPEC.md, "Status", stands looping indicators still in an unfocused window "to save CPU and battery", and a running
+/// R-4WW0S stands looping indicators still in an unfocused window "to save CPU and battery", and a running
 /// session in a background window is the app's ordinary state for hours; under reduced motion nothing moves on its
 /// own either. Skipping the redraws is not enough: a list that kept its pulse handle in an inactive window would keep
 /// the ticker's timer firing ten times a second with nothing to show for it. Specified: with a running row in an
@@ -1259,7 +1259,7 @@ fn a_row_that_stops_running_drops_the_pulse(cx: &mut TestAppContext) {
     assert_eq!(list_renders_in_a_second(cx), 0);
 }
 
-/// SPEC.md, "Status": "a session on an unreachable host shows a grey, still dot whatever its status says", because
+/// R-XV0HA: "a session on an unreachable host shows a grey, still dot whatever its status says", because
 /// motion reads as evidence that something is happening now, and nobody can know that of an unreachable host. Still
 /// means no pulse handle at all, not a pulse drawn at full opacity. Specified: a list whose only running row is stale
 /// redraws not once in a second in an active window, and the same row pushed again on a connected host makes it
@@ -1329,8 +1329,8 @@ fn only_a_complete_available_empty_listing_is_an_empty_fleet() {
     assert_eq!(session_pane::empty_state(None), EmptyState::Blank);
 }
 
-/// The count never claims completeness for a cut list: a truncated listing trades the count for the warning, in SPEC's
-/// words. Ported from the old app's `count_banner`.
+/// The count never claims completeness for a cut list: a truncated listing trades the count for the warning, in
+/// R-CYJQ1's words. Ported from the old app's `count_banner`.
 #[test]
 fn the_count_line_says_n_or_n_of_m_and_a_cut_list_warns() {
     let counts = |total, matching, truncated| CollectionMeta {
@@ -1356,7 +1356,7 @@ fn the_count_line_says_n_or_n_of_m_and_a_cut_list_warns() {
     assert_eq!(count_line(&meta(&[]), 4), CountLine::Count("4".into()));
 }
 
-/// The automatic choice (SPEC.md, "Session list"; the old `automatic_selection`). History outranks everything once it
+/// The automatic choice (R-6B2BH; the old `automatic_selection`). History outranks everything once it
 /// holds anything, the remembered last selection counts only while history is empty, and the fallback is the newest
 /// created by stamp (zero is unknown, not 1970; the first of equal stamps wins), never the excluded session.
 #[test]
@@ -1510,7 +1510,7 @@ fn only_a_personal_home_with_a_path_after_it_folds() {
     }
 }
 
-/// SPEC.md, "Status": "a session on an unreachable host shows a grey, still dot whatever its status says", since a
+/// R-XV0HA: "a session on an unreachable host shows a grey, still dot whatever its status says", since a
 /// cached status is no evidence for a live color. Specified: on a row whose host is not connected, every live mark is
 /// `--fg-2`, except on the selected row, where every mark is `--on-fill`; a connected running row keeps `--ok`.
 #[test]

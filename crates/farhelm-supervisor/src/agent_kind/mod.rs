@@ -145,8 +145,8 @@
 //!   in `vendor/mod.rs`.
 //! - **Process-tree attribution:** `procs/positional.rs` and the durable `ReportPin`
 //!   are the default for a new agent. Grok adds an emitter option check. OMP keeps
-//!   its launch-shape proof in `procs/omp.rs`. See **Default process attribution**
-//!   in SPEC_impl.md for the evidence required for an exception.
+//!   its launch-shape proof in `procs/omp.rs`. See R-VRGQ8 for the evidence
+//!   required for an exception.
 //!   Custom agents use the same process pin with a separate reporter invocation grammar.
 //!   Changes to their wrapper and reporter behavior belong in the contract changelog in
 //!   `website/src/content/docs/docs/agents/custom-agent-contract.md`.
@@ -193,8 +193,8 @@
 //!
 //! Capture's uncertainty is unrecoverable (resuming the wrong conversation
 //! is silent and permanent), so it accepts only explicit reports. A screen reader's uncertainty is a badge in a
-//! list: SPEC.md fixes the waiting/idle boundary as heuristic BY CONTRACT
-//! and keeps the user's terminal input independent of status, so a
+//! list: R-HSP22 fixes the waiting/idle boundary as heuristic BY CONTRACT
+//! and R-4MQ7F keeps the user's terminal input independent of status, so a
 //! reader that misses a prompt costs a session that reads idle while it
 //! waits, and one that fires early costs the reverse. Agent-requested prompt
 //! delivery is the narrow exception: it refuses waiting or unknown readings
@@ -467,7 +467,8 @@ fn validate_locator(vendor: LocatorVendor, locator: &SessionLocator) -> anyhow::
 
 /// One agent's knowledge of itself: where its conversation records live,
 /// how to read them, how a resume is invoked, and what its screen looks
-/// like when it is waiting for a human — SPEC_impl.md's `AgentKind` trait.
+/// like when it is waiting for a human — the kind seam of this module's
+/// `INTERNALS.md`.
 ///
 /// Object-safe and implemented by unit structs with `'static` instances
 /// ([`integration_for`]) because there is nothing per-session to carry: a
@@ -519,7 +520,7 @@ pub trait AgentIntegration: Send + Sync {
     /// replacement characters, so nothing here ever embeds a mangled path
     /// in a vendor's config. A non-UTF-8 `farhelm_exe` is therefore not
     /// this method's problem at all: a supervisor refuses to start on one
-    /// (SPEC.md "Paths that are not valid UTF-8"), and the hook policy's
+    /// (R-039HR), and the hook policy's
     /// `exe` being `None` makes the caller skip this method and log why.
     ///
     /// The policy selects whether the embedded command gets
@@ -563,9 +564,9 @@ pub trait AgentIntegration: Send + Sync {
     ///
     /// The launch says where the arguments go, by where it put the
     /// placeholder, and `phase` says which of its commands is starting;
-    /// nothing here reads the command (SPEC.md forbids Farhelm parsing a
+    /// nothing here reads the command (R-Z3TQ4 forbids Farhelm parsing a
     /// command line). Environment variables never turn integration on
-    /// (SPEC.md: every process the agent starts inherits them, nested
+    /// (R-SRHNS: every process the agent starts inherits them, nested
     /// agents included); the one exception is Goose, whose reporter
     /// extension is persisted in its own session and can only be switched
     /// off on resume through the environment. Pure like
@@ -733,8 +734,8 @@ pub struct HookPolicy<'a> {
 ///
 /// Named because the supervisor treats it differently from every other skip:
 /// it is the user's own configuration, so it is logged but never becomes a
-/// session notification (SPEC.md, Status: "unless the user turned hooks off
-/// for that agent themselves").
+/// session notification (R-MN1BR: "unless the user turned hooks off for
+/// that agent").
 pub(crate) const HOOKS_DISABLED_REASON: &str = "disabled by FARHELM_AGENT_HOOKS";
 
 /// The skip reason for a farhelm executable path that is not UTF-8. A
@@ -1519,7 +1520,7 @@ impl AgentIntegration for CodexIntegration {
     fn farhelm_args(&self, _phase: LaunchPhase, policy: &HookPolicy<'_>) -> FarhelmArgs {
         let mut expansion = hook_tail_args(self, AgentKind::Codex, policy);
         // Keep commands in this session's process tree and environment even
-        // without hooks; see SPEC_impl.md, "Codex without the shared server".
+        // without hooks; see R-ZW5KV.
         expansion.args.insert(0, "--no-daemon".to_string());
         if let Some(endpoint) = policy.codex_endpoint {
             expansion.args.extend(codex_endpoint_args(endpoint));
@@ -2033,7 +2034,7 @@ pub(crate) fn edits_config_for_workspace_trust(harness: LaunchHarness) -> bool {
 ///
 /// Derived from the stored [`SessionLaunch`] by [`IntegrationSnapshot::of`]
 /// and never decided any other way: Farhelm does not read a command line to
-/// guess a kind or derive a resume command (SPEC.md), so an agent launch's
+/// guess a kind or derive a resume command (R-Z3TQ4), so an agent launch's
 /// composed resume command, a command launch's own, or a legacy session's
 /// stored one is the only resume there is. Restart with replaces the whole
 /// launch, and this is derived again from the new one.
@@ -2088,7 +2089,7 @@ impl IntegrationSnapshot {
     /// given whatever identity is DURABLY claimed for it, and why not when
     /// it cannot.
     ///
-    /// SPEC.md: Restart preserves the conversation, so the only available
+    /// R-75ND8: Restart preserves the conversation, so the only available
     /// offer is [`RestartOffer::Resume`]. (Its one exception, a Claude
     /// session that saved nothing, still offers Resume here; Restart decides
     /// it once the old agent has stopped, in
@@ -2097,7 +2098,7 @@ impl IntegrationSnapshot {
     /// [`RestartOffer::NoConversationReporting`]; any explicit resume
     /// template it carries is stored but never run. An integrated session
     /// without a usable identity offers [`RestartOffer::NotCaptured`]:
-    /// SPEC.md forbids running a `{conversation}` invocation unfilled, and
+    /// R-BPK4S forbids running a `{conversation}` invocation unfilled, and
     /// offering it would be offering a garbled command line.
     #[warn(clippy::wildcard_enum_match_arm)]
     pub fn restart_offer(&self, captured: Option<&str>, ownership_version: i64) -> RestartOffer {
@@ -2366,7 +2367,7 @@ pub fn locator_vendor(kind: AgentKind) -> Option<LocatorVendor> {
 /// conversation only once a prompt is submitted, so a Restart before that would
 /// run `claude --resume` for a conversation that does not exist. The path
 /// returned is judged by [`conversation_saved`]: when it says nothing was
-/// saved, Restart runs the session's start command instead (SPEC.md, Restart).
+/// saved, Restart runs the session's start command instead (R-KFY26).
 /// A kind added here takes that same existence rule. Unlike
 /// [`verifies_resume_target`] this never refuses a Restart and never rewrites
 /// the capture; it only picks the command. A bare id (no transcript recorded)
@@ -4590,7 +4591,7 @@ mod tests {
     /// `restart_offer` decides whether Restart exists at all, so every
     /// answer is pinned against the state that produces it.
     ///
-    /// Why: SPEC.md makes Restart mean "resume this session's own
+    /// Why: R-3XDE5 makes Restart mean "resume this session's own
     /// conversation" and nothing else. The cases that used to offer a fresh
     /// relaunch or a verbatim fallback command must now say Restart is
     /// unavailable, with the reason the UI shows: an integrated kind with

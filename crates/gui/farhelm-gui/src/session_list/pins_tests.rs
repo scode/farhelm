@@ -121,15 +121,16 @@ fn separator_between(cx: &mut VisualTestContext, above: &'static str, below: &'s
 
 // ---- Pin to top and Unpin ------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Session list": "Directly after it in the menu's first metadata group, **Pin to top** / **Unpin** toggles
-/// the shared pin", pinned rows come first, "A muted pin glyph immediately before the title names a pinned row in its
-/// tooltip and accessible text", and the separator follows the leading pinned run "only when an unpinned row follows".
-/// The old `pins.spec.ts` case "pin from the menu groups the sidebar and unpin restores title order". Specified: with
-/// a, b and c unpinned in that order and a open, c's menu offers "Pin to top" with its description right after Mark
-/// unread; Enter on it closes the menu, leaves focus on c's button and sends `{"pinned": true}` to c's pin route; once
-/// the helm pushes c pinned (pointer off the rows), c leads, draws a glyph named "Pinned", reads "Pinned c" as its name,
-/// and the separator sits between c and a; c's menu then offers "Unpin" and, as a lone pin, no Move items; Unpin sends
-/// `{"pinned": false}`, and once pushed the list is a, b, c again with no glyph and no separator.
+/// R-HHT6W: "Directly after the Mark read toggle, in the menu's first metadata group, **Pin to top** / **Unpin**
+/// toggles the shared pin", pinned rows come first, R-7HDBV: a subdued pin glyph immediately before the title names a
+/// pinned row in its tooltip and accessible text, and R-XC924: the separator follows the leading pinned run when
+/// something follows it. The old `pins.spec.ts` case "pin from the menu groups the sidebar and unpin restores title
+/// order". Specified: with a, b and c unpinned in that order and a open, c's menu offers "Pin to top" with its
+/// description right after Mark unread; Enter on it closes the menu, leaves focus on c's button and sends `{"pinned":
+/// true}` to c's pin route; once the helm pushes c pinned (pointer off the rows), c leads, draws a glyph named
+/// "Pinned", reads "Pinned c" as its name, and the separator sits between c and a; c's menu then offers "Unpin" and, as
+/// a lone pin, no Move items; Unpin sends `{"pinned": false}`, and once pushed the list is a, b, c again with no glyph
+/// and no separator.
 #[gpui::test]
 fn pin_and_unpin_regroup_the_list_with_the_glyph_and_the_separator(cx: &mut TestAppContext) {
     let rows = [(session("a"), 0), (session("b"), 0), (session("c"), 0)];
@@ -193,14 +194,14 @@ fn pin_and_unpin_regroup_the_list_with_the_glyph_and_the_separator(cx: &mut Test
 
 // ---- Move up and Move down -----------------------------------------------------------------------------------------
 
-/// SPEC.md: Move up and Move down "rearrange eligible pins relative to the displayed neighbor; an unavailable direction
-/// is hidden, and unpinned rows offer neither action. Accepting a move closes the menu and keeps keyboard focus on the
-/// moved row's menu button", and a manual move "takes effect without waiting for the hold to end". The old `pins.spec.ts`
-/// case "menu moves share manual pin order, retain focus and ignore sort choices". Specified: with b, a, c pinned at 1,
-/// 2, 3 and u unpinned, all served u first, the list draws b, a, c, u; c's menu has no Move down; Enter on its Move up
-/// with the pointer over the rows sends `{"neighbor": "a", "placement": "before"}`, closes the menu and leaves focus on
-/// c's button; the helm's new positions show as b, c, a, u with the pointer still there, focus staying on c's button;
-/// b's menu has no Move up, and its Move down sends `{"neighbor": "c", "placement": "after"}` and ends as c, b, a, u with
+/// R-XG8HX, R-HHT6W: Move up and Move down rearrange pins relative to the displayed neighbor, an unavailable direction
+/// is hidden, unpinned rows offer neither, and an accepted move closes the menu and keeps focus on the row's menu
+/// button; R-AFZW1: a manual reorder shows at once, within the held slots. The old `pins.spec.ts` case "menu moves
+/// share manual pin order, retain focus and ignore sort choices". Specified: with b, a, c pinned at 1, 2, 3 and u
+/// unpinned, all served u first, the list draws b, a, c, u; c's menu has no Move down; Enter on its Move up with the
+/// pointer over the rows sends `{"neighbor": "a", "placement": "before"}`, closes the menu and leaves focus on c's
+/// button; the helm's new positions show as b, c, a, u with the pointer still there, focus staying on c's button; b's
+/// menu has no Move up, and its Move down sends `{"neighbor": "c", "placement": "after"}` and ends as c, b, a, u with
 /// focus on b's button; u's menu offers neither.
 #[gpui::test]
 fn moves_name_the_displayed_neighbor_take_effect_under_the_hold_and_keep_focus(
@@ -270,11 +271,11 @@ fn moves_name_the_displayed_neighbor_take_effect_under_the_hold_and_keep_focus(
     assert!(!drawn(cx, "session-menu-move-up") && !drawn(cx, "session-menu-move-down"));
 }
 
-/// SPEC.md: a pending request refuses the session's other actions, and a failure "surfaces like any other operation"
-/// on its row; the old app named the two kinds "Pin: " and "Move pin: ". Specified: with a and b pinned, b's Move up
-/// sent and unanswered, b's menu draws Unpin and Move up but a click on either sends nothing and leaves the menu open;
-/// the helm refusing the move as stale shows "Move pin: session or neighbor is no longer pinned" under b's row; b's
-/// Unpin refused shows "Pin: <words>" in its place.
+/// R-DEXZZ: a pending request refuses the session's other actions, and a failure surfaces like any other operation's on
+/// its row; the old app named the two kinds "Pin: " and "Move pin: ". Specified: with a and b pinned, b's Move up sent
+/// and unanswered, b's menu draws Unpin and Move up but a click on either sends nothing and leaves the menu open; the
+/// helm refusing the move as stale shows "Move pin: session or neighbor is no longer pinned" under b's row; b's Unpin
+/// refused shows "Pin: <words>" in its place.
 #[gpui::test]
 fn a_pending_pin_request_refuses_the_items_and_a_refusal_shows_on_the_row(cx: &mut TestAppContext) {
     let rows = [
@@ -331,13 +332,13 @@ fn a_pending_pin_request_refuses_the_items_and_a_refusal_shows_on_the_row(cx: &m
 
 // ---- The order hold ------------------------------------------------------------------------------------------------
 
-/// SPEC.md: "A client holds back reordering while the pointer is over the list … During a hold, rows keep updating in
-/// place; a session that disappears is removed at once … and a new session appears at the bottom of the list … until
-/// the hold ends", and the order shows "as soon as the pointer leaves the list". The old `sort.spec.ts` case "the order
-/// holds under the pointer and catches up when it leaves". Specified: with a, b, c and the pointer over b, a push that
-/// orders them c, b, a and renames b keeps a, b, c with b's new title; a new session d served first appears last; a
-/// second new session e, also served first, goes below d; a deleted a goes at once; with the pointer off the rows the
-/// helm's order e, d, c, b shows.
+/// R-N3XYY: "A client holds back reordering while the pointer is over the list"; R-691HH: "During a hold rows update in
+/// place, a vanished session is removed at once, and a new session appears at the bottom until the hold ends"; and
+/// R-4WMYZ: the hold ends when the pointer leaves the list. The old `sort.spec.ts` case "the order holds under the
+/// pointer and catches up when it leaves". Specified: with a, b, c and the pointer over b, a push that orders them c,
+/// b, a and renames b keeps a, b, c with b's new title; a new session d served first appears last; a second new session
+/// e, also served first, goes below d; a deleted a goes at once; with the pointer off the rows the helm's order e, d,
+/// c, b shows.
 #[gpui::test]
 fn the_pointer_holds_the_order_and_leaving_releases_it(cx: &mut TestAppContext) {
     let rows = [(session("a"), 0), (session("b"), 0), (session("c"), 0)];
@@ -377,11 +378,11 @@ fn the_pointer_holds_the_order_and_leaving_releases_it(cx: &mut TestAppContext) 
     assert_eq!(row_order(&frame(cx)), ["e", "d", "c", "b"]);
 }
 
-/// SPEC.md: the order shows again once the pointer "has been completely still over it for 5 seconds", and "pointer
-/// movement over the list starts the 5 seconds of stillness over". The old `sort.spec.ts` case "a still pointer releases
-/// the held order after five seconds". Specified: with the pointer over b and the order pushed as c, b, a, the rows stay
-/// a, b, c 4 seconds on; a move over the rows then, and 4 seconds more, still holds them; 1 second after that (5 since
-/// the move) the helm's order shows.
+/// R-4WMYZ: the hold ends when the pointer "stays completely still over it for 5 seconds", and "any movement, scrolling
+/// included, restarts the 5 seconds". The old `sort.spec.ts` case "a still pointer releases the held order after five
+/// seconds". Specified: with the pointer over b and the order pushed as c, b, a, the rows stay a, b, c 4 seconds on; a
+/// move over the rows then, and 4 seconds more, still holds them; 1 second after that (5 since the move) the helm's
+/// order shows.
 #[gpui::test]
 fn five_seconds_of_stillness_release_the_hold_and_movement_restarts_them(cx: &mut TestAppContext) {
     let rows = [(session("a"), 0), (session("b"), 0), (session("c"), 0)];
@@ -404,11 +405,11 @@ fn five_seconds_of_stillness_release_the_hold_and_movement_restarts_them(cx: &mu
     assert_eq!(row_order(&frame(cx)), ["c", "b", "a"]);
 }
 
-/// SPEC.md: "While a session row's menu is open, the hold is kept until the menu closes, even if the pointer leaves the
-/// list or stays still, because releasing it would move the very row the menu belongs to." The old `sort.spec.ts` case
-/// "an open menu defers the release without losing it". Specified: with a's menu open from a click and the order pushed
-/// as c, b, a, the rows stay a, b, c through more than 5 seconds of stillness and the pointer leaving, with the menu
-/// still open; Escape closes it, and with the pointer off the rows the helm's order shows.
+/// R-PC5WR: an open row menu "keeps the hold even if the pointer leaves or stays still", because releasing it would
+/// move the very row the menu belongs to. The old `sort.spec.ts` case "an open menu defers the release without losing
+/// it". Specified: with a's menu open from a click and the order pushed as c, b, a, the rows stay a, b, c through more
+/// than 5 seconds of stillness and the pointer leaving, with the menu still open; Escape closes it, and with the
+/// pointer off the rows the helm's order shows.
 #[gpui::test]
 fn an_open_row_menu_keeps_the_hold(cx: &mut TestAppContext) {
     let rows = [(session("a"), 0), (session("b"), 0), (session("c"), 0)];
@@ -427,10 +428,11 @@ fn an_open_row_menu_keeps_the_hold(cx: &mut TestAppContext) {
     assert_eq!(row_order(&frame(cx)), ["c", "b", "a"]);
 }
 
-/// SPEC.md: the order shows again once the pointer "has been completely still over it for 5 seconds (a scroll counts
-/// as movement)". A wheel scroll moves the rows under a still pointer, so it must restart the 5 seconds like a move.
-/// Specified: with the pointer over b and the order pushed as c, b, a, a wheel scroll 4 seconds on, at the same point
-/// with no pointer move, keeps the rows a, b, c 4 seconds after it; 1 second more (5 since the scroll) releases them.
+/// R-4WMYZ: the hold ends once the pointer stays completely still over the list for 5 seconds, and "any movement,
+/// scrolling included, restarts the 5 seconds". A wheel scroll moves the rows under a still pointer, so it must restart
+/// the 5 seconds like a move. Specified: with the pointer over b and the order pushed as c, b, a, a wheel scroll 4
+/// seconds on, at the same point with no pointer move, keeps the rows a, b, c 4 seconds after it; 1 second more (5
+/// since the scroll) releases them.
 #[gpui::test]
 fn a_scroll_over_the_rows_counts_as_movement(cx: &mut TestAppContext) {
     let rows = [(session("a"), 0), (session("b"), 0), (session("c"), 0)];
@@ -522,16 +524,16 @@ fn a_menu_closing_over_the_rows_keeps_the_hold(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md: "Other pin and unpin changes update in place during a hold and move to their grouped positions when it
-/// ends. Newly pinned rows offer no Move actions until then, including a new pin contiguous with the leading pinned run;
-/// original pins cannot use that new pin as a Move neighbor during the hold." The old `pins.spec.ts` case "new pins remain
-/// held across replies until the original hold ends". The boundary is the contiguous one: a pin held right under the
-/// leading run is pinned and adjacent, so only the hold's record of which pins it began with keeps it out of the Move
-/// neighbors (a pin held below an unpinned row would be out of the run anyway). Specified: with b and a pinned and c,
-/// d unpinned, and the pointer over a, c pinned by the helm at the top stays third, right under a, with its glyph; c's
-/// menu offers no Move items and a's offers Move up but no Move down, also after a later push (a rename); the
-/// separator follows the displayed pinned run, now ending at c; once the pointer leaves, the order is c, b, a, d and c's
-/// menu offers Move down and no Move up.
+/// R-691HH, R-GDDGH, R-BBVS2: other pin and unpin changes update in place during a hold and move to their grouped
+/// positions when it ends; newly pinned rows offer no Move actions until then, including a new pin contiguous with the
+/// leading pinned run, and original pins cannot use that new pin as a Move neighbor during the hold. The old
+/// `pins.spec.ts` case "new pins remain held across replies until the original hold ends". The boundary is the
+/// contiguous one: a pin held right under the leading run is pinned and adjacent, so only the hold's record of which
+/// pins it began with keeps it out of the Move neighbors (a pin held below an unpinned row would be out of the run
+/// anyway). Specified: with b and a pinned and c, d unpinned, and the pointer over a, c pinned by the helm at the top
+/// stays third, right under a, with its glyph; c's menu offers no Move items and a's offers Move up but no Move down,
+/// also after a later push (a rename); the separator follows the displayed pinned run, now ending at c; once the
+/// pointer leaves, the order is c, b, a, d and c's menu offers Move down and no Move up.
 #[gpui::test]
 fn a_pin_made_during_the_hold_waits_in_place_with_no_moves(cx: &mut TestAppContext) {
     let rows = [
@@ -572,8 +574,8 @@ fn a_pin_made_during_the_hold_waits_in_place_with_no_moves(cx: &mut TestAppConte
 }
 
 /// The pinned partition is drawn whatever the helm's served order, from the store, so a listing narrowed by a filter
-/// keeps its pins first and in their shared order (SPEC.md: "host selection and other filters still apply without
-/// changing the stored order"). Specified: served u, b (2), a (1) with the pointer off the rows, the list draws a, b,
+/// keeps its pins first and in their shared order (R-V16F1: host and status filters "narrow the displayed rows but
+/// preserve the stored order"). Specified: served u, b (2), a (1) with the pointer off the rows, the list draws a, b,
 /// then u; served as only u and b (a no longer served, as a filter would leave it), b, u.
 #[gpui::test]
 fn a_narrowed_listing_keeps_its_pins_first_in_their_order(cx: &mut TestAppContext) {

@@ -213,7 +213,7 @@ fn environ_markers(environ: &[u8], session_id: &str, tab_id: Option<&str>) -> En
 ///
 /// Before tabs, "the session's processes" was one set and the sweep was
 /// keyed on the session's environment marker alone. Tabs break that in
-/// three directions at once: SPEC.md says stopping or restarting the agent
+/// three directions at once: R-RS0C3 says stopping or restarting the agent
 /// leaves a tab's shell running, deleting takes everything
 /// down, and closing ONE tab must reach that tab and nothing else. Those
 /// are three different sets over the same marked processes, so the sweep
@@ -248,7 +248,7 @@ fn environ_markers(environ: &[u8], session_id: &str, tab_id: Option<&str>) -> En
 /// marker — a tab descendant that drops `FARHELM_TAB_ID` while keeping
 /// `FARHELM_SESSION_ID` lands in the legacy bucket and is reaped by a
 /// stop that was supposed to leave tabs alone. Both are the recorded
-/// adversarial case: SPEC_impl.md's cgroup section says plainly that the
+/// adversarial case: R-QVMJE says plainly that the
 /// guarantee stops at ACCIDENTAL daemonization and that containing a
 /// process determined to escape needs cgroups (and, past that, a
 /// delegation boundary v1 does not build). Nothing here is claimed to
@@ -274,7 +274,7 @@ pub(crate) enum SweepTarget {
 
 /// Selects whether a failed cgroup kill is diagnostic or blocks publication.
 ///
-/// Stop, Restart and Delete refuse: SPEC.md "Lifecycle operations" makes an
+/// Stop, Restart and Delete refuse: R-A2RY0 makes an
 /// operation whose cleanup cannot be confirmed fail visibly instead of
 /// reporting success or relaunching, because a still-loaded scope may hold
 /// a scrubbed daemon the sweep cannot see. `Warn` remains for cleanup paths
@@ -1077,7 +1077,7 @@ async fn poll_until_gone(
     (remaining, errors)
 }
 
-/// Kill one terminal's entire process tree (SPEC.md: stop/delete reap the
+/// Kill one terminal's entire process tree (R-6EZDQ, R-1TMAS: stop/delete reap the
 /// agent and every descendant — MCP servers, dev servers, anything it
 /// started; close does the same for one tab's shell), per the sequence
 /// lore/2026-07-27-m2-process-tree-stop.md settled on after simpler cuts
@@ -1117,7 +1117,7 @@ async fn poll_until_gone(
 /// pane of the session for Delete. They are empty for a dead or absent
 /// pane, or a terminal-less (restart-gap) entry with no pane found: there
 /// is no live pid worth trusting in any of those cases (a dead pane's remembered pid may already be recycled),
-/// but SPEC.md still assigns reaping any leftover descendants of a PAST
+/// but R-KSHJ6 still assigns reaping any leftover descendants of a PAST
 /// run to the session's next stop or delete — and the environment-marker
 /// scan is the only mechanism that can still find such a survivor once
 /// there is no live pane process to walk ancestry from at all. So this is
@@ -1444,7 +1444,7 @@ impl ScopeUnits {
 /// # When a scope failure fails the operation
 ///
 /// `scope_kill_failure` decides. The user's lifecycle operations (Stop,
-/// Restart, Delete, tab close) pass `Refuse`: SPEC.md "Lifecycle operations"
+/// Restart, Delete, tab close) pass `Refuse`: R-A2RY0
 /// makes an operation whose cleanup cannot be confirmed fail visibly, and a
 /// scope that could not be confirmed gone, or could not be checked at all,
 /// may still hold a scrubbed daemon the sweep cannot see, so a clean sweep is
@@ -1582,9 +1582,8 @@ where
     // clean one: the launch ran in a scope, the scope may still hold a
     // scrubbed daemon, and nothing here can look. It becomes a scope error so
     // the caller's `ScopeKillFailure` policy decides, which for Stop, Restart,
-    // Delete and tab close means failing visibly (SPEC.md "Lifecycle
-    // operations": believing there is no user manager does not excuse
-    // skipping a scope the launch had). That failure keeps the sweep. A
+    // Delete and tab close means failing visibly (R-TMNM3: believing there
+    // is no user manager does not excuse skipping a scope the launch had). That failure keeps the sweep. A
     // `possible` unit also earns the re-probe, but is skipped when it fails.
     let mut needs_sweep = units.needs_sweep;
     let scope_only = units.scope_only;
@@ -1724,8 +1723,8 @@ pub(crate) fn capture_process_identity(pid: u32) -> anyhow::Result<Option<(u32, 
 /// returns `Ok(None)`, leaving marker and scope discovery to reap what it can
 /// without walking a recycled pane root. A row that cannot be read is an
 /// `Err`: the root may still be running, and sweeping without it could report
-/// a clean result while its unmarked descendants live on (SPEC.md "Lifecycle
-/// operations": unexamined is unconfirmed, never gone).
+/// a clean result while its unmarked descendants live on (R-TMNM3:
+/// unexamined is unconfirmed, never gone).
 fn validate_root_identity(
     identity: Option<(u32, u64)>,
     session_id: &str,
@@ -2182,7 +2181,7 @@ pub(crate) async fn stop_live_agent(
         &SweepTarget::AgentOnly,
         // Refuse, like Delete: a scope that cannot be confirmed collected may
         // still hold survivors, so Stop reports the failure and Restart does
-        // not relaunch beside them (SPEC.md "Lifecycle operations").
+        // not relaunch beside them (R-A2RY0).
         ScopeKillFailure::Refuse,
     )
     .await;
@@ -3081,8 +3080,8 @@ mod tests {
     ///
     /// `Warn` is for cleanup with no user operation to fail, where a cgroup
     /// error must not turn a sweep that succeeded completely into a failure.
-    /// `Refuse` is what Stop, Restart, Delete and tab close use (SPEC.md
-    /// "Lifecycle operations"): the unconfirmed cgroup may still hold
+    /// `Refuse` is what Stop, Restart, Delete and tab close use (R-A2RY0):
+    /// the unconfirmed cgroup may still hold
     /// processes, so the error stays visible after a clean sweep, naming the
     /// unit and the verdict the manager could not confirm.
     #[farhelm_testtrace::test]
@@ -3888,7 +3887,7 @@ mod tests {
     ///
     /// Why it matters: dropping an unreadable root let Stop, Delete and Close
     /// Tab skip walking the terminal's process tree and still report "nothing
-    /// left running"; SPEC.md "Lifecycle operations" counts a process Farhelm
+    /// left running"; R-TMNM3 counts a process Farhelm
     /// tried to reap but could not examine as unconfirmed, never as gone.
     /// Specified: a read error yields `Err`, while a missing row stays
     /// `Ok(None)`.

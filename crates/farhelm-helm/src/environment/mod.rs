@@ -353,10 +353,10 @@ pub(crate) fn suspended_refusal(
 }
 
 /// What a new environment's launch progress calls its provider-shaped steps,
-/// in SPEC.md's words ("Sandbox sessions" and "Container sessions"). The run's
+/// in the words of R-XVXMX (sandbox) and R-778KG (container). The run's
 /// step ids are the same for every provider; only these names differ.
 ///
-/// The steps SPEC does not name (selecting the recipe source, configuring
+/// The steps those rules do not name (selecting the recipe source, configuring
 /// credentials, launching the session) keep the shared launch's own wording.
 /// Every step keeps a distinct name: the launcher's pill shows the running
 /// step's name and restarts its seconds when that name changes, so two steps

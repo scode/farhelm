@@ -84,7 +84,7 @@ fn follow(state: &mut State, runs: &[(i64, Option<Observed>)]) {
 
 // ---- The update badge ------------------------------------------------------------------------------------------------
 
-/// Why this matters: SPEC.md, "Session list": "Having an available Update action does not itself mean the host needs an
+/// Why this matters: R-CCWQD: "Having an available Update action does not itself mean the host needs an
 /// update: the rail's update badge and the attention list's Update rows require a compatible older build or a lower
 /// protocol, as well as an available remote Update action". The old `classify` test crossed age, offers, busy state and
 /// kind the same way. Specified: a remote host on an older build is optional and one with a lower protocol required; a
@@ -130,9 +130,9 @@ fn the_badge_needs_an_available_update_and_an_older_build_or_protocol() {
 
 // ---- Live work -------------------------------------------------------------------------------------------------------
 
-/// Why this matters: SPEC.md, "Session list": "Live setup, update or uninstall progress takes precedence over a
-/// problem", working rows name "the current step's name when known", and their bar fills "as steps complete when a step
-/// count is available". Live work is derived from the pushed run and the operation store, so it cannot go stale.
+/// Why this matters: R-2CZJV shows live setup, update or uninstall progress in preference to a problem, and R-7PNC1's
+/// working rows name "the current step's name when known", and their bar fills "as steps complete when a step count is
+/// available". Live work is derived from the pushed run and the operation store, so it cannot go stale.
 /// Specified: a running Update with three steps is Update with 1 of 3 done and the running step named; a running
 /// uninstall is Uninstall; a running run wins over requests out; without one, a confirmed setup's submission out is
 /// Setup and an Update's requests Update, both without steps; a rerun's probe (nothing confirmed yet, as in the old
@@ -179,8 +179,8 @@ fn live_work_is_the_running_run_or_else_the_requests_out() {
     assert_eq!(pending(Work::Probe), None, "a rerun's probe");
     assert_eq!(pending(Work::RemoveHost), None, "a removal");
     assert_eq!(pending(Work::Save), None, "a settings save");
-    // SPEC.md's working rows and rings are setup, Update and uninstall only; the old attention list treated an
-    // explicit lifecycle request as routine work.
+    // R-7PNC1's working rows and R-X5SGW's rings are setup, Update and uninstall only; the old attention list treated
+    // an explicit lifecycle request as routine work.
     assert_eq!(
         pending(Work::Resume),
         None,
@@ -193,7 +193,7 @@ fn live_work_is_the_running_run_or_else_the_requests_out() {
 
 // ---- The warning, without a window -----------------------------------------------------------------------------------
 
-/// Why this matters: SPEC.md, "Topology": "When setup or Update fails or has an uncertain outcome while Hosts is closed,
+/// Why this matters: R-6V03Q: "When setup or Update fails or has an uncertain outcome while Hosts is closed,
 /// the host's rail avatar shows a warning mark until Hosts is opened". Opening acknowledges the mark, not the retained
 /// failure, so the same failure seen again must not warn again (the old app's "otherwise the next read of a retained
 /// failure would relatch it"). Specified: an Update run that fails while Hosts is closed warns; opening Hosts clears it;
@@ -225,7 +225,7 @@ fn a_failure_while_hosts_is_closed_warns_until_hosts_opens() {
     assert!(!open.warned(2), "Hosts shows the failure itself");
 }
 
-/// Why this matters: SPEC.md, "Topology": the mark lasts "until Hosts is opened or a later run of that same action
+/// Why this matters: R-6V03Q: the mark lasts "until Hosts is opened or a later run of that same action
 /// succeeds. Starting a retry does not acknowledge the warning, and an unrelated successful action does not clear it.
 /// Setup recovery by discovery can resolve the same failed setup run." Specified: after a failed Update, a running
 /// retry keeps the warning and its completion clears it; a refused Update's warning survives a completed setup run; a
@@ -253,7 +253,7 @@ fn only_a_later_success_of_the_same_action_clears_the_warning() {
     assert!(!setup.warned(2), "discovery resolved the same run");
 }
 
-/// Why this matters: an "uncertain outcome" warns as a failure does (SPEC.md, "Topology"). The helm keeps one run per
+/// Why this matters: an "uncertain outcome" warns as a failure does (R-6V03Q). The helm keeps one run per
 /// host, so a run seen running that the helm stops showing without a result ended where nobody saw how. The helm drops a
 /// host with no retained run from the collection, so a withdrawn run is a missing entry. Specified: a running Update
 /// whose entry is gone warns; a running setup replaced by another run warns; the same while Hosts is open warns
@@ -297,8 +297,8 @@ fn a_host_the_registry_no_longer_lists_is_forgotten() {
     assert!(state.hosts.is_empty());
 }
 
-/// Why this matters: SPEC.md, "Session list": Always update's error "stops applying after a newer choice for that
-/// setting", and SPEC_impl.md: "a later choice on either surface supersedes it". The old app's preference queue did
+/// Why this matters: R-Q69SB: Always update's error "stops applying after a newer choice for that setting", and
+/// R-J2DFA: "a later choice on either surface supersedes it". The old app's preference queue did
 /// this with its newest-write check; here each choice is numbered. Specified: a failed save is an error while it is the
 /// newest choice; a later choice retires it; the save of an older choice failing after a newer one started is no error;
 /// the preference read on retires the failure for good, so it does not return when the preference reads off again.
@@ -523,7 +523,7 @@ fn the_hosts_control_acknowledges_the_warning_and_failures_while_it_shows_warn_n
 
 /// Why this matters: a refused Update plan (a newer database schema, a host below the upgrade floor) is a failed Update
 /// even though no run exists, and the attention list's Update sends it while Hosts is closed. The warning lives in UI
-/// memory only, so a reset forgets it, as SPEC.md's update dismissal is forgotten; a failure the helm still retains is
+/// memory only, so a reset forgets it, as R-M8TK3's update dismissal is forgotten; a failure the helm still retains is
 /// seen afresh by the new UI session and warns again, as the old app's reload did. Specified: with Sessions showing, an
 /// Update of host 2 whose plan the helm refuses warns host 2; after the channel breaks and the helm connects again with
 /// the same state, host 2 no longer warns; after another reset whose snapshot retains a failed Update run for host 2,
@@ -677,7 +677,7 @@ fn an_unreadable_plan_and_a_refused_confirmation_warn(cx: &mut TestAppContext) {
     assert!(is_warned(2, cx), "the refused confirmation");
 }
 
-/// Why this matters: SPEC.md, "Session list": Always update "requests the same displayed hosts as Update all, then
+/// Why this matters: R-4NQ49 and R-Q69SB: Always update "requests the same displayed hosts as Update all, then
 /// turns on that preference ... A failed save leaves the requested updates running and, while the preference still
 /// reads off, shows an error ... with Try again saving only the preference. The error survives opening and closing
 /// Hosts". Specified: Always update for hosts 2 and 3 sends each host's Update plan request and then the preference
@@ -802,8 +802,8 @@ fn always_update_requests_the_hosts_then_saves_and_a_failed_save_waits_for_try_a
     assert!(!save_failed(cx));
 }
 
-/// Why this matters: SPEC.md, "Session list": Always update's error "stops applying after a newer choice for that
-/// setting", and SPEC_impl.md: "a later choice on either surface supersedes it", so a user who goes to Settings → Hosts
+/// Why this matters: R-Q69SB: Always update's error "stops applying after a newer choice for that setting", and
+/// R-J2DFA: "a later choice on either surface supersedes it", so a user who goes to Settings → Hosts
 /// and chooses there is not shown a stale alert. Specified: after Always update's save fails, pressing the Settings
 /// switch "Update remote hosts automatically" retires the error at once, and the error stays retired when that save is
 /// refused too, Settings showing its own failure line instead; and after another failed Always update, the preference

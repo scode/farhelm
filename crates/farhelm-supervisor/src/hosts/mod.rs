@@ -1,7 +1,7 @@
 //! Terminal hosts from the supervisor's side: where their sockets live, what
 //! they are called, what each one is tagged with, and how one is started.
 //!
-//! A terminal host (`crates/terminal-host/`, contract in its `SPEC.md`) is a
+//! A terminal host (`crates/terminal-host/`, contract in `crates/terminal-host/SPEC.md`) is a
 //! small long-lived process that owns one pty and the program in it. It
 //! outlives the supervisor that started it, through restarts and updates, so
 //! everything here is shaped by one question: can a later supervisor, maybe

@@ -44,8 +44,8 @@ pub(crate) fn display_name(host: &HostView) -> HostText {
 ///
 /// A host the registry describes as a disposable environment (`environment` set) reads by its full name, the one the
 /// Hosts panel shows, unless it has an alias, and its destination is never consulted. A container's destination is the
-/// helm's registry coordinate, `podman:<container>`, not an SSH hostname, so SPEC.md's rule ("the first label of its SSH
-/// hostname") has nothing to derive from it. A sandbox's destination is a real SSH destination
+/// helm's registry coordinate, `podman:<container>`, not an SSH hostname, so R-0380F's rule ("the first label of its
+/// SSH hostname") has nothing to derive from it. A sandbox's destination is a real SSH destination
 /// (`<sandbox>@<sandbox>.sandbox.tensorlake.ai`), but the helm names it `<sandbox>`, the same as the label the rule
 /// would derive, so it reads the same either way. The old app derived the short name from the destination for both,
 /// and its attention list named a container `podman:<container>`; a real container run on 2026-11-16 found the GPUI

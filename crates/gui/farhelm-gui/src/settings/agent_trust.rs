@@ -2,7 +2,7 @@
 //! hosts. Disposable session hosts grant supported trust during launch composition. Agents with a discovery hint
 //! have a separate switch that restores or dismisses it.
 //!
-//! SPEC.md, "Managed checkouts" (the Agent trust paragraphs). Ported from the old app's `ClaudeTrustSettings`
+//! `CONTRACT/launch-agent-options.md` (workspace trust and its hints). Ported from the old app's `ClaudeTrustSettings`
 //! (`claude_trust.rs`) and `WorkspaceTrustSettings` (`workspace_trust.rs`) at reference commit `24bc0580`, with their
 //! labels, help, Claude's caution box and their failure lines. Here's the TLDR of how the section talks to the helm:
 //!
@@ -11,8 +11,8 @@
 //!   the others), which the helm does not push. Each page reads its own choice when it is first shown in an
 //!   opening of the dialog (the pattern the migration's orchestrator settled for reads that are not pushed), and a
 //!   reply reaches only the opening it was sent for, since it holds that dialog weakly. A switch whose read has not
-//!   answered, or failed, is unavailable rather than shown off: SPEC.md, "Failed settings reads never count as an off
-//!   switch".
+//!   answered, or failed, is unavailable rather than shown off: R-FPC4P, a failed settings read never counts as an
+//!   off switch.
 //! - **A trust save goes through the operation store** under [`crate::operations::OpKey::preferences`], the preference
 //!   row's key, although trust is helm configuration, not a preference: the store admits one request per key, and
 //!   helm configuration has no key of its own. Sharing the key means a trust save is refused while any other Settings
@@ -259,8 +259,8 @@ impl TrustAgent {
     }
 
     /// The paragraphs under the switch: Claude's help alone (its risks are in the caution box), and for the others
-    /// their mechanism with which launches use it, then the risk (SPEC.md: "Their help states that the repository's
-    /// hooks, settings and commands may then run as if the user had approved them").
+    /// their mechanism with which launches use it, then the risk (R-C8CGS: the help explains that the repository's
+    /// hooks, settings and commands may run as if the user had approved them).
     pub(super) fn help(self) -> Vec<String> {
         let launch_help = format!("{} {TRUST_LAUNCHES}", self.mechanism());
         match self {
@@ -288,7 +288,7 @@ impl TrustAgent {
     }
 
     /// Whether the block carries the caution box under its help: only Claude's, whose trust is an edit of Claude's own
-    /// settings file, with the risks that brings (SPEC.md: "The caution explains ..."). The others pass a command-line
+    /// settings file, with the risks that brings (R-RBSN0: "The caution explains ..."). The others pass a command-line
     /// option, whose risk their help states in one sentence.
     pub(super) fn has_caution(self) -> bool {
         match self {
@@ -299,8 +299,8 @@ impl TrustAgent {
         }
     }
 
-    /// The switch that shows or hides the agent's discovery hint; Pi has no hint (SPEC.md: "Pi has a switch but no
-    /// hint band").
+    /// The switch that shows or hides the agent's discovery hint; Pi has no hint (R-0KRD4: "Pi has a trust switch
+    /// but no hint band").
     pub(super) fn hint(self) -> Option<Choice> {
         match self {
             TrustAgent::Claude => Some(Choice::ShowClaudeTrustHint),

@@ -409,8 +409,8 @@ async fn wait_for_attachments(
 /// The path is the PRODUCT here — the client inserts it into a terminal —
 /// so this pins the reply's path against the file that actually exists
 /// rather than against a formatting rule, and pins the location against
-/// SPEC.md's "a per-session attachments directory under the supervisor's
-/// own data area, never in the working directory".
+/// R-3N6VC's "Attachment files land in a per-session directory under the
+/// supervisor's own data area, never in the working directory".
 #[farhelm_testtrace::test]
 async fn an_upload_lands_in_the_sessions_attachments_directory_at_the_reported_path() {
     use std::os::unix::fs::PermissionsExt;
@@ -531,7 +531,7 @@ async fn an_upload_past_its_declared_size_is_aborted_before_the_bytes_land() {
 /// including two in flight at the same instant, which is the case a
 /// check-then-create implementation loses.
 ///
-/// SPEC.md never promises a name, only that the file lands and its path
+/// R-PGWZB never promises a name, only that the file lands and its path
 /// comes back; what it cannot tolerate is one upload silently replacing
 /// another's file. The concurrent half is the real test: both transfers
 /// stage their temp files before either commits, so both resolve the same
@@ -609,7 +609,7 @@ async fn two_uploads_of_one_name_both_publish_under_distinct_paths() {
 ///
 /// Both halves are contract, not convenience. The path is inserted as
 /// terminal input, so a name a shell would split or expand breaks exactly
-/// the flow attachments exist for; and SPEC.md rejects only directories,
+/// the flow attachments exist for; and R-9A5T9 rejects only directories,
 /// never a file for what it is called, so "no usable name" must still
 /// produce a file.
 #[farhelm_testtrace::test]
@@ -688,7 +688,7 @@ async fn an_abandoned_transfer_leaves_no_temp_file_behind() {
 /// A transfer that stops making progress is given up on, with the reason
 /// clients render verbatim, and its temp file cleaned.
 ///
-/// This is the forever-pending upload SPEC.md's health-check requirement
+/// This is the forever-pending upload R-H9Y9G's health-check requirement
 /// exists to prevent: the connection is perfectly healthy, so nothing
 /// else in the system would ever notice. Without it the paste never
 /// resolves, the temp file never goes away, and the user is told nothing
@@ -759,7 +759,7 @@ async fn an_oversized_chunk_aborts_the_transfer() {
 }
 
 /// A storage failure mid-stream aborts the transfer visibly and publishes
-/// nothing — SPEC_impl.md's no-cap policy from the other side: a full disk
+/// nothing — R-254X4's no-cap policy from the other side: a full disk
 /// is a FAILED upload, never a truncated file at the published path.
 ///
 /// Injected through the write seam because a genuine ENOSPC around a temp
@@ -816,7 +816,7 @@ async fn a_storage_failure_mid_stream_aborts_the_transfer_and_publishes_nothing(
 }
 
 /// Deleting a session removes its attachments directory outright —
-/// SPEC.md's "attachment files are removed when their session is
+/// R-A24HN's "attachment files are removed when their session is
 /// deleted", including the directory itself.
 #[farhelm_testtrace::test]
 async fn deleting_a_session_removes_its_attachments_directory() {
@@ -1804,7 +1804,7 @@ async fn a_commit_time_filesystem_fault_is_a_correlated_error_with_no_debris() {
 /// A client that sends its bytes and its commit back to back has a
 /// `req_id` outstanding when the write fails. Answering only the channel
 /// (with `UploadAborted`) would leave that request pending forever, so
-/// the paste would hang rather than fail — the one outcome SPEC.md's
+/// the paste would hang rather than fail — the one outcome R-EDBS2's
 /// "upload failures must be visible" rules out.
 #[farhelm_testtrace::test]
 async fn a_commit_queued_behind_a_failing_chunk_is_still_answered() {
@@ -2346,7 +2346,7 @@ async fn the_staging_file_is_gone_before_the_abort_is_announced() {
     );
 }
 
-/// The transfer trail SPEC.md's logging section requires: begin,
+/// The transfer trail R-X0VQ2's attachment-transfer logs require: begin,
 /// publish, and abort events carrying the session, the transfer id, the
 /// channel, and byte counts — and never the content.
 ///
@@ -2470,7 +2470,7 @@ async fn the_transfer_trail_carries_identifiers_and_byte_counts() {
 /// lossily-converted path would be worse than failing, because the client
 /// would insert a path that merely RESEMBLES the real file. This pins
 /// where that is actually decided: supervisor startup refuses such a state
-/// directory (SPEC.md "Paths that are not valid UTF-8"; the launch spec,
+/// directory (R-039HR; the launch spec,
 /// the sockets and the uploads all live under it), so no session on it can
 /// exist to upload into. The upload path keeps its own check as defence in
 /// depth — see `stage_upload` — and this test is what records that the

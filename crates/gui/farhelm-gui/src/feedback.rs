@@ -1,9 +1,9 @@
 //! The Send feedback dialog: a private message to Farhelm's maintainer, sent through the helm.
 //!
-//! SPEC.md, "Sending feedback", and SPEC_impl.md, "Feedback forwarding". Ported from the old app's `feedback.rs`
-//! (`FeedbackDialog`, `may_close`, `contact_after_success`) and the `.feedback-*` rules in `app.css` at reference
-//! commit `24bc0580`. The dialog's promise is that what it shows is the whole submission and that nothing leaves the
-//! machine until Send. Here's the TLDR of how it keeps that promise:
+//! `CONTRACT/feedback-announcements-help.md`, sending feedback, and R-AMY06 (the helm forwards it). Ported from the old
+//! app's `feedback.rs` (`FeedbackDialog`, `may_close`, `contact_after_success`) and the `.feedback-*` rules in
+//! `app.css` at reference commit `24bc0580`. The dialog's promise is that what it shows is the whole submission and
+//! that nothing leaves the machine until Send. Here's the TLDR of how it keeps that promise:
 //!
 //! - **What is shown is what is sent.** The version, that this is the desktop app, and the operating system are each
 //!   computed once when the dialog opens, fitted to the shared caps ([`fit_machine_field`]) and stored, so the value on
@@ -30,7 +30,7 @@
 //!   have changed since. A failed send writes nothing.
 //!
 //! Agents have no way to open or send this dialog: there is no agent request or command line verb for it, and none may
-//! be added (SPEC.md: feedback sent that way would leave the machine without the user pressing Send).
+//! be added (R-QYGEJ, R-964CS: feedback sent that way would leave the machine without the user pressing Send).
 //!
 //! [`open`] takes the control that gets focus back when the form closes. Help and its Welcome dialog pass the `?`
 //! button. Welcome in the empty pane passes its own link, which stays drawn behind the form.
@@ -166,7 +166,7 @@ pub fn open(
             // None: the dialog is about nothing the helm pushes, so only the user (or a reset) closes it.
             subject: None,
             main_action: Some(main_action),
-            // SPEC.md, "Opening and closing", does not list Send feedback among the dialogs that keep focus on the
+            // R-K8WN2 does not list Send feedback among the dialogs that keep focus on the
             // control in use when their empty space is clicked.
             keeps_focus_on_empty_click: false,
             returns_to: ReturnTo::Control(opener.clone()),
@@ -207,7 +207,7 @@ fn sending(cx: &App) -> bool {
 }
 
 /// Whether the dialog may close now: not while a send is out ([`sending`]). Closing then would drop the send's outcome
-/// with no word on whether it arrived, and lose the typed text, which SPEC.md promises a failed send keeps. Every user
+/// with no word on whether it arrived, and lose the typed text, which R-MQZ1J promises a failed send keeps. Every user
 /// close path asks this when the close runs (Escape and the header Close through the dismissal hook, Cancel through the
 /// same dismissal), not as the dialog was drawn, so a close queued behind Send before the redraw that disables Cancel
 /// still waits. The old app's `may_close`.
@@ -272,7 +272,7 @@ fn command(submission: &FeedbackSubmission) -> Result<Command, PathError> {
 
 /// Remember `contact` with the helm, or clear the remembered one (`None`): a keyless, best-effort write
 /// ([`crate::operations::send`]), whose failure is logged and never shown, since the feedback itself was sent. The log
-/// line names no contact: SPEC_impl.md keeps the contact out of every refusal and log.
+/// line names no contact: R-B0G9T keeps the contact out of every refusal and log.
 fn remember(contact: Option<String>, cx: &mut App) {
     let path = match ApiPath::api(&["preferences"]) {
         Ok(path) => path,

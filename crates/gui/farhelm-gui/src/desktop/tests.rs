@@ -73,7 +73,7 @@ fn item(name: &str, action: &'static str, os: Option<OsAction>) -> Item {
     Item::Action(name.to_string(), action, os_name(os))
 }
 
-/// Cmd+W must stay the open session's Delete and never become Close Window (SPEC.md, "Desktop window chrome"), and the
+/// Cmd+W must stay the open session's Delete and never become Close Window (R-X3S14, R-W8J6F), and the
 /// rest of the menu bar is the old app's (`desktop/menu.rs` at reference commit `24bc0580`, whose own test guarded the
 /// same description). Restoring a close item, or binding Cmd+W to anything but Delete, would let Cmd+W close the only
 /// window, which quits the app. So: the whole bar as installed, in order, with each item's action; no item named Close;
@@ -82,7 +82,7 @@ fn item(name: &str, action: &'static str, os: Option<OsAction>) -> Item {
 /// The Edit items' actions are pinned too, because they decide what each item reaches and which chord it shows. Undo,
 /// Redo and Cut dispatch the text field's own actions, which a focused field binds in its own key context. Copy, Paste
 /// and Select All dispatch the terminal's, so they reach a focused terminal as well as a field, and Paste via File
-/// Upload (SPEC.md, "Attachments") dispatches the terminal's own action, which no field handles. Beside an item GPUI
+/// Upload (R-Q3Z6C) dispatches the terminal's own action, which no field handles. Beside an item GPUI
 /// shows the first binding of its action that has no context (or matches Zed's default editor context), and failing
 /// that the first binding of all. The terminal's chords are bound in the terminal's context, so they show only as that
 /// fallback: a context-free binding of one of these actions would win over them. So each of the four must have exactly
@@ -308,7 +308,7 @@ fn the_menus_commands_are_handled_app_wide_and_the_edit_items_by_a_focused_field
     }
 }
 
-/// SPEC.md, "Desktop window chrome": the window's close button quits the app. On macOS GPUI would otherwise keep the
+/// R-W8J6F: the window's close button quits the app. On macOS GPUI would otherwise keep the
 /// app running with no window, and on Linux an open second window (the Open-Source Notices window) would. So closing
 /// the main window asks for one quit, and closing any other window asks for none. The quit is passed in because GPUI's
 /// test platform ignores a real one.
@@ -410,7 +410,7 @@ fn recording_host(placement: Option<Placement>) -> (FrameHost, Rc<std::cell::Ref
     (host, log)
 }
 
-/// SPEC.md, "Desktop window chrome": a launch restores the saved frame, and its maximized state. The host's answer is
+/// R-PQG7D: a launch restores the saved frame, and its maximized state. The host's answer is
 /// what the window opens at: its frame as GPUI bounds, maximized or not as it says, and no answer means the window's
 /// own default. The host is asked once, before the window opens, with the connected displays (the test platform's one,
 /// the one display) and the default size; on Linux, whose app runs only on Wayland, positions are reported untrusted.
@@ -769,12 +769,12 @@ impl OpenBand<'_> {
     }
 }
 
-/// SPEC.md, "Desktop window chrome": empty background is everything in the band but its controls and its text; the
+/// R-N25GD: empty background is everything in the band but its controls and its text; the
 /// wordmark, the gaps and the band's edges count as background. The old acceptance list (`window-chrome.spec.ts` and
 /// `click-detail.test.js` at reference commit `24bc0580`): a press on the wordmark, in a gap, on the row's top and
 /// bottom edge and at its far end drags; a press on a control keeps the control's own click and does not drag; a press
 /// on text does neither. And a press on empty band background is still an empty-space press for the focus rules
-/// (SPEC.md, "Keyboard focus"): the band leaves its default alone, so focus leaves the control that held it.
+/// (CONTRACT/keyboard-focus.md): the band leaves its default alone, so focus leaves the control that held it.
 #[gpui::test]
 fn presses_on_empty_band_background_drag_and_controls_and_text_keep_theirs(
     cx: &mut TestAppContext,
@@ -841,7 +841,7 @@ fn presses_on_empty_band_background_drag_and_controls_and_text_keep_theirs(
     );
 }
 
-/// SPEC.md: "a single click without movement never zooms", and a click is not a drag either: the window's move starts
+/// R-N25GD: "a single click without movement never zooms", and a click is not a drag either: the window's move starts
 /// only once the pointer moves with the button held, so a plain click on empty band background decides nothing that
 /// runs. Starting the move on the press itself was what kept AppKit from ever counting a double-click there (the move
 /// took the release). The click still counts as the first click of a pair: a double-click made of two motionless
@@ -1042,7 +1042,7 @@ mod mac {
         }
     }
 
-    /// SPEC.md, "Desktop window chrome": the traffic lights sit in the sidebar's top row, and the sidebar's app bar
+    /// R-TWR1P, R-SJJ3S: the traffic lights sit in the sidebar's top row, and the sidebar's app bar
     /// and the session pane's top row, both 48 pixels, form the title band across the window's top. The old
     /// `window-chrome.spec.ts` checked the same: both rows at the top, both 48 high. The app bar keeps 88 pixels clear
     /// on its left for the lights, so the wordmark starts after them, and gives the room back in native fullscreen,
@@ -1071,7 +1071,7 @@ mod mac {
         );
     }
 
-    /// SPEC.md: "With no session open, the main pane's half of the band is empty background too." The old app laid a
+    /// R-N25GD: "With no session open, the main pane's half of the band is empty background too." The old app laid a
     /// 48-pixel strip over the empty pane's top (`.main-empty-titlebar`), as wide as the pane, and checked that a press
     /// there hits the strip rather than the pane's text behind it.
     #[gpui::test]
@@ -1088,10 +1088,10 @@ mod mac {
         );
     }
 
-    /// SPEC.md: "In narrow macOS windows, the app-level row stays fixed above both scrolling panes so horizontal
-    /// scrolling cannot move application controls underneath native window buttons." Once the window is no wider
-    /// than the sidebar and the pane's floor (the old `width + 321` cutoff), the app bar runs across the whole window's
-    /// top and both panes start below it; a wider window keeps it in the sidebar's column.
+    /// R-M3ANW: "In narrow macOS windows the app-level row stays fixed above both scrolling panes so horizontal
+    /// scrolling cannot move controls under the native window buttons." Once the window is no wider than the sidebar
+    /// and the pane's floor (the old `width + 321` cutoff), the app bar runs across the whole window's top and both
+    /// panes start below it; a wider window keeps it in the sidebar's column.
     #[gpui::test]
     fn in_a_narrow_window_the_app_bar_runs_above_both_panes(cx: &mut TestAppContext) {
         let (_fake, cx) = open(cx, &["s1"]);
@@ -1183,7 +1183,7 @@ mod mac {
         assert_eq!(press_at(cx, at), None, "the sidebar's resize edge");
     }
 
-    /// SPEC.md, "Desktop window chrome": a tab is one of the band's controls, so a press on it keeps the tab's own
+    /// R-N25GD: a tab is one of the band's controls, so a press on it keeps the tab's own
     /// interaction, while the strip's empty part around the tabs is background. A stale session's tabs are inert
     /// beneath the unavailable card, and an inert tab must not turn into background because it no longer answers: the
     /// old `click-detail.test.js`'s "press over an inert descendant" (at reference commit `24bc0580`), which pressed
@@ -1289,7 +1289,7 @@ mod mac {
     }
 
     /// The terminal text size group sits in the session top row, and its point-size number is text in the band
-    /// (SPEC.md, "Desktop window chrome": text keeps its own interactions). The number is no control, so nothing
+    /// (R-N25GD: text keeps its own interactions). The number is no control, so nothing
     /// claimed its presses until it opted in, and a press and move on it dragged the window. Specified: a press on the
     /// number, on Smaller and on Larger reaches the top row, which leaves it alone, and a press on the row's empty
     /// background just beside the group still drags.
@@ -1323,7 +1323,7 @@ mod mac {
         );
     }
 
-    /// SPEC.md: startup screens keep their content clear of the native controls, and with the app owning the title
+    /// R-7V291: startup screens keep their content clear of the native controls, and with the app owning the title
     /// bar's drag the window must still be movable there: while the window is not connected (here it never connects),
     /// a strip of the band runs across its top, 48 points tall, and a press on it drags.
     #[gpui::test]

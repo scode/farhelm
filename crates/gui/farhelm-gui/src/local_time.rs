@@ -1,7 +1,7 @@
 //! Local time: the one place the GUI turns an instant into clock text, in the viewer's own time zone.
 //!
 //! The maintainer decided on 2026-11-15 that every clock time the app shows (a session's last activity, when a
-//! credential was saved, when a snapshot was built, "checked HH:MM") is the viewer's local time, not UTC. SPEC.md asked
+//! credential was saved, when a snapshot was built, "checked HH:MM") is the viewer's local time, not UTC. R-NQXPW asked
 //! for local time in one place already ("None found · checked HH:MM"); the old app wrote the rest in UTC and said so,
 //! because a browser stamp formatted in Rust had no time zone to use. Times are written as they were, without the
 //! "UTC" label, except "checked", which is hours and minutes, as the old list showed it.

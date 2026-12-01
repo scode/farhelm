@@ -82,10 +82,11 @@ pub(crate) fn changing_words(direction: LifecycleDirection) -> &'static str {
 }
 
 /// How long ago Farhelm asked the provider to change `host`'s machine, as its changing row says it after the phase's
-/// words (SPEC.md, "Topology": "**Suspending…**, with a spinner and how long ago Tensorlake was asked"): "asked
-/// Tensorlake 12 s ago", the old `TensorlakeChangingStatus`'s elapsed, in the provider's words. `None` while the host
-/// is not changing or has no provider. A viewer clock behind the helm's reads 0 s rather than wrapping, as the old
-/// `lifecycle_age_secs` clamped it; the row redraws from the ticker's one-second clock while it shows (`crate::hosts`).
+/// words (R-6HA0W: Suspend shows "**Suspending…** with a spinner and elapsed time", and "The elapsed time is how long
+/// ago Tensorlake was asked"): "asked Tensorlake 12 s ago", the old `TensorlakeChangingStatus`'s elapsed, in the
+/// provider's words. `None` while the host is not changing or has no provider. A viewer clock behind the helm's reads
+/// 0 s rather than wrapping, as the old `lifecycle_age_secs` clamped it; the row redraws from the ticker's one-second
+/// clock while it shows (`crate::hosts`).
 pub(crate) fn asked_ago(host: &HostView, now: SystemTime) -> Option<String> {
     let HostStateView::TensorlakeChanging { requested_at, .. } = host.state else {
         return None;
@@ -259,7 +260,7 @@ fn pushed(value: &str) -> HostText {
 
 /// An install id the helm pushed for this host, in the identity spelling ([`HostText::identity`]): every space and
 /// other non-ASCII or look-alike character written out, so two ids the user compares (recorded against reported, this
-/// entry's against its twin's) never look alike, as SPEC.md asks of identities and the old app's `display_identity`
+/// entry's against its twin's) never look alike, as R-ZTSHZ asks of identities and the old app's `display_identity`
 /// did.
 fn install_id(value: &str) -> HostText {
     HostText::identity(value)

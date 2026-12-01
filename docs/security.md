@@ -3,16 +3,16 @@
 NOTE: This is not a security review and not a threat model for the whole system. It documents what the code does at
 specific trust boundaries, and the tradeoffs that were taken, so that a later review has something concrete to check
 against. It covers only what it covers; a boundary not described here has not been written up yet, which says nothing
-about whether it is sound. SPEC.md's Security section is the product contract; SPEC_impl.md's auth paragraph under Helm
-internals is the design summary.
+about whether it is sound. `CONTRACT/security.md` is the product contract; its loopback and credential rules (R-0RTR8,
+R-HPHZ9) are the design summary.
 
 ## The desktop app's connection to its helm
 
 The browser interface, its token exchange and its stored device credentials are gone, and with them most of what this
 file used to say. What is left is the desktop app's window talking to its embedded helm over loopback with two
-credentials minted in memory for that launch (SPEC_impl.md has the mechanics). One residual risk remains, and it was
-accepted on purpose. (A second, script in the old web view reading the window's credential from page memory, went with
-that web view: the GPUI window runs no script.)
+credentials minted in memory for that launch (R-0RTR8 and R-G4T33 have the mechanics). One residual risk remains, and it
+was accepted on purpose. (A second, script in the old web view reading the window's credential from page memory, went
+with that web view: the GPUI window runs no script.)
 
 ### Another local user on the helm's port
 

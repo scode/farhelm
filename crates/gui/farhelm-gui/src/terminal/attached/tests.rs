@@ -594,13 +594,13 @@ fn a_new_size_is_sent_once(cx: &mut TestAppContext) {
     );
 }
 
-/// The pane owns the program's size (SPEC.md, "Terminal experience": "the PTY resizes to that client"), so a first
-/// screen that arrives at another size than the pane fits (an attach-time resize the supervisor clamped or lost) must
-/// be corrected, once, or the program keeps drawing for a grid the pane does not show. Specified: the attach asks for
-/// the fitted size; when its replay says hello at two columns fewer, the owner sends one resize to the fitted size, and
-/// a later redraw sends nothing more; after a dropped link, the reconnect's first screen at the wrong size gets one
-/// resize again, and so does the first screen of the user's Reconnect after a stall, an attach of its own that never
-/// passes through the stream's reconnecting.
+/// The pane owns the program's size (R-0BN45: "the PTY resizes to it"), so a first screen that arrives at another size
+/// than the pane fits (an attach-time resize the supervisor clamped or lost) must be corrected, once, or the program
+/// keeps drawing for a grid the pane does not show. Specified: the attach asks for the fitted size; when its replay
+/// says hello at two columns fewer, the owner sends one resize to the fitted size, and a later redraw sends nothing
+/// more; after a dropped link, the reconnect's first screen at the wrong size gets one resize again, and so does the
+/// first screen of the user's Reconnect after a stall, an attach of its own that never passes through the stream's
+/// reconnecting.
 #[gpui::test]
 fn a_first_screen_at_another_size_is_resized_once(cx: &mut TestAppContext) {
     let h = harness(cx);
@@ -947,7 +947,7 @@ fn history(lines: usize, cols: u16) -> GridOutput {
 }
 
 /// A restart replaces the session's terminal with a new one that starts with the old one's scrollback above a blank
-/// screen (SPEC.md, "Lifecycle operations"), and the supervisor detaches the viewer with `other` to move it there. The
+/// screen (R-TK73X), and the supervisor detaches the viewer with `other` to move it there. The
 /// client must come back by itself: a restart is not a detach the user must answer, so offering Reconnect would ask the
 /// user to fix something nobody broke (old `terminal-restart.spec.ts`, "a restarted session's terminal still shows the
 /// previous run's scrollback above the new one", whose client half this is). The old screen must give way to the new
@@ -1016,11 +1016,11 @@ fn a_restarts_detach_reattaches_by_itself_and_shows_the_new_run_in_one_redraw(
     assert_eq!(h.sent(), [(key("a", 65), true)]);
 }
 
-/// A stalled viewer keeps its snapshot and its reason (decided by the migration's orchestrator on 2026-11-15; SPEC.md,
-/// "Terminal experience": "A viewer detached for stalling keeps its reason"). When the stall cuts off the first
-/// attach's replay there is no earlier screen to keep, and the supervisor sends no end of replay to a viewer it has
-/// detached, so a terminal that only ever showed complete replays would sit blank under its Detached line. The old app
-/// showed what had arrived (old `grid-attach.spec.ts`, "a takeover during a grid terminal's catch-up reveals what
+/// A stalled viewer keeps its snapshot and its reason (decided by the migration's orchestrator on 2026-11-15; R-QT6HH:
+/// "A viewer detached for stalling keeps its last screen (not live) and the reason"). When the stall cuts off the
+/// first attach's replay there is no earlier screen to keep, and the supervisor sends no end of replay to a viewer it
+/// has detached, so a terminal that only ever showed complete replays would sit blank under its Detached line. The old
+/// app showed what had arrived (old `grid-attach.spec.ts`, "a takeover during a grid terminal's catch-up reveals what
 /// arrived, under the banner"). A replay that a reconnect cuts off is still dropped, since the reconnect replays again;
 /// so is one with no complete screen yet, which has nothing to draw. Specified: a stall after only the hello and state
 /// shows no screen and says "Detached: " with Reconnect; after Reconnect, a complete first screen ("$ echo" on its
@@ -1195,7 +1195,7 @@ fn a_programs_clipboard_write_reaches_the_clipboard(cx: &mut TestAppContext) {
 /// a Reconnect button that attaches again. A refusal shows the old app's "Connection error" and offers the same, since
 /// the stream waits for the user there too: without the button the terminal would stay dead until the session is
 /// reopened. A tab closed after it was attached says nothing at all: the session view drops
-/// it moments later, and SPEC.md has a reaped tab disappear silently.
+/// it moments later, and R-X6VMT has a reaped tab disappear silently.
 #[gpui::test]
 fn detached_and_refused_offer_reconnect(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -1544,7 +1544,7 @@ impl Harness<'_> {
     }
 }
 
-/// SPEC.md, "Session list": a dropped terminal stream "uses the same card with `Session unavailable — reconnecting` and
+/// R-48MNQ: a dropped terminal stream "uses the same card with `Session unavailable — reconnecting` and
 /// a neutral `Reconnect now` button; recoverable drops show no red detach banner". A drop the stream recovers from by
 /// itself is nothing the user has to fix, and the red band reads as a failure waiting for them. The card must also leave
 /// the screen and focus alone: the user may be reading the screen, and their typing belongs in the terminal once it is
@@ -1609,7 +1609,7 @@ fn reconnect_now_sends_one_request_per_press(cx: &mut TestAppContext) {
     assert!(!h.read(|owner, _| owner.reconnecting()));
 }
 
-/// SPEC.md, "Reaching everything by keyboard", and the component rule that every control is reachable the way buttons
+/// R-HHRNV, and the component rule that every control is reachable the way buttons
 /// are: Reconnect now is a tab stop like any button, while the card around it never takes focus by itself. Tab is the
 /// program's from a focused terminal, so the button's place in Tab's order is right after the grid's area, where the
 /// controls around the terminal reach it. Specified: with the link dropped and focus resting on nothing, the button is
@@ -1640,11 +1640,11 @@ fn reconnect_now_is_reached_and_pressed_from_the_keyboard(cx: &mut TestAppContex
 
 /// Why: in a pane too short for the card, Tab onto Reconnect now scrolls the button into view and the explanation above
 /// it out of view, and before the card took the page keys from its button nothing on the keyboard brought the
-/// explanation back (a wheel turn did), against SPEC.md's keyboard reach. This is the Page Up half of the old
+/// explanation back (a wheel turn did), against R-W4PPP's keyboard reach. This is the Page Up half of the old
 /// `terminal-reconnect.spec.ts` case "manual-reconnect-is-offered-during-the-first-rung", which focused the button in a
 /// 48-pixel viewport and asserted that Page Up scrolled the card up.
 ///
-/// Spec: SPEC.md, "Reaching everything by keyboard": every scrollable region can be scrolled with the keyboard alone.
+/// Spec: R-W4PPP: every scrollable region can be scrolled with the keyboard alone.
 /// With a terminal holding history and its link dropped, in a pane short enough to cut the card, Reconnect now focused
 /// from the keyboard shows whole while the explanation does not; Page Up shows the explanation whole; Page Down shows
 /// the button whole again; Home and End do the same. None of those keys reaches the program, and the terminal's own
@@ -1793,7 +1793,7 @@ fn the_card_stays_through_the_reconnects_catch_up_and_goes_when_it_is_live(
 }
 
 /// The card is for drops the stream recovers from by itself. A stall, a refusal and a close stop the stream until the
-/// user acts (or for good), and SPEC.md keeps "explicit banners" for such decisions, so each must still show the red
+/// user acts (or for good), and R-48MNQ keeps "explicit banners" for such decisions, so each must still show the red
 /// band and never the calm card, even when it ends an outage. Specified: a detach as stalled during an outage shows
 /// the band with Reconnect and no card; Reconnect, then a refusal, shows the band ("Connection error") and no card;
 /// closing the stream then shows "Connection closed" in the band and no card.
@@ -1933,7 +1933,7 @@ fn restarting(attempt: u32, ms: u64) -> Option<ReconnectStatus> {
     })
 }
 
-/// SPEC.md, "Terminal experience": a terminal that loses its connection "recovers by itself". A peer that breaks the
+/// R-F6GJV: a terminal that loses its connection "recovers by itself". A peer that breaks the
 /// grid format ends its attachment (the format's rule), and the old app treated that ending as one more transport
 /// loss, restarting the terminal with a fresh attach and a full replay; a red band with no way back but reopening the
 /// session is what this replaces. The restart must look like any other recovery: the calm card over the last good
@@ -2338,7 +2338,7 @@ fn a_restarts_first_screen_at_another_size_is_resized_once(cx: &mut TestAppConte
     assert_eq!(h.fake().received(), [], "once");
 }
 
-/// SPEC_impl.md, "One failure path: the reset": nothing started for an old connection may outlive it, and a restart's
+/// R-PFA82: nothing started for an old connection may outlive it, and a restart's
 /// wait is the owner's own timer, which the stream's close does not end. A restart that fired after a reset would
 /// attach for a window that went inert, and every attach displaces. Specified: a reset during a restart's wait leaves
 /// the faulted stream closed and opens none when the wait would have run out; Reconnect now, asked for directly
@@ -2419,7 +2419,7 @@ fn the_phase_line_says_the_old_cards_words() {
     }
 }
 
-/// SPEC.md, "Terminal experience": which recovery phase a terminal is in "is visible in the terminal itself", and the
+/// R-X2Z4P: which recovery phase a terminal is in "is visible in the terminal itself", and the
 /// old card showed it as it climbed its ladder (old `terminal-reconnect.spec.ts`, "retry-exhaustion-shows-reprobe-phase":
 /// the probing phase's "Retrying every" once the six retries are spent, an attempt number past six there, and
 /// Reconnect now still on screen). The line must follow every report the stream makes, not just the outage's first,
@@ -2552,7 +2552,7 @@ fn reconnect_now_in_the_first_wait_shows_attempt_1_under_way(cx: &mut TestAppCon
 /// no screen to keep, and the pane must still say that the terminal is coming back by itself, rather than keep
 /// promising a catch-up ("Connecting…") that is not happening or show the red band, which the old spec ruled out
 /// because the two contradict each other. The old spec also kept focus out of such a terminal; here choosing a session
-/// focuses its terminal whatever its stream is doing (SPEC.md, "Where focus rests"), and keys typed into it go nowhere.
+/// focuses its terminal whatever its stream is doing (R-CAC7H), and keys typed into it go nowhere.
 ///
 /// Spec: with the terminal chosen and nothing ever shown, the "Connecting" placeholder is drawn; the first attach's
 /// socket opens and fails, and the card is drawn reading "Reconnecting in 1s (attempt 1 of 6)…", with no placeholder,
@@ -2635,8 +2635,8 @@ fn a_first_attach_that_is_refused_says_so_instead_of_catching_up(cx: &mut TestAp
 // ---- Lifetime ------------------------------------------------------------------------------------------------------
 
 /// A reset retires the UI session, and the terminal owner goes with it: its stream is closed (the helm client's
-/// reconnect worker ends with it), its screens are dropped, and it shows nothing from the old connection. SPEC_impl.md,
-/// "One failure path: the reset": nothing started for an old connection may outlive it.
+/// reconnect worker ends with it), its screens are dropped, and it shows nothing from the old connection. R-PFA82:
+/// nothing started for an old connection may outlive it.
 #[gpui::test]
 fn a_reset_retires_the_owner(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -2769,7 +2769,7 @@ fn the_probe_prefers_the_active_windows_terminal(cx: &mut TestAppContext) {
 
 // ---- Input ---------------------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Where focus rests": choosing a session focuses its terminal, taking focus from whatever holds it, and a
+/// R-CAC7H: choosing a session focuses its terminal, taking focus from whatever holds it, and a
 /// press on a terminal focuses it on every platform (a click there is for typing into it). The terminal takes focus
 /// only through the focus coordinator, so this is what the session view's choice and the user's click do.
 #[gpui::test]
@@ -3478,7 +3478,7 @@ pub(in crate::terminal) fn mouse_mode(mode: &str) -> GridOutput {
 }
 
 /// This platform's modifier that forces a local selection over mouse reporting: Option on a Mac, Shift elsewhere
-/// (SPEC.md's selection paragraph).
+/// (R-D132T).
 fn forcing() -> Modifiers {
     match THIS_PLATFORM {
         Platform::Mac => Modifiers::alt(),
@@ -3487,7 +3487,7 @@ fn forcing() -> Modifiers {
 }
 
 /// With no mouse reporting a plain drag selects and copies, and every completed selection copies again, even the same
-/// text, because something else may have replaced the clipboard meanwhile (SPEC.md's selection paragraph). A plain
+/// text, because something else may have replaced the clipboard meanwhile (R-D132T, R-TASG4). A plain
 /// click selects nothing and leaves the clipboard to whoever filled it. Input sent to the program clears the
 /// selection. None of it reaches the program.
 #[gpui::test]
@@ -3920,7 +3920,7 @@ fn alt_drag_selects_a_rectangle_off_a_mac(cx: &mut TestAppContext) {
 
 /// Under mouse reporting a plain drag is the program's and selects nothing here, and neither does a drag with the
 /// other platform's modifier; the forcing modifier (Option on a Mac, Shift elsewhere) wins a local selection back,
-/// and it copies (SPEC.md's selection paragraph).
+/// and it copies (R-D132T).
 #[gpui::test]
 fn under_mouse_reporting_only_the_forcing_modifier_selects(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -4238,8 +4238,8 @@ impl Harness<'_> {
 }
 
 /// A web address printed in the terminal is a link: resting the pointer on it hovers it (the view underlines it and
-/// the pointing hand shows) and moving off leaves it; a click opens it in the browser with no prompt (SPEC.md's links
-/// paragraph). Small jitter between press and release still counts as a click; a drag never opens anything.
+/// the pointing hand shows) and moving off leaves it; a click opens it in the browser with no prompt (R-MMYJW,
+/// R-Y6G4A). Small jitter between press and release still counts as a click; a drag never opens anything.
 #[gpui::test]
 fn a_printed_web_address_hovers_and_opens_on_a_click(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -4762,8 +4762,8 @@ impl Harness<'_> {
 }
 
 /// A program's hyperlink can underline text that differs from where it goes, so resting the pointer on it shows its
-/// real destination first, next to the pointer, and a click opens it while that display is shown (SPEC.md's links
-/// paragraph). Moving off closes the display.
+/// real destination first, next to the pointer, and a click opens it while that display is shown (R-EFMN6,
+/// R-7RPY1). Moving off closes the display.
 #[gpui::test]
 fn a_program_hyperlink_shows_its_destination_and_opens_on_a_click(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -5214,7 +5214,7 @@ fn a_long_lookalike_label_wraps_inside_the_window(cx: &mut TestAppContext) {
 }
 
 /// A label is the program's text, so the display shows it as data: a right-to-left override cannot reorder what the
-/// user reads, and it shows as its escape (SPEC.md: host text is drawn escaped). A target that is not a web address
+/// user reads, and it shows as its escape (R-07RYQ: host text is drawn escaped). A target that is not a web address
 /// never reaches the browser and gets no display offering it. Specified: a hyperlink to `https://example.com/page`
 /// labelled `https://github.com/` with a U+202E inside its host shows the warning (the address is disguised) with
 /// `<U+202E>` painted in the address it quotes and nothing marked in the target, which a disguise's parsed form would
@@ -5326,7 +5326,7 @@ fn a_printed_address_extended_on_the_next_row_opens_its_new_address(cx: &mut Tes
 
 /// When a hyperlink's text is itself a web address naming somewhere else, the display becomes the loud warning that
 /// shows the text beside the real target, with the part of the target that differs marked: the lookalike defence of
-/// SPEC.md's links paragraph. Specified: `https://bank.example/` linking to `https://evil.example/` shows the warning,
+/// R-GVP2M. Specified: `https://bank.example/` linking to `https://evil.example/` shows the warning,
 /// and one mark is painted inside the target, on its one line, short of both ends: `evil`, between the shared
 /// `https://` and `.example/`.
 #[gpui::test]
@@ -5766,7 +5766,7 @@ impl Harness<'_> {
     }
 }
 
-/// SPEC.md: a program's hyperlink whose target is not a web address is inert. Its target is whatever the program
+/// R-017WP: a program's hyperlink whose target is not a web address is inert. Its target is whatever the program
 /// sent under a label the program chose, so a `file://` hyperlink (as `ls --hyperlink` prints) may no longer offer a
 /// download, and no other scheme does anything either; a program reporting the mouse must still hear a press on it
 /// like a press on its text. Specified: over a `file://` and an `ssh://` hyperlink, each beside a hyperlink to a web
@@ -5950,7 +5950,7 @@ impl Harness<'_> {
     }
 }
 
-/// SPEC.md's localhost tunnels: in the Mac app, a loopback address printed in a remote session's terminal shows a
+/// R-EAST9: in the Mac app, a loopback address printed in a remote session's terminal shows a
 /// display naming the port and host and saying a plain click still opens it on this Mac, which a printed address
 /// otherwise never gets. Specified: hovering it reads the session's tunnels once; once the helm says the host is
 /// remote, the display shows with the old app's hint, and a plain click opens the address unchanged on this Mac.
@@ -6036,7 +6036,7 @@ fn no_tunnel_is_offered_when_the_program_owns_clicks(cx: &mut TestAppContext) {
     assert_eq!(h.disclosure_shown(), (false, false));
 }
 
-/// SPEC.md: "Before the first tunnel opens, the user must accept the security warning", consent being a shared helm
+/// R-Z0J91: "Before the first tunnel opens, the user must accept R-NM54E's warning", consent being a shared helm
 /// preference that is off until accepted; and the helm, not the app, opens the browser at the tunnel's own address.
 /// Specified: a Cmd-click without consent asks the warning, its box drawn above the approval cards, and sends nothing;
 /// Allow saves `tunnel_consent: true`, and once that is saved the link goes to the helm's open route as printed;
@@ -6557,7 +6557,7 @@ fn a_tunnel_offer_arriving_mid_click_does_not_turn_it_into_a_tunnel(cx: &mut Tes
     );
 }
 
-/// SPEC.md: the hover "preserves any OSC hyperlink mismatch warning". A program's hyperlink whose text names one site
+/// R-EAST9: the hover "preserves any OSC hyperlink mismatch warning". A program's hyperlink whose text names one site
 /// while it goes to the remote host's loopback gets both: the loud warning first, the tunnel hint after it.
 #[gpui::test]
 fn a_lookalike_loopback_hyperlink_keeps_its_warning_and_adds_the_hint(cx: &mut TestAppContext) {
@@ -6619,7 +6619,7 @@ impl Harness<'_> {
     }
 }
 
-/// SPEC.md: the pill lists a session's open tunnels, so its tunnels must be known as the session view opens, not only
+/// R-AJBAY: the pill lists a session's open tunnels, so its tunnels must be known as the session view opens, not only
 /// once a loopback link happens to be hovered; and the listing is not pushed, so the read must not repeat on every
 /// frame. Specified: a remote session's terminal sends one tunnel read as it opens, and further frames send nothing.
 #[gpui::test]
@@ -6680,10 +6680,10 @@ fn a_failed_open_time_tunnel_read_waits_for_a_hover_on_a_mac(cx: &mut TestAppCon
     assert_eq!(h.hint().as_deref(), Some(LOOPBACK_HINT));
 }
 
-/// SPEC.md: "A distinctively colored pill beside the terminal tabs shows the local-port → host-port mapping for one
-/// listener, or a count for several ... with the full mapping in its tooltip and accessible name." Specified: one
-/// tunnel names its mapping; a change of the shared consent reads the listing again (withdrawing it closes every
-/// tunnel), and with two tunnels the pill names their count.
+/// R-AJBAY: "A distinct pill beside the terminal tabs shows local port → host port for one listener or a count for
+/// several"; "The full mapping is in its tooltip and accessible name." Specified: one tunnel names its mapping; a
+/// change of the shared consent reads the listing again (withdrawing it closes every tunnel), and with two tunnels the
+/// pill names their count.
 #[gpui::test]
 fn the_pill_names_one_mapping_or_a_count_and_follows_consent_changes(cx: &mut TestAppContext) {
     let mut h = remote_harness(cx);
@@ -6727,9 +6727,9 @@ fn a_consent_change_during_the_first_read_reads_again(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md: "Opening the pill shows a list of mappings with a close button for each listener and Close all ...
-/// Escape closes the list and returns focus to the pill." Specified: pressing the pill draws the list with focus
-/// inside it; Escape closes it and focus is on the pill.
+/// R-SGXW9, R-Z7T07: "The pill's list offers a close per listener and Close all", and "Escape closes the tunnel list
+/// and returns focus to the pill". Specified: pressing the pill draws the list with focus inside it; Escape closes it
+/// and focus is on the pill.
 #[gpui::test]
 fn the_pill_opens_its_list_and_escape_returns_focus_to_the_pill(cx: &mut TestAppContext) {
     let mut h = remote_harness(cx);
@@ -6762,8 +6762,8 @@ fn the_pill_opens_its_list_and_escape_returns_focus_to_the_pill(cx: &mut TestApp
     );
 }
 
-/// SPEC.md: "Tab follows its ordinary controls and leaving the list closes it without reclaiming focus", where a
-/// menu would hold Tab. Specified: with the list open and focus on Close all, its last control, Tab leaves the list,
+/// R-Z7T07: "Tab moves through its controls, and leaving the list closes it without reclaiming focus", where a menu
+/// would hold Tab. Specified: with the list open and focus on Close all, its last control, Tab leaves the list,
 /// which closes, and focus is neither inside it nor sent back to the pill.
 #[gpui::test]
 fn tab_out_of_the_list_closes_it_without_reclaiming_focus(cx: &mut TestAppContext) {
@@ -6790,8 +6790,8 @@ fn tab_out_of_the_list_closes_it_without_reclaiming_focus(cx: &mut TestAppContex
     );
 }
 
-/// SPEC.md: "Close all attempts the listeners shown at activation in order, continuing after failures and retaining
-/// failed listeners with their reasons", in a notice that a refresh does not dismiss. Specified: three tunnels are
+/// R-SGXW9: "Close all attempts the listeners shown when it was activated, in order, continuing after failures", and
+/// "keeps failures with their reasons", in a notice that a refresh does not dismiss. Specified: three tunnels are
 /// closed one at a time, in order; the first that closes leaves the list at once; the second's refusal does not stop
 /// the third; afterwards the listing is read again, and the notice names the failed tunnel with the helm's words.
 #[gpui::test]
@@ -6903,7 +6903,7 @@ fn close_all_finishes_after_the_terminal_leaves_the_pane(cx: &mut TestAppContext
     );
 }
 
-/// SPEC.md: "refreshing the list does not dismiss a close failure", and the notice must be readable while the list is
+/// R-14Z7Z: "refreshing the list does not dismiss a close failure", and the notice must be readable while the list is
 /// open, which would otherwise cover it. Specified: after a Close all with one refused tunnel, a failed read of the
 /// listing shows its own reason first and keeps the close failure; while the list is open the notice is drawn inside
 /// it.
@@ -6999,8 +6999,8 @@ fn a_rows_close_button_closes_only_its_tunnel(cx: &mut TestAppContext) {
     );
 }
 
-/// Settings' tunnel switch turns tunnels on only through the same warning (SPEC.md: off "until they accept the
-/// warning"), so the terminal area offers it a way in. Specified: the warning's box is drawn above the approval cards;
+/// Settings' tunnel switch turns tunnels on only through the same warning (R-Z0J91: consent is "off until accepted"),
+/// so the terminal area offers it a way in. Specified: the warning's box is drawn above the approval cards;
 /// Allow saves `tunnel_consent: true` and reports the save as stored; Cancel saves nothing and reports nothing.
 #[gpui::test]
 fn settings_way_into_the_warning_saves_consent_only_on_allow(cx: &mut TestAppContext) {
@@ -7064,7 +7064,7 @@ impl Harness<'_> {
     }
 }
 
-/// SPEC.md: an unreachable host's session keeps "a retained terminal dimmed and inert beneath" its card. The card is
+/// R-WHJ9X: an unreachable host's session keeps "a retained terminal dimmed and inert beneath" its card. The card is
 /// the session view's; the terminal must show its screen dimmed and let nothing reach the program, or a keystroke or a
 /// click aimed at the card would land in a program the user cannot see answering. Specified: an inert terminal keeps
 /// its screen under the scrim; typing, a press under mouse reporting and a wheel turn over it send nothing; turned
@@ -7245,7 +7245,7 @@ fn a_paste_in_flight_when_the_terminal_goes_inert_is_dropped(cx: &mut TestAppCon
     assert_eq!(h.sent(), [], "the paste in flight was dropped");
 }
 
-/// The card standing over an inert terminal is where the keyboard belongs (SPEC.md, "Keyboard focus": a card's
+/// The card standing over an inert terminal is where the keyboard belongs (`CONTRACT/keyboard-focus.md`: a card's
 /// controls are reached by Tab), so the terminal under it must leave the Tab order and take it back when it returns.
 /// Tab inside a focused terminal is the program's, so this walks in from the window's root. Specified: from the root,
 /// with the first of two terminals inert, Tab lands on the second, passing the first; with neither inert, Tab lands on
@@ -7334,11 +7334,12 @@ impl Harness<'_> {
     }
 }
 
-/// SPEC.md: "Settings can color the thin frame around every session's terminal with that session's host identity
-/// color. This is off by default ... a host with the default color uses the ordinary foreground color ... A host color
-/// change updates open session frames through the existing hosts feed, and a switch change applies immediately."
-/// Specified: with the preference unset no frame is drawn; turned on, the frame is drawn in the host's color (the
-/// default color, for this host); the host's color changing changes the frame's at once; turned off, the frame goes.
+/// R-64VZZ, R-X4C6X and R-Y77ME, with R-VBCAF making the switch shared: the frame switch "starts off; when on, every
+/// session's thin terminal frame takes its host icon's color"; "a default-color host uses the ordinary foreground
+/// color"; "A host color change updates open session frames through the existing hosts feed, and a change of the switch
+/// applies immediately". Specified: with the preference unset no frame is drawn; turned on, the frame is drawn in the
+/// host's color (the default color, for this host); the host's color changing changes the frame's at once; turned off,
+/// the frame goes.
 #[gpui::test]
 fn the_frame_takes_the_hosts_color_while_the_preference_is_on(cx: &mut TestAppContext) {
     use farhelm_proto::host_appearance::HostColor;
@@ -7736,7 +7737,7 @@ fn mouse_reporting_survives_a_reattach(cx: &mut TestAppContext) {
 
 // ---- The drag-copy notice --------------------------------------------------------------------------------------------
 
-/// The generic notice's words on this platform, as SPEC.md has them: the program handles selection itself, use its own
+/// The generic notice's words on this platform, as R-5QGED has them: the program handles selection itself, use its own
 /// copy command, or hold this platform's forcing modifier.
 fn generic_notice() -> String {
     super::super::drag_notice::text(None, THIS_PLATFORM)
@@ -7810,8 +7811,7 @@ impl Harness<'_> {
 }
 
 /// Why this matters: a program under mouse reporting takes a plain drag itself, so Farhelm copies nothing; a program
-/// that only draws a highlight leaves the user with an unchanged clipboard and no clue why (SPEC.md, "Terminal
-/// experience").
+/// that only draws a highlight leaves the user with an unchanged clipboard and no clue why (R-5QGED).
 ///
 /// Spec: after a plain primary drag under mouse reporting with no clipboard write, the notice appears once the
 /// 1.5-second grace window has passed, not before, with the generic words for this platform (their wording is
@@ -7923,11 +7923,11 @@ fn no_notice_after_a_forced_drag_a_click_or_a_drag_without_mouse_reporting(
     assert_eq!(h.notice(), None, "a drag without mouse reporting");
 }
 
-/// SPEC.md fixes where the notice sits so it stays clear of the row the user just dragged over and inside the window:
+/// R-XZJZF fixes where the notice sits so it stays clear of the row the user just dragged over and inside the window:
 /// its bottom edge three terminal rows above the release when that fits the pane and the window, else its top three
 /// rows below, else 6 pixels above, clamped; horizontally centred on the release and clamped. These are the old unit
 /// cases (`copy-on-select.test.js` at the reference commit): a 800 by 600 window, a pane from 100 to 500, rows of 20
-/// pixels and a notice of 200 by 50. SPEC.md's "the window" is the area the window's content is laid out in, which
+/// pixels and a notice of 200 by 50. R-XZJZF's "the window" is the area the window's content is laid out in, which
 /// the layer manager hands the rule, so the last cases put that area's corner away from the window's: a notice kept
 /// inside the whole window instead would sit over whatever lies outside that area (a title bar).
 #[test]
@@ -8069,7 +8069,7 @@ fn the_drawn_notice_sits_three_terminal_rows_from_its_release(cx: &mut TestAppCo
     );
 }
 
-/// Why this matters: SPEC.md has the notice stay for 30 seconds or until its × is clicked, and "Dismissal preserves
+/// Why this matters: R-CVZHA has the notice stay for 30 seconds or until its × is clicked, and "Dismissal preserves
 /// terminal focus and sends no input to the program". A dismissal that sent the press on would click the program
 /// under it, and one that moved focus would leave the user typing nowhere.
 ///
@@ -8183,7 +8183,7 @@ fn a_drag_on_the_scrollbar_under_mouse_reporting_raises_no_notice(cx: &mut TestA
     );
 }
 
-/// The notice is pointer-transparent apart from its × (SPEC.md), and "the next mouse press in that terminal" puts it
+/// The notice is pointer-transparent apart from its × (R-CVZHA), and "the next mouse press in that terminal" puts it
 /// away: a notice that ate presses would block the program under it for 30 seconds. Specified: a press on the
 /// notice's words reaches the program as a mouse report at the cell under it, and the notice goes.
 #[gpui::test]
@@ -8234,7 +8234,7 @@ fn the_next_press_in_the_terminal_puts_the_notice_away(cx: &mut TestAppContext) 
     assert_eq!(h.notice(), None);
 }
 
-/// Why this matters: SPEC.md has the notice stay for 30 seconds, long enough to read without watching for it, and
+/// Why this matters: R-CVZHA has the notice stay for 30 seconds, long enough to read without watching for it, and
 /// appear on every qualifying drag, so every notice gets its full 30 seconds from when it appears, a notice raised
 /// while an earlier one shows included.
 ///
@@ -8263,9 +8263,9 @@ fn the_notice_goes_after_thirty_seconds(cx: &mut TestAppContext) {
 }
 
 /// A program that copies by itself answers a drag with a clipboard write (OSC 52); telling its user that nothing was
-/// copied would be wrong. SPEC.md: "Any completed program clipboard write, including a primary-selection write,
-/// suppresses it during the grace window." Specified: a primary-selection write within the grace window after the
-/// release, or a clipboard write between the press and the release, means no notice.
+/// copied would be wrong. R-5QGED: "Any completed OSC 52 write to the clipboard or primary selection suppresses it
+/// during the grace window." Specified: a primary-selection write within the grace window after the release, or a
+/// clipboard write between the press and the release, means no notice.
 #[gpui::test]
 fn a_program_clipboard_write_in_the_grace_window_suppresses_the_notice(cx: &mut TestAppContext) {
     let grace = super::super::drag_notice::GRACE;
@@ -8319,7 +8319,7 @@ fn a_program_clipboard_write_in_the_grace_window_suppresses_the_notice(cx: &mut 
 }
 
 /// Why this matters: a Codex session's user is told Codex's own copy key, since Codex in its prompt box highlights
-/// without copying and Ctrl+C there copies only while the highlight is up (SPEC.md: "For a Codex session's agent
+/// without copying and Ctrl+C there copies only while the highlight is up (R-5QGED: "For a Codex session's agent
 /// terminal the notice names Codex's own copy key instead").
 ///
 /// Spec: the agent terminal of a session the helm lists with the Codex kind shows the notice with Codex's instruction
@@ -8356,7 +8356,7 @@ fn a_codex_sessions_notice_names_codexs_own_copy_key(cx: &mut TestAppContext) {
 /// Why this matters: the instruction is only true of Codex (Ctrl+C while the text is highlighted; without a highlight
 /// Ctrl+C clears the draft), and telling another agent's user to press Ctrl+C could interrupt it. The terminal's tests
 /// compare the notice they see against [`text`](super::super::drag_notice::text), so this is where its words are
-/// pinned, words that carry SPEC.md's "use its own copy command, or hold the forcing modifier while dragging".
+/// pinned, words that carry R-5QGED's "use its own copy command, or hold the forcing modifier while dragging".
 ///
 /// Spec: Codex alone has a copy instruction and every other kind gets the generic advice; the generic notice and
 /// Codex's read exactly as below, and the forcing key they name is Shift on Linux and Option on a Mac, as the
@@ -8394,7 +8394,7 @@ fn only_codex_has_its_own_copy_instruction() {
 
 /// Why this matters: in intercept mode a press on a web link is Farhelm's, withheld from the program with its drag and
 /// release, so the program never had the drag and a notice saying it handles mouse selection itself would be wrong
-/// (SPEC.md: "A withheld press dismisses the drag-copy notice and never raises it").
+/// (R-FYYPX: "A withheld link press dismisses the drag-copy notice and never raises it").
 ///
 /// Spec: with mouse reporting on and the link choice on intercept, a primary drag pressed on a printed web address and
 /// released far from it reaches the program not at all, and no notice shows once the grace window has passed.
@@ -8462,7 +8462,7 @@ fn a_tabs_notice_gives_the_generic_advice_in_a_codex_session(cx: &mut TestAppCon
 }
 
 /// Why this matters: a click opens a program's hyperlink only while its destination display is fully visible and not
-/// covered (SPEC.md's links paragraph). The notice lets the pointer through, so drawn over the display it would hide
+/// covered (R-7RPY1). The notice lets the pointer through, so drawn over the display it would hide
 /// the target that a click on the link then opens, and the display's cover check, a hit test, could not see it. The
 /// old app drew the display above the notice; here the notice does not open while the display is (a deviation the
 /// parity doc records).
@@ -8682,7 +8682,7 @@ fn input_made_for_an_earlier_attachment_is_dropped(cx: &mut TestAppContext) {
 }
 
 /// Only plain text is typed, and a clipboard read that reports a file or an image types nothing at all, even with text
-/// beside it: SPEC.md's "Attachments" ranks a paste's flavors files first, then images, then text, and a Finder copy on
+/// beside it: R-ZT4FW ranks a paste's flavors files first, then images, then text, and a Finder copy on
 /// macOS carries the file's path as text too, which would otherwise be typed into the program. Such a paste attaches
 /// the file instead (here, with no transfers served, it fails visibly). Wayland clipboard file entries use the same
 /// attachment path. `terminal/attachments/tests.rs` pins the transfer behavior.
@@ -8805,8 +8805,8 @@ fn focus_input(focused: bool) -> GridInput {
 }
 
 /// Text an input method commits reaches the program once, as typed text. Before the terminal had an input handler,
-/// GPUI had nowhere to put such text on Linux (IBus, XIM), so it was dropped; SPEC.md's IME decision keeps this to
-/// what GPUI gives, which is exactly the committed string. Nothing goes out while the terminal is not live.
+/// GPUI had nowhere to put such text on Linux (IBus, XIM), so it was dropped; this is kept to what GPUI gives, which is
+/// exactly the committed string. Nothing goes out while the terminal is not live.
 #[gpui::test]
 fn text_an_input_method_commits_reaches_the_program(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -9322,7 +9322,7 @@ fn first_line(text: &str) -> &str {
 
 // ---- Text size -----------------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Terminal experience": a text size step reaches "every open terminal's text size together, hidden tabs
+/// R-1G35Z: a text size step reaches "every open terminal's text size together, hidden tabs
 /// included", and "each terminal is resized so the program inside sees its new rows and columns". A terminal that
 /// redrew at the new size without telling its program would leave the program drawing for the old grid, wrapping and
 /// cropping wrongly. Specified: with two live terminals, one step up draws both at the font measured at 15 points and

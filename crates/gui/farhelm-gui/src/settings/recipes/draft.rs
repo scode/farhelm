@@ -14,8 +14,8 @@
 //! - **Every base keeps its own text.** Switching bases never loses what was typed for another base; only the selected
 //!   base is sent. Packages belong to every base.
 //! - **Each agent keeps every mode's draft.** An agent's endpoint, its subscription login and its mode are separate
-//!   fields, and only the selected mode's choice is sent (SPEC.md: "Switching modes retains each draft but saves only the
-//!   selected choice"). Credentials are names from the catalog; no secret is ever part of a draft.
+//!   fields, and only the selected mode's choice is sent (R-R7KJH: switching modes "keeps each mode's draft but saves
+//!   only the selected choice"). Credentials are names from the catalog; no secret is ever part of a draft.
 //! - **Reopening is stable.** A saved recipe loads into a draft that saves back unchanged, so Edit then Save changes
 //!   nothing the user did not touch, the credential choices included.
 

@@ -1,15 +1,16 @@
 //! The session view's terminals: the agent terminal and one per shell tab, all attached at once under one lease, with
 //! the strip that chooses which one shows.
 //!
-//! SPEC.md, "Session view": the view "supports additional terminal tabs: plain shells spawned in the session's working
-//! directory", which "survive client disconnects and supervisor restarts exactly like the agent terminal", and "a tab
-//! whose process exits on its own is reaped automatically and silently". Ported from the old app's `tabs.rs` and the
-//! tab half of `session_view.rs` (reference commit `24bc0580`). Here's the TLDR of the mechanics:
+//! `CONTRACT/terminal-tabs.md`: the view "supports additional terminal tabs: plain shells spawned in the session's
+//! working directory", which "survive client disconnects and supervisor restarts exactly like the agent terminal", and
+//! "a tab whose process exits on its own is reaped automatically and silently". Ported from the old app's `tabs.rs` and
+//! the tab half of `session_view.rs` (reference commit `24bc0580`). Here's the TLDR of the mechanics:
 //!
 //! - **The tabs are the helm's list.** The set follows the open session's pushed row: its `tabs`, in creation order,
-//!   each named by its place ("Terminal 1", "Terminal 2"), as SPEC.md gives tabs no names. A tab opened from another
-//!   client appears; one closed or reaped anywhere goes, and its terminal and stream with it. A reaped tab says nothing
-//!   on its way out (its terminal's status line stays silent for a tab that was attached and then closed).
+//!   each named by its place ("Terminal 1", "Terminal 2"), as `CONTRACT/terminal-tabs.md` gives tabs no names. A tab
+//!   opened from another client appears; one closed or reaped anywhere goes, and its terminal and stream with it. A
+//!   reaped tab says nothing on its way out (its terminal's status line stays silent for a tab that was attached and
+//!   then closed).
 //! - **Every terminal stays attached; choosing one only changes which is drawn.** The old app attached every tab at
 //!   once and rejected attach-on-choose, since each switch would pay a full replay. Only the chosen terminal is drawn
 //!   here; it hands its measured pane to the set, which fits the hidden ones to the same pane, so a hidden tab attaches,
@@ -32,13 +33,13 @@
 //!   that holds focus keeps it.
 //!
 //! - **New terminal and Close.** New terminal (`POST /api/sessions/{id}/tabs`) runs on the session's own operation key,
-//!   so a pending lifecycle request refuses it (SPEC.md, "Lifecycle operations"), and it is unavailable while a question,
+//!   so a pending lifecycle request refuses it (R-DEXZZ), and it is unavailable while a question,
 //!   dialog or menu holds the keyboard, which covers an open lifecycle question (the session's questions hang from its
 //!   row and header, and are not modal); its refusal shows on the session's row and header as "Open tab: " and the helm's
 //!   words. If the user waited, the tab it opened is chosen and focused once the helm has answered and listed it, in
 //!   either order. Each tab's × (`DELETE /api/sessions/{id}/tabs/{tab}`) runs on that tab's own key, so siblings close
 //!   side by side and a close holds none of the session's lifecycle actions; it asks first, hung under the ×, naming the
-//!   tab and that its shell and everything it started die, unless **Skip session confirmations** is on (SPEC.md: the
+//!   tab and that its shell and everything it started die, unless **Skip session confirmations** is on (R-CR7XB: the
 //!   switch skips "terminal-tab Close"). A refused close shows under the strip on that tab alone ("Close tab: " and the
 //!   helm's words) until its next close.
 //!
@@ -307,7 +308,7 @@ const PINNED_ADD_WIDTH: f32 =
 
 /// The least width the scrolling shell tabs keep between the pinned main tab and the pinned New terminal (and the
 /// all-tabs button, while they overflow: [`OverflowTier`]): a control's worth, so a focused tab or × is still
-/// recognizable when scrolled into view (SPEC.md keeps the top row reachable down to a 650-pixel pane). A strip
+/// recognizable when scrolled into view (R-57121 keeps the top row reachable down to a 650-pixel pane). A strip
 /// narrower than the main tab, New terminal and this together scrolls everything instead ([`StripLayout::at`]).
 pub(crate) const PINNED_TABS_FLOOR: f32 = ADD_SIDE;
 
@@ -573,7 +574,7 @@ impl StripLayout {
     /// same button wherever it sits, and the strip's content is the same items and gaps in either layout (the pinned
     /// layout's scrolling part takes its leading gap only when it has a shell tab, [`TerminalSet::strip`]), so the top
     /// row gives the strip the same width either way. A zero strip width is taken for a strip not laid out yet and
-    /// pins; a strip really laid out at zero width (only in a pane narrower than the 650 pixels SPEC.md keeps the row
+    /// pins; a strip really laid out at zero width (only in a pane narrower than the 650 pixels R-57121 keeps the row
     /// whole for, where clipping is allowed) shows no tab either way.
     fn at(strip: Pixels, agent: Pixels, shell_tabs: bool) -> StripLayout {
         let tabs_room = if shell_tabs {
@@ -635,7 +636,7 @@ fn closing(key: &str, id: &str, cx: &App) -> bool {
 }
 
 /// The × of shell tab `id` (named `label` now) was pressed: close it at once when **Skip session confirmations** is on
-/// (SPEC.md: the switch skips "terminal-tab Close"), else ask first, hung under `anchor` (the × itself, or the all-tabs
+/// (R-CR7XB: the switch skips "terminal-tab Close"), else ask first, hung under `anchor` (the × itself, or the all-tabs
 /// button for a × in the all-tabs list, which has closed by then). An anchor that is gone opens the question in the
 /// middle of the window rather than not at all, which is what [`prompt::ask_anchored`] alone would do, since it refuses
 /// an undrawn anchor. For the strip's own × that changes nothing in practice, as the press came from a drawn ×. The
@@ -1162,7 +1163,7 @@ impl TerminalSet {
     }
 
     /// Make every terminal inert, or not ([`AttachedTerminal::set_inert`]), tabs the set learns about later included;
-    /// the strip is drawn dimmed and takes no presses meanwhile (SPEC.md: a terminal "keeps its last screen and tab
+    /// the strip is drawn dimmed and takes no presses meanwhile (R-WHJ9X: a terminal "keeps its last screen and tab
     /// strip dimmed and inert beneath the card"). Inert terminals hold no focus, so focus one of them held goes home
     /// through the focus coordinator. The session pane's unavailable card calls it while it shows over the set
     /// (`session_pane::unavailable`), and makes itself home meanwhile.
@@ -1354,7 +1355,7 @@ impl TerminalSet {
     /// The strip for the top row's left region: the agent terminal's tab pinned at the strip's left end, then one tab
     /// per shell tab, each choosing its terminal and with its × over the leading slot at its left, in a part that
     /// scrolls sideways when it runs out of room, then a divider and New terminal pinned at the strip's right end
-    /// (SPEC.md: "only the tab strip takes the remaining width, and its tabs scroll horizontally when needed"). A strip
+    /// (R-57121: "only the tab strip takes the remaining width, and its tabs scroll horizontally when needed"). A strip
     /// too narrow to pin both ends puts them in the scrolling part instead ([`StripLayout`]).
     ///
     /// The strip and its scrolling part grow into free width but keep an automatic basis, their content's width, so
@@ -1609,10 +1610,10 @@ impl TerminalSet {
             .h(px(ADD_DIVIDER_HEIGHT))
             .mx(px(ADD_DIVIDER_MARGIN))
             .bg(theme::color(palette.border_dim));
-        // SPEC.md, "Lifecycle operations": "an open lifecycle confirmation or a pending request refuses another
-        // lifecycle action, New terminal or Clone on that session". A request on the session's key is the second; any
-        // question, dialog or menu holding the keyboard covers the first (the session's questions hang from its row and
-        // header, and are not modal), so a press there only closes it, unanswered.
+        // R-DEXZZ: "While a session has an open lifecycle confirmation or pending request, another lifecycle action,
+        // New terminal or Clone on it is refused". A request on the session's key is the second; any question, dialog
+        // or menu holding the keyboard covers the first (the session's questions hang from its row and header, and are
+        // not modal), so a press there only closes it, unanswered.
         let refused = crate::session_list::delete::busy(&key, cx)
             || crate::layers::focus_layer_open(window, cx);
         let add = {
@@ -1641,8 +1642,8 @@ impl TerminalSet {
         // The shell tabs scroll in a part of their own that takes the strip's free width, and the divider and New
         // terminal come after it, outside it: New terminal stays at the tab area's right end however many tabs are
         // open, and in view while the tabs scroll. A new tab therefore never takes New terminal's place under the
-        // pointer, where a second press would land on the new tab's × (the plan's 2026-11-27 decision; SPEC.md,
-        // "Session view"). The main tab sits before that part, outside it too, so it stays one press away however far
+        // pointer, where a second press would land on the new tab's × (the plan's 2026-11-27 decision; R-VH1YW).
+        // The main tab sits before that part, outside it too, so it stays one press away however far
         // the shell tabs scroll. A strip too narrow to pin both keeps them in the scrolling part ([`StripLayout`]).
         let mut pinned_add = Vec::new();
         let end = match layout {
@@ -1797,7 +1798,7 @@ impl TerminalSet {
     /// `controls_bounds`: the back and forward buttons in the wider tier, then the all-tabs button, a chevron named for
     /// the count of shell tabs, which wears the pressed look while its list is open. Each is an ordinary button: a tab
     /// stop in the strip's order (after the shell tabs, before New terminal) while enabled. A scroll button is disabled
-    /// at its end, as SPEC.md has it; a step that disables the one holding focus hands focus to the other
+    /// at its end, as R-K22R4 has it; a step that disables the one holding focus hands focus to the other
     /// ([`Self::scroll_step`]). All of them are disabled while the set is inert.
     ///
     /// The all-tabs button's anchor is keyed by the session, as the tunnel pill's is: its list and a close question
@@ -2111,7 +2112,7 @@ impl TerminalSet {
     /// Ask the strip to scroll the chosen tab into view if the choice changed since it last did (`chosen_reveal`), for
     /// the strip being drawn now in `layout`, and report whether it asked. Wherever the choice changes it arms the
     /// request, and this spends it, so the chosen tab is brought into view once per choice and the wheel then moves the
-    /// strip freely; SPEC.md, "Session view", has the shortcuts bring their tab into view, and the same holds for a
+    /// strip freely; R-VTMCW has the shortcuts bring their tab into view, and the same holds for a
     /// press, New terminal, a close's fallback and a restore. Choosing by a press never needs it for the tab pressed,
     /// which was in view to be pressed (unless half scrolled out), but the request is the same for every way of
     /// choosing, so there is one path to get right. A control keyboard focus reached in the same frame
@@ -2248,11 +2249,11 @@ impl TerminalSet {
         }
     }
 
-    /// New terminal from its shortcut (SPEC.md, "Session view": Cmd+T on a Mac, Ctrl+Shift+T on Linux): the press on
+    /// New terminal from its shortcut (R-C1C20: Cmd+T on a Mac, Ctrl+Shift+T on Linux): the press on
     /// New terminal, with that button's availability. Nothing happens while the set is inert (a card covers it) or
     /// while a request on the session's own key is in flight (the button is disabled then); the main view has already
     /// refused while a dialog or menu holds the keyboard or the terminal composes, the button's other refusal. Silent
-    /// either way, as SPEC.md asks: a disabled button says why on hover, a chord has nowhere to say it.
+    /// either way, as R-M0DN7 asks: a disabled button says why on hover, a chord has nowhere to say it.
     pub(crate) fn open_from_shortcut(set: &Entity<TerminalSet>, window: &Window, cx: &mut App) {
         let this = set.read(cx);
         if this.inert || crate::session_list::delete::busy(&this.key, cx) {
@@ -2262,7 +2263,7 @@ impl TerminalSet {
         TerminalSet::open_tab(set, mark, window.window_handle(), cx);
     }
 
-    /// Close the shown shell tab from a shortcut (SPEC.md, "Session view": Ctrl+Shift+W on Linux, Cmd+W on a Mac), as
+    /// Close the shown shell tab from a shortcut (R-453WA: Ctrl+Shift+W on Linux, Cmd+W on a Mac), as
     /// a press on its × does: asking under the ×, unless session confirmations are skipped. Returns whether a shell tab
     /// is shown, which is what the Mac's Cmd+W needs to know: with a shell tab shown it closes that tab or does nothing,
     /// and only on the main terminal (or an inert strip, where no tab can be pressed) does it fall back to deleting the

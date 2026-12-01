@@ -6,8 +6,9 @@
 // that directory as its own function.
 //
 // What an accepted submission becomes: one issue in a private GitHub
-// repository, the maintainer's feedback inbox (SPEC.md "Feedback", SPEC_impl.md
-// "Feedback forwarding"). The repository and the token are deployment
+// repository, the maintainer's feedback inbox
+// (CONTRACT/feedback-announcements-help.md; the endpoint's own rules are in
+// website/CONTRACT.md). The repository and the token are deployment
 // configuration and never appear in a response or a log line, so a caller
 // cannot learn where feedback goes or with what credential.
 //

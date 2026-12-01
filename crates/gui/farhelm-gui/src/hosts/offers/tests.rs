@@ -42,7 +42,7 @@ fn an_idle_remote_host_offers_update_settings_and_remove() {
     assert_eq!(offers(&ssh, Some(&idle), false), idle_ssh());
 }
 
-/// Why this matters: an Update on a host running a newer Farhelm installs the helm's older build over it (SPEC.md:
+/// Why this matters: an Update on a host running a newer Farhelm installs the helm's older build over it (R-V0PFN:
 /// Update never downgrades a host), and rerunning a failed Update there is the same downgrade; the old row offered
 /// Update on any remote host until this was fixed. Specified: a connected host the helm calls newer, and a host refused
 /// at the handshake with the higher protocol, are offered no Update and no rerun of a failed Update, and every other
@@ -333,7 +333,7 @@ fn a_failed_update_on_the_local_host_is_offered_again_greyed() {
 }
 
 /// Why this matters: the helm refuses to update its own machine (it is updated outside the panel), and that refusal
-/// used to stick under the local row with no way to dismiss it; SPEC.md, "Session list", has the row show Update
+/// used to stick under the local row with no way to dismiss it; R-TSR6T has the row show Update
 /// greyed wherever it would otherwise be offered, saying how that machine is updated instead. The old
 /// `update_menu_item_is_disabled_on_the_local_row_and_points_at_the_installer` and the spec case "the local row's
 /// update is greyed out, points at the installer, and sends nothing". Specified: the connected local host is offered
@@ -368,7 +368,7 @@ fn the_local_hosts_update_is_greyed_and_points_at_the_installer() {
 
 /// Why this matters: Linux has no desktop installer, so "run the installer again" pointed a Linux user at nothing; the
 /// migration's orchestrator decided on 2026-11-17 that there the greyed Update says to install a newer Farhelm, while
-/// macOS keeps the installer (SPEC.md, "Session list"). The words take the platform as an argument, so both are checked
+/// macOS keeps the installer (R-TSR6T). The words take the platform as an argument, so both are checked
 /// on any build; the macOS line is pinned by `the_local_hosts_update_is_greyed_and_points_at_the_installer`. Specified:
 /// on Linux the greyed Update's line reads "Install a newer Farhelm on this machine to update it" and its help "Update:
 /// install a newer Farhelm on this machine to update it"; on macOS its help reads "Update: run the installer again to
@@ -402,7 +402,7 @@ fn the_greyed_updates_reason_is_this_platforms_way_to_update() {
 }
 
 /// Why this matters: in the installed desktop app the helm's own machine is the machine the app runs on, and the app
-/// updates itself, so SPEC.md ("Session list") has that row always offer Update, which checks for a newer release and
+/// updates itself, so R-TSR6T has that row always offer Update, which checks for a newer release and
 /// installs it; the old `update_menu_item_is_disabled_on_the_local_row_and_points_at_the_installer`, its app-updater
 /// half. That check is not the panel's Update: the inline button and Update all must never send the helm's refused
 /// local Update, and the rerun of a failed panel Update there stays greyed. Specified: with the app's updater running,
@@ -463,7 +463,7 @@ fn in_the_desktop_app_the_local_hosts_update_checks_for_a_release() {
 }
 
 /// Why this matters: on the helm's own machine the panel never installs a supervisor; the desktop app starts it when it
-/// opens (SPEC.md, "Topology"), and the migration's orchestrator settled on 2026-11-14 that this row offers no install.
+/// opens (R-8E43S), and the migration's orchestrator settled on 2026-11-14 that this row offers no install.
 /// The old menu's "Set up automatically" is not ported. Specified: the local host with no supervisor running needs the
 /// app's supervisor and is offered Settings alone (no Update, greyed or not, no rerun, no Remove); a local host unreachable for
 /// another reason, and an SSH host with the local cause, do not need it.
@@ -499,9 +499,9 @@ fn the_local_host_without_a_supervisor_offers_no_install() {
 /// failed run, draws no locality and has no appearance to choose; an SSH host is remote, a Tensorlake or Podman host is
 /// its provider's environment, and the local host is local; only an SSH host is offered Remove, since only its removal
 /// merely forgets it (a sandbox's or a container's deletes the machine, a different command, and the helm's own machine
-/// is never removed); only an SSH host is offered Uninstall (SPEC.md: the local host is uninstalled with `farhelm
-/// uninstall`, and the panel "offers no Uninstall" for a sandbox); only an SSH host's settings edit its destination;
-/// and every known kind's settings choose its appearance.
+/// is never removed); only an SSH host is offered Uninstall (R-KA1G1, R-8ZHNE: the local host is uninstalled with
+/// `farhelm uninstall`, and the panel "offers no Uninstall" for a sandbox); only an SSH host's settings edit its
+/// destination; and every known kind's settings choose its appearance.
 #[test]
 fn each_kind_decides_its_own_offers() {
     let failed = run(9, ProvisioningOperation::Add, RunStatus::Failed);

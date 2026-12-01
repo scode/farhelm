@@ -1,8 +1,9 @@
 # Parity: Approvals and agent-spawned sessions
 
 Old Playwright specs (reference commit `24bc0580`; read one with `git show 24bc0580:e2e/<path>`) and what replaces them
-in the GPUI app. Port behavior from SPEC.md and these specs' acceptance cases, not one spec file at a time. SPEC.md
-sections: Agent-spawned sessions, Agents and environments, One GUI at a time.
+in the GPUI app. Port behavior from the product spec and these specs' acceptance cases, not one spec file at a time.
+Product spec parts: `CONTRACT/agent-cli-core.md`, `CONTRACT/agent-cli-approvals.md`, `CONTRACT/agent-cli-launch.md`,
+`CONTRACT/agent-cli-environments.md`, `CONTRACT/helm-connection.md`.
 
 The end-to-end steps named below are `scripts/gui-e2e-smoke.py`'s; steps 60 and 62 to 64 ran in a full smoke on the test
 Mac on 2026-11-16. The running app's card is the `app-approval-card` scene in `docs/gpui/screenshot-scenes.json`,

@@ -130,7 +130,7 @@ fn row_help(cx: &mut VisualTestContext, key: &str) -> Option<String> {
 
 // ---- What compact hides ---------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Session list": "The second line is hidden when the helm-wide compact preference is on", and compact mode is
+/// R-VPZTC: the second line is hidden by the helm-wide compact preference, and compact mode is
 /// the escape hatch for a fleet where the repeated host and directory say little, so it has to buy a shorter row:
 /// a compact ended row that kept its ended line would not. Specified: over a live row `a` and a stale row `b` on an
 /// unreachable host that exited with code 17, with compact unset `a` paints its title, age and last line and `b` its
@@ -169,7 +169,7 @@ fn compact_hides_the_last_line_and_the_ended_line_and_shortens_the_row(cx: &mut 
     );
 }
 
-/// The preference is shared by every client (SPEC.md: "shared at the next preference seed across clients"), and a
+/// The preference is shared by every client (R-VPZTC: it "reaches other clients at the next preference seed"), and a
 /// change made elsewhere reaches the open window as it happens, so the rows must follow a push both ways without the
 /// window writing anything back. Specified: with compact on at the first snapshot, a row paints only its title and age;
 /// a push setting it off brings its last line back; a push leaving it unset keeps it off (unset is off); a push setting
@@ -191,7 +191,7 @@ fn a_pushed_change_of_the_preference_redraws_the_rows(cx: &mut TestAppContext) {
 
 // ---- The ended marks ------------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Status": "Compact mode uses distinct stopped, exited, interrupted, and error icons; those details remain in
+/// R-FPF2W: compact mode's icons are distinct for stopped, exited, interrupted and error; "the details stay in
 /// accessible text and tooltips without expanding the row." A user's Stop is an exit with an annotation, so the stopped
 /// mark is told apart by the annotation, either of the two the supervisor writes (the old
 /// `compact_rows_draw_both_stop_annotations_with_the_stopped_icon`). Specified, in compact mode: an exit with no code
@@ -260,7 +260,7 @@ fn each_ended_status_draws_its_own_mark_named_and_helped_by_its_full_wording(
     );
 }
 
-/// SPEC.md, "Status": "Ended icons do not have the live dot's mark-read action." The ended mark sits where the live dot
+/// R-EFWC2: "Ended-state icons do not have the live dot's mark-read action." The ended mark sits where the live dot
 /// sits, so a dot's toggle carried over to it would mark the session read or unread behind the user's back. Specified,
 /// in compact mode, over an exited row already seen (so opening it is due no seen mark): its ended mark takes no click
 /// of its own, and a click on it opens the session, as a click anywhere else on the row does, and sends no seen request.
@@ -285,7 +285,7 @@ fn a_click_on_an_ended_mark_opens_the_session_and_marks_nothing(cx: &mut TestApp
 
 // ---- The stale clock and the row's own words ------------------------------------------------------------------------
 
-/// SPEC.md, "Session list": sessions on an unreachable host carry a neutral cause, and "Compact rows carry the same
+/// R-MYHGM: sessions on an unreachable host carry a neutral cause, and "Compact rows carry the same
 /// cause in accessible text and hover help". Specified, in compact mode, over a running row on an unreachable host:
 /// a status mark after the title named `Waiting for supervisor` draws the stale clock, its hover help `Waiting for
 /// supervisor: this is the session's last-known state`; its grey dot is still drawn; and a row on a connected host draws
@@ -310,9 +310,9 @@ fn a_compact_stale_row_draws_a_clock_named_and_helped_by_its_cause(cx: &mut Test
     );
 }
 
-/// What a compact row hides must still reach a screen reader (SPEC.md: the ended details "remain in accessible text and
-/// tooltips", the cause too). The row's hover help is its summary card, and these are the card's words: the row's
-/// accessible description, and the text the layer manager reports for the showing card. The pointer's half is the
+/// What a compact row hides must still reach a screen reader (R-FPF2W: the ended details "stay in accessible text and
+/// tooltips", and R-MYHGM the cause too). The row's hover help is its summary card, and these are the card's words: the
+/// row's accessible description, and the text the layer manager reports for the showing card. The pointer's half is the
 /// card's folder and the ended and stale marks' own help (`summary_tests.rs`,
 /// `a_compact_row_shows_the_same_card_with_its_hidden_folder`). Specified, in compact mode: a stale row that exited with
 /// code 17 is described `Exited (code 17) · Waiting for supervisor · /home/user/src/b — open this session`; a running
@@ -390,7 +390,7 @@ fn compact_mute_keeps_waiting_and_ended_status_visible(cx: &mut TestAppContext) 
 }
 
 /// The marks' inks are what tell an interruption from an error at a glance, and on the selected row's solid fill the
-/// ordinary ones lose their contrast (SPEC.md: inverse marks "keep the same shapes instead of their ordinary colors").
+/// ordinary ones lose their contrast (R-KXH52: inverse marks "keep the same shapes instead of their ordinary colors").
 /// The frame's record carries no colors, so the rule is pinned here and the `session-list-compact` goldens pin that the
 /// rows draw with it. Specified, in both palettes: exited `--fg-1`, interrupted `--warn`, error `--danger-strong`,
 /// stopped the row's `--fg-0` (the old sheet gave it no color of its own), and the stale clock `--fg-1`; each

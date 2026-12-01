@@ -417,7 +417,7 @@ impl Launcher {
                 self.host_picker.active = self.opening_highlight(&self.host_options(cx));
             }
         }
-        // Empty until the chosen host is in the registry (SPEC.md: the host's "value is empty before hosts arrive").
+        // Empty until the chosen host is in the registry (R-BN12N: the host picker "is empty before hosts arrive").
         let environment = self
             .draft
             .target

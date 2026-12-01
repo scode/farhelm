@@ -265,7 +265,7 @@ pub enum Icon {
     /// `.templates-quick-mark` drawing, a 16-unit box with a 1.3 stroke and round joins, unfilled).
     Bolt,
     /// The same bolt filled: the template that holds the quick-launch mark. The outline is drawn too, so the two
-    /// bolts are the same size, as SPEC.md wants ("at the same size").
+    /// bolts are the same size, as R-DZPF9 wants ("Both bolts are the same size").
     BoltFilled,
     /// A folder: the Settings dialog's Checkouts section (the old app's `FolderIcon`, its 12-pixel box kept), and the
     /// Folder choice of a template's destination.

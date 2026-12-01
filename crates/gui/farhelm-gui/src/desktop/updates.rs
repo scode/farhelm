@@ -5,9 +5,9 @@
 //!
 //! There is at most one question every update surface asks: does an updater run? It runs only in the installed release
 //! bundle on a Mac (the desktop's `updater::start` decides that), so a devbuild, an agent build and the Linux app
-//! answer no, and show no update surface at all (SPEC.md, "Installation and updates": "Where no updater runs ... the
-//! readout stays plain text"; Settings → App shows only "in a desktop app whose updater is active"). Nothing here knows
-//! why no updater runs, so no platform or build check is repeated on this side.
+//! answer no, and show no update surface at all (R-VA304: "where no updater runs the readout is plain text without
+//! it"; Settings → App shows only "in a desktop app whose updater is active", R-WJQWR). Nothing here knows why no
+//! updater runs, so no platform or build check is repeated on this side.
 //!
 //! The entry points other areas call are the plain functions below: [`runs`] for whether to draw a control at all,
 //! [`check_now`] for every on-demand route (the version readout, Settings → App, the `?` menu's Check for updates and

@@ -175,17 +175,16 @@ pub(crate) fn lit(cx: &mut VisualTestContext, menu: &'static str) -> Vec<String>
 
 // ---- The menu ------------------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Opening and closing" and "Inside a dialog or menu, focus stays inside": a menu the user opened starts on
-/// its first command, keeps Tab inside, and Escape gives focus back to the button that opened it, on every platform.
-/// Opening a row's menu is not opening its session, which would switch what the user is looking at. Run under macOS's
-/// click rule, where the click leaves the button unfocused, so only the menu naming its button as the return target
-/// brings focus back there. Specified: clicking b's menu button opens the menu beside the button, the layer manager's
-/// beside placement (its left edge the button's right edge plus 10 and its top the button's top less 4, each rounded
-/// to a whole pixel; `layers_tests.rs` pins that placement and its clamp for any anchor), with focus on its first
-/// command, Rename; its header names b and says "Codex · Running", a is still the open session and nothing is sent;
-/// Tab moves through Mark unread (b reads seen), Pin to top, Clone, Replace with…, Replace, Stop and Delete, in the old
-/// menu's order (the separators between their groups take no focus), and then wraps to Rename, staying in the menu;
-/// Escape closes the menu and focus is on b's button.
+/// R-DK175 and R-KR9GC: a menu the user opened starts on its first command, keeps Tab inside, and Escape gives focus
+/// back to the button that opened it, on every platform. Opening a row's menu is not opening its session, which would
+/// switch what the user is looking at. Run under macOS's click rule, where the click leaves the button unfocused, so
+/// only the menu naming its button as the return target brings focus back there. Specified: clicking b's menu button
+/// opens the menu beside the button, the layer manager's beside placement (its left edge the button's right edge plus
+/// 10 and its top the button's top less 4, each rounded to a whole pixel; `layers_tests.rs` pins that placement and its
+/// clamp for any anchor), with focus on its first command, Rename; its header names b and says "Codex · Running", a is
+/// still the open session and nothing is sent; Tab moves through Mark unread (b reads seen), Pin to top, Clone, Replace
+/// with…, Replace, Stop and Delete, in the old menu's order (the separators between their groups take no focus), and
+/// then wraps to Rename, staying in the menu; Escape closes the menu and focus is on b's button.
 #[gpui::test]
 fn the_menu_opens_beside_its_button_holds_focus_and_leaves_the_selection(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 0), (session("b"), 0)], false));
@@ -410,7 +409,7 @@ fn mute_help_leaves_the_open_submenu_clear(cx: &mut TestAppContext) {
     assert!(!card.intersects(&submenu), "the help clears the submenu");
 }
 
-/// SPEC.md: a menu goes away "when the thing it is about is gone (a deleted session's open menu, say)", and focus
+/// R-2805S: a menu goes away "when the thing it is about is gone (a deleted session's open menu, say)", and focus
 /// never stays inside something that is no longer drawn. This is the popover-movement acceptance case the layer
 /// manager left to the first real menu. Run under Linux's click rule, where the click focuses b's button, so the button
 /// the menu names as its return target is also what held focus when it opened, and both are gone with the row; the
@@ -664,19 +663,18 @@ fn registry(cx: &mut VisualTestContext) -> Vec<i64> {
     })
 }
 
-/// SPEC.md, "Things changing underneath": "When the session list reorders, a focused row, or its open menu, moves with
-/// its session." The old app closed an open row menu whenever something moved its button (`popover-movement.spec.ts`,
+/// R-ZQ9X6: "when the session list reorders, a focused row or its open menu moves with its session." The old app
+/// closed an open row menu whenever something moved its button (`popover-movement.spec.ts`,
 /// `popover-header-movement.spec.ts` and `popover-host-movement.spec.ts` at reference commit `24bc0580`, superseded by
-/// that rule). `delete_notice_tests.rs` pins content growing above the rows; this pins a reorder, which puts the row
-/// at another index of the virtualized list, another row's removal, a host registry push, and a failed listing, whose
-/// rows stay drawn where the old app replaced them. The menu is opened by its keys with the pointer off the rows: a
+/// that rule). `delete_notice_tests.rs` pins content growing above the rows; this pins a reorder, which puts the row at
+/// another index of the virtualized list, another row's removal, a host registry push, and a failed listing, whose rows
+/// stay drawn where the old app replaced them. The menu is opened by its keys with the pointer off the rows: a
 /// pointer-opened menu keeps the order hold, and a reorder then moves nothing (`pins_tests.rs`
-/// `an_open_row_menu_keeps_the_hold`). Specified: with a, b, c and d listed (a open) and b's menu opened by Down on
-/// its button, each push leaves the menu open with focus on Rename and moves it by as much as b's button: a reorder to
-/// a, c, b, d moves it down; a and c swapping above b moves nothing; the order back to a, b, c, d moves it up; a
-/// complete listing without d moves nothing; the host registry reordered moves nothing; a failed listing draws
-/// "Failed to load sessions: …" above the rows and moves it down; the next listing read takes the line away and moves
-/// it back up.
+/// `an_open_row_menu_keeps_the_hold`). Specified: with a, b, c and d listed (a open) and b's menu opened by Down on its
+/// button, each push leaves the menu open with focus on Rename and moves it by as much as b's button: a reorder to a,
+/// c, b, d moves it down; a and c swapping above b moves nothing; the order back to a, b, c, d moves it up; a complete
+/// listing without d moves nothing; the host registry reordered moves nothing; a failed listing draws "Failed to load
+/// sessions: …" above the rows and moves it down; the next listing read takes the line away and moves it back up.
 #[gpui::test]
 fn an_open_menu_follows_its_button_through_what_the_helm_pushes(cx: &mut TestAppContext) {
     use std::cmp::Ordering::{Equal, Greater, Less};
@@ -776,15 +774,15 @@ fn an_open_menu_follows_its_button_through_what_the_helm_pushes(cx: &mut TestApp
 
 // ---- The menu's keys and its one highlight --------------------------------------------------------------------------
 
-/// SPEC.md has menus "use their own arrow keys", and the old row menu's closed toggle opened on Down at its first
-/// command and on Up at its last (`closed_toggle_key_intent` in `menu_panel.rs` at reference commit `24bc0580`), so a
-/// keyboard user never opens the menu and then walks to its far end. Home and End are the old menu's too, and the layer
-/// manager's menu context does not bind them. Run under macOS's click rule, so focus is on the button only because the
-/// closing menu returned it there. Specified: with a open and b's button focused (its menu opened by a click and closed
-/// by Escape), Down opens b's menu with focus on Rename; End moves to Delete and Home back to Rename; Escape closes it
-/// with focus on b's button; Up opens it with focus on Delete; Escape again returns focus to the button; a is still
-/// the open session and nothing is sent. (A modified or held arrow opening nothing is pinned once, for every toggle, by
-/// `components/tests/menu_keys.rs`.)
+/// R-W4PPP has menus scroll "with their own arrow keys", and the old row menu's closed toggle opened on Down at its
+/// first command and on Up at its last (`closed_toggle_key_intent` in `menu_panel.rs` at reference commit `24bc0580`),
+/// so a keyboard user never opens the menu and then walks to its far end. Home and End are the old menu's too, and the
+/// layer manager's menu context does not bind them. Run under macOS's click rule, so focus is on the button only
+/// because the closing menu returned it there. Specified: with a open and b's button focused (its menu opened by a
+/// click and closed by Escape), Down opens b's menu with focus on Rename; End moves to Delete and Home back to Rename;
+/// Escape closes it with focus on b's button; Up opens it with focus on Delete; Escape again returns focus to the
+/// button; a is still the open session and nothing is sent. (A modified or held arrow opening nothing is pinned once,
+/// for every toggle, by `components/tests/menu_keys.rs`.)
 #[gpui::test]
 fn down_and_up_on_the_closed_button_open_the_menu_on_its_first_and_last_command(
     cx: &mut TestAppContext,
@@ -823,16 +821,15 @@ fn down_and_up_on_the_closed_button_open_the_menu_on_its_first_and_last_command(
     assert_eq!(sent(&mut fake), []);
 }
 
-/// SPEC.md, "Things changing underneath": "A menu has one highlight. Whichever moved last, the pointer or the keys,
-/// sets it, and Enter acts on the highlighted item." The old app once painted two fills at once, the first command's
-/// for focus and the hovered one's for hover, and Enter then ran the focused one; `menu-highlight.spec.ts` at reference
-/// commit `24bc0580` pinned the fix ("session menu shares one highlight between hover and arrow keys"). Here a
-/// command's fill is drawn from focus alone ([`crate::components::MenuItem`]), so one focused command is one highlight,
-/// and this pins that the pointer and the keys move that one focus. Specified: with b's menu open on Rename, the
-/// pointer entering Clone moves focus to Clone; with the pointer resting there, Down moves it to Replace with…, Up back
-/// to Clone and Up again to Pin to top, and a redraw leaves it there; the pointer leaving the menu leaves the highlight
-/// where it is, and entering Clone again takes it there; Enter then runs Clone, opening the launcher with its "Launch"
-/// action, never Rename's editor.
+/// R-9GM3R: "A menu has one highlight, set by whichever moved last (pointer or keys), and Enter acts on it." The old
+/// app once painted two fills at once, the first command's for focus and the hovered one's for hover, and Enter then
+/// ran the focused one; `menu-highlight.spec.ts` at reference commit `24bc0580` pinned the fix ("session menu shares
+/// one highlight between hover and arrow keys"). Here a command's fill is drawn from focus alone
+/// ([`crate::components::MenuItem`]), so one focused command is one highlight, and this pins that the pointer and the
+/// keys move that one focus. Specified: with b's menu open on Rename, the pointer entering Clone moves focus to Clone;
+/// with the pointer resting there, Down moves it to Replace with…, Up back to Clone and Up again to Pin to top, and a
+/// redraw leaves it there; the pointer leaving the menu leaves the highlight where it is, and entering Clone again
+/// takes it there; Enter then runs Clone, opening the launcher with its "Launch" action, never Rename's editor.
 #[gpui::test]
 fn the_pointer_and_the_arrows_move_one_highlight_and_enter_runs_it(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 0), (session("b"), 0)], false));
@@ -897,15 +894,15 @@ fn launch_action(cx: &mut VisualTestContext) -> String {
     label_of(cx, "launcher-launch").expect("the launcher is drawn")
 }
 
-/// The row menu is where SPEC.md offers Clone and Replace with for any session, and each must open the launcher on
-/// its own row, not on the open session, and give focus back to the row's button when the launcher closes. Their words
-/// are the old menu items' (labels and descriptions), with hover help from the old header's Clone and the interrupted
-/// card's Replace with, since the old items had none. Specified, with a open: b's menu offers Clone, described "New
-/// session, keep this one", with the help "Clone: open the new-session form with these settings; this session keeps
-/// running", and Replace with…, described "Edit settings, then swap", with the help "Replace with: edit the settings,
-/// then swap this session for a new one"; choosing Clone closes the menu and opens the launcher with b's title in its
-/// Name field and a "Launch" action; Escape closes it with focus on b's button; choosing Replace with… opens it with a
-/// "Replace" action. Opening either sends no Replace and nothing to b's routes.
+/// The row menu is where R-6YE9T's Clone and Replace with are offered for any session, and each must open the launcher
+/// on its own row, not on the open session, and give focus back to the row's button when the launcher closes. Their
+/// words are the old menu items' (labels and descriptions), with hover help from the old header's Clone and the
+/// interrupted card's Replace with, since the old items had none. Specified, with a open: b's menu offers Clone,
+/// described "New session, keep this one", with the help "Clone: open the new-session form with these settings; this
+/// session keeps running", and Replace with…, described "Edit settings, then swap", with the help "Replace with: edit
+/// the settings, then swap this session for a new one"; choosing Clone closes the menu and opens the launcher with b's
+/// title in its Name field and a "Launch" action; Escape closes it with focus on b's button; choosing Replace with…
+/// opens it with a "Replace" action. Opening either sends no Replace and nothing to b's routes.
 #[gpui::test]
 fn the_menus_clone_and_replace_with_open_the_launcher_on_their_row(cx: &mut TestAppContext) {
     use super::host_rail::tests::hover_help;
@@ -965,7 +962,7 @@ fn the_menus_clone_and_replace_with_open_the_launcher_on_their_row(cx: &mut Test
     );
 }
 
-/// Clone and Replace with open the launcher, which SPEC.md keeps from opening while a host change runs (or a launch is
+/// Clone and Replace with open the launcher, which R-0762X keeps from opening while a host change runs (or a launch is
 /// pending), so they are drawn unavailable then, as New's button is, and say why, as the menu's plain Replace does.
 /// Specified: with Add host's probe in flight, b's menu draws both with "Wait for the host change to finish" as their
 /// help and painted description, and a click on either leaves the menu open with no launcher.
@@ -999,11 +996,10 @@ fn the_menus_launcher_commands_wait_while_a_host_change_runs(cx: &mut TestAppCon
 
 // ---- Rename --------------------------------------------------------------------------------------------------------
 
-/// The row menu is one of Rename's two openers (SPEC.md, "Lifecycle operations": "A list rename opens in a modal editor
-/// owned by the list rather than by the row-actions popup"). It must rename the row it was opened from, not the open
-/// session, and give focus back to the menu's button when the editor closes. Specified: with a open, Enter on b's
-/// Rename closes the menu and opens the editor; Escape closes it with focus on b's button; opened again, Enter saves,
-/// sending b's own title to b's rename route.
+/// The row menu is one of Rename's two openers (R-W077Z: "A list rename opens in a list-owned modal editor"). It must
+/// rename the row it was opened from, not the open session, and give focus back to the menu's button when the editor
+/// closes. Specified: with a open, Enter on b's Rename closes the menu and opens the editor; Escape closes it with
+/// focus on b's button; opened again, Enter saves, sending b's own title to b's rename route.
 #[gpui::test]
 fn the_menus_rename_opens_the_editor_for_its_row(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 0), (session("b"), 0)], false));
@@ -1031,9 +1027,9 @@ fn the_menus_rename_opens_the_editor_for_its_row(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md: a pending request "refuses another lifecycle action" on its session, and a Rename sent behind a Delete
-/// would race it. Specified: with Skip session confirmations on, b's Delete is sent and left unanswered; b's menu then
-/// draws Rename unavailable, and choosing it opens no editor and sends nothing.
+/// R-DEXZZ: a pending request refuses another lifecycle action on its session, and a Rename sent behind a Delete would
+/// race it. Specified: with Skip session confirmations on, b's Delete is sent and left unanswered; b's menu then draws
+/// Rename unavailable, and choosing it opens no editor and sends nothing.
 #[gpui::test]
 fn the_menus_rename_is_refused_while_a_delete_of_its_row_is_in_flight(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 0), (session("b"), 0)], true));
@@ -1136,9 +1132,9 @@ fn assert_menu_shortcuts(cx: &mut VisualTestContext, rename: bool, delete: bool)
 
 // ---- The question and the request ----------------------------------------------------------------------------------
 
-/// SPEC.md, "Opening and closing": "from a row's menu, Delete then Enter deletes", and a live session's question says
+/// R-YNKQ8: "from a row's menu, Delete then Enter deletes", and a live session's question says
 /// it kills the agent, quotes the title on a line of its own and, for a managed checkout, says what happens to it. A
-/// click on the question's empty space keeps focus on Confirm (SPEC.md gives the row Delete question that rule), so the
+/// click on the question's empty space keeps focus on Confirm (R-K8WN2 gives the row Delete question that rule), so the
 /// Enter after it still answers what the user was looking at. Specified, by keys after the menu opens: Up to Delete
 /// (wrapping from Rename to the last command) and Enter asks with focus on Confirm and sends nothing, the question
 /// standing beside the row (right of its menu button, as the old app turned the menu into the question); its lines are
@@ -1281,16 +1277,15 @@ fn a_huge_title_leaves_the_delete_questions_words_and_answers_whole(cx: &mut Tes
     assert_eq!(paths(&deletes(&mut fake)), ["/api/sessions/a"]);
 }
 
-/// The precondition is what makes a stale row safe: SPEC.md, "Confirmed 2026-10-01", has the supervisor refuse a
-/// Delete when the session has more alive than the click showed. The old app's `delete-precondition.spec.ts` pinned
-/// three cases, and its `terminal.spec.ts` three more (reference commit `24bc0580`): an unknown status confirms first
-/// with words that admit the uncertainty, since the agent may be running after all, while an interrupted session and
-/// one whose agent never started have nothing alive and go at once. Specified: a running session asks and sends no
-/// flag; an ended session with two tabs asks about the tabs and sends `only_if_agent_ended`; an ended session with no
-/// tabs asks nothing and sends `only_if_nothing_alive` at once; a session whose status is unknown asks "Status unknown
-/// — the agent may still be running and will be killed:" above its quoted title, sends nothing until Confirm and then
-/// no flag; an interrupted session and an errored one with no tabs ask nothing and send `only_if_nothing_alive` at
-/// once.
+/// The precondition is what makes a stale row safe: R-9BG71 has the supervisor refuse a Delete when the session has
+/// more alive than the click showed. The old app's `delete-precondition.spec.ts` pinned three cases, and its
+/// `terminal.spec.ts` three more (reference commit `24bc0580`): an unknown status confirms first with words that admit
+/// the uncertainty, since the agent may be running after all, while an interrupted session and one whose agent never
+/// started have nothing alive and go at once. Specified: a running session asks and sends no flag; an ended session
+/// with two tabs asks about the tabs and sends `only_if_agent_ended`; an ended session with no tabs asks nothing and
+/// sends `only_if_nothing_alive` at once; a session whose status is unknown asks "Status unknown — the agent may still
+/// be running and will be killed:" above its quoted title, sends nothing until Confirm and then no flag; an interrupted
+/// session and an errored one with no tabs ask nothing and send `only_if_nothing_alive` at once.
 #[gpui::test]
 fn each_delete_carries_the_precondition_of_what_its_row_showed(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(
@@ -1405,7 +1400,7 @@ fn a_question_stays_open_and_answers_across_a_failed_listing(cx: &mut TestAppCon
     assert!(!any_layer(cx));
 }
 
-/// SPEC.md: with **Skip session confirmations** on, a row Delete "runs on the first click through the ordinary action
+/// R-CR7XB: with **Skip session confirmations** on, a row Delete "runs on the first click through the ordinary action
 /// path, with consent from the state shown by that render". Specified: with the preference on, Delete on a running
 /// session with no terminal tab opens no question and sends the Delete with no flag.
 #[gpui::test]
@@ -1418,10 +1413,10 @@ fn skipped_confirmations_delete_on_the_click_with_the_rows_guard(cx: &mut TestAp
 }
 
 /// Why this matters: a session's open terminal tabs are work a single Delete ends with no undo, and the maintainer
-/// wants that asked about even with **Skip session confirmations** on (SPEC.md, "Lifecycle operations": "A session
-/// with an open terminal tab is always asked about"). Specified: with the preference on, the row menu's Delete on a
-/// running session with one tab opens the Delete question naming the tab and sends nothing; Confirm then sends the
-/// Delete with no flag, the guard of the running row the question was drawn from.
+/// wants that asked about even with **Skip session confirmations** on (R-PAD9D: "A session with an open terminal tab is
+/// always asked about"). Specified: with the preference on, the row menu's Delete on a running session with one tab
+/// opens the Delete question naming the tab and sends nothing; Confirm then sends the Delete with no flag, the guard of
+/// the running row the question was drawn from.
 #[gpui::test]
 fn skipped_confirmations_still_ask_before_deleting_a_session_with_open_tabs(
     cx: &mut TestAppContext,
@@ -1478,11 +1473,11 @@ fn skipped_delete_keeps_the_shown_guard_after_an_agent_restarts(cx: &mut TestApp
     assert_eq!(paths(&sent), ["/api/sessions/a?only_if_nothing_alive=true"]);
 }
 
-/// The prompt's guarantee at the real question (SPEC_impl.md, "Questions: the prompt"): the answer acts on what the
-/// question showed, and only the first answer runs, even when the session changes under the open question and both
-/// answers land before a redraw. Specified: with a's question open, a pushed change ends a's agent, and Cancel then
-/// Confirm delivered with no frame between them sends nothing; with b's question open and b ended the same way,
-/// Confirm then Cancel sends b's Delete with no flag, the guard of the running row the question was drawn from.
+/// The prompt's guarantee at the real question (R-CYFE7): the answer acts on what the question showed, and only the
+/// first answer runs, even when the session changes under the open question and both answers land before a redraw.
+/// Specified: with a's question open, a pushed change ends a's agent, and Cancel then Confirm delivered with no frame
+/// between them sends nothing; with b's question open and b ended the same way, Confirm then Cancel sends b's Delete
+/// with no flag, the guard of the running row the question was drawn from.
 ///
 /// At this real question the second click finds the question closed and its view already released, which is what
 /// stops it here; the prompt's own first-answer guard, which matters when both answers reach a prompt that is still
@@ -1530,9 +1525,9 @@ fn a_question_answers_once_for_what_it_showed_even_after_the_session_changed(
     }
 }
 
-/// SPEC.md: "an open lifecycle confirmation … refuses another lifecycle action … on that session", and the row's
-/// button must not reopen a menu over its own question. Specified: with a's question open, clicking a's menu button
-/// leaves the question open, opens no menu and sends nothing.
+/// R-DEXZZ: an open lifecycle confirmation refuses another lifecycle action on that session, and the row's button must
+/// not reopen a menu over its own question. Specified: with a's question open, clicking a's menu button leaves the
+/// question open, opens no menu and sends nothing.
 #[gpui::test]
 fn the_menu_button_is_inert_while_its_question_is_open(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 0)], false));
@@ -1549,12 +1544,12 @@ fn the_menu_button_is_inert_while_its_question_is_open(cx: &mut TestAppContext) 
 
 // ---- A pending and a refused Delete --------------------------------------------------------------------------------
 
-/// SPEC.md, "Lifecycle operations": while a Delete runs the row shows "a spinner and what is happening in place of its
-/// title", the session's own competing actions are refused, other sessions act normally, and "Opening the session
-/// remains possible, including while its Delete is pending". The old row hid its title meanwhile and kept it for
-/// assistive technology. Specified: with a's Delete sent and unanswered, a's row paints "Stopping agent…" and not its
-/// title, which stays its open control's accessible name; a's menu Delete does nothing, not even close the menu; b's
-/// menu still asks; clicking a's row opens a, and the Delete shortcut over it asks nothing; no second Delete is sent.
+/// R-GDF5Z: while a Delete runs the row shows "a spinner and what is happening in place of its title", and R-DEXZZ: the
+/// session's own competing actions are refused, other sessions act normally, and opening the session remains possible,
+/// including while its Delete is pending. The old row hid its title meanwhile and kept it for assistive technology.
+/// Specified: with a's Delete sent and unanswered, a's row paints "Stopping agent…" and not its title, which stays its
+/// open control's accessible name; a's menu Delete does nothing, not even close the menu; b's menu still asks; clicking
+/// a's row opens a, and the Delete shortcut over it asks nothing; no second Delete is sent.
 #[gpui::test]
 fn a_pending_delete_shows_on_its_row_refuses_another_and_leaves_the_rest_alone(
     cx: &mut TestAppContext,
@@ -1595,7 +1590,7 @@ fn a_pending_delete_shows_on_its_row_refuses_another_and_leaves_the_rest_alone(
     );
 }
 
-/// SPEC.md: "a pending request refuses another lifecycle action", whatever the request: a session being renamed is not
+/// R-DEXZZ: a pending request refuses another lifecycle action, whatever the request: a session being renamed is not
 /// deleted under it, which would also make the Delete's Confirm send nothing (the operation store refuses a second
 /// request). Specified: with a Rename of a sent and unanswered, a's menu Delete opens nothing and leaves the menu open,
 /// and the shortcut over the open session a asks nothing; no Delete is sent.
@@ -1631,10 +1626,10 @@ fn any_pending_request_refuses_the_rows_delete(cx: &mut TestAppContext) {
     assert_eq!(sent(&mut fake), []);
 }
 
-/// SPEC.md: "A failure or partial result appears on the source session's row", and the operation store keeps it "until
-/// the next operation on that session starts". Specified: a refused Delete paints the helm's words on the row and
-/// takes the spinner away; they stay through an unrelated pushed change; a new Delete of the row asks again and, once
-/// confirmed, the words are gone and the spinner is back.
+/// R-FYHV7: "a failure or partial result shows on the source row", and the operation store keeps it until the next
+/// operation on that session starts. Specified: a refused Delete paints the helm's words on the row and takes the
+/// spinner away; they stay through an unrelated pushed change; a new Delete of the row asks again and, once confirmed,
+/// the words are gone and the spinner is back.
 #[gpui::test]
 fn a_refusal_shows_on_the_row_until_the_next_delete_starts(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 0), (session("b"), 0)], false));
@@ -1742,11 +1737,10 @@ fn a_long_refusal_scrolls_inside_a_menu_that_stays_in_a_small_window(cx: &mut Te
     assert!(inside(node_bounds(cx, "session-menu-rename")));
 }
 
-/// SPEC.md, "Session list": "Automatic selection after Delete waits until every admitted Delete has settled … and
-/// never opens a session that is still being deleted". The helm pushes the removal before it answers, so a list that
-/// picked the next session on the removal would open it while the Delete was still on its way. Specified: with a open
-/// and its Delete sent, a pushed listing without a leaves nothing open; once the Delete is answered, b opens and is
-/// remembered.
+/// R-Y9ZAR: automatic selection after Delete waits until every admitted Delete has settled and never opens a session
+/// that is still being deleted. The helm pushes the removal before it answers, so a list that picked the next session
+/// on the removal would open it while the Delete was still on its way. Specified: with a open and its Delete sent, a
+/// pushed listing without a leaves nothing open; once the Delete is answered, b opens and is remembered.
 #[gpui::test]
 fn the_next_session_opens_only_once_the_delete_has_settled(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 0), (session("b"), 0)], false));
@@ -1772,10 +1766,10 @@ fn the_next_session_opens_only_once_the_delete_has_settled(cx: &mut TestAppConte
     );
 }
 
-/// The old `sidebar.spec.ts` case "visit history chooses and remembers the next session after ${mode} deletion": SPEC.md
-/// has the automatic choice take "the most recent visit ... still listed" before the newest-created session, so a Delete
-/// takes the user back to where they were rather than to whatever was made last, and an ended session counts, since
-/// eligibility is about being listed, not alive. The rule is unit-tested
+/// The old `sidebar.spec.ts` case "visit history chooses and remembers the next session after ${mode} deletion":
+/// R-6B2BH has the automatic choice take "the first currently listed session" in the visit history before the
+/// newest-created session, so a Delete takes the user back to where they were rather than to whatever was made last,
+/// and an ended session counts, since eligibility is about being listed, not alive. The rule is unit-tested
 /// (`the_automatic_choice_prefers_history_then_the_last_selection_then_the_newest`); the test above has a history of
 /// one entry. Specified: with b open, an ended a made first, c made last, and the visit history b then a, b's Delete
 /// from its row, once the helm removes b and answers, opens a, not c, and remembers a.
@@ -1812,11 +1806,11 @@ fn after_a_delete_the_visit_history_beats_a_newer_session_and_an_ended_one_count
 
 // ---- The Delete shortcut -------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Desktop window chrome": the shortcut "invokes the open session's header Delete action with its ordinary
-/// confirmation and busy rules. With no session open it does nothing", and "A visible modal keeps keyboard ownership".
-/// So it asks the header's question, hung under the header's Delete button, not the row's. Specified: the chord asks
-/// about the open session a, below the header's Delete, with focus on Confirm and nothing sent; the chord again while
-/// the question is open changes nothing; Enter deletes a.
+/// R-X3S14: the shortcut "invokes the open session's header Delete" with its ordinary confirmation and busy rules, and
+/// with no session open it does nothing; R-QZBPF: "a visible modal keeps keyboard ownership". So it asks the header's
+/// question, hung under the header's Delete button, not the row's. Specified: the chord asks about the open session a,
+/// below the header's Delete, with focus on Confirm and nothing sent; the chord again while the question is open
+/// changes nothing; Enter deletes a.
 #[gpui::test]
 fn the_shortcut_asks_about_the_open_session_and_waits_while_a_question_is_open(
     cx: &mut TestAppContext,

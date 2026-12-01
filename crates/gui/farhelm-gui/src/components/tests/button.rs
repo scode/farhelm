@@ -113,7 +113,7 @@ fn a_click_activates_an_enabled_button_and_not_a_disabled_one(cx: &mut TestAppCo
 /// focused element into a click, so a button that ran on the press and ran again on that click would act twice on one
 /// key press whenever focus stays on it (a toggle, a step button, a Save whose dialog stays open), sending a second
 /// command; and a held Enter that answered one question, repeating onto the next question's focused answer, would
-/// answer that one too when released (SPEC.md: "Repeated or composing Enter cannot answer the new question").
+/// answer that one too when released (R-9K1CK).
 /// In-process tests that send only the press never saw it. Specified: with a button focused, Enter pressed and released
 /// runs it once, and so does Space; a held Enter's repeat and its release run nothing; a click still runs it once.
 #[gpui::test]
@@ -343,8 +343,8 @@ fn a_busy_filled_button_takes_the_retired_look_and_an_unfilled_one_keeps_its_own
 }
 
 /// A split button's caret whose menu has nothing that can run must read as unavailable, as the old
-/// `[data-actions-unavailable]` caret did, and yet still open, because its menu is where the reasons are (SPEC.md: "the
-/// menu remains available to inspect reasons"); once open it wears the open look like any toggle. Specified, in both
+/// `[data-actions-unavailable]` caret did, and yet still open, because its menu is where the reasons are (R-CTR2H: "the
+/// menu stays available to inspect reasons"); once open it wears the open look like any toggle. Specified, in both
 /// palettes, a muted neutral caret has the retired tint and ink with no edge. Its fill stays quiet while hovered
 /// and held. The open caret shows the menu's accent fill even when none of the choices can run.
 #[test]

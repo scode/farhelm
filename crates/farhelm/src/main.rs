@@ -3,8 +3,7 @@
 //! One artifact carries every role — the helm's stored configuration,
 //! `supervisor run`, and the hidden `internal` namespace — because
 //! provisioning copies exactly one binary to a host and the launch shim must
-//! exist inside every session without separate installation (SPEC_impl.md,
-//! "CLI").
+//! exist inside every session without separate installation (R-02HMA).
 //! The two in-session commands keep stdout machine-readable, with every
 //! diagnostic on stderr: `farhelm spawn`'s only successful output is the
 //! child id, and `farhelm agent`'s is the listing it was asked for
@@ -124,10 +123,10 @@ enum Cmd {
         /// Retry key, valid only for the child session's lifetime.
         #[arg(long, value_name = "KEY")]
         idempotency_key: Option<String>,
-        /// Removed: an agent cannot override the YOLO confirmation (SPEC.md,
-        /// Agent-spawned sessions). Its parser refuses every use, under both
-        /// of its old names, so a caller following older instructions gets
-        /// the reason rather than clap's "unexpected argument".
+        /// Removed: an agent cannot override the YOLO confirmation (R-HB607).
+        /// Its parser refuses every use, under both of its old names, so a
+        /// caller following older instructions gets the reason rather than
+        /// clap's "unexpected argument".
         #[arg(
             long = "confirm-yolo",
             alias = "allow-yolo-on-sensitive-host",
@@ -286,11 +285,11 @@ enum AgentCmd {
         /// The new title, forwarded to the helm verbatim.
         ///
         /// TWO refusals stand between it and the target, both enforced by
-        /// the supervisor rather than here: SPEC.md's control-character
-        /// rule, and the 64 KiB field cap (`CREATE_FIELD_CAP`) the relay's
-        /// own `validate_agent_verb` applies at the first hop. Anything
-        /// else — leading hyphens, punctuation, the empty string — is a
-        /// legal title. A title starting with `-` goes after `--`
+        /// the supervisor rather than here: the control-character rule
+        /// (R-EGXWB), and the 64 KiB field cap (`CREATE_FIELD_CAP`) the
+        /// relay's own `validate_agent_verb` applies at the first hop.
+        /// Anything else — leading hyphens, punctuation, the empty string —
+        /// is a legal title. A title starting with `-` goes after `--`
         /// (`rename --session ID --expected-title OLD -- -draft`), since a
         /// separate hyphen-leading word is read as a flag.
         title: String,
@@ -346,12 +345,11 @@ enum AgentCmd {
         /// Exact session id from `farhelm agent sessions`.
         #[arg(long = "session")]
         session: String,
-        /// Removed: every restart resumes the session's own conversation.
-        /// Kept, hidden, only so an agent still following older
-        /// instructions gets a refusal saying so rather than clap's generic
-        /// "unexpected argument" (SPEC.md, Agent-spawned sessions). Its
-        /// parser refuses every value, so a parsed command never carries
-        /// one.
+        /// Removed: every restart resumes the session's own conversation. Kept,
+        /// hidden, only so an agent still following older instructions gets a
+        /// refusal saying so rather than clap's generic "unexpected argument"
+        /// (R-AZYTS). Its parser refuses every value, so a parsed command never
+        /// carries one.
         #[arg(
             long,
             hide = true,
@@ -453,10 +451,10 @@ enum AgentCmd {
         /// an explicit `--host`. Recipe launches do not accept retry keys.
         #[arg(long, value_name = "KEY")]
         idempotency_key: Option<String>,
-        /// Removed: an agent cannot override the YOLO confirmation (SPEC.md,
-        /// Agent-spawned sessions). Its parser refuses every use, under both
-        /// of its old names, so a caller following older instructions gets
-        /// the reason rather than clap's "unexpected argument".
+        /// Removed: an agent cannot override the YOLO confirmation (R-HB607).
+        /// Its parser refuses every use, under both of its old names, so a
+        /// caller following older instructions gets the reason rather than
+        /// clap's "unexpected argument".
         #[arg(
             long = "confirm-yolo",
             alias = "allow-yolo-on-sensitive-host",
@@ -487,10 +485,10 @@ enum AgentCmd {
         /// Retry key: the same key creates the session only once.
         #[arg(long, value_name = "KEY")]
         idempotency_key: Option<String>,
-        /// Removed: an agent cannot override the YOLO confirmation (SPEC.md,
-        /// Agent-spawned sessions). Its parser refuses every use, under both
-        /// of its old names, so a caller following older instructions gets
-        /// the reason rather than clap's "unexpected argument".
+        /// Removed: an agent cannot override the YOLO confirmation (R-HB607).
+        /// Its parser refuses every use, under both of its old names, so a
+        /// caller following older instructions gets the reason rather than
+        /// clap's "unexpected argument".
         #[arg(
             long = "confirm-yolo",
             alias = "allow-yolo-on-sensitive-host",
@@ -521,7 +519,7 @@ const HYPHEN_VALUE_HELP: &str = "A value starting with - is joined to its option
 
 /// `farhelm agent template`'s verbs: an agent's template writes, each shown to
 /// the user on an approval card with the whole resulting template, command
-/// text included (SPEC.md, Agent-spawned sessions).
+/// text included (R-Z7K9Q).
 ///
 /// The fields are `farhelm agent create`'s flags, minus `--template`: a
 /// template built from other templates would copy their withheld command text
@@ -572,7 +570,7 @@ enum TemplateCmd {
 /// `farhelm agent host`'s verbs: an agent's changes to the hosts themselves,
 /// each shown to the user on a card that only the user's own Allow approves,
 /// whatever the host's "run farhelm commands from this host without asking"
-/// setting says (SPEC.md, Agent-spawned sessions).
+/// setting says (R-M5KBT).
 ///
 /// `<HOST>` is the display name `farhelm agent hosts` shows, resolved by the
 /// helm exactly as `farhelm agent create --host` is: exact, and refused when
@@ -896,8 +894,8 @@ fn refuse_restart_mode(_value: &str) -> Result<String, String> {
 /// create` and `farhelm agent clone`.
 ///
 /// The flag let an agent assert the user's YOLO approval itself. The host's
-/// YOLO setting decides what an agent may launch (SPEC.md, Agent-spawned
-/// sessions). The helm ignores the field even if a modified CLI sends it.
+/// YOLO setting decides what an agent may launch (R-8C1PK). The helm ignores
+/// the field even if a modified CLI sends it.
 fn refuse_confirm_yolo(_value: &str) -> Result<String, String> {
     Err(
         "--confirm-yolo is no longer accepted: an agent cannot confirm a YOLO launch for the \
@@ -913,9 +911,8 @@ fn refuse_confirm_yolo(_value: &str) -> Result<String, String> {
 /// create`, whatever value it was given.
 ///
 /// Earlier releases resolved the value as an agent profile. Profiles were
-/// removed outright (SPEC.md, the launch-kinds upgrade paragraph), so the
-/// message says what replaced them rather than letting clap call the flag
-/// unknown.
+/// removed outright (R-YD6ZS), so the message says what replaced them rather
+/// than letting clap call the flag unknown.
 fn refuse_profile_id(_value: &str) -> Result<String, String> {
     Err(
         "--profile-id is no longer accepted: agent profiles were removed. Name the launch \
@@ -993,7 +990,7 @@ const AGENT_PROFILES_REMOVED: &str = "farhelm agent profiles was removed with ag
      launch templates replaced them, and farhelm agent templates lists them";
 
 /// A launch choice a flag can also reset: `default` puts the choice back to
-/// the agent type's own default, undoing a template that set it (SPEC.md:
+/// the agent type's own default, undoing a template that set it (R-HVVWM:
 /// the flags "act as further edits" after the templates).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Choice<T>(Option<T>);
@@ -1078,8 +1075,8 @@ const LAUNCH_FLAG_IDS: [&str; 13] = [
     "no_resume_command",
 ];
 
-/// The launch flags of `farhelm agent create` and `farhelm spawn` (SPEC.md,
-/// Agent-spawned sessions): the templates to apply and the edits after them.
+/// The launch flags of `farhelm agent create` and `farhelm spawn` (R-HVVWM):
+/// the templates to apply and the edits after them.
 ///
 /// The flags travel as launcher edits, not as a launch: the helm applies
 /// the `--template`s first, in order, then the [`LaunchEditFlags`] as further
@@ -1402,7 +1399,7 @@ enum CheckoutConfigCmd {
 
 #[derive(Subcommand)]
 enum SupervisorCmd {
-    /// Run the supervisor in the foreground (SPEC.md's no-fuss try-it
+    /// Run the supervisor in the foreground (R-FNKWQ's no-fuss try-it
     /// path; systemd wraps this same invocation later).
     Run {
         /// State directory (default: ~/.local/state/farhelm).
@@ -1528,10 +1525,10 @@ enum InternalCmd {
     /// per host goes to stderr, for people and logs; stdout stays empty.
     ///
     /// The command line and the meaning of exit status 0 are part of the
-    /// contract with every helm from this release on, which runs it on
-    /// remote hosts whose installed `farhelm` may be older than the helm
-    /// (SPEC_impl.md, "Terminal host"). A caller decides whether to run it
-    /// at all by whether `<state dir>/hosts` exists.
+    /// contract with every helm from this release on, which runs it on remote
+    /// hosts whose installed `farhelm` may be older than the helm (R-D5CQS).
+    /// A caller decides whether to run it at all by whether
+    /// `<state dir>/hosts` exists.
     StopTerminalHosts {
         /// The state directory, as an absolute path: the command has no
         /// default, and a relative one would depend on the caller's
@@ -1924,7 +1921,7 @@ const DEPENDENCY_NOTICES: &str = include_str!("../notices/dependencies.txt");
 /// First the notices for code Farhelm ported or derived from other projects (the supervisor's xterm.js port and the
 /// vendored terminal emulator's Unicode-derived tables, checked against the linked binary when this was written), then
 /// the dependencies' notices. Code ported or derived later and linked into `farhelm` adds its notice here, so the
-/// command keeps covering everything the binary contains (SPEC_impl.md, "Dependencies and licenses").
+/// command keeps covering everything the binary contains (R-973H7).
 fn licenses_text() -> String {
     format!(
         "{}\n{}\n{}",
@@ -2716,14 +2713,13 @@ fn run_agent(command: AgentCmd) -> anyhow::Result<()> {
             };
             println!("Notified the user.");
         }
-        // The four lifecycle verbs print one confirmation line
-        // rather than a table — there is exactly one row to
-        // report, and a script capturing stdout wants the plain
-        // sentence SPEC.md's CLI contract promises, not a one-row
-        // table with headers. A deliberate self-stop,
-        // or self-restart can still terminate this CLI before it
-        // prints, because the explicit target ID names the same
-        // process tree carrying the credential.
+        // The four lifecycle verbs print one confirmation line rather
+        // than a table — there is exactly one row to report, and a
+        // script capturing stdout wants the plain sentence R-MQNF3
+        // promises, not a one-row table with headers. A deliberate
+        // self-stop, or self-restart can still terminate this CLI
+        // before it prints, because the explicit target ID names the
+        // same process tree carrying the credential.
         AgentCmd::Rename { .. } => {
             let AgentReply::Session { session } = reply else {
                 // `agent_request` already checked the reply's tag
@@ -3213,8 +3209,8 @@ mod tests {
 
     /// Spec: `farhelm agent create --recipe` becomes the environment verb,
     /// with `--container-host` only beside `--recipe`; `--recipe` refuses
-    /// `--host` and `--idempotency-key`; `clone` may omit `--host` (SPEC.md,
-    /// "Agents and environments"). Help explains why a recipe launch
+    /// `--host` and `--idempotency-key`; `clone` may omit `--host` (R-7M02H,
+    /// R-PQX7A). Help explains why a recipe launch
     /// can leave the folder unset.
     ///
     /// Why: sending a recipe as an ordinary create would let a helm that
@@ -3651,7 +3647,7 @@ mod tests {
     /// neither appears in help.
     ///
     /// Why: the flag let an agent assert the user's approval itself, which is
-    /// the honour system SPEC.md's permission prompts replace. Scripts and
+    /// the honour system R-6QGPK's permission prompts replace. Scripts and
     /// agents following older instructions may still pass it; a refusal that
     /// says why beats clap's "unexpected argument", and the helm ignores the
     /// field anyway.
@@ -3720,10 +3716,9 @@ mod tests {
     /// The removed `--mode` is refused, with or without a value, by a
     /// message saying restart has one kind and the flag should be dropped.
     ///
-    /// Why: agents in sessions started before this release were taught to
-    /// pass `--mode resume` (SPEC_impl.md, "What running sessions hold
-    /// across versions"). SPEC.md decides the retirement and requires the
-    /// refusal to name what replaced the flag, so an agent can recover from
+    /// Why: agents in sessions started before this release were taught to pass
+    /// `--mode resume` (R-ZZXEG). R-BA5NJ decides the retirement and requires
+    /// the refusal to name what replaced the flag, so an agent can recover from
     /// the message alone.
     #[farhelm_testtrace::test]
     fn agent_restart_refuses_the_removed_mode_flag_by_name() {
@@ -3766,10 +3761,9 @@ mod tests {
     /// --agent` took a profile name then; it is now the agent type flag.)
     ///
     /// Why: agents in sessions started before the upgrade may still follow
-    /// instructions that used these flags (SPEC_impl.md, "What running
-    /// sessions hold across versions"). SPEC.md decides the retirement and
-    /// requires the refusal to name the replacement, so an agent recovers
-    /// from the message alone instead of meeting clap's "unexpected
+    /// instructions that used these flags (R-ZZXEG). R-BA5NJ decides the
+    /// retirement and requires the refusal to name the replacement, so an agent
+    /// recovers from the message alone instead of meeting clap's "unexpected
     /// argument". A bare flag with no value is refused the same way.
     #[farhelm_testtrace::test]
     fn removed_profile_selectors_are_refused_by_name() {
@@ -3827,9 +3821,9 @@ mod tests {
     /// flag, `--yolo` with `--no-yolo` is refused, and a launch flag given
     /// twice is refused, all at parse.
     ///
-    /// Why: SPEC.md makes `--inherit-agent` exclusive with every launch flag
-    /// and requires a repeated or contradicted command flag to be refused
-    /// "rather than resolved by order"; clap's defaults would otherwise keep
+    /// Why: R-D5BQ2 makes `--inherit-agent` exclusive with every launch flag
+    /// and R-P4V7C requires a repeated or contradicted command flag to be
+    /// refused, "not resolved by order"; clap's defaults would otherwise keep
     /// the last value, launching something other than one of the two the
     /// caller wrote.
     #[farhelm_testtrace::test]

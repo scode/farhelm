@@ -3,7 +3,7 @@
 //! sends, New sandbox's registration note, and when "Create a sandbox for this session?" is asked and in what words.
 //! New sandbox's segment, recipe listing, press and question in the launcher are `sandbox_view_tests`'.
 //!
-//! SPEC.md, "Creation" (the Runs on bullet), "Container sessions" and "Sandbox sessions"; the old app's
+//! R-W2PMD, `CONTRACT/environments-containers.md` and `CONTRACT/environments-sandbox-sessions.md`; the old app's
 //! `create_form/draft.rs` (`select_target`, `choose_target`), `sandbox_reason` in `create_form.rs` and
 //! `recipe_refusal` in `sandbox_sessions.rs` at reference commit `24bc0580`.
 
@@ -119,7 +119,7 @@ fn target_with<'a>(
 
 // ---- The Runs on edits ----------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Container sessions": "Folder destinations use its home, without Browse or recent folders". A folder from
+/// R-GMYWK: "folder destinations use its home without Browse or recents". A folder from
 /// the host would name a place that does not exist in the new container. Specified: entering New container over a
 /// typed folder taken from host1's history sets the target and makes the folder `~` again, untouched and bound to no
 /// installation; the destination stays a folder, and the host stays as it was.
@@ -150,11 +150,11 @@ fn entering_a_container_sets_the_home_folder() {
     );
 }
 
-/// SPEC.md, "Container sessions": "The managed checkout is cloned inside it", and "Sandbox sessions": "Managed checkout
-/// works normally". The old launcher kept "repository intent" across placement changes, so a repository chosen before
-/// or after entering a new environment must survive both ways. Specified: a managed checkout of `owner/repo` stays
-/// chosen through entering New container and leaving it again; inside the container the repository field takes typing
-/// (which drops the choice, as on a host), another repository can be chosen, and Folder chosen, as on a host.
+/// R-GMYWK: a container's "managed checkout is cloned inside it", and R-G5A4N: a new sandbox's managed checkout works
+/// too. The old launcher kept "repository intent" across placement changes, so a repository chosen before or after
+/// entering a new environment must survive both ways. Specified: a managed checkout of `owner/repo` stays chosen
+/// through entering New container and leaving it again; inside the container the repository field takes typing (which
+/// drops the choice, as on a host), another repository can be chosen, and Folder chosen, as on a host.
 #[test]
 fn a_managed_checkout_survives_entering_and_leaving() {
     let repo = parse_github_repo("owner/repo").unwrap();
@@ -212,10 +212,10 @@ fn a_managed_checkout_survives_entering_and_leaving() {
     assert_eq!(draft.folder.value(), ENVIRONMENT_HOME, "Folder is the home");
 }
 
-/// SPEC.md, "Creation": "An active segment keeps its explicit choices", and Existing host "shows the ordinary Host
-/// picker". A second press of the chosen segment must not throw away the recipe and place the user picked. Specified:
-/// with `web` on host2 chosen by hand, choosing New container again with another default changes nothing; Existing host
-/// leaves the environment with the draft's host as it was.
+/// An active segment keeps its explicit choices, and Existing host shows the ordinary hosts (R-W2PMD). A second press
+/// of the chosen segment must not throw away the recipe and place the user picked. Specified: with `web` on host2
+/// chosen by hand, choosing New container again with another default changes nothing; Existing host leaves the
+/// environment with the draft's host as it was.
 #[test]
 fn the_chosen_segment_keeps_its_choices_and_existing_host_gives_the_host_back() {
     let mut draft = in_container();
@@ -256,9 +256,9 @@ fn recipe_and_host_edits_need_an_environment() {
     assert_eq!(draft.target, None, "nor is a segment with no usable place");
 }
 
-/// SPEC.md, "Sandbox sessions": "Restart, Restart with, Replace and Replace with stay in the existing sandbox", and
-/// "Container sessions" follows that. Both modes hold the host, which [`LaunchDraft::holds`] answers. Specified: in
-/// Replace with and Restart with, entering New container changes nothing.
+/// R-NNPK9: "Restart, Restart with, Replace and Replace with stay in the existing sandbox", and R-ZKWC6 says the same
+/// of a container. Both modes hold the host, which [`LaunchDraft::holds`] answers. Specified: in Replace with and
+/// Restart with, entering New container changes nothing.
 #[test]
 fn restart_with_and_replace_with_keep_the_existing_environment() {
     let session = fixture_session();
@@ -287,13 +287,12 @@ fn fixture_session() -> SessionInfo {
     .unwrap()
 }
 
-/// SPEC.md, "Sandbox sessions": Clone "targets the recipe for a fresh sandbox", and New beside a sandbox session uses
-/// "the new sandbox's home Folder default, never the disposable host or its old folder". Both come in through one seed,
-/// which must leave exactly what entering the segment by hand leaves, or the two ways into an environment would launch
-/// differently. Specified: a Clone seeded with `web` on host1 holds that target and the folder `~` in place of the
-/// source's, untouched and bound to no installation, with no host marked chosen, and Existing host then gives back the
-/// host it held; a New seeded while its folder default is pending no longer waits for it; Replace with's seed changes
-/// nothing.
+/// R-QFTN1: Clone "targets the recipe for a fresh sandbox", and R-9Y3T0: New beside a sandbox session uses "that
+/// sandbox's home Folder default, never the old host or folder". Both come in through one seed, which must leave
+/// exactly what entering the segment by hand leaves, or the two ways into an environment would launch differently.
+/// Specified: a Clone seeded with `web` on host1 holds that target and the folder `~` in place of the source's,
+/// untouched and bound to no installation, with no host marked chosen, and Existing host then gives back the host it
+/// held; a New seeded while its folder default is pending no longer waits for it; Replace with's seed changes nothing.
 #[test]
 fn a_seeded_environment_has_the_segments_effects_and_chooses_nothing() {
     let session = fixture_session();
@@ -340,7 +339,7 @@ fn choosing_a_host_leaves_the_environment() {
     assert_eq!(draft.host, Some(2));
 }
 
-/// SPEC.md: a new environment's folder destination is its home "without Browse or recent folders". Specified: while
+/// R-GMYWK, R-G5A4N: a new environment's folder destination is its home "without Browse or recents". Specified: while
 /// in a container, a typed or picked folder and a history folder change nothing.
 #[test]
 fn the_home_folder_is_fixed_while_a_recipe_is_chosen() {
@@ -394,7 +393,7 @@ fn a_recipe_target_skips_the_folder_default_and_installation() {
 
 // ---- Reasons and the body -------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Creation": an incomplete launch "says why beside Launch". The old launcher's reasons for a new
+/// R-ZVB57: an incomplete launch "says why beside Launch". The old launcher's reasons for a new
 /// environment, in its order: the catalog loading or unreadable (its own words), the recipe missing or one the provider
 /// cannot run, then the container host gone or unusable with its reason (one the helm cannot route a check to cannot
 /// run containers). Specified: each of those states gives its reason, and a recipe the container runs on a usable host
@@ -471,10 +470,10 @@ fn a_new_environment_needs_no_connected_host() {
     }
 }
 
-/// SPEC_impl.md, "Tensorlake sandbox sessions": a recipe launch has its own route and "must never fall through to
-/// ordinary creation"; the helm's environment create takes the recipe and place beside a create that names no host.
-/// Specified: the ordinary create body is none for a container draft; its environment body names `web` on host1's
-/// place, unconfirmed, with a create in `~` that carries no host or connection, the command launch and no checkout.
+/// R-55JHY: a recipe launch has its own route and "recipe launches never fall through" to ordinary creation; the helm's
+/// environment create takes the recipe and place beside a create that names no host. Specified: the ordinary create
+/// body is none for a container draft; its environment body names `web` on host1's place, unconfirmed, with a create in
+/// `~` that carries no host or connection, the command launch and no checkout.
 #[test]
 fn a_new_container_sends_its_own_body() {
     let hosts = fixture_hosts();
@@ -506,11 +505,10 @@ fn a_new_container_sends_its_own_body() {
     );
 }
 
-/// SPEC.md, "Managed checkouts": "A recipe-target environment launch is another exception. The user accepts its
-/// recipe, place, repository and naming policy before the environment exists", so no installation is verified and no
-/// folder previewed before it launches. Specified: in a container, a managed checkout with no repository chosen is
-/// refused as on a host; with one chosen it launches with no preview and with no host chosen, so with no installation
-/// identity to verify.
+/// R-K1GXQ: "A recipe-target launch's recipe, place, repository and naming are accepted up front", so no installation
+/// is verified and no folder previewed before it launches. Specified: in a container, a managed checkout with no
+/// repository chosen is refused as on a host; with one chosen it launches with no preview and with no host chosen, so
+/// with no installation identity to verify.
 #[test]
 fn a_checkout_in_a_new_environment_needs_only_a_repository() {
     let hosts = fixture_hosts();
@@ -530,10 +528,9 @@ fn a_checkout_in_a_new_environment_needs_only_a_repository() {
     );
 }
 
-/// SPEC_impl.md, "Tensorlake sandbox sessions": "For managed checkouts, carry repository and naming intent until the
-/// new supervisor connects"; the old launcher sent the checkout with no preview and an empty folder. Specified: a
-/// container draft with `owner/repo` chosen sends `github_checkout` naming it, with the name its checkout gets and no
-/// preview, and an empty `cwd`.
+/// R-JKVTF: a launch "carries managed-checkout repository and naming intent until the new supervisor connects"; the old
+/// launcher sent the checkout with no preview and an empty folder. Specified: a container draft with `owner/repo`
+/// chosen sends `github_checkout` naming it, with the name its checkout gets and no preview, and an empty `cwd`.
 #[test]
 fn a_new_environment_carries_its_checkout_in_the_body() {
     let hosts = fixture_hosts();
@@ -571,7 +568,7 @@ fn sent_name(draft: &LaunchDraft) -> (Option<String>, Option<String>, Option<Tem
     (checkout_title, body.request.title, body.name_kind)
 }
 
-/// SPEC.md, "Managed checkouts": "Changing hosts or repositories restarts the suffix search". A suffix the existing
+/// R-YVWZJ: "Changing hosts or repositories restarts the suffix search". A suffix the existing
 /// host's previews moved a numbered name to says nothing about a new environment, where the helm numbers the base once
 /// it can see what is taken; carried in, it would name a fresh container `review-2` where `review` is free (the old app
 /// sent the template's raw name). Specified: a template base name `review`, previewed as taken on host1 and so moved to
@@ -722,14 +719,14 @@ fn in_sandbox(recipe: &str) -> LaunchDraft {
     draft
 }
 
-/// SPEC.md, "Sandbox sessions": "A recipe without a built snapshot is disabled with No snapshot yet. A missing API key
-/// or absent or unreadable local Farhelm SSH key also disables it." A sandbox launched without them only fails minutes
-/// later at the helm, so each is said before the press, and one at a time in the old launcher's order, so the user
-/// fixes the first thing first. Specified: a sandbox of a built recipe says "Loading Tensorlake settings…" while the
-/// account read is out, the read's own words once it failed, the API key before the SSH key when both are missing, then
-/// "Create Farhelm's SSH key in Settings → Tensorlake", then the helm's reason for an unreadable key written escaped
-/// (it is the helm's text); with the key ready, an unbuilt recipe says "No snapshot yet", a base Tensorlake cannot
-/// run says so before any account reason, and a built recipe launches.
+/// R-X40DV: "A recipe without a built snapshot is disabled with No snapshot yet. A missing API key, or an absent or
+/// unreadable local Farhelm SSH key, also disables it." A sandbox launched without them only fails minutes later at the
+/// helm, so each is said before the press, and one at a time in the old launcher's order, so the user fixes the first
+/// thing first. Specified: a sandbox of a built recipe says "Loading Tensorlake settings…" while the account read is
+/// out, the read's own words once it failed, the API key before the SSH key when both are missing, then "Create
+/// Farhelm's SSH key in Settings → Tensorlake", then the helm's reason for an unreadable key written escaped (it is the
+/// helm's text); with the key ready, an unbuilt recipe says "No snapshot yet", a base Tensorlake cannot run says so
+/// before any account reason, and a built recipe launches.
 #[test]
 fn a_new_sandbox_is_refused_for_each_missing_prerequisite_in_the_old_order() {
     let hosts = fixture_hosts();
@@ -801,7 +798,7 @@ fn a_new_sandbox_is_refused_for_each_missing_prerequisite_in_the_old_order() {
     assert_eq!(check(&ready, usable()), None);
 }
 
-/// SPEC.md, "Sandbox sessions": the registration note shows "the existing copyable SSH-key registration command", so
+/// R-DHHS2: the registration note shows "the copyable key-registration command", so
 /// it needs a key to register; a note naming a command that does not exist would send the user to a dead end. The note
 /// with a made key, and none before the key is created, are `sandbox_view_tests`'. Specified: with Farhelm's key
 /// unreadable, or no account read, there is no note, and a container has none even with a made key.
@@ -823,14 +820,14 @@ fn the_registration_note_needs_a_readable_key() {
     );
 }
 
-/// SPEC.md, "Sandbox sessions": launching a sandbox asks first, "Only Create Tensorlake sandboxes without asking skips
-/// this question", and a container, which bills nothing per create, is never asked about. Asking for an account the
-/// launcher could not read keeps a billed create from going out on a setting nobody saw. Specified: a Tensorlake
-/// recipe of 2 CPUs, 4 GB memory and 20 GB disk is asked about, sized "2 CPU · 4 GB memory · 20 GB disk" and linking
-/// the pricing page, with the account's setting off and with no account read; with the setting on it is not; a
-/// container is never asked about, whatever the account says; and, with the setting off, exactly the providers whose
-/// shared `asks_before_creating` holds (the helm's own check, which refuses their unconfirmed creates) are asked about,
-/// so a provider the helm gates can never launch with no question to answer.
+/// R-H5QV0: launching a sandbox asks first, "Only "Create Tensorlake sandboxes without asking" skips the sandbox
+/// question", and a container, which bills nothing per create, is never asked about. Asking for an account the launcher
+/// could not read keeps a billed create from going out on a setting nobody saw. Specified: a Tensorlake recipe of 2
+/// CPUs, 4 GB memory and 20 GB disk is asked about, sized "2 CPU · 4 GB memory · 20 GB disk" and linking the pricing
+/// page, with the account's setting off and with no account read; with the setting on it is not; a container is never
+/// asked about, whatever the account says; and, with the setting off, exactly the providers whose shared
+/// `asks_before_creating` holds (the helm's own check, which refuses their unconfirmed creates) are asked about, so a
+/// provider the helm gates can never launch with no question to answer.
 #[test]
 fn only_a_sandbox_asks_before_creating_unless_its_setting_skips_it() {
     let tensorlake = ProviderUi(ProviderKind::Tensorlake);

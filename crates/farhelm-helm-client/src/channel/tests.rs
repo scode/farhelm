@@ -701,9 +701,9 @@ async fn changes_the_gui_cannot_apply_break_the_channel() {
 // The reset
 // ---------------------------------------------------------------------------
 
-/// SPEC_impl.md, "One failure path: the reset": a completion queued across a reset must not reach the new UI
-/// session. The GUI drops its UI-session owner when it reads the new state, so the channel must announce the state
-/// before any lost command from either lane fails, and must fail them all before the next snapshot can arrive.
+/// R-PFA82: a completion queued across a reset must not reach the new UI session. The GUI drops its UI-session owner
+/// when it reads the new state, so the channel must announce the state before any lost command from either lane fails,
+/// and must fail them all before the next snapshot can arrive.
 #[tokio::test(start_paused = true)]
 async fn a_completion_queued_across_a_reset_fires_after_the_state_and_before_the_new_snapshot() {
     let mut harness = start();

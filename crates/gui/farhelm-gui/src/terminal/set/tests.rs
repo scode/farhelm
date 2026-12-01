@@ -409,7 +409,7 @@ impl Window<'_> {
 
 // ---- Attaching -----------------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Session view": tabs "survive client disconnects ... exactly like the agent terminal", and the old app kept
+/// R-W8CDF: tabs "survive client disconnects ... exactly like the agent terminal", and the old app kept
 /// every tab attached, choosing one only by showing it, because attaching on each choice would pay a full replay. The
 /// helm groups a view's streams by lease, so the agent terminal and its tabs must share one, or the view's own tabs
 /// would take each other over. Specified: with session a listing tabs t1 and t2, the window opens three streams, for the
@@ -447,7 +447,7 @@ fn every_tab_attaches_under_the_views_lease_at_the_shown_terminals_size(cx: &mut
     assert_eq!(window.chosen(), None);
 }
 
-/// SPEC.md, "Session view": a shell tab "can be closed individually, which kills that shell and its processes"; the
+/// R-1TMAS: a shell tab "can be closed individually, which kills that shell and its processes"; the
 /// agent terminal is not such a tab, and its agent stops only through the session's own Stop or Delete, each with its
 /// own question. A × beside Agent would offer to kill the agent from a control that reads as closing a shell (old
 /// `terminal-tabs.spec.ts`, "the strip labels tabs positionally and gives the agent terminal no close control"). And
@@ -909,9 +909,8 @@ fn a_reaped_tab_leaves_focus_on_an_open_header_question(cx: &mut TestAppContext)
 /// the selected tab goes away"). A reaped tab changes the chosen terminal under the dialog without the user doing
 /// anything, and that spec's comment at the reference commit records that before the old terminal's veto covered
 /// every open modal dialog, "the agent terminal took focus here and the rest of the typed title went to the agent".
-/// Rename is about the session, which outlives its tab, so it stays open (SPEC.md, "Opening and closing":
-/// "Nothing closes a dialog ... that it did not open"), and its field keeps focus (SPEC.md, "Where focus rests": the
-/// terminal "never takes focus from a control that holds it").
+/// Rename is about the session, which outlives its tab, so it stays open (R-2805S: "Nothing closes a dialog ... it did
+/// not open"), and its field keeps focus (R-QTNR6: the terminal "never takes focus from a control that holds it").
 /// Specified: with t1 chosen and live and Rename opened from a's row menu with "draft" typed into its title field, t1's
 /// stream detaching as a closed tab and a row listing no tabs choose the agent terminal and leave focus inside the
 /// title field; typing "ok" and Enter then sends one rename of a titled "draftok", and the agent terminal got no key.
@@ -1182,7 +1181,7 @@ fn a_tab_moving_under_the_bound_attaches(cx: &mut TestAppContext) {
 
 // ---- Size, switching and the inert state -----------------------------------------------------------------------
 
-/// SPEC.md, "Terminal experience": a text size step reaches "every open terminal's text size together, hidden tabs
+/// R-1G35Z: a text size step reaches "every open terminal's text size together, hidden tabs
 /// included", and each is resized; the window's own resize reaches hidden tabs the same way (the old spec's "a viewport
 /// resize reflows every island, hidden ones included"). A hidden tab left at the old size would show a mangled screen
 /// when chosen. Specified: with the agent terminal and t1 live and the agent terminal shown, a text size step up sends
@@ -1784,7 +1783,7 @@ fn leaving_a_session_cancels_its_terminals_pending_reconnects(cx: &mut TestAppCo
     );
 }
 
-/// SPEC.md, "Session list": a terminal of an unreachable host "keeps its last screen and tab strip dimmed and inert
+/// R-WHJ9X: a terminal of an unreachable host "keeps its last screen and tab strip dimmed and inert
 /// beneath the card", and the card covers whichever terminal is shown, so every terminal goes inert, hidden tabs
 /// included, and the strip takes no presses (choosing a tab would show a terminal the card does not explain).
 /// Specified: once the set is made inert, every terminal reports inert, and neither a click on Terminal 1 nor a tab
@@ -1836,7 +1835,7 @@ fn an_inert_set_makes_every_terminal_and_the_strip_inert(cx: &mut TestAppContext
     );
 }
 
-/// SPEC.md, "Session view": the strip "scrolls horizontally when needed", and every control stays keyboard reachable.
+/// R-57121: the strip "scrolls horizontally when needed", and every control stays keyboard reachable.
 /// A tab that Tab reaches while scrolled out of view would hold focus where the user cannot see it, so the strip scrolls
 /// it into view, as a browser does for a focused element, once: a strip that scrolled back to the focused tab every
 /// frame would undo every wheel turn while a tab holds focus. Specified: with 35 tabs, Terminal 35's button is clipped
@@ -2069,7 +2068,7 @@ fn a_close_fallback_is_scrolled_into_view_and_the_wheel_is_not_pulled_back(
     );
 }
 
-/// Reopening a session shows the tab the user last chose (SPEC.md, "Session view"), which in a long strip sits far past
+/// Reopening a session shows the tab the user last chose (R-5H8MK), which in a long strip sits far past
 /// what the new strip shows at its start; restoring it without bringing it into view would show a terminal whose tab
 /// the user cannot find. Specified: with 30 tabs (all attached) and Terminal 30 chosen, leaving for session b and
 /// coming back restores t30 (the premise); the new strip no longer shows Terminal 1 whole, so it scrolled away from its
@@ -2112,7 +2111,7 @@ fn a_restored_tab_is_scrolled_into_view(cx: &mut TestAppContext) {
 
 /// The width tiers decide which ends of the strip stay put, and they must leave every control reachable: pinning both
 /// ends in a strip that cannot also show a control's width of shell tabs would leave a focused tab nowhere to be
-/// scrolled into view (SPEC.md keeps the top row reachable down to a 650-pixel pane). Specified, for a main tab 50
+/// scrolled into view (R-57121 keeps the top row reachable down to a 650-pixel pane). Specified, for a main tab 50
 /// pixels wide: a strip not laid out yet (zero width) pins; with shell tabs, a strip exactly as wide as the main tab, a
 /// gap, a control's width of tabs and the pinned New terminal (115 pixels) pins and one a pixel narrower scrolls
 /// everything; without shell tabs, the main tab and New terminal alone (87 pixels) pin and a pixel less scrolls.
@@ -2419,7 +2418,7 @@ fn the_all_tabs_list_lists_every_tab_and_shows_the_one_chosen(cx: &mut TestAppCo
     );
 }
 
-/// The list is a menu its button opens, so Escape must close it and give focus back to the button, as SPEC.md has every
+/// The list is a menu its button opens, so Escape must close it and give focus back to the button, as R-DK175 has every
 /// menu do, or a keyboard user would land somewhere else in the window. Specified: with twenty tabs and the main
 /// terminal shown, the all-tabs button's list open with focus on its main terminal's row (the premise: Escape starts
 /// inside the list), Escape closes it with focus on the all-tabs button.
@@ -2488,7 +2487,7 @@ fn closing_from_the_all_tabs_list_asks_under_the_all_tabs_button(cx: &mut TestAp
     assert_eq!(deleted(&mut window.helm), ["t3"]);
 }
 
-/// With Skip session confirmations on, the list's × closes the tab at once, as the strip's × does (SPEC.md: the switch
+/// With Skip session confirmations on, the list's × closes the tab at once, as the strip's × does (R-CR7XB: the switch
 /// skips "terminal-tab Close"). Specified: with twenty tabs and the switch on, the list's × for Terminal 3 closes the
 /// list, asks nothing and sends exactly one DELETE, for t3.
 #[gpui::test]
@@ -2863,7 +2862,7 @@ fn a_strip_widening_into_room_for_the_controls_shows_them_unprompted(cx: &mut Te
     );
 }
 
-/// Tunnels belong to the session (SPEC.md: the top row's pill lists the session's tunnels), so a tunnel a tab opens
+/// Tunnels belong to the session (R-AJBAY: the top row's pill lists the session's tunnels), so a tunnel a tab opens
 /// must show in the pill, which reads the agent terminal's list, and a remote session's tabs must not each read the
 /// list again. Specified: every tab's terminal uses the agent terminal's tunnel list.
 #[gpui::test]
@@ -2946,7 +2945,7 @@ fn skipping(tabs: &[&str]) -> Vec<CollectionState> {
     snapshot
 }
 
-/// SPEC.md, "Session view": the view "supports additional terminal tabs", and the old strip's New terminal opened one
+/// R-DR3QM: the view "supports additional terminal tabs", and the old strip's New terminal opened one
 /// and showed it; the helm's reply and its push of the new tab list can come in either order, and when the user waits
 /// the tab must be chosen either way, or a press would leave the user looking at the old terminal. Specified: New terminal sends one
 /// `POST /api/sessions/a/tabs`; answered with tab t1 before the row lists it, nothing is chosen yet; once the push lists
@@ -2997,7 +2996,7 @@ fn new_terminal_opens_a_tab_and_shows_it(cx: &mut TestAppContext) {
 /// the pointer. When New terminal sat right after the last tab, the tab the first press opened took its place, and the
 /// second press landed on that tab's × (shown, since the pointer was over the tab), which asked to close the shell just
 /// opened, or with Skip session confirmations on closed it at once. New terminal is now pinned at the tab area's right
-/// end (the plan's 2026-11-27 decision; SPEC.md, "Session view"). Specified, with Skip session confirmations off and
+/// end (the plan's 2026-11-27 decision; R-VH1YW). Specified, with Skip session confirmations off and
 /// on, and Terminal 1 already open: a press at New terminal's center sends one `POST /api/sessions/a/tabs`; once it is
 /// answered with t2 and the row lists t1 and t2 (the premise: Terminal 2 and its × are drawn, away from that point, and
 /// New terminal's center has not moved), a second press at the same point sends another `POST /api/sessions/a/tabs`
@@ -3087,7 +3086,7 @@ fn second_new_terminal_press(cx: &mut TestAppContext, skip: bool) {
     );
 }
 
-/// SPEC.md, "Who may move focus": once the user has moved on, a result moves no focus. Here the reply comes before the
+/// R-V4P1S: once the user has moved on, a result moves no focus. Here the reply comes before the
 /// row lists the new shell, and the user has clicked back into the agent and typed; when the row arrives the shell must
 /// not be chosen, because hiding the agent would send focus home to the shell, where Enter could run the rest of what
 /// the user was typing.
@@ -3096,7 +3095,7 @@ fn new_terminal_reply_before_row_preserves_agent_input_after_moving_on(cx: &mut 
     new_terminal_preserves_agent_input_after_moving_on(cx, false);
 }
 
-/// SPEC.md, "Who may move focus", with the row listing the new shell before the reply arrives: once the user has moved
+/// R-V4P1S, with the row listing the new shell before the reply arrives: once the user has moved
 /// on, the reply must leave the agent shown and typing routed to it. The immediate selection path can redirect input
 /// just as the deferred one can.
 #[gpui::test]
@@ -3162,7 +3161,7 @@ fn new_terminal_preserves_agent_input_after_moving_on(cx: &mut TestAppContext, r
     assert_eq!(window.chosen().as_deref(), Some("t1"));
 }
 
-/// SPEC.md, "Lifecycle operations": a pending request refuses "another lifecycle action, New terminal or Clone on that
+/// R-DEXZZ: a pending request refuses "another lifecycle action, New terminal or Clone on that
 /// session", and the old spec counted the POSTs: repeated presses while an open is in flight make one tab. A refusal
 /// must say why in the helm's words (a vanished folder, a shell that died at once) and leave the button usable.
 /// Specified: two presses send one POST; a 409 with the helm's words draws "Open tab: " and the words, and a third press
@@ -3532,7 +3531,7 @@ fn a_refused_close_leaves_its_tab_listed_attached_and_live(cx: &mut TestAppConte
     );
 }
 
-/// SPEC.md: Skip session confirmations skips "terminal-tab Close", which then runs on the first press; each tab closes
+/// R-CR7XB: Skip session confirmations skips "terminal-tab Close", which then runs on the first press; each tab closes
 /// under its own key, so a sibling closes alongside one still in flight (the old spec's "a sibling can close alongside
 /// it"), a second press on a closing tab sends nothing, and a refused close says why under the strip, on that tab
 /// alone. Specified: with the switch on and tabs t1 and t2, the ×s of t1, t1 again and t2 send one DELETE for each tab;
@@ -3842,9 +3841,9 @@ fn tab_reaches_each_tab_then_its_close_then_new_terminal(cx: &mut TestAppContext
 }
 
 /// Opening and closing a tab touch neither a session's creation nor the host registry, which launches and registry
-/// changes refuse each other on (SPEC.md, "Launches and changes to the host registry still exclude each other"); a
-/// wrong answer would block a launch during a tab's close or let one race a registry change. Specified: both kinds of
-/// tab work answer no to both questions.
+/// changes refuse each other on (R-0762X, "Launches and host-registry changes exclude each other"); a wrong answer
+/// would block a launch during a tab's close or let one race a registry change. Specified: both kinds of tab work
+/// answer no to both questions.
 #[test]
 fn tab_work_neither_creates_a_session_nor_changes_the_host_registry() {
     use crate::operations::Work;
@@ -3854,11 +3853,10 @@ fn tab_work_neither_creates_a_session_nor_changes_the_host_registry() {
     }
 }
 
-/// SPEC.md, "Lifecycle operations": "an open lifecycle confirmation or a pending request refuses another lifecycle
-/// action, New terminal or Clone on that session". The session's questions hang from its row and header and are not
-/// modal, so New terminal must refuse by itself, or a press would open a shell beside a Stop the user is about to
-/// confirm, or while a Stop is closing every tab. Specified: with the header's Stop question open, a press on New
-/// terminal sends nothing.
+/// R-DEXZZ: "While a session has an open lifecycle confirmation or pending request, another lifecycle action, New
+/// terminal or Clone on it is refused". The session's questions hang from its row and header and are not modal, so New
+/// terminal must refuse by itself, or a press would open a shell beside a Stop the user is about to confirm, or while a
+/// Stop is closing every tab. Specified: with the header's Stop question open, a press on New terminal sends nothing.
 #[gpui::test]
 fn new_terminal_is_refused_while_a_lifecycle_question_is_open(cx: &mut TestAppContext) {
     let mut window = open(cx, snapshot(&["t1"]));
@@ -3930,7 +3928,7 @@ fn a_restart_does_not_hold_a_tabs_reconnect_card(cx: &mut TestAppContext) {
 // ---- New terminal tab and Close terminal tab shortcuts -------------------------------------------------------------
 
 /// The close chord of this build: Ctrl+Shift+W on Linux, and on a Mac Cmd+W, the Delete chord, which closes the shown
-/// shell tab (SPEC.md, "Session view"). Either way the chord closes a shown shell tab, which is what the tests that
+/// shell tab (R-453WA). Either way the chord closes a shown shell tab, which is what the tests that
 /// press it check; what the Mac's Cmd+W does on the main terminal is checked through the main view's own entry point.
 fn close_chord() -> &'static str {
     if cfg!(target_os = "macos") {
@@ -3940,12 +3938,12 @@ fn close_chord() -> &'static str {
     }
 }
 
-/// SPEC.md, "Session view": Cmd+T on a Mac and Ctrl+Shift+T on Linux open a terminal tab like a terminal emulator's,
-/// from wherever focus is, the terminal included, and the chord never reaches the program (a shell would read a stray
-/// Ctrl+T as transpose). It is New terminal's press, so the tab it opens is chosen and takes the keyboard when the user
-/// waited. Specified: with a's agent terminal live and focused (the premise), the chord sends one
-/// `POST /api/sessions/a/tabs` and types nothing into the agent; once the reply names t1 and the row lists it, t1 is
-/// shown and a typed key reaches its stream.
+/// R-C1C20: Cmd+T on a Mac and Ctrl+Shift+T on Linux open a terminal tab like a terminal emulator's, from wherever
+/// focus is, the terminal included, and the chord never reaches the program (a shell would read a stray Ctrl+T as
+/// transpose). It is New terminal's press, so the tab it opens is chosen and takes the keyboard when the user waited.
+/// Specified: with a's agent terminal live and focused (the premise), the chord sends one `POST /api/sessions/a/tabs`
+/// and types nothing into the agent; once the reply names t1 and the row lists it, t1 is shown and a typed key reaches
+/// its stream.
 #[gpui::test]
 fn the_new_terminal_tab_chord_opens_a_tab_from_a_focused_terminal(cx: &mut TestAppContext) {
     let mut window = open(cx, snapshot(&[]));
@@ -3983,7 +3981,7 @@ fn the_new_terminal_tab_chord_opens_a_tab_from_a_focused_terminal(cx: &mut TestA
     assert!(window.typed_into(t1), "the new tab has focus");
 }
 
-/// The chord is New terminal's press, so it is refused where the button is (SPEC.md, "Lifecycle operations": an open
+/// The chord is New terminal's press, so it is refused where the button is (R-DEXZZ: an open
 /// lifecycle confirmation or a pending request refuses New terminal on that session), and silently, since a chord has
 /// no hover help to say why. A chord that slipped past would open a shell beside a Stop the user is about to confirm.
 /// Specified: with the header's Stop question open, the chord sends nothing and leaves the question open; with Skip
@@ -4023,7 +4021,7 @@ fn the_new_terminal_tab_chord_is_refused_where_new_terminal_is(cx: &mut TestAppC
     app.quit();
 }
 
-/// SPEC.md, "Session view": the close chord closes only the shown shell tab, through the ×'s own close, so it asks
+/// R-453WA: the close chord closes only the shown shell tab, through the ×'s own close, so it asks
 /// first under that × unless session confirmations are skipped, and never reaches the shell. A chord that asked
 /// somewhere else, or closed a tab other than the one on screen, would kill the wrong shell. Specified: with t1 and t2
 /// listed, t2 shown and its terminal live and focused, the chord opens one question, "Close Terminal 2?", hung under
@@ -4072,7 +4070,7 @@ fn the_close_chord_asks_under_the_shown_tabs_close_and_enter_closes_it(cx: &mut 
     assert_eq!(deleted(&mut window.helm), ["t2"]);
 }
 
-/// With Skip session confirmations on, a × closes its tab at once (SPEC.md: the switch skips "terminal-tab Close"), and
+/// With Skip session confirmations on, a × closes its tab at once (R-CR7XB: the switch skips "terminal-tab Close"), and
 /// the chord is that ×'s press, so it does too. Specified: with the switch on and t1 shown, the chord sends one
 /// `DELETE /api/sessions/a/tabs/t1` and draws no question.
 #[gpui::test]
@@ -4140,7 +4138,7 @@ fn the_close_chord_scrolls_an_off_screen_tab_into_view_before_asking(cx: &mut Te
 }
 
 /// On the main terminal there is no shell tab to close, and the close action must do nothing rather than reach for
-/// some other tab or the session (SPEC.md, "Session view": Ctrl+Shift+W is a no-op on the main tab). Dispatched as the
+/// some other tab or the session (R-XEHXG: Ctrl+Shift+W is a no-op on the main tab). Dispatched as the
 /// action rather than typed, so the Linux rule is checked whichever build runs it. Specified: with t1 listed and the
 /// agent terminal shown, Close terminal tab draws no question and sends no request.
 #[gpui::test]
@@ -4158,7 +4156,7 @@ fn close_terminal_tab_on_the_main_terminal_does_nothing(cx: &mut TestAppContext)
     assert!(window.helm.commands().is_empty(), "nothing sent");
 }
 
-/// The Delete shortcut per platform (SPEC.md, "Session view" and "Desktop window chrome"): on a Mac, Cmd+W closes the
+/// The Delete shortcut per platform (R-453WA, R-X3S14): on a Mac, Cmd+W closes the
 /// shown shell tab as a terminal emulator's does, and deletes the session only from its main terminal; on Linux the
 /// Delete chord is Ctrl+Shift+Backspace, which deletes whatever is shown, since Ctrl+Shift+W closes tabs there. Driven
 /// through the main view's own entry point with each platform named, so a Linux run checks the Mac's rule too.
@@ -4219,8 +4217,8 @@ fn the_delete_shortcut_closes_the_shown_tab_on_a_mac_and_deletes_elsewhere(
 }
 
 /// New terminal names its shortcut in its hover help, as the header's Delete does, so a mouse user learns the chord
-/// without opening the Keyboard shortcuts dialog (SPEC.md, "Session view": "its tooltip names the chord"). Specified:
-/// New terminal's help ends with this build's New terminal tab shortcut in parentheses.
+/// without opening the Keyboard shortcuts dialog (R-C1C20: "New terminal's tooltip names the chord"). Specified: New
+/// terminal's help ends with this build's New terminal tab shortcut in parentheses.
 #[gpui::test]
 fn new_terminal_names_its_shortcut(cx: &mut TestAppContext) {
     let window = open(cx, snapshot(&[]));
@@ -4241,8 +4239,8 @@ fn new_terminal_names_its_shortcut(cx: &mut TestAppContext) {
 }
 
 /// A double tap of a Mac's Cmd+W on a shell tab must not reach the session: with session confirmations skipped the
-/// first press closes the tab at once, and if the second fell through to Delete it would end the session too (SPEC.md,
-/// "Session view": with a shell tab shown whose close is already in flight, Cmd+W does nothing). Specified: with the
+/// first press closes the tab at once, and if the second fell through to Delete it would end the session too (R-XEHXG:
+/// with a shell tab shown whose close is already in flight, Cmd+W does nothing). Specified: with the
 /// switch on and t1 shown, the Mac's Delete shortcut sends `DELETE /api/sessions/a/tabs/t1` and is left unanswered; a
 /// second press then sends nothing and draws no question.
 #[gpui::test]
@@ -4329,7 +4327,7 @@ fn a_held_new_terminal_tab_chord_opens_one_tab(cx: &mut TestAppContext) {
     );
 }
 
-/// While a card covers the terminals the strip is inert and takes no presses (SPEC.md: a terminal "keeps its last
+/// While a card covers the terminals the strip is inert and takes no presses (R-WHJ9X: a terminal "keeps its last
 /// screen and tab strip dimmed and inert beneath the card"), so its shortcuts must not act on it either: the new-tab
 /// chord does nothing, and a Mac's Cmd+W, with no tab it could close, deletes as it does from the main terminal.
 /// Specified: with t1 shown and the set made inert, as the unavailable card makes it, the new-tab chord sends nothing,

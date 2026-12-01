@@ -120,7 +120,7 @@ def crate_depth(parts):
     """Count the path components that name a crate directory: `crates/<name>`, or `crates/gui/<name>`.
 
     The GUI crates live one level deeper, under `crates/gui/`, so that their own `clippy.toml` scopes the GUI lint
-    bans to them (SPEC_impl.md, "GUI architecture"). Every other crate sits directly under `crates/`.
+    bans to them (R-Z4SXM, R-WRGZB). Every other crate sits directly under `crates/`.
     """
     return 3 if tuple(parts[:2]) == ('crates', 'gui') else 2
 

@@ -1,9 +1,9 @@
 //! A session's manual Mark read and Mark unread: the item in its row's menu, the click on its status dot, the request
 //! both send, and what a refusal leaves on the row.
 //!
-//! SPEC.md, "Status" and "Session list". Ported from the old app's `list/row.rs` (`offers_mark_seen`, the item's label
-//! and value, the dot's click through `StatusBadgeView` in `status.rs`), `list/view.rs` (`on_mark_seen`,
-//! `seen_toggle_report`) and `api.rs` (`mark_seen`) at the reference commit. Here's the TLDR of the rules:
+//! R-X848T and R-G6GBH. Ported from the old app's `list/row.rs` (`offers_mark_seen`, the item's label and value, the
+//! dot's click through `StatusBadgeView` in `status.rs`), `list/view.rs` (`on_mark_seen`, `seen_toggle_report`) and
+//! `api.rs` (`mark_seen`) at the reference commit. Here's the TLDR of the rules:
 //!
 //! - **Offered on a live row.** Running, waiting or idle, never on an ended or unclassified one, which has no dot and
 //!   no seen state worth toggling. A row on an unreachable host still offers it, as in the old app: the helm keeps seen
@@ -18,7 +18,7 @@
 //!   costs the session's other actions). Nothing is shown in advance: the dot changes when the helm pushes the row with
 //!   its new stamp, which it does before it replies.
 //! - **A refusal shows on the row** under the action's name, until the session's next operation starts
-//!   ([`super::outcome`]). Unlike a failed automatic mark, which is only logged (SPEC.md, "Errors and diagnostics"), the
+//!   ([`super::outcome`]). Unlike a failed automatic mark, which is only logged (R-M47XV), the
 //!   user asked for this one, so losing it silently would look like it worked.
 //! - **The item closes the menu; the dot is a pointer shortcut** ([`MarkToggle`] says how it keeps its click from the
 //!   row), named by its action and its session, since every live row has one. The menu item is the keyboard path.

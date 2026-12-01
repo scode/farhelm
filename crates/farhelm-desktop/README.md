@@ -33,9 +33,8 @@ directory of its own instead of the installed app's. Its header has the details.
 Only the Mac app is released. A release builds it with cargo, through `scripts/build-desktop-binary.sh`, which is the
 build command of the generic dist package `packaging/farhelm-desktop/dist.toml`: the script refuses a binary that must
 not ship and stages the one it accepts with the app icon, which the archive needs and the cargo package alone would not
-ship. The cargo package here is marked `dist = false` so the two descriptions cannot both produce an asset
-(SPEC_impl.md, "Native app packaging", has why). On Linux the app is run from a build like the ones above (SPEC.md,
-"Installation and updates").
+ship. The cargo package here is marked `dist = false` so the two descriptions cannot both produce an asset (R-G02WQ has
+why). On Linux the app is run from a build like the ones above (R-8QWNH).
 
 ## Environment overrides
 
@@ -48,7 +47,7 @@ ship. The cargo package here is marked `dist = false` so the two descriptions ca
 - `FARHELM_DESKTOP_UPDATE_LATEST` — `v<version>` of a stable release for the installed Mac app's updater to treat as
   latest, for the release test in `releasing/mac-vm-test/`. An invalid or empty value fails every check without asking
   `/latest`; the real download origin and verification remain unchanged. Restart to update removes it from the relaunch
-  helper's environment (SPEC_impl.md, "The desktop app's updater").
+  helper's environment (R-EDQ5V).
 - `FARHELM_RELEASE_BUILD` — read when the crates COMPILE, not when the app runs. Set and not empty, it marks a release
   build, whose embedded helm downloads host payloads from its own version's release by default
   (`crates/farhelm-helm/build.rs`); without it the helm has no payloads unless `FARHELM_HELM_PAYLOAD_DIR` names some.

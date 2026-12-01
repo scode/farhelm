@@ -293,7 +293,7 @@ impl Policy {
     /// stays waiting sends no further change hint, so without a refresh at
     /// this moment the alert would wait for the next backstop poll, which is
     /// thirty seconds apart (`manager::REFRESH_INTERVAL`) and would break
-    /// SPEC.md's three seconds. The host loop sleeps until this deadline and
+    /// R-5M4P1's three seconds. The host loop sleeps until this deadline and
     /// then refreshes like the poll does; the refresh's observation is still
     /// what sends the alert.
     pub(crate) fn next_deadline(&self) -> Option<Instant> {
@@ -511,7 +511,7 @@ const RECORD_HORIZON: Duration = Duration::from_secs(60 * 60);
 const RECORDS_PRUNE_AT: usize = 256;
 
 /// The grace period's state, shared between the sender task and every caller that reports attention or withdraws an
-/// alert (SPEC.md, "Ntfy alerts"): the alerts held until they are due, and when each session's alerts were last
+/// alert (R-8XZ82): the alerts held until they are due, and when each session's alerts were last
 /// withdrawn.
 ///
 /// A pure state machine over injected times, so its rules are tested without a clock or a server; [`Alerts`] reads
@@ -804,8 +804,8 @@ impl Alerts {
 
     /// Note that the user has just shown they are attending to `key`'s session: they switched to it, sent input to
     /// its terminal, or interacted with it while it was open in an active window (`crate::attention`). It is the one
-    /// place that per-session evidence reaches the alerts; window focus and activity elsewhere never do (SPEC.md,
-    /// "Ntfy alerts"). It withdraws the session's alerts, held or still in the queue, for anything that began up to
+    /// place that per-session evidence reaches the alerts; window focus and activity elsewhere never do (R-46MDH). It
+    /// withdraws the session's alerts, held or still in the queue, for anything that began up to
     /// now.
     ///
     /// Called on every counted terminal input frame, so it never waits: it takes a lock, touches two maps, and now and

@@ -153,9 +153,9 @@ fn a_concealed_program_link_keeps_ownership_over_a_printed_path() {
     );
 }
 
-/// Replaces "paths exclude diagnostic locations, prose punctuation, URLs and versions". The table pins SPEC.md's
-/// recognition boundaries: a `:line:column` suffix and sentence punctuation stay outside the link, and URLs, other
-/// schemes and versions never become paths, including a scheme-bearing chunk that brackets could otherwise split
+/// Replaces "paths exclude diagnostic locations, prose punctuation, URLs and versions". The table pins the recognition
+/// boundaries of R-57YR9 and R-N67K8: a `:line:column` suffix and sentence punctuation stay outside the link, and URLs,
+/// other schemes and versions never become paths, including a scheme-bearing chunk that brackets could otherwise split
 /// into a file-looking piece (`document.domain`).
 #[test]
 fn paths_exclude_diagnostic_locations_prose_punctuation_urls_and_versions() {
@@ -271,7 +271,7 @@ fn hyperlink(uri: &str) -> TerminalLink {
     link
 }
 
-/// Replaces "OSC allows web unchanged and decoded file paths only", whose file half SPEC.md withdrew: a program's
+/// Replaces "OSC allows web unchanged and decoded file paths only", whose file half R-017WP withdrew: a program's
 /// hyperlink that is not a web address is inert, `file://` included, so its target never reaches a file check or an
 /// opener. Specified: a web target stays web and names no file; every other target, the `file://` ones the old client
 /// decoded to a path among them, names no file and is no web target either. Each target is a real hyperlink's, read
@@ -658,7 +658,7 @@ fn paths_by_line(model: &GridModel, rows: u64) -> Vec<Vec<String>> {
     (0..rows).map(|line| paths(model, line)).collect()
 }
 
-/// SPEC.md: a printed path never includes a cell a program's hyperlink owns. Plain text right before an inert
+/// R-7RD79: a printed path never includes a cell a program's hyperlink owns. Plain text right before an inert
 /// hyperlink must not borrow its label: `/tmp/` printed before a `file://` hyperlink labelled `report.pdf` would
 /// otherwise offer `/tmp/report.pdf`, a file the program named only through the hyperlink it is no longer allowed to
 /// act on. Specified: with the label on the same row, across a soft wrap, or as a cut path's continuation, no path
@@ -728,7 +728,7 @@ fn plain_text_before_a_hyperlink_never_borrows_its_label_as_a_path() {
 }
 
 /// A cut path is joined across the padding after its head and the indentation before its tail, which are blanks a
-/// TUI left. A hyperlink's space is the program's text, not such a blank (SPEC.md: a hyperlink's cell never counts as
+/// TUI left. A hyperlink's space is the program's text, not such a blank (R-7RD79: a hyperlink's cell never counts as
 /// padding when a cut path is joined), so a join that skipped it would build a path across a hyperlink. Specified:
 /// a head `/tmp/head-` with four blank columns after it joins its tail `x.rs` (the premise), and with those four
 /// columns a hyperlink's spaces it does not; a tail indented by two blank columns joins, and indented by a

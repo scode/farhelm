@@ -1,6 +1,6 @@
 //! From a draft to a launch: whether it can launch, why not, and the request body it sends.
 //!
-//! SPEC.md, "Creation": "an incomplete attempt says why beside Launch, as does a refused Launch press, and the
+//! R-ZVB57: "an incomplete attempt says why beside Launch, as does a refused Launch press, and the
 //! greyed-out button's hover names what is missing". [`LaunchDraft::launch_refusal`] is that one reason, the first that
 //! applies in the old app's order (`LaunchPrerequisites::refusal` and the submit-time checks in `create_form.rs` at
 //! reference commit `24bc0580`), worded as it was. The launcher shows it as Launch's hover text while the draft cannot
@@ -13,11 +13,11 @@
 //! refuses is refused here for New, Clone and Replace with too (the old app left it to the helm, which refuses the same
 //! way), and Restart with's "launch settings changed" check is a reason like the others rather than a check made only
 //! at the press. A resumable host can accept the press. Its actual request body still needs the fresh connection
-//! that the launcher's wake obtains (SPEC.md, "Topology").
+//! that the launcher's wake obtains (R-MQ2SJ).
 //!
 //! The bodies are `farhelm_proto::session_requests`' types, built only from a draft that passes
 //! [`LaunchDraft::launch_refusal`]. What the old app's bodies carried for its retry keys is gone: the GUI sends none
-//! (SPEC.md, "Creation").
+//! (R-2DHS2).
 //!
 //! A launch into a new environment (New container, New sandbox) has no host yet: in place of the host's reasons it is
 //! checked against the pushed recipe catalog, the Tensorlake account the launcher read (a sandbox's API key and SSH
@@ -26,15 +26,15 @@
 //! place, first, where the old launcher checked them after the agent tab's reasons: a deliberate departure, so a draft
 //! that cannot name its environment says so before anything else. A managed checkout there needs only a chosen
 //! repository and no named conversation: the environment has no installation to verify and no folder to preview yet,
-//! and the helm takes the repository and naming intent until the new Farhelm connects (SPEC.md, "Managed checkouts": "A
-//! recipe-target environment launch is another exception"). It sends its own body to its own route
+//! and the helm takes the repository and naming intent until the new Farhelm connects (R-K1GXQ: "A recipe-target
+//! launch's recipe, place, repository and naming are accepted up front"). It sends its own body to its own route
 //! ([`LaunchDraft::environment_body`]), never the ordinary create, which would run it on an existing machine.
 //!
-//! A managed checkout launches only with a current preview of its folder in hand (SPEC.md, "Managed checkouts":
-//! "Before Launch becomes available, the composer shows the exact host and path"), which the view reads from the helm
-//! and passes in as [`Preview`]; the create then sends that preview back unchanged, so the helm can refuse it if the
-//! host's checkout folder changed since. Since the GUI sends no request keys, the old app's retained attempts for an
-//! ambiguous fresh-checkout create ("Retry reconciles the original request at this path") have no counterpart here.
+//! A managed checkout launches only with a current preview of its folder in hand (R-2FHV4: "Before Launch is available,
+//! the composer shows the exact host and path"), which the view reads from the helm and passes in as [`Preview`]; the
+//! create then sends that preview back unchanged, so the helm can refuse it if the host's checkout folder changed
+//! since. Since the GUI sends no request keys, the old app's retained attempts for an ambiguous fresh-checkout create
+//! ("Retry reconciles the original request at this path") have no counterpart here.
 
 use super::custom_registration::CustomRegistration;
 use farhelm_helm_client::Collections;
@@ -180,7 +180,7 @@ pub fn container_reason(host: &HostView) -> Option<String> {
 }
 
 /// Whether `host` can hold containers at all: the helm's own machine or an SSH host, never an environment's own host
-/// (SPEC.md: "an environment host cannot itself host containers"). The host kind's own answer, which Settings →
+/// (R-KKFCJ: "an environment host cannot itself host containers"). The host kind's own answer, which Settings →
 /// Containers lists its hosts by too ([`HostKind::holds_containers`]).
 pub fn is_container_host(host: &HostView) -> bool {
     HostKind::of(host).holds_containers()
@@ -385,8 +385,8 @@ impl LaunchDraft {
         self.named_start_error()
     }
 
-    /// Restart with's own reasons, after the ordinary ones (SPEC.md, "Restart with": the main action is "inactive
-    /// until a setting changes or a conversation selector is entered").
+    /// Restart with's own reasons, after the ordinary ones (R-RXD4A: the primary action is "inactive until a setting
+    /// changes or a conversation is entered").
     fn restart_refusal(&self, restart: &Restart, live: Option<&SessionLaunch>) -> Option<String> {
         let baseline = &restart.baseline;
         if self.requires_conversation() && self.active_conversation().is_none() {
@@ -621,9 +621,9 @@ impl LaunchDraft {
     }
 
     /// Whether the YOLO question's "Start guarded session instead" would still change anything: in Restart with, a
-    /// guarded launch equal to the stored one is no edit, and a restart then has nothing to send (SPEC.md, "Creation":
-    /// the guarded answer is offered "for Restart with only when the result still differs from the stored launch"; the
-    /// old draft's `restart_guarded_changes`). Every other mode starts something new, so the answer always changes it.
+    /// guarded launch equal to the stored one is no edit, and a restart then has nothing to send (R-F8ZQN: "Restart
+    /// with offers it only when the resulting draft still differs from the stored launch"; the old draft's
+    /// `restart_guarded_changes`). Every other mode starts something new, so the answer always changes it.
     pub fn guarded_still_changes(&self) -> bool {
         let Mode::RestartWith(restart) = &self.mode else {
             return true;
@@ -773,8 +773,8 @@ impl LaunchDraft {
     }
 
     /// Replace with's request (`POST /api/sessions/{id}/replace`): this draft's create, then the source's delete
-    /// under the precondition matching what the launcher showed about the source at the press (SPEC.md, "Replace
-    /// with": "its launch button is the confirmation of that delete").
+    /// under the precondition matching what the launcher showed about the source at the press (R-2PHC8: "Replace with's
+    /// launch button confirms the delete").
     pub fn replace_body(
         &self,
         target: Target<'_>,

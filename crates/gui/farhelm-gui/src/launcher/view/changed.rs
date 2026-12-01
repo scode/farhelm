@@ -1,5 +1,5 @@
 //! Restart with's "● Changed" markers: a line under each setting the user has edited away from the session's stored
-//! launch, so the launcher "shows the current settings and marks edited fields" (SPEC.md, "Restart with").
+//! launch, so the launcher "shows current settings, marks edited fields" (R-RXD4A).
 //!
 //! Ported from the old launcher's `changed_marker` (`launch_controls.rs`) and the command tab's markers
 //! (`list/create_form.rs`) at reference commit `24bc0580`, with its `.launch-composer-changed-marker` look: 12 pixels in

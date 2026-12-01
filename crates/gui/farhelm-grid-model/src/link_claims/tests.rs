@@ -1215,7 +1215,7 @@ fn invisible_characters_inside_an_address_still_warn() {
 /// `https://other.test/`. One case changed: a zero-width space just inside the bracket, before the scheme, used to
 /// warn even against the address it spells, because it stayed in the compared text and broke the parse. It is now
 /// outside the address, which then names exactly the destination: the screen shows the destination itself, so there is
-/// nothing to disguise (an accepted gap, SPEC.md), and it still warns against another site.
+/// nothing to disguise (an accepted gap, R-6KVKF), and it still warns against another site.
 #[test]
 fn characters_that_draw_nothing_beside_a_delimiter_do_not_hide_the_pair() {
     for label in [
@@ -1237,7 +1237,7 @@ fn characters_that_draw_nothing_beside_a_delimiter_do_not_hide_the_pair() {
 
 /// Split from the old check's "prose glued to an address keeps the ordinary disclosure", which these labels reversed:
 /// an address anywhere in a label is a claim, so prose, Markdown or a ticket number around one no longer makes the label
-/// descriptive (SPEC.md). Spec: each label warns against another site and is quiet against the address it names.
+/// descriptive (R-4880G). Spec: each label warns against another site and is quiet against the address it names.
 /// `javascript:alert(1)` mentions no web address and stays quiet as the control.
 #[test]
 fn prose_glued_to_an_address_is_compared_with_the_target() {

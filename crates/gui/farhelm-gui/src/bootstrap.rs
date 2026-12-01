@@ -1,6 +1,6 @@
 //! The bootstrap: install every piece of app-wide state, then open the main window.
 //!
-//! SPEC_impl.md, "Startup and quit: the bootstrap": one sequence installs all app-wide state before anything runs,
+//! R-TNE41: one sequence installs all app-wide state before anything runs,
 //! because GPUI panics when code reads a global that is not installed yet, and startup callbacks can fire earlier than
 //! one expects (another GPUI app aborted 176 ms after launch that way). Order matters here. In [`run`], before any of
 //! it, an agent build starts the test-automation bridge (so a run whose window fails to open can still be inspected),
@@ -53,13 +53,13 @@ use crate::{
 /// The smallest window the app supports, in logical pixels.
 ///
 /// The old app set no minimum; its reference screenshots show 716 by 560 as the smallest size at which the sidebar at
-/// its default width and the main pane's 320-pixel floor still fit side by side. 720 by 560 rounds that up. SPEC.md
+/// its default width and the main pane's 320-pixel floor still fit side by side. 720 by 560 rounds that up. R-A373P
 /// states the minimum.
 pub const MIN_WINDOW_SIZE: Size<gpui::Pixels> = size(px(720.), px(560.));
 
 /// The window's size on a first launch, before any saved frame exists, fitted to the display: the old app's safe
 /// fallback (`safe_fallback` in the desktop app's window state, 1100 by 760), which fits a 1440 by 900 display with room
-/// to spare. SPEC.md, "Desktop window chrome": a first launch opens at a safe size centered on a current display.
+/// to spare. R-PQG7D: a first launch opens at a safe size centered on a current display.
 pub const DEFAULT_WINDOW_SIZE: Size<gpui::Pixels> = size(px(1100.), px(760.));
 
 /// The window's title as the system shows it (window lists, the dock's window menu).
@@ -326,7 +326,7 @@ fn start(startup: Startup, cx: &mut App) -> anyhow::Result<AnyWindowHandle> {
         local_time::follow_platform(time_zone, cx);
     }
     // Headless Mutter reports every window inactive forever, and the bridge's runs are where an agent watches the app
-    // animate, so agent builds count windows as active (SPEC_impl.md, "GPUI cookbook").
+    // animate, so agent builds count windows as active (R-ARD2Y).
     #[cfg(feature = "agent")]
     ticker::set_active_override(Some(true), cx);
     desktop::keep_licenses(licenses, cx);

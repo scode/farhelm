@@ -1,8 +1,8 @@
 //! Tests of the window around a launch whose create is still out, in the real main view over the helm client's fake:
 //! the rest of the window keeps working, and what the reply then does respects what the user did meanwhile. Ported
 //! from the old app's `nonblocking-launch` spec at reference commit `24bc0580`, whose point was that a pending New is
-//! not a modal: SPEC.md, "Creation", has the launcher close while its create is out so the page is not isolated, and
-//! its reply "leaves focus, panels, menus and dialogs as the user left them" once they have moved on.
+//! not a modal: R-S5F31 and R-CQBAQ have the launcher close while its create is out so the page is not isolated, and
+//! R-PZA4M has its reply leave "focus, panels, menus and dialogs ... as the user left them" once they have moved on.
 //!
 //! Also here: a YOLO question for a launch the user moved on from, which waits behind its notice and, once answered,
 //! sends the same draft wherever the user went meanwhile.
@@ -103,7 +103,7 @@ fn the_window_keeps_working_while_a_create_is_out(cx: &mut TestAppContext) {
 /// meanwhile; the session it makes opens, since the answer was the user's last action (nonblocking-launch.spec's "a held
 /// YOLO refusal restores the modal question and retries the same draft" and "New opens after its YOLO answer when no
 /// later input intervenes"). Why: a question that opened by itself would take the keyboard from whatever the user went
-/// on to, and SPEC.md, "Creation", has a launch keep the destination it was submitted with. Specified: with a open and
+/// on to, and R-80E9X has a launch keep the destination it was submitted with. Specified: with a open and
 /// the YOLO-asserted create out, a click opens b, on host9; the helm's YOLO refusal then opens nothing and offers Open
 /// launcher, which brings the question back; "Start YOLO session anyway" sends one create whose body is the first one's
 /// with `confirm_yolo` set; its success as d opens d.

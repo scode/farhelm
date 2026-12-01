@@ -106,7 +106,7 @@ fn folders_are_each_parent_once() {
 }
 
 /// Why this matters: an entry's Delete removes a checkout permanently with no question, so it must select only the row
-/// pressed and only while the host's guards hold (SPEC.md: "unavailable under the same host-listing and operation
+/// pressed and only while the host's guards hold (R-HVZFM: "unavailable under the same host-listing and operation
 /// guards as bulk cleanup"), with the connection frozen so a reconnected host refuses it. Specified: a settled listing
 /// selects the one checkout on its connection; a diagnostic-only record, an absent ID and a removing row select
 /// nothing; a host being read, disconnected, busy with its own work or over the batch limit selects nothing.
@@ -154,11 +154,11 @@ fn an_entry_delete_selects_one_listed_checkout_only_under_the_hosts_guards() {
 }
 
 /// Why this matters: the rail notices panel's Retry now asks the host for another attempt on a checkout whose cleanup
-/// failed, and SPEC.md makes it "unavailable without a current connected host listing showing that same checkout
-/// stuck"; a Retry of a checkout the listing does not show stuck could remove one the user never saw fail. Specified: a
-/// capable listing (`reports_retired`) showing the checkout stuck selects it as an entry's Delete would; the same
-/// checkout not stuck, a listing that does not report retained removals, and the entry's own guards (a host being
-/// read) select nothing.
+/// failed, and R-8P5AM makes it "unavailable without a current connected listing showing that checkout stuck"; a
+/// Retry of a checkout the listing does not show stuck could remove one the user never saw fail. Specified: a capable
+/// listing (`reports_retired`) showing the checkout stuck selects it as an entry's Delete would; the same checkout not
+/// stuck, a listing that does not report retained removals, and the entry's own guards (a host being read) select
+/// nothing.
 #[test]
 fn retry_needs_a_capable_listing_showing_the_checkout_stuck() {
     let mut stuck = archive("a", None);
@@ -190,7 +190,7 @@ fn retry_needs_a_capable_listing_showing_the_checkout_stuck() {
 }
 
 /// Why this matters: the bulk deletes freeze exactly what the user is shown, and Delete all must neither wait on a
-/// host it cannot reach nor quietly leave out one it can (SPEC.md: "The global action skips unreachable hosts and
+/// host it cannot reach nor quietly leave out one it can (R-ADFJ2: "The global action skips unreachable hosts and
 /// waits until every reachable host can be read"). Specified: a host's batch holds its checkouts' and its diagnostics'
 /// IDs once each, on its connection, with its totals; Delete all takes one batch per reachable host holding something,
 /// in registry order, skipping an unreachable host and an empty one; it offers nothing while the registry is unread,
@@ -259,11 +259,11 @@ fn delete_all_batches_every_reachable_host_and_waits_on_any_unsettled_one() {
 }
 
 /// Why this matters: the question is the user's last look before work is lost for good, so it must name what goes,
-/// where, and how much, and warn about unchecked entries as the old band did (SPEC.md: "naming the confirmed hosts,
-/// checkout count and size, and warning that uncommitted or unpushed work is permanently lost"). Specified: the
-/// checkouts of two hosts are counted together with their partial size and both hosts named, escaped, then the
-/// warning; the unchecked entries name only the host that listed them; a batch of unchecked entries alone has no
-/// checkout lines.
+/// where, and how much, and warn about unchecked entries as the old band did (R-ADFJ2: "The question names the
+/// confirmed hosts, the checkout count and size, and warns that uncommitted or unpushed work is permanently lost").
+/// Specified: the checkouts of two hosts are counted together with their partial size and both hosts named, escaped,
+/// then the warning; the unchecked entries name only the host that listed them; a batch of unchecked entries alone has
+/// no checkout lines.
 #[test]
 fn the_confirmation_names_counts_size_and_hosts_and_warns() {
     let host = |id: i64, name: &str, checkouts: Vec<ArchivedCheckout>, issues| Batch {
@@ -322,8 +322,8 @@ fn the_confirmation_names_counts_size_and_hosts_and_warns() {
     assert_eq!(words(&only_unchecked).len(), 2);
 }
 
-/// Why this matters: a cleanup receipt is not proof the space is free (SPEC.md: "the row stays marked as removing until
-/// a later listing confirms it is gone"), while an older host hides accepted rows itself and keeps its existing
+/// Why this matters: a cleanup receipt is not proof the space is free (R-548ED: "the row stays marked removing until a
+/// later listing confirms it gone"), while an older host hides accepted rows itself and keeps its existing
 /// disappearance. Specified: on a capable host the accepted row stays, removing, with its failure cleared, and the host
 /// reports removal (which starts the rechecks), its neighbour untouched; on an older host the row goes and nothing is
 /// reported; either way the accepted ID's diagnostics go.
@@ -363,7 +363,7 @@ fn an_accepted_delete_keeps_a_capable_hosts_row_removing_until_a_later_listing()
     }
 }
 
-/// Why this matters: SPEC.md keeps refusals visible on the next opening, and the old dialog never let one checkout's
+/// Why this matters: R-WC0GZ keeps refusals visible on the next opening, and the old dialog never let one checkout's
 /// answer settle another's refusal (its test "deleting another trash entry preserves an earlier refusal"). Specified: a
 /// host's refusal for `a` is kept with its path; an unconfirmed answer for `b` is kept beside it; a cleanup report
 /// removing `c` leaves both; a second unconfirmed answer for `b` replaces the first; a report removing `b` settles
@@ -472,7 +472,7 @@ fn a_bulk_delete_answer_is_one_notice_that_later_reports_shrink() {
 }
 
 /// Why this matters: the button's name and help are all a user sees of the trash without opening it: what it holds,
-/// whether the count is complete, which hosts free space while the can is over (SPEC.md: "Its tooltip names the hosts
+/// whether the count is complete, which hosts free space while the can is over (R-G5X23: "Its tooltip names the hosts
 /// freeing space"), and that a refusal waits in the dialog ("the trash button's tooltip tells the user to open the trash
 /// to see why"). Specified: an empty settled trash and a full one read as in the old app; an unanswered host makes the
 /// count known only; a host freeing space is named, escaped, and an unreachable one never; a delete in flight alone

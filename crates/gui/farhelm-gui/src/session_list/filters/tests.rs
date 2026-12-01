@@ -143,9 +143,9 @@ fn the_segments_are_a_radio_group_with_the_old_words_and_the_chip_after_them(
     );
 }
 
-/// The helm replaces its whole query on every send (SPEC_impl.md, "The UI channel"), so a status sent without the host
+/// The helm replaces its whole query on every send (R-EJKGK), so a status sent without the host
 /// would silently widen the list to every host, and the other way round, and a send without the open session would
-/// stop the helm carrying it while a filter hides it; and SPEC.md wants the query sent at once and nothing sent for the
+/// stop the helm carrying it while a filter hides it; and R-Y45SE wants the query sent at once and nothing sent for the
 /// choice already in force. Specified, every body naming the open session a as `selected`: a click on Running sends
 /// `{"status": "running"}` and checks it before any reply; a second click sends nothing; host 3 then sends `{"host": 3,
 /// "status": "running"}`; Waiting and Idle each send host 3 with their word; Left on the focused Idle chooses Waiting
@@ -221,7 +221,7 @@ fn every_query_carries_both_the_host_and_the_status(cx: &mut TestAppContext) {
 
 // ---- The empty answer ----------------------------------------------------------------------------------------------
 
-/// SPEC.md: "An empty filtered list names its filters", in the old sentences, and offers a link for each filter it
+/// R-S7722: "An empty filtered list names its filters", in the old sentences, and offers a link for each filter it
 /// names, Show all hosts before Show all statuses; this is the old app's full table of complete empty answers. The
 /// empty fleet's own "No sessions" (All and All) is `an_empty_fleet_says_so_in_the_list_and_the_pane`'s. Specified, for
 /// each status and host chosen in turn and answered with an empty, complete listing: the sentence's accessible text and
@@ -299,7 +299,7 @@ fn every_empty_answer_names_its_filters_with_a_link_per_filter(cx: &mut TestAppC
 }
 
 /// Each link clears only its own filter (the old status spec: Show all statuses keeps the host, Show all hosts keeps
-/// the status), and both take away the control the user just used, so focus moves to the rail's All (SPEC.md); the
+/// the status), and both take away the control the user just used, so focus moves to the rail's All (R-P9JZX); the
 /// sentence keeps describing the answered query until the helm answers the new one. Specified (each body also naming
 /// the open session a): with host 3 and Waiting answered empty, Show all statuses sends `{"host": 3}`, leaves focus on
 /// All, checks All at once and keeps "No waiting sessions on <host 3>." until its empty answer, which reads "No
@@ -361,7 +361,7 @@ fn each_link_clears_its_own_filter_and_focuses_all(cx: &mut TestAppContext) {
     assert_eq!(label(&frame(cx), "filter-empty"), "No waiting sessions.");
 }
 
-/// SPEC.md: "a truncated listing keeps its qualified no-match message": a listing the helm's cap cut was not read to
+/// R-W4RZH: "a truncated listing keeps its qualified no-match message": a listing the helm's cap cut was not read to
 /// the end, so it cannot claim that no session matches. Specified: Waiting answered with a cut, empty listing (0 of 2
 /// matched, truncated) shows the sentence "No matches among the sessions that could be read — the list could not be
 /// read to the end" and no link, beside the count line's own warning.

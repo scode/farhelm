@@ -997,11 +997,10 @@ async fn assert_restart_refused(h: &Harness, id: &str) {
 /// session, reaches the helm carrying the parent's own stored launch, filled
 /// in by the supervisor in place of whatever the session sent.
 ///
-/// Why: inheritance now goes through the helm so the user is asked (SPEC.md,
-/// Agent-spawned sessions), and the card and the agent YOLO rule judge the
-/// launch the supervisor puts here. This drives the real relay hop at the
-/// process boundary, through a scripted owning helm, rather than trusting a
-/// request body built in a test.
+/// Why: inheritance now goes through the helm so the user is asked (R-RS4TZ),
+/// and the card and the agent YOLO rule judge the launch the supervisor puts
+/// here. This drives the real relay hop at the process boundary, through a
+/// scripted owning helm, rather than trusting a request body built in a test.
 #[farhelm_testtrace::test]
 async fn explicit_spawn_inheritance_relays_the_parents_stored_launch() {
     use farhelm_proto::launcher::{TemplateDestination, TemplateFields};
@@ -1108,7 +1107,7 @@ async fn explicit_spawn_inheritance_relays_the_parents_stored_launch() {
 ///
 /// Why: a session's spawns all go through the helm, which asks the user. A
 /// create a session could still have its own supervisor answer would be a
-/// spawn nobody was asked about (SPEC.md, Agent-spawned sessions).
+/// spawn nobody was asked about (R-RS4TZ).
 #[farhelm_testtrace::test]
 async fn restricted_raw_data_is_refused() {
     let h = harness().await;

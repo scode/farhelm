@@ -1,6 +1,6 @@
 //! The launcher's rules that both the desktop app and the helm apply: the model
 //! catalog's row type, how picking an agent type reconciles the choices made
-//! for another one, and launch templates (SPEC.md, Launch templates).
+//! for another one, and launch templates (`CONTRACT/templates.md`).
 //!
 //! These live in the wire crate rather than in either side because they must
 //! agree exactly. The desktop app applies a template through the launcher's own
@@ -130,9 +130,9 @@ fn effort_words(efforts: &[LaunchEffort]) -> String {
 }
 
 /// Move an agent launch's choices to another agent type without keeping
-/// values the new type cannot use (SPEC.md: "Replacing a harness clears
-/// incompatible choices and a YOLO permission that was the previous
-/// harness's default").
+/// values the new type cannot use (R-8RFZD: "Replacing a harness clears
+/// incompatible choices and a permission equal to the previous harness's
+/// default").
 ///
 /// A model is owned either by the release catalog or, for a custom id, by the
 /// agent type on which it was entered; the caller passes that ownership so a
@@ -289,7 +289,7 @@ where
     Option::<T>::deserialize(deserializer).map(Some)
 }
 
-/// What a template sets: every launcher field, each optional (SPEC.md: "A
+/// What a template sets: every launcher field, each optional (R-RP52A: "A
 /// template may set any launcher field").
 ///
 /// A field left out keeps whatever the launcher already holds, which is what
@@ -502,7 +502,7 @@ impl TemplateFields {
 pub const TEMPLATE_NAME_CAP: usize = 128;
 
 /// The most a template's fields may hold, as JSON, matching the 64 KiB a
-/// create's fields are held to (SPEC.md, Creation): a template is applied
+/// create's fields are held to (R-34SJ0): a template is applied
 /// into exactly those fields.
 pub const TEMPLATE_FIELDS_CAP: usize = 64 * 1024;
 
@@ -561,7 +561,7 @@ pub fn check_new_template_name(name: &str) -> Result<(), String> {
 /// Session names and commands cannot contain controls or invisible formatting
 /// characters: the single-line editor cannot show or preserve them. Every save path shares
 /// this check; applying an already stored template does not run it, so legacy
-/// values remain usable until the user edits the template (SPEC.md).
+/// values remain usable until the user edits the template (R-GAE06).
 /// Initial prompts have their own multiline contract: newline and tab remain
 /// literal message data, while other controls are refused.
 /// Names must also survive use as a URL segment: `.` and `..` navigate instead
@@ -716,8 +716,8 @@ mod custom_effort_tests {
 
 /// Everything the launcher holds, as templates read and edit it.
 ///
-/// The agent type is the one field the two launch kinds share (SPEC.md,
-/// Concepts): `harness` is the agent launch's, `command_agent` the command
+/// The agent type is the one field the two launch kinds share (R-QH23V,
+/// R-A5AER): `harness` is the agent launch's, `command_agent` the command
 /// launch's declared type, and a template's `agent` field sets whichever the
 /// active kind uses.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -800,8 +800,8 @@ pub struct TemplateContext<'a> {
     pub host_fixed: bool,
 }
 
-/// Why a template was not applied, naming the field (SPEC.md: "refused with
-/// a message naming the field, and nothing from it is applied").
+/// Why a template was not applied, naming the field (R-94924: "refused
+/// naming the field and applies nothing").
 /// Display owns the sentence's opening; field and reason complete that sentence
 /// and retain their own spelling, as does the user-supplied template name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -830,7 +830,7 @@ fn harness_word(harness: LaunchHarness) -> String {
     }
 }
 
-/// Apply one template to the launcher, all or nothing, in SPEC.md's fixed
+/// Apply one template to the launcher, all or nothing, in R-DSP39's fixed
 /// order: launch kind first, then agent type, then every other field.
 ///
 /// Choosing an agent type on the agent launch kind reconciles the choices
@@ -989,7 +989,7 @@ pub fn apply_template(
             ));
         }
         // With no agent type chosen, match the catalog spelling exactly, as
-        // typing the model by hand does (SPEC.md: "a bare `gpt-6-luna` picks
+        // typing the model by hand does (R-98DHP: "a bare `gpt-6-luna` picks
         // Codex"). OpenCode's bare-name shorthand applies only after choosing
         // OpenCode; counting it here would make that Codex model ambiguous.
         if next.harness.is_none()
@@ -1234,7 +1234,7 @@ pub fn apply_template(
 }
 
 /// Apply templates one after another, each to the result of the last, so
-/// later ones win where they overlap (SPEC.md: templates stack). The first
+/// later ones win where they overlap (R-GGHZ4: templates stack). The first
 /// refusal stops the whole sequence with nothing applied.
 pub fn apply_templates<'t>(
     state: &LauncherState,
@@ -2050,7 +2050,7 @@ mod tests {
         }
     }
 
-    /// Spec: a template applies in SPEC.md's fixed order (launch kind, then
+    /// Spec: a template applies in R-DSP39's fixed order (launch kind, then
     /// agent type, then the rest), and choosing an agent type on the agent
     /// kind clears the choices the new type cannot use, exactly as picking
     /// it by hand does; on the command kind the agent type is the declared
@@ -2058,7 +2058,7 @@ mod tests {
     ///
     /// Why: the order is what makes a template that sets both a kind and an
     /// agent type mean the same thing however its fields are listed, and
-    /// "exactly as by hand" is SPEC.md's whole definition of applying one.
+    /// "exactly as by hand" is R-VBXRE's whole definition of applying one.
     #[test]
     fn a_template_applies_kind_then_agent_type_then_the_rest() {
         let catalog = catalog();
@@ -2144,7 +2144,7 @@ mod tests {
     /// resets a choice to the agent type's default.
     ///
     /// Why: stacking (`my-codex` then `myproject-webbuilder`) is the use
-    /// SPEC.md names, and absent versus `null` is the only way a template
+    /// R-GGHZ4 names, and absent versus `null` is the only way a template
     /// can either leave a model alone or reset it.
     #[test]
     fn templates_stack_and_null_resets_a_choice() {
@@ -2306,7 +2306,7 @@ mod tests {
     /// an effort or permission the type does not offer, a host the dialog
     /// holds fixed, and a host no known install has.
     ///
-    /// Why: SPEC.md makes application all or nothing, so the caller keeps
+    /// Why: R-94924 makes application all or nothing, so the caller keeps
     /// its launcher exactly as it was on any refusal; and naming the field is
     /// how the user knows which part of the template to fix.
     #[test]
@@ -2429,7 +2429,7 @@ mod tests {
     /// when another type accepts that spelling as a shorthand.
     ///
     /// Why: the helm applies templates with this function for the agent CLI,
-    /// and SPEC.md requires a template to have exactly the effects of the
+    /// and R-VBXRE requires a template to have exactly the effects of the
     /// same edits by hand, so every reconciliation the launcher runs on those
     /// edits must run here too, or the CLI would build a launch the GUI never
     /// could.

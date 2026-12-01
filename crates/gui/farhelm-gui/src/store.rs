@@ -1,6 +1,6 @@
 //! The store: the GUI's one copy of what the helm pushed, fed only by the UI channel.
 //!
-//! SPEC_impl.md, "The store, and how views redraw". Views reach the store through [`crate::session::current_store`]
+//! R-H800G and R-NY4Y2. Views reach the store through [`crate::session::current_store`]
 //! when they draw, read pushed state with [`HelmStore::collections`], and never keep a copy of an entry. GPUI redraws a
 //! window when an entity its last frame read notifies, but it cannot see a copied value, so a copy goes stale the
 //! moment the helm changes the entry, silently. Changes reach the store only through the UI-session owner
@@ -11,7 +11,7 @@
 //! and replays without reading it, so a cached view built over one session's store would go on showing that store
 //! after a reset retired it. A cached view over pushed state must be built per UI session and dropped with it. The
 //! session list, the first list over the store, was expected to settle how, but is drawn uncached instead (the
-//! foundations owner's decision of 2026-11-14): SPEC.md's fleet is tens of sessions, so redrawing the whole list on a
+//! foundations owner's decision of 2026-11-14): R-H5R6G's fleet is tens of sessions, so redrawing the whole list on a
 //! change costs little, and how to cache a view over pushed state is settled when profiling at the listing cap asks for
 //! it. A cached view's state per UI session would live in [`crate::session::PerSession`].
 //!

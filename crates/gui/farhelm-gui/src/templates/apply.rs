@@ -1,9 +1,9 @@
 //! Applying launch templates to the session launcher's draft.
 //!
-//! SPEC.md, "Launch templates": applying a template "makes the edits it contains, in the same way and with the same
+//! R-VBXRE and R-DSP39: applying a template "makes the edits it contains, in the same way and with the same
 //! effects as making them by hand", launch kind first, then agent type, then every other field, and a template that
-//! does not apply is "refused with a message naming the field, and nothing from it is applied". SPEC_impl.md, "Launch
-//! templates", says how: remove the assignments that repeat what the launcher's mode holds fixed, fold the templates
+//! does not apply is "refused with a message naming the field, and nothing from it is applied" (R-94924). R-XWHTV
+//! and R-P14BV say how: remove the assignments that repeat what the launcher's mode holds fixed, fold the templates
 //! with the shared `farhelm_proto::launcher::apply_template` on a snapshot of the launcher (so a refusal changes
 //! nothing), then replay the exact cleaned templates the fold accepted through the launcher's own edit methods. The
 //! replay is what makes remembered wrapper prefixes, the folder re-seed on a host change and every other side effect
@@ -12,7 +12,7 @@
 //! Here's the TLDR of the shape:
 //!
 //! - [`snapshot`] reads a [`LaunchDraft`] as the shared [`LauncherState`]. It is the one reader: Save as template
-//!   captures the launcher through it too (SPEC_impl.md: the panel "shares the snapshot reader used for application").
+//!   captures the launcher through it too (R-PQZPJ: the panel "shares the snapshot reader used for application").
 //! - [`apply`] takes one batch (one `tl:` pick, one shortcut press, one completed sequence) and applies all of it or
 //!   none of it. The fold decides; the replay only repeats what the fold accepted.
 //! - The few things that have no hand edit are set directly: the session name's kind, a retired container choice's
@@ -33,11 +33,11 @@
 //!
 //! An environment placement (a recipe and place, or a legacy recipe alone, which means that recipe on the Tensorlake
 //! account) is checked against the store's recipe catalog ([`Context::known_recipes`]) and the registered hosts;
-//! SPEC.md, "Creation": "Missing recipes or removed place hosts make that placement inapplicable". It is replayed
-//! through the draft's Runs on edits (`LaunchDraft::choose_runs_on`, `choose_recipe` and `choose_container_host`), the
-//! ones the launcher's Runs on switch and its Recipe and Container host selects make, folder `~` included. The
-//! snapshot reports the draft's target and no host while one is set, as the old `launcher_snapshot` did, so the host
-//! the Host row keeps underneath a new environment is never captured.
+//! R-RHA5A: "a missing recipe or removed place host makes that placement inapplicable". It is replayed through the
+//! draft's Runs on edits (`LaunchDraft::choose_runs_on`, `choose_recipe` and `choose_container_host`), the ones the
+//! launcher's Runs on switch and its Recipe and Container host selects make, folder `~` included. The snapshot reports
+//! the draft's target and no host while one is set, as the old `launcher_snapshot` did, so the host the Host row keeps
+//! underneath a new environment is never captured.
 
 use farhelm_proto::launcher::{
     LaunchTemplate, LauncherKind, LauncherState, TemplateContext, TemplateDestination,
@@ -80,7 +80,7 @@ pub struct Context<'a> {
 /// The install identity a host row can be matched by, or `None` when it has no usable one.
 ///
 /// A row in the identity-mismatch phase is excluded: there its recorded identity is the predecessor's while the row
-/// reaches a different install, so matching it would aim a template at the successor, which SPEC.md rules out ("a
+/// reaches a different install, so matching it would aim a template at the successor, which R-N5PTQ rules out ("a
 /// registry row retargeted to another install makes the template's host field inapplicable"). The old app's
 /// `template_host` made the same exclusion, as the create default does.
 pub fn install_identity(host: &HostView) -> Option<&str> {
@@ -97,8 +97,8 @@ pub fn install_identity(host: &HostView) -> Option<&str> {
 ///
 /// The name is the one a template saves: a name a template set (a base or a fixed name) as it was written, and any
 /// other name as the session would get it. So a template base is never the number a managed checkout moved it to
-/// (SPEC.md, "Launch templates": "A template base is saved as its original text, never the numbered name displayed by
-/// the launcher"), which Save as template relies on. This is the old app's `launcher_snapshot` rule.
+/// (R-XHRZ4: "a base is saved as its original text, never the numbered name"), which Save as template relies on. This
+/// is the old app's `launcher_snapshot` rule.
 ///
 /// Text that does not parse (custom flags or a wrapper prefix being typed) is left out rather than guessed at; the
 /// launcher refuses to launch with it anyway. The initial prompt is the one the launch would send, so a dormant prompt
@@ -190,9 +190,9 @@ pub struct Applied {
 /// shows for it. On a refusal the draft is untouched and the error is the sentence the launcher shows where it shows a
 /// `tl:` refusal; the first refusal in template order wins.
 ///
-/// The escalation banner is judged once per batch (SPEC_impl.md, "Launch templates"): the draft right after the batch's
+/// The escalation banner is judged once per batch (R-4XYRN): the draft right after the batch's
 /// last agent switch is compared with the draft from before the batch, and nothing is raised when the template that
-/// made that switch chose the permission itself, since a permission a template sets is a direct choice and SPEC.md
+/// made that switch chose the permission itself, since a permission a template sets is a direct choice and R-5RZZ4
 /// says "Choosing a permission directly never triggers it" (the old app's `automatic_permission`). Edits after the last
 /// switch do not count: a later template's permission is a direct choice too, not the switch's doing. The old app
 /// judged each template of a press separately, from the draft before that template, so the two can differ when earlier
@@ -312,7 +312,7 @@ fn check(
     let mut cleaned = Vec::with_capacity(templates.len());
     for template in templates {
         let mut template = template.clone();
-        // A workspace-trust field from an older template is ignored when applied (SPEC.md, "Launch templates").
+        // A workspace-trust field from an older template is ignored when applied (R-5YPHQ).
         template.fields.workspace_trust = None;
         remove_held(&mut template.fields, &held, draft);
         if let Some(refusal) = restart_refusal(draft, &template) {
@@ -366,13 +366,13 @@ fn repository_refusal(error: &RepoError) -> &'static str {
     }
 }
 
-/// Remove the assignments that repeat a value the mode holds fixed, so they apply as nothing (SPEC.md, "Restart
-/// with": "Templates and template shortcuts may repeat a held value as a no-op"; "A template containing only equal
-/// held values applies silently as nothing").
+/// Remove the assignments that repeat a value the mode holds fixed, so they apply as nothing (R-JCMPE: "Templates and
+/// template shortcuts may repeat a held value as a no-op"; "A template holding only equal held values applies silently
+/// as nothing").
 ///
 /// They must be gone before the fold and before the replay alike: choosing even the same agent type again reconciles
 /// the agent choices (which can clear a model, an effort or a historical unset permission), and choosing the host again
-/// would re-seed placement. Equality follows SPEC_impl.md: the host by its usable recorded install identity, the
+/// would re-seed placement. Equality follows R-XWHTV: the host by its usable recorded install identity, the
 /// folder by its text ignoring trailing slashes (never expanded or resolved, since the GUI cannot resolve a remote
 /// path), the name by its raw bytes, removed together with its kind. A held assignment that differs is left for
 /// [`restart_refusal`] and the fold to refuse.
@@ -451,7 +451,7 @@ pub(super) fn held_refusal(
 }
 
 /// Replace with's refusal of a template that still sets a destination after [`remove_held`]: another folder or any
-/// repository. Replace with keeps the source's folder or checkout (SPEC.md, "Replace with"), and applying the rest of
+/// repository. Replace with keeps the source's folder or checkout (R-J31VM), and applying the rest of
 /// the template while dropping its destination would launch somewhere other than the template says. Restart with names
 /// the destination in [`restart_refusal`], which runs first.
 fn destination_refusal(draft: &LaunchDraft, template: &LaunchTemplate) -> Option<TemplateRefusal> {
@@ -464,11 +464,11 @@ fn destination_refusal(draft: &LaunchDraft, template: &LaunchTemplate) -> Option
     })
 }
 
-/// Restart with's refusal of a template that still sets a field the mode holds after [`remove_held`], naming the
-/// first such field in the old app's order. Clearing a command's resume choice is refused there too (SPEC.md,
-/// "Restart with": "Initial prompts and clearing a command's resume choice remain refused"). An environment placement
-/// is not named here, as the old app's `restart_template_refusal` did not name it: the shared fold refuses it under
-/// "host", since the mode holds the host (`TemplateContext::host_fixed`).
+/// Restart with's refusal of a template that still sets a field the mode holds after [`remove_held`], naming the first
+/// such field in the old app's order. Clearing a command's resume choice is refused there too (R-JCMPE: "Initial
+/// prompts, and clearing a command's resume choice, remain refused"). An environment placement is not named here, as
+/// the old app's `restart_template_refusal` did not name it: the shared fold refuses it under "host", since the mode
+/// holds the host (`TemplateContext::host_fixed`).
 fn restart_refusal(draft: &LaunchDraft, template: &LaunchTemplate) -> Option<TemplateRefusal> {
     if !matches!(draft.mode, Mode::RestartWith(_)) {
         return None;
@@ -500,7 +500,7 @@ fn restart_refusal(draft: &LaunchDraft, template: &LaunchTemplate) -> Option<Tem
     })
 }
 
-/// Make one cleaned template's edits through the draft's hand-edit methods, in SPEC.md's order. `applied` is the
+/// Make one cleaned template's edits through the draft's hand-edit methods, in R-DSP39's order. `applied` is the
 /// fold's state after this template, which says what the draft alone cannot: which agent type a model belongs to,
 /// whether it is a custom id, and the name's kind. `repository` is the template's repository destination as `check`
 /// parsed it. `notice` is [`Applied::notice`] so far: each edit that reports a notice replaces it, and choosing the

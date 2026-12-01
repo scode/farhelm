@@ -3668,7 +3668,7 @@ async fn a_grid_attach_to_a_placeholder_is_refused_until_a_runtime_replaces_it()
 
 /// A takeover displaces a host agent's grid attachment like any other.
 ///
-/// Why: SPEC.md's one-viewer-per-session rule holds; a second view's attach to a host agent
+/// Why: R-CQ5K5's one-viewer-per-session rule holds; a second view's attach to a host agent
 /// must take it from the first, which is told so. Spec: a grid attach under lease `a` and
 /// then one under lease `b` ends the first channel with a takeover detach, while the second
 /// catches up as usual. (A session whose tabs are hosts as well, which the takeover must
@@ -5079,7 +5079,7 @@ async fn a_restart_without_consent_touches_no_program_of_a_working_host_agent() 
 /// the settle so that a refusal touches nothing, but the settle can wait
 /// seconds on an earlier start's first stage, and the agent's input is not
 /// held by the lifecycle claim: an agent idle at the first reading and
-/// working by the stop would be stopped without the consent SPEC.md
+/// working by the stop would be stopped without the consent R-ZHVGQ
 /// requires. Spec: the session of [`host_agent_with_an_earlier_start`],
 /// reading idle, whose earlier launch record names a first stage that
 /// still runs; while the settle waits for that first stage (its waiting

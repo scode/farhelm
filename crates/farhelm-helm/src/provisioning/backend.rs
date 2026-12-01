@@ -246,7 +246,7 @@ pub(crate) enum ReachOutcome {
 /// the state directory must stay outside it, which is also checked in the
 /// spelling from before normalization and by file identity
 /// ([`HostPath::under_removed`], which can only refuse). Aliases of other
-/// folders remain distinct, per SPEC.md's narrow uninstall exception.
+/// folders remain distinct, per R-GKP1N's narrow uninstall exception.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct UninstallInspection {
     /// One entry per asked path, in the order asked.
@@ -3363,7 +3363,7 @@ impl ProvisioningBackend for SystemBackend {
         // report, yet `rm -rf` of the lib reaches the data. So
         // each path also reports whether a folder on its unnormalized
         // resolution's way to the root is -ef the folder to be removed. That
-        // identity only refuses (SPEC.md: uninstall "still refuses layouts it
+        // identity only refuses (R-GKP1N: uninstall "still refuses layouts it
         // cannot tell apart safely"); it never accepts.
         let mut script = format!("removed={}\n", shell_path(removed)?);
         script.push_str(UNINSTALL_CANONICAL_PATH_SH);
@@ -3525,10 +3525,10 @@ resolve() {
         //
         // Terminal hosts come first of those, through the installed
         // farhelm's `internal stop-terminal-hosts`, whose command line and
-        // the meaning of its exit status 0 every release keeps (SPEC_impl.md,
-        // "Terminal host"). That 0 is the only proof that every host is
-        // stopped, so any other status, 2 included (a farhelm from before the
-        // command), fails the step and leaves the host listed for a retry.
+        // the meaning of its exit status 0 every release keeps (R-MAH6H). That
+        // 0 is the only proof that every host is stopped, so any other status,
+        // 2 included (a farhelm from before the command), fails the step and
+        // leaves the host listed for a retry.
         // The command runs whenever the state directory has a `hosts`, of any
         // kind and whatever it holds: the command's contract has callers
         // decide by whether `hosts` exists and leaves judging its contents to
@@ -3923,10 +3923,10 @@ fn lower_hex(digest: &[u8]) -> String {
 /// The remote host's stderr from a degraded `loginctl enable-linger`, as the
 /// helm's log line carries it: escaped and bounded by [`peer_text`].
 ///
-/// The host is untrusted (SPEC.md's trust model), and the field is written
-/// with the Display formatter, which would pass terminal control sequences
-/// straight into the operator's terminal; SPEC_impl.md requires peer error
-/// text to be escaped wherever it is logged. A function of its own so the
+/// The host is untrusted (R-BN9KY), and the field is written with the
+/// Display formatter, which would pass terminal control sequences straight
+/// into the operator's terminal; peer error text is escaped wherever it is
+/// logged, as R-GZX6D has the host manager do. A function of its own so the
 /// escaping can be tested without capturing the log.
 pub(super) fn linger_log_stderr(stderr: &str) -> String {
     peer_text(stderr.trim())
@@ -3934,7 +3934,7 @@ pub(super) fn linger_log_stderr(stderr: &str) -> String {
 
 /// What a failed `loginctl enable-linger` means for the run.
 ///
-/// Linger is the optional step (SPEC.md Topology: an optional step that
+/// Linger is the optional step (R-23V6X: an optional step that
 /// cannot be done is reported and skipped), and it runs before an Update
 /// restarts the supervisor onto its new binary. So any failure of the remote
 /// command itself degrades the step, whatever loginctl said: a missing

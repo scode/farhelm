@@ -198,7 +198,7 @@ pub(crate) fn render_agent_reply(reply: &AgentReply) -> anyhow::Result<String> {
 
 /// A template row's SETS cell: each field the template sets, in the order
 /// a template applies them, with its value, except a command line or resume
-/// command, which is listed as set without its text (SPEC.md).
+/// command, which is listed as set without its text (R-W5QJT).
 ///
 /// Values are the spellings the CLI flags take (`--agent codex`,
 /// `--effort high`), so a row reads as the flags it stands for; a field the
@@ -588,8 +588,8 @@ mod tests {
     ///
     /// Why: this cell is the only place an agent reads what a template will
     /// do, including its YOLO answer, so a title like `x, yolo` must not
-    /// read as an assertion and a withheld command must not leak (SPEC.md:
-    /// "listed as set without their text").
+    /// read as an assertion and a withheld command must not leak (R-W5QJT:
+    /// command text "shows only as set").
     #[farhelm_testtrace::test]
     fn a_templates_sets_cell_reads_as_its_flags() {
         use farhelm_proto::launcher::{

@@ -155,7 +155,7 @@ fn one_controls_leave_never_hides_anothers_tooltip(cx: &mut TestAppContext) {
 }
 
 /// A tooltip closes when its control is gone, though no hover-leave ever fires for a control that simply stops being
-/// drawn (a dialog closing on Enter, a deleted row). SPEC_impl.md: an overlay closes when its subject is gone.
+/// drawn (a dialog closing on Enter, a deleted row). R-SH3DN: an overlay closes when its subject is gone.
 #[gpui::test]
 fn a_tooltip_closes_when_its_control_is_no_longer_drawn(cx: &mut TestAppContext) {
     let shown = Rc::new(Cell::new(true));
@@ -575,7 +575,7 @@ fn moving_inside_a_control_while_its_help_waits_starts_the_wait_again(cx: &mut T
 }
 
 /// Why this matters: the old app placed ordinary help against its control, and below it with a gap that clears the
-/// pointer's body when there is no room above (SPEC.md's tooltip coverage: the version at the top edge gets its
+/// pointer's body when there is no room above (R-RKT1Z: the version at the top edge gets its
 /// tooltip below, clear of the cursor). Help placed from the pointer instead lands wherever the pointer stopped, at the
 /// top edge right under the cursor. Centering above a control with room is pinned by the beside tests' no-edge case.
 ///
@@ -687,7 +687,7 @@ const SPOOFED_HOST: &str = "a\u{202E}<b>\n";
 /// [`SPOOFED_HOST`] as host text shows it: hidden characters escaped, the markup-like text left as the letters it is.
 const SPOOFED_HOST_SHOWN: &str = "a<U+202E><b><U+000A>";
 
-/// Hover help may name a host value (the agent mark's, the permission shield's), and SPEC.md wants every host value the
+/// Hover help may name a host value (the agent mark's, the permission shield's), and R-07RYQ wants every host value the
 /// GUI shows outside a terminal escaped, in accessible names too; a tooltip is the one surface the layer manager draws
 /// on its own, so without a host form there a view would have to format a raw value into help text. Specified: hovering
 /// a control whose help is a host sentence shows that help after the hover delay, drawn in the tooltip as one `Label`
@@ -768,10 +768,10 @@ fn help_naming_a_host_value_draws_it_escaped_in_the_tooltip(cx: &mut TestAppCont
     );
 }
 
-/// Paragraph help is the agent mark's and the permission shield's form (SPEC.md, "Session list"), whose whole text is
-/// also what a screen reader hears for those marks; a description that kept only the first paragraph would drop the
-/// permission's meaning and the stored command, and a tooltip that merged the paragraphs into one node would read as
-/// a run-on. How the paragraphs are laid out (wider, unclamped, a blank line apart) is pinned with the real text
+/// Paragraph help is the agent mark's and the permission shield's form (CONTRACT/session-status-row.md), whose whole
+/// text is also what a screen reader hears for those marks; a description that kept only the first paragraph would drop
+/// the permission's meaning and the stored command, and a tooltip that merged the paragraphs into one node would read
+/// as a run-on. How the paragraphs are laid out (wider, unclamped, a blank line apart) is pinned with the real text
 /// system in `layers/tooltip_tests.rs`. Specified: hovering a control whose help is `HoverHelp::paragraphs` shows,
 /// after the hover delay, every paragraph in the tooltip as a `Label` node of its own under its sentence's id, named
 /// with its host values escaped, in the order given; the tooltip's text and the control's description are every
@@ -868,7 +868,7 @@ fn key(cx: &mut VisualTestContext, chord: &str) {
     redraw(cx);
 }
 
-/// Why this matters: SPEC.md shows the session summary card "on keyboard focus too", and the old app showed every
+/// Why this matters: R-G2PSX shows the session summary card "on keyboard focus too", and the old app showed every
 /// focus-visible control's help, so a keyboard user learns what a control does; a click focusing a control is not that
 /// (pointer focus is not `:focus-visible`), and help popping up after every click would cover what was clicked.
 ///

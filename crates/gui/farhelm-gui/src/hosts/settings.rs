@@ -1,8 +1,9 @@
 //! The host settings dialog: one host's connection, identity mark, checkout folder and permissions, opened from its
 //! actions menu.
 //!
-//! SPEC.md, "Topology" (every host's settings dialog, its destination, alias, identity appearance and Checkouts
-//! section), "Managed checkouts" (a host's own checkout folder) and "Agent-spawned sessions" (the Permissions section).
+//! R-G8CKR and R-MQYRV (every host's settings dialog, its destination, alias, identity appearance and Checkouts
+//! section), `CONTRACT/checkouts.md` (a host's own checkout folder) and `CONTRACT/agent-cli-approvals.md` (the
+//! Permissions section).
 //! Ported from the old app's `hosts/settings_dialog.rs` (`HostSettingsDialog`, `HostDialogHeader`), its
 //! `HostDestinationForm` and the settings handlers in `hosts.rs`, and the stylesheet's `.host-settings-*` rules, at
 //! reference commit `24bc0580`. Here's the TLDR of its rules:
@@ -36,7 +37,7 @@
 //!   folder included, which admits one request at a time: a press while another save on this host is in flight sends
 //!   nothing, whichever control it is on, and a line beside that control says so ([`Refused`]). A switch or a choice
 //!   shows the value being saved only while its save is in flight and the stored value otherwise, so a refused save
-//!   shows the stored value again, with the helm's words under the control until its next save starts (SPEC.md: "A
+//!   shows the stored value again, with the helm's words under the control until its next save starts (R-CST9V: "A
 //!   failed save restores the last known value and shows an adjacent error"). The refusal also shows under the host's
 //!   row in the Hosts panel, as every refused work on a host does.
 //! - **Opening and closing.** [`open_settings`] is the entry point. Focus starts on the first Edit (the destination's,
@@ -157,7 +158,7 @@ pub fn open_settings(
             subject: Some(Subject::when(store, move |store, _| gone(store, &key))),
             // None: Enter on the dialog itself does nothing, as no one action is the dialog's.
             main_action: None,
-            // SPEC.md, "Opening and closing", lists the dialogs that share the host and Settings installer among those
+            // R-K8WN2 lists the dialogs that share the host and Settings installer among those
             // that keep focus on the control in use.
             keeps_focus_on_empty_click: true,
             returns_to: ReturnTo::Control(opener.clone()),
@@ -302,8 +303,8 @@ const LOCAL_LINKS_HELP: &str = "Agents on this host may make your browser load a
 
 /// The command that sets host `host` to start YOLO sessions without asking: exactly what this dialog's "Start YOLO
 /// sessions without asking" switch sends when turned on. The launcher's YOLO question sends it for its "don't ask again"
-/// answer (SPEC.md, "Creation": it "first sets the host to start YOLO sessions without asking, exactly as its settings
-/// would"), so the two can never send different requests. It is [`Work::Save`] on the host's own key, as the switch's is.
+/// answer (R-W3WBW: it "sets the host exactly as its settings would"), so the two can never send different requests.
+/// It is [`Work::Save`] on the host's own key, as the switch's is.
 pub(crate) fn start_yolo_without_asking_command(host: i64) -> Result<Command, PathError> {
     Permission::Yolo.command(host, true)
 }
@@ -865,7 +866,7 @@ impl Render for HostSettingsDialog {
                 if kind.supports_appearance() {
                     sections.push(self.appearance_section(&view, palette, cx));
                 }
-                // On every host kind, unlike Appearance (SPEC.md, "Topology").
+                // On every host kind, unlike Appearance (R-MQYRV).
                 sections.push(section(
                     "checkouts",
                     "Checkouts",

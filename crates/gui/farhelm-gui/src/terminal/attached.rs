@@ -37,7 +37,7 @@
 //!   attachment cannot go on; the owner closes its stream and, after a backoff, opens a fresh one, whose replay
 //!   rebuilds the screen from nothing. Only a peer that keeps faulting ends on the red band ("Protocol faults" below).
 //! - It retires with its UI session. A reset or a displacement retires the [`UiSession`] the owner was made for
-//!   (SPEC_impl.md, "One failure path: the reset"); the owner then closes its stream, cancels its delivery and drops its
+//!   (R-PFA82); the owner then closes its stream, cancels its delivery and drops its
 //!   views, so no reconnect worker or old screen outlives the session.
 //!
 //! The owner does not own the grid itself: each [`TerminalView`] owns its grid model, as the renderer's module explains,
@@ -45,7 +45,7 @@
 //!
 //! ## The reconnect card
 //!
-//! SPEC.md, "Session list": "A dropped terminal stream between the window and the helm uses the same card with
+//! R-48MNQ: "A dropped terminal stream between the window and the helm uses the same card with
 //! `Session unavailable — reconnecting` and a neutral `Reconnect now` button; recoverable drops show no red detach
 //! banner." A drop the stream recovers from by itself is not a failure the user has to act on, so it gets the old app's
 //! outage card (`paintReconnect` in terminal.js at the reference commit) rather than the red band that a stall, a
@@ -73,9 +73,9 @@
 //! - **Focus.** The card takes no focus by itself: a focused terminal keeps focus when it appears and when it goes, and
 //!   stays home. Reconnect now is an ordinary button, tracked by the focus coordinator, drawn after the grid's area, so
 //!   Tab's order runs through the terminal, then Reconnect now, then whatever follows the terminal. From a focused
-//!   terminal, Tab is the program's (SPEC.md, "Who may move focus"), so the keyboard reaches the button from the
-//!   controls around the terminal: Shift+Tab from the one after it. On a Mac with Keyboard navigation off, plain Tab
-//!   skips buttons, as everywhere (SPEC.md: "keyboard-only users reach buttons with Keyboard navigation or
+//!   terminal, Tab is the program's (R-Y35VV), so the keyboard reaches the button from the controls around the
+//!   terminal: Shift+Tab from the one after it. On a Mac with Keyboard navigation off, plain Tab skips buttons, as
+//!   everywhere (R-HHRNV: "Keyboard-only users reach buttons with the system's Keyboard navigation setting or
 //!   Option-Tab").
 //! - **Under the veil, and held.** An inert terminal draws no card: the status card standing over it (the unreachable
 //!   host's) explains the pane, and a button there could still be reached with Tab. The owner's hold
@@ -86,7 +86,7 @@
 //!
 //! ### The phase line
 //!
-//! SPEC.md, "Terminal experience": which recovery phase a terminal is in "is visible in the terminal itself". The
+//! R-X2Z4P: which recovery phase a terminal is in "is visible in the terminal itself". The
 //! card's third line says it, in the old card's four templates word for word (`reconnect.rs` in `farhelm-ui` at the
 //! reference commit), picked by the stream's latest [`ReconnectStatus`] ([`reconnect_line`]):
 //!
@@ -139,10 +139,10 @@
 //!
 //! ## The drag-copy notice
 //!
-//! SPEC.md, "Terminal experience": "When a plain drag goes to a program under mouse reporting and the program copies
-//! nothing (no OSC 52 write follows), the terminal shows a notice that the program handles selection itself". What it
-//! says, where it sits and what it draws are [`super::drag_notice`]'s; when it shows and goes is this owner's, ported
-//! from the old `terminal.js` driver and `copy-on-select.js` (`dragMayHaveCopiedNothing`) at the reference commit:
+//! R-5QGED: "When a plain drag goes to a program under mouse reporting and no OSC 52 write follows, a notice says the
+//! program handles selection itself". What it says, where it sits and what it draws are [`super::drag_notice`]'s; when
+//! it shows and goes is this owner's, ported from the old `terminal.js` driver and `copy-on-select.js`
+//! (`dragMayHaveCopiedNothing`) at the reference commit:
 //!
 //! - **Which drags.** A primary press the program's mouse reporting took (mouse reporting on at the press, the forcing
 //!   modifier not held, not a press on a web link Farhelm withholds from the program), released at least
@@ -161,12 +161,12 @@
 //!   bounds in this frame (read from an anchor the pane draws, as the layer manager places the notice) and the row
 //!   height this owner sets as it renders that frame. It takes no focus and no pointer but on its ×.
 //! - **Until.** [`super::drag_notice::SHOWN_FOR`], its ×, or the next press in this terminal, any button, the
-//!   scrollbar's included (the grid's area sees it in its capture phase, before the bar or the program does): SPEC.md's
+//!   scrollbar's included (the grid's area sees it in its capture phase, before the bar or the program does): R-CVZHA's
 //!   list. Going inert or retiring puts it away too, and so do the layer manager's own closes (the anchor no longer
 //!   drawn because the pane is hidden, a reset); a notice the layer manager closed does not come back. Escape never
 //!   closes it: the layer manager passes over a popover that lets the pointer through when Escape or a dismissible
 //!   veil looks for the layer the user is answering, so Escape goes on to whatever would get it without the notice,
-//!   and SPEC.md's list of closers has no Escape.
+//!   and R-CVZHA's list of closers has no Escape.
 //! - **Wording.** The agent terminal names the session's own copy key where its kind has one
 //!   ([`super::drag_notice::copy_hint`], by the row's recorded agent kind); a tab runs a shell, whatever the session's
 //!   agent is, and gets the generic advice, as in the old app.
@@ -314,7 +314,7 @@ pub(crate) const CONNECTING_TEXT: &str = "Connecting — catching up on this ter
 const PLACEHOLDER_TEXT: f32 = 14.;
 const PLACEHOLDER_PADDING: f32 = 28.;
 
-/// The reconnect card's heading, the old `paintReconnect`'s words, which SPEC.md quotes.
+/// The reconnect card's heading, the old `paintReconnect`'s words, which R-48MNQ quotes.
 pub(crate) const RECONNECTING_TEXT: &str = "Session unavailable — reconnecting";
 
 /// The reconnect card's explanation, the old card's line word for word.
@@ -774,7 +774,7 @@ impl AttachedTerminal {
     }
 
     /// Draw the terminal dimmed and inert, or stop: the presentation the session view's status cards stand over
-    /// (SPEC.md, "Session list": an unreachable host's session keeps "a retained terminal dimmed and inert beneath" its
+    /// (R-WHJ9X: an unreachable host's session keeps "a retained terminal dimmed and inert beneath" its
     /// card).
     ///
     /// While inert, the terminal keeps its stream, its screen and its scrollback, and goes on drawing what arrives, but
@@ -884,16 +884,16 @@ impl AttachedTerminal {
             return line(fault.to_string(), None, true);
         }
         match &self.stream {
-            // A drop the stream recovers from by itself is the reconnect card's, never the red band's (SPEC.md:
+            // A drop the stream recovers from by itself is the reconnect card's, never the red band's (R-48MNQ:
             // "recoverable drops show no red detach banner").
             StreamState::Attaching | StreamState::Attached(_) | StreamState::Reconnecting(_) => {
                 None
             }
             // The helm client stops a stalled viewer and a refused attach until the user asks again, and nothing else
-            // can ask it to (SPEC.md: a viewer detached for stalling "keeps its reason", and comes back "because
+            // can ask it to (R-QT6HH: a viewer detached for stalling "keeps its reason", and comes back "because
             // someone asks"), so every stopping detach and every refusal offers Reconnect. A closed tab is gone, so
             // there is nothing to reconnect to. A tab that was attached and then closed or reaped says nothing: the
-            // session view drops it at the next pushed tab list, moments later, and SPEC.md has a tab whose shell exits
+            // session view drops it at the next pushed tab list, moments later, and R-X6VMT has a tab whose shell exits
             // disappear "automatically and silently". A tab the helm never attached (one the supervisor cannot find)
             // still explains itself, or its pane would stay blank.
             StreamState::Detached {
@@ -916,7 +916,7 @@ impl AttachedTerminal {
     /// dropped: the notices are drawn from the terminal's current state, so a notice that arose while held appears on
     /// release if it still applies.
     ///
-    /// The session pane holds them while a Delete of its session is in flight (SPEC.md, "Lifecycle operations": the
+    /// The session pane holds them while a Delete of its session is in flight (R-GDF5Z: the
     /// terminal's own "Detached" notice, which the delete itself causes, is held back meanwhile), because the Delete
     /// kills the agent and detaches the viewer, and those notices would otherwise read as failures. Only drawing
     /// changes: a stream that waits for Reconnect still waits, input still goes out only while live, and
@@ -1167,9 +1167,9 @@ impl AttachedTerminal {
 
     /// Apply consecutive output to the view that should get it: the staged replay, or the live screen.
     fn output(&mut self, run: Vec<GridOutput>, cx: &mut Context<Self>) {
-        // The pane owns the program's size (SPEC.md: "the PTY resizes to that client"): a first screen at another size
-        // than the pane fits (an attach-time resize the supervisor clamped or lost) gets one resize back to the fit,
-        // unless a resize already on its way will correct it.
+        // The pane owns the program's size (R-0BN45: "the PTY resizes to it"): a first screen at another size than the
+        // pane fits (an attach-time resize the supervisor clamped or lost) gets one resize back to the fit, unless a
+        // resize already on its way will correct it.
         for message in &run {
             if let GridOutput::Hello { cols, rows, .. } = message
                 && let (Some(fit), Some(handle)) = (self.fit, &self.handle)
@@ -1659,11 +1659,11 @@ impl AttachedTerminal {
     /// Bracketed paste, its markers, line endings and the sanitizing that strips an embedded end marker so the paste
     /// cannot end early are all the supervisor's (`grid_input.rs`), so nothing here rewrites the text.
     ///
-    /// The clipboard is read asynchronously, because SPEC.md has nothing in Farhelm stall on a slow or hung clipboard
+    /// The clipboard is read asynchronously, because R-4YZ96 has nothing in Farhelm stall on a slow or hung clipboard
     /// and Wayland's synchronous read cannot see another program's clipboard at all (waiting on its pipe would block
     /// the main thread). It is the payload read, which prefers files and images; a text field's paste reads text first
     /// instead. Only Wayland's read is really asynchronous in the vendored GPUI: the macOS read answers at once from
-    /// the main thread, so a hung pasteboard there still stalls the window (SPEC.md allows that). So the paste is
+    /// the main thread, so a hung pasteboard there still stalls the window (R-SPM3V allows that). So the paste is
     /// stamped with the attachment that was live when the user asked, and goes nowhere if a different one is live by
     /// the time the text arrives. Each paste waits for the one before it, so two quick pastes reach the program in the
     /// order asked even if their reads finish the other way round.
@@ -1673,7 +1673,7 @@ impl AttachedTerminal {
 
     /// The user's Paste via file upload ([`actions::PasteViaFileUpload`], from its key or the Mac Edit menu): a
     /// [`AttachedTerminal::paste`] whose text is uploaded as a file and whose path is typed, rather than the text
-    /// itself (SPEC.md, "Attachments"). Files and an image upload exactly as Paste's do, and an empty clipboard does
+    /// itself (R-E2PP7). Files and an image upload exactly as Paste's do, and an empty clipboard does
     /// nothing. It shares Paste's queue, so the two are handled in the order asked, but the uploaded file's path is
     /// typed only when its upload completes: an ordinary paste made meanwhile reaches the program first.
     fn paste_via_file_upload(
@@ -1700,7 +1700,7 @@ impl AttachedTerminal {
             if let Some(earlier) = earlier {
                 earlier.await;
             }
-            // A failed read is silent, as every clipboard failure is (SPEC.md, "Terminal experience").
+            // A failed read is silent, as every clipboard failure is (R-3FK26).
             let Ok(Some(item)) = read.await else {
                 return;
             };
@@ -1756,9 +1756,9 @@ impl AttachedTerminal {
     }
 
     /// An attachment's upload finished: type its host path, shell-quoted, at the program's cursor as it is now, as a
-    /// paste the supervisor brackets for a program that asked, through the attachment live now (SPEC.md: "the path is
-    /// inserted at whatever cursor position is current when the transfer completes"). With none live, or the terminal
-    /// inert, nothing could take it, so the attachments show the path instead of it going missing.
+    /// paste the supervisor brackets for a program that asked, through the attachment live now (R-FSQB0: "the path is
+    /// inserted at the cursor position current when the transfer completes"). With none live, or the terminal inert,
+    /// nothing could take it, so the attachments show the path instead of it going missing.
     fn attachment_uploaded(
         &mut self,
         attachments: Entity<Attachments>,
@@ -2156,7 +2156,7 @@ impl AttachedTerminal {
             .child(div().mt(px(10.)).flex().child(button));
         // Tab onto Reconnect now scrolls the button into view, which in a short pane scrolls the heading and the
         // explanation above it out of view. Page Up, Page Down, Home and End from the button scroll the card, so the
-        // keyboard can bring them back as the wheel can (SPEC.md, "Reaching everything by keyboard").
+        // keyboard can bring them back as the wheel can (R-W4PPP).
         let card = scroll_from_controls(card, &self.card_scroll);
         // No listener, no focus tracking and no occlusion, so GPUI gives the scrim no hitbox, as the Delete scrim has
         // none: a press beside the card reaches the terminal.
@@ -2631,7 +2631,7 @@ pub(crate) const INERT_SCRIM_ID: &str = "terminal-inert-scrim";
 // ---- Links -----------------------------------------------------------------------------------------------------------
 
 /// How far, in pixels, a press on a link may wander before its release and still count as a click (the old app's
-/// `CLICK_JITTER_PX`); SPEC.md: small pointer jitter still counts as a click, a drag never opens.
+/// `CLICK_JITTER_PX`); R-Y6G4A: small pointer jitter still counts as a click, a drag never opens.
 const CLICK_JITTER: f32 = 4.;
 
 /// Who a click on a web link belongs to, from the Terminal settings' link choice (the shared preference
@@ -2818,7 +2818,7 @@ impl AttachedTerminal {
 
     /// The primary button came up: a press on a link that is released on the same link, still in the text, within
     /// the jitter, with nothing selected, is a click, and opens the link's web address in the browser with no prompt
-    /// (SPEC.md) unless the link choice leaves clicks to the program. A link that has a destination display (a
+    /// (R-MMYJW) unless the link choice leaves clicks to the program. A link that has a destination display (a
     /// program's hyperlink, or a printed address with a tunnel hint) opens only while that display is fully visible;
     /// otherwise the click is refused, and says why at the top of the terminal. On a Mac, Cmd alone on a link that was
     /// offered a tunnel at the press opens it through one ([`super::tunnels`]) instead of as printed. A click on a file
@@ -3022,11 +3022,11 @@ impl AttachedTerminal {
         }
     }
 
-    /// The color the thin frame around this session's terminal takes (SPEC.md: "Settings can color the thin frame
-    /// around every session's terminal with that session's host identity color"): its host's identity color while the
-    /// shared preference is on, the default color drawing in the ordinary foreground; `None` while the preference is
-    /// off or unset (it starts off), or the session or its host is not listed. Only the frame changes: the terminal's
-    /// background, palette and size stay as they are.
+    /// The color the thin frame around this session's terminal takes (R-64VZZ: "when on, every session's thin terminal
+    /// frame takes its host icon's color"): its host's identity color while the shared preference (R-VBCAF) is on, the
+    /// default color drawing in the ordinary foreground; `None` while the preference is off or unset (it starts off),
+    /// or the session or its host is not listed. Only the frame changes: the terminal's background, palette and size
+    /// stay as they are.
     fn frame_color(&self, cx: &App) -> Option<HostColor> {
         let store = session::current_store(cx)?;
         let collections = store.read(cx).collections();
@@ -3269,7 +3269,7 @@ impl AttachedTerminal {
     ///
     /// The layer manager keeps every popover inside the window's content area, and one taller than the room above and
     /// below the pointer is pushed back over it: a long destination, drawn in full, in a small window. Holding such a
-    /// panel back is a refusal condition of its own (SPEC.md: a hover the window could only show over the link itself),
+    /// panel back is a refusal condition of its own (R-5V0FF: a hover the window could only show over the link itself),
     /// not a restatement of the fit check: the panel may fit the content area and be uncovered, yet it hides the link
     /// it describes and takes the hover from it. A click on the link then finds no panel and gets the ordinary "not
     /// visible" refusal, whose advice (enlarge the window) is what helps. On each new cell of the link the panel opens
@@ -3784,7 +3784,7 @@ impl AttachedTerminal {
     /// The display rule is a deviation from the old app, which drew the display above the notice, chosen in the
     /// notice's code review on 2026-11-16. Here both are popovers in stack order, so a notice opening after the
     /// display is drawn over it; letting the pointer through, it would leave a click on the link opening a target the
-    /// notice hides, and SPEC.md admits that click only while the display is not covered. The cover check is to be a
+    /// notice hides, and R-7RPY1 admits that click only while the display is not covered. The cover check is to be a
     /// hit test, which a popover that registers no hit area is invisible to, so keeping the notice off the display is
     /// this owner's job.
     fn open_drag_notice(
@@ -4389,7 +4389,7 @@ impl AttachedTerminal {
     }
 
     /// The primary button came up while a selection is dragged: the gesture ends, and a non-empty selection goes to the
-    /// clipboard, every time, even when it is the text already there (SPEC.md: every completed selection re-copies;
+    /// clipboard, every time, even when it is the text already there (R-TASG4: every completed selection re-copies;
     /// the old app's `copySelectionOnMouseUp`). A plain click left an empty selection, so it copies nothing and leaves
     /// the clipboard alone. A quick Alt-click then moves the program's cursor ([`AttachedTerminal::alt_click`]);
     /// `release` is the button's release, `None` for one the window never saw, which moves nothing.

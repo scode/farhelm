@@ -1,8 +1,8 @@
 //! The order hold keeps a session or group from moving under the pointer
 //! while the user reaches for it.
 //!
-//! SPEC.md, "Session list". Ported from the old app's `rows.rs` (`HeldOrder`, `held_display_order`,
-//! `hold_should_release`) and `list/view.rs` (`order_hold`, `note_list_pointer`, `leave_list`,
+//! CONTRACT/session-list.md, "Holding the order while pointing". Ported from the old app's `rows.rs` (`HeldOrder`,
+//! `held_display_order`, `hold_should_release`) and `list/view.rs` (`order_hold`, `note_list_pointer`, `leave_list`,
 //! `try_release_order_hold`) at the reference commit. Here's the TLDR of the rules:
 //!
 //! - **Taken by the pointer.** Any pointer activity over the rows (entering them, moving, a press of any button, a
@@ -57,7 +57,7 @@ use super::pins;
 use super::selection::Listed;
 use crate::ticker;
 
-/// How long the pointer must be completely still over the rows before the hold lets go (SPEC.md's 5 seconds).
+/// How long the pointer must be completely still over the rows before the hold lets go (R-4WMYZ's 5 seconds).
 pub(super) const STILLNESS: Duration = Duration::from_secs(5);
 
 /// Which list the rows on screen answer: the filters the helm last accepted and the stored order. A hold is for one
@@ -482,8 +482,8 @@ mod tests {
         );
     }
 
-    /// SPEC.md: "Changing the list's host, filter, or order is asking for a different list, so the hold does not apply
-    /// to it", and the old app ended a hold taken while a changed query's reply was on its way once that reply landed.
+    /// R-3E27M: changing the list's host, filter or order "is asking for a different list", so the hold does not apply
+    /// to it, and the old app ended a hold taken while a changed query's reply was on its way once that reply landed.
     /// No window test reaches this, since the window's filters change through the helm's replies. Specified: a hold for
     /// one list keeps its slots when the helm serves the rows the other way round; the same rows answering another
     /// accepted query, or another stored order, come back in served order and the hold is off.

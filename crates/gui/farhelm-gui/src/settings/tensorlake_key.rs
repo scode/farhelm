@@ -1,20 +1,20 @@
 //! The Tensorlake API key form: the helm's one write-only Tensorlake key, with Save, Test and Clear, and what Settings
 //! knows of the Tensorlake account in one opening ([`TensorlakeAccount`]).
 //!
-//! SPEC.md, "Session list" (the Credentials paragraph that starts "Credentials includes the same Tensorlake API key
-//! form as Tensorlake") and SPEC_impl.md, "Named credential catalog" (its last paragraph). Ported from the old app's
-//! `TensorlakeKey` and `AccountState` (`tensorlake_settings.rs` at reference commit `24bc0580`), with their words.
-//! Here's the TLDR of its rules:
+//! R-YX7JW (Credentials "includes the same Tensorlake API key form as the Tensorlake section") and R-1TKV9. Ported from
+//! the old app's `TensorlakeKey` and `AccountState` (`tensorlake_settings.rs` at reference commit `24bc0580`), with
+//! their words. Here's the TLDR of its rules:
 //!
-//! - **One account per opening, one draft per form.** SPEC.md puts the same form in Credentials and in Tensorlake, and
-//!   a save or clear in either updates both forms' saved-key metadata at once while each keeps its own unsaved key. So
-//!   what the helm acknowledged lives in a [`TensorlakeAccount`] the Settings dialog makes once per opening and hands
-//!   to each form, and the typed key lives in the form. The account keeps the helm's whole answer, not only whether a
-//!   key is saved, because Settings → Tensorlake draws its other parts (the create-without-asking switch) from it too.
+//! - **One account per opening, one draft per form.** R-YX7JW puts the same form in Credentials and in Tensorlake, and
+//!   (R-1TKV9) a save or clear in either updates both forms' saved-key metadata at once while each keeps its own
+//!   unsaved key. So what the helm acknowledged lives in a [`TensorlakeAccount`] the Settings dialog makes once per
+//!   opening and hands to each form, and the typed key lives in the form. The account keeps the helm's whole answer,
+//!   not only whether a key is saved, because Settings → Tensorlake draws its other parts (the create-without-asking
+//!   switch) from it too.
 //! - **Two places, one form.** Each form is made for its [`Place`]. In Credentials it is labelled "Tensorlake API key"
 //!   and shows no storage warning, since the overview's names this key; in Tensorlake it is labelled "API key" and
-//!   shows its own warning, worded for that one key (SPEC.md: "in Tensorlake the key form shows its own warning"). Each
-//!   place's second help line points at the other.
+//!   shows its own warning, worded for that one key (R-Y6DQK: "in the Tensorlake section the key form shows its own
+//!   warning"). Each place's second help line points at the other.
 //! - **Read once.** `/api/tensorlake` is helm configuration the helm does not push, so the account reads it when it is
 //!   made, and a reply reaches only that opening. Until it answers, every control is locked and the field has no
 //!   placeholder; a failed read shows the helm's reason with "Retry loading", and nothing is editable until a retry
@@ -104,7 +104,7 @@ fn test_message(result: TestResult) -> String {
 /// needs it first shows, which is when it reads the route.
 ///
 /// Every done save through `PUT /api/tensorlake` answers with the whole settings, and the account takes that answer
-/// whole. The UI channel admits one command at a time and answers them in order (SPEC_impl.md, "The UI channel"), so
+/// whole. The UI channel admits one command at a time and answers them in order (R-17MA0), so
 /// the read's answer and every save's reach the account in the order they were sent, and none carries an older stored
 /// value than the answer before it. That is why taking an answer whole is safe here, where the old form, whose requests
 /// could overtake each other, copied only the field its control owned.
@@ -636,7 +636,7 @@ impl Render for TensorlakeKey {
         )
         .tier(Tier::Neutral)
         .disabled(key_set.is_none() || no_key)
-        // Busy, not disabled, while working, so a clicked button keeps focus (SPEC_impl.md, "Drafts").
+        // Busy, not disabled, while working, so a clicked button keeps focus (R-7P3DR).
         .busy(busy)
         .on_click({
             let weak = weak.clone();

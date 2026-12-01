@@ -11,7 +11,7 @@
 //!   Each also chooses the tab it lands on, as the old strip did.
 //! - **Enter chooses, then runs the owner's main action**, through [`TabStrip::on_enter`] and the choice controls'
 //!   shared Enter rule ([`super::on_enter_choice`]): the old launcher's `enter_choice`, where Enter on a launch-kind
-//!   tab applied it and launched (SPEC.md, "Creation": "Enter on a choice button (launch-kind tab, ...) applies that
+//!   tab applied it and launched (R-YPHS5: the launch-kind tab is a choice button, and "Enter on one applies that
 //!   choice and then launches"). A held Enter does nothing, so holding it never launches twice. Without `on_enter`,
 //!   Enter chooses. Space and a click choose.
 //! - **The look**: a row of tabs over a one-pixel rule. The default draws the chosen tab with the accent fill and

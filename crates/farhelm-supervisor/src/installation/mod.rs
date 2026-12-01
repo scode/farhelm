@@ -1,8 +1,8 @@
 //! The Mac installation as installs, uninstall and the app's updater share
 //! it: the installation lock, the old installers' lock folder, the extended
 //! ownership record, and the flushes their write order rests on
-//! (SPEC_impl.md, "Side-by-side versions inside Farhelm.app", and the
-//! race-free installer design it implements).
+//! (`SHARED/mac-bundle-layout.md`, and the race-free installer design it
+//! implements).
 //!
 //! # The installation lock
 //!

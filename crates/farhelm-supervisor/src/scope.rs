@@ -23,9 +23,9 @@
 //! at this layer can prevent it: containing a process that can talk to the
 //! user manager needs a DELEGATION boundary — a parent slice this
 //! supervisor owns, with the session's units confined inside it and the
-//! manager refusing migrations out — which v1 does not build and SPEC.md
-//! does not promise. An agent's descendants run with the user's own
-//! privileges by design (that is what the tool is FOR), so a descendant
+//! manager refusing migrations out — which v1 does not build and
+//! `CONTRACT/process-cleanup.md` does not promise. An agent's descendants
+//! run with the user's own privileges by design (that is what the tool is FOR), so a descendant
 //! determined to outlive its session can always arrange to; the honest
 //! claim is that stop reaps what a normal program leaves behind, not that
 //! it contains an adversary.
@@ -109,8 +109,8 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 /// backoff: the cost it bounds is one probe round trip per interval on the
 /// create path of a host whose manager keeps timing out. Teardown with a
 /// recorded scope deliberately waits it out as well (and so refuses inside
-/// it) rather than probing again per teardown; SPEC_impl.md's scope paragraph
-/// records that decision and why.
+/// it) rather than probing again per teardown; R-EJ80N records that decision
+/// and why.
 const TIMED_OUT_REPROBE_INTERVAL: Duration = Duration::from_secs(60);
 
 /// Poll interval while waiting for a unit to appear or disappear.
@@ -349,7 +349,7 @@ enum Mode {
 /// rather than tidiness: the probe establishes that a specific
 /// `systemd-run` works, and every later invocation must be that same
 /// binary. Bare names are resolved against `$PATH` at each spawn, and a
-/// session's login shell — which SPEC.md's environment contract invites the
+/// session's login shell — which R-06JRG's environment contract invites the
 /// user to configure freely — can prepend a directory containing a
 /// `systemd-run` of its own between the probe and the launch. Absolute
 /// paths make the probe's verdict describe the binary that actually runs.
@@ -661,8 +661,7 @@ impl ScopeManager {
     /// stands for a distinct claim: a present manager that cannot confirm a
     /// kill. Stop, Restart, Delete and tab close against this manager fail
     /// visibly rather than report success, because an unconfirmed scope may
-    /// still hold processes the sweep cannot see (SPEC.md "Lifecycle
-    /// operations").
+    /// still hold processes the sweep cannot see (R-A2RY0, R-TMNM3).
     #[cfg(test)]
     pub fn fake_failing_kills(sink: ScopeOpSink) -> ScopeManager {
         ScopeManager::fake_with(vec![true], true, None, Vec::new(), sink)
@@ -1304,8 +1303,8 @@ pub(crate) fn resolve_program(name: &str) -> Option<PathBuf> {
 /// against whatever directory the supervisor happens to be running in.
 ///
 /// A candidate whose path is not valid UTF-8 is skipped, and the walk
-/// continues to later entries. Such locations are unsupported (SPEC.md,
-/// "Paths that are not valid UTF-8"), and for `systemd-run` it matters
+/// continues to later entries. Such locations are unsupported (R-039HR),
+/// and for `systemd-run` it matters
 /// concretely: its resolved path ends up as text on the agent's launch
 /// command line ([`ScopeManager::launch_prefix`]), which cannot carry such
 /// a path without changing it. `systemctl` is only ever run by path, so it

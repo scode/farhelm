@@ -1,6 +1,6 @@
 //! The supervisor: per-host session management and nothing else.
 //!
-//! Per SPEC.md's Concepts, the supervisor launches agents, owns their
+//! Per R-Y06B7, the supervisor launches agents, owns their
 //! terminals, and is the authority on its sessions. It has no UI and no
 //! knowledge of other hosts. Its protocol is reached over a unix socket,
 //! remotely via `farhelm internal stdio`
@@ -103,7 +103,7 @@ pub use files::write_private_file;
 /// The 0700 mode is a security boundary, not tidiness: the supervisor's
 /// unix socket lives here, and connecting to it means creating sessions
 /// with an arbitrary command line — code execution as this user. The
-/// protocol has no authentication by design (SPEC.md: no network port,
+/// protocol has no authentication by design (R-MX8V1: no network port,
 /// reached via ssh), so filesystem permissions are the whole boundary,
 /// and inheriting an ambient umask of 002 or 000 would silently open it
 /// to other local users. Same reasoning for the helm's directory, which
@@ -125,10 +125,9 @@ pub async fn ensure_private_dir(path: &std::path::Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Default state directory: `~/.local/state/farhelm` (SPEC_impl.md's
-/// layout), honoring `XDG_STATE_HOME` when set. Everything the supervisor
-/// persists — terminal hosts' sockets, launch specs, its own unix socket — lives
-/// under here.
+/// Default state directory: `~/.local/state/farhelm` (R-PWQWX), honoring
+/// `XDG_STATE_HOME` when set. Everything the supervisor persists — terminal
+/// hosts' sockets, launch specs, its own unix socket — lives under here.
 ///
 /// There is deliberately no current-directory fallback. Helm and
 /// supervisor often start in different directories (especially under a

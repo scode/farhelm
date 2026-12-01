@@ -1,10 +1,11 @@
 //! The selection rules: which session is open, chosen by a click or automatically, and what choosing one tells the
 //! helm.
 //!
-//! SPEC.md, "Session list" and "Status". Ported from the old app's `list/view.rs` (`automatic_selection`,
-//! `newest_created_fallback`, `remember_selection`) and `session_view.rs` (the automatic seen mark). The rules are pure
-//! functions of the pushed state and the current selection ([`settle`], [`seen_due`]), so they are tested without a
-//! window; the session list applies them whenever the store, the selection or the connection changes.
+//! R-6B2BH (automatic selection) and R-G6GBH (the automatic seen mark). Ported from the old app's `list/view.rs`
+//! (`automatic_selection`, `newest_created_fallback`, `remember_selection`) and `session_view.rs` (the automatic seen
+//! mark). The rules are pure functions of the pushed state and the current selection ([`settle`], [`seen_due`]), so
+//! they are tested without a window; the session list applies them whenever the store, the selection or the connection
+//! changes.
 //!
 //! - **Something is always open while the list has rows.** With nothing selected, the list picks one: the most recent
 //!   visit the helm recorded that is still listed, else (only while the helm has recorded no visits) the remembered
@@ -14,10 +15,10 @@
 //!   too); a truncated, filtered or unavailable listing keeps it, or a passing read failure would close what the user
 //!   had open. Two more things prove it, both with the store holding no row for it. The helm serves a query that names
 //!   it, so an available listing without it proves it gone, filtered or not, unless the helm says a host's cap cut it
-//!   away ([`absent_while_named`]; SPEC.md's exception to "Existing removal detection", decided by the maintainer on
-//!   2026-11-15): that is how a hidden open session deleted by an agent or from the command line is noticed. Or this
-//!   window's own Delete of it succeeded (`delete`'s "This window's own Delete is evidence"). When it is proven gone,
-//!   the automatic choice picks the next one, never the one that just went.
+//!   away ([`absent_while_named`]; R-269TH's exception for the open session, decided by the maintainer on 2026-11-15):
+//!   that is how a hidden open session deleted by an agent or from the command line is noticed. Or this window's own
+//!   Delete of it succeeded (`delete`'s "This window's own Delete is evidence"). When it is proven gone, the automatic
+//!   choice picks the next one, never the one that just went.
 //! - **Choosing tells the helm, once.** Every accepted choice, a click or automatic, is written as the `last_selected`
 //!   preference, from which the helm also keeps its visit history. Choosing the session that is already open writes
 //!   nothing.
@@ -25,59 +26,58 @@
 //!   or keyboard press on its row, or a pick in the quick switcher) in an active window, and that session reads as
 //!   waiting ([`SessionRow::effectively_waiting`]; by the switcher's own row when the sidebar does not hold the
 //!   session), the helm is told the user attended to it
-//!   (`POST /api/sessions/{id}/attention`, `switch`), which clears a blocked mark its agent left (SPEC.md, "Status").
+//!   (`POST /api/sessions/{id}/attention`, `switch`), which clears a blocked mark its agent left (R-KAMR0).
 //!   An automatic choice never says so: the session opening under the user is not evidence they looked at it. Nor does
 //!   a launch or a Replace opening its new session, which no agent can have marked yet. Choosing a session that does
 //!   not read as waiting sends nothing, so ordinary switching costs no traffic; a waiting session's switch still goes,
 //!   even when it is the session already open, since the user chose it again. The same signal withdraws the session's
 //!   ntfy alert during its grace period, and a switch to a session that does not read as waiting would have nothing to
 //!   withdraw: an alert is pending only for a session that is waiting or blocked, both of which read as waiting here,
-//!   and attention before an alert began does not withdraw it anyway (SPEC.md, "Ntfy alerts"). A row that has not yet
+//!   and attention before an alert began does not withdraw it anyway (R-JGNN8). A row that has not yet
 //!   caught up with a wait the helm already saw is the one gap, and the pane's interaction signal covers it once the
 //!   row reads as waiting (`session_pane`, "Interaction is attention").
 //! - **Only the user's choice takes focus.** A click on a row ([`choose`]) hands the session and the click's mark to
-//!   the pane, whose terminal for that session then takes focus, also when the session was already open (SPEC.md,
-//!   "Where focus rests"). An automatic choice ([`open_automatically`]) does not: its terminal only becomes home, and
-//!   takes focus only when nothing else holds it, so a session that went away under the user never pulls focus from a
-//!   control they are using.
+//!   the pane, whose terminal for that session then takes focus, also when the session was already open (R-CAC7H). An
+//!   automatic choice ([`open_automatically`]) does not: its terminal only becomes home, and takes focus only when
+//!   nothing else holds it, so a session that went away under the user never pulls focus from a control they are using.
 //! - **Opening marks the output seen.** While a session is open, its latest activity is recorded as seen whenever the
-//!   session becomes open or its activity advances, a stale or ended one included (SPEC.md, "Status", decided by the
-//!   maintainer on 2026-11-16; the old app skipped both). The one exception is a retired containerized session, which
-//!   supports Delete only ([`super::retired`]) and whose seen write the helm refuses. The memory of what was stamped
-//!   is keyed on the session and its activity, never on the stamp itself: that is what makes a manual mark-unread of
-//!   the open session stick until new output arrives or the user opens another session. The open session is read by
-//!   key, so one the helm carries outside a filtered or cut list is marked like a listed one, and a moment with no row
-//!   for it leaves the memory alone ([`Open::Hidden`]). A failed mark is silent (SPEC.md, "Errors and diagnostics"):
-//!   it costs a dot that is one visit behind, and the next mark corrects it.
+//!   session becomes open or its activity advances, a stale or ended one included (R-PB3GC, decided by the maintainer
+//!   on 2026-11-16; the old app skipped both). The one exception is a retired containerized session, which supports
+//!   Delete only ([`super::retired`]) and whose seen write the helm refuses. The memory of what was stamped is keyed on
+//!   the session and its activity, never on the stamp itself: that is what makes a manual mark-unread of the open
+//!   session stick until new output arrives or the user opens another session. The open session is read by key, so one
+//!   the helm carries outside a filtered or cut list is marked like a listed one, and a moment with no row for it
+//!   leaves the memory alone ([`Open::Hidden`]). A failed mark is silent (R-M47XV): it costs a dot that is one visit
+//!   behind, and the next mark corrects it.
 //! - **A Delete holds the automatic choice back.** While any Delete the list sent is in flight, no session is opened
 //!   automatically, and a selection proven gone is cleared rather than replaced ([`hold_for_deletes`]); the choice is
-//!   made once every Delete has settled. SPEC.md: "Automatic selection after Delete waits until every admitted Delete
-//!   has settled … and never opens a session that is still being deleted". A user's own click is not held back.
+//!   made once every Delete has settled. R-Y9ZAR: automatic selection after Delete waits until every admitted Delete
+//!   has settled and never opens a session that is still being deleted. A user's own click is not held back.
 //! - **A launch keeps an empty selection empty.** Once the list is empty with nothing open while a launch (New, Clone
 //!   or a quick launch) is in flight, no session opens automatically for the rest of the UI session, until something
 //!   is selected by any other path: the launch opening its session, a click, the quick switcher ([`hold_for_launch`]).
-//!   SPEC.md, "Creation": a launch the user moved on from leaves "the selected session and its remembered selection" as
-//!   they were, and over an empty fleet that is nothing. The helm pushes the new row before it answers the create, so
-//!   without the hold the first rule above would open the row before the launch could check whether the user moved
-//!   on; and holding only while the launch is in flight would open it as the reply settles. The old app retired its
-//!   startup pick the same way when a create was dispatched with nothing selected (`list/view.rs`,
-//!   `SelectionIntent::create_dispatched`), with two differences that follow SPEC.md more closely: the old app checked
+//!   R-PZA4M: a launch the user moved on from leaves "the selected session and its remembered selection" as they were,
+//!   and over an empty fleet that is nothing. The helm pushes the new row before it answers the create, so without the
+//!   hold the first rule above would open the row before the launch could check whether the user moved on; and holding
+//!   only while the launch is in flight would open it as the reply settles. The old app retired its startup pick the
+//!   same way when a create was dispatched with nothing selected (`list/view.rs`,
+//!   `SelectionIntent::create_dispatched`), with two differences that follow R-PZA4M more closely: the old app checked
 //!   only when the launch was sent, and only if nothing had been open since the window loaded, so after the last
 //!   session was deleted a launch the user moved on from still opened its row. While rows wait on a Delete's hold and
-//!   the list is not empty, nothing is set, so the successor pick follows once the Deletes settle. A reset starts a
-//!   new UI session, and with it the ordinary pick.
+//!   the list is not empty, nothing is set, so the successor pick follows once the Deletes settle. A reset starts a new
+//!   UI session, and with it the ordinary pick.
 //! - **A Replace keeps its own source open until it answers.** The helm removes a Replace's source before it replies,
-//!   and the reply is what opens the replacement in the source's place (SPEC.md: "A completed Replace opens its
+//!   and the reply is what opens the replacement in the source's place (R-WPQ75: "A completed Replace opens its
 //!   replacement only if the source is still selected"), so while the open session's own Replace is in flight its
 //!   removal does not count as proof that it is gone (`SessionList::settle`). Any other Stop or Replace holds nothing
 //!   back.
 //!
 //! NOTE: An automatic pick reads the shared preferences (the visit history and the remembered last selection) as the
-//! helm last pushed them, with no read of its own first. SPEC.md asks a client to reread them "immediately before an
-//! automatic pick"; the migration's orchestrator ruled on 2026-11-15 that the UI channel's pushes supersede that read:
-//! the helm pushes every preference change, an agent's or the command line's included, and a change a command causes
-//! before that command's reply, so the store is never older than the listing the pick is made from. The old reread's
-//! fallback to the in-memory copy on a failed read has nothing to fall back from.
+//! helm last pushed them, with no read of its own first. The old root spec asked a client to reread them "immediately
+//! before an automatic pick"; the migration's orchestrator ruled on 2026-11-15 that the UI channel's pushes supersede
+//! that read (now R-K4AJW): the helm pushes every preference change, an agent's or the command line's included, and a
+//! change a command causes before that command's reply, so the store is never older than the listing the pick is made
+//! from. The old reread's fallback to the in-memory copy on a failed read has nothing to fall back from.
 
 use farhelm_helm_client::{ApiPath, Collections, Method, PathError};
 use farhelm_proto::ui_channel::{
@@ -275,7 +275,7 @@ pub(crate) enum Open<'a> {
 /// simpler. Forgetting the open session's own memory makes its reappearance (the filter cleared, the cap no longer
 /// cutting it) mark it seen again, undoing a manual Mark unread of a session the user never left. Keeping a memory of
 /// another session means that leaving for a session the listing also hides (the quick switcher reaches any session)
-/// and coming back is never noticed, so the return does not mark the session seen, as SPEC.md, "Status", asks.
+/// and coming back is never noticed, so the return does not mark the session seen, as R-91S3P asks.
 pub(crate) fn seen_due(open: Open, stamped: &Stamped) -> Option<(Stamped, Option<(String, i64)>)> {
     let open = match open {
         Open::Hidden(key) => {

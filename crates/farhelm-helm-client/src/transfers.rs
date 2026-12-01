@@ -2,12 +2,12 @@
 //! into the user's Downloads (download), reading a small file's contents into memory for the clipboard (download
 //! bytes), and attaching a local file or pasted bytes to a session (upload).
 //!
-//! NOTE: None of this travels on the UI channel. Downloads and uploads are bulk data, which SPEC_impl.md, "Bulk data
-//! stays separate", keeps off it: each transfer is its own HTTP request, so a large upload never delays a click, and a
-//! failed transfer is that transfer's own outcome, which the user retries. Stat is small, and the channel could carry
-//! it, but a channel command cannot be cancelled on its own. A hover check sent there would keep running after the
-//! pointer left the link, counting against the channel's watchdog all the while, and SPEC.md says leaving cancels the
-//! check. As an HTTP request it is cancelled by dropping its [`Transfer`] (SPEC_impl.md, "The UI channel").
+//! NOTE: None of this travels on the UI channel. Downloads and uploads are bulk data, which R-NBRS5 keeps off it: each
+//! transfer is its own HTTP request, so a large upload never delays a click, and a failed transfer is that transfer's
+//! own outcome, which the user retries. Stat is small, and the channel could carry it, but a channel command cannot be
+//! cancelled on its own. A hover check sent there would keep running after the pointer left the link, counting against
+//! the channel's watchdog all the while, and leaving cancels the check. As an HTTP request it is cancelled by dropping
+//! its [`Transfer`] (R-JZJ55).
 //!
 //! Every request goes to the loopback [`HelmEndpoint`] the UI channel uses, with the device credential as a bearer
 //! token. Saving and opening happen in the helm: the desktop app hands its embedded helm the Downloads directory and a
@@ -20,20 +20,20 @@
 //! [`Transfers`] is the GUI's handle. Each call returns a [`Transfer`], a future any executor can poll. Dropping it
 //! abandons the request and closes its connection, and the helm then ends the transfer on its side: an unfinished
 //! upload is aborted and an unfinished save is removed. A transfer dropped after its request went out whole may still
-//! complete on the helm's side, though. An upload may be published: SPEC.md, "Attachments", says cancelling during
-//! final publication can leave a complete attachment with no path acknowledged, so the GUI must treat a dropped
-//! upload's outcome as unknown, not as undone. Likewise a download dropped after the helm published its save leaves a
-//! file in Downloads that the GUI never hears about.
+//! complete on the helm's side, though. An upload may be published: R-EH4TX says cancelling during final publication
+//! can leave a complete attachment with no path acknowledged, so the GUI must treat a dropped upload's outcome as
+//! unknown, not as undone. Likewise a download dropped after the helm published its save leaves a file in Downloads
+//! that the GUI never hears about.
 //!
 //! There are no deadlines here, and nothing ties a transfer to the UI channel's reset: the channel's watchdog is the
-//! only per-request deadline the GUI has (SPEC_impl.md, "One failure path: the reset"), and a download has no progress
-//! timer (SPEC_impl.md, "Session-host file reads"). A transfer to a stalled host stays pending until the GUI drops it,
-//! so abandoning one (when the pointer leaves, a terminal closes, or the channel resets) is the GUI's call.
+//! only per-request deadline the GUI has (R-5SWCC), and a download has no progress timer (R-PRFPG). A transfer to a
+//! stalled host stays pending until the GUI drops it, so abandoning one (when the pointer leaves, a terminal closes, or
+//! the channel resets) is the GUI's call.
 //!
 //! [`TransferError`] keeps apart the facts the GUI's wording needs: the helm answered with a refusal, the request never
-//! reached the helm, or the request went out and its answer was lost. For an upload,
-//! [`TransferError::upload_outcome`] turns those into the distinction SPEC.md, "Attachments", requires every failure
-//! to state: definitely not published, or publication unknown.
+//! reached the helm, or the request went out and its answer was lost. For an upload, [`TransferError::upload_outcome`]
+//! turns those into the distinction R-632BV requires every failure to state: definitely not published, or publication
+//! unknown.
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -118,7 +118,7 @@ pub enum TransferError {
     File(String),
 }
 
-/// What a failed upload says about the attachment, as SPEC.md, "Attachments", requires every failure to state.
+/// What a failed upload says about the attachment, as R-632BV requires every failure to state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UploadOutcome {
     NotPublished,

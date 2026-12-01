@@ -68,13 +68,13 @@ fn selected(cx: &mut VisualTestContext) -> Option<String> {
     cx.update(|_, cx| local_state::selected(cx))
 }
 
-/// SPEC.md, "Quick launch": "When New was never shown and success selects its session, the rename dialog opens over it
-/// while its agent is already starting ... The actual created name is focused and fully selected ... a changed name uses
-/// ordinary rename. Closing returns to the new terminal, which takes no input while the dialog is open." Naming is
-/// the one moment a quick-launched session gets a name the user chose, and a name typed into the terminal instead
-/// would reach the agent. Specified: the chord's launch of `n` succeeds; `n` is open with the editor over it and its
-/// terminal not focused; typed text replaces the whole name; Enter sends one rename of `n` with exactly that text; the
-/// reply closes the editor and focus is on the terminal.
+/// R-PRE6K, R-GSGD4: "When New was never shown and success selects the session, the naming dialog opens", over the
+/// session "while its agent is already starting". "The actual created name is focused and fully selected. A changed
+/// name uses ordinary rename. Closing returns to the new terminal", and "the terminal takes no input while it is open".
+/// Naming is the one moment a quick-launched session gets a name the user chose, and a name typed into the terminal
+/// instead would reach the agent. Specified: the chord's launch of `n` succeeds; `n` is open with the editor over it
+/// and its terminal not focused; typed text replaces the whole name; Enter sends one rename of `n` with exactly that
+/// text; the reply closes the editor and focus is on the terminal.
 #[gpui::test]
 fn an_unseen_quick_launch_opens_naming_and_a_typed_name_renames(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, Some("go"));
@@ -105,10 +105,10 @@ fn an_unseen_quick_launch_opens_naming_and_a_typed_name_renames(cx: &mut TestApp
     assert!(terminal_focused(cx), "focus went to the new terminal");
 }
 
-/// SPEC.md: "Enter with the name unchanged or Escape keeps it without sending a rename", and both return to the new
-/// terminal. Ordinary Rename sends an unchanged title; naming must not, or every accepted name would cost a request
-/// the supervisor answers for nothing. Specified: `n` launched, Enter on the untouched name closes the editor with no
-/// rename and focus on `n`'s terminal; `m` launched next, Escape does the same.
+/// R-GSGD4: "unchanged Enter or Escape sends no rename", and both return to the new terminal. Ordinary Rename sends an
+/// unchanged title; naming must not, or every accepted name would cost a request the supervisor answers for nothing.
+/// Specified: `n` launched, Enter on the untouched name closes the editor with no rename and focus on `n`'s terminal;
+/// `m` launched next, Escape does the same.
 #[gpui::test]
 fn unchanged_enter_and_escape_keep_the_created_name(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, Some("go"));
@@ -126,7 +126,7 @@ fn unchanged_enter_and_escape_keep_the_created_name(cx: &mut TestAppContext) {
     }
 }
 
-/// Settings' "Name sessions on quick launch" is on by default and turns naming off when cleared (SPEC.md). A user who
+/// Settings' "Name sessions on quick launch" is on by default and turns naming off when cleared (R-6NG9A). A user who
 /// turned it off is not asked again. Specified: with the preference unset, `n`'s launch opens naming (closed with
 /// Escape); with it false, `m`'s launch opens `m` and nothing over it.
 #[gpui::test]
@@ -152,9 +152,10 @@ fn naming_is_off_when_its_preference_is(cx: &mut TestAppContext) {
     assert!(!any_open(cx), "off: no naming");
 }
 
-/// SPEC.md: "A launch that revealed New gets no naming dialog, even if a later submission succeeds." Once New was
-/// shown the user had its name field in front of them, so a second ask would be noise. Specified: the chord's launch
-/// refused by the helm brings New back; Launch there sends a create whose success opens `n` with nothing over it.
+/// R-PTJQY: there is "No naming dialog for a launch that revealed New", even "if a later submission succeeds". Once New
+/// was shown the user had its name field in front of them, so a second ask would be noise. Specified: the chord's
+/// launch refused by the helm brings New back; Launch there sends a create whose success opens `n` with nothing over
+/// it.
 #[gpui::test]
 fn a_launch_that_revealed_new_is_not_named(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, Some("go"));
@@ -177,7 +178,7 @@ fn a_launch_that_revealed_new_is_not_named(cx: &mut TestAppContext) {
     assert!(!any_open(cx), "and named nothing");
 }
 
-/// SPEC.md: "A quick launch the user moved on from keeps its generated name without opening the naming dialog". A
+/// R-PTJQY: there is "No naming dialog ... for a quick launch the user moved on from (it keeps its generated name)". A
 /// dialog popping up over whatever the user went on to would take their next keys. Specified: a key pressed while the
 /// chord's create is out; its success takes the moved-on path, saying "Started" in the launcher's report instead of
 /// opening the session, and no editor opens.
@@ -192,10 +193,10 @@ fn a_quick_launch_the_user_moved_on_from_is_not_named(cx: &mut TestAppContext) {
     assert!(!any_open(cx), "and named nothing");
 }
 
-/// SPEC.md: "Saving, unchanged Enter, Escape and Cancel all return to the new session's terminal", and Close follows
-/// Cancel's rules. Closing back to wherever focus was before the launch would leave the user's next keys off the session
-/// they just made. Specified: `n` launched, Cancel closes the editor with no rename and focus on the terminal; `m`
-/// launched next, the header Close does the same.
+/// R-Y88B9: "Save, unchanged Enter, Escape and Cancel all return focus to the new session's terminal", and Close
+/// follows Cancel's rules. Closing back to wherever focus was before the launch would leave the user's next keys off
+/// the session they just made. Specified: `n` launched, Cancel closes the editor with no rename and focus on the
+/// terminal; `m` launched next, the header Close does the same.
 #[gpui::test]
 fn cancel_and_close_return_to_the_new_terminal(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, Some("go"));
@@ -276,12 +277,12 @@ fn a_byte_identical_save_keeps_the_name_and_a_one_character_change_renames(
     );
 }
 
-/// SPEC.md: "When New was never shown and success selects its session, the rename dialog opens over it", whatever the
-/// list shows. With a filter or the listing cap leaving the new session out, the store has no row for it at the
-/// success (the list asks the helm for the open session only afterwards), so the editor starts from the create's
-/// reply, as the old app did. Specified: the chord's create answered while the helm's filtered listing leaves `n` out
-/// (it matches nothing); `n` is open with the naming editor over it, whose field holds the reply's name (End, `2` and
-/// Enter rename `n` to `n2`).
+/// R-PRE6K: "When New was never shown and success selects the session, the naming dialog opens", whatever the list
+/// shows. With a filter or the listing cap leaving the new session out, the store has no row for it at the success (the
+/// list asks the helm for the open session only afterwards), so the editor starts from the create's reply, as the old
+/// app did. Specified: the chord's create answered while the helm's filtered listing leaves `n` out (it matches
+/// nothing); `n` is open with the naming editor over it, whose field holds the reply's name (End, `2` and Enter rename
+/// `n` to `n2`).
 #[gpui::test]
 fn naming_opens_for_a_session_the_listing_leaves_out(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, Some("go"));
@@ -318,7 +319,7 @@ fn naming_opens_for_a_session_the_listing_leaves_out(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md, "Quick launch": "The actual created name is focused and fully selected". A quick-launched session keeps
+/// R-GSGD4: "The actual created name is focused and fully selected". A quick-launched session keeps
 /// changing right after naming opens (its agent starts, so its status moves), and the editor follows the helm's pushes
 /// of the row; a follow that put the name back or moved the caret would leave the user typing after the name instead of
 /// replacing it. Specified: `n` launched and naming open, the helm pushes `n` again with a changed status; typing

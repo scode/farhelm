@@ -1,9 +1,10 @@
 # Parity: Launcher
 
 Old Playwright specs (reference commit `24bc0580`; read one with `git show 24bc0580:e2e/<path>`) and what replaces them
-in the GPUI app. Port behavior from SPEC.md and these specs' acceptance cases, not one spec file at a time. SPEC.md
-sections: Creation, Sandbox sessions, Managed checkouts, Container sessions, Lifecycle operations (Restart with and
-Replace with).
+in the GPUI app. Port behavior from the product spec and these specs' acceptance cases, not one spec file at a time.
+Product spec parts: `CONTRACT/session-creation.md`, `CONTRACT/launcher-flow.md`, `CONTRACT/launcher-composer.md`,
+`CONTRACT/launch-agent-options.md`, `CONTRACT/environments-sandbox-sessions.md`, `CONTRACT/checkouts.md`,
+`CONTRACT/environments-containers.md`, `CONTRACT/sessions-lifecycle.md` (Restart with and Replace with).
 
 The Replace with cases of `tests/replace.spec.ts` and `tests/terminal-restart.spec.ts` are this area's too, although
 those specs' rows sit in `sidebar-and-session-view.md` with the rest of their tests.
@@ -38,15 +39,14 @@ unchanged values", "unchanged launcher tab, harness, permissions and default mod
 reselection retains retries while real scalar changes replace them", "ordinary title no-ops preserve retries without
 trimming nonblank names", "valid ${editor} spacing preserves raw text and retry words", "effective Guarded reacceptance
 preserves a template-default request", "one native same-owned ${kind} replacement retains its retry"), since the GUI
-keeps no launch request keys (SPEC.md, "Losing the connection to the helm"); their non-key halves are in the retry-key
-bullet below
+keeps no launch request keys (R-8BYNK); their non-key halves are in the retry-key bullet below
 
 - "launcher gap keeps focus and container Enter explains an incomplete draft": a click on the empty space of a dialog
   that keeps focus leaves focus on the control in use, in
   `layers_tests::the_page_behind_a_dialog_takes_no_clicks_and_empty_space_keeps_focus`; the launcher is such a dialog
-  (SPEC.md, "Opening and closing"), though no launcher-level test clicks its empty space. The container Enter half is
-  superseded, since such a dialog's container never takes focus, and the double click that selected no text has no
-  counterpart: the launcher's labels are not selectable.
+  (R-K8WN2), though no launcher-level test clicks its empty space. The container Enter half is superseded, since such a
+  dialog's container never takes focus, and the double click that selected no text has no counterpart: the launcher's
+  labels are not selectable.
 - "launcher text-field Enter explains an empty command beside Launch": the reason in
   `launcher::request_tests::the_command_tab_needs_a_command_and_a_yolo_answer`, through the single-line fields' shared
   Enter, which `launcher::view_tests::a_refused_press_says_why_beside_the_main_action` drives from the folder field.
@@ -168,8 +168,7 @@ in
 `launcher::launch_tests::{a_timed_out_create_comes_back_without_not_launched, a_timed_out_create_the_user_moved_on_from_has_its_own_notice}`,
 without the old retry-key promise, since the GUI sends no keys; superseded: "a deadline after successful headers still
 reports an unknown launch outcome", which guarded a browser transport's timeout after a reply's headers, since the GUI
-has no per-request deadline (SPEC.md, "Creation"); the quick launch and template shortcut pill case is the templates
-area's
+has no per-request deadline (R-E830M); the quick launch and template shortcut pill case is the templates area's
 
 ### `tests/launch-refusal.spec.ts`
 
@@ -187,7 +186,7 @@ host or connection is dropped by the same key rule as an earlier path, which onl
 clears with the refusal, which any edit drops, tested for the refusal alert by the launch tests); the field's mark is a
 warning-colored border without an accessible "invalid" state, which GPUI's text field does not expose (a deviation);
 superseded: "failed asynchronous launch preparation is an announced refusal", whose preparation was minting a launch
-request key, which the GUI does not do (SPEC.md, "Losing the connection to the helm")
+request key, which the GUI does not do (R-8BYNK)
 
 - "a save-as-template refusal is not labelled Not launched": the plain wrapper error replaces the preceding refused
   Launch alert: `templates::save_tests::a_wrapper_that_does_not_parse_refuses_on_a_plain_line`.
@@ -210,8 +209,8 @@ permission transitions update the rendered draft" (Goose's Smart approve, Chat o
 notice, by Pi's button or by Pi's model from the full list, a remembered Smart approve replaced silently, a model id
 both offer staying the one picked as Pi's and taking Pi's efforts, and an effort kept across another Pi model) in
 `launcher::draft_tests::an_agent_switch_lands_on_a_permission_the_new_agent_offers`; "workspace trust is absent despite
-old remembered value ${rememberedTrust}" (SPEC.md, "Creation": "the old remembered trust value is neither read nor
-written"): a Clone of a Pi, Codex, Claude or Muse launch that stored trust creating without it in
+old remembered value ${rememberedTrust}" (R-7TNHT: the remembered trust column "is neither read nor written"): a Clone
+of a Pi, Codex, Claude or Muse launch that stored trust creating without it in
 `launcher::request_tests::a_stored_trust_choice_is_never_sent_again`, and the retired `trust:` labels offering nothing
 in `launcher::search_tests::unknown_labels_and_command_words_only_name_the_session`; the GUI has no trust control and
 reads no remembered trust
@@ -262,15 +261,14 @@ unsafe inherited repository text is not carried at all
 repositories and valid typed pair, its scan note under the search box, Launch held until a pick and a field pick
 retiring the query in
 `launcher::checkout_tests::{gh_search_offers_discovered_repositories_and_a_valid_typed_pair, a_gh_query_shows_its_scan_note_and_holds_launch_until_a_pick}`;
-superseded: "managed checkout offers no retired container controls" (SPEC.md, "Retired containerized sessions": the old
-switch is gone, and a Clone carrying a retired container is refused,
-`launcher::request_tests::a_retired_container_launch_is_refused`), the keyed retries ("ambiguous checkout retries retain
-the exact original body after a later refusal" (926), "a fresh-checkout replace-with retry carries the precondition
-shown at that press" (976) and the ambiguous-retry variants of 1383), since the GUI sends no launch request keys (see
-Deviations), and the undispatched-preview variants of 1383, a command-line configuration change while New stays open, by
-the launch-history deviation; "managed checkout setup notes use ordinary helper styling" (418) is layout, shown in the
-`app-launcher-managed-checkout` scene: the inline setup field stands in for the note while it shows, drawn as a
-deviation below says
+superseded: "managed checkout offers no retired container controls" (R-6BR2C: the old switch is gone, and a Clone
+carrying a retired container is refused, `launcher::request_tests::a_retired_container_launch_is_refused`), the keyed
+retries ("ambiguous checkout retries retain the exact original body after a later refusal" (926), "a fresh-checkout
+replace-with retry carries the precondition shown at that press" (976) and the ambiguous-retry variants of 1383), since
+the GUI sends no launch request keys (see Deviations), and the undispatched-preview variants of 1383, a command-line
+configuration change while New stays open, by the launch-history deviation; "managed checkout setup notes use ordinary
+helper styling" (418) is layout, shown in the `app-launcher-managed-checkout` scene: the inline setup field stands in
+for the note while it shows, drawn as a deviation below says
 
 - The highlighted suggestion stays in view while the arrows wrap (161).
   `launcher::checkout_tests::repository_arrows_keep_the_highlight_visible_through_wrapping`.
@@ -342,8 +340,8 @@ replaced: `launcher::view_tests::custom_opens_its_flags_editor_and_enter_there_o
 focuses literal words" in `launcher::search_view_tests::custom_from_search_moves_focus_to_its_flags`; an agent switch
 clearing the flags in `launcher::draft_tests::custom_flags_stay_with_their_agent_and_their_choice`; the key half of
 "queued custom permission edits cannot change an in-flight launch" is superseded, since the GUI keeps no launch request
-keys (SPEC.md, "Losing the connection to the helm"); the row's half of "${action} preserves custom words and shows the
-stored YOLO provenance" is the session list's
+keys (R-8BYNK); the row's half of "${action} preserves custom words and shows the stored YOLO provenance" is the session
+list's
 
 - "queued custom permission edits cannot change an in-flight launch", its non-key half: nothing can edit the launcher
   while its create is out (`launcher::launch_tests::launching_sends_one_create_and_hides_the_launcher`), and a refusal
@@ -447,9 +445,9 @@ Tests: 3. Covers: initial prompt launcher follows capabilities and binds literal
 
 partly: "New sends a named conversation outside the reusable launch and preserves refusal edits" is tested; the
 retry-key half of "initial prompt launcher follows capabilities and binds literal request retries" is superseded, since
-the GUI keeps no launch request keys (SPEC.md, "Losing the connection to the helm"); each agent's label for the
-conversation field ("named conversation labels and reporting help follow the selected agent") is wording, not separately
-tested, since one table in the launcher's view names it per agent and no behavior depends on the words.
+the GUI keeps no launch request keys (R-8BYNK); each agent's label for the conversation field ("named conversation
+labels and reporting help follow the selected agent") is wording, not separately tested, since one table in the
+launcher's view names it per agent and no behavior depends on the words.
 
 - "New sends a named conversation outside the reusable launch and preserves refusal edits": the conversation at the
   create's top level, outside the launch, in `launcher::request_tests::an_agent_create_body_carries_the_draft`, and the
@@ -481,10 +479,10 @@ pending, and bringing a refused launcher back), `launcher::launch_tests::launch_
 (line 1551's YOLO cancellation, line 1037's refusal outcome for Replace with, and line 1359 in part),
 `session_pane::tests::a_first_launch_the_user_moved_on_from_selects_nothing` (line 1194, New; a quick launch is the same
 launch work); superseded: the retired variants of 237 and 1037, which revoked the old page's opening identity, since the
-operation store, not the view, settles a reply (SPEC_impl.md, "Work that finishes later: the operation stores";
+operation store, not the view, settles a reply (R-1ASHS;
 `operations_tests::work_started_from_a_view_settles_after_the_view_is_gone`), and 1782, since an automatic pick uses the
-preferences as the helm last pushed them, with no read to go stale (SPEC.md, "Terminal experience"); the quick-launch
-naming cases (567, 658) are the templates area's.
+preferences as the helm last pushed them, with no read to go stale (R-A39SS); the quick-launch naming cases (567, 658)
+are the templates area's.
 
 - 59 and 901, another session opening, its Stop going out beside the create, and a row menu opened meanwhile staying
   open through the create's success: `launcher::pending_tests::the_window_keeps_working_while_a_create_is_out`.
@@ -548,8 +546,7 @@ window below the minimum (Deviations); all six legs are 390 wide, and what the 8
 sizes the window allows; the plain Replace cases are the sidebar's and the header's, whose YOLO questions are tested,
 and the template cases are the templates area's, except two that the launcher's own rule decides (below); 511's focus
 going back to Cancel after the failure is superseded: an inline question keeps focus on the answer after a failed
-answer, SPEC_impl.md, "Questions: the prompt", pinned by
-`prompt_tests::a_failing_answer_keeps_its_question_up_with_the_reason`
+answer, R-GYPW2 and R-VMEW7, pinned by `prompt_tests::a_failing_answer_keeps_its_question_up_with_the_reason`
 
 - "a YOLO launch asks first and starts only when confirmed" (58), the 844-high leg: the question's heading, what YOLO
   means and that nothing started are wording, shown in the `app-launcher-yolo-confirmation` scene; why this launch is
@@ -709,9 +706,9 @@ until a deliberate choice), since the launcher reads the environments' history o
 are other areas': "container template quick launch retains its saved place" is the templates and quick launch area's, "a
 connected container's Delete asks its Farhelm and reports the container that stays" is the session view's, and
 "Containers Settings keeps failed cleanup explicit" and the `recipes` surface of the delayed-probe case are in
-[Settings and hosts](settings-and-hosts.md). Beyond this spec's cases, SPEC.md's carried placements (Container sessions
-follow Sandbox sessions' Clone, and New beside an open environment session preselects its recipe and place, never in a
-quick launch): one seed for both providers in
+[Settings and hosts](settings-and-hosts.md). Beyond this spec's cases, the product spec's carried placements (Container
+sessions follow Sandbox sessions' Clone, and New beside an open environment session preselects its recipe and place,
+never in a quick launch): one seed for both providers in
 `launcher::environment_tests::a_seeded_environment_has_the_segments_effects_and_chooses_nothing`, driven with a sandbox
 in
 `launcher::entry_tests::{clone_of_an_environment_session_starts_a_fresh_one_from_its_recipe, new_beside_an_open_environment_session_preselects_its_recipe_and_place}`,
@@ -755,7 +752,7 @@ unanswered, as the test below shows. A launch elsewhere can also proceed without
 item. This covers "an existing-host launch stays nonmodal while its Resume is held" and "Hosts refuses a host's Resume
 and Settings while a launch is waking that host". "Template placement keeps Host editable after leaving an environment"
 is the templates and quick launch area's. The registration note shows with no recipe chosen too, as the old launcher's
-did and SPEC.md says ("whether or not a recipe is chosen")
+did and R-DHHS2 says ("whether or not a recipe is chosen")
 (`launcher::sandbox_view_tests::a_new_environment_without_a_recipe_is_named_without_one`).
 
 - The create sent to the connected local host with the sandbox Suspend still unanswered:
@@ -816,11 +813,11 @@ test drives through Stop or Replace yet
 Tests: 9. Covers: a null-permission ${harness} template retains consent and one session after a lost reply.
 
 superseded: intent keys and their retries, since the GUI sends no create keys, and a duplicate around a lost connection
-is accepted (SPEC.md, "Creation"); the remaining case, "the create form's inputs are disabled while a create is in
-flight", in `launcher::launch_tests::launching_sends_one_create_and_hides_the_launcher` (one press, one create; nothing
-can be pressed or edited while it is out); dropped: the session view half of "with no CSPRNG, a create still carries a
-key while the session view refuses to attach", which removed the page's Web Crypto object, a condition the desktop app
-has no counterpart of
+is accepted (R-8BYNK); the remaining case, "the create form's inputs are disabled while a create is in flight", in
+`launcher::launch_tests::launching_sends_one_create_and_hides_the_launcher` (one press, one create; nothing can be
+pressed or edited while it is out); dropped: the session view half of "with no CSPRNG, a create still carries a key
+while the session view refuses to attach", which removed the page's Web Crypto object, a condition the desktop app has
+no counterpart of
 
 - The template null-permission resets the first case launches through (the templates area's rule):
   `launcher::search_view_tests::{a_tl_reset_of_codexs_permission_launches_guarded, a_tl_reset_of_gooses_permission_launches_yolo}`.
@@ -957,10 +954,9 @@ replaced: `launcher::view_tests::the_host_list_offers_every_host_with_its_phase_
 `typeahead_finds_a_host_and_escape_cancels`, `unmatched_typeahead_keeps_the_chosen_host`,
 `a_click_opened_host_list_owns_the_keyboard_on_macos`, `the_host_button_is_empty_before_hosts_arrive`,
 `cancel_and_the_host_button_are_tab_stops`; superseded: "host picker retains the empty value until hosts arrive", since
-the channel opens with a full snapshot of the pushed collections, including hosts (SPEC_impl.md, "The UI channel"). An
-empty hosts collection still draws an empty Host button
-(`launcher::view_tests::the_host_button_is_empty_before_hosts_arrive`). The picker disabled during a launch's write is
-also superseded: the launcher hides while its create is out
+the channel opens with a full snapshot of the pushed collections, including hosts (R-59V36). An empty hosts collection
+still draws an empty Host button (`launcher::view_tests::the_host_button_is_empty_before_hosts_arrive`). The picker
+disabled during a launch's write is also superseded: the launcher hides while its create is out
 (`launcher::launch_tests::launching_sends_one_create_and_hides_the_launcher`)
 
 - "host picker opened without click focus still owns the keyboard and closes outside", its keyboard half from the search
@@ -1235,11 +1231,11 @@ Only the launcher's cases are listed here; the spec's Uninstall, Retry and Adopt
 [Settings and hosts](settings-and-hosts.md), and its stale-session cases are the sidebar and session view's, as the
 terminal area's entry for the spec says.
 
-partly: five cases are named below; superseded: the two intent-key cases, since the GUI sends no create keys (SPEC.md,
-"Creation" and "Losing the connection to the helm"), and "clone-cross-host-explicit-edit", whose command was overwritten
-when the old launcher bound a Clone's host after its hosts read: a Clone's host is decided once, as it opens, from the
-hosts the helm has pushed (SPEC_impl.md, "The UI channel"), falling back with a note when the source's host is not among
-them (`launcher::entry_tests::clone_of_a_session_on_a_retargeted_host_row_falls_back_and_says_so`), and nothing binds it
+partly: five cases are named below; superseded: the two intent-key cases, since the GUI sends no create keys (R-8BYNK),
+and "clone-cross-host-explicit-edit", whose command was overwritten when the old launcher bound a Clone's host after its
+hosts read: a Clone's host is decided once, as it opens, from the hosts the helm has pushed (R-59V36), falling back with
+a note when the source's host is not among them
+(`launcher::entry_tests::clone_of_a_session_on_a_retargeted_host_row_falls_back_and_says_so`), and nothing binds it
 later (Deviations, the first bullet).
 
 - "create-dialog-host-selector": the pick in
@@ -1286,10 +1282,10 @@ had a connected host.
   launcher's next opening either way. A failed read is not retried, so it leaves New sandbox hidden until the launcher
   is reopened.
 - New sandbox's recipes are listed with the cube mark and their CPU and memory ("ready · 2 CPUs · 4 GB memory"), as
-  SPEC.md's "Sandbox sessions" asks; the old select listed names alone, with a refused recipe's reason after its name.
+  R-X40DV asks; the old select listed names alone, with a refused recipe's reason after its name.
 - "Create a sandbox for this session?" has no sandbox mark before its title: the old question drew the cube mark there,
   and the prompt's inline question carries no tile. Its focus starts on Cancel, where the old question started on
-  "Create and launch"; that is SPEC.md's rule for a risky answer ("Keyboard focus"), not a deviation.
+  "Create and launch"; that is R-4PAGG's rule for a risky answer, not a deviation.
 - Whether "Create Tensorlake sandboxes without asking" skips the question is read from the account as the launcher read
   it when it opened; the old launcher read the setting again at each press (the stale value accepted by the launcher
   area on 2026-11-16). A setting turned off since makes the helm, which checks it again, refuse the unconfirmed create
@@ -1317,10 +1313,10 @@ had a connected host.
 - Replace with's Launch does not name the source warning as its accessible description, as the old button did with
   `aria-describedby`; the warning beside it is its own announced status instead. The button's description comes from its
   hover help, and putting the long warning into a tooltip would change what sighted users see.
-- A launch refused after the user moved on is offered by a notice with Open launcher, as SPEC.md now says; the old app
+- A launch refused after the user moved on is offered by a notice with Open launcher, as R-JEQ5E now says; the old app
   brought the launcher back by itself as soon as no other dialog was open.
 - Opening a launched session does not itself close Hosts; the old app's opening did. New returns the sidebar to Sessions
-  as it opens, from its button, its shortcut or the quick switcher (SPEC.md, "All or a host avatar returns to Sessions,
+  as it opens, from its button, its shortcut or the quick switcher (R-84SW3, "All or a host avatar returns to Sessions,
   as does an accepted quick-switcher pick or New handoff";
   `session_list::order::tests::the_new_action_leaves_the_hosts_panel_only_when_new_opens`), and opening Hosts while the
   create is out counts as moving on, after which the session is not opened at all
@@ -1383,9 +1379,9 @@ had a connected host.
   (`launcher::request_tests::refusals_name_the_first_thing_to_fix`); the old press gave the parse error, "Invalid
   wrapper prefix: …", which the line under the field now gives
   (`launcher::view_tests::a_wrapper_prefix_that_does_not_parse_is_said_at_once`).
-- The launcher's labels are not selectable text, and a click on one counts as a click on empty space (SPEC.md, "Opening
-  and closing"); in the old launcher a double click on the dialog's gaps had to be kept from selecting text ("launcher
-  gap keeps focus and container Enter explains an incomplete draft"), which has no counterpart.
+- The launcher's labels are not selectable text, and a click on one counts as a click on empty space (R-K8WN2); in the
+  old launcher a double click on the dialog's gaps had to be kept from selecting text ("launcher gap keeps focus and
+  container Enter explains an incomplete draft"), which has no counterpart.
 - While a launch's create is out, the old launcher stayed on screen with its host picker disabled; this launcher hides
   for the whole time the create is out instead, so neither the picker nor anything else in it can be pressed
   (`launcher::launch_tests::launching_sends_one_create_and_hides_the_launcher`).
@@ -1413,8 +1409,8 @@ had a connected host.
   the previous host's folder until the answer. Launch waits either way ("Wait for this host's last folder before
   launching").
 - The permission-escalation banner's eight seconds keep running while the window is inactive; the old banner's clock
-  paused then. SPEC_impl.md, "Animation time: the ticker", has one-shot deadlines, banner expiry among them, fire on
-  time whether or not the window is active.
+  paused then. R-2HHWP has one-shot deadlines, banner expiry among them, fire on time whether or not the window is
+  active.
 - The composer search's recent-setup rows are drawn in the shared option row's padding with the list's 2-pixel gap; the
   old rows were a fixed 44 pixels tall with 4 pixels between them ("composer search recents keep complete 44px two-line
   rows"). The rows are drawn in the `app-launcher-search-recents` scene.
@@ -1435,8 +1431,8 @@ had a connected host.
   as the old `max-width: 560px` rule hid it. Its rows keep their color under the pointer rather than turning to the
   primary ink, and in Replace with a row does not name Replace with's warning as its accessible description (the old
   `aria-describedby`); the warning beside Launch is its own announced status.
-- The window cannot be made smaller than 720 by 560 logical pixels (SPEC.md, "Desktop window chrome"; `MIN_WINDOW_SIZE`
-  in `crates/gui/farhelm-gui/src/bootstrap.rs`), so the old cases' legs below that size have no counterpart: every leg
+- The window cannot be made smaller than 720 by 560 logical pixels (R-A373P; `MIN_WINDOW_SIZE` in
+  `crates/gui/farhelm-gui/src/bootstrap.rs`), so the old cases' legs below that size have no counterpart: every leg
   narrower than 720 pixels (the 360- and 390-pixel phone widths, the YOLO question's among them, and the 540- and
   700-pixel narrow ones) or shorter than 560 (the alignment case's 1280 by 540). Only what such a leg checks at the
   minimum window and above is ported, as `other-dialogs.md` (Trash) and `templates-and-quick-launch.md` (Superseded)

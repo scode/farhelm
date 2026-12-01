@@ -1,6 +1,6 @@
 //! Templates as a list shows them: the rows for a query, and what the lists that show them do with a pick.
 //!
-//! SPEC.md, "Desktop window chrome": the quick switcher's templates section matches "using the session launcher's own
+//! R-3MAZA and R-42F0M: the quick switcher's templates section matches "using the session launcher's own
 //! template search; `tl:` alone lists every template", and the Cmd+J list "filters template names as `tl:` does,
 //! without a prefix", with each row showing "the template name, summary and its ⚡ or number shortcut". So there is one
 //! search, [`rows`], which the switcher's section, the launcher's `tl:` search and the Cmd+J list all call. Ported from
@@ -146,13 +146,13 @@ pub fn rows(filter: &str, cx: &App) -> Result<Vec<Row>, HostSentence> {
 /// A pick in the switcher's templates section ([`dispatch::pick_from_switcher`], which has its contract).
 pub use super::dispatch::pick_from_switcher;
 
-/// A pick in the Cmd+J template list: quick launch the template named `name`, as the store holds it now (SPEC.md:
-/// "Enter starts the highlighted template through the fresh quick-launch path; clicking a row does the same"). It
-/// launches unseen when the template is complete, opens New with its choices applied and the needs-more-choices banner
-/// when it is not, and opens New with a refusal when no template has that name any more ("A pick uses the template
-/// currently holding that name ...; a name missing from the current catalog shows a preparation error in New"). It does
-/// nothing while a dialog holds the keyboard or the launcher is busy, so call it once the list has closed, from the
-/// handler of the user's pick, as for [`pick_from_switcher`].
+/// A pick in the Cmd+J template list: quick launch the template named `name`, as the store holds it now (R-2ECM7:
+/// "Enter starts the highlighted template, and a click starts the clicked row's template, through the fresh
+/// quick-launch path"). It launches unseen when the template is complete, opens New with its choices applied and the
+/// needs-more-choices banner when it is not, and opens New with a refusal when no template has that name any more ("A
+/// pick uses the template currently holding that name ...; a name missing from the current catalog shows a preparation
+/// error in New"). It does nothing while a dialog holds the keyboard or the launcher is busy, so call it once the list
+/// has closed, from the handler of the user's pick, as for [`pick_from_switcher`].
 pub fn launch_from_list(name: &str, window: &mut Window, cx: &mut App) {
     dispatch::dispatch(
         Origin::TemplateList,
@@ -176,7 +176,7 @@ pub fn quick_launch_row_target(cx: &App) -> HostSentence {
     }
 }
 
-/// The Quick launch row's action: the ⚡ chord's quick launch, from the switcher (SPEC.md: the row "uses the direct
+/// The Quick launch row's action: the ⚡ chord's quick launch, from the switcher (R-DMFYA: the row "uses the direct
 /// quick-launch path, or opens Templates to mark one"). It launches the marked template unseen, opens New when it needs
 /// more choices, or opens Templates with the ⚡ hint when no usable template holds the mark; while the bindings cannot
 /// be known it opens New with the refusal, as the chord does. Call it once the switcher has closed, from the handler of

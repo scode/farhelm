@@ -1,11 +1,11 @@
 //! A recipe row's per-place lines: how the recipe stands at each place other than the Tensorlake account (each container
 //! host, today), with a Rebuild per place.
 //!
-//! SPEC.md, "Topology": "The list shows each recipe's name, supported providers, base, package count, tunnel count and
-//! build status per place, with Rebuild per place"; SPEC_impl.md, "Shared recipes and prepared artifacts" ("Settings →
-//! Recipes owns the shared catalog/editor and per-place readiness and Rebuild"; "Rebuild is a required provider
-//! operation that returns after admission or joining"). Ported from the old app's `RecipePlaces`
-//! (`containers_settings.rs`) and its reads in `api/environments.rs`, at reference commit `24bc0580`. Here's the TLDR:
+//! R-7Y32C: "The list shows each recipe's name, supported providers, base, package count, tunnel count and build status
+//! per place, with a Rebuild action per place" ("Settings → Recipes owns the catalog and editor, per-place readiness
+//! and Rebuild"); R-BB9ZC ("Rebuild is a required provider operation that returns once the work is admitted or
+//! joined"). Ported from the old app's `RecipePlaces` (`containers_settings.rs`) and its reads in
+//! `api/environments.rs`, at reference commit `24bc0580`. Here's the TLDR:
 //!
 //! - **The lines are the pushed places.** The helm pushes the `recipe_places` collection, the entries
 //!   `GET /api/recipe-places` serves. The helm uses local records and cached checks to hide unready places with no

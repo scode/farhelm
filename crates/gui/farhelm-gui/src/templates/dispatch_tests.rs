@@ -70,7 +70,7 @@ fn names(
         .map(|found| found.into_iter().map(|template| template.name).collect())
 }
 
-/// Which refusal wins decides whether the user lands in Templates or in New, and SPEC.md ties "no usable mark" to
+/// Which refusal wins decides whether the user lands in Templates or in New, and R-K4BPH ties "no usable mark" to
 /// Templates: a mark that names a deleted template must not launch nothing silently nor stand in for another one.
 /// Specified: ⚡, a key and an exact name resolve in order, repeats kept; a ⚡ or key bound to nothing, or to a name no
 /// template has, is refused as that unbound reference, with its digit, the first in order winning, named alone only
@@ -372,18 +372,18 @@ fn open_new(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
 
 // ---- The page ----
 
-/// The point of quick launch is a session without the launcher: SPEC.md, "starts it directly in the desktop app when no
-/// dialog is open, without showing the launcher on success", through "exactly New's defaults and ordinary launch path".
+/// The point of quick launch is a session without the launcher: the chord "starts the marked template directly when no
+/// dialog is open, without showing the launcher on success" (R-QAPWR), through New's "ordinary launch path" (R-JAC03).
 /// The "never shown" mark must hold until the launch settles, since naming the session turns on it. Specified: with
 /// `go` marked, the chord sends one create of New's prefill (host1, `~`) with the template's command, opens no layer
 /// and leaves the launch marked as a quick launch never shown; a press while the create is out sends nothing more, and
 /// the sequence prefix arms nothing then (the old app refused it while a launch was pending); a create still out two
-/// seconds later shows the launcher's progress pill, as any hidden launch does (SPEC.md: "Once the request has waited
-/// about two seconds, a small pill ... shows"), since a quick launch is nothing but a launch whose launcher was never
-/// drawn; once the helm lists the new session and answers, the pill goes, and since the presses made while the create
-/// was out count as moving on (SPEC.md, "Creation": a launch opens its session only if the user "has pressed no key or
-/// pointer button anywhere in the page since their last answer to it"), nothing is selected and the "Started" report
-/// names the session. A quick launch the user waited for opening its session is
+/// seconds later shows the launcher's progress pill, as any hidden launch does (R-E733N: "Once the launch request has
+/// waited about two seconds, a small pill at the bottom of the window shows"), since a quick launch is nothing but a
+/// launch whose launcher was never drawn; once the helm lists the new session and answers, the pill goes, and since the
+/// presses made while the create was out count as moving on (R-ATB8Q: success selects the new session only if the user
+/// "pressed no key or pointer button since dispatch or their last launcher answer"), nothing is selected and the
+/// "Started" report names the session. A quick launch the user waited for opening its session is
 /// `a_taken_base_name_is_numbered_and_launched_out_of_sight`.
 #[gpui::test]
 fn the_chord_launches_the_marked_template_unseen(cx: &mut TestAppContext) {
@@ -441,10 +441,10 @@ fn the_chord_launches_the_marked_template_unseen(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md: "A launch that revealed New gets no naming dialog, even if a later submission succeeds". The mark that
-/// naming reads must go the moment the launcher is shown. Specified: `go` launched by the chord and refused by the helm
-/// comes back shown with the helm's words; a press of Launch sends a second create, which is no longer a quick launch
-/// New never showed.
+/// R-PTJQY: there is "No naming dialog for a launch that revealed New", even "if a later submission succeeds". The mark
+/// that naming reads must go the moment the launcher is shown. Specified: `go` launched by the chord and refused by the
+/// helm comes back shown with the helm's words; a press of Launch sends a second create, which is no longer a quick
+/// launch New never showed.
 #[gpui::test]
 fn a_revealed_quick_launch_is_no_longer_unseen(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, Some("go"));
@@ -472,11 +472,11 @@ fn a_revealed_quick_launch_is_no_longer_unseen(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md: "An edited marked template that no longer supplies what its active launch kind needs opens New with it
-/// applied and a prominent banner saying it needs more choices", and the banner is the launcher's to clear once the user
-/// starts editing. Launching it would only be refused. Specified: with `partial` marked, the chord sends no create and
-/// opens New with the template's folder and a banner below the actions asking the user to complete the setup above.
-/// Editing the folder takes the banner away, so move focus out of the command field before typing.
+/// R-4FH5Z: "An edited marked template that does not supply what its active launch kind needs opens New with it applied
+/// and a prominent banner saying it needs more choices", and the banner is the launcher's to clear once the user starts
+/// editing. Launching it would only be refused. Specified: with `partial` marked, the chord sends no create and opens
+/// New with the template's folder and a banner below the actions asking the user to complete the setup above. Editing
+/// the folder takes the banner away, so move focus out of the command field before typing.
 #[gpui::test]
 fn an_incomplete_mark_opens_new_with_its_choices_and_banner(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, Some("partial"));
@@ -509,7 +509,7 @@ fn an_incomplete_mark_opens_new_with_its_choices_and_banner(cx: &mut TestAppCont
     assert_eq!(banner(cx), None, "an edit took the banner away");
 }
 
-/// SPEC.md, "Creation": "With no harness selected yet, a typed known model fills in its owning harness", and a template
+/// R-98DHP: "With no harness selected yet, a typed known model fills in its owning harness", and a template
 /// applies as the same edits by hand do. That needs the catalog, so a quick launch reads it before applying. Specified:
 /// with `model-only` marked, the chord opens New with the model applied, its agent type Codex picked by the catalog (the
 /// footer names it), and the needs-more-choices banner, not a refusal.
@@ -534,8 +534,8 @@ fn a_model_only_template_picks_its_agent_type_from_the_catalog(cx: &mut TestAppC
     );
 }
 
-/// SPEC.md, "Launch templates": "a model the chosen agent type does not offer, is refused with a message naming the
-/// field, and nothing from it is applied". Without the catalog the model would launch as a typed id for that agent.
+/// R-94924: a template field that does not apply, such as "a model the chosen agent type does not offer", "is refused
+/// naming the field and applies nothing". Without the catalog the model would launch as a typed id for that agent.
 /// Specified: with `wrong-model` marked (Claude with a Codex-only model), the chord sends no create and opens New with
 /// "Not launched." and the refusal naming the model.
 #[gpui::test]
@@ -551,8 +551,8 @@ fn a_model_the_agent_type_does_not_offer_is_refused(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md: a template that does not apply "is refused with a message naming the field, and nothing from it is
-/// applied", and a quick launch's refusal reveals New with it. Specified: with `nowhere` marked, the chord sends no
+/// R-94924 and R-12PKE: a template that does not apply "is refused with a message naming the field, and nothing from it
+/// is applied", and a quick launch's refusal reveals New with it. Specified: with `nowhere` marked, the chord sends no
 /// create and opens New on its prefill (the folder untouched) with the refusal alert, "Not launched." first, naming
 /// `nowhere` and its host.
 #[gpui::test]
@@ -1050,10 +1050,10 @@ fn a_woken_checkout_shortcut_returns_if_the_host_drops_out_during_preview(cx: &m
     assert!(creates(&mut helm, cx).is_empty());
 }
 
-/// A quick launch being prepared holds the launch slot, and SPEC.md keeps the launcher busy then as during a launch:
+/// A quick launch being prepared holds the launch slot, and R-2TKVM keeps the launcher busy then as during a launch:
 /// New must not open over it, another shortcut or the sequence prefix must not start a second one (the old app refused
 /// the prefix while a launch was pending, too), and a result the user moved on from must not open over what they went
-/// on to (SPEC.md, "Keyboard focus"). Replace with is refused the same way: the GPUI page is not blocked during the
+/// on to (R-V4P1S). Replace with is refused the same way: the GPUI page is not blocked during the
 /// preparation (the parity file's deviation "Hidden quick-launch preparation does not block the page"), so its entry
 /// must refuse rather than put Replace with's draft in the launcher the preparation holds. Specified: with session `a`
 /// listed, `partial` marked and the chord pressed, before the catalog read answers, New and Replace with of `a` refuse
@@ -1097,8 +1097,9 @@ fn presses_during_a_preparation_wait_and_its_result_respects_the_moved_on_rule(
     );
 }
 
-/// SPEC.md: "With no usable mark it opens Templates with an explanation". Specified: with nothing marked, and again
-/// once ⚡ moves to a name no template has, the chord opens Templates with the ⚡ hint and sends no create.
+/// R-K4BPH: "With no usable ⚡ mark and no dialog open, the chord opens Templates with an explanation". Specified: with
+/// nothing marked, and again once ⚡ moves to a name no template has, the chord opens Templates with the ⚡ hint and
+/// sends no create.
 #[gpui::test]
 fn a_missing_or_unusable_mark_opens_templates_with_its_hint(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, None);
@@ -1118,7 +1119,7 @@ fn a_missing_or_unusable_mark_opens_templates_with_its_hint(cx: &mut TestAppCont
     }
 }
 
-/// SPEC.md: "A missing mark or failed read shows its refusal"; the old app opened New with "Couldn't prepare quick
+/// R-Y78T9: "A missing mark or failed read shows its refusal"; the old app opened New with "Couldn't prepare quick
 /// launch" when its template read failed. Saying the mark is missing, or opening Templates, would be false while ⚡ is
 /// set. Specified: with `go` marked and the helm reporting its templates unavailable ("busy"), the chord sends no create
 /// and opens New with "Not launched. Couldn't prepare quick launch: busy".
@@ -1137,7 +1138,7 @@ fn unavailable_templates_refuse_a_press_on_the_page(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md: "A hidden quick-launch launcher still consumes the chord without applying it". A refused quick launch the
+/// R-Y78T9: "A hidden quick-launch launcher consumes the chord without applying it". A refused quick launch the
 /// user moved on from waits behind its notice; a press then must neither start another launch nor drop that one.
 /// Specified: `go` launched by the chord, a key pressed, then the helm's refusal: nothing opens and the notice offers
 /// the launcher; another chord sends nothing and opens nothing, and the notice stays.
@@ -1164,10 +1165,10 @@ fn a_press_waits_while_a_refused_launch_waits_behind_its_notice(cx: &mut TestApp
     );
 }
 
-/// SPEC.md: "Other visible dialogs keep the keyboard", for the ⚡ chord and the number keys alike ("Other visible modals
-/// retain the keyboard"). A chord that launched or applied from under another dialog would act behind the user's back.
-/// Specified: with ⚡ and number key 1 on `go` and Templates open, the chord and the number key send nothing and leave
-/// the window as it was.
+/// R-SNQ66: "visible dialogs other than the launcher keep the keyboard", for the ⚡ chord and the number keys alike
+/// (R-DBRVK: "other visible modals keep the keyboard"). A chord that launched or applied from under another dialog
+/// would act behind the user's back. Specified: with ⚡ and number key 1 on `go` and Templates open, the chord and the
+/// number key send nothing and leave the window as it was.
 #[gpui::test]
 fn the_chord_and_number_keys_do_nothing_under_another_dialog(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, Some("go"));
@@ -1186,7 +1187,7 @@ fn the_chord_and_number_keys_do_nothing_under_another_dialog(cx: &mut TestAppCon
 }
 
 /// A sequence launches without taking focus from the terminal. The next Enter reaches that terminal and makes
-/// the pending launch leave it selected when the reply arrives ("Creation" in SPEC.md).
+/// the pending launch leave it selected when the reply arrives (R-ATB8Q).
 #[gpui::test]
 fn a_sequences_enter_launches_unseen(cx: &mut TestAppContext) {
     let snapshot = vec![
@@ -1214,11 +1215,11 @@ fn a_sequences_enter_launches_unseen(cx: &mut TestAppContext) {
     assert_eq!(report.as_deref(), Some("Started “b”"));
 }
 
-/// Outside the launcher, an incomplete sequence opens New "with a prominent banner saying 'This sequence doesn't make
-/// a complete setup. Complete it above.'", which "follows the number-key banner's expiry", and a refused one "opens New
-/// with that error" (SPEC.md); neither may launch. Specified: the prefix, `partial` and Enter opens New with the
-/// template's folder and the sequence banner, which is gone six seconds later, New still open; once that
-/// New is closed, `zzz` and Enter opens New with "Not launched." and "No template matches"; neither sends a create.
+/// Outside the launcher, an incomplete sequence opens New "with a prominent banner saying 'This sequence doesn't make a
+/// complete setup. Complete it above.'", which "follows the number-key banner's expiry", and a refused one "opens New
+/// with that error" (R-KANNM, R-G97KT); neither may launch. Specified: the prefix, `partial` and Enter opens New with
+/// the template's folder and the sequence banner, which is gone six seconds later, New still open; once that New is
+/// closed, `zzz` and Enter opens New with "Not launched." and "No template matches"; neither sends a create.
 #[gpui::test]
 fn a_sequence_that_cannot_launch_opens_new(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, None);
@@ -1261,7 +1262,7 @@ fn show_hosts_panel(cx: &mut VisualTestContext) {
     assert!(hosts_panel(cx), "the premise: the Hosts panel shows");
 }
 
-/// SPEC.md: "All or a host avatar returns to Sessions, as does an accepted quick-switcher pick or New handoff". In the
+/// R-84SW3: "All or a host avatar returns to Sessions, as does an accepted quick-switcher pick or New handoff". In the
 /// old app every quick launch from the page went through the list's New, which hid the panel, so a session the user
 /// started from the panel showed up in the list. The dispatcher hides it where a page quick launch starts preparing and
 /// where a refusal opens New; the ⚡ chord's launch and Templates with a hint are pinned through the switcher's Quick
@@ -1299,12 +1300,12 @@ fn a_quick_launch_from_the_page_leaves_the_hosts_panel(cx: &mut TestAppContext) 
 
 // ---- The open launcher ----
 
-/// SPEC.md: "While the session launcher is the only visible dialog, the same chord applies its template to that draft
-/// and leaves Launch to the user. Consecutive presses apply in order; a refusal changes nothing from that press and does
-/// not discard a later press." Launching from an open launcher would discard what the user was preparing. Specified:
-/// with New open, the chord with `partial` marked puts its folder in the draft and sends nothing; with ⚡ moved to
-/// `nowhere`, the next press shows its refusal and leaves the folder; with ⚡ on `go`, the next applies the command
-/// (the Command tab showing `true`), takes the refusal away, and still sends no create, the launcher staying open.
+/// R-Y78T9: "With only the launcher open, the chord applies the template to its draft and leaves Launch to the user;
+/// presses apply in order", and "A refusal changes nothing from that press and does not discard a later press."
+/// Launching from an open launcher would discard what the user was preparing. Specified: with New open, the chord with
+/// `partial` marked puts its folder in the draft and sends nothing; with ⚡ moved to `nowhere`, the next press shows its
+/// refusal and leaves the folder; with ⚡ on `go`, the next applies the command (the Command tab showing `true`), takes
+/// the refusal away, and still sends no create, the launcher staying open.
 #[gpui::test]
 fn presses_apply_to_the_open_launcher_in_order(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, Some("partial"));
@@ -1360,7 +1361,7 @@ fn a_press_waits_for_the_open_launchers_catalog(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md: in the launcher, "A missing mark or failed read shows its refusal where `tl:` does, without opening
+/// R-Y78T9: in the launcher, "A missing mark or failed read shows its refusal where `tl:` does, without opening
 /// Templates". Opening Templates over the launcher would bury the draft. Specified: with New open and nothing marked,
 /// the chord shows "No template is marked ⚡ for quick launch" in the launcher and opens no Templates; with the
 /// templates unavailable ("busy"), it shows "Couldn't load templates: busy".
@@ -1421,10 +1422,9 @@ fn a_shortcut_refusal_shows_over_a_press_reason(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md: "In the session launcher, Enter instead applies the queued templates to the current draft without
-/// launching; each completed sequence is one refusal unit, and the pill says 'apply' instead of 'launch'", and an
-/// unbound key shows a refusal without changing the draft. With New open and focus
-/// moved to the host button, the prefix arms the "Apply sequence:" pill;
+/// R-KP0KP and R-KQ634: inside the launcher Enter "applies to the draft without launching", each completed sequence is
+/// one refusal unit and the pill says "apply" instead of "launch"; an unbound key shows a refusal there, and "the draft
+/// does not change". With New open and focus moved to the host button, the prefix arms the "Apply sequence:" pill;
 /// `partial` and Enter put its folder in the draft and send nothing; `zzz` and Enter show "No template matches"; the
 /// unbound key 9 and Enter show "No template is bound to key 9" and open no Templates.
 #[gpui::test]
@@ -1486,7 +1486,7 @@ fn a_press_after_a_shortcut_refusal_shows_its_own_reason(cx: &mut TestAppContext
     assert_eq!(note(cx), None, "the press took the note away");
 }
 
-/// SPEC.md, "Losing the connection to the helm": drafts do not survive a reset, and a hidden quick-launch preparation
+/// R-KD04V: drafts do not survive a reset, and a hidden quick-launch preparation
 /// starts over too. A preparation that outlived the reset would keep New refused, or open a launcher over the new
 /// session. Specified: with `partial` marked, the chord starts a preparation; the channel breaks before the catalog read
 /// answers and a new UI session connects; nothing opens, and New opens again.
@@ -1554,7 +1554,7 @@ fn launch_drops_the_batches_waiting_for_the_catalog(cx: &mut TestAppContext) {
 
 // ---- Number keys ----
 
-/// SPEC.md, "Template number shortcuts": a key "starts its template through the same direct launch path as quick
+/// R-Q0EMW: a key "starts its template through the same direct launch path as quick
 /// launch", so a bound key gives a session without the launcher, through the real handler. That a held key acts once
 /// is the actions module's guard, tested there
 /// (`actions_tests::a_held_number_key_acts_once_and_a_held_text_size_chord_repeats`). Specified: with number key 1 on
@@ -1880,13 +1880,14 @@ fn a_refused_yolo_quick_launch_asks(
     );
 }
 
-/// SPEC.md: a quick launch goes through "exactly New's defaults and ordinary launch path", and a refusal "reveals New with
-/// the draft"; the ordinary path's YOLO refusal is answered by the YOLO question, which "retries with the override only
-/// when the user confirms". A hidden launch that swallowed the question, or retried on its own, would either never start
-/// or start YOLO without consent. Specified: with ⚡ on `yolo-go`, the chord sends one create without consent; the
-/// helm's YOLO refusal reveals the launcher with the question (focus on Cancel, the asserted command's reason, no helm
-/// sentence) over the template's draft; Cancel keeps that draft and sends nothing, and Launch asks again; "Start YOLO
-/// session anyway" sends one create of the same command with `confirm_yolo`, no longer an unseen quick launch.
+/// R-JAC03 and R-12PKE: a quick launch goes through "New's ordinary launch path", and a refusal "reveals New with the
+/// same draft"; the ordinary path's YOLO refusal is answered by the YOLO question, which "retries with
+/// the override only when the user confirms" (R-1QBY8). A hidden launch that swallowed the question, or retried on its
+/// own, would either never start or start YOLO without consent. Specified: with ⚡ on `yolo-go`, the chord sends one
+/// create without consent; the helm's YOLO refusal reveals the launcher with the question (focus on Cancel, the
+/// asserted command's reason, no helm sentence) over the template's draft; Cancel keeps that draft and sends nothing,
+/// and Launch asks again; "Start YOLO session anyway" sends one create of the same command with `confirm_yolo`, no
+/// longer an unseen quick launch.
 #[gpui::test]
 fn the_chords_yolo_refusal_reveals_the_ordinary_question_over_its_draft(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, None);
@@ -1917,7 +1918,7 @@ const NAMED_GO: &str = "named-go";
 /// `named-go` and opens nothing; nothing shows at 1.9 seconds, and at 2.1 the launcher's own pill is a status named
 /// "Launching “named-go” on host1…" painting "2 s" (`launcher::pill`). The switcher then opens over the hidden launch
 /// and Escape closes it, with the pill up throughout. The refusal takes the pill down and, since those key presses
-/// count as moving on (SPEC.md, "Keyboard focus", "Who may move focus"; the old test, run before that rule, saw the
+/// count as moving on (R-8E0C9, R-V4P1S; the old test, run before that rule, saw the
 /// launcher come back), opens nothing and leaves the notice; its Open launcher brings back the launcher with "Not
 /// launched. hidden launch refused".
 fn a_held_named_quick_launch_shows_its_pill(
@@ -1956,7 +1957,7 @@ fn a_held_named_quick_launch_shows_its_pill(
         "it counts from the press"
     );
 
-    // SPEC.md, "Desktop window chrome", on the quick switcher: it "works during a pending launch, whose hidden launcher
+    // R-WTM2M, on the quick switcher: it "works during a pending launch, whose hidden launcher
     // is no longer modal". The switcher's one read (`/api/sessions?sort=activity`) stays unanswered until the create's
     // reply: the fake helm answers in command order, as the helm does, and the create went first. The switcher draws
     // while its read loads, which is all this step needs.
@@ -2004,11 +2005,11 @@ fn a_held_named_quick_launch_shows_its_pill(
 
 /// The old app's "quick launch shows a named pending pill" (`launch-progress.spec.ts` at the reference commit). A quick
 /// launch is a launch whose launcher was never drawn, so the progress pill is the user's only sign that it is still
-/// out (SPEC.md, "Creation": the pill shows "the captured host's name ... including the session name when supplied"),
-/// and the session name here comes from the template, not from anything the user typed. Specified: with ⚡ on
-/// `named-go`, the walk of [`a_held_named_quick_launch_shows_its_pill`]. Its switcher step stays, as in the old test,
-/// because the switcher opening over a real pending launch is tested nowhere else (the switcher's own test of that uses
-/// a host probe as the stand-in).
+/// out (R-E733N: the pill shows "the captured host's name and elapsed seconds ..., plus the session name when
+/// supplied"), and the session name here comes from the template, not from anything the user typed. Specified: with ⚡
+/// on `named-go`, the walk of [`a_held_named_quick_launch_shows_its_pill`]. Its switcher step stays, as in the old
+/// test, because the switcher opening over a real pending launch is tested nowhere else (the switcher's own test of
+/// that uses a host probe as the stand-in).
 #[gpui::test]
 fn the_chords_held_launch_names_its_session_and_host_in_the_pill(cx: &mut TestAppContext) {
     a_held_named_quick_launch_shows_its_pill(cx, marked(Some(NAMED_GO)), chord);
@@ -2041,12 +2042,12 @@ fn creates_and_history_reads(
     creates_answering_with(helm, cx, &catalog(), &history)
 }
 
-/// SPEC.md, "Working directory": with no session open on the host, New starts in "the directory of the newest recent
-/// setup on that installation that launched into a plain folder", and a quick launch uses "exactly New's defaults".
-/// The launcher waits out of sight for the host's history for that (`launcher::folder_default_tests`); through a
-/// template's press it must still wait when the template leaves the folder alone, and need not when the template names
-/// one: `apply` sets a template's folder with `edit_folder`, which marks it touched, so the history cannot change it,
-/// and waiting would only hold the launch on a read it does not need. Specified: with no session open, ⚡ on `go` (no
+/// R-FB2G4 and R-JAC03: with no session open on the host, New starts in "the directory of the newest recent setup on
+/// that installation that launched into a plain folder", and a quick launch uses New's "working-directory default". The
+/// launcher waits out of sight for the host's history for that (`launcher::folder_default_tests`); through a template's
+/// press it must still wait when the template leaves the folder alone, and need not when the template names one:
+/// `apply` sets a template's folder with `edit_folder`, which marks it touched, so the history cannot change it, and
+/// waiting would only hold the launch on a read it does not need. Specified: with no session open, ⚡ on `go` (no
 /// folder) reads host1's history once and sends one create in `/srv/last-work`, the folder it names.
 #[gpui::test]
 fn a_quick_launch_without_a_folder_starts_in_the_hosts_last_folder(cx: &mut TestAppContext) {
@@ -2093,8 +2094,8 @@ fn a_quick_launch_of_a_template_with_a_folder_reads_no_history(cx: &mut TestAppC
     );
 }
 
-/// SPEC.md: a template's wrapper prefix is one of the launch choices it carries, and a quick launch uses "exactly New's
-/// defaults and ordinary launch path", so the create must carry the template's words (the old "quick launch submits the
+/// R-ATHWC and R-JAC03: a template's wrapper prefix is one of the launch choices it carries, and a quick launch uses
+/// "New's ordinary launch path", so the create must carry the template's words (the old "quick launch submits the
 /// wrapper prefix saved in its agent template"; the pieces are `apply_tests::a_wrapper_prefix_field_has_three_states`
 /// and the launcher's request tests). Specified: ⚡ on a Codex template with the wrapper prefix `env A=1` sends one
 /// create whose launch carries `["env", "A=1"]`, unseen.
@@ -2121,7 +2122,7 @@ fn the_chord_launches_a_templates_wrapper_prefix(cx: &mut TestAppContext) {
     assert!(unseen(cx), "a quick launch New never showed");
 }
 
-/// SPEC.md, "Quick-launch sequences": a sequence's templates stack, later ones winning, and Enter "directly launches"
+/// R-KP0KP: a sequence's templates stack, later ones winning, and Enter "directly launches"
 /// when together they make a complete setup, though one alone does not (the old "launch sequence stacks a number
 /// template and bolt without showing New"; the pieces are `sequence_tests` and `a_sequences_enter_launches_unseen`).
 /// Specified: with key 1 on `partial` (a folder only) and ⚡ on `go`, the prefix, 1, the ⚡ chord and Enter send one
@@ -2147,7 +2148,7 @@ fn a_sequence_of_a_partial_key_and_the_mark_launches_the_stacked_setup(cx: &mut 
 /// The old "a template shortcut preserves editor focus when clearing a quick-launch YOLO question": a press that
 /// applies a template to the draft the question was about takes the question away (it would answer for another launch),
 /// and must not also move the user's focus or drop their selection, since applying by shortcut "leaves focus and search
-/// text alone" (SPEC.md). Specified: the chord's launch of `yolo-named` (YOLO, with the session name `keep this name`)
+/// text alone" (R-ESBSE). Specified: the chord's launch of `yolo-named` (YOLO, with the session name `keep this name`)
 /// refused for YOLO; with the question up, focus put in the Name field and its whole text selected, and the question
 /// still up, key 1 (`partial`) applies the folder, the question goes, and the Name field keeps focus, its text and the
 /// selection over all of it (typing then replaces the whole name).
@@ -2218,10 +2219,10 @@ fn a_shortcut_clearing_the_yolo_question_keeps_focus_and_selection(cx: &mut Test
     assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
 }
 
-/// SPEC.md: "Unbound keys open Templates with a binding hint", and a key bound to a name no template has is as
-/// unusable (the old dispatcher fell back to the hint for both). A key that did nothing would leave the user guessing
-/// how to give it a template. Specified: with 1 on `deleted` and 0 unbound, each key sends no create and opens
-/// Templates with the number-key hint.
+/// R-DBAH9: "Outside the launcher an unbound number key opens Templates with a binding hint", and a key bound to a name
+/// no template has is as unusable (the old dispatcher fell back to the hint for both). A key that did nothing would
+/// leave the user guessing how to give it a template. Specified: with 1 on `deleted` and 0 unbound, each key sends no
+/// create and opens Templates with the number-key hint.
 #[gpui::test]
 fn an_unbound_number_key_opens_templates_with_its_hint(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, None);
@@ -2241,9 +2242,9 @@ fn an_unbound_number_key_opens_templates_with_its_hint(cx: &mut TestAppContext) 
     }
 }
 
-/// SPEC.md: "Any template can hold a number key, including one that cannot launch alone", and "Pressing such a key alone
-/// opens New with the template applied and a prominent alert banner below the launcher actions explaining that it
-/// cannot launch on its own and how to combine it with the sequence prefix. The banner expires about six seconds after application
+/// R-S53ZM: "Any template can hold a number key, even a partial one", and "Pressing such a key alone opens New with the
+/// template applied and a prominent alert banner below the launcher actions, explaining that the template cannot launch
+/// on its own and how to combine it with the sequence prefix. The banner goes about six seconds after application
 /// finishes". Counting from the press instead would let a slow catalog read spend the time the banner is there to be
 /// read in. Specified: with 1 on `partial` and the catalog read left unanswered for longer than the banner lasts,
 /// nothing is drawn; once it answers, New shows the folder and the banner naming `partial` and the prefix, sends no
@@ -2279,7 +2280,7 @@ fn a_partial_number_key_opens_new_with_the_prefix_banner_for_six_seconds(cx: &mu
     );
 }
 
-/// The rest of the old "model-only number key opens New with a temporary composition explanation". SPEC.md has the
+/// The rest of the old "model-only number key opens New with a temporary composition explanation". R-S53ZM has the
 /// banner go "when the user starts editing": reading it is not an edit, so a click on it must leave it up, while a
 /// choice made with a button is an edit as much as typing is. Specified: with 1 on `model-only`, key 1 opens New with
 /// the number key's banner; a click on the banner leaves it, and a click on the Command tab takes it away, New
@@ -2306,7 +2307,7 @@ fn a_click_on_the_banner_keeps_it_and_a_tab_choice_takes_it_away(cx: &mut TestAp
     assert!(any_open(cx), "New stays");
 }
 
-/// SPEC.md: a number key "applies it to an open session launcher draft under the same focus, ordering and refusal rules
+/// R-Q0EMW: a number key "applies it to an open session launcher draft under the same focus, ordering and refusal rules
 /// as the ⚡ chord", and a partial template there needs no banner, since the user is already completing the draft;
 /// launching from there would discard what they were preparing. Specified: with New open, 1 on `partial` and 2 on
 /// `nowhere`, 1 puts the folder in the draft and says nothing; 2 shows its refusal and leaves the folder; 3, unbound,
@@ -2344,7 +2345,7 @@ fn number_keys_apply_to_the_open_launcher(cx: &mut TestAppContext) {
 
 // ---- Save as template's panel ----------------------------------------------------------------------------------------
 
-/// SPEC.md, "Quick launch": "while saving a template, the chord is consumed without changing the draft", and the old
+/// R-Y78T9: "while saving a template, the chord is consumed without changing the draft", and the old
 /// launcher swallowed the sequence prefix while its Save as template panel was open. A shortcut that edited the draft
 /// underneath the panel would launch later something the user did not see while saving.
 /// Specified: with New open and Save as template's panel open, focus in its name field, the ⚡ chord and number key 1
@@ -2717,7 +2718,7 @@ fn numbered_quick_launch(
     create.clone()
 }
 
-/// SPEC.md, "Managed checkouts": a template base name "uses its first free candidate", and a shortcut "launches without
+/// R-M7QSN and R-97RXT: a template base name "uses its first free candidate", and a shortcut "launches without
 /// showing the path first"; the old app's case "quick launch numbers a template base name when its checkout is taken",
 /// which went on to name the session. A hidden quick launch must follow its own base name's numbering rather than open
 /// New. Specified: the preview of `review` answered taken, the launch goes on to preview `review-2` and sends one create
@@ -2748,7 +2749,7 @@ fn a_taken_base_name_is_numbered_and_launched_out_of_sight(cx: &mut TestAppConte
     );
 }
 
-/// SPEC.md, "Keyboard focus": a result the user moved on from "moves no focus, opens no dialog". Numbering keeps the ⚡
+/// R-V4P1S: a result the user moved on from "moves no focus, opens no dialog". Numbering keeps the ⚡
 /// press as the launch's moment, so a key pressed after the next candidate's preview went out still counts. Specified:
 /// a key pressed once the preview of `review-2` was asked for; the launch still starts `review-2`, and its success says
 /// "Started" in the launcher's report instead of opening the session or the naming editor.
@@ -2775,11 +2776,11 @@ fn a_numbered_quick_launch_the_user_moved_on_from_starts_quietly(cx: &mut TestAp
 }
 
 /// The old app's case "quick launch waits for a managed preview and reveals its path race", for a template base name: a
-/// create that loses its previewed folder to another one must not quietly try another folder (SPEC.md: "A lost-race
-/// base-name launch obtains a new preview and may advance, but requires another Launch click"). Specified: ⚡ on
-/// `repo-go` named `review`, its preview of `review` ready and its create refused as never accepted; the refreshed
-/// preview of `review` is now taken, and `review-2` ready; the launcher is shown with the helm's words and "nothing was
-/// accepted" beside `review-2`'s folder, and no second create goes out.
+/// create that loses its previewed folder to another one must not quietly try another folder (R-M7QSN: "A lost-race
+/// base-name launch obtains a new preview and may advance to a later candidate", but "a lost race needs another Launch
+/// click"). Specified: ⚡ on `repo-go` named `review`, its preview of `review` ready and its create refused as never
+/// accepted; the refreshed preview of `review` is now taken, and `review-2` ready; the launcher is shown with the
+/// helm's words and "nothing was accepted" beside `review-2`'s folder, and no second create goes out.
 #[gpui::test]
 fn a_base_name_quick_launch_that_loses_its_folder_is_shown(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, Some("repo-go"));

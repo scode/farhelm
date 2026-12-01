@@ -1,8 +1,8 @@
 //! The trust hint band above the agent terminal offers Settings while a recognized workspace-trust question is
 //! visible. Claude, Codex, Muse and Antigravity show it in any directory on hosts where trust follows Settings.
 //!
-//! SPEC.md, "Managed checkouts" (the paragraphs that start "While Claude's trust question is visible" and "Codex and
-//! Muse show the same nonmodal discovery hint"). Ported from the old app's `ClaudeTrustBand` (`claude_trust.rs`) and
+//! R-45MFK ("While Claude's trust question is visible") and R-AB9VF (Codex, Muse and Antigravity show the same
+//! nonmodal discovery hint). Ported from the old app's `ClaudeTrustBand` (`claude_trust.rs`) and
 //! `AgentTrustBand` (`workspace_trust.rs`) at reference commit `24bc0580`, with their words, buttons, hover help and
 //! failure line, and their shared look from `.claude-trust-band` in `app.css`. The orchestrator assigned the band to the
 //! session view on 2026-11-14, and decided on 2026-11-16 that Codex's and Muse's are built as this one. Here's the TLDR
@@ -147,7 +147,7 @@ pub(crate) fn busy() -> SharedString {
 /// The band's state, held by the session pane for the window's life.
 pub(crate) struct TrustBand {
     known: PerSession<Known>,
-    /// The sessions whose current occurrence the user hid with ×, each with the agent that asked (SPEC.md: "× hides
+    /// The sessions whose current occurrence the user hid with ×, each with the agent that asked (R-FX96Y: "× hides
     /// only the current occurrence, until the question leaves the screen"). Kept for the window's life, as the old page
     /// kept it, across switches between sessions, and cleared only by a pushed row showing that agent's question gone,
     /// another agent asking there included (the old `OccurrenceDismissals`): a row the store does not hold (a cut or

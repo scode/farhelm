@@ -278,7 +278,7 @@
 //!   bring back stays lost: the scrollback in the gap, and a mode or other
 //!   terminal setting the lost bytes made, until the program sets it again,
 //!   which nothing makes it do on a resize and which many programs do only
-//!   at startup (SPEC_impl.md, "Terminal host", the gap paragraph).
+//!   at startup (R-32BEC).
 //! - **Unavailable is final for a runtime, not for a host.** A runtime that
 //!   ends unavailable leaves its host alone and never tries it again. Some
 //!   reasons are lasting (a protocol or snapshot format this build does not
@@ -327,7 +327,7 @@ use crate::terminal_process::TerminalProbe;
 
 /// Lines of history each host terminal keeps by default.
 ///
-/// SPEC.md promises that a terminal keeps, and a viewer's replay covers, at
+/// R-KXZG3 promises that a terminal keeps, and a viewer's replay covers, at
 /// least the screen plus 10,000 lines of scrollback; this keeps a margin
 /// above that floor. The emulator's memory budget is measured at this size
 /// (the `farhelm-terminal-emulator` crate docs, "Memory budget"), so raising
@@ -734,7 +734,7 @@ impl HostStatus {
     /// or the host can no longer be read at all. Stop, Restart and Delete
     /// take their root this way, right after their probe, and refuse on the
     /// error rather than sweep without a root that may still be running
-    /// (SPEC.md "Lifecycle operations": unexamined is unconfirmed, never
+    /// (R-TMNM3: unexamined is unconfirmed, never
     /// gone). An unavailable host in particular says nothing about its
     /// child, so a host that became unreadable after the probe that
     /// authorized a verb fails the verb here (the plan's D-16) instead of
@@ -2607,8 +2607,8 @@ impl HostTerminal {
     /// This is the case of a terminal host killed outright (SIGKILL) whose
     /// child ignored the hangup: the probe reads the host as gone, yet the
     /// child runs on, reparented, and on a launch with no confirmed scope
-    /// and no marker the sweep can see nothing else would find it. SPEC.md
-    /// ("Lifecycle operations") treats such a survivor as a leftover process
+    /// and no marker the sweep can see nothing else would find it. R-SB991
+    /// and R-M5PQW treat such a survivor as a leftover process
     /// that Stop, Restart and Delete reap, and deliberately no more: status
     /// still reads the agent as ended, and nothing watches for survivors
     /// between those operations. `None` when there is no such process (none

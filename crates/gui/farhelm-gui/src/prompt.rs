@@ -1,6 +1,6 @@
 //! The prompt: the one way to ask the user a question.
 //!
-//! SPEC_impl.md, "Questions: the prompt". The old GUI's largest bug class was an action that ran on state the user was
+//! R-2JEE1 and R-CYFE7. The old GUI's largest bug class was an action that ran on state the user was
 //! not shown: a confirmation drawn from one row, answered after the list had moved, acting on another. A [`Question`]
 //! is built from the state at the moment it opens and is frozen there: its title, its lines (targets, consequences,
 //! preconditions) and the value its confirming answer acts on ([`Question::frozen`]) never change while it is open,
@@ -9,34 +9,34 @@
 //! target that is gone; the existing per-route refusals of a target that changed since its prompt stay as they are. No
 //! generic precondition protocol is added here.
 //!
-//! A centered question asked through [`ask_rewordable`] can be reworded while it is open ([`Open::reword`]): SPEC.md's
+//! A centered question asked through [`ask_rewordable`] can be reworded while it is open ([`Open::reword`]): R-G7ACS's
 //! bulk Stop and Delete question rewords itself when a target it lists changes, and closing it to ask the replacement
 //! moved focus off the answer the user was on and could take focus out of an approval card beside it. A reword swaps
 //! the words and the frozen value together, so what is drawn and what the answers act on still match, and it keeps
 //! everything else: the same layer, the same answers with their focus handles, focus where it is, the body's scroll
 //! position. What it guards against is the answer the user gave to the old words: an answer other than Cancel that
-//! arrives after a reword and before a frame showing the new words has gone on screen does nothing (SPEC.md: "An old
-//! answer cannot authorize a replacement question"), since its press was aimed at a question that no longer exists.
+//! arrives after a reword and before a frame showing the new words has gone on screen does nothing (R-45WFZ: an old
+//! answer cannot authorize a replacement question), since its press was aimed at a question that no longer exists.
 //! Shown, not drawn: GPUI draws a dirty window before it handles a key, and shows that frame only at the next frame,
 //! so a key queued behind a reword is handled with the new words drawn but not yet on screen.
 //!
 //! The first answer wins: once one answer has run, the others do nothing, and an answer's action runs at most once (a
-//! confirmation that could send a second delete after the first succeeded is a bug the prototype shipped). SPEC.md's
-//! "One GUI at a time" lets input delivered before a redraw run as delivered; whichever answer runs acts on the frozen
+//! confirmation that could send a second delete after the first succeeded is a bug the prototype shipped). R-MJERP
+//! lets input delivered before a redraw run as delivered; whichever answer runs acts on the frozen
 //! value.
 //!
 //! A question may carry more answers ([`Question::alternative`]), drawn in the order added between Cancel and Confirm:
-//! the template editor's "Keep editing, Discard, or Save" (SPEC.md: "in that reading order", and "starts with focus on
-//! Save"), the old host setup confirmation's "Set up, don't ask again" between Cancel and Set up, and SPEC.md's YOLO
+//! the template editor's "Keep editing, Discard, or Save" (R-W310D: in that reading order, and focus starts on
+//! Save), the old host setup confirmation's "Set up, don't ask again" between Cancel and Set up, and R-V6G9Y's YOLO
 //! confirmation, "Cancel, the guarded option when offered, the outlined permanent YOLO answer, then the filled one-time
 //! YOLO answer". They follow the same rules: each acts on the frozen value, they are among the answers the first one
 //! wins among, and focus never starts on one. Cancel and Confirm keep their places at the ends, as every question
-//! SPEC.md asks has them.
+//! has them (R-QBE86).
 //!
 //! Every answer closes the question before its action runs, with one exception: an answer whose action can fail, an
 //! extra one ([`Question::fallible_alternative`]) or the confirming one ([`ask_fallible`] or [`ask_inline_fallible`]).
-//! SPEC.md's YOLO question has an extra one: its "stop asking" answer first changes the host's setting, and "if
-//! changing that setting fails, nothing is started and the confirmation stays up with the reason". The host remove
+//! The YOLO question has an extra one (R-W3WBW): its "stop asking" answer first changes the host's setting, and if
+//! changing that setting fails, nothing is started and the confirmation stays up with the reason. The host remove
 //! confirmation's Remove is a confirming one, as the old dialog stayed up through its request and showed the helm's
 //! refusal inside it. Such an answer keeps the question open while its action is in flight, with every answer frozen
 //! (drawn busy, doing nothing, Escape and any other dismissal included), so the first answer still wins. The action
@@ -47,7 +47,7 @@
 //! old host remove dialog did after a refusal: Enter or Escape then dismisses the question instead of Enter sending the
 //! refused action again, and a retry is a press on the answer again. It moves focus only while focus is still on the
 //! answer the attempt started from, so a user who tabbed or clicked elsewhere meanwhile keeps their place
-//! (SPEC_impl.md, "Questions: the prompt", records this narrow departure from SPEC.md's "Who may move focus"). An extra
+//! (R-HJR7J records this narrow departure from R-V4P1S). An extra
 //! answer that can fail may sit on an inline question or on a centered one built with
 //! [`Question::keeps_focus_on_empty_click`]. Both presentations can also have a fallible confirmation, through
 //! [`ask_inline_fallible`] or [`ask_fallible`]. [`Question::fallible_alternative`] describes what keeps each
@@ -67,14 +67,14 @@
 //! the sentence's accessible name, with the host value escaped as the screen shows it. Approved by the GPUI migration's
 //! orchestrator on 2026-11-14.
 //!
-//! Where focus starts follows SPEC.md, "Opening and closing": on the confirming button for a question the user just
+//! Where focus starts follows R-YNKQ8 and R-DJG9G: on the confirming button for a question the user just
 //! asked for, on Cancel when that button is disabled, when the action is risky and cannot be undone, or when the
 //! question arrived later. Escape and Cancel close it and return focus to where it was (Escape sends it home instead
 //! for a question built with [`Question::returns_home_on_escape`], and every close sends it to a named control for one
 //! built with [`Question::returns_to`]); Enter on the dialog itself presses the enabled confirming answer.
 //!
 //! A centered question whose text can outgrow the dialog (the bulk question's row per session) can give it a keyboard
-//! scroll stop ([`Question::scroll_stop`]), the dialog frame's own, since SPEC.md keeps Tab within a modal's "visible,
+//! scroll stop ([`Question::scroll_stop`]), the dialog frame's own, since R-FSJA7 keeps Tab within a modal's "visible,
 //! enabled controls and keyboard scroll regions" and otherwise the keyboard could not bring the lines below the fold
 //! into view before answering for them.
 //!
@@ -102,7 +102,7 @@
 //! the consequence text intact and clips only the title". The cap is the prompt's, not the layer manager's: the shared
 //! clamp keeps a popover's corner inside the window's content area but does not bound its height, so a card taller
 //! than the area still ran past its bottom. A fixed cap is enough because the capped card is far shorter than the
-//! shortest content area. The keyboard reaches what the cap hides too, as SPEC.md's "Reaching everything by keyboard"
+//! shortest content area. The keyboard reaches what the cap hides too, as R-W4PPP
 //! asks, without a stop of its own: Page Up, Page Down, Home and End from a focused answer scroll the first host-value
 //! line ([`scroll_from_controls`], as a dialog's notices region scrolls around its answers), while the arrows, Enter,
 //! Escape and Tab stay the answers'. Decided by the migration's orchestrator on 2026-11-16.
@@ -126,7 +126,7 @@
 //! by the migration's orchestrator on 2026-11-14.
 //!
 //! A question may carry one link ([`Question::link`]), drawn after its lines and before its answers in every
-//! presentation: SPEC.md's sandbox question, asked inline in the launcher, links Tensorlake pricing there. It opens in
+//! presentation: R-1FQYB's sandbox question, asked inline in the launcher, links Tensorlake pricing there. It opens in
 //! the browser and is not an answer. Approved by the GPUI migration's orchestrator on 2026-11-16.
 //!
 //! Some options belong to some presentations only: the body, tile, note, width and scroll stop to the centered
@@ -303,7 +303,7 @@ impl<T: Clone + 'static> Question<T> {
     ///
     /// The title is the question's accessible name wherever it shows, drawn or not (the anchored question draws none).
     /// Usually it is the app's own words, passed as a string. A title that names a host value, as the host setup
-    /// confirmation's "Set up host · <name>" does (the old app's, ported; SPEC.md titles such as "Suspend <host>?"
+    /// confirmation's "Set up host · <name>" does (the old app's, ported; titles such as R-D008V's "Suspend <host>?"
     /// too), is a [`HostSentence`](crate::host_text::HostSentence): it is drawn through the host-text element, and the
     /// accessible name is the sentence's
     /// [`HostSentence::accessible_name`](crate::host_text::HostSentence::accessible_name), so the host value is escaped
@@ -360,7 +360,7 @@ impl<T: Clone + 'static> Question<T> {
         self
     }
 
-    /// Focus starts on Cancel, the harmless answer. SPEC.md, "Opening and closing", asks this in two cases: the action is
+    /// Focus starts on Cancel, the harmless answer. R-4PAGG and R-DJG9G ask this in two cases: the action is
     /// risky and cannot be undone (the YOLO confirmation, say), or the question arrived after something the user
     /// started earlier finished, rather than in direct answer to what they just did.
     pub fn starts_on_cancel(mut self) -> Self {
@@ -377,7 +377,7 @@ impl<T: Clone + 'static> Question<T> {
 
     /// A click on the question's empty space (or its text, which counts as empty space since labels are not
     /// selectable, as the GPUI migration's orchestrator decided on 2026-11-13) keeps focus on the answer in use,
-    /// instead of moving it to the question itself. SPEC.md, "Opening and closing", gives this rule to the session row
+    /// instead of moving it to the question itself. R-K8WN2 gives this rule to the session row
     /// and header Stop, Restart, Replace and Delete questions, which must call this when they are ported: without it a
     /// click on their empty space focuses the question, and a following Enter presses Confirm. Rename, tab close, the
     /// interrupted card's Replace question and the host update confirmation do not have the rule yet; those leave it
@@ -408,7 +408,7 @@ impl<T: Clone + 'static> Question<T> {
         self
     }
 
-    /// One more answer, as [`Question::alternative`], whose action can fail: SPEC.md's YOLO "stop asking" answer, which
+    /// One more answer, as [`Question::alternative`], whose action can fail: R-W3WBW's YOLO "stop asking" answer, which
     /// changes the host's setting before it starts anything. Picking it does not close the question. `on_choose` runs
     /// with the frozen value and an [`Attempt`], and the question stays open with every answer frozen until the action
     /// settles that attempt: [`Attempt::succeeded`] closes the question as any answer does, and [`Attempt::failed`]
@@ -447,7 +447,7 @@ impl<T: Clone + 'static> Question<T> {
     }
 
     /// Drawn inline in the loud look: a red edge and wash, with the title as a red heading and the summary in bold.
-    /// SPEC.md asks for a "prominent confirmation" before a YOLO launch, and the old app made it loud on purpose: a
+    /// R-1QBY8 asks for a "prominent confirmation" before a YOLO launch, and the old app made it loud on purpose: a
     /// question that looks like the lines around it gets clicked through. Only the inline question takes it: a debug
     /// build asserts it is not set on a question asked another way, and a release build ignores it there.
     pub fn loud(mut self) -> Self {
@@ -456,8 +456,8 @@ impl<T: Clone + 'static> Question<T> {
     }
 
     /// A link labelled `label`, with `help` as its hover help, that opens `url` in the browser through `cx.open_url`,
-    /// the opener the announcements, the Help menu and host setup's pricing link use. SPEC.md's sandbox question,
-    /// asked inline in the launcher, is the case it exists for: "linking Tensorlake pricing".
+    /// the opener the announcements, the Help menu and host setup's pricing link use. R-1FQYB's sandbox question,
+    /// asked inline in the launcher, is the case it exists for: it "links Tensorlake pricing".
     ///
     /// It is drawn as a link button after the question's lines and before its answers, in every presentation (on the
     /// centered question, above any [`Question::body`]), and sits in Tab's order between the text and the answers. It
@@ -559,7 +559,7 @@ impl<T: Clone + 'static> Question<T> {
     /// Give the question's text (its lines, the body and a failed attempt's reason) a keyboard scroll stop named
     /// `label`, for a question whose text can run past the dialog: the bulk Stop and Delete question lists a row per
     /// session ("Sessions affected", the old dialog's name for that region). The answers authorize what the text lists,
-    /// so a keyboard user must be able to scroll it into view before answering, and SPEC.md, "Opening and closing",
+    /// so a keyboard user must be able to scroll it into view before answering, and R-FSJA7
     /// keeps Tab within a modal's "visible, enabled controls and keyboard scroll regions".
     ///
     /// It is the dialog frame's stop ([`DialogFrame::scroll_stop`]), under the frame's rule: present whenever the text
@@ -573,8 +573,8 @@ impl<T: Clone + 'static> Question<T> {
     }
 
     /// Escape on the question sends focus home (the selected session's terminal) rather than back to the control that
-    /// opened it; every other way it closes (an answer, a press outside it) still returns focus to the opener. SPEC.md,
-    /// "Keyboard focus", for the session header's Stop, Restart, Replace and Delete questions: "Escape cancels the
+    /// opened it; every other way it closes (an answer, a press outside it) still returns focus to the opener. R-M8STH,
+    /// for the session header's Stop, Restart, Replace and Delete questions: "Escape cancels the session
     /// header's … question and returns focus to the terminal". A row's questions return to their opener on Escape too.
     /// While there is no home, or another layer is still open, Escape returns focus to the opener all the same. Not for
     /// an inline question, whose Escape keeps focus in its owner's dialog ([`ask_inline`]; a debug build asserts it).
@@ -889,7 +889,7 @@ impl<T: Clone + 'static> Prompt<T> {
                 // The old host remove dialog sent focus to its Cancel after a refusal (`focus_remove_refusal` at
                 // reference commit `24bc0580`), "so the refusal can be dismissed with Enter or Escape" rather than
                 // Enter sending the refused action again; the same for either of its answers. Only while focus is still
-                // on the answer the attempt started from (SPEC_impl.md, "Questions"): a user who tabbed or clicked
+                // on the answer the attempt started from (R-HJR7J): a user who tabbed or clicked
                 // elsewhere meanwhile keeps their place, while a press that acted on the question alone (its veil, its
                 // empty space, an Escape it held) left focus on the re-armed answer, where Enter would resend. The
                 // focus coordinator makes the move and keeps it inside the question's layer. The mark is taken now on
@@ -1375,7 +1375,7 @@ fn press<T: Clone + 'static>(
 }
 
 /// A question its owner draws inside its own surface ([`ask_inline`]). The owner keeps it and draws it as a child where
-/// SPEC.md puts it (`.child(question.clone())`) for as long as it wants the question shown; once answered it draws
+/// its rule puts it (`.child(question.clone())`) for as long as it wants the question shown; once answered it draws
 /// nothing, so an owner may drop it lazily. Dropping it, or no longer drawing it, takes it away unanswered.
 pub struct Inline<T: 'static> {
     prompt: Entity<Prompt<T>>,
@@ -1407,7 +1407,7 @@ impl<T: Clone + 'static> Inline<T> {
 
     /// Whether it is still open: no answer has run (Cancel included), and no fallible answer has succeeded. An owner
     /// reads it to stop drawing the question's place once it closes, to prune finished questions, and to refuse what
-    /// SPEC.md refuses while a question is open (an open lifecycle confirmation "refuses another lifecycle action").
+    /// R-DEXZZ refuses while a question is open (an open lifecycle confirmation refuses another lifecycle action).
     ///
     /// An owner may read it while drawing. Closing notifies the question's own entity, and GPUI redraws every view
     /// drawn above a view that notifies, cached or not, so an owner that draws the question sees it close in its next
@@ -1467,7 +1467,7 @@ pub fn ask<T: Clone + 'static>(
 }
 
 /// Ask `question` as a dialog, exactly as [`ask`] does, and hand back the open question so its asker can reword it in
-/// place while it is open ([`Open::reword`]). For a question whose subject can change under it in a way SPEC.md says
+/// place while it is open ([`Open::reword`]). For a question whose subject can change under it in a way R-G7ACS says
 /// rewords the question rather than closing it: the bulk Stop and Delete question, whose targets' titles, hosts and
 /// consequences the listing can change while the user reads it.
 pub fn ask_rewordable<T: Clone + 'static>(
@@ -1602,8 +1602,8 @@ pub fn ask_anchored<T: Clone + 'static>(
     .map(|(layer, _)| layer)
 }
 
-/// Ask `question` inside its owner's surface: the owner draws what this returns where SPEC.md puts the question (the
-/// launcher's body for the YOLO question), from the next frame on.
+/// Ask `question` inside its owner's surface: the owner draws what this returns where its rule puts the question (the
+/// launcher's body for the YOLO question, R-V6G9Y), from the next frame on.
 /// Inside a dialog, focus moves to its starting answer once a frame has drawn it there, and the answer is scrolled into
 /// view; on the page it moves at once, so a question the owner does not draw in the next frame loses focus to home. It
 /// opens even when the user has moved on since `mark`, since it shows where it belongs; then it does not take focus,

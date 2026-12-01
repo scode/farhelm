@@ -226,8 +226,8 @@ mod tests {
     }
 
     /// An answer that arrives after the key changed is dropped, and the change forgot the earlier answer at once. Why:
-    /// a late answer must never bring back what the user has moved away from (SPEC.md: "Late responses cannot restore
-    /// its authority").
+    /// a late answer must never bring back what the user has moved away from (R-ZN25R: "late responses cannot restore
+    /// it").
     #[test]
     fn an_answer_for_a_stale_key_is_dropped() {
         let mut latest = following("a");

@@ -1,9 +1,9 @@
 //! Tunnel and open: a link card's answer that opens a remote session's loopback link on this Mac through a tunnel.
 //!
-//! SPEC.md, "Agent-spawned sessions": "For a loopback URL from a remote session in the Mac app, the card offers
-//! **Tunnel and open** first", with "the same consent warning and lifetime as a terminal Cmd-click"; "It names the
-//! remote host and port, and explains that opening directly reaches the Mac instead." Ported from the old app's card
-//! path through its `TunnelController` (`prepare_card`, `complete`, `observe_cards`) at the reference commit.
+//! R-34JY5, R-Q7TQ3: "In the Mac app, a link card for a remote session's loopback URL offers Tunnel and open first,
+//! naming host and port", and "also explains that opening directly reaches the Mac instead"; "Tunnel and open uses the
+//! Cmd-click's consent and tunnel lifetime". Ported from the old app's card path through its `TunnelController`
+//! (`prepare_card`, `complete`, `observe_cards`) at the reference commit.
 //!
 //! The answer is the helm's to carry out: on `tunnel_and_open` the waiting request opens the tunnel for the asking
 //! session and the browser at its local port, and the helm refuses the answer while the shared tunnel consent is not
@@ -41,7 +41,7 @@ use crate::operations::{NotStarted, OpKey, Outcome};
 use crate::session;
 use crate::terminal::tunnels;
 
-/// Whether cards offer Tunnel and open on `platform`: in the Mac app only (SPEC.md, "in the Mac app").
+/// Whether cards offer Tunnel and open on `platform`: in the Mac app only (R-34JY5).
 pub fn offer(platform: Platform) -> TunnelOffer {
     match platform {
         Platform::Mac => TunnelOffer::Offered,
@@ -110,7 +110,7 @@ pub fn tunnel_and_open(
         return Ok(Pressed::Nothing);
     }
     // An earlier warning's Allow closes the warning before its consent save comes back: until it does, a press would
-    // pass every other check and ask a second warning. SPEC_impl.md keeps an accepted warning's claim until its save
+    // pass every other check and ask a second warning. R-CJBKS keeps an accepted warning's claim until its save
     // finishes; the save runs under the preferences' key, so any preferences save holds the press for its short while.
     if saving_preferences(cx) {
         return Ok(Pressed::Nothing);

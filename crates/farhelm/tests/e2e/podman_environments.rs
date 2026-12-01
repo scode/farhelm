@@ -741,9 +741,9 @@ impl Fixture {
     }
 
     /// An agent in a real container session acts only within its container
-    /// (SPEC.md, "Agents and environments"), driven the way an agent drives
-    /// it: `farhelm agent` typed into a terminal tab of the session, whose
-    /// environment carries the session's credential, against the real helm.
+    /// (R-53E06), driven the way an agent drives it: `farhelm agent` typed into
+    /// a terminal tab of the session, whose environment carries the session's
+    /// credential, against the real helm.
     ///
     /// The container's host is set to run commands without asking first, so
     /// nothing waits for a card nobody answers here; that setting is the
@@ -1082,7 +1082,7 @@ impl Fixture {
         let run = accepted["run_id"].as_str().expect("the 202 names its run");
         // The 202 is the whole reply: the launch's outcome lands on that run
         // in the host progress, with its session listed under the new host
-        // by the time the run completes (SPEC_impl.md, "The UI channel").
+        // by the time the run completes (R-74FT7).
         let progress = wait_for_listing_with(
             || self.observe("/api/provisioning"),
             SCENARIO_BUDGET.as_secs(),
@@ -1234,10 +1234,10 @@ impl Fixture {
         .await;
         assert!(status.is_success(), "Suspend: {body}");
         assert_eq!(self.inspect(&container).await["State"]["Paused"], true);
-        // SPEC.md, "Container sessions": while the container is paused the
-        // helm cannot ask its Farhelm, so a session Delete decides nothing
-        // and says so with the marker that asks a client to offer the warned
-        // whole-container Delete instead. Nothing may be deleted or resumed.
+        // R-HKQQ0: while the container is paused the helm cannot ask its
+        // Farhelm, so a session Delete decides nothing and says so with the
+        // marker that asks a client to offer the warned whole-container Delete
+        // instead. Nothing may be deleted or resumed.
         let (status, unasked, body) = self
             .delete_session(&session.id, "delete_environment_session=true")
             .await;
@@ -1515,11 +1515,10 @@ impl Fixture {
     }
 
     /// The user's environment Delete, through the helm's REST route, of the
-    /// container's two sessions in turn (SPEC.md, "Sandbox sessions" and
-    /// "Container sessions"): the container's own Farhelm decides which
-    /// Delete is the last, so the first keeps the container and reports the
-    /// count it made, and the second seals it and the helm destroys it before
-    /// answering.
+    /// container's two sessions in turn (R-313KE, R-NZZMZ): the container's own
+    /// Farhelm decides which Delete is the last, so the first keeps the
+    /// container and reports the count it made, and the second seals it and the
+    /// helm destroys it before answering.
     ///
     /// The count must be exactly the one session left; a supervisor that
     /// sealed with a session remaining fails here. The final checks are independent of the helm's answer:

@@ -7,7 +7,7 @@
 //! the app, and runs the harness's invariant checks after every step. The dialogs, menus and questions these tests trap
 //! focus in are the harness's shared fixtures, apart from the placed dialog below, whose controls sit at fixed
 //! positions; the layer manager's and the prompt's own rules are tested in `layers_tests.rs` and `prompt_tests.rs`.
-//! The rules come from SPEC.md, "Keyboard focus", and SPEC_impl.md, "Focus".
+//! The rules come from `CONTRACT/keyboard-focus.md` and `crates/gui/farhelm-gui/src/focus/CONTRACT.md`.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -194,8 +194,8 @@ fn tab_and_shift_tab_move_through_the_controls_in_order(cx: &mut TestAppContext)
     assert!(focused(cx, &made[0]), "Shift+Tab goes back");
 }
 
-/// SPEC.md: "Every modal dialog keeps Tab and Shift+Tab within its visible, enabled controls", and the page behind it
-/// cannot receive focus. Tab from the dialog's last control wraps to its first, never out to the page.
+/// R-FSJA7: "Every modal dialog keeps Tab and Shift+Tab within its visible, enabled controls", and the page behind it
+/// cannot receive focus (R-1Q5TH). Tab from the dialog's last control wraps to its first, never out to the page.
 #[gpui::test]
 fn tab_stays_inside_the_topmost_dialog(cx: &mut TestAppContext) {
     let page = Rc::new(RefCell::new(None));
@@ -243,8 +243,8 @@ fn tab_stays_inside_the_topmost_dialog(cx: &mut TestAppContext) {
     );
 }
 
-/// Closing something the user opened returns focus to where it was before it opened (SPEC.md, "Opening and closing"),
-/// and Escape closes only the topmost layer.
+/// Closing something the user opened returns focus to where it was before it opened (R-DK175),
+/// and Escape closes only the topmost layer (R-X7RG1).
 #[gpui::test]
 fn escape_closes_the_dialog_and_focus_returns_to_its_opener(cx: &mut TestAppContext) {
     let page = Rc::new(RefCell::new(None));
@@ -279,8 +279,8 @@ fn escape_closes_the_dialog_and_focus_returns_to_its_opener(cx: &mut TestAppCont
     assert!(focused(cx, &opener), "and then back to the page's opener");
 }
 
-/// SPEC.md, "Opening and closing": "When the focused control goes away, focus moves to the closest remaining control
-/// in the same dialog or menu, never out to the page or a terminal behind it." Tab order here is `near`, `far`, `going`,
+/// R-KR9GC: inside a dialog or menu, "when the focused control goes, focus moves to the closest remaining control
+/// there, never out", and "Never out to the page or a terminal behind it." Tab order here is `near`, `far`, `going`,
 /// but `near` sits right beside `going` and `far` across the dialog, so the control that takes focus when `going`
 /// vanishes tells closest-by-position apart from "the previous tab stop" (`far`), and from the dialog itself (where a
 /// plain Enter would press the dialog's main action).
@@ -378,7 +378,7 @@ fn a_text_field_beside_a_vanishing_control_takes_focus(cx: &mut TestAppContext) 
     );
 }
 
-/// SPEC.md: "Every modal dialog keeps Tab and Shift+Tab within its visible, enabled controls." A disabled button is not
+/// R-FSJA7: "Every modal dialog keeps Tab and Shift+Tab within its visible, enabled controls." A disabled button is not
 /// a tab stop, and a click on it does not focus it on a platform where a click focuses controls. In a question whose
 /// confirming answer is disabled, Tab from Cancel stays on Cancel, so a following Enter cancels instead of landing on
 /// a dead button.
@@ -444,7 +444,7 @@ fn a_disabled_control_takes_no_focus(cx: &mut TestAppContext) {
 }
 
 /// The selected session's terminal is home: whenever nothing holds focus and nothing is open, focus goes there, but
-/// home never takes focus from a control that holds it (SPEC.md, "Where focus rests"). A click on the page's empty
+/// home never takes focus from a control that holds it (R-S0XCJ, R-QTNR6). A click on the page's empty
 /// space leaves nothing focused, as on a web page, so focus goes home then too. There is no terminal yet, so a plain
 /// focusable element tracked the way a terminal will be stands in for it.
 #[gpui::test]
@@ -836,7 +836,7 @@ fn choose_now(cx: &mut VisualTestContext, terminal: &FocusHandle) {
     check(cx);
 }
 
-/// SPEC.md, "Where focus rests": "Choosing a session, including the one already selected, focuses its terminal." The
+/// R-CAC7H: "Choosing a session, including the one already selected, focuses its terminal." The
 /// choice takes focus from whatever control held it (here the session's row), and the terminal is home from then on,
 /// so a click on the page's empty space sends focus back to it. Without the public move, a view could only set home,
 /// which never takes focus from a control.
@@ -973,9 +973,10 @@ fn a_right_or_middle_press_on_a_disabled_button_keeps_focus_where_it_was(cx: &mu
     }
 }
 
-/// SPEC.md's settled case: "The user selects a session and, before its terminal finishes loading, types in the session
-/// filter. The filter keeps focus when the terminal arrives." A choice that completes later carries the mark from when
-/// the user chose; once they moved on, the terminal only becomes home, and takes focus when nothing else holds it.
+/// R-QTNR6's settled case: "A user who selects a session and, before its terminal finishes loading, types in the
+/// session filter keeps focus in the filter when the terminal arrives." A choice that completes later carries the mark
+/// from when the user chose; once they moved on, the terminal only becomes home, and takes focus when nothing else
+/// holds it.
 #[gpui::test]
 fn a_chosen_terminal_that_arrives_after_the_user_moved_on_only_becomes_home(
     cx: &mut TestAppContext,
@@ -1064,7 +1065,7 @@ fn focus_control_moves_focus_unless_the_user_moved_on_or_a_layer_is_open(cx: &mu
     assert!(focused(cx, &inside), "under an open dialog, nothing moved");
 }
 
-/// Focus never leaves an open dialog for the page behind it (SPEC.md, "Opening and closing"), not even for a session
+/// Focus never leaves an open dialog for the page behind it (R-KR9GC), not even for a session
 /// the user just chose. The terminal becomes home; closing the dialog returns focus to where it was before it opened,
 /// which is why a dialog that chooses a session closes itself before choosing.
 #[gpui::test]
@@ -1095,7 +1096,7 @@ fn choosing_a_terminal_while_a_dialog_is_open_leaves_focus_in_the_dialog(cx: &mu
     assert!(focused(cx, &terminal), "the chosen terminal became home");
 }
 
-/// Why this matters: SPEC.md, "Desktop window chrome", sends focus back to the terminal when the Rename editor opened
+/// Why this matters: R-JV4T2 sends focus back to the terminal when the Rename editor opened
 /// with its shortcut closes, and the shortcut may be pressed while a row reached with Tab holds focus, where returning
 /// to the opener would land on the row. The dialog's opener names home instead; every other dialog keeps returning to
 /// its opener, which the tests above cover.
@@ -1248,7 +1249,7 @@ fn open_menu_over_terminal(
     (cx, row, terminal, anchor)
 }
 
-/// Why this matters: a click into the terminal types into it (SPEC.md, "Where focus rests"), also when it closes an
+/// Why this matters: a click into the terminal types into it (R-S0XCJ), also when it closes an
 /// open menu. The menu's press-outside close returns focus to the menu's opener while the same press is still being
 /// handled, before the terminal sees it; a terminal that counted any focus move during the press as a press taken by
 /// something inside it left focus on the opener, where Space or Enter reopened the menu.
@@ -1552,8 +1553,8 @@ fn a_right_press_on_a_focused_button_in_a_dialog_focuses_the_dialog(cx: &mut Tes
     );
 }
 
-/// Enter and Space activate a focused button, but a held key does not repeat it: SPEC.md, "Repeated or composing Enter
-/// cannot answer the new question". The ring shows only after keyboard input.
+/// Enter and Space activate a focused button, but a held key does not repeat it: R-9K1CK, "A held or composing Enter
+/// never answers a newly shown question". The ring shows only after keyboard input.
 #[gpui::test]
 fn enter_and_space_activate_a_focused_button_and_a_held_key_does_not(cx: &mut TestAppContext) {
     let presses = Rc::new(Cell::new(0));
@@ -1593,7 +1594,7 @@ fn enter_and_space_activate_a_focused_button_and_a_held_key_does_not(cx: &mut Te
 // ---- "The user moved on" ---------------------------------------------------------------------------------------------
 
 /// A result that finishes later must respect each fresh tap or click, including a second one on the same control.
-/// Held repeats, scrolling and pointer movement leave the original mark valid (SPEC.md, "Who may move focus").
+/// Held repeats, scrolling and pointer movement leave the original mark valid (R-8E0C9).
 ///
 /// "Any key press" includes the keys a binding handles, which GPUI never shows an ordinary key listener: Farhelm's own
 /// Tab, Shift+Tab and Escape, and the editing keys GPUI Kit's text input binds (Backspace, the arrows). A user who
@@ -1870,7 +1871,7 @@ fn another_key_ends_the_escape_guard(cx: &mut TestAppContext) {
 }
 
 /// Why this matters: the rule covers every layer a key closes, and Escape closes the most. A held Escape must close one
-/// layer, not every layer below it and then reach the terminal's program as Escapes (SPEC.md: Escape closes the
+/// layer, not every layer below it and then reach the terminal's program as Escapes (R-X7RG1: Escape closes the
 /// topmost layer). But Escape pressed twice in quick succession is how a user backs out of two layers, so while a layer
 /// holding focus is left open, a dismissal keeps its fresh presses for it. Once the last one has closed, a quick second
 /// Escape reaches nothing.
@@ -1975,7 +1976,7 @@ fn a_second_escape_after_the_last_layer_closed_reaches_nothing_within_the_interv
 }
 
 /// Why this matters: a key that closes one layer often opens the next, as a row's menu item opens its question, and
-/// that layer starts on the answer the user asked for, so a new Enter goes ahead (SPEC.md, "Opening and closing": from
+/// that layer starts on the answer the user asked for, so a new Enter goes ahead (R-YNKQ8: from
 /// a row's menu, Delete then Enter deletes). Swallowing that Enter as a repeat would undo the start rule; a held one
 /// still must not answer ("Repeated or composing Enter cannot answer the new question").
 ///
@@ -2112,7 +2113,7 @@ fn open_composer(cx: &mut VisualTestContext) -> Composed {
 }
 
 /// Why this matters: inside the launcher, Enter chooses in a select's list, which closes the list and returns focus to
-/// the select, and Enter on the closed select launches (SPEC.md, "Creation"). Typed at normal speed, that second Enter
+/// the select, and Enter on the closed select launches (R-YPHS5). Typed at normal speed, that second Enter
 /// falls within 500 ms of the first; swallowing it would lose a deliberate launch without a sign. Choosing is not a
 /// submit, and the old app's native select delivered that Return to the form. The same goes for a question answered over
 /// a dialog: focus returns to a control the user is still working in.
@@ -2326,8 +2327,8 @@ fn at_edge(gap: f32) -> bool {
 }
 
 /// Tab onto controls below the fold of a dialog's body scrolls each into view, ending on a text field, and Shift+Tab
-/// back scrolls up again. Without this, keyboard focus goes where the user cannot see it, and SPEC.md's "Reaching
-/// everything by keyboard" holds only for a user who also scrolls with the pointer. Going back up onto a control above
+/// back scrolls up again. Without this, keyboard focus goes where the user cannot see it, and R-W4PPP
+/// holds only for a user who also scrolls with the pointer. Going back up onto a control above
 /// the view that is not the body's first, the body scrolls by the least distance: the control lands at the top edge,
 /// not at the bottom, where an algorithm that always aligns one way would put it. The field is a GPUI Kit input, which
 /// tracks its own focus and only records its position, so this also covers that path.
@@ -2817,7 +2818,7 @@ fn move_in_layer(cx: &mut VisualTestContext, target: &FocusHandle, mark: Mark) {
 
 /// A result that arrives later moves focus to a control already drawn in the open dialog, and scrolls it into view:
 /// Settings opening agent trust from a trust hint, then moving focus to the agent's switch once its read answers
-/// (SPEC.md: "open agent trust at the relevant switch and scroll its block into view"). [`focus::focus_control`] does
+/// (R-7GS15: "trust hints open the agent's page at its trust switch"). [`focus::focus_control`] does
 /// nothing while a dialog is open, so this is the call for it.
 #[gpui::test]
 fn focus_in_layer_moves_focus_inside_the_dialog_and_scrolls_the_control_into_view(
@@ -2834,7 +2835,7 @@ fn focus_in_layer_moves_focus_inside_the_dialog_and_scrolls_the_control_into_vie
 }
 
 /// Once the user has pressed a key or clicked since the action whose result arrives, the result moves no focus
-/// (SPEC.md, "Who may move focus": "Once the user has moved on, the result moves no focus"). Focus staying on the same
+/// (R-V4P1S: "Once the user has moved on, a later result moves no focus"). Focus staying on the same
 /// control does not show the user has not moved on: both the key and the click here leave it where it was.
 #[gpui::test]
 fn focus_in_layer_does_nothing_after_the_user_moved_on(cx: &mut TestAppContext) {
@@ -3021,7 +3022,7 @@ fn open_custom_dialog_on(
 }
 
 /// A user's own action that makes a new control appear and moves focus into it, as choosing Custom in the launcher
-/// moves focus into its flags field (SPEC.md: accepting Custom "moves focus to its flags editor"). The target is not
+/// moves focus into its flags field (R-17G3N: accepting Custom "moves focus to its flags editor"). The target is not
 /// drawn while the click is handled, and the owner calls [`focus::focus_in_layer`] from the click all the same: the
 /// coordinator moves focus once the frame that draws it is on screen, and the control, below the body's fold, scrolls
 /// into view. On macOS a click does not focus the button, so no move that carries focus from the button would do.
@@ -3117,7 +3118,7 @@ fn focus_in_layer_waits_for_the_frame_that_draws_its_target(cx: &mut TestAppCont
     );
 }
 
-/// The user moving on cancels a waiting move as it cancels an immediate one (SPEC.md, "Who may move focus"): a key
+/// The user moving on cancels a waiting move as it cancels an immediate one (R-8E0C9, R-V4P1S): a key
 /// pressed while the target is still on its way must not be followed by focus jumping away from where the user is.
 ///
 /// Specified: after [`focus::focus_in_layer`] waits for an undrawn target, a key press that leaves focus on the start
@@ -3294,7 +3295,7 @@ impl Render for InnerOpener {
 }
 
 /// On macOS a click leaves a button unfocused, so a dialog a button opens would give focus back to whatever held it
-/// before the click; SPEC.md returns it to the button ("Escape and either close control return focus to the gear"),
+/// before the click; R-JAXZF returns it to the button ("focus returns to the control that opened it"),
 /// as the old app did by naming it. Openers used to focus the button first, which cost a whole-window refresh and was
 /// refused inside another dialog, where the coordinator moves no focus on the page's behalf. The opener names the
 /// button instead.
@@ -3481,7 +3482,7 @@ fn a_waiting_focus_in_layer_whose_target_draws_outside_the_layer_is_refused(
 }
 
 /// A named return target can go while its dialog is open (the gear no longer drawn): focusing it then would lose focus
-/// on the next frame and send it home, where SPEC.md returns focus "to where it was before it opened".
+/// on the next frame and send it home, where R-DK175 returns focus "to where it was before it opened".
 ///
 /// Specified: with focus on a page control, a dialog opened naming another page control, which then stops being drawn,
 /// gives focus back to the first control when Escape closes it.
@@ -3665,7 +3666,7 @@ fn open_from_toggle(scene: &mut ToggleScene<'_>) {
     );
 }
 
-/// SPEC.md: closing something the user opened returns focus to where it was before it opened, on every platform. On
+/// R-DK175: closing something the user opened returns focus to where it was before it opened, on every platform. On
 /// macOS the click on a menu's toggle focuses nothing, so what held focus before the menu opened is whatever held it
 /// before the click, not the toggle; the menu names its toggle instead, as a dialog names its button. Openers used to
 /// focus the toggle first, which costs a whole-window refresh.
@@ -3701,7 +3702,7 @@ fn a_menu_returns_focus_to_the_toggle_its_opener_names(cx: &mut TestAppContext) 
 }
 
 /// A named toggle can go while its menu is open (the toggle hidden, its anchor still drawn): focusing it would lose
-/// focus on the next frame and send it home, where SPEC.md returns it "to where it was before it opened".
+/// focus on the next frame and send it home, where R-DK175 returns it "to where it was before it opened".
 ///
 /// Specified, under macOS's click rule: with focus on a page control, a menu opened from a toggle that names it, whose
 /// toggle then stops being drawn while the menu stays open, gives focus back to that page control on Escape.

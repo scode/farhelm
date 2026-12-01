@@ -73,8 +73,8 @@ impl ChosenLogin {
 }
 
 /// One credential's editor (see the parent module's docs). A view of its own, dropped by Back, Cancel, a done save or
-/// delete, or the dialog closing. Back and Cancel are unavailable while a save or the Delete is out (SPEC.md,
-/// "Settings": waiting for the helm's round trip is expected), so while the dialog stays open the editor that sent a
+/// delete, or the dialog closing. Back and Cancel are unavailable while a save or the Delete is out (R-32JTB:
+/// waiting for the helm's round trip is expected), so while the dialog stays open the editor that sent a
 /// request is still the open one when the reply comes; only closing the dialog leaves that request to finish in the
 /// operation store without it.
 pub(in crate::settings) struct Editor {
@@ -348,7 +348,7 @@ impl Editor {
     }
 
     /// Delete the saved credential under its key. Does nothing for a new one, while busy, or while a recipe uses it
-    /// (SPEC.md: "Delete is unavailable while a recipe uses a credential"), when Delete is drawn unavailable or not at
+    /// (R-CQFT2: "Delete is unavailable while a recipe uses a credential"), when Delete is drawn unavailable or not at
     /// all. No question, as in the old editor.
     fn delete(&mut self, cx: &mut Context<Self>) {
         let Some(existing) = &self.existing else {
@@ -546,7 +546,7 @@ impl Editor {
         )
         .tier(Tier::Primary)
         .disabled(!replacing && this.secret_value().trim().is_empty())
-        // Busy, not disabled, while saving, so a clicked Save keeps focus (SPEC_impl.md, "Drafts").
+        // Busy, not disabled, while saving, so a clicked Save keeps focus (R-7P3DR).
         .busy(busy)
         .on_click(move |_, window, cx| {
             let _ = weak.update(cx, |editor, cx| editor.save(window, cx));

@@ -52,8 +52,8 @@ fn edit_folder(cx: &mut VisualTestContext, text: &str) {
     settle(cx);
 }
 
-/// SPEC.md, "Folder check": the launcher checks the folder "150 ms after the host or path stops changing", and "a
-/// missing folder or a path that is not a directory marks the field and says so underneath, naming the host", and "the
+/// R-6S59J: the launcher checks the folder "150 ms after the host or path stops changing", and "a missing folder, or a
+/// path that is not a directory, marks the field and says so underneath, naming the host", and R-WEB5Y: "the folder
 /// warning is advisory and never disables Launch". Specified: nothing is asked within 100 ms of opening; by 160 ms one
 /// membership-only check of `/nope` on host1 went out; its "does not exist" refusal puts "⚠ This folder does not exist
 /// on host1." under the field; Launch still sends a create; refused for another reason, the launcher comes back still
@@ -192,9 +192,9 @@ fn an_inconclusive_answer_says_nothing(cx: &mut TestAppContext) {
     assert_eq!(problem(cx), None, "a timeout is inconclusive");
 }
 
-/// SPEC.md, "Creation": "a folder refusal also marks the folder field naming the host", whatever the check said before
-/// (the folder can go between the check and the press). Specified: with the check answered usable (nothing said), a
-/// create the helm refuses as "is not a directory" brings the launcher back with the line naming host1.
+/// R-6F1W6: "a folder refusal also marks the folder field and says so under it, naming the host", whatever the check
+/// said before (the folder can go between the check and the press). Specified: with the check answered usable (nothing
+/// said), a create the helm refuses as "is not a directory" brings the launcher back with the line naming host1.
 #[gpui::test]
 fn a_folder_refusal_marks_the_field(cx: &mut TestAppContext) {
     let (mut helm, cx) = launcher_on(cx, draft_in("/etc/hosts"));

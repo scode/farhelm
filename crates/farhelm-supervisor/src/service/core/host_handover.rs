@@ -43,8 +43,7 @@
 //! runtime checks again when it takes the request up: an automatic encode
 //! may have shortened the tail while the stop waited for a slot. A deliberate
 //! skip is a successful stop. The cost avoided is an encode of the whole
-//! terminal, not of the new output (SPEC_impl.md, "Recovery and checkpoints",
-//! gives the measured cost).
+//! terminal, not of the new output (R-0FVFV gives the measured cost).
 //!
 //! Closing each connection right after its checkpoint limits the output the
 //! stopping supervisor counts as delivered without acting on it to what the

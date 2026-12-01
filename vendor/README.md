@@ -1393,9 +1393,9 @@ included.
   way. The maintainer chose to keep it with those costs (2026-11-13); a TODO.md entry revisits it, in particular whether
   Apple or GPUI may drop the older path.
 - **no-kde-blur.** `wayland-protocols-plasma` declares the MIT license but bundles KDE's protocol XML files, several of
-  them LGPL-2.1-or-later, which `wayland-scanner` turns into bindings compiled into the Linux build, and SPEC_impl lets
-  no GPL-family code into the tree as a dependency. GPUI's Linux backend used the crate only for the KDE-blur protocol,
-  its fallback for blurring behind a window whose background appearance is `Blurred` when the compositor lacks the
+  them LGPL-2.1-or-later, which `wayland-scanner` turns into bindings compiled into the Linux build, and R-WT484 lets no
+  GPL-family code into the tree as a dependency. GPUI's Linux backend used the crate only for the KDE-blur protocol, its
+  fallback for blurring behind a window whose background appearance is `Blurred` when the compositor lacks the
   DE-agnostic `ext-background-effect` protocol (KDE itself dropped KDE blur in Plasma 6.7). The layer removes the crate
   from the backend's `wayland` feature and its dependencies, and deletes the fallback; `ext-background-effect` blur is
   unchanged. Nothing Farhelm draws is lost: no Farhelm window asks for `Blurred`. A compositor without

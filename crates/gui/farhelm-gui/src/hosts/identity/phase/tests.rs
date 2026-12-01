@@ -38,9 +38,9 @@ fn lines_with_twin(
         .collect()
 }
 
-/// Why this matters: the phase words and their color are the row's whole status at a glance, and SPEC.md fixes the
-/// words that matter most (`Connected`, `Old version`, `Too new`, `Needs update`); the color groups phases by what the
-/// user should do, so a phase drawn in the wrong group reads as the wrong urgency. Specified: every phase the helm
+/// Why this matters: the phase words and their color are the row's whole status at a glance, and R-A3JGM, R-15A3P fix
+/// the words that matter most (`Connected`, `Old version`, `Too new`, `Needs update`); the color groups phases by what
+/// the user should do, so a phase drawn in the wrong group reads as the wrong urgency. Specified: every phase the helm
 /// reports, with the old app's words and color group, including the environment phases the later pieces bring.
 #[test]
 fn every_phase_has_its_words_and_tone() {
@@ -164,7 +164,7 @@ fn every_phase_has_its_words_and_tone() {
 }
 
 /// Why this matters: a host running a newer Farhelm used to read "Needs update" or plain "Connected", inviting an
-/// Update that would install the helm's older build over it, and nothing said the helm was the side behind. SPEC.md:
+/// Update that would install the helm's older build over it, and nothing said the helm was the side behind. R-15A3P:
 /// its hover names the host's version, the helm's, and their protocols. Specified: a connected newer host's hover names
 /// its build, this build and the shared protocol and says to update the helm; a skewed newer host's names both builds
 /// and both protocols; a host's build is escaped; an older skewed host's hover is its words.
@@ -198,7 +198,7 @@ fn a_newer_host_reads_too_new_with_both_versions_on_hover() {
     assert_eq!(hover(&connected()).as_ref(), "Connected");
 }
 
-/// Why this matters: for a connected host the one detail line is the version, identity and session count SPEC.md has
+/// Why this matters: for a connected host the one detail line is the version, identity and session count R-NBDPZ has
 /// the details reveal, and a failed refresh must read as last-known sessions on a host that is still connected, not as
 /// a disconnection. Specified: the build and identity (or "no identity reported") and each refresh state's words.
 #[test]
@@ -341,7 +341,7 @@ fn the_local_remedy_is_the_apps_sentence_alone_and_the_helms_detail_stays_eviden
 }
 
 /// Why this matters: the phases that wait for a person must say what to do, and the duplicate's names the entry that
-/// already holds the machine by the name the user knows it by (SPEC.md). Specified: each phase's evidence and remedy,
+/// already holds the machine by the name the user knows it by (R-JWFRY). Specified: each phase's evidence and remedy,
 /// the skew's remedy verbatim from the helm (none when blank), and the duplicate with and without the twin's name.
 #[test]
 fn phases_that_wait_for_a_person_say_what_to_do() {
@@ -452,10 +452,10 @@ fn phases_that_wait_for_a_person_say_what_to_do() {
     );
 }
 
-/// Why this matters: an aliased host's row shows the alias, so the details are the one place its real destination
-/// shows (SPEC.md: "the host details keep the real destination"); an unaliased host's name already is its destination,
-/// and repeating it would be noise. Specified: an aliased host's details start with "Destination: " and its
-/// destination; an unaliased one's do not.
+/// Why this matters: an aliased host's row shows the alias, so the details are the one place its real destination shows
+/// (R-SD8RV: "The host details view keeps the real destination visible"); an unaliased host's name already is its
+/// destination, and repeating it would be noise. Specified: an aliased host's details start with "Destination: " and
+/// its destination; an unaliased one's do not.
 #[test]
 fn the_destination_shows_only_behind_an_alias() {
     let mut aliased = host(2, "ssh", connected());
@@ -505,7 +505,7 @@ fn environment_times_read_in_the_viewers_zone() {
     );
 }
 
-/// Why this matters: SPEC.md has identities shown so that two different ones never look alike, and the detail lines are
+/// Why this matters: R-ZTSHZ has identities shown so that two different ones never look alike, and the detail lines are
 /// where the user compares a recorded install id with the one a host now reports, or with its twin's; the old app
 /// spelled them with `display_identity`. A space or a look-alike letter drawn as itself would make "id 1" and "id 1 "
 /// read the same. Specified: in the connected line, the mismatch, the unverified and the duplicate lines, an install id
@@ -806,8 +806,8 @@ fn a_change_names_whom_farhelm_asked() {
     }
 }
 
-/// Why this matters: the changing row's count is the only sign a slow provider is still being waited on (SPEC.md,
-/// "Topology"), and it reads the helm's timestamp against the viewer's clock, which can run behind it: the old
+/// Why this matters: the changing row's count is the only sign a slow provider is still being waited on (R-6HA0W,
+/// R-8AHAF), and it reads the helm's timestamp against the viewer's clock, which can run behind it: the old
 /// `lifecycle_age_secs` clamped that rather than show a negative age. A host that is not changing, or has no provider,
 /// counts nothing.
 ///

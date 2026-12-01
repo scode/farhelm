@@ -84,10 +84,10 @@ fn a_exits(helm: &mut FakeHelm, cx: &mut VisualTestContext) {
     settle(cx);
 }
 
-/// SPEC.md, "Replace with": the launcher "pre-filled with the source's host, existing directory, title, and launch",
-/// keeping "the source's own host — clone is the way to start a session on a different host". Starting it elsewhere
-/// would be refused by the helm, so the host must be held. Specified: Replace with of a opens in Replace with mode on
-/// host9, held, in a's folder, named "a".
+/// R-VXX1F: the launcher "pre-filled with the source's host, existing directory, title and launch", and R-8885F:
+/// keeping the source's own host (Clone is the way to start a session on a different host). Starting it elsewhere would
+/// be refused by the helm, so the host must be held. Specified: Replace with of a opens in Replace with mode on host9,
+/// held, in a's folder, named "a".
 #[gpui::test]
 fn replace_with_prefills_the_source_and_holds_its_host(cx: &mut TestAppContext) {
     let (_helm, cx) = window_with(cx, Some("a"));
@@ -159,9 +159,8 @@ fn answer_folder_check(
 
 /// Keeping the source's subdirectory also keeps its checkout changes, so the
 /// launcher names the checkout under Folder once the folder check confirms the
-/// source's alias still leads into it. Replace with holds the folder (SPEC.md,
-/// "Replace with": its destination stays the source's), so the Folder is shown
-/// read-only, with no Where switch to start a fresh clone instead.
+/// source's alias still leads into it. Replace with holds the folder (R-8885F: its destination stays the source's), so
+/// the Folder is shown read-only, with no Where switch to start a fresh clone instead.
 #[gpui::test]
 fn replace_with_explains_the_sources_checkout_under_folder(cx: &mut TestAppContext) {
     let (mut helm, cx) = window_with(cx, Some("a"));
@@ -228,7 +227,7 @@ fn replace_with_of_an_unmanaged_source_has_no_checkout_hint(cx: &mut TestAppCont
 }
 
 /// The launch button is the confirmation of the source's delete, so it must say what that delete stops, and the request
-/// must authorize only that (SPEC.md, "Replace with"; the old `replace_with_warning`). Specified: with a running, the
+/// must authorize only that (R-2PHC8; the old `replace_with_warning`). Specified: with a running, the
 /// launcher shows Replace's warning ending "the session launched here takes its place.", and Launch sends one
 /// `POST /api/sessions/a/replace` whose create targets host9 in a's folder and whose guard is unconditional (neither
 /// precondition flag), the progress pill then saying "Replacing". If the helm asks about YOLO, the permanent answer
@@ -298,7 +297,7 @@ fn replace_with_warns_about_a_running_source_and_sends_its_guard(cx: &mut TestAp
 }
 
 /// The warning follows the source while the launcher stays open, and the guard matches what is drawn at the press, so a
-/// source that ended meanwhile is replaced only if it is still ended (SPEC.md: "launching carries the precondition
+/// source that ended meanwhile is replaced only if it is still ended (R-2PHC8: "Launching carries the precondition
 /// matching what the launcher showed at the click"). Specified: once a is listed exited with no tabs, the warning is
 /// gone and a press sends `only_if_nothing_alive`.
 #[gpui::test]
@@ -571,9 +570,9 @@ fn the_yolo_question_of_a_replace_with_leaves_no_failure_on_the_source(cx: &mut 
 }
 
 /// A refused Replace with comes back in the launcher with its draft, as any refused launch does, and the source's row
-/// keeps the same words through the operation store, as a refused plain Replace's does (SPEC.md: "the same failure
-/// reporting"). Specified: a 409 with the helm's words brings the launcher back showing "Not launched. <words>", and the
-/// store's line for a is that Replace refusal.
+/// keeps the same words through the operation store, as a refused plain Replace's does (R-FZD2N: "exactly Replace's
+/// contract and failure reporting"). Specified: a 409 with the helm's words brings the launcher back showing "Not
+/// launched. <words>", and the store's line for a is that Replace refusal.
 #[gpui::test]
 fn a_refused_replace_with_comes_back_and_stays_on_the_source(cx: &mut TestAppContext) {
     let (mut helm, cx) = window_with(cx, Some("a"));

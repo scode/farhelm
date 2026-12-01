@@ -55,7 +55,7 @@ use crate::test_support::{
     self, any_open, click, focused_id, frame, keys, open_main, settle, terminal_focused,
 };
 
-/// The chord on this platform (SPEC.md, "Desktop window chrome").
+/// The chord on this platform (R-WTM2M).
 const CHORD: &str = QUICK_SWITCHER_CHORD;
 
 /// The path of the switcher's read.
@@ -88,7 +88,7 @@ fn row(fixture: Fixture, host: &str) -> SessionRow {
 }
 
 /// The tier decides where a row ranks within its group and which characters it marks, so the boundaries between the
-/// tiers are the spec's rules (SPEC.md's Cmd+K paragraph), not tuning. A word start that took camelCase into account,
+/// tiers are the spec's rules (R-6HPXC), not tuning. A word start that took camelCase into account,
 /// or that looked at lowered rather than original characters, would rank rows the rules put lower. Specified:
 /// - word starts: at the start of the value, after a space, after punctuation (`/`), after a combining accent written
 ///   as its own character, and the first word-start occurrence even when an earlier mid-word one exists (`xapi api`
@@ -139,7 +139,7 @@ fn tiers_split_word_starts_from_substrings_from_scattered_matches() {
     assert_eq!(best("api", "pa"), None);
 }
 
-/// SPEC.md: title matches come before matches only in host name or directory, and within each group a word-start
+/// R-6HPXC: title matches come before matches only in host name or directory, and within each group a word-start
 /// match before a substring match before a scattered one, with most recent activity first among equals. Without the
 /// tiers a scattered title match from a newer session is listed above a title holding exactly the query, which is
 /// what the user typed it to find. Specified: over host (its host named `api-host`), scattered, contiguous and folder
@@ -444,8 +444,8 @@ fn drawn_rows(nodes: &[DriverNode]) -> Vec<String> {
 
 // ---- Opening -------------------------------------------------------------------------------------------------------
 
-/// SPEC.md: the chord "opens a quick switcher, including from a focused terminal", and the chord "never reaches the
-/// terminal's program". The terminal is where focus usually is when the user reaches for the switcher, so this is its
+/// R-WTM2M: the chord opens the quick switcher "even from a terminal", and R-QHKAV: the chord never reaches the
+/// terminal's program. The terminal is where focus usually is when the user reaches for the switcher, so this is its
 /// common case. Specified: with a's terminal live and focused, the chord opens the switcher with focus in its search
 /// field, sends exactly one `GET /api/sessions?sort=activity` with no body, says "Loading sessions…" under "Recent
 /// sessions", and the program receives nothing; pressing the chord again inside it opens no second switcher and sends
@@ -624,7 +624,7 @@ fn a_link_hovered_under_a_menu_shows_its_display_once_the_menu_closes(cx: &mut T
     );
 }
 
-/// SPEC.md: the switcher "does nothing while another modal is open". Opening over a menu would leave two layers
+/// R-WTM2M: the switcher does not open "while another modal is open". Opening over a menu would leave two layers
 /// fighting over the keyboard, and the old app refused it the same way. Specified: with b's row menu open, the chord
 /// leaves the menu the only layer, opens no switcher and reads nothing.
 #[gpui::test]
@@ -643,7 +643,7 @@ fn the_chord_does_nothing_over_a_menu(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md: the switcher does nothing "before preferences finish loading"; here that is a snapshot without the
+/// R-WTM2M: the switcher does not open "before preferences load"; here that is a snapshot without the
 /// preferences entry, the state the old app's preferences gate covered. Specified: with sessions listed but no
 /// preferences entry, the chord opens nothing and reads nothing.
 #[gpui::test]
@@ -657,7 +657,7 @@ fn the_chord_does_nothing_before_the_preferences_arrive(cx: &mut TestAppContext)
 
 // ---- The read ------------------------------------------------------------------------------------------------------
 
-/// SPEC.md: "A loading list says loading, rather than no matches, and Enter picks nothing until a reply arrives; a
+/// R-WWYEG: "A loading quick switcher says loading (not no matches) and Enter picks nothing until a reply arrives; a
 /// failed read says so." Picking from a list that has not arrived would open whatever happened to be first. Specified:
 /// while the read is unanswered, typing and Enter leave the switcher open, the selection unchanged and nothing sent;
 /// a refusal then shows "Couldn't load sessions: " with the helm's words, and no "No sessions match".
@@ -819,7 +819,7 @@ fn a_reply_to_an_earlier_opening_never_reaches_a_later_switcher(cx: &mut TestApp
 
 // ---- Choosing and picking -----------------------------------------------------------------------------------------
 
-/// SPEC.md: "Arrow keys choose and Enter opens the selected session ...; the first match is initially selected." The
+/// R-4F4BY: "Arrow keys choose and Enter opens the selected session ...; the first match starts selected." The
 /// arrows must not move the field's caret, and the selection must stop at both ends rather than wrap. Specified: over
 /// a, b, c with nothing typed the first row is selected; Down twice reaches c, a third time the Quick launch row that
 /// follows the matches, and a fourth stays there; Up four times stops at a; typing resets the selection to the first
@@ -857,10 +857,10 @@ fn the_arrows_move_the_selection_and_stop_at_both_ends(cx: &mut TestAppContext) 
     assert!(field_focused(main.cx), "focus never left the field");
 }
 
-/// Every match is reachable from the keyboard (SPEC.md: "Every match is reachable by scrolling"), and the selected row
-/// must stay in view while the arrows walk past the visible part of the list, or the user picks blind. The old case
-/// used 41 matches. Specified: with 41 sessions, 40 presses of Down select the last, and that row is drawn inside the
-/// results list's visible area, with the field, Quick launch and key strip still in view.
+/// Every match is reachable from the keyboard (R-SXMET: "Every quick switcher match is reachable by scrolling"), and
+/// the selected row must stay in view while the arrows walk past the visible part of the list, or the user picks blind.
+/// The old case used 41 matches. Specified: with 41 sessions, 40 presses of Down select the last, and that row is drawn
+/// inside the results list's visible area, with the field, Quick launch and key strip still in view.
 #[gpui::test]
 fn the_selected_row_stays_in_view(cx: &mut TestAppContext) {
     const KEYS: [&str; 41] = [
@@ -917,8 +917,8 @@ fn the_selected_row_stays_in_view(cx: &mut TestAppContext) {
 }
 
 /// Picking is the switcher's whole point, and it must open the session exactly as a click on its row does: selected,
-/// remembered with the helm, and with its terminal focused, the already open one included (SPEC.md, "Where focus
-/// rests": "Choosing a session, including the one already selected, focuses its terminal"). Specified: typing `c` and
+/// remembered with the helm, and with its terminal focused, the already open one included (R-CAC7H:
+/// "Choosing a session, including the one already selected, focuses its terminal"). Specified: typing `c` and
 /// Enter closes the switcher, selects c, writes c as the `last_selected` preference and focuses its terminal; opened
 /// again from c's row actions button, with `c` typed so that c is listed first though the read lists it second, a click
 /// on c's row, the open session, closes it with focus in c's terminal (not back on the button) and nothing written.
@@ -953,7 +953,7 @@ fn a_pick_opens_the_session_remembers_it_and_focuses_its_terminal(cx: &mut TestA
     assert!(terminal_focused(main.cx), "c's terminal took focus");
 
     // Opened from c's row actions button this time, so that returning focus to the opener (the old app's rule) and
-    // focusing the chosen session's terminal (SPEC.md's) end in different places.
+    // focusing the chosen session's terminal (R-CAC7H's) end in different places.
     click(main.cx, "session-menu-c");
     keys(main.cx, "escape");
     assert_eq!(
@@ -986,10 +986,10 @@ fn a_pick_opens_the_session_remembers_it_and_focuses_its_terminal(cx: &mut TestA
     );
 }
 
-/// SPEC.md: "Escape or a click outside closes and restores the previous focus", and the old footer's Close does the
-/// same. Focus going home instead would be wrong whenever the user opened the switcher from somewhere else. Specified:
-/// opened from a's focused terminal, Escape (after moving the selection) closes it with focus back on the terminal and
-/// nothing picked; opened again, a click on Close does the same.
+/// R-3Q5QY: "Escape, Close (×) or a click outside closes the quick switcher and restores the previous focus"; the Close
+/// is the old footer's. Focus going home instead would be wrong whenever the user opened the switcher from somewhere
+/// else. Specified: opened from a's focused terminal, Escape (after moving the selection) closes it with focus back on
+/// the terminal and nothing picked; opened again, a click on Close does the same.
 #[gpui::test]
 fn escape_and_close_return_focus_to_where_it_was(cx: &mut TestAppContext) {
     let mut main = open_main(cx, fleet());
@@ -1014,10 +1014,10 @@ fn escape_and_close_return_focus_to_where_it_was(cx: &mut TestAppContext) {
     assert!(terminal_focused(main.cx), "Close gave focus back");
 }
 
-/// SPEC.md: "Escape or a click outside closes and restores the previous focus." A press outside the card is the
-/// pointer's way out, and it must not pass through to what lies under it: the veil takes it, so the session row under
-/// the pointer is not opened. Specified: opened from a's focused terminal, a press on b's sidebar row, outside the
-/// card, closes the switcher with focus back on a's terminal and a, not b, still the open session.
+/// R-3Q5QY: "Escape, Close (×) or a click outside closes the quick switcher and restores the previous focus." A press
+/// outside the card is the pointer's way out, and it must not pass through to what lies under it: the veil takes it, so
+/// the session row under the pointer is not opened. Specified: opened from a's focused terminal, a press on b's sidebar
+/// row, outside the card, closes the switcher with focus back on a's terminal and a, not b, still the open session.
 #[gpui::test]
 fn a_press_outside_closes_it_and_returns_focus(cx: &mut TestAppContext) {
     let mut main = open_main(cx, fleet());
@@ -1054,9 +1054,9 @@ fn a_press_outside_closes_it_and_returns_focus(cx: &mut TestAppContext) {
 /// The old `modal-trap.spec.ts` case "the ${mode} switcher wraps search and close, excluding result options", for the
 /// switcher and the template list, which are one card in two modes. Its rows are chosen with the arrows while focus
 /// stays in the search field, so a row that Tab also reached would take the keyboard away from the field, and Tab must
-/// not leave the card. On macOS, Tab skips buttons unless the system's Keyboard navigation setting is on (SPEC.md:
-/// "keyboard-only users reach buttons with Keyboard navigation or Option-Tab"), so the test runs under both answers of
-/// that setting. Specified, for the switcher (its read answered with a, b and c) and then the
+/// not leave the card. On macOS, Tab skips buttons unless the system's Keyboard navigation setting is on (R-HHRNV:
+/// "Keyboard-only users reach buttons with the system's Keyboard navigation setting or Option-Tab"), so the test runs
+/// under both answers of that setting. Specified, for the switcher (its read answered with a, b and c) and then the
 /// template list, each opened from a's focused terminal with its result rows drawn and focus in its search field: where
 /// Tab reaches every control, Tab moves to Close and Tab again back to the field, as Shift+Tab does; where Tab skips
 /// buttons, Tab and Shift+Tab each leave focus in the field; Escape then closes the card with focus back on the
@@ -1198,8 +1198,8 @@ impl Main<'_> {
     }
 }
 
-/// SPEC.md: "Opening a session hidden by the host choice or status filter resets both to All after the open is
-/// accepted ... A pick already visible through both leaves them in place" (the old `status-filter.spec.ts` cases), so
+/// R-N0X7F: "Opening a session hidden by the host choice or status filter resets both to All once the open is
+/// accepted; a refused pick or a visible pick leaves them" (the old `status-filter.spec.ts` cases), so
 /// the user sees what they opened in the list without losing filters that already show it. Every pick changes the open
 /// session, which the query names. Specified, with host 2 and Idle chosen and answered (b listed): picking b, which the
 /// list shows, opens it and sends one query, the filters in force naming b, with host 2 and Idle still chosen; picking
@@ -1241,7 +1241,7 @@ fn a_pick_the_filters_hide_resets_both_and_a_shown_pick_keeps_them(cx: &mut Test
     }
 }
 
-/// SPEC.md lets the open session's absence from a filtered listing mean it was deleted, but only once the helm has
+/// R-269TH lets the open session's absence from a filtered listing mean it was deleted, but only once the helm has
 /// answered a query naming it (decided by the maintainer on 2026-11-15). Until then a pick the filters hide has no row,
 /// so a rule built on absence alone would undo the pick at once and open another session in its place. Specified, with
 /// host 2 and Idle answered naming a (b listed, a carried): a pick of c, hidden by its host, keeps c open with no
@@ -1341,8 +1341,8 @@ fn restore_a_hidden_picks_tab(cx: &mut TestAppContext, moved_on: bool) {
     assert!(terminal_focused(main.cx));
 }
 
-/// SPEC.md: "All or a host avatar returns to Sessions, as does an accepted quick-switcher pick". A pick is never
-/// refused in this app (as at the reference commit), so the refused pick SPEC.md mentions has no case; what can be
+/// R-84SW3: "All or a host avatar returns to Sessions, as does an accepted quick-switcher pick". A pick is never
+/// refused in this app (as at the reference commit), so the refused pick R-N0X7F mentions has no case; what can be
 /// refused is the query that widens the list, and then both choices must come back, as for any refused query.
 /// Specified: with a open, host 2 and Idle chosen and answered and the Hosts panel shown, picking c (hidden by its
 /// host) opens c, shows Sessions again and sends `{"selected": "c"}`; when the helm refuses it, host 2 and Idle are
@@ -1425,15 +1425,14 @@ fn new_row_label(cx: &mut VisualTestContext) -> Option<String> {
     node(&frame(cx), NEW_ROW_ID).and_then(|row| row.label.as_deref().map(str::to_owned))
 }
 
-/// SPEC.md: "While text is typed, a pinned row below the scrolling session matches offers "New session named X". It
-/// follows the sessions in arrow-key order and is selected when no session matches". The row is how a user who typed
-/// a name nothing has gets to New without leaving the keyboard, so it must be reachable after the matches and never in
-/// the way of the first match. Specified, over a, b and c: with nothing typed there is no New row; with `c` typed
-/// (matching c's title and a's and b's folders) the New row is drawn below the scrolling matches, named `New session
-/// named "c"` and helped "Open New with this name; nothing launches yet", c is selected, three presses of Down select
-/// the New row (drawn selected, with b not) and a fourth stays there, and Up selects b again; with a query nothing
-/// matches, "No sessions match" shows and the New row is selected; a query with spaces around it names the row by the
-/// trimmed text.
+/// R-S1SXV: "With text typed, a pinned "New session named X" row follows the matches", in arrow-key order, and "it
+/// is selected when nothing matches". The row is how a user who typed a name nothing has gets to New without leaving
+/// the keyboard, so it must be reachable after the matches and never in the way of the first match. Specified, over a,
+/// b and c: with nothing typed there is no New row; with `c` typed (matching c's title and a's and b's folders) the New
+/// row is drawn below the scrolling matches, named `New session named "c"` and helped "Open New with this name; nothing
+/// launches yet", c is selected, three presses of Down select the New row (drawn selected, with b not) and a fourth
+/// stays there, and Up selects b again; with a query nothing matches, "No sessions match" shows and the New row is
+/// selected; a query with spaces around it names the row by the trimmed text.
 #[gpui::test]
 fn the_new_row_follows_the_matches_and_is_selected_when_nothing_matches(cx: &mut TestAppContext) {
     let mut main = open_main(cx, fleet());
@@ -1505,7 +1504,7 @@ fn the_new_row_follows_the_matches_and_is_selected_when_nothing_matches(cx: &mut
     );
 }
 
-/// SPEC.md: "With a leading `tl:` (case-insensitive), sessions and the New row are replaced by matching templates".
+/// R-3MAZA: "A leading `tl:` (case-insensitive) replaces sessions and the New row with matching templates".
 /// Offered there, the New row would name a session after a template search. Specified, with no template collection:
 /// with `tl:claude`, `TL:claude` and `  Tl:` (spaces around) as the query there is no New row, and Enter opens
 /// nothing; `tlx` and `t:l` still offer it.
@@ -1533,12 +1532,12 @@ fn a_template_query_offers_no_new_row(cx: &mut TestAppContext) {
     }
 }
 
-/// SPEC.md: the New row is selected when no session matches "except while the session list is still loading, when
-/// arrow keys cannot reach it", and "After a failed session read, New and template search remain usable". Enter on a
-/// list that has not arrived must not act on a guess, but a failed read must not strand a user who only wanted New.
-/// Specified: with the read unanswered and a name typed, the New row is drawn but not selected, and Down then Enter
-/// leave the switcher open with nothing opened; once the read fails, the New row is selected, and Enter closes the
-/// switcher and opens New.
+/// R-S1SXV: the New row is selected when no session matches, except while the session list is still loading, when
+/// "arrow keys cannot reach it", and R-08XQZ: "After a failed session read, the switcher's New row and template search
+/// remain usable". Enter on a list that has not arrived must not act on a guess, but a failed read must not strand a
+/// user who only wanted New. Specified: with the read unanswered and a name typed, the New row is drawn but not
+/// selected, and Down then Enter leave the switcher open with nothing opened; once the read fails, the New row is
+/// selected, and Enter closes the switcher and opens New.
 #[gpui::test]
 fn loading_keeps_the_new_row_from_the_keys_and_a_failed_read_leaves_it_usable(
     cx: &mut TestAppContext,
@@ -1569,11 +1568,12 @@ fn loading_keeps_the_new_row_from_the_keys_and_a_failed_read_leaves_it_usable(
     assert!(launcher_drawn(main.cx), "and opened New");
 }
 
-/// SPEC.md: "Picking it opens New with that name", and "Closing something the user opened returns focus to where it
-/// was before it opened". New refuses while any dialog is open, so the switcher must close before New opens, and New
-/// then returns focus to where the switcher found it. The name is the query trimmed, as the row shows it. Specified:
-/// from a's focused terminal, with `  nightly  ` as the query and its row selected, Enter closes the switcher and opens
-/// New with focus inside it and `nightly` in its Name field; Escape closes New with focus back in a's terminal.
+/// R-NS099: picking it "opens New with that name", and R-DK175: "Closing something the user opened returns focus to
+/// where it was before it opened". New refuses while any dialog is open, so the switcher must close before New opens,
+/// and New then returns focus to where the switcher found it. The name is the query trimmed, as the row shows it.
+/// Specified: from a's focused terminal, with ` nightly ` as the query and its row selected, Enter closes the switcher
+/// and opens New with focus inside it and `nightly` in its Name field; Escape closes New with focus back in a's
+/// terminal.
 #[gpui::test]
 fn enter_on_the_new_row_opens_new_named_and_closing_it_returns_focus(cx: &mut TestAppContext) {
     let mut main = open_main(cx, fleet());
@@ -1610,7 +1610,7 @@ fn enter_on_the_new_row_opens_new_named_and_closing_it_returns_focus(cx: &mut Te
     );
 }
 
-/// The pointer's way to the same row: the old row took clicks, and SPEC.md has an accepted New return the sidebar to
+/// The pointer's way to the same row: the old row took clicks, and R-84SW3 has an accepted New return the sidebar to
 /// Sessions ("All or a host avatar returns to Sessions, as does an accepted quick-switcher pick or New handoff"). The
 /// Hosts panel is what tells a click that goes through the list's New from one that opens the launcher directly.
 /// Specified: with the Hosts panel shown, a click on the New row for `nightly` closes the switcher, opens New, and
@@ -1637,7 +1637,7 @@ fn a_click_on_the_new_row_opens_new_and_returns_from_the_hosts_panel(cx: &mut Te
     );
 }
 
-/// SPEC.md: the switcher "works during a pending launch", and a pick of the New row while New is unavailable (a launch
+/// R-WTM2M: the switcher "works during a pending launch", and a pick of the New row while New is unavailable (a launch
 /// pending, a host change in flight) must not leave the switcher up with a dead row or open anything; the old switcher
 /// closed and gave focus back. A host probe stands in for the pending launch, as both make New unavailable through the
 /// one answer. Specified: from a's focused terminal with Add host's probe in flight, Enter on the New row closes the
@@ -1768,9 +1768,9 @@ pub(super) fn creates(main: &mut Main<'_>) -> Vec<FakeCommand> {
     creates_answering(&mut main.helm, main.cx, &json!([]))
 }
 
-/// SPEC.md: "With a leading `tl:` (case-insensitive), sessions and the New row are replaced by matching templates,
-/// using the session launcher's own template search; `tl:` alone lists every template", and "After a failed session
-/// read, New and template search remain usable". The section is how a user reaches a template without leaving the
+/// R-3MAZA: "A leading `tl:` (case-insensitive) replaces sessions and the New row with matching templates via the
+/// launcher's template search; `tl:` alone lists all", and R-08XQZ: "After a failed session read, the switcher's New
+/// row and template search remain usable". The section is how a user reaches a template without leaving the
 /// keyboard, so it must not wait on the session read it replaces. Specified, with the read still unanswered: `tl:`
 /// draws "Templates" over go, partial and Nightly Build in the helm's order with go selected, each row named by its
 /// template and helped "Open New with this template applied; nothing launches yet", partial's and Nightly Build's
@@ -1833,7 +1833,7 @@ fn a_tl_query_lists_templates_in_the_helms_order_without_waiting_for_the_read(
     );
 }
 
-/// SPEC.md has a failed template read shown where `tl:` shows its rows; listing what the store last held would look
+/// R-0GZCQ has a failed template read shown where `tl:` shows its rows; listing what the store last held would look
 /// current when it is not. Specified: with the templates unavailable ("busy"), `tl:` draws the alert "Couldn't load
 /// templates: busy" and no template row, and Enter opens nothing.
 #[gpui::test]
@@ -1858,11 +1858,12 @@ fn a_failed_template_read_shows_its_reason_in_place_of_the_rows(cx: &mut TestApp
     );
 }
 
-/// SPEC.md: "Picking one opens New with its edits applied ... Neither name nor template pick launches a session", and
-/// closing what the user opened returns focus to where it was. New refuses while any dialog is open, so the switcher
-/// must close first. Specified: from a's focused terminal, `tl:` and Down select partial; Enter closes the switcher and
-/// opens New with focus inside it, its folder `/srv/partial` and the banner "partial needs more choices before it can
-/// launch. Complete it above.", sending no create. Escape closes New with focus back in a's terminal.
+/// R-5Q8F9: picking a template "opens New with its edits applied", and R-C13SA: "Neither a name pick nor a template
+/// pick ... launches a session", and closing what the user opened returns focus to where it was. New refuses while any
+/// dialog is open, so the switcher must close first. Specified: from a's focused terminal, `tl:` and Down select
+/// partial; Enter closes the switcher and opens New with focus inside it, its folder `/srv/partial` and the banner
+/// "partial needs more choices before it can launch. Complete it above.", sending no create. Escape closes New with
+/// focus back in a's terminal.
 #[gpui::test]
 fn enter_on_a_template_opens_new_with_it_applied_and_closing_returns_focus(
     cx: &mut TestAppContext,
@@ -1904,7 +1905,7 @@ fn enter_on_a_template_opens_new_with_it_applied_and_closing_returns_focus(
 }
 
 /// The pointer's way to a template, and a New handoff like the New row's, so it returns the sidebar from the Hosts
-/// panel (SPEC.md: "All or a host avatar returns to Sessions, as does an accepted quick-switcher pick or New handoff";
+/// panel (R-84SW3: "All or a host avatar returns to Sessions, as does an accepted quick-switcher pick or New handoff";
 /// the old pick hid the panel the same way). Specified: with the Hosts panel shown, a click on go's row closes the
 /// switcher, opens New with go's command `true`, sends no create, and shows the list's column in place of the panel.
 #[gpui::test]
@@ -1934,8 +1935,8 @@ fn a_click_on_a_template_opens_new_and_returns_from_the_hosts_panel(cx: &mut Tes
     );
 }
 
-/// SPEC.md: "With no query, a separate final "Quick launch: <template>" row uses the direct quick-launch path ...; the
-/// first recent session stays initially selected." Its label is what tells the user which template the row starts.
+/// R-DMFYA: "With no query, a final "Quick launch: <template>" row uses the direct quick-launch path ...; the first
+/// recent session stays selected." Its label is what tells the user which template the row starts.
 /// Specified: while the read is loading the row is drawn, labelled "Quick launch: Mark a template" with the ⚡ chord
 /// and helped "Quick launch: start the marked template directly, or open Templates to mark one", but not selected;
 /// once a, b and c arrive, a is selected and the row is drawn below the matches, with the empty field named "Search
@@ -2017,7 +2018,7 @@ fn the_quick_launch_row_follows_the_matches_and_names_the_mark(cx: &mut TestAppC
     );
 }
 
-/// SPEC.md: the row "uses the direct quick-launch path, or opens Templates to mark one", the ⚡ chord's own, which does
+/// R-DMFYA: the row "uses the direct quick-launch path, or opens Templates to mark one", the ⚡ chord's own, which does
 /// nothing while a dialog holds the keyboard, so the switcher closes first. Specified: from a's focused terminal with
 /// nothing marked, Enter on the Quick launch row closes the switcher and opens Templates with its "Mark a template with
 /// ⚡" hint, sending no create, and Escape closes Templates with focus back in a's terminal; with ⚡ on go, a click on
@@ -2059,7 +2060,7 @@ fn the_quick_launch_row_opens_templates_or_launches_the_mark(cx: &mut TestAppCon
     assert!(terminal_focused(main.cx), "focus stayed in a's terminal");
 }
 
-/// SPEC.md: "All or a host avatar returns to Sessions, as does an accepted quick-switcher pick or New handoff", and the
+/// R-84SW3: "All or a host avatar returns to Sessions, as does an accepted quick-switcher pick or New handoff", and the
 /// old switcher's Quick launch went through the list's New, which left the Hosts panel; opening Templates to mark one
 /// did not. A launch started from the panel would otherwise leave its new session out of sight. Specified: with the
 /// Hosts panel shown and nothing marked, a click on the Quick launch row opens Templates and the panel still shows;

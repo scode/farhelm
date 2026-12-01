@@ -1,12 +1,12 @@
 //! The unavailable card: what the session pane shows while the open session's host cannot be reached, with the band
 //! above it that keeps the session's last-known status and age.
 //!
-//! SPEC.md, "Session list": "A session on an unreachable host shows one calm accent card naming the cause, with the
-//! helm's remedy and smaller diagnostics beneath it. Its metadata — title, directory, last-known status — remains
-//! available, with last-known status and age in exactly one band. A terminal already open keeps its last screen and tab
-//! strip dimmed and inert beneath the card, clearly no longer live. A session opened while unreachable has no terminal
-//! or tab strip." Ported from the old app's `SessionUnavailableCard` and `.stale-metadata` (`session_view.rs`,
-//! `hosts.rs`'s `stale_session_notice` and `app.css` at the reference commit). Here's the TLDR of the rules:
+//! R-08DR0, R-WHJ9X: "A session on an unreachable host shows one calm accent card naming the cause, with the helm's
+//! remedy and smaller diagnostics beneath it. Its metadata (title, directory, last-known status) remains available,
+//! with the last-known status and age in exactly one band." "A terminal already open keeps its last screen and tab
+//! strip dimmed and inert beneath the card, clearly not live. A session opened while unreachable has no terminal or tab
+//! strip." Ported from the old app's `SessionUnavailableCard` and `.stale-metadata` (`session_view.rs`, `hosts.rs`'s
+//! `stale_session_notice` and `app.css` at the reference commit). Here's the TLDR of the rules:
 //!
 //! - **When.** While the store holds the open session's row as stale: the helm marks every row of a host it is not
 //!   connected to that way ([`shows_row`]). Stale beats interrupted: a host that cannot be asked anything cannot be

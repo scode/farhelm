@@ -1157,9 +1157,8 @@ pub(crate) fn notify_detached(
 /// request parked on a full semaphore froze typing on the whole host until one
 /// of the eight operations holding the slots finished (later, if Deletes were
 /// already queued for a slot), which for a Stop or Delete can mean waiting out
-/// a kill grace period. SPEC.md "Waiting between operations on one host"
-/// forbids that. Refusing promptly is the chosen response, rather than queueing
-/// the request somewhere off the loop: a queue would keep the wait away from
+/// a kill grace period. R-R9RPJ forbids that. Refusing promptly is the chosen
+/// response, rather than queueing the request somewhere off the loop: a queue would keep the wait away from
 /// the input path too, but it is a second mechanism to bound and drain, and a
 /// "try again" costs the user one click.
 ///

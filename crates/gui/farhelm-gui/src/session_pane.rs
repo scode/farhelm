@@ -1,7 +1,7 @@
 //! The main pane beside the session list: the selected session's top row and live terminal, or what the window says
 //! with no session open.
 //!
-//! SPEC.md, "Session view": the agent's real TUI is live. The pane owns the selected session's
+//! R-K1MAG: the agent's real TUI is live. The pane owns the selected session's
 //! terminals, the agent terminal and one per shell tab (the terminal area's [`TerminalSet`], which draws whichever the
 //! user chose), and draws the session's top row above them ([`header`]: the lifecycle actions, and the left region
 //! holding the set's tab strip and the open-tunnels pill), with the lines a long Restart or Replace, a refusal and a
@@ -20,7 +20,7 @@
 //!   pane keeps it in [`PerSession`], which compares the current UI session with the one it was made under each time
 //!   the pane reaches it, drawing included, so a terminal made for an earlier connection is never drawn or focused. The
 //!   session that a reset rebuilds gets a new terminal set for the selection that survived.
-//! - **Focus.** The shown terminal is home (SPEC.md, "Where focus rests"). When the pane makes the set, home is the
+//! - **Focus.** The shown terminal is home (R-S0XCJ). When the pane makes the set, home is the
 //!   remembered tab if it can be shown, or the agent terminal. It follows each choice in the strip. When a chosen
 //!   tab goes, home follows the nearest earlier surviving tab, or the main terminal when there is none.
 //!   Each time, the pane tells the focus coordinator, which gives it focus only if nothing else holds it. That covers
@@ -33,9 +33,9 @@
 //!   ([`AttachedTerminal::hold_notices`](crate::terminal::attached::AttachedTerminal::hold_notices)): the Delete kills
 //!   the agent and detaches the viewer, so the exit line ("Process ended by signal 15") and the reconnect card
 //!   ("Session unavailable — reconnecting") would otherwise read as failures while the Delete is going as asked.
-//!   SPEC.md, "Lifecycle operations": "a scrim over its terminal says it again. The terminal's own 'Detached' notice,
-//!   which the delete itself causes, is held back meanwhile; if the delete fails, the row and header come back with the
-//!   refusal shown, and a held notice appears." Both the scrim and the hold ask the operation store while they draw
+//!   R-GDF5Z: "a scrim over its terminal says it again", and "The terminal's own 'Detached' notice, which the Delete
+//!   itself causes, is held back meanwhile. If the Delete fails, the row and header come back with the refusal shown,
+//!   and a held notice appears." Both the scrim and the hold ask the operation store while they draw
 //!   ([`delete::in_flight`]), so neither keeps a copy that could outlive the request. A refusal therefore takes the
 //!   scrim away and lets the terminal show whatever it has to say by then, while the row shows the refusal. A Delete
 //!   that succeeds removes the session, and the selection rules take the pane from there. Ported from the old app's
@@ -72,7 +72,7 @@
 //! With no session open, the pane shows Welcome only once the helm has shown that there are no sessions
 //! ([`crate::session_list::empty_fleet`]). Before the session list has been read it says "Loading sessions…". It stays
 //! blank if the list cannot prove the fleet empty or if a session still needs to open. The same proof makes Welcome's
-//! Start a session button home (SPEC.md, "Where focus rests").
+//! Start a session button home (R-R9CNH, which leaves the empty fleet's home an open question).
 //!
 //! - **The interrupted card.** A session whose agent a host reboot or a Farhelm update ended has no terminal left, so
 //!   the pane mounts none for it and draws the interrupted card ([`card`]) where the terminals would be, between the
@@ -102,7 +102,7 @@
 //! - **Interaction is attention.** While the open session reads as waiting ([`SessionRow::effectively_waiting`]) in an
 //!   active window ([`ticker::is_active`]), a key pressed with focus inside the pane, or a press or scroll of the
 //!   pointer over it, tells the helm the user is attending to that session (`POST /api/sessions/{id}/attention`,
-//!   `interaction`), which withdraws its ntfy alert during the grace period (SPEC.md, "Ntfy alerts"). Merely having the
+//!   `interaction`), which withdraws its ntfy alert during the grace period (R-8XZ82). Merely having the
 //!   session open is not evidence, so nothing is sent until the user does something; nor is anything sent for events
 //!   elsewhere in the window, behind a dialog over the pane, or in another window. The listeners are passive: they run
 //!   in the capture phase, before the terminal (whose wheel handler stops propagation) sees the event, and take
@@ -200,7 +200,7 @@ struct Chosen {
 impl Global for Chosen {}
 
 /// The user chose the session filed under `key`, with `mark` taken at the click that chose it: its terminal takes focus
-/// once the pane has it, unless the user has moved on since `mark` (SPEC.md: "Choosing a session, including the one
+/// once the pane has it, unless the user has moved on since `mark` (R-CAC7H: "Choosing a session, including the one
 /// already selected, focuses its terminal"). The session list calls this beside selecting the session; automatic
 /// selections do not, so their terminal only becomes home.
 pub(crate) fn chosen(key: &str, mark: Mark, cx: &mut App) {
@@ -275,7 +275,7 @@ pub struct SessionPane {
     /// and worked out at the top of each frame like `spinner`.
     pulse: Option<ticker::Pulsing>,
     /// The ticker's 30-second clock, held exactly while the details bar or the stale band shows an age, so the age
-    /// moves on with the rows' ages and no timer of the pane's own (SPEC_impl.md, "Animation time: the ticker"). Worked
+    /// moves on with the rows' ages and no timer of the pane's own (R-6JJR1, R-S3PJN). Worked
     /// out at the top of each frame like `spinner`.
     clock: Option<ticker::Clock>,
     /// Tells the pane when the open session's recovery card changes or its host comes into or out of reach,
@@ -946,10 +946,10 @@ impl Render for SessionPane {
         });
         // The top row, then the lines a long Restart or Replace, a refusal and a YOLO question add, then the trust hint
         // band, then a stale session's band, then the terminal (or the interrupted card in its place, or the
-        // unavailable card over it), which takes the rest of the height (SPEC.md: "The terminal loses no height in the
+        // unavailable card over it), which takes the rest of the height (R-HD5JQ: "the terminal loses no height in the
         // steady state"; the lines and the bands show only while there is something to say), then the details bar.
         // The bar comes last in drawing order as well as on screen, so its controls follow the top row and the terminal
-        // in Tab's order (SPEC.md: "Keyboard order follows the top row, terminal, then bottom bar").
+        // in Tab's order (R-HD5JQ: "Keyboard order is top row, terminal, then bottom bar").
         //
         // The pane's interaction listeners (the module docs, "Interaction is attention"): keys in the capture phase on
         // the root, so only a key whose focus is inside the pane counts, and the pointer's watch drawn last, so its
@@ -1047,8 +1047,8 @@ pub(crate) fn delete_scrim(label: &'static str, step: u8, cx: &App) -> Stateful<
 }
 
 /// The pane with no session open. In the macOS window a strip of the window's title band lies over its top, standing in
-/// for the session's top row (the old `.main-empty-titlebar`), so the band still spans the whole window (SPEC.md,
-/// "Desktop window chrome": "With no session open, the main pane's half of the band is empty background too").
+/// for the session's top row (the old `.main-empty-titlebar`), so the band still spans the whole window (R-N25GD:
+/// "With no session open, the main pane's half of the band is empty background too").
 fn empty(welcome: &WelcomeContent, cx: &mut App) -> AnyElement {
     let store = session::current_store(cx);
     let body = match empty_state(store.as_ref().map(|store| store.read(cx).collections())) {

@@ -37,7 +37,7 @@ use crate::test_support::{
 
 // ---- Fixtures ------------------------------------------------------------------------------------------------------
 
-/// The chord on this platform (SPEC.md, "Desktop window chrome"), in GPUI's keystroke syntax. Pressed by the simulated
+/// The chord on this platform (R-NV6YA), in GPUI's keystroke syntax. Pressed by the simulated
 /// platform, it carries no native identity, so the physical-key table matches it by its US key.
 const CHORD: &str = match THIS_PLATFORM {
     Platform::Mac => "cmd-/",
@@ -126,18 +126,18 @@ fn owned(rows: &[(&str, &str, &str)]) -> Vec<(String, String, String)> {
 
 // ---- The table -----------------------------------------------------------------------------------------------------
 
-/// SPEC.md: "Each shortcut shows only the form this client handles", "New appears only in the Mac desktop app", and the
-/// groups are Sessions, Launching and Terminal with "the keys inside a quick-launch sequence". The decision that the
-/// overview shows Mac or Linux forms by the client it runs in, and that Linux has no New, was the GPUI migration's
-/// orchestrator's, decided on 2026-11-13. A wrong chord here teaches the user a key that does nothing. The old
-/// overview's rows and spellings are the spec for the rest (`keyboard_shortcuts.rs` and its browser test at reference
-/// commit `24bc0580`). Specified, with nothing marked and no number key assigned: Linux's table row for row in
-/// Ctrl+Shift forms (Delete on Backspace, text size on − and +, no New), and the Mac's the same rows in Command forms
-/// with New first under Sessions and Command+Shift for text size. The Terminal group opens with New and Close terminal
-/// tab, whose Mac chord is Delete session's Cmd+W (one chord, which closes the shown shell tab or deletes from the main
-/// terminal) and whose Linux chord is Ctrl+Shift+W. It ends with Paste via file upload
-/// (SPEC.md, "Attachments"), the one chord that differs in more than its modifier family: Ctrl+Alt+V on Linux, whose
-/// Ctrl+Shift+V is Paste, and Command+Shift+V on a Mac.
+/// R-1W0T8, R-YHJA3, R-8SP9C: "Each shortcut is shown only in the form this client handles", "New appears only in the
+/// Mac desktop app", and the groups are Sessions, Launching and Terminal, with the quick-launch sequence keys. The
+/// decision that the overview shows Mac or Linux forms by the client it runs in, and that Linux has no New, was the
+/// GPUI migration's orchestrator's, decided on 2026-11-13. A wrong chord here teaches the user a key that does nothing.
+/// The old overview's rows and spellings are the spec for the rest (`keyboard_shortcuts.rs` and its browser test at
+/// reference commit `24bc0580`). Specified, with nothing marked and no number key assigned: Linux's table row for row
+/// in Ctrl+Shift forms (Delete on Backspace, text size on − and +, no New), and the Mac's the same rows in Command
+/// forms with New first under Sessions and Command+Shift for text size. The Terminal group opens with New and Close
+/// terminal tab, whose Mac chord is Delete session's Cmd+W (one chord, which closes the shown shell tab or deletes from
+/// the main terminal) and whose Linux chord is Ctrl+Shift+W. It ends with Paste via file upload (R-MV5XQ), the one
+/// chord that differs in more than its modifier family: Ctrl+Alt+V on Linux, whose Ctrl+Shift+V is Paste, and
+/// Command+Shift+V on a Mac.
 #[test]
 fn each_platform_shows_only_its_own_forms_with_new_on_the_mac_alone() {
     let none = Bindings::default();
@@ -222,7 +222,7 @@ fn each_platform_shows_only_its_own_forms_with_new_on_the_mac_alone() {
     assert_eq!(table(Platform::Mac, &none), mac);
 }
 
-/// SPEC.md: the overview "names the current ⚡ template, or says none is marked, and lists assigned number keys with
+/// R-36F9B: the overview "names the current ⚡ template, or says none is marked, and lists assigned number keys with
 /// their template names". The rows are how a user finds out what their keys start, so a missing or misordered key is a
 /// key they cannot find. Specified: with ⚡ on `deploy` and keys 0, 1 and 5 assigned, the ⚡ row names `deploy`, and
 /// the generic number row is followed by one row per assigned key in the keys' order (1, 5, then 0), each with its own
@@ -548,8 +548,8 @@ fn every_chord_the_table_shows_runs_the_action_its_row_names(cx: &mut TestAppCon
 
 // ---- Opening from the chord -----------------------------------------------------------------------------------------
 
-/// SPEC.md: the chord opens Keyboard shortcuts "including from a focused terminal", "The chord never reaches the
-/// terminal's program", and closing "restores the opener's focus, including the terminal". The terminal is where focus
+/// R-NV6YA, R-N66ZJ: the chord opens Keyboard shortcuts "even from a terminal", "The chord never reaches the terminal's
+/// program", and closing "restores the opener's focus (such as the terminal or ? button)". The terminal is where focus
 /// usually is when the user reaches for the chord, and a slash leaking into a shell types into the user's command line.
 /// Specified: with a's terminal live and focused, the chord opens the overview with focus on its Close, and the program
 /// receives nothing; Escape closes it and focus is home again, on the terminal.
@@ -571,7 +571,7 @@ fn the_chord_from_a_terminal_opens_the_overview_and_escape_returns_home(cx: &mut
     assert!(terminal_focused(main.cx), "focus is back on the terminal");
 }
 
-/// SPEC.md: the chord "does nothing while another modal is open", which in this app means any dialog or menu holding
+/// R-NV6YA: the chord "does nothing while another modal is open", which in this app means any dialog or menu holding
 /// the keyboard, as for the quick switcher's chord; this dialog itself counts, so a second press cannot stack a second
 /// overview. Opening over a menu would leave two layers fighting over the keyboard. Specified: with b's row menu open,
 /// the chord leaves the menu the only layer and opens no overview; with the overview open, the chord opens no second
@@ -600,7 +600,7 @@ fn the_chord_does_nothing_over_a_menu_or_over_the_overview_itself(cx: &mut TestA
     assert!(open(main.cx), "the first is still open");
 }
 
-/// SPEC.md: the chord does nothing "before preferences finish loading"; here that is a snapshot without the preferences
+/// R-NV6YA: the chord does nothing "before preferences finish loading"; here that is a snapshot without the preferences
 /// entry, the same stand-in the quick switcher's chord uses. The overview names bindings it would not have yet.
 /// Specified: with the session list arrived but no preferences entry in the store, the chord opens nothing. Help
 /// still offers the dialog, and omits the chip until the chord can open it too.
@@ -656,7 +656,7 @@ fn push_preferences(main: &mut Main<'_>, preferences: Preferences) {
     settle(main.cx);
 }
 
-/// SPEC.md: the overview "names the current ⚡ template, or says none is marked, and lists assigned number keys with
+/// R-36F9B: the overview "names the current ⚡ template, or says none is marked, and lists assigned number keys with
 /// their template names", and refreshes them each time it opens, so a mark an agent or the command line moved shows at
 /// the next opening; this dialog reads them from the store as it draws, so a change pushed while it is open shows at
 /// once too, as the module docs promise. The names are the helm's raw values, which an agent may write, so they are
@@ -757,15 +757,15 @@ fn open_from_menu(cx: &mut VisualTestContext) {
     assert_eq!(focused_id(cx).as_deref(), Some(CLOSE));
 }
 
-/// SPEC.md: "The same dialog is also available from the **?** menu", and "Escape, Close or a click outside closes the
-/// ordinary modal and restores the opener's focus, including ... the **?** button". This runs under the macOS click
-/// rule, where the click that opened the menu left the button unfocused. NOTE: The menu's own close puts focus on the
-/// `?` button before the overview opens, so what held focus at the opening is that button too; this test cannot tell
-/// the dialog's named return target (`ReturnTo::Control`) from its ordinary one, only that focus ends on the button.
-/// The old dialog's body was a stop of its own named "Keyboard shortcuts" within the same Tab loop as Close, so a long
-/// table can be scrolled by keyboard. Specified: opened from the item, the overview starts on Close; Tab reaches the
-/// body's stop, named "Keyboard shortcuts", and Tab again returns to Close; then, opened afresh each time, a click on
-/// Close, Escape and a press on the veil outside each close it with focus on the `?` button.
+/// R-XAED1, R-N66ZJ: "Keyboard shortcuts is also available from the ? menu", and "Escape, Close or a click outside
+/// closes Keyboard shortcuts and restores the opener's focus (such as the terminal or ? button)". This runs under the
+/// macOS click rule, where the click that opened the menu left the button unfocused. NOTE: The menu's own close puts
+/// focus on the `?` button before the overview opens, so what held focus at the opening is that button too; this test
+/// cannot tell the dialog's named return target (`ReturnTo::Control`) from its ordinary one, only that focus ends on
+/// the button. The old dialog's body was a stop of its own named "Keyboard shortcuts" within the same Tab loop as
+/// Close, so a long table can be scrolled by keyboard. Specified: opened from the item, the overview starts on Close;
+/// Tab reaches the body's stop, named "Keyboard shortcuts", and Tab again returns to Close; then, opened afresh each
+/// time, a click on Close, Escape and a press on the veil outside each close it with focus on the `?` button.
 #[gpui::test]
 fn the_menu_item_opens_the_overview_and_every_close_returns_to_the_help_button(
     cx: &mut TestAppContext,

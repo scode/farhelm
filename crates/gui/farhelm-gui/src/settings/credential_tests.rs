@@ -216,7 +216,7 @@ fn missed_example_host() -> Value {
         { "host": "Example host", "reason": "could not install the agent settings" }] })
 }
 
-/// SPEC.md, "Settings": a close waits for the helm's answer, and a credential Delete has no draft for the close
+/// R-NR1D5: a close waits for the helm's answer, and a credential Delete has no draft for the close
 /// question to name, so a close that went on over it would drop a refusal unseen. Specified: with the Delete of `free`
 /// out, Escape keeps Settings open and asks nothing; the done answer closes the editor and Settings.
 #[gpui::test]
@@ -351,7 +351,7 @@ fn a_close_save_does_not_close_over_work_started_while_it_ran(cx: &mut TestAppCo
     assert!(any_open(cx), "and nothing closes it later on its own");
 }
 
-/// SPEC.md, "Settings": the close question shows the affected page behind it when every affected form is on one page.
+/// R-NS0X3: the close question shows the affected page behind it when every affected form is on one page.
 /// Credentials holds two forms, its Tensorlake key and a credential editor, which count as that one page. Specified:
 /// with a key typed and a new endpoint token's draft open, Close from Sessions names both forms and shows Credentials.
 #[gpui::test]
@@ -417,7 +417,7 @@ fn a_delivery_report_already_seen_does_not_hold_a_later_close(cx: &mut TestAppCo
 
 /// The catalog is helm state the helm does not push, so the section reads it each time it shows (coming back from
 /// another section must show current recipe use), and must not offer Add before it knows the names already taken (the
-/// old Add was unavailable until the list loaded). SPEC.md: "Lists show the name, recipe use and saved or replaced
+/// old Add was unavailable until the list loaded). R-8C32M: "Each list shows the name, recipe use and saved or replaced
 /// time", and agent logins of either agent share one list. Specified: showing Credentials sends the section's reads,
 /// one catalog read among them; before the catalog answers, Add GitHub token is unavailable and "Loading credentials…"
 /// shows; once answered, each entry is drawn as a row in its kind's list with its use and its time to the minute in the
@@ -489,8 +489,8 @@ fn credentials_reads_its_catalog_whenever_shown_and_lists_each_entry_in_its_kind
     );
 }
 
-/// SPEC.md: "The Credentials overview and every credential editor each show one prominent danger-tinted Not encrypted
-/// on disk warning", and "The overview's warning names the Tensorlake API key, so the key form there shows none of its
+/// R-Y6DQK: "The Credentials overview and each credential editor show one prominent, danger-tinted Not encrypted on
+/// disk warning", and "The overview's warning names the Tensorlake API key, so the key form there shows none of its
 /// own". A second warning, or one that forgot the key, would misstate what is stored in plain text. Specified: the
 /// overview draws one warning, naming the Tensorlake API key; the editor draws one, without it, and the overview's is
 /// gone while the editor shows.
@@ -614,11 +614,11 @@ fn a_new_credential_saves_its_name_kind_and_secret_and_the_list_reads_again(
     assert!(painted(cx).contains("ci-token"));
 }
 
-/// SPEC.md: "Settings never returns a saved secret", the name and kind cannot change, "An empty replacement keeps the
-/// saved value", and "A successful save with failed deliveries closes and clears the secret editor, and shows the
-/// delivery failures on the Credentials overview". Specified: Edit shows the name read-only and an empty secret; Save
-/// sends `PUT /api/credentials/ci-token` with only the typed secret; an answer listing a host it did not reach closes
-/// the editor and shows "Saved; not delivered to Example host: could not install the agent settings"; a second
+/// R-4G1V6: "Settings never returns a saved secret", the name and kind cannot change, "An empty replacement keeps the
+/// saved value", and R-JTP60: "A successful save with failed deliveries closes and clears the secret editor, and shows
+/// the delivery failures on the Credentials overview". Specified: Edit shows the name read-only and an empty secret;
+/// Save sends `PUT /api/credentials/ci-token` with only the typed secret; an answer listing a host it did not reach
+/// closes the editor and shows "Saved; not delivered to Example host: could not install the agent settings"; a second
 /// replacement left blank sends an empty secret (the helm keeps the saved value), and its answer with no failures
 /// clears the line; with the line shown again, Edit and Back clear it too.
 #[gpui::test]
@@ -726,7 +726,7 @@ fn a_replacement_sends_only_the_secret_and_shows_the_hosts_it_did_not_reach(
     );
 }
 
-/// SPEC.md: "a failed save keeps the draft and shows its reason", and the old editor showed the helm's words in place.
+/// R-87W6Z: "a failed save keeps the draft and shows its reason", and the old editor showed the helm's words in place.
 /// A refused save treated as saved would lose a secret the user cannot read back. Specified: a creation the helm refuses
 /// (409, the name taken) leaves the editor open with the helm's words as an alert and the typed secret in the field and
 /// the draft, nothing read again; Save sends the same body again.
@@ -756,7 +756,7 @@ fn a_refused_save_keeps_the_draft_with_the_helms_words(cx: &mut TestAppContext) 
     assert_eq!(again, body, "the same draft is sent again");
 }
 
-/// The old editor checked the name's grammar and the secret's shape before sending, and SPEC.md has Codex accept "a
+/// The old editor checked the name's grammar and the secret's shape before sending, and R-C0211 has Codex accept "a
 /// JSON object of at most 64 KiB" only. Sending a draft the helm must refuse would waste a request and, for a secret,
 /// put it on the wire for nothing. Specified: a name with capitals sends nothing and says the grammar's rule; a valid
 /// name with a Codex login that is not a JSON object sends nothing and says what a Codex login must be; an edit clears
@@ -798,7 +798,7 @@ fn the_editor_checks_the_name_and_the_secret_before_sending(cx: &mut TestAppCont
     );
 }
 
-/// SPEC.md: "Delete is unavailable while a recipe uses a credential, with the recipe names shown", and a deleted
+/// R-CQFT2: "Delete is unavailable while a recipe uses a credential, with the recipe names shown", and a deleted
 /// credential must leave the list, which only a fresh read shows. Specified: the editor of a credential a recipe uses
 /// names the recipe, says why Delete is unavailable, and its Delete sends nothing; the editor of an unused one sends
 /// `DELETE /api/credentials/<name>` under its key, and the done answer closes the editor and reads the catalog again;
@@ -853,7 +853,7 @@ fn delete_is_unavailable_while_a_recipe_uses_the_credential(cx: &mut TestAppCont
 
 /// Back and Cancel leave the credential editor without a recipe-style departure question, dropping its draft. A
 /// draft that survived would put a secret back in front of the next person to press Add. (Closing Settings with a
-/// typed secret is different: SPEC.md, "Closing Settings includes the credential draft in the unsaved-changes
+/// typed secret is different: R-87W6Z, "Closing Settings includes the credential draft in the unsaved-changes
 /// question".) Specified: Back closes the editor with no question and nothing saved (only the catalog is read again,
 /// as the old editor's Back reloaded it), focus on its list's Add; Add again shows empty fields; Cancel does the same;
 /// Escape with an empty editor closes Settings at once, and opening it again shows the overview.
@@ -1061,7 +1061,7 @@ fn close_answer_preserves_later_codex_file(cx: &mut TestAppContext, answer: &'st
     assert_eq!(body, json!({ "secret": contents }));
 }
 
-/// SPEC.md, "Settings": waiting for the helm's round trip after Save is accepted, so the editor does not let the user
+/// R-32JTB: waiting for the helm's round trip after Save is accepted, so the editor does not let the user
 /// leave while its save or Delete is out. Leaving early used to drop the reply, so a replacement's delivery failures
 /// never reached the overview, and a late Delete reply needed a guard against closing an editor opened since.
 /// Specified: while a replacement's save is out, Back and Cancel are unavailable and a click on Cancel sends nothing and
@@ -1181,7 +1181,7 @@ fn a_refused_editor_save_comes_back_in_front_of_the_key_form(cx: &mut TestAppCon
     assert!(!drawn(cx, "credential-resume"));
 }
 
-/// SPEC.md: "Reference changes refresh an open credential editor without discarding its unsaved replacement text":
+/// R-CQFT2: "Reference changes refresh an open credential editor without discarding its unsaved replacement text":
 /// once Recipes shares the dialog, a recipe edit made while an editor stays open must free or block its Delete. The
 /// old app copied each fresh read's use into the open editor. Specified: the editor of `used` shows its recipe and
 /// an unavailable Delete; after Sessions and Credentials again, whose read lists `used` with no recipe, the editor
@@ -1274,15 +1274,15 @@ fn a_cancelled_file_dialog_frees_choose_file(cx: &mut TestAppContext) {
 
 // ---- The Tensorlake API key ----------------------------------------------------------------------------------------
 
-/// SPEC.md: Credentials "includes the same Tensorlake API key form as Tensorlake, with Save, Test and Clear", the key
-/// is write-only, and "A save or clear ... updates both forms' saved-key metadata immediately". Each control must send
-/// only the field it owns, and Test must use the saved key, never the field. Specified: with no key saved the field
-/// says "No key saved"; a typed key's Save sends `PUT /api/tensorlake` with only the key under the preference row's
-/// key, and the answer shows "API key saved", empties the field's draft and says a key is saved; Test sends `POST
-/// /api/tensorlake/test` with no body and shows the count. A Close pressed during Test waits for it, then asks about
-/// the typed replacement (SPEC.md, "Settings": waiting for the helm's round trip is accepted). Clear sends only the
-/// clear flag, shows "API key cleared" and "No key saved", and empties a key typed meanwhile, as the old form did; a
-/// refused Save keeps the typed key with the helm's words.
+/// R-YX7JW: Credentials "includes the same Tensorlake API key form as Tensorlake, with Save, Test and Clear", the key
+/// is write-only, and R-1TKV9: "A Tensorlake key save or clear in either form updates both forms' saved-key metadata at
+/// once". Each control must send only the field it owns, and Test must use the saved key, never the field. Specified:
+/// with no key saved the field says "No key saved"; a typed key's Save sends `PUT /api/tensorlake` with only the key
+/// under the preference row's key, and the answer shows "API key saved", empties the field's draft and says a key is
+/// saved; Test sends `POST /api/tensorlake/test` with no body and shows the count. A Close pressed during Test waits
+/// for it, then asks about the typed replacement (R-32JTB: waiting for the helm's round trip is accepted). Clear sends
+/// only the clear flag, shows "API key cleared" and "No key saved", and empties a key typed meanwhile, as the old form
+/// did; a refused Save keeps the typed key with the helm's words.
 #[gpui::test]
 fn the_tensorlake_key_saves_tests_and_clears_with_write_only_metadata(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());

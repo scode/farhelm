@@ -2,7 +2,7 @@
 //! segments under the list's heading, and the three places the list shows the choice (the segments, the removable host
 //! chip beside them, and the sentence that names the filters of an empty answer).
 //!
-//! SPEC.md, "Session list" (the status segments, the host chip, the empty filtered list) and "Desktop window chrome"
+//! CONTRACT/session-list.md (its filter rules: the status segments, the host chip, the empty filtered list) and R-N0X7F
 //! (the quick switcher's reset of the filters). Ported from the old app's `list/view.rs` (`SessionFilter`,
 //! `apply_status`, `choose_host`, `FilterHostLabel`, the empty result, `switcher_pick_hidden`), `rows.rs`
 //! (`no_match_line`) and the stylesheet's `.session-status-filter`, `.host-filter-chip` and `.filter-empty` rules at
@@ -13,17 +13,17 @@
 //! serves only the matching sessions with their counts. The helm replaces the whole query on every send, so the host
 //! and the status are one [`Query`] and every send carries both: a host chosen while a status is in force keeps the
 //! status, and the other way round. The query never names a sort, so the channel keeps following the stored order
-//! (SPEC_impl.md, "The UI channel"). Nothing is persisted, and a choice equal to the current one sends nothing.
+//! (R-28GD0). Nothing is persisted, and a choice equal to the current one sends nothing.
 //!
 //! **The query names the open session.** Every send also carries the open session's key as `selected`, and the list
 //! sends the chosen query again whenever the open session changes ([`SessionList::name_open_session`]), so the helm
 //! always knows which session to keep in the pushed collection when the filters or its listing cap leave it out
-//! (SPEC_impl.md, "What is pushed, and how changes are found"). That carried session is outside the collection's order,
-//! so the list never draws it and its counts stay the query's own, while the pane, its header, its details bar and
-//! Rename find it by key. A re-send for a new open session carries the choice in force and leaves the line a refused
-//! query left, since the user changed no filter; only a new choice of the filters takes the line away. A refused change
-//! of the filters also puts back the open session the accepted query named, so the session open now is named again
-//! under the filters the helm serves ([`Choice`]), while the refusal's words stay shown.
+//! (R-4J40Y). That carried session is outside the collection's order, so the list never draws it and its counts stay
+//! the query's own, while the pane, its header, its details bar and Rename find it by key. A re-send for a new open
+//! session carries the choice in force and leaves the line a refused query left, since the user changed no filter; only
+//! a new choice of the filters takes the line away. A refused change of the filters also puts back the open session the
+//! accepted query named, so the session open now is named again under the filters the helm serves ([`Choice`]), while
+//! the refusal's words stay shown.
 //!
 //! **Two moments.** What the window shows follows two different moments, as in the old app ([`Choice`]): the rail's
 //! pressed entry, the segments and the chip follow the user's choice at once, while the empty sentence names the query
@@ -40,8 +40,8 @@
 //! Idle never lists an exited session.
 //!
 //! **Removing a filter.** The chip and the empty sentence's links ("Show all hosts", "Show all statuses") take away the
-//! control the user just used, so focus moves to the rail's All, as in the old app (SPEC.md: "After a clear button or
-//! the chip removes its focused control, focus returns to the rail's All button"), through the focus coordinator's move
+//! control the user just used, so focus moves to the rail's All, as in the old app (R-P9JZX: when a clear button or
+//! the chip removes its focused control, focus goes to the rail's All), through the focus coordinator's move
 //! for a user's action (`focus::focus_control`, made from the action itself), which does nothing once the user has
 //! moved on or while a layer is open. Show all statuses keeps the host, and Show all hosts the status.
 //!
@@ -50,7 +50,7 @@
 //! it is decided as the old `switcher_pick_hidden` decided it ([`pick_hidden`]).
 //!
 //! The choice belongs to the UI session (`super::Current`): a reset forgets it, as the helm's new channel starts
-//! unfiltered (SPEC_impl.md, "One failure path: the reset").
+//! unfiltered (R-XC6EG).
 //!
 //! NOTE: The old count line's unsupported-filter wording (" — this helm does not support filtering, so the filter was
 //! ignored") is not ported: it answered an old helm that ignored a filter, and the channel's helm always applies its
@@ -280,10 +280,9 @@ impl Choice {
 
     /// Whether the helm now serves a query that names `key` as the open session, with no later query on its way. Then
     /// every listing it pushes holds `key`, listed or carried, for as long as that session exists and its host's list
-    /// reaches it (SPEC_impl.md, "What is pushed, and how changes are found"), so an available listing without it shows
-    /// the session gone, filtered or not (SPEC.md's exception to "Existing removal detection", decided by the
-    /// maintainer on 2026-11-15). A cut listing, or one the helm marks as cut at the session's own host, still proves
-    /// nothing (`selection::absent_while_named`'s NOTE).
+    /// reaches it (R-4J40Y), so an available listing without it shows the session gone, filtered or not (R-269TH's
+    /// exception for the open session, decided by the maintainer on 2026-11-15). A cut listing, or one the helm marks
+    /// as cut at the session's own host, still proves nothing (`selection::absent_while_named`'s NOTE).
     ///
     /// NOTE: Both halves are needed. The query last sent is not enough: until the helm accepts a query naming a session
     /// the user just opened (a quick-switcher pick the filters hide, say), its listings need not hold that session, and
@@ -297,7 +296,7 @@ impl Choice {
     }
 
     /// Which view the listing in the store answers, for the status sounds, which record a changed view's statuses
-    /// silently (SPEC.md, "Status": "changing that view silently records its existing statuses"): `None` while a query
+    /// silently (R-J5VZS: "changing that view silently records statuses"): `None` while a query
     /// that changed the filters is unanswered, and otherwise a number that changes exactly when such a query is
     /// answered.
     ///
@@ -346,7 +345,7 @@ impl SessionList {
         if !connected(cx) {
             return;
         }
-        // SPEC.md: "All or a host avatar returns to Sessions". The old app closed the Hosts panel on every choice, the
+        // R-84SW3: "All or a host avatar returns to Sessions". The old app closed the Hosts panel on every choice, the
         // choice already in force included, so this comes before the check that a repeated choice sends nothing.
         self.hide_hosts(cx);
         let query = Query {
@@ -366,15 +365,15 @@ impl SessionList {
         self.send_query(query, cx);
     }
 
-    /// The quick switcher opened `row`'s session (SPEC.md: "Opening a session hidden by the host choice or status
-    /// filter resets both to All after the open is accepted"): return from the Hosts panel to Sessions, and widen the
+    /// The quick switcher opened `row`'s session (R-N0X7F: "Opening a session hidden by the host choice or status
+    /// filter resets both to All once the open is accepted"): return from the Hosts panel to Sessions, and widen the
     /// query to every session if the filters hide it ([`pick_hidden`]), so the open session is listed. A pick the
     /// filters show leaves them in place.
     ///
     /// NOTE: Called once the pick has opened the session. Opening a pick is never refused in this app, as at the
-    /// reference commit, where the old `guarded_open` always accepted; SPEC.md's "a refused pick keeps both choices"
-    /// therefore has no case here. A widening query the helm refuses keeps both choices the way any refused query
-    /// does ([`Choice::settle`]).
+    /// reference commit, where the old `guarded_open` always accepted; R-N0X7F's rule that a refused pick keeps both
+    /// choices therefore has no case here. A widening query the helm refuses keeps both choices the way any refused
+    /// query does ([`Choice::settle`]).
     pub(crate) fn picked_from_switcher(&mut self, row: &SessionRow, cx: &mut Context<Self>) {
         self.hide_hosts(cx);
         let Some(store) = session::current_store(cx) else {
@@ -534,8 +533,8 @@ pub(crate) fn pick_hidden(choice: &Choice, collections: &Collections, row: &Sess
 /// The sentence for a refused query: the words [`operations::send`] hands over (the helm's, which may quote a host, in
 /// the store's shared refusal wording, or why the command was lost), after the app's own. One lead for every refused
 /// query, whichever dimension it changed (decided by the migration's orchestrator on 2026-11-14): the refusal puts back
-/// the last answered query, which can undo more than the latest change, and neither SPEC.md nor the old app worded a
-/// refused query.
+/// the last answered query, which can undo more than the latest change, and neither the product spec nor the old app
+/// worded a refused query.
 pub(crate) fn refusal_sentence(words: &HostText) -> HostSentence {
     HostSentence::new("filter-refusal")
         .text("Could not show those sessions: ")

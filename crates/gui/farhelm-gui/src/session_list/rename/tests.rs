@@ -28,7 +28,7 @@ use crate::session_list::tests::{Fixture, listing, preferences, row_order, sessi
 use crate::test_support::started;
 use crate::test_support::{self, any_open, frame, keys, settle, terminal_focused};
 
-/// The Rename shortcut on this platform (SPEC.md, "Desktop window chrome").
+/// The Rename shortcut on this platform (R-JV4T2).
 const RENAME: &str = RENAME_SESSION_CHORD;
 
 /// Kit's Paste shortcut in a text field on this platform.
@@ -140,12 +140,11 @@ fn node<'a>(nodes: &'a [DriverNode], id: &str) -> Option<&'a DriverNode> {
 
 // ---- Opening -------------------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Desktop window chrome": the Rename shortcut opens Rename for the open session from its terminal, and
-/// "Closing that shortcut-opened dialog returns focus to the terminal". The draft must start from the helm's raw
-/// title, or a hidden character in it would be lost or saved escaped. Specified: with `a` open and its terminal
-/// focused, the shortcut opens one editor over `a` whose field holds the raw title, hidden character included, and has
-/// focus; the shortcut's handler run again while it is open opens no second editor; Escape closes it with nothing sent
-/// and focus back on the terminal.
+/// R-JV4T2: the Rename shortcut opens Rename for the open session from its terminal, and "closing that dialog returns
+/// focus to the terminal". The draft must start from the helm's raw title, or a hidden character in it would be lost or
+/// saved escaped. Specified: with `a` open and its terminal focused, the shortcut opens one editor over `a` whose field
+/// holds the raw title, hidden character included, and has focus; the shortcut's handler run again while it is open
+/// opens no second editor; Escape closes it with nothing sent and focus back on the terminal.
 #[gpui::test]
 fn the_shortcut_opens_rename_for_the_open_session_and_escape_returns_to_its_terminal(
     cx: &mut TestAppContext,
@@ -176,10 +175,10 @@ fn the_shortcut_opens_rename_for_the_open_session_and_escape_returns_to_its_term
     assert_eq!(renames(&mut helm), [], "and nothing was sent");
 }
 
-/// SPEC.md, "Desktop window chrome": "Closing that shortcut-opened dialog returns focus to the terminal", also when
-/// the shortcut was pressed while a control on the page held focus; returning to that control would leave the user's
-/// next keys off the terminal they were working in. Specified: with focus on a's menu button (its menu opened and
-/// closed again), the shortcut opens the editor, and Escape closes it with focus on the terminal.
+/// R-JV4T2: closing that shortcut-opened dialog "returns focus to the terminal", also when the shortcut was pressed
+/// while a control on the page held focus; returning to that control would leave the user's next keys off the terminal
+/// they were working in. Specified: with focus on a's menu button (its menu opened and closed again), the shortcut
+/// opens the editor, and Escape closes it with focus on the terminal.
 #[gpui::test]
 fn closing_a_shortcut_opened_editor_returns_focus_to_the_terminal(cx: &mut TestAppContext) {
     let (_helm, cx) = open_main(cx, fleet("old"));
@@ -195,7 +194,7 @@ fn closing_a_shortcut_opened_editor_returns_focus_to_the_terminal(cx: &mut TestA
     assert!(terminal_focused(cx), "focus went to the terminal");
 }
 
-/// SPEC.md: "Close uses the same cancellation and busy-state rules as Cancel". Close goes through the layer manager's
+/// R-SA17S: "Close uses the same cancellation and busy-state rules as Cancel". Close goes through the layer manager's
 /// dismissal, the way Escape does, so the editor's own rule decides both; the dismissal asks the editor's hook, which
 /// reads the editor, so Close must call it from the click and not from inside an update of the editor (GPUI refuses
 /// to read an entity it is updating, with a panic). Specified: a click on the header Close closes the editor without
@@ -281,10 +280,10 @@ fn the_shortcut_with_no_session_open_does_nothing(cx: &mut TestAppContext) {
     assert!(!any_open(cx));
 }
 
-/// SPEC.md, "Lifecycle operations": "an open lifecycle confirmation or a pending request refuses another lifecycle
-/// action", and the old app refused to open Rename on a session with a request in flight. A Rename sent behind a
-/// Delete would race it. Specified: with a Delete of `a` in flight the shortcut opens nothing; with the editor already
-/// open when a Delete of `a` starts, Enter sends no rename and leaves the draft as it was, not saving.
+/// R-DEXZZ: an open lifecycle confirmation or a pending request refuses another lifecycle action, and the old app
+/// refused to open Rename on a session with a request in flight. A Rename sent behind a Delete would race it.
+/// Specified: with a Delete of `a` in flight the shortcut opens nothing; with the editor already open when a Delete of
+/// `a` starts, Enter sends no rename and leaves the draft as it was, not saving.
 #[gpui::test]
 fn a_rename_is_refused_while_a_delete_of_that_session_is_in_flight(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_main(cx, fleet("a"));
@@ -328,11 +327,11 @@ fn a_rename_is_refused_while_a_delete_of_that_session_is_in_flight(cx: &mut Test
 
 // ---- The draft -----------------------------------------------------------------------------------------------------
 
-/// SPEC_impl.md, "Drafts", and SPEC.md's "A refresh never changes what the user is typing": until the user edits the
-/// field it follows a rename pushed from elsewhere, so they save from the title as it now is; once they edit it, a push
-/// must never overwrite what they typed. Specified: a pushed title replaces the untouched field's text; after a typed
-/// letter, a second pushed title leaves the field as typed and still updates the name checked by an unchanged save
-/// in naming mode.
+/// R-QDXYX and R-RBT5F ("A refresh never changes what the user is typing"): until the user edits the field it follows a
+/// rename pushed from elsewhere, so they save from the title as it now is; once they edit it, a push must never
+/// overwrite what they typed. Specified: a pushed title replaces the untouched field's text; after a typed letter, a
+/// second pushed title leaves the field as typed and still updates the name checked by an unchanged save in naming
+/// mode.
 #[gpui::test]
 fn an_untouched_draft_follows_a_pushed_rename_and_a_touched_one_does_not(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_main(cx, fleet("first"));
@@ -367,11 +366,10 @@ fn an_untouched_draft_follows_a_pushed_rename_and_a_touched_one_does_not(cx: &mu
     );
 }
 
-/// SPEC.md, "Things changing underneath": "Text, caret and focus stay as they are". The store notifies the editor on
-/// every push of every collection, and putting the field's text back on each one (even to what it already holds)
-/// moves Kit's caret to the start and clears its undo history, so typing would jump while another session's status
-/// changes. Specified: after End and a typed letter, a push that changes only another session leaves the caret where
-/// it was, so the next letter follows the first.
+/// R-RBT5F: "text, caret and focus stay". The store notifies the editor on every push of every collection, and putting
+/// the field's text back on each one (even to what it already holds) moves Kit's caret to the start and clears its undo
+/// history, so typing would jump while another session's status changes. Specified: after End and a typed letter, a
+/// push that changes only another session leaves the caret where it was, so the next letter follows the first.
 #[gpui::test]
 fn typing_after_an_unrelated_push_continues_at_the_caret(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_main(cx, fleet("old"));
@@ -388,7 +386,7 @@ fn typing_after_an_unrelated_push_continues_at_the_caret(cx: &mut TestAppContext
     assert_eq!(field(cx), "oldxy", "the push left the caret where it was");
 }
 
-/// SPEC.md, "Session list": the activity order moves a row when its session's work starts or ends, so the row whose
+/// R-PFCSP: the activity order moves a row when its session's work starts or ends, so the row whose
 /// Rename is open can move while the user types (the old `work-start-order.spec.ts` demoted a session under its open
 /// editor and checked the editor came through whole). The order is the helm's, and the window only draws it, so what
 /// this window must keep is the editor: "Text, caret and focus stay as they are". Specified: with Rename open on a and
@@ -428,7 +426,7 @@ fn a_reorder_under_an_open_editor_keeps_its_draft_caret_and_focus(cx: &mut TestA
 
 /// An untouched draft does not follow pushes while its save is in flight, since the value on screen must stay the one
 /// sent. If the helm then refuses, saving again must not send back a title an agent or the command line has since given
-/// the session (SPEC.md: a GUI write must not undo a change an agent or the command line made). Specified: an untouched
+/// the session (R-EJJ1R: a GUI write must not undo a change an agent or the command line made). Specified: an untouched
 /// save, a pushed rename to "agent's" while it is in flight, then the helm's refusal: the field holds "agent's".
 #[gpui::test]
 fn an_untouched_draft_whose_save_is_refused_takes_up_the_current_title(cx: &mut TestAppContext) {
@@ -455,11 +453,10 @@ fn an_untouched_draft_whose_save_is_refused_takes_up_the_current_title(cx: &mut 
 // ---- Saving --------------------------------------------------------------------------------------------------------
 
 /// The draft holds the helm's own bytes, so an untouched save must send them back unchanged, hidden characters
-/// included (SPEC_impl.md, "Host-supplied text": an escaped presentation never becomes a saved value). While it is in
-/// flight the busy rules hold, and a success closes the editor with focus back where it was (SPEC.md: "A successful
-/// rename closes that editor"). Specified: Enter in the untouched field sends the raw title; Escape, and Cancel run by
-/// an activation that beat the redraw disabling it, leave the editor open meanwhile; the helm's success closes it and
-/// the terminal has focus again.
+/// included (R-3K9DF: an escaped spelling never becomes a saved value). While it is in flight the busy rules hold, and
+/// a success closes the editor with focus back where it was (R-XRY0V: "A successful rename closes the editor").
+/// Specified: Enter in the untouched field sends the raw title; Escape, and Cancel run by an activation that beat the
+/// redraw disabling it, leave the editor open meanwhile; the helm's success closes it and the terminal has focus again.
 #[gpui::test]
 fn an_untouched_save_sends_the_raw_title_and_success_closes_the_editor(cx: &mut TestAppContext) {
     let raw = "invoice\u{202E}fdp.exe";
@@ -562,7 +559,7 @@ fn the_field_is_read_only_while_saving_and_keeps_its_caret(cx: &mut TestAppConte
     assert_eq!(field(cx), "oldxz", "the caret stayed at the end");
 }
 
-/// SPEC.md: "Close uses the same cancellation and busy-state rules as Cancel", and Escape is a Close. A click on the
+/// R-SA17S: "Close uses the same cancellation and busy-state rules as Cancel", and Escape is a Close. A click on the
 /// dialog's empty space gives the dialog itself focus (Rename's rule, so Enter then saves), and Escape from there must
 /// not close the editor mid-save either: the draft and the refusal that may follow would be lost, leaving only the
 /// row's copy. Specified: during a save, a click on the card's empty margin puts focus on the dialog itself. Escape
@@ -594,7 +591,7 @@ fn escape_on_the_dialog_itself_does_not_close_it_while_saving(cx: &mut TestAppCo
     assert!(!any_open(cx), "with the save settled, Escape closes it");
 }
 
-/// SPEC.md: "a refusal leaves its draft and error visible for correction". The field keeps a pasted line feed so that
+/// R-XRY0V: "a refusal leaves the draft and error visible for correction". The field keeps a pasted line feed so that
 /// the supervisor, which refuses one, is the one to say so; and its words may quote the title, so they must show
 /// escaped. Specified: a pasted "fix\nbug" is sent with its line feed; the helm's refusal, which quotes a
 /// right-to-left override, leaves the editor open with the pasted text in its focused field and shows the refusal with
@@ -630,8 +627,8 @@ fn a_refusal_keeps_the_draft_and_shows_the_helms_words_escaped(cx: &mut TestAppC
 
 // ---- The session going away ----------------------------------------------------------------------------------------
 
-/// SPEC.md: "A complete, authoritative listing that no longer contains the source disables submission without
-/// discarding the draft". The open session's terminal goes with the session, and focus must stay in the field rather
+/// R-SPGRC: a complete, authoritative listing that no longer contains the source disables submission without
+/// discarding the draft. The open session's terminal goes with the session, and focus must stay in the field rather
 /// than follow it out. Specified: after a typed letter, a complete listing without `a` moves the selection on to `b`
 /// and shows the unavailable line; the field keeps its text and focus, and typing still reaches it; Enter in the
 /// field, a click on Save, and Enter on the dialog itself (where that click leaves focus, as on any empty space) send
@@ -683,7 +680,7 @@ fn a_complete_listing_without_the_session_disables_save_and_keeps_the_draft(
     assert!(any_open(cx), "and the editor stays open");
 }
 
-/// SPEC.md: "a filtered, truncated, failed, or stale listing is not proof that the session disappeared". Disabling
+/// R-SPGRC: "a filtered, truncated, failed or stale listing is not proof that the session disappeared". Disabling
 /// Save on such a listing would strand the user's edit behind a passing read error, and so would losing the draft or
 /// the field's focus (the old `sidebar.spec.ts` case "filtered-list absence retains an enabled rename editor and its
 /// draft"). Specified: after a typed letter, after each of a filtered, a truncated and an unavailable listing without

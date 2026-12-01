@@ -296,7 +296,7 @@ pub(crate) async fn assert_host_ended(pid: u32, socket: &Path) {
 /// the tab, its host, its shell and its launch record survive, and the tab
 /// still answers afterwards.
 ///
-/// Why: a tab is not the agent's terminal, and SPEC.md's Restart touches
+/// Why: a tab is not the agent's terminal, and R-RS0C3's Restart touches
 /// the agent terminal only. A host agent's Restart is where the two meet:
 /// it lists the session's launch records (a tab's among them) to settle
 /// its agent's earlier starts,
@@ -517,7 +517,7 @@ async fn a_stop_during_a_failed_restart_closes_its_host_tab() {
 /// the previous terminal's history above a blank screen in default modes, and
 /// ends the old host.
 ///
-/// Why: a host runs one child, so a Restart cannot reuse it; SPEC.md's
+/// Why: a host runs one child, so a Restart cannot reuse it; R-TK73X's
 /// Restart promise (the scrollback stays, the previous run's visible frame
 /// is not painted back) then holds only if the new host is seeded with the
 /// old history and nothing else, and the old host, which no longer belongs
