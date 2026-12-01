@@ -1,7 +1,7 @@
 //! In-session conversation rotation: `/clear`, `/new` and their aliases replace the agent's conversation inside the
 //! same process. There is no new session, launch or first input for Farhelm to correlate, so only the agent's own
 //! report can say what happened. If that report stops arriving, Restart quietly resumes the conversation the user just
-//! walked away from, or nothing at all (SPEC.md calls a new conversation Farhelm never learns of a defect).
+//! walked away from, or nothing at all (R-Q6EV7 calls a new conversation Farhelm never learns of a defect).
 //!
 //! One driver takes every harness through the same lifecycle. It seeds a code word, rotates, seeds a new word in the
 //! new conversation, and requires an accepted capture naming a different resume target. It then stops the session,
@@ -24,7 +24,8 @@
 //! Per-harness knowledge lives only in [`rotation_spec`]: which commands to run, the vendor's menu line that shows a
 //! command matched, how to drive a command's picker, and the checks between the command and the next prompt. Those
 //! checks are limited to what the standalone audits this category replaced pinned (Claude's report on `/clear` itself,
-//! Codex's `/new` lag until the next prompt, and the `source` each of those reports carries) plus what SPEC.md states.
+//! Codex's `/new` lag until the next prompt, and the `source` each of those reports carries) plus what the harness
+//! rules state (R-PBPAY, R-EFH4B, R-XW9NN).
 //! For every other rotation the contract is only that the next prompt's turn commits the new conversation and Restart
 //! resumes it.
 //!
@@ -138,7 +139,7 @@ impl Search {
 enum BeforePrompt {
     /// Nothing is promised before the next prompt. Muse and Grok defer the report of a `/new` to a later event, Pi
     /// withdraws Resume until its new conversation has a file, and Codex may leave a `/clear` pending until `Stop`
-    /// (SPEC.md). The shared wait after the next prompt still requires a resumable capture of a different
+    /// (R-PBPAY, R-EFH4B). The shared wait after the next prompt still requires a resumable capture of a different
     /// conversation, so a pending shape passes only once it is confirmed.
     Unspecified,
     /// Claude fires `SessionStart` on `/clear` itself, with no model turn: a new resumable capture appears before any
@@ -235,11 +236,11 @@ fn rotation_spec(harness: LaunchHarness) -> Option<RotationSpec> {
                         source: Some("startup"),
                         operation: Operation::Fresh,
                     },
-                    // SPEC.md handles a `clear` report that names a transcript not yet on disk (old conversation
-                    // withdrawn, new one pending until a `Stop` confirms it), but it does not promise when Codex
-                    // reports, and the replaced audit never looked before the prompt. So nothing is checked there.
-                    // On 2026-11-27, 0.172.0 sent its `clear` report with the next prompt, already resumable. The
-                    // shared wait after that prompt accepts either shape, because it needs a resumable capture of a
+                    // R-PBPAY and R-EFH4B handle a `clear` report that names a transcript not yet on disk (old
+                    // conversation withdrawn, new one pending until a `Stop` confirms it), but they do not promise when
+                    // Codex reports, and the replaced audit never looked before the prompt. So nothing is checked
+                    // there. On 2026-11-27, 0.172.0 sent its `clear` report with the next prompt, already resumable.
+                    // The shared wait after that prompt accepts either shape, because it needs a resumable capture of a
                     // different conversation, which a pending clear reaches only through its `Stop`.
                     Rotation {
                         command: "/clear",
@@ -251,7 +252,7 @@ fn rotation_spec(harness: LaunchHarness) -> Option<RotationSpec> {
                 ]
             },
         },
-        // Both commands show the same description; SPEC.md defers either one's report to the next prompt. Muse 1.4.25
+        // Both commands show the same description; R-XW9NN defers either one's report to the next prompt. Muse 1.4.25
         // kept "Double checking (… esc to interrupt)" after its reply and its `Stop` on 2026-11-27, refused `/clear`
         // as "can't run while a turn is active", after the session's status had already read at rest.
         Muse => RotationSpec {

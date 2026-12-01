@@ -100,13 +100,13 @@ pub(super) struct ProvisioningMemory {
     /// environment, oldest first, at most [`MAX_ENDED_LAUNCHES`].
     ///
     /// Removing the host forgets its entry in `runs` with it, yet the run is
-    /// where an accepted environment create's outcome lands (SPEC_impl.md,
-    /// "The UI channel"), and the "Not launched." reason is nowhere else. So
-    /// the launch keeps a copy here, taken before its cleanup starts so that
-    /// the listing never goes without the run, and publishes the failure on
-    /// it ([`Self::launch_run_to_end`] finds it). Kept apart from `runs` so
-    /// that map still holds only registered hosts; host ids are never reused,
-    /// so a kept run cannot come to describe another host. Gone with the helm
+    /// where an accepted environment create's outcome lands (R-JC44E), and the
+    /// "Not launched." reason is nowhere else. So the launch keeps a copy
+    /// here, taken before its cleanup starts so that the listing never goes
+    /// without the run, and publishes the failure on it
+    /// ([`Self::launch_run_to_end`] finds it). Kept apart from `runs` so that
+    /// map still holds only registered hosts; host ids are never reused, so a
+    /// kept run cannot come to describe another host. Gone with the helm
     /// process, like every run.
     pub(super) ended_launches: VecDeque<ProvisioningView>,
 }
@@ -468,7 +468,7 @@ fn owner_refusal(owner: &farhelm_proto::HelmOwnerRefusal) -> String {
 /// `host_build`, or `None` when it may.
 ///
 /// Update installs this helm's own build, so on a host already running a
-/// newer one it is a downgrade (SPEC.md: Update never downgrades a host).
+/// newer one it is a downgrade (R-V0PFN: Update never downgrades a host).
 /// That is not merely a step back: an older supervisor refuses a database
 /// written with a newer schema, its unit restarts on the failure, and the
 /// host stays unreachable until the newer build is reinstalled by hand.
@@ -1267,7 +1267,7 @@ impl ProvisioningService {
 
     /// Register a host a probe found already running a supervisor, and
     /// settle a failed ADD the discovery makes obsolete, on a task this
-    /// service owns (SPEC_impl.md "Who owns an accepted action").
+    /// service owns (R-S6GA7).
     ///
     /// Registration saves the row and then reconciles the actor set and dials
     /// the host. Run on the request's task, a request dropped between those
@@ -1571,7 +1571,7 @@ impl ProvisioningService {
     /// the run that `host_provision_lock` promises a stable row.
     ///
     /// Everything from the claim on runs on a task this service owns
-    /// (SPEC_impl.md "Who owns an accepted action"): a claimed host left
+    /// (R-S6GA7): a claimed host left
     /// behind by a dropped request would refuse every later run as busy.
     pub(super) async fn start_add(
         self: &Arc<Self>,
@@ -2309,7 +2309,7 @@ impl ProvisioningService {
                         // must reach the same install the checked session list
                         // came from: the reported identity has to equal the
                         // recorded one exactly, a missing one included
-                        // (SPEC_impl.md). Unlike UPDATE planning, a peer that
+                        // (R-G0382). Unlike UPDATE planning, a peer that
                         // reports none against a recorded identity is refused,
                         // and so is a peer reporting one for a host with none
                         // on record (the manager serves identityless
@@ -4056,7 +4056,7 @@ impl ProvisioningService {
 /// "could not tell" is not evidence it stopped, and a list the supervisor
 /// cut at its cap refuses too, because the sessions it left out are
 /// unchecked. Nothing is stopped or killed here or later: the user stops
-/// them, as SPEC.md asks of `farhelm uninstall` too.
+/// them, as R-3A4GF asks of `farhelm uninstall` too.
 async fn require_no_running_sessions(
     client: &crate::client::SupervisorClient,
     target: &ProvisioningTarget,

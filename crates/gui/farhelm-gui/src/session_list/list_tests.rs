@@ -57,7 +57,7 @@ fn drawn_rows(cx: &mut VisualTestContext) -> Vec<String> {
 /// The 200-row measurement on the test Mac (2026-11-14) found every window redraw building every row, about 20 ms of
 /// CPU per frame at 200 rows, because the pulse and the cursor blink redraw the window several times a second. What
 /// virtualization promises is that a frame builds the rows in view and a few past its edges, whatever the fleet's
-/// size, and that the list is still whole: SPEC.md has the list "served and rendered WHOLE", so every row must be
+/// size, and that the list is still whole: R-H5R6G has the list "served and held whole", so (R-SH1ET) every row must be
 /// reachable. Rows the list has not drawn count at an estimated height, so one long scroll can stop a row or so short
 /// of the end; the next scroll, as a user would make, reaches it. Specified: with 200 sessions the first frame draws
 /// s000 first and fewer than 40 rows; after at most three long scrolls down, the frame draws s199 last and no longer
@@ -130,11 +130,11 @@ fn a_change_to_the_listing_keeps_the_scroll_position(cx: &mut TestAppContext) {
 }
 
 /// GPUI's list draws a row only while it is near its view, and a control's focus handle kept in its element state ends
-/// with the row's last frame (SPEC_impl.md's cookbook trap), which would throw focus home to the terminal while the
-/// user's focus was on the row. Each row's item carries a handle of the list's that contains its controls' focus, and
-/// the list state keeps drawing the row whose handle contains focus. Specified: after s000's menu is opened and closed
-/// with Escape, focus is on s000's menu button; scrolled far down by the wheel, it still is, and the focus invariant
-/// holds.
+/// with the row's last frame (a trap in the GPUI cookbook, crates/gui/farhelm-gui/INTERNALS.md), which would throw
+/// focus home to the terminal while the user's focus was on the row. Each row's item carries a handle of the list's
+/// that contains its controls' focus, and the list state keeps drawing the row whose handle contains focus. Specified:
+/// after s000's menu is opened and closed with Escape, focus is on s000's menu button; scrolled far down by the wheel,
+/// it still is, and the focus invariant holds.
 #[gpui::test]
 fn a_rows_menu_button_keeps_focus_when_its_row_scrolls_out_of_view(cx: &mut TestAppContext) {
     let rows = fleet(200);
@@ -158,7 +158,7 @@ fn a_rows_menu_button_keeps_focus_when_its_row_scrolls_out_of_view(cx: &mut Test
     assert_eq!(focused_id(cx).as_deref(), Some("session-menu-s000"));
 }
 
-/// SPEC.md has the Delete shortcut invoke the open session's header Delete, so its question hangs under the header's
+/// R-X3S14 has the Delete shortcut invoke the open session's header Delete, so its question hangs under the header's
 /// button wherever the open session's row is in the list; a question beside a row nobody can see would point at
 /// nothing. The list builds the rows just below its view to measure them without painting them, so such a row's anchor
 /// is still recorded, which is the trap. Specified: with the list scrolled so the open session is the last row painted,
@@ -199,12 +199,11 @@ fn the_delete_shortcut_asks_under_the_headers_delete_with_the_open_row_out_of_vi
     );
 }
 
-/// SPEC.md, "Reaching everything by keyboard": every scrollable region can be reached and scrolled with the keyboard
-/// alone. GPUI's Tab order holds only what was painted, so with only the rows in view painted, Tab from the last of
-/// them would leave the list (the review gate saw it go to the terminal). The list scrolls a focused row's neighbors
-/// into view. Specified: with 200 sessions and focus on s000's menu button, sixty presses of Tab (every control is a
-/// stop in these tests, as on Linux) leave focus on a control of a row at or past s029, far below the first frame's
-/// painted rows, and it is painted.
+/// R-W4PPP: every scrollable region can be reached and scrolled with the keyboard alone. GPUI's Tab order holds only
+/// what was painted, so with only the rows in view painted, Tab from the last of them would leave the list (the review
+/// gate saw it go to the terminal). The list scrolls a focused row's neighbors into view. Specified: with 200 sessions
+/// and focus on s000's menu button, sixty presses of Tab (every control is a stop in these tests, as on Linux) leave
+/// focus on a control of a row at or past s029, far below the first frame's painted rows, and it is painted.
 #[gpui::test]
 fn tab_walks_past_the_painted_rows(cx: &mut TestAppContext) {
     let rows = fleet(200);

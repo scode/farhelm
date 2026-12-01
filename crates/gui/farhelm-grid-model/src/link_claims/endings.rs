@@ -12,7 +12,7 @@
 //!   generic second level such as `co` (`google.co.in`).
 //!
 //! The root zone list is a snapshot of IANA's published file, `tlds.txt` beside this module, with its version line
-//! kept as its first line. SPEC_impl.md says how to refresh it. A refresh can change which bare names count, since
+//! kept as its first line. R-PQ8AW says how to refresh it. A refresh can change which bare names count, since
 //! the bare list includes every two-letter ending the snapshot holds.
 //!
 //! Lookups are by lowercase IDNA A-label, the form IANA lists internationalized endings in. The A-label comes from the

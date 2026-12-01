@@ -68,7 +68,7 @@ pub(crate) async fn own_state_change(
 /// attacker.example can rebind its DNS to 127.0.0.1 and then read the API and open terminal WebSockets as if it were a
 /// local client, and typing into an agent's terminal is code execution as the user. WebSocket upgrades bypass CORS
 /// entirely. The helm serves no page of its own and none of its clients is a browser, so every request a browser page
-/// sends is refused (SPEC.md, "Security", "Client to helm"). This stays defense in depth beside the device credentials:
+/// sends is refused (R-PDQWA). This stays defense in depth beside the device credentials:
 /// authentication decides who holds authority, while this layer refuses a browser request outright.
 pub(crate) async fn require_loopback_origin(
     port: u16,
@@ -120,7 +120,7 @@ fn origin_is_allowed(headers: &axum::http::HeaderMap, port: u16) -> bool {
 }
 
 /// Stamp this helm's build version onto one response (PLAN_M6.md item 6's
-/// client↔helm skew edge; SPEC_impl.md's version-and-skew section).
+/// client↔helm skew edge; R-KSKBX).
 ///
 /// Nothing here refuses anything, unlike the helm↔supervisor hello, which
 /// refuses because a mismatched FRAME contract cannot be spoken at all. Who

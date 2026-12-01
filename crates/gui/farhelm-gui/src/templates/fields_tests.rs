@@ -1,7 +1,7 @@
 //! Tests of the template editor's model, without a window: which fields a switch offers, adding and removing them,
 //! why a draft refuses saving, the name rules, and Duplicate's suggested name.
 //!
-//! The oracle is SPEC.md ("Launch templates") and the old editor's model tests in `list/templates.rs` at reference
+//! The oracle is `CONTRACT/templates.md` and the old editor's model tests in `list/templates.rs` at reference
 //! commit `24bc0580`. The editor saves its whole draft over the stored template (last write wins), so a field that
 //! silently changes meaning between loading and saving would be written back wrong; these rules are pinned here rather
 //! than only through the view.
@@ -71,9 +71,9 @@ fn presence_decides_and_adding_chooses_nothing_else() {
     );
 }
 
-/// A session name owns its kind: adding it starts on base (no stored kind), and removing it takes a fixed kind with
-/// it, so adding it back cannot revive a kind the user no longer sees (SPEC.md: "Adding the name starts on base;
-/// removing it removes its kind").
+/// A session name owns its kind: adding it starts on base (no stored kind), and removing it takes a fixed kind with it,
+/// so adding it back cannot revive a kind the user no longer sees (R-2FT2A: "adding starts on base"; "Removing the name
+/// field removes its kind").
 #[test]
 fn a_session_name_owns_its_kind() {
     let mut fields = TemplateFields {
@@ -99,7 +99,7 @@ fn removing_approvals_takes_their_custom_words() {
     assert_eq!((fields.permissions, fields.permission_flags), (None, None));
 }
 
-/// SPEC.md: "don't switch offers only host, destination and session name"; Command offers the command's fields; Agent
+/// R-867CZ: "don't switch offers only host, destination and session name"; Command offers the command's fields; Agent
 /// offers the agent's, narrowed by the agent type's capabilities (Pi takes no initial prompt and offers only YOLO, so
 /// no Approvals), and every agent-launch choice with no agent type. A retired container field is never offered.
 #[test]
@@ -148,7 +148,7 @@ fn the_switch_and_agent_decide_what_is_offered() {
     assert!(!any_agent.contains(&Field::Container));
 }
 
-/// An incompatible field stays visible and refuses saving until corrected or removed (SPEC.md), naming the field, while
+/// An incompatible field stays visible and refuses saving until corrected or removed (R-BKGDB), naming the field, while
 /// a model of any text fits an agent launch: the editor never refuses a model the catalog does not list.
 #[test]
 fn incompatible_fields_refuse_saving_but_any_model_text_fits() {
@@ -289,7 +289,7 @@ fn unfinished_text_refuses_saving() {
 
 /// A template from before the switch existed opens with the switch its fields imply, in the draft only, and an older
 /// template's workspace-trust field is dropped; either makes the draft differ from the stored template, so saving
-/// stores the switch and drops the trust (SPEC.md).
+/// stores the switch and drops the trust (R-867CZ, R-5YPHQ).
 #[test]
 fn opening_infers_the_switch_and_drops_trust_in_the_draft() {
     let stored = LaunchTemplate {
@@ -413,8 +413,8 @@ fn duplicate_names_are_free_unspaced_and_fit_the_limit() {
 
 /// Approvals are narrowed to what the agent type offers: changing the agent keeps the stored choice, visible, and
 /// refuses saving until it is reset or removed, so one agent's approval vocabulary never leaks into another agent's
-/// template (SPEC.md: "Incompatible fields stay visible and prevent saving until corrected or removed"). Ported from
-/// the old `agent_changes_flag_approvals_but_keep_arbitrary_models`.
+/// template (R-BKGDB: "Incompatible template fields stay visible and prevent saving until corrected or removed").
+/// Ported from the old `agent_changes_flag_approvals_but_keep_arbitrary_models`.
 #[test]
 fn changing_the_agent_flags_approvals_it_does_not_offer() {
     assert!(
@@ -698,7 +698,7 @@ fn the_open_name_always_saves_and_a_rename_must_be_free() {
 }
 
 /// Names from before the whitespace rule keep their delete Undo: Undo restores the loaded copy under its old name and
-/// checks only that no other template has taken it, never the new-name rule (SPEC.md: existing names with whitespace
+/// checks only that no other template has taken it, never the new-name rule (R-G1759: existing names with whitespace
 /// "retain delete undo"). Ported from the old `historical_spaced_names_keep_save_and_delete_undo`; if the new-name rule
 /// crept into this check, deleting an old template would silently lose its restoration.
 #[test]
@@ -720,7 +720,7 @@ fn spaced_historical_names_keep_their_undo() {
 }
 
 /// Duplicate's whitespace mapping covers Unicode whitespace too, so a copy of an old spaced name is always a valid new
-/// name: the new-name rule it must pass refuses "any whitespace in its name, including Unicode whitespace" (SPEC.md).
+/// name: the new-name rule it must pass refuses "any whitespace in its name, including Unicode whitespace" (R-G1759).
 #[test]
 fn duplicate_replaces_unicode_whitespace() {
     let copy = duplicate_name("my\u{a0}project name", &[]);

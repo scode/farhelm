@@ -77,8 +77,8 @@ pub struct Settings {
     pub ask_agents_when_blocked: Option<bool>,
     /// How many seconds an alert that is ready to go out (a session settled into waiting, or an agent said it is
     /// blocked) is held first, so a user who is already attending to that session sends none: switching to it,
-    /// typing into it, or interacting with it while it is open in an active window withdraws it (SPEC.md, "Ntfy
-    /// alerts"). `0` sends as soon as the alert's own rules allow. Configurations saved before the setting existed
+    /// typing into it, or interacting with it while it is open in an active window withdraws it (R-8XZ82).
+    /// `0` sends as soon as the alert's own rules allow. Configurations saved before the setting existed
     /// read as [`DEFAULT_GRACE_PERIOD_SECS`]; at most [`MAX_GRACE_PERIOD_SECS`].
     #[serde(default = "grace_period_default")]
     pub grace_period_secs: u32,
@@ -283,7 +283,7 @@ impl Settings {
 
     /// What a Send test at `local_hour` does: the priority alerts go out at now, except that quiet hours sending no
     /// alerts do not stop the test, which then goes at the saved priority so it can still prove the connection
-    /// (SPEC.md, "Settings → Notifications").
+    /// (R-YAFDH).
     pub fn test_outcome(&self, local_hour: u8) -> TestOutcome {
         let (priority, quiet_hours) = if !self.quiet_hours.contains_hour(local_hour) {
             (self.priority, QuietHoursNow::Inactive)

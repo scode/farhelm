@@ -22,7 +22,7 @@ use tracing::warn;
 /// heterogeneous set of actors behind one trait object: the local row
 /// speaks over a unix socket, ssh rows over an exec channel, and a test
 /// peer over an in-memory duplex. `SupervisorClient` is already
-/// transport-blind by construction (SPEC_impl.md's transport section), so
+/// transport-blind by construction (`crates/farhelm-helm/src/client/CONTRACT.md`), so
 /// erasing the type here costs nothing it was relying on.
 pub type TransportPair = (
     Box<dyn AsyncRead + Send + Unpin>,

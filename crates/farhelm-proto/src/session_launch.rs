@@ -1,8 +1,8 @@
 //! What a session runs, as one resolved value carried end to end.
 //!
-//! SPEC.md (Concepts, "Launch") gives every launch one of two launch kinds,
-//! and this module is that rule as a type. The helm resolves the user's
-//! choices into a [`SessionLaunch`] before it contacts a supervisor; the
+//! R-QH23V and R-M92Q2 give every launch one of two launch kinds, and this
+//! module is those rules as a type. The helm resolves the user's choices
+//! into a [`SessionLaunch`] before it contacts a supervisor; the
 //! supervisor validates it once, stores it with the session, and every later
 //! operation (restart, Restart with, clone, replace, inherit, the YOLO guard)
 //! reads that stored value rather than re-deriving anything from a command
@@ -107,10 +107,10 @@ pub enum SessionLaunch {
     },
     /// A command line the user wrote, with their own YOLO assertion.
     Command(CommandLaunch),
-    /// A session created before launch kinds existed (SPEC.md, the
-    /// launch-kinds upgrade paragraph): its stored command, integration and
-    /// resume command, untouched. Restart runs the stored resume command;
-    /// plain Replace, agent clone, inheritance and Restart with refuse it.
+    /// A session created before launch kinds existed (R-H7DBX, R-XAK2B): its
+    /// stored command, integration and resume command, untouched. Restart
+    /// runs the stored resume command; plain Replace, agent clone, inheritance
+    /// and Restart with refuse it.
     Legacy {
         invocation: String,
         agent_kind: AgentKind,
@@ -124,7 +124,7 @@ pub enum SessionLaunch {
 /// Its own struct, rather than fields on the variant, because two values
 /// carry it: a resolved [`SessionLaunch`] and an agent's [`LaunchRequest`],
 /// which differ only in how an agent launch is expressed. One struct keeps
-/// SPEC.md's command-launch rules in one [`CommandLaunch::validate`].
+/// the command-launch rules (R-4Y697, R-2XND9) in one [`CommandLaunch::validate`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CommandLaunch {
@@ -304,9 +304,9 @@ impl SessionLaunch {
         })
     }
 
-    /// What a session stored before launch kinds becomes (SPEC.md, the
-    /// launch-kinds upgrade): a structured row becomes an agent launch, and
-    /// every other row stays legacy, untouched.
+    /// What a session stored before launch kinds becomes (R-H7DBX, R-XAK2B):
+    /// a structured row becomes an agent launch, and every other row stays
+    /// legacy, untouched.
     ///
     /// The previous release appended Farhelm's own arguments after the
     /// stored start and resume commands at spawn, so the conversion puts
@@ -376,12 +376,12 @@ impl SessionLaunch {
     }
 
     /// Whether this is a retired containerized session's launch, which
-    /// supports Delete only (SPEC.md, "Retired containerized sessions",
-    /// with [`crate::RETIRED_CONTAINER_REASON`] as the reason): an agent
-    /// launch whose selection still names the old supervisor-outside
-    /// container. Only that model stored the choice; a session in a new
-    /// recipe-backed container runs an ordinary launch on a host the helm's
-    /// registry marks as the environment's, so this is never a question
+    /// supports Delete only (R-6BR2C, with
+    /// [`crate::RETIRED_CONTAINER_REASON`] as the reason): an agent launch
+    /// whose selection still names the old supervisor-outside container. Only
+    /// that model stored the choice; a session in a new recipe-backed
+    /// container runs an ordinary launch on a host the helm's registry marks
+    /// as the environment's, so this is never a question
     /// about the host or its provider. A command or legacy launch is never
     /// retired.
     pub fn is_retired_container(&self) -> bool {
@@ -459,7 +459,7 @@ impl SessionLaunch {
     /// An agent launch's resume argv shares its start's raw wrapper-prefix boundary, so the prefix keeps its own
     /// shell spelling and only the composed words after it are quoted; a legacy launch's stored template has no prefix.
     /// Approval cards show this beside the start command because a later plain Restart runs it without another check
-    /// against the agent YOLO rule (SPEC.md, "Agent-spawned sessions").
+    /// against the agent YOLO rule (R-PSRNR).
     pub fn display_resume(&self) -> Option<String> {
         match self {
             SessionLaunch::Agent {
@@ -499,9 +499,9 @@ impl SessionLaunch {
     /// Legacy is refused outright, because nothing creates one. An agent
     /// launch's argv is the helm's own composition, so its checks catch a
     /// compiler bug rather than a user mistake; a command launch's are
-    /// SPEC.md's command-launch rules. Validity that needs more than shape
-    /// (a model the catalog offers, a directory that exists) is checked
-    /// where that knowledge lives.
+    /// the command-launch rules (R-4Y697, R-2XND9). Validity that needs more
+    /// than shape (a model the catalog offers, a directory that exists) is
+    /// checked where that knowledge lives.
     pub fn validate_new(&self) -> Result<(), String> {
         match self {
             SessionLaunch::Agent {
@@ -603,7 +603,7 @@ impl SessionLaunch {
     }
 
     /// The combined byte size of the user-chosen text in this launch: what
-    /// counts toward SPEC.md's 64 KiB create bound beside the working
+    /// counts toward R-34SJ0's 64 KiB create bound beside the working
     /// directory and title. The JSON a launch serializes to is what the
     /// fingerprint and the wire carry, so that is what is counted.
     pub fn field_bytes(&self) -> usize {
@@ -704,10 +704,11 @@ mod tests {
         })
     }
 
-    /// Spec: SPEC.md's command-launch rules, as one table — `{farhelm_args}`
-    /// exactly once iff an agent type is declared, `{conversation}` refused
-    /// in the start command, a resume command only with a declared type and
-    /// then with `{conversation}` and `{farhelm_args}` exactly once each.
+    /// Spec: the command-launch rules (R-4Y697, R-2XND9), as one table —
+    /// `{farhelm_args}` exactly once iff an agent type is declared,
+    /// `{conversation}` refused in the start command, a resume command only
+    /// with a declared type and then with `{conversation}` and
+    /// `{farhelm_args}` exactly once each.
     ///
     /// Why: these are the rules a user meets in the launcher and the agent
     /// CLI, and both sides (helm before sending, supervisor before storing)
@@ -790,7 +791,7 @@ mod tests {
     /// agent launch's composed commands are held to the same placeholder
     /// counts.
     ///
-    /// Why: legacy sessions only arrive by migration (SPEC.md), so a create
+    /// Why: legacy sessions only arrive by migration (R-XAK2B), so a create
     /// carrying one is a bug or a forged request; an agent launch missing
     /// its `{farhelm_args}` would silently launch without its hook.
     #[test]
@@ -855,7 +856,7 @@ mod tests {
     /// launch's effective permission, a command launch's assertion, none for
     /// a legacy session — and the integration kind from the agent type.
     ///
-    /// Why: SPEC.md forbids reading a command line to second-guess the
+    /// Why: R-Z3TQ4 forbids reading a command line to second-guess the
     /// assertion, and the guard, the sidebar mark and the confirmation
     /// reason must all agree; they all read these two methods.
     #[test]
@@ -896,11 +897,11 @@ mod tests {
     /// launch without the choice, a command launch and a legacy launch are
     /// not.
     ///
-    /// Why: SPEC.md, "Retired containerized sessions", leaves such sessions
-    /// Delete only, and the GUI withdraws every other action and the
-    /// terminal on this one answer. Calling an ordinary session retired would
-    /// strand it with Delete alone; missing a retired one would offer
-    /// actions the helm refuses and open a terminal nothing serves.
+    /// Why: R-6BR2C leaves such sessions Delete only, and the GUI withdraws
+    /// every other action and the terminal on this one answer. Calling an
+    /// ordinary session retired would strand it with Delete alone; missing a
+    /// retired one would offer actions the helm refuses and open a terminal
+    /// nothing serves.
     #[test]
     fn only_a_stored_container_choice_marks_a_launch_retired() {
         let retired: SessionLaunch = serde_json::from_value(serde_json::json!({
@@ -943,7 +944,7 @@ mod tests {
     /// commands; an unstructured row, or a structured one that would not
     /// make a valid agent launch, stays legacy with its fields untouched.
     ///
-    /// Why: SPEC.md promises upgraded structured sessions keep resuming
+    /// Why: R-H7DBX promises upgraded structured sessions keep resuming
     /// and launching as before. The previous release appended Farhelm's
     /// arguments after the stored commands, so appending the placeholder
     /// reproduces the old argv; a guess at "repairing" an odd row would

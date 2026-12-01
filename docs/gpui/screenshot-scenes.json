@@ -420,7 +420,7 @@
     },
     {
       "id": "app-header-delete-question",
-      "title": "Delete asked from the open session's header (the exited Fixture 4, which the row would delete unasked): the question hung under the Delete button, asked with the Delete shortcut, since the narrow window's 504-pixel pane (900 less the 396-pixel sidebar, rail included) is under the 650 pixels below which SPEC.md lets the header's row clip, and the old app's narrow picture clipped that button",
+      "title": "Delete asked from the open session's header (the exited Fixture 4, which the row would delete unasked): the question hung under the Delete button, asked with the Delete shortcut, since the narrow window's 504-pixel pane (900 less the 396-pixel sidebar, rail included) is under the 650 pixels below which R-C4V0D lets the header's row clip, and the old app's narrow picture clipped that button",
       "reference": "header-delete-question",
       "mockup": false,
       "steps": [
@@ -652,7 +652,7 @@
       "mockup": false,
       "start": ["--sessions", "1"],
       "sizes": ["wide"],
-      "sizes_why": "the narrow window's terminal pane (about 500 px) is below SPEC.md's 650 px floor for the session's top row, where the tab strip may shrink to nothing",
+      "sizes_why": "the narrow window's terminal pane (about 500 px) is below R-57121's 650 px floor for the session's top row, where the tab strip may shrink to nothing",
       "steps": [
         ["click", "text:Fixture 1"],
         ["terminal-text", "--wait", "\n>"],
@@ -2375,7 +2375,7 @@
     },
     {
       "id": "app-host-settings-dialog",
-      "title": "Settings chosen from build-box's menu with the keyboard (Escape on the open menu returns focus to its toggle, then Enter, Down twice past Retry and Update, and Enter), so the first Edit shows the keyboard focus ring, as in the reference: the host settings dialog from its top, the header with the host's mark, name and phase, then its first sections from Connection down. A keyboard landing shows the focused control's help after 300 ms too, where the old dialog landed quietly (SPEC_impl.md's recorded deviation), so the scene waits for that help's text. No step moves the pointer after the landing: any pointer move makes the mouse the window's last input, which takes the ring down while the help stays",
+      "title": "Settings chosen from build-box's menu with the keyboard (Escape on the open menu returns focus to its toggle, then Enter, Down twice past Retry and Update, and Enter), so the first Edit shows the keyboard focus ring, as in the reference: the host settings dialog from its top, the header with the host's mark, name and phase, then its first sections from Connection down. A keyboard landing shows the focused control's help after 300 ms too, where the old dialog landed quietly (R-8JZA6's accepted gap), so the scene waits for that help's text. No step moves the pointer after the landing: any pointer move makes the mouse the window's last input, which takes the ring down while the help stays",
       "reference": "host-settings-dialog",
       "mockup": false,
       "start": ["--sessions", "1", "--scripted-hosts"],

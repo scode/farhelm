@@ -257,9 +257,8 @@ fn a_template_batch_cannot_turn_folder_enter_into_a_different_action(cx: &mut Te
 }
 
 /// The launcher reads the chosen host's history when it opens, and focusing the folder field lists its recent folders
-/// under the Recent heading, then Home and Local home under Reset, each named for assistive technology. Why: SPEC.md,
-/// "Working directory": the folder field's dropdown offers "up to eight Recent folders, newest first", "Reset with Home
-/// and Local home".
+/// under the Recent heading, then Home and Local home under Reset, each named for assistive technology. Why: R-ZW3TV:
+/// the folder field's dropdown "lists up to eight recent folders and Home/Local home under Reset".
 #[gpui::test]
 fn focusing_the_folder_lists_recent_folders_and_resets(cx: &mut TestAppContext) {
     let (_helm, cx) = launcher_with_history(cx, &["/src/new", "/src/old"]);
@@ -365,9 +364,9 @@ fn a_press_on_launch_uses_the_typed_folder_with_its_list_open(cx: &mut TestAppCo
 
 /// An arrow highlights a row and Enter takes it without launching; with the list open and nothing highlighted, Enter
 /// launches as from any field (here an incomplete draft says why) and closes the list, so the refused launch's controls
-/// below the field are not left under it. Why: SPEC.md: "In the editable folder field, Enter chooses an
-/// arrow-highlighted dropdown entry without launching; with no highlighted entry it launches as before", and "Enter that
-/// submits a launch also closes the list, whether the launch is accepted or refused".
+/// below the field are not left under it. Why: R-9XP79: "In the editable folder field, Enter picks an arrow-highlighted
+/// dropdown entry without launching; with none highlighted it launches", and R-NE0C2: "an Enter that submits a launch
+/// also closes the list, whether the launch is accepted or refused".
 #[gpui::test]
 fn enter_takes_a_highlighted_row_and_otherwise_launches(cx: &mut TestAppContext) {
     let (_helm, cx) = launcher_with_history(cx, &["/src/new", "/src/old"]);
@@ -428,7 +427,7 @@ fn a_clone_folder_edit_filters_by_the_underlying_path(cx: &mut TestAppContext) {
 
 /// Typing filters the recents by what is typed (ignoring case), drops the highlight so Enter launches rather than
 /// taking a row, and reopens a list Escape closed; a click takes a row. Why: once the user types, the list is a search
-/// of their history (old `folder_suggestions`), and SPEC.md says "typing reopens it".
+/// of their history (old `folder_suggestions`), and R-NE0C2 says "typing reopens it".
 #[gpui::test]
 fn typing_filters_reopens_and_drops_the_highlight(cx: &mut TestAppContext) {
     let (_helm, cx) = launcher_with_history(cx, &["/src/new", "/src/old"]);
@@ -467,8 +466,8 @@ fn typing_filters_reopens_and_drops_the_highlight(cx: &mut TestAppContext) {
     assert_eq!(draft(cx).folder.value(), "/src/old");
 }
 
-/// A picked folder is not a search: after taking Home, the next list shows every recent folder again. Why: SPEC.md:
-/// "Untouched prefilled fields show the newest eight; typing filters", and the old case "composer folder dropdown
+/// A picked folder is not a search: after taking Home, the next list shows every recent folder again. Why: R-ZW3TV: "an
+/// untouched prefilled field shows the newest eight; typing filters", and the old case "composer folder dropdown
 /// preserves keyboard launch and grouped history" expected all eight after Reset folder to home.
 #[gpui::test]
 fn a_picked_folder_does_not_filter_the_next_list(cx: &mut TestAppContext) {
@@ -570,8 +569,8 @@ fn two_connected_hosts() -> farhelm_proto::ui_channel::CollectionState {
 }
 
 /// Each host gets its own read at once, and an answer that arrives after the launcher moved to another host is not
-/// shown for it: the list only ever shows the chosen host's folders, then that host's own answer. Why: SPEC.md, "Recent
-/// setups": history is per host installation, and a late answer must not show another host's folders.
+/// shown for it: the list only ever shows the chosen host's folders, then that host's own answer. Why: R-5QZ93: history
+/// is per host installation, and a late answer must not show another host's folders.
 #[gpui::test]
 fn a_late_answer_for_another_host_is_dropped(cx: &mut TestAppContext) {
     let (mut helm, cx) = launcher_with_hosts(
@@ -618,7 +617,7 @@ fn a_late_answer_for_another_host_is_dropped(cx: &mut TestAppContext) {
     );
 }
 
-/// Replace with keeps its host and folder (SPEC.md, "Replace with"), so it offers no folder field and no folder list:
+/// Replace with keeps its host and folder (R-8885F), so it offers no folder field and no folder list:
 /// neither recent folders, Home, nor Local home, any of which would move the replacement away from the source's
 /// folder. Specified: the folder is drawn read-only and clicking it lists nothing.
 #[gpui::test]

@@ -5,7 +5,7 @@ use gpui::{point, size};
 
 use super::*;
 
-/// Why: SPEC.md lets a click open a link only while its display is wholly inside the page, and on Linux, when the
+/// Why: R-7RPY1 lets a click open a link only while its display is wholly inside the page, and on Linux, when the
 /// window draws its own frame, the page (the content area) is inset from the window by GPUI Kit's frame and the
 /// title bar. A display that runs into them lies inside the window but not the page; checking against the whole
 /// window, as this did before, let a click on it through.

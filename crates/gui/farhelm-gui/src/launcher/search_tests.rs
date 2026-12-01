@@ -1126,7 +1126,7 @@ fn recent_setups_are_ranked_and_uncapped() {
 }
 
 /// A recent setup that made a new environment names that environment's recipe and place, not the chosen host, beside
-/// the host's own setup naming the host. Why: SPEC.md, "Creation", recent setups restore "recipe and place together",
+/// the host's own setup naming the host. Why: R-RHA5A, recent setups carry "the recipe and place together",
 /// and taking the row goes there, so a row naming the chosen host would say it launches somewhere it does not (the old
 /// search row's `recent_placement_label`).
 #[test]
@@ -1330,7 +1330,7 @@ fn row_words_and_help_escape_host_values() {
 
 // ---- Templates -------------------------------------------------------------------------------------------------------
 
-/// SPEC.md: "`tl:name` in the search box offers templates by name". Only the `tl:` scope offers them, by a
+/// R-5D77E: "`tl:name` in launcher search offers templates by name". Only the `tl:` scope offers them, by a
 /// case-insensitive part of the name (`tl:` alone lists them all), and an exact name is preselected: an unlabelled
 /// query is about the launch being built, so template names there would crowd out its agent types and models (old
 /// `templates_are_offered_only_under_tl`). Specified: with `my-codex` and `Web-Builder`, `tl:web` offers
@@ -1392,9 +1392,9 @@ fn template_rows_sit_between_harnesses_and_models_in_the_old_words() {
     );
 }
 
-/// SPEC.md: a template list that cannot be read is "a reason shown in the results area". Saying "No template matches"
-/// instead would tell the user their template is gone. Specified: with the templates unavailable, `tl:` offers no rows
-/// and no message, and its reason is the one the templates give ("Couldn't load templates: busy").
+/// R-PZ31S: for a template list that cannot be read, "the reason shows in the results area". Saying "No template
+/// matches" instead would tell the user their template is gone. Specified: with the templates unavailable, `tl:` offers
+/// no rows and no message, and its reason is the one the templates give ("Couldn't load templates: busy").
 #[test]
 fn unavailable_templates_are_the_reason_under_tl() {
     let reason = HostSentence::new("r")

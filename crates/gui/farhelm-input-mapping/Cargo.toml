@@ -9,7 +9,7 @@ description = "Native key, text and pointer events mapped to the supervisor's gr
 [package.metadata.dist]
 dist = false
 
-# Framework-free on purpose (SPEC_impl.md, "GUI architecture"): the GUI copies its native event fields into this
+# Framework-free on purpose (R-Q6PFX): the GUI copies its native event fields into this
 # crate's types, so the mapping is tested against the real encoder without a window.
 [dependencies]
 farhelm-grid-model.workspace = true
@@ -22,8 +22,7 @@ farhelm-supervisor.workspace = true
 farhelm-terminal-emulator.workspace = true
 serde_json.workspace = true
 
-# Code outside tests returns errors instead of panicking (SPEC_impl.md, "GUI architecture"); crates/gui/clippy.toml
-# allows both in tests.
+# Code outside tests returns errors instead of panicking (R-G645K); crates/gui/clippy.toml allows both in tests.
 [lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"

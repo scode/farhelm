@@ -16,7 +16,7 @@
 //! got to, which the component layer's one-shot transitions (`transition.rs`) do not do: they only fade an element in
 //! as it appears. Recorded as a deviation in the terminal's parity file.
 //!
-//! It is not a tab stop, and a press on it leaves focus where it was: SPEC.md ("Reaching everything by keyboard") has
+//! It is not a tab stop, and a press on it leaves focus where it was: R-W4PPP has
 //! the terminal scroll by keyboard with Shift+PageUp and Shift+PageDown, and the old bar's press prevented its default,
 //! so the terminal kept focus while the bar was dragged.
 

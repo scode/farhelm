@@ -30,11 +30,11 @@ impl Render for SequencePillScene {
     }
 }
 
-/// SPEC.md: "Neither the pill nor the list takes focus or pointer input". The layer manager draws the pill above
-/// everything, so a pill that asked for the pointer would eat clicks meant for the terminal or a control under it, and
-/// it can only check that by trusting what the component draws (the NOTE on `layers::Pill`). Specified: with the pill,
-/// its chips, word and candidates shown centered over a button, a click where the pill covers the button runs the
-/// button.
+/// R-CST41: "Neither the pill nor the candidate list takes focus or pointer input". The layer manager draws the pill
+/// above everything, so a pill that asked for the pointer would eat clicks meant for the terminal or a control under
+/// it, and it can only check that by trusting what the component draws (the NOTE on `layers::Pill`). Specified: with
+/// the pill, its chips, word and candidates shown centered over a button, a click where the pill covers the button runs
+/// the button.
 #[gpui::test]
 fn a_click_on_the_sequence_pill_reaches_what_it_covers(cx: &mut TestAppContext) {
     let clicks = Rc::new(Cell::new(0));

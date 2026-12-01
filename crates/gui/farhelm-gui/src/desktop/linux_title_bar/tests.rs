@@ -98,7 +98,7 @@ fn the_bar_shows_only_on_linux_without_the_compositors_decorations() {
     );
 }
 
-/// SPEC.md: the window cannot be made smaller than 720 by 560, which is about what the app has room for; on Linux GPUI
+/// R-A373P: the window cannot be made smaller than 720 by 560, which is about what the app has room for; on Linux GPUI
 /// Kit's frame and the drawn bar sit inside the window, so the minimum and the opening size grow by them, and only on
 /// Linux. Specified: the minimum grows by Kit's 1 px border each way and the bar's 34 px; the opening size by Kit's
 /// 20 px shadow and 1 px border each way and the bar; the main window's options carry the grown minimum and ask for the

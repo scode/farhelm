@@ -697,7 +697,7 @@ impl Rows<'_> {
         rows
     }
 
-    /// The Existing host select: the hosts with a recorded install identity, by that identity (SPEC.md: "A template
+    /// The Existing host select: the hosts with a recorded install identity, by that identity (R-N5PTQ: "A template
     /// names an ordinary host by its recorded install identity"), a stored identity no host has kept as retained, and
     /// "Choose a host" while none is chosen, as a newly added field or one that just left an environment starts.
     fn host_select(&self) -> AnyElement {

@@ -1,7 +1,7 @@
 //! Settings → Checkouts: the explicitly saved default checkout folder and post-clone command (each a
 //! [`super::CheckoutField`] of its own), and the Keep a checkout ready for faster launches switch.
 //!
-//! SPEC.md, "Managed checkouts" and "Session list" (Checkouts). Ported from the old Settings dialog's Checkouts section
+//! `CONTRACT/checkouts.md` (R-QRFJF, the Checkouts section). Ported from the old Settings dialog's Checkouts section
 //! and its `CheckoutSpareSettings` (`checkout_spare.rs`) at reference commit `24bc0580`, with its words, its folder
 //! note and its documentation link. The two fields are views of their own ([`super::checkout_field`]); this module
 //! holds the section's words and the switch.
@@ -43,7 +43,7 @@ pub(super) const SPARE_DOCS_ID: &str = "settings-checkout-spare-docs";
 /// The page the old help linked to for how a prepared checkout differs from a fresh clone.
 const SPARE_DOCS: &str = "https://farhelm.io/docs/using/start-a-session/#prepared-checkouts";
 
-/// The switch's help, the old wording (SPEC.md: it "explains one extra checkout's disk space per repository and host,
+/// The switch's help, the old wording (R-A4C2C: it "explains one extra checkout's disk space per repository and host,
 /// promptless login-shell preparation, earlier file times and Git hooks/filters, and discard on the next create or
 /// after 30 days unused; it links the full earlier-clone caveats").
 pub(super) const SPARE_HELP: &str = "On by default. Keeps one extra checkout per repository and host, using extra disk space. \

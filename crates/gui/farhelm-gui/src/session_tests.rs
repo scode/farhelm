@@ -42,7 +42,7 @@ use crate::test_support::{
 
 // ---- The UI-session owner -------------------------------------------------------------------------------------------
 
-/// SPEC_impl.md, "One failure path: the reset" names this test: a completion queued across a reset must not reach the
+/// R-PFA82 names this test: a completion queued across a reset must not reach the
 /// new UI session. The reply here is already on the feed when the channel breaks, so only the session owner stands
 /// between it and the window that was rebuilt meanwhile; without that, a stale "done" could act on the new session.
 #[gpui::test]
@@ -154,7 +154,7 @@ fn the_first_connect_posts_no_notice(cx: &mut TestAppContext) {
     assert!(cx.update(|cx| notices::posted(cx)).is_empty());
 }
 
-/// SPEC.md, "One GUI at a time": a displaced window goes wholly inert and does not reconnect on its own; only the
+/// R-D7EJM: a displaced window goes wholly inert and does not reconnect on its own; only the
 /// user's take-back does, and the rebuilt window then reports the gap like any other reset.
 #[gpui::test]
 fn a_displaced_window_waits_for_take_back_then_rebuilds(cx: &mut TestAppContext) {
@@ -270,7 +270,7 @@ fn assert_already_closed(opened: (TerminalHandle, TerminalEvents), why: &str) {
 
 /// A reset or a displacement retires the UI session, and with it every way of attaching a terminal for it: a stream
 /// opened for an inert window would come back by itself, and for a displaced one its first attach displaces, taking
-/// the terminal from the window that now holds the helm (SPEC_impl.md, "The seat: one UI per helm"). The terminal
+/// the terminal from the window that now holds the helm (R-JF0J0). The terminal
 /// owner may still hold an opener it was given before, and after a reset nothing else holds the old session, so the
 /// opener must refuse both while the retired session exists and once it is gone. Specified, for a break and then a
 /// displacement: an opener taken before, one taken from the retired session, and one taken before and called once
@@ -350,7 +350,7 @@ impl Render for DialogBody {
     }
 }
 
-/// SPEC.md, "Losing the connection to the helm": open dialogs start over on a reset. A dialog closes only when its
+/// R-KD04V: open dialogs start over on a reset. A dialog closes only when its
 /// opener or its subject says so, and its veil takes every click while Tab stays inside it, so a dialog that outlived
 /// the break would sit over the inert window and keep the user from Take back by mouse and by keyboard. Specified: a
 /// dialog open when the window is displaced is gone, focus is no longer inside it, and a click on Take back reaches the
@@ -428,11 +428,11 @@ fn a_reset_closes_open_dialogs_so_take_back_stays_reachable(cx: &mut TestAppCont
     );
 }
 
-/// SPEC.md, "Losing the connection to the helm": "Everything else starts over: open dialogs and menus, unsaved edits
-/// and half-typed launcher drafts included." A half-typed quick-launch sequence, armed through the actions module's
-/// key capture slot, is one of those; a capture that outlived the break would go on eating every key typed afterwards,
-/// and its holder would never learn the mode ended. Specified: a capture armed when the window is displaced is disarmed
-/// by the reset, and its holder's reset callback runs exactly once.
+/// R-KD04V: "Everything else starts over on a reset: open dialogs and menus, unsaved edits and half-typed launcher
+/// drafts are lost". A half-typed quick-launch sequence, armed through the actions module's key capture slot, is one of
+/// those; a capture that outlived the break would go on eating every key typed afterwards, and its holder would never
+/// learn the mode ended. Specified: a capture armed when the window is displaced is disarmed by the reset, and its
+/// holder's reset callback runs exactly once.
 #[gpui::test]
 fn a_reset_disarms_a_key_capture_and_tells_its_holder(cx: &mut TestAppContext) {
     let (mut fake, connection) = started(cx);
@@ -459,7 +459,7 @@ fn a_reset_disarms_a_key_capture_and_tells_its_holder(cx: &mut TestAppContext) {
     assert_eq!(resets.get(), 1, "and told its holder once");
 }
 
-/// SPEC.md: a refused credential shows "cannot connect" with Retry rather than a reconnect loop.
+/// R-ZN7G5: a refused credential shows "cannot connect" with Retry rather than a reconnect loop.
 #[gpui::test]
 fn a_refused_credential_waits_for_retry(cx: &mut TestAppContext) {
     let (mut fake, connection) = started(cx);
@@ -475,7 +475,7 @@ fn a_refused_credential_waits_for_retry(cx: &mut TestAppContext) {
     assert_eq!(fake.decisions(), vec![FakeDecision::Retry]);
 }
 
-/// SPEC.md: the selected session survives a reset, by id, only if it still exists. Selecting a session that is gone
+/// R-TQH4R: the selected session survives a reset, by id, only if it still exists. Selecting a session that is gone
 /// would point the window at nothing, but only a complete list can show that it is gone: a failed read or a list cut at
 /// the helm's cap keeps the selection, or a passing read error would lose what the user had open.
 #[gpui::test]

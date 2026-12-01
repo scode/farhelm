@@ -105,7 +105,7 @@ fn settle_flicker_and_reentry() {
 /// spell's settling time, and there is none before the baseline, once every
 /// spell has alerted, once waiting ends, or while waiting alerts are off. Why
 /// it matters: with the backstop poll at thirty seconds, this deadline is what
-/// keeps the alert at SPEC.md's three seconds; a deadline that stayed after its
+/// keeps the alert at R-5M4P1's three seconds; a deadline that stayed after its
 /// spell was handled, or with alerts off, would make the loop refresh for
 /// nothing.
 #[farhelm_testtrace::test]
@@ -1115,7 +1115,7 @@ async fn stalled_sender_queue_bound_and_timeout() {
 /// A session that becomes waiting and stays waiting gets its alert once its
 /// settling time is up, with nothing else refreshing the host: no further
 /// hint, no explicit refresh, and the harness's backstop poll an hour away. Why
-/// it matters: this is SPEC.md's "remains so for 3 seconds" promise, which
+/// it matters: this is R-5M4P1's 3-second promise, which
 /// since the poll became thirty seconds only the refresh the host loop
 /// schedules at the spell's deadline keeps; a test that only counted
 /// refreshes could not tell an alert from a refresh that came too early to
@@ -2419,7 +2419,7 @@ async fn quiet_hours_set_to_off_drop_alerts_without_using_the_rate_cap() {
 }
 
 /// Send test must say what priority it went at and why, and must still go out during quiet hours that silence
-/// alerts, since checking the connection is its job (SPEC.md, "Settings → Notifications"). Specified, with the saved
+/// alerts, since checking the connection is its job (R-YAFDH). Specified, with the saved
 /// priority Urgent and quiet hours 22:00 to 07:00: at 12:00 at Min it answers 200 with `urgent` and `inactive` and is
 /// sent at `urgent`; at 23:00 at Min, `min` and `active`, sent at `min`; at 23:00 at Off, `urgent` and `silenced`, sent
 /// at `urgent`.

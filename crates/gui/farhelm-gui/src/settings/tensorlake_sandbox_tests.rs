@@ -82,16 +82,16 @@ fn status(cx: &mut VisualTestContext) -> Option<String> {
 
 // ---- Reading -------------------------------------------------------------------------------------------------------
 
-/// SPEC.md: with a saved key the list "stays visible even when empty, with a small **Refresh** beside its heading. A
-/// read shows **Checking…**, then an empty success shows **None found · checked HH:MM**". Without a key the list must
-/// not read, since that read lists the user's Tensorlake account for nothing, and a key saved in this opening must read
-/// it, since it is the first time a read can answer. Specified: with no key saved, the list is not drawn and nothing
-/// reads it; a key saved in the section's form reads it once, and while that read is out the list shows "Checking…"
-/// with Refresh busy (focusable, taking no press); answered empty, it says "None found · checked" and the hours and
-/// minutes of the answer in the viewer's local time (the app's zone pinned five hours west of UTC, so the test clock's
-/// 23:59:58 UTC reads 18:59) and Refresh takes presses again; Refresh pressed by keyboard reads once more and keeps
-/// focus while its read is out and after it answers, as a busy button does; and a second key saved over the first reads
-/// once more too, since the list it shows belongs to the key that was saved.
+/// R-R0GSG and R-NQXPW: with a saved key the list "stays visible even when empty, with a small **Refresh** beside its
+/// heading. A read shows **Checking…**, then an empty success shows **None found · checked HH:MM**". Without a key the
+/// list must not read, since that read lists the user's Tensorlake account for nothing, and a key saved in this opening
+/// must read it, since it is the first time a read can answer. Specified: with no key saved, the list is not drawn and
+/// nothing reads it; a key saved in the section's form reads it once, and while that read is out the list shows
+/// "Checking…" with Refresh busy (focusable, taking no press); answered empty, it says "None found · checked" and the
+/// hours and minutes of the answer in the viewer's local time (the app's zone pinned five hours west of UTC, so the
+/// test clock's 23:59:58 UTC reads 18:59) and Refresh takes presses again; Refresh pressed by keyboard reads once more
+/// and keeps focus while its read is out and after it answers, as a busy button does; and a second key saved over the
+/// first reads once more too, since the list it shows belongs to the key that was saved.
 #[gpui::test]
 fn a_saved_key_reads_the_list_which_says_when_it_found_none(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
@@ -455,13 +455,13 @@ fn a_superseded_read_can_retire_a_cached_discovery(cx: &mut TestAppContext) {
 
 // ---- Rows and Delete -----------------------------------------------------------------------------------------------
 
-/// SPEC.md: each row "shows its creation time when available, its state, and **from another helm** when its name
-/// carries another helm's tag", and "Unfinished cleanup remains in the list with its error and **Retry cleanup** ...
-/// running cleanup shows **Cleaning up…**". These come from the helm's list, so they must show whatever the GUI did
+/// R-PQ18N and R-JGA4K: each row "shows its creation time when available, its state, and **from another helm** when its
+/// name carries another helm's tag", and "Unfinished cleanup remains in the list with its error and **Retry cleanup**
+/// ... running cleanup shows **Cleaning up…**". These come from the helm's list, so they must show whatever the GUI did
 /// before. Specified: a row's details are its state, "from another helm" when so marked and its creation time to the
-/// second in the viewer's local time (the app's zone pinned an hour east of UTC here);
-/// a failed cleanup's row shows "Cleanup unfinished:" with the helm's reason and offers Retry cleanup; a running
-/// cleanup's row offers Cleaning up…, unavailable.
+/// second in the viewer's local time (the app's zone pinned an hour east of UTC here); a failed cleanup's row shows
+/// "Cleanup unfinished:" with the helm's reason and offers Retry cleanup; a running cleanup's row offers Cleaning up…,
+/// unavailable.
 #[gpui::test]
 fn rows_show_their_state_and_cleanup(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
@@ -507,11 +507,12 @@ fn rows_show_their_state_and_cleanup(cx: &mut TestAppContext) {
     assert_eq!(available(cx, "tensorlake-sandbox-3-delete"), Some(false));
 }
 
-/// SPEC.md: "**Delete** asks plainly before terminating it and deleting its snapshots", and the helm answers a Delete
-/// at its bound saying the cleanup carries on, which only a fresh read of the list shows. Specified: Delete asks
-/// "Delete sandbox <name>?" with focus on Cancel and sends nothing; Cancel closes it with nothing sent; Delete sandbox
-/// sends `DELETE /api/tensorlake/orphans/<id>`, and while it is out Refresh and the row's Delete are busy, the Delete
-/// holding focus again once the question has answered (a disabled one would have dropped it); the helm's 504 shows its words under the list and reads the list again, which then shows the row cleaning up; a Delete
+/// R-AGMPB: "Delete asks plainly before terminating an unowned sandbox and deleting its snapshots", and the helm
+/// answers a Delete at its bound saying the cleanup carries on, which only a fresh read of the list shows. Specified:
+/// Delete asks "Delete sandbox <name>?" with focus on Cancel and sends nothing; Cancel closes it with nothing sent;
+/// Delete sandbox sends `DELETE /api/tensorlake/orphans/<id>`, and while it is out Refresh and the row's Delete are
+/// busy, the Delete holding focus again once the question has answered (a disabled one would have dropped it); the
+/// helm's 504 shows its words under the list and reads the list again, which then shows the row cleaning up; a Delete
 /// done later reads the list again too.
 #[gpui::test]
 fn delete_asks_sends_the_sandbox_and_reads_the_list_again(cx: &mut TestAppContext) {

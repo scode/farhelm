@@ -388,7 +388,7 @@ fn tab_to_check(cx: &mut VisualTestContext) {
 
 // ---- The look ------------------------------------------------------------------------------------------------------
 
-/// SPEC.md: the version's hint "stays dim at rest", and "hover and keyboard focus brighten it and turn it a quarter
+/// R-VA304: the version's hint "stays dim at rest", and "hover and keyboard focus brighten it and turn it a quarter
 /// turn"; a check in progress spins the glyph instead, and a reinstall warning keeps the retry action with the
 /// version in the warning ink. Specified as the pure look the check button draws: at rest the version is `--fg-1` and
 /// the glyph `--fg-2`, unturned; lit, both `--fg-0` and the glyph two eighths turned; spinning, the glyph `--fg-0` at
@@ -448,11 +448,11 @@ fn update_pill_warns_in_ink_that_reads_on_its_current_fill() {
 
 // ---- The check button ----------------------------------------------------------------------------------------------
 
-/// Selecting the version while an updater runs and no update waits checks for updates (SPEC.md: "Selecting the version
-/// checks for updates now"), and the hint brightens and turns under the pointer and on keyboard focus. Specified: the
-/// version is drawn as `app-version-check`, named for this build and the check, with no menu toggle; at rest it is not
-/// lit; hovering lights it; a click and Enter on the focused button each reach the updater's check once; keyboard
-/// focus lights it.
+/// Selecting the version while an updater runs and no update waits checks for updates (R-VA304: "Without a waiting
+/// update, selecting the version checks for updates"), and the hint brightens and turns under the pointer and on
+/// keyboard focus. Specified: the version is drawn as `app-version-check`, named for this build and the check, with no
+/// menu toggle; at rest it is not lit; hovering lights it; a click and Enter on the focused button each reach the
+/// updater's check once; keyboard focus lights it.
 #[gpui::test]
 fn the_idle_version_is_a_named_check_button(cx: &mut TestAppContext) {
     let (cx, readout, _feed, seen, _other) = open(cx, readout_in(Activity::Idle, false, 0));
@@ -501,7 +501,7 @@ fn the_idle_version_is_a_named_check_button(cx: &mut TestAppContext) {
     assert_eq!(seen.checks.get(), 2, "Enter checks too");
 }
 
-/// A reinstall warning keeps the retry action (SPEC.md: selecting the version still retries) and puts the warning mark
+/// A reinstall warning keeps the retry action (R-VA304: selecting the version still retries) and puts the warning mark
 /// before the version, whose ink turns to the warning's (a withdrawal draws the same; its mark is in the toggle's test). Specified: with a reinstall needed the
 /// version is still the check button, `⚠` is painted, the look's version ink is `--warn` at rest, and a click checks.
 #[gpui::test]
@@ -527,8 +527,9 @@ fn a_reinstall_warning_keeps_the_check_and_its_mark(cx: &mut TestAppContext) {
 // ---- Progress and the spinner --------------------------------------------------------------------------------------
 
 /// While a check the user asked for runs, the readout says so beside the version and the glyph spins, with no second
-/// spinner (SPEC.md: "Checking…, Installing…"; one progress indicator). Specified: Checking paints "Checking…" and the
-/// check button's glyph advances with the ticker; Installing paints "Installing…"; neither has the separate ring.
+/// spinner (R-38TP3: "Checking…, then Installing…"; one progress indicator). Specified: Checking paints "Checking…"
+/// and the check button's glyph advances with the ticker; Installing paints "Installing…"; neither has the separate
+/// ring.
 #[gpui::test]
 fn a_visible_check_spins_the_glyph_and_shows_its_words(cx: &mut TestAppContext) {
     let (cx, readout, feed, _seen, _other) = open(cx, readout_in(Activity::Checking, false, 1));
@@ -555,7 +556,7 @@ fn a_visible_check_spins_the_glyph_and_shows_its_words(cx: &mut TestAppContext) 
     assert!(shows(cx, "Installing…"));
 }
 
-/// While an update waits, the toggle has no glyph to spin, so progress gets a ring of its own (SPEC.md: "the separate
+/// While an update waits, the toggle has no glyph to spin, so progress gets a ring of its own (R-38TP3: "the separate
 /// spinner"). Specified: with an update ready and a check running, the separate ring is part of the presentation, the
 /// readout holds its spinner, and "Checking…" is painted beside the toggle.
 #[gpui::test]
@@ -573,7 +574,7 @@ fn a_waiting_update_shows_progress_with_its_own_spinner(cx: &mut TestAppContext)
 }
 
 /// Animation follows the ticker's rules: nothing turns once the work is done, nothing turns in an inactive window, and
-/// under reduced motion the glyph stands still while the words stay (SPEC.md; the old spec's reduced-motion case).
+/// under reduced motion the glyph stands still while the words stay (R-CN3TN; the old spec's reduced-motion case).
 /// Specified: idle holds no spinner; Checking holds one until the window goes inactive; under reduced motion the
 /// glyph stays at step 0 over a second and "Checking…" is still painted.
 #[gpui::test]
@@ -607,11 +608,11 @@ fn the_spinner_runs_only_while_something_spins_and_stands_still_under_reduced_mo
 
 // ---- What a screenshot golden holds still --------------------------------------------------------------------------
 
-/// The version readout goldens light the check button with a rested pointer and show a turn with a held step, and
-/// they are evidence for the app only while both go through what the app draws from (SPEC_impl.md, "GPUI cookbook:
-/// traps", on `cfg(test)` branches). Specified: a rested pointer lights the button exactly as a real hover does, and a
-/// real pointer passing over and leaving puts it back at rest, since the rest is the hover listener's own state; a
-/// held step turns nothing at rest, and once a check spins the glyph is drawn at that step.
+/// The version readout goldens light the check button with a rested pointer and show a turn with a held step, and they
+/// are evidence for the app only while both go through what the app draws from (R-RQX27, on `cfg(test)` branches).
+/// Specified: a rested pointer lights the button exactly as a real hover does, and a real pointer passing over and
+/// leaving puts it back at rest, since the rest is the hover listener's own state; a held step turns nothing at rest,
+/// and once a check spins the glyph is drawn at that step.
 #[gpui::test]
 fn a_golden_rests_the_pointer_and_holds_the_step_through_the_drawn_inputs(cx: &mut TestAppContext) {
     let (cx, readout, feed, _seen, _other) = open(cx, readout_in(Activity::Idle, false, 0));
@@ -668,8 +669,8 @@ fn a_golden_rests_the_pointer_and_holds_the_step_through_the_drawn_inputs(cx: &m
 // ---- The update toggle and its menu --------------------------------------------------------------------------------
 
 /// An installed update turns the readout into the red menu toggle with the update arrow, and a warning that stands keeps
-/// its mark before the arrow (SPEC.md: "the version readout turns red with an up-arrow"). Specified: with an update
-/// ready the toggle is drawn, named for the build and the update, with `↑` painted and no check button; with a
+/// its mark before the arrow (R-NR7SZ: the top bar shows "a tinted red pill with an up-arrow"). Specified: with an
+/// update ready the toggle is drawn, named for the build and the update, with `↑` painted and no check button; with a
 /// withdrawal as well, `⚠` and `↑` are both painted.
 #[gpui::test]
 fn an_installed_update_turns_the_version_into_the_red_menu_toggle(cx: &mut TestAppContext) {
@@ -690,10 +691,10 @@ fn an_installed_update_turns_the_version_into_the_red_menu_toggle(cx: &mut TestA
     assert!(shows(cx, "⚠") && shows(cx, "↑"));
 }
 
-/// The toggle's menu offers Restart to update and What's new, and each closes the menu before it acts (SPEC.md: "the
-/// menu with Restart to update and What's new"; What's new opens the release notes in the system browser). Specified:
-/// a click on the toggle draws the menu; What's new closes it and opens the release notes; opened again, Restart to
-/// update closes it and reaches the updater's restart.
+/// The toggle's menu offers Restart to update and What's new, and each closes the menu before it acts (R-R5MY8:
+/// "Clicking the update pill opens a menu with Restart to update" and "What's new"; What's new opens the release notes
+/// in the system browser). Specified: a click on the toggle draws the menu; What's new closes it and opens the release
+/// notes; opened again, Restart to update closes it and reaches the updater's restart.
 #[gpui::test]
 fn the_update_menu_offers_restart_and_whats_new(cx: &mut TestAppContext) {
     let (cx, _readout, _feed, seen, _other) = open(cx, readout_in(Activity::Idle, true, 0));
@@ -738,7 +739,7 @@ fn the_update_menu_closes_when_no_update_waits(cx: &mut TestAppContext) {
 // ---- The inline status ---------------------------------------------------------------------------------------------
 
 /// Up to date shows for about five seconds after a check finds nothing newer, and only the result that scheduled it may
-/// hide it; a refresh of the same result must neither hide nor stretch it (SPEC.md: "Up to date for about five
+/// hide it; a refresh of the same result must neither hide nor stretch it (R-M0TFZ: "Up to date shows for about five
 /// seconds"). Specified: Up to date is painted; three seconds in, a republished readout with the same result keeps it
 /// painted; five seconds after the result it is gone; a new check's result shows it again.
 #[gpui::test]
@@ -766,9 +767,9 @@ fn up_to_date_shows_for_five_seconds(cx: &mut TestAppContext) {
 }
 
 /// A failed check stays beside the readout until the user dismisses it or checks again, and a refresh of the same
-/// failure must not bring a dismissed one back (SPEC.md, the rules for when Check failed stays). Specified: Check failed
-/// is a button named for dismissing it; it survives a republish of the same failure; a click hides it; a new check's
-/// failure shows it again.
+/// failure must not bring a dismissed one back (R-M0TFZ and R-C5R6A, the rules for when Check failed stays). Specified:
+/// Check failed is a button named for dismissing it; it survives a republish of the same failure; a click hides it; a
+/// new check's failure shows it again.
 #[gpui::test]
 fn check_failed_stays_until_dismissed_or_the_next_check(cx: &mut TestAppContext) {
     let failed = |id| readout_in(Activity::Failed("offline".into()), false, id);
@@ -796,7 +797,7 @@ fn check_failed_stays_until_dismissed_or_the_next_check(cx: &mut TestAppContext)
     );
 }
 
-/// A failed restart is said in the hover only (SPEC.md), so nothing joins the readout for it. Specified: with the
+/// A failed restart is said in the hover only (R-ZD7S5), so nothing joins the readout for it. Specified: with the
 /// restart failed, the installed update's readout paints the same words. Resting on its toggle reveals the reason.
 #[gpui::test]
 fn a_failed_restart_shows_nothing_inline(cx: &mut TestAppContext) {

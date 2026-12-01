@@ -2,18 +2,17 @@
 //! that argv worth translating.
 //!
 //! Farhelm never speaks ssh itself — it shells out to the user's own
-//! `ssh`, which is the whole point of SPEC.md's transport story (their
-//! config, their keys, their agent, their jump hosts). A Tensorlake sandbox
-//! is the one host reached with a key Farhelm keeps itself ([`SshAccess`]);
-//! the user's config still applies to it. The config governs
-//! reaching and authenticating to the host; it does not get to forward
-//! anything over Farhelm's connections or replace or wrap Farhelm's remote
-//! command (see [`CONNECTION_OVERRIDES`]). What is left on this side is
-//! text: a vector of arguments, assembled from registry rows the user
-//! wrote. That assembly is where this transport's subtlest bug class lives
-//! — and it is pure, so the tests below pin it exactly. What CI cannot run
-//! is the transport AROUND it: no reachable remote host, no keys, no agent,
-//! so a wrong argv would otherwise surface only on a user's machine.
+//! `ssh`, which is the whole point of R-6DKB4 (their config, their keys, their
+//! agent, their jump hosts). A Tensorlake sandbox is the one host reached with
+//! a key Farhelm keeps itself ([`SshAccess`]); the user's config still applies
+//! to it. The config governs reaching and authenticating to the host; it does
+//! not get to forward anything over Farhelm's connections or replace or wrap
+//! Farhelm's remote command (see [`CONNECTION_OVERRIDES`]). What is left on
+//! this side is text: a vector of arguments, assembled from registry rows the
+//! user wrote. That assembly is where this transport's subtlest bug class
+//! lives — and it is pure, so the tests below pin it exactly. What CI cannot
+//! run is the transport AROUND it: no reachable remote host, no keys, no
+//! agent, so a wrong argv would otherwise surface only on a user's machine.
 //! Pinning the argv is how that gap is covered.
 //!
 //! ## Two layers of quoting, neither of them shell-quoting the argv
@@ -64,8 +63,8 @@
 use anyhow::Context;
 
 /// ssh settings every Farhelm connection overrides, whatever the user's ssh
-/// config says (SPEC.md "Security": the config governs reaching the host,
-/// never what rides Farhelm's connection).
+/// config says (R-R70J7: the config governs reaching the host, never what
+/// rides Farhelm's connection).
 ///
 /// Command-line `-o` values win over the config file, which is the whole
 /// mechanism. What each one prevents:
@@ -612,8 +611,8 @@ const EXPANDED_TOKEN: usize = 40;
 /// host fail for usernames over 15 characters on Linux or 10 on macOS with
 /// the default state directory. The bare name fits the default state
 /// directory for usernames up to 22 characters on Linux and 17 on macOS;
-/// longer ones, which SPEC.md "Supported user environments" still requires
-/// to work, run without connection sharing (see [`ssh_base_args`]).
+/// longer ones, which R-6HYTC still requires to work, run without connection
+/// sharing (see [`ssh_base_args`]).
 ///
 /// Those limits are the supervisor connection's. Provisioning's name is one
 /// character longer (see [`SharedConnection::socket_name`]), so its limits
@@ -752,15 +751,14 @@ mod tests {
     /// Why it matters: OpenSSH treats an over-long ControlPath as fatal, and
     /// the old `<state>/ssh-cm-%C` (the state directory plus 65 bytes once
     /// OpenSSH adds its temporary suffix) failed every ssh host for
-    /// usernames over 15 characters on Linux and 10 on macOS, while SPEC.md
-    /// "Supported user environments" requires 20. The fallback must set
-    /// `ControlPath=none` too, or a ControlPath from the user's own ssh
-    /// config would still be used. Specified, per platform limit: the
-    /// default state directory of a 20-character Linux username and a
-    /// 17-character macOS one get a `%C` supervisor socket; a 20-character
-    /// macOS one gets none; and the argv for a directory with no socket
-    /// carries `ControlMaster=no` and `ControlPath=none`, for either shared
-    /// connection.
+    /// usernames over 15 characters on Linux and 10 on macOS, while R-6HYTC
+    /// requires 20. The fallback must set `ControlPath=none` too, or a
+    /// ControlPath from the user's own ssh config would still be used.
+    /// Specified, per platform limit: the default state directory of a
+    /// 20-character Linux username and a 17-character macOS one get a `%C`
+    /// supervisor socket; a 20-character macOS one gets none; and the argv for
+    /// a directory with no socket carries `ControlMaster=no` and
+    /// `ControlPath=none`, for either shared connection.
     #[farhelm_testtrace::test]
     fn sharing_is_used_where_the_socket_fits_and_turned_off_where_it_cannot() {
         let linux = default_state_dir("/home", 20);
@@ -840,7 +838,7 @@ mod tests {
 
     /// The default state directory for a username of `user_len` characters
     /// under `home` (`/home` on Linux, `/Users` on macOS): the path whose
-    /// length SPEC.md's username guarantee is about.
+    /// length R-6HYTC's username guarantee is about.
     fn default_state_dir(home: &str, user_len: usize) -> std::path::PathBuf {
         std::path::PathBuf::from(format!(
             "{home}/{}/.local/state/farhelm",
@@ -940,15 +938,15 @@ mod tests {
     }
 
     /// Why this matters: provisioning's socket name is one character longer
-    /// than the supervisor connection's, and SPEC.md "Supported user
-    /// environments" requires 20-character usernames to keep working, so
-    /// that character must cost provisioning alone and must never take
-    /// connection sharing away from the supervisor connection. Spec: each
-    /// purpose decides its own fit. The default state directory of a
-    /// 17-character macOS username (the supervisor's limit there) shares the
-    /// supervisor connection but runs provisioning without sharing; on Linux
-    /// the limits are 22 and 21, so 20- and 21-character usernames share both
-    /// and a 22-character one shares only the supervisor connection.
+    /// than the supervisor connection's, and R-6HYTC requires 20-character
+    /// usernames to keep working, so that character must cost provisioning
+    /// alone and must never take connection sharing away from the supervisor
+    /// connection. Spec: each purpose decides its own fit. The default state
+    /// directory of a 17-character macOS username (the supervisor's limit
+    /// there) shares the supervisor connection but runs provisioning without
+    /// sharing; on Linux the limits are 22 and 21, so 20- and 21-character
+    /// usernames share both and a 22-character one shares only the supervisor
+    /// connection.
     #[farhelm_testtrace::test]
     fn each_shared_connection_decides_its_own_socket_fit() {
         let mac_17 = default_state_dir("/Users", 17);

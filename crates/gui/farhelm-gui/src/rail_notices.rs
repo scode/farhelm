@@ -1,7 +1,7 @@
 //! The notices bell at the top of the host rail's foot, and the panel of notices about hosts and Farhelm it opens.
 //!
-//! SPEC.md, "Status" (the rail bell paragraphs and the trash cleanup notice) and "Managed checkouts" (a cleanup failure
-//! "also appears in the navigation rail's notification bell"). Ported from the old app's `list/rail_notices.rs` (the
+//! `CONTRACT/notifications-notices.md` (the rail bell, R-MQG5A onward) and R-20W3N (a trash cleanup failure appears
+//! in the rail bell). Ported from the old app's `list/rail_notices.rs` (the
 //! toggle, the panel, its actions) and `notices.rs` (the reader's read mark and Clear resolved), and the stylesheet's
 //! `.rail-notices*` and `.rail-notice*` rules, all at reference commit `24bc0580`. Here's the TLDR of the rules:
 //!
@@ -21,15 +21,15 @@
 //!   pixels wide, newest first, in the row menus' surface with their header. Focus starts on the panel itself; Tab walks
 //!   its controls as if they stood right after the bell and goes on out of it. Escape, a press outside it, the bell
 //!   again, its Close, and keyboard focus leaving it each close it (the layer manager's popover that lets Tab through
-//!   closes when focus leaves it, SPEC.md's "leaving the panel with keyboard focus"); Escape, the bell and Close return
+//!   closes when focus leaves it, R-K4XZ4's "leaving the panel with keyboard focus"); Escape, the bell and Close return
 //!   focus to the bell.
 //! - **Every close ends in one read mark.** The panel's view goes with its layer, and its release sends
 //!   `POST /api/notices/marks` marking read the unread notices the last frame drew, and nothing else, so a notice that
 //!   arrived after that frame stays unread. It is a keyless send and best effort, as the session bell's mark is: a
-//!   failure is only logged, and the bell stays loud until the panel is next closed (SPEC.md: "a failed best-effort mark
-//!   may leave it loud until another close").
+//!   failure is only logged, and the bell stays loud until the panel is next closed (R-K4XZ4: a failed best-effort mark
+//!   may leave it loud until another close).
 //! - **Clear resolved removes only the resolved notices the panel showed**, as a keyless send whose refusal the panel
-//!   shows (SPEC.md: a failed clear surfaces like any other operation). The helm pushes the change before it answers.
+//!   shows (R-0GZCQ: a failed clear surfaces like any other operation). The helm pushes the change before it answers.
 //! - **The trash cleanup notice's actions belong to the Trash.** Retry now asks the Trash for one attempt through the
 //!   dialog's own command and guards ([`TrashButton::retry`]), drawn unavailable whenever those guards refuse
 //!   ([`listing::Snapshot::retry_target`]); a refusal the Trash keeps for that checkout shows on the notice too. Open Trash
@@ -172,7 +172,7 @@ pub struct NoticesButton {
     /// The Trash, whose dialog and Retry the trash cleanup notice's actions use.
     trash: WeakEntity<TrashButton>,
     /// The host rail's expansion, the session list's, read as the bell draws: expanded, the bell is a row with its
-    /// "Notifications" label beside the glyph (SPEC.md, "Session list": expanded, "the foot controls show labels"; the
+    /// "Notifications" label beside the glyph (R-S9E1X: expanded, the rail labels all its controls; the
     /// old label's word).
     rail: Entity<Expansion>,
 }

@@ -1,19 +1,19 @@
 //! Updating a remote host: the host menu's Update and the rerun of a failed one, a row's inline `↑ Update` button, and
 //! the Hosts heading's Update all, which all send the same request.
 //!
-//! SPEC.md, "Topology" (the Update paragraphs and Update all) and "Session list" (the update button, Too new). Ported
-//! from the old app's automatic-update path in `provisioning.rs` (`prepare`'s Update arm, `planning_refusal`,
-//! `available_remote_updates`) and the update parts of `hosts.rs` (`host_update_kind`, `host_update_title`,
-//! `remote_update_available`, the inline `host-update-button`), at reference commit `24bc0580`. Here's the TLDR of its
-//! rules:
+//! `CONTRACT/hosts-provisioning.md` (the Update rules and Update all), and R-B6TC1 and R-15A3P (the update
+//! button, Too new). Ported from the old app's automatic-update path in `provisioning.rs` (`prepare`'s Update arm,
+//! `planning_refusal`, `available_remote_updates`) and the update parts of `hosts.rs` (`host_update_kind`,
+//! `host_update_title`, `remote_update_available`, the inline `host-update-button`), at reference commit `24bc0580`.
+//! Here's the TLDR of its rules:
 //!
-//! - **No confirmation.** SPEC.md: "the user's Update click ... is the authorization: no plan is shown for
-//!   confirmation." [`start`] sends the plan request (`POST /api/hosts/{id}/update` without a body, which the helm
-//!   answers 200 with a one-use plan within its host-wait bound), then from its completion the confirming request
-//!   naming that plan, which the helm accepts (202) once the run has started. Both are the operation store's work under
-//!   the host's key ([`Work::UpdateHost`]), so they go on whatever view is open, and the row reads "Updating…" while
-//!   they are out ([`super::progress`]). The run's progress and outcome are the helm's pushed host progress, which the
-//!   row shows; nothing here waits for them.
+//! - **No confirmation.** R-WXT75: "an Update click ... authorizes the update without a confirmation prompt." [`start`]
+//!   sends the plan request (`POST /api/hosts/{id}/update` without a body, which the helm answers 200 with a one-use
+//!   plan within its host-wait bound), then from its completion the confirming request naming that plan, which the helm
+//!   accepts (202) once the run has started. Both are the operation store's work under the host's key
+//!   ([`Work::UpdateHost`]), so they go on whatever view is open, and the row reads "Updating…" while they are out
+//!   ([`super::progress`]). The run's progress and outcome are the helm's pushed host progress, which the row shows;
+//!   nothing here waits for them.
 //! - **The same request everywhere.** The menu's Update and its Re-run of a failed Update, the inline button and Update
 //!   all each call [`start`] for a host whose Update is available ([`available`], the host menu's own rule): a remote
 //!   host with nothing running or in flight on it that does not run a newer Farhelm. Update all ([`start_all`]) sends it
@@ -38,7 +38,7 @@
 //!   Hosts is closed ([`super::status::failed`]), as the old app raised its attention on every failed planning or
 //!   submission, whether or not the dialog showed it.
 //! - **The inline button** ([`button`]): on a row whose host (a remote host of any kind whose Update is available, as
-//!   the old app drew it and SPEC.md says) runs an older build ("Old version", amber, optional) or an older protocol
+//!   the old app drew it and R-B6TC1 says) runs an older build ("Old version", amber, optional) or an older protocol
 //!   ("Needs update", red, required) and whose Update is available, the outlined `↑ Update` beside the phase words. Its
 //!   hover names both builds (and both protocols for a skew), says whether updating is optional or required, and that
 //!   clicking installs the helm's version ([`hover`]). Pressing it starts the Update and moves focus to the row's menu

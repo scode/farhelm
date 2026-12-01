@@ -1,6 +1,6 @@
 //! What a copy-contents click on a file link does: read the file's bytes from its host into memory, decide what they
-//! are, and put them on the clipboard, saying how it went on the status line at the top of the terminal (SPEC.md,
-//! "Terminal experience", the file-path bullet).
+//! are, and put them on the clipboard, saying how it went on the status line at the top of the terminal (R-3RJ9Q,
+//! R-NY7J3).
 //!
 //! NOTE: The contents go to the clipboard only as one of a short, explicit list of things: text (valid UTF-8 with no
 //! NUL byte, which covers source, logs with escape sequences, and SVG), or, on macOS, a raster image whose extension is
@@ -14,7 +14,7 @@
 //! ([`farhelm_helm_client::Transfers::download_bytes`]), so nothing lands in Downloads, capped at [`COPY_MAX_BYTES`].
 //! The status line follows the download's: "Copying…" while the read runs, "Copied to clipboard" (fading as a save's
 //! success does), or "Copy failed: …" until the next press. "Copied" means Farhelm handed the contents to the system
-//! clipboard; whether the system kept them is outside Farhelm's control (SPEC.md's best-effort clipboard rule, which
+//! clipboard; whether the system kept them is outside Farhelm's control (R-3FK26's best-effort clipboard rule, which
 //! includes Wayland dropping a write from an unfocused window, and an empty text being no write at all there).
 
 use farhelm_helm_client::TransferError;
@@ -224,7 +224,7 @@ impl FileLinks {
             Ok(Clip::Image(image)) => ClipboardItem::new_image(&image),
             Err(reason) => return self.copy_failed(Reason::Ours(reason), cx),
         };
-        // Best effort, as every clipboard write in the app is (SPEC.md): GPUI reports no failure to report here.
+        // Best effort, as every clipboard write in the app is (R-3FK26): GPUI reports no failure to report here.
         cx.write_to_clipboard(item);
         self.show(
             HostSentence::new(SENTENCE_ID).text("Copied to clipboard"),

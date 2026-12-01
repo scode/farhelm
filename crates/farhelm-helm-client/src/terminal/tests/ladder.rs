@@ -61,13 +61,13 @@ fn offsets(attempts: &Attempts) -> Vec<u128> {
     attempts.iter().map(|(at, _)| at.as_millis()).collect()
 }
 
-/// SPEC.md's terminal recovery is bounded retries, then periodic re-probing, visible in the terminal itself: a terminal
-/// whose helm stays unreachable must climb the approved ladder (0.5, 1, 2, 4, 8 and 15 s), then probe every 30 s
-/// without ever giving up, and tell its card about every wait and every attempt as it goes. This pins the attempts'
-/// start times exactly, the full feed of `Reconnecting` states (each wait with its delay, each attempt in flight, the
-/// count running past six into probing), and that every attempt asks for the one terminal route. Without the
-/// terminal's own ladder the attempts would follow the UI channel's 1, 2, 4, 8 s doubling; announced once per outage,
-/// the feed would hold one state.
+/// Terminal recovery is bounded retries, then periodic re-probing (R-QX3VH), visible in the terminal itself (R-X2Z4P):
+/// a terminal whose helm stays unreachable must climb the approved ladder (0.5, 1, 2, 4, 8 and 15 s), then probe every
+/// 30 s without ever giving up, and tell its card about every wait and every attempt as it goes. This pins the
+/// attempts' start times exactly, the full feed of `Reconnecting` states (each wait with its delay, each attempt in
+/// flight, the count running past six into probing), and that every attempt asks for the one terminal route. Without
+/// the terminal's own ladder the attempts would follow the UI channel's 1, 2, 4, 8 s doubling; announced once per
+/// outage, the feed would hold one state.
 #[tokio::test(start_paused = true)]
 async fn an_unreachable_terminal_climbs_the_ladder_then_probes_every_30_s() {
     let failures = (0..10)

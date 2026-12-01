@@ -172,14 +172,13 @@ fn one_recipe() -> Vec<Value> {
 
 // ---- Opening and leaving -------------------------------------------------------------------------------------------
 
-/// SPEC.md: "The editor replaces the list in place", it "opens at its top, including Back", and its answers "stay
-/// visible at the bottom of the scrolling panel, above the unchanged Close footer". The answers are pinned in the
-/// dialog's footer region, not in the scrolling body, or a long form would push Save out of view. Specified: the list
-/// offers New recipe and an Edit per row; New recipe replaces the list with the editor titled "New recipe", focus on
-/// Back; opening sends the credential catalog's read and nothing else; Cancel and Save are drawn inside the dialog's
-/// pinned footer with Close; Back with a typed name, then Discard in the question it asks,
-/// sends nothing (no save, and no read of the recipes: they are pushed), closes the editor, shows the list and puts
-/// focus on New recipe.
+/// R-H6N07: "The editor replaces the list in place"; R-VZESP: it opens at its top with Back beside the title, and its
+/// actions sit in the pinned footer next to Close. The answers are pinned in the dialog's footer region, not in the
+/// scrolling body, or a long form would push Save out of view. Specified: the list offers New recipe and an Edit per
+/// row; New recipe replaces the list with the editor titled "New recipe", focus on Back; opening sends the credential
+/// catalog's read and nothing else; Cancel and Save are drawn inside the dialog's pinned footer with Close; Back with a
+/// typed name, then Discard in the question it asks, sends nothing (no save, and no read of the recipes: they are
+/// pushed), closes the editor, shows the list and puts focus on New recipe.
 #[gpui::test]
 fn new_recipe_opens_the_editor_in_place_and_back_returns_to_the_list(cx: &mut TestAppContext) {
     let (mut helm, cx) = show(cx, one_recipe());
@@ -334,7 +333,7 @@ fn while_a_save_is_out_the_form_takes_no_edit(cx: &mut TestAppContext) {
     assert_eq!(available(cx, "recipe-base-Your image"), Some(true));
 }
 
-/// SPEC.md: "In Settings the editor opens at its top, including Back". The editor replaces a list the user may have
+/// R-VZESP: "In Settings the recipe editor opens at its top", with Back. The editor replaces a list the user may have
 /// scrolled, and the dialog's body keeps its scroll offset across that swap, so only the editor's own opening can bring
 /// its top back into view; with a short list the rule holds trivially, which is why the old spec seeded enough recipes
 /// to scroll first. Scroll the list with New recipe still visible, then open the editor from the New recipe button.
@@ -472,8 +471,8 @@ fn edit_then_save_sends_the_recipes_credential_choices_back_unchanged(cx: &mut T
     );
 }
 
-/// SPEC.md: a recipe's name "never changes: hosts refer to their recipe by name, and renaming means creating a new
-/// recipe". A Name field that took edits would show a name the update ignores, or a draft that never matches its
+/// R-M101V: a recipe's name "never changes; renaming means creating a new recipe" (hosts refer to their recipe by
+/// name). A Name field that took edits would show a name the update ignores, or a draft that never matches its
 /// baseline. Specified: Edit shows the saved name; typing into Name changes neither the field nor the draft, also after
 /// a refused save has unlocked the form again; Save goes to the saved name's route.
 #[gpui::test]
@@ -498,7 +497,7 @@ fn a_saved_recipes_name_is_fixed(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md: a failed save keeps the draft and shows the reason, here beside the pinned answers. The refusal shares the
+/// R-68T9A: a failed save keeps the draft and shows the reason, here beside the pinned answers. The refusal shares the
 /// recipe's operation key with the row's build, whose refusal the row draws under its build button; one the editor
 /// already showed must leave the key, or it would come back under the row as a build refusal once the editor closed.
 /// Specified: a refused update shows the helm's words as the editor's error and keeps the edited disk size; the key
@@ -673,7 +672,7 @@ fn tunnel_rows_are_added_and_removed_by_row(cx: &mut TestAppContext) {
 
 // ---- Switching sections --------------------------------------------------------------------------------------------
 
-/// SPEC.md: "Switching Settings sections hides those actions with the editor", and switching sections preserves
+/// R-VZESP: "Switching Settings sections hides the editor and its actions", and switching sections preserves
 /// unsaved fields. Pinned in the dialog's footer, the answers would otherwise stay under another section, where Save
 /// would save a form nobody sees. Specified: with an editor open and a name typed, showing Sessions draws neither Save
 /// nor Cancel and keeps the Close row; showing Recipes again reads nothing and draws the editor with its answers and

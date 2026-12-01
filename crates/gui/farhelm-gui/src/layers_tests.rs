@@ -8,7 +8,7 @@
 //! root view wired as the app's), drives it through simulated keys and clicks, so key bindings resolve as they do in
 //! the app, and runs the harness's invariant checks after every step. The test of a session as a subject also serves
 //! the helm client's fake, so the listings that do or do not prove the session gone are the ones the test pushes. The
-//! rules come from SPEC.md, "Keyboard focus", and SPEC_impl.md, "Overlays".
+//! rules come from `CONTRACT/keyboard-focus.md` and `crates/gui/farhelm-gui/src/layers/CONTRACT.md`.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -37,10 +37,10 @@ use crate::test_support::{
 
 // ---- Layers: a dialog is modal --------------------------------------------------------------------------------------
 
-/// A dialog is modal: a click on the page behind it does nothing, because the veil takes it. And in a dialog SPEC.md
+/// A dialog is modal: a click on the page behind it does nothing, because the veil takes it. And in a dialog R-K8WN2
 /// lists as keeping focus (the launcher, the Stop, Restart, Replace and Delete questions), a click on its empty space
-/// keeps focus on the control in use (SPEC.md, "Opening and closing"). So does a right press there: GPUI's own
-/// focus-on-press takes a press of any mouse button, and once focused the dialog's container on a right press.
+/// keeps focus on the control in use. So does a right press there: GPUI's own focus-on-press takes a press of any mouse
+/// button, and once focused the dialog's container on a right press.
 #[gpui::test]
 fn the_page_behind_a_dialog_takes_no_clicks_and_empty_space_keeps_focus(cx: &mut TestAppContext) {
     let clicks = Rc::new(Cell::new(0));
@@ -92,9 +92,9 @@ fn the_page_behind_a_dialog_takes_no_clicks_and_empty_space_keeps_focus(cx: &mut
     );
 }
 
-/// A dialog SPEC.md does not list as keeping focus on an empty-space click (Rename, say) moves focus to the dialog
+/// A dialog R-K8WN2 does not list as keeping focus on an empty-space click (Rename, say) moves focus to the dialog
 /// itself on such a click, as a click on a web dialog's background did, and Enter then presses its main action
-/// (SPEC.md, "Opening and closing"; label text counts as empty space, since labels are not selectable). The rule is per
+/// (R-JM7S7; label text counts as empty space, since labels are not selectable). The rule is per
 /// dialog: the test above covers a dialog that keeps focus, this one a dialog that does not.
 #[gpui::test]
 fn a_dialog_without_the_rule_takes_focus_on_an_empty_space_click(cx: &mut TestAppContext) {
@@ -235,8 +235,8 @@ fn a_dialog_that_may_not_be_dismissed_ignores_escape(cx: &mut TestAppContext) {
     );
 }
 
-/// Enter while the dialog itself, rather than one of its controls, has focus presses its enabled main action (SPEC.md,
-/// "Opening and closing"); a held Enter does not.
+/// Enter while the dialog itself, rather than one of its controls, has focus presses its enabled main action (R-JM7S7);
+/// a held Enter does not.
 #[gpui::test]
 fn enter_on_the_dialog_itself_presses_its_main_action(cx: &mut TestAppContext) {
     let cx = open(cx, |_, _| div().into_any_element());
@@ -324,8 +324,8 @@ fn a_layer_does_not_open_once_the_user_moved_on(cx: &mut TestAppContext) {
 
 // ---- Layers: subjects, anchors, popovers -----------------------------------------------------------------------------
 
-/// A dialog closes when the thing it is about is gone, even though nobody closed it (SPEC.md: each goes away "when the
-/// thing it is about is gone"), and focus leaves with it.
+/// A dialog closes when the thing it is about is gone, even though nobody closed it (R-2805S: nothing closes it "except
+/// when the thing it is about is gone"), and focus leaves with it.
 #[gpui::test]
 fn a_dialog_closes_when_its_subject_is_gone(cx: &mut TestAppContext) {
     let cx = open(cx, |_, _| div().into_any_element());
@@ -373,7 +373,7 @@ fn a_dialog_closes_when_its_subject_is_gone(cx: &mut TestAppContext) {
 }
 
 /// A popover is anchored to an element, not to coordinates: when the element moves, the popover is drawn below it in
-/// the same frame; when the element is no longer drawn, the popover closes (SPEC_impl.md, "Overlays"). A press outside
+/// the same frame; when the element is no longer drawn, the popover closes (R-MRDFC). A press outside
 /// closes it, but a press on its own anchor is left to the anchor, so a toggle cannot close and reopen it in one click.
 #[gpui::test]
 fn a_popover_follows_its_anchor_and_closes_when_the_anchor_is_gone(cx: &mut TestAppContext) {
@@ -467,7 +467,7 @@ fn escape_closes_a_menu_over_a_dialog_and_leaves_the_dialog(cx: &mut TestAppCont
     assert!(focused(cx, &only), "focus went back into the dialog");
 }
 
-/// SPEC.md: "Inside a dialog or menu, focus stays inside." With a menu open over the page, Tab and Shift+Tab move
+/// R-KR9GC: "Inside a dialog or menu focus stays inside." With a menu open over the page, Tab and Shift+Tab move
 /// between the menu's items and never out to the page behind it, which would leave the menu open with nothing of it
 /// focused.
 #[gpui::test]
@@ -518,10 +518,10 @@ fn tab_stays_inside_an_open_menu(cx: &mut TestAppContext) {
 struct Source(String);
 
 /// Opening and closing a layer redraws the root that draws the overlay, never a cached view under it: the layer stack
-/// notifies only the root (SPEC_impl.md, "The store, and how views redraw"). A cached view on the page is the witness: a
+/// notifies only the root (R-KDK16). A cached view on the page is the witness: a
 /// whole-window refresh would re-render it.
 ///
-/// A focus move refreshes the whole window in GPUI whatever the layer manager does (SPEC_impl.md's cookbook), so the
+/// A focus move refreshes the whole window in GPUI whatever the layer manager does (R-J71VR), so the
 /// dialog here starts on the page control that already has focus: opening and closing it then moves no focus, and any
 /// redraw of the cached view could only come from the layer stack. (Focus outside an open dialog breaks the focus
 /// invariant, so this one step is not checked; the invariant holds again once the dialog is closed.)
@@ -941,8 +941,8 @@ fn a_guarded_dialog_refuses_an_outside_press(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md asks a question when the user leaves an editor with an edited draft ("Leaving asks Keep editing, Discard, or
-/// Save in that reading order", and "starts with focus on Save"), so a dismissal must be able to keep the editor open
+/// R-W310D asks a question when the user leaves an editor with an edited draft ("Leaving the editor asks Keep editing,
+/// Discard or Save", and "focus starts on Save"), so a dismissal must be able to keep the editor open
 /// and ask, then leave the closing to the answer. A yes-or-no guard cannot say that, and an editor asking from its own
 /// key handler would miss Escape while the dialog itself holds focus.
 ///
@@ -1211,9 +1211,9 @@ fn a_popover_beside_an_anchor_near_the_edges_is_kept_inside_and_never_flips(
 // helpers, since no test window reports client decorations: on the test platform the content area is the whole
 // window, which the window tests above cannot tell from it.
 
-/// Why this matters: SPEC.md accepts a click on a terminal link only while its destination display is wholly inside
+/// Why this matters: R-7RPY1 accepts a click on a terminal link only while its destination display is wholly inside
 /// the page. A wide display near the right edge, clamped to the whole window, ended about 21 pixels into the frame GPUI
-/// Kit draws around a Linux window, outside the page, so SPEC.md has its click refused; the click check measured
+/// Kit draws around a Linux window, outside the page, so R-7RPY1 has its click refused; the click check measured
 /// against the window and let it through. The layer manager's owner decided on 2026-11-16 that every popover is kept
 /// inside the window's content area, as dialogs and tooltips already were.
 ///
@@ -1325,7 +1325,7 @@ fn a_submenu_near_the_right_edge_opens_to_the_left_of_its_trigger() {
 
 /// Why this matters: a context menu opened by a right press opens where the user pressed, whatever its anchor (the
 /// row's ⋯ button, which only decides when it closes), and a press near the page's right or bottom edge must still
-/// leave the whole menu inside the page (SPEC.md, "Session list": "at the pointer, kept inside the window").
+/// leave the whole menu inside the page (R-0R196: "at the pointer, inside the window").
 ///
 /// Specification, in [`linux_content_area`] (right edge 1621, bottom edge 1055): a 246 by 300 menu at a press at
 /// 300, 400 has its top-left corner there, far from its anchor at 1500, 300; at a press at 1500, 1000 it is shifted
@@ -1719,9 +1719,9 @@ fn open_passing(cx: &mut VisualTestContext, anchor: Anchor, presses: &Rc<Cell<us
     }
 }
 
-/// Why this matters: SPEC.md has the drag-copy notice pointer-transparent apart from its ×, so a press on its words is
+/// Why this matters: R-CVZHA has the drag-copy notice pointer-transparent apart from its ×, so a press on its words is
 /// the terminal's next press. An ordinary popover's card takes the pointer from what it covers and closes on a press
-/// outside it; a notice that did either would block the program under it for 30 seconds, or go on presses SPEC.md
+/// outside it; a notice that did either would block the program under it for 30 seconds, or go on presses R-CVZHA
 /// does not list. Its × must still be its own, or dismissing it would also click the program.
 ///
 /// Spec: with a popover that lets the pointer through drawn over a page element that takes focus on a press, a hover,
@@ -1857,7 +1857,7 @@ fn a_dialog_opened_over_a_popover_that_lets_the_pointer_through_covers_it(cx: &m
     assert!(is_open(cx, dialog) && is_open(cx, id), "and nothing closed");
 }
 
-/// Why this matters: SPEC.md lists exactly what closes the drag-copy notice (its time, its ×, the next press in its
+/// Why this matters: R-CVZHA lists exactly what closes the drag-copy notice (its time, its ×, the next press in its
 /// terminal), and Escape is not on it. Escape goes to the topmost layer the user answers; counted as that layer, a
 /// popover that lets the pointer through would close on an Escape meant for something else, and take it from whatever
 /// should have had it.
@@ -2319,7 +2319,7 @@ impl PillPage {
     }
 }
 
-/// Why this matters: SPEC.md's tunnel list ("Tab follows its ordinary controls and leaving the list closes it without
+/// Why this matters: R-Z7T07's tunnel list ("Tab moves through its controls, and leaving the list closes it without
 /// reclaiming focus") is a list of ordinary controls in the page's Tab order, not a menu that keeps Tab in. GPUI orders
 /// Tab by paint order and paints every overlay after the page, so without the coordinator's splice Tab from the list's
 /// last control would wrap to the window's first control and Shift+Tab from its first would land on the page's last,
@@ -2382,10 +2382,10 @@ fn tab_and_shift_tab_walk_a_list_that_lets_tab_through_in_page_order(cx: &mut Te
     assert!(!is_open(cx, list), "and focus leaving the list closed it");
 }
 
-/// Why this matters: SPEC.md, "Escape closes the list and returns focus to the pill", and on macOS the click that
-/// opened the list left the pill unfocused, so only the name the opener gave brings focus back there. A guard rather
-/// than a test of the Tab-through change: Escape's return to a named control predates it, and this keeps the close
-/// that returns no focus (focus leaving the list) from taking Escape's return with it.
+/// Why this matters: R-Z7T07, "Escape closes the tunnel list and returns focus to the pill", and on macOS the click
+/// that opened the list left the pill unfocused, so only the name the opener gave brings focus back there. A guard
+/// rather than a test of the Tab-through change: Escape's return to a named control predates it, and this keeps the
+/// close that returns no focus (focus leaving the list) from taking Escape's return with it.
 ///
 /// Specified: from any control of a list that lets Tab through, Escape closes it and focus goes to the pill its opener
 /// named.
@@ -2403,7 +2403,7 @@ fn escape_closes_a_list_that_lets_tab_through_and_returns_focus_to_the_pill(
     assert!(focused(cx, &page.pill), "and returned focus to the pill");
 }
 
-/// Why this matters: SPEC.md's "leaving the list closes it without reclaiming focus" covers the pointer too. A menu
+/// Why this matters: R-Z7T07's "leaving the list closes it without reclaiming focus" covers the pointer too. A menu
 /// closed by an outside press returns focus to its opener; this list must not, or a click on another control (or, on
 /// macOS, where a click focuses no button, a click anywhere) would put focus back on the pill instead of where the user
 /// went.
@@ -2479,7 +2479,7 @@ fn a_press_elsewhere_closes_a_list_that_lets_tab_through_without_reclaiming_focu
     );
 }
 
-/// Why this matters: closing one tunnel takes its row, and the close button that held focus, out of the list. SPEC.md:
+/// Why this matters: closing one tunnel takes its row, and the close button that held focus, out of the list. R-KR9GC:
 /// "When the focused control goes away, focus moves to the closest remaining control". The focus coordinator's recovery
 /// does that for any layer that holds focus, but GPUI reports the lost focus as focus leaving the list, so the rule that
 /// closes the list on leaving must see where recovery put focus rather than the report.
@@ -2889,9 +2889,9 @@ fn closing_a_layer_that_takes_focus_closes_what_was_opened_over_it(cx: &mut Test
     );
 }
 
-/// Why this matters: a reset of the connection to the helm closes every layer (SPEC.md, "Losing the connection to the
-/// helm"), and a dialog left behind would keep its veil over the inert window. The reset must not reach the layers
-/// through a close of the bottom one: when that is a popover that never takes focus, it closes alone.
+/// Why this matters: a reset of the connection to the helm closes every layer (R-KD04V), and a dialog left behind would
+/// keep its veil over the inert window. The reset must not reach the layers through a close of the bottom one: when
+/// that is a popover that never takes focus, it closes alone.
 ///
 /// Specified: a reset with a dialog open over a popover that never takes focus closes both, and focus returns to the
 /// page control the dialog was opened from.
@@ -2916,7 +2916,7 @@ fn a_reset_closes_a_dialog_over_a_popover_that_never_takes_focus(cx: &mut TestAp
 // ---- Layers: a session as a subject ----------------------------------------------------------------------------------
 
 /// Why this matters: a Delete question about a session must close when that session is deleted from the command line or
-/// by an agent (SPEC.md: a layer goes away "when the thing it is about is gone"), but a session missing from one pushed
+/// by an agent (R-2805S: a layer closes "when the thing it is about is gone"), but a session missing from one pushed
 /// listing is not always gone: the helm cuts long lists at its cap, a filter hides rows, and a failed read lists
 /// nothing. A question that closed on those would vanish under the user's pointer on a passing read error. The rule is
 /// the one the selected session's survivor uses, so the two can never disagree about the same session.
@@ -3054,8 +3054,8 @@ fn hover_item(id: &'static str, focus: &FocusHandle) -> impl IntoElement + use<>
         .child(button(id, focus))
 }
 
-/// Why this matters: SPEC.md has menus use their own arrow keys and "A menu has one highlight. Whichever moved last,
-/// the pointer or the keys, sets it". The old menus walked every item with the arrows and wrapped at both ends
+/// Why this matters: R-W4PPP has menus use their own arrow keys and R-9GM3R says "A menu has one highlight, set by
+/// whichever moved last (pointer or keys)". The old menus walked every item with the arrows and wrapped at both ends
 /// (`sidebar.spec.ts` at reference commit `24bc0580`). Tab is no substitute: on a Mac with Keyboard navigation off it
 /// skips buttons, and every menu item is one.
 ///
@@ -3217,7 +3217,7 @@ fn pill_shown(cx: &mut VisualTestContext, id: PillId) -> bool {
     cx.update(|window, cx| layers::pill_shown(id, window, cx))
 }
 
-/// Why this matters: SPEC.md puts the quick-launch sequence pill centered over its area, and at the bottom of the main
+/// Why this matters: R-CST41 puts the quick-launch sequence pill centered over its area, and at the bottom of the main
 /// area while the launcher is open, so it does not cover the launcher. The feature moves it between the two by showing
 /// it again, so showing must replace rather than add a second pill. The area it sits over resizes with the sidebar
 /// and the window, and the pill must stay centered in the frame that draws the new size, not a frame later. And like a
@@ -3309,7 +3309,7 @@ fn the_pill_sits_centered_over_its_anchor_or_on_its_bottom_edge(cx: &mut TestApp
     );
 }
 
-/// Why this matters: SPEC.md says neither the sequence pill nor its list takes focus or pointer input, and the old pill
+/// Why this matters: R-CST41 says neither the sequence pill nor its list takes focus or pointer input, and the old pill
 /// was `pointer-events: none` over the terminal: a click on it must reach the terminal or control under it (where the
 /// sequence's own rules cancel it), and the keys must stay where the user is. A pill that counted as a layer would
 /// also stop the shortcuts that refuse while anything is open, trap Tab, or swallow Escape.
@@ -3449,7 +3449,7 @@ impl Render for ProbePill {
 }
 
 /// Why this matters: the pill exists so the sequence pill stays in view above the launcher's veil (the old one at
-/// z-index 50 over the launcher's backdrop at 40); drawn under the veil it would be dimmed and, for SPEC.md, missing.
+/// z-index 50 over the launcher's backdrop at 40); drawn under the veil it would be dimmed and, for R-CST41, missing.
 /// The approval cards sit under it, as the old ones did at z-index 45, and the launch pill under them, as the old launch
 /// pills sat at 40 over the launcher's backdrop (the old z-index ladder at `.header-confirm`): drawn under a dialog's
 /// veil the progress pill would vanish, over the cards it would cover a waiting agent's answer buttons, and over the
@@ -3545,7 +3545,7 @@ fn the_pills_are_drawn_above_every_layer_in_the_old_order_and_under_the_tooltip(
 }
 
 /// Why this matters: the pill's feature takes it down when the sequence ends, and a reset retires the UI session that
-/// feature lives in, so nothing would be left to take it down: SPEC.md has everything from before a reset start over,
+/// feature lives in, so nothing would be left to take it down: R-KD04V has everything from before a reset start over,
 /// and a pill left over the inert window would show a sequence that no longer exists. And a feature hiding its own
 /// pill must not take down a pill shown after it, as no opener closes a layer it did not open.
 ///
@@ -3628,9 +3628,9 @@ fn shown_launch(cx: &mut VisualTestContext, selector: &'static str) -> PillId {
     }
 }
 
-/// Why this matters: SPEC.md's launch progress pill (and the "Started" report after it) and the quick-launch sequence
-/// pill can be up at the same time, and each feature takes down only its own. With one slot, a sequence armed while a
-/// launch pill shows (the "Started" report, say) would wipe it.
+/// Why this matters: R-E733N's launch progress pill (and R-KYPFG's "Started" report after it) and the quick-launch
+/// sequence pill can be up at the same time, and each feature takes down only its own. With one slot, a sequence armed
+/// while a launch pill shows (the "Started" report, say) would wipe it.
 ///
 /// Specified: a launch pill and a pill show together; showing a launch pill again replaces only the launch pill, and
 /// showing a pill again replaces only the pill; hiding either leaves the other drawn, and hiding a replaced launch
@@ -4248,7 +4248,7 @@ fn other_and_save(cx: &mut VisualTestContext) -> (LayerId, FocusHandle) {
     (id, save)
 }
 
-/// Why this matters: SPEC.md's tunnel warning can be asked from an approval card (its Tunnel and open), and the old app
+/// Why this matters: R-NM54E's tunnel warning can be asked from an approval card (its Tunnel and open), and the old app
 /// drew the warning above the cards whatever opened it (z-index 50 over their 45); drawn under them, the card that
 /// asked can cover the warning answering it. Every other dialog stays under the cards, which "remain usable" over it,
 /// and the raise must go with the layer that asked for it.
@@ -4328,7 +4328,7 @@ fn a_raised_layers_box_is_drawn_above_the_cards_and_an_ordinary_dialog_under_the
     );
 }
 
-/// Why this matters: SPEC.md has independent agent approval cards "remain usable" while any modal dialog is open, the
+/// Why this matters: R-1Q5TH has independent agent approval cards "stay usable" while any modal dialog is open, the
 /// raised tunnel warning included (the foundations owner's decision of 2026-11-15, over the old warning's backdrop,
 /// which blocked them). Only the warning's box goes above the cards; were its veil raised with it, every other agent's
 /// card would wait on the warning. The veil is still drawn, on its own under the cards, and is all that keeps the page
@@ -4399,7 +4399,7 @@ fn card_scene(
     (cx, scene, card)
 }
 
-/// Why this matters: SPEC.md, "Nothing closes a dialog, menu, popup list or confirmation that it did not open". A close
+/// Why this matters: R-2805S, "Nothing closes a dialog, menu, popup list or confirmation it did not open". A close
 /// takes the layer's descendants, however deep (a question a dialog asked must not outlive the dialog), and nothing
 /// else: what an approval card opened over the dialog (its tunnel warning) stays when the dialog's owner closes it on a
 /// data change (the bulk Stop question once its targets are gone). The warning is raised above the approval region,

@@ -1,12 +1,12 @@
 //! The recovery card stands in for the open session's terminals when its agent was interrupted or its terminal
 //! is missing. Both cases use the same lifecycle controls, with an explanation specific to the row.
 //!
-//! SPEC.md, "Durability and resume": "Opening an interrupted session shows a centered neutral card in the empty terminal
-//! area explaining that a host reboot or a Farhelm update ended the agent and that it needs an intentional restart. The
-//! card offers Restart when the session can resume its conversation (see Lifecycle operations), and Replace, which
-//! starts a fresh session under the same settings and keeps its inline destructive confirmation; a session that cannot
-//! resume offers only Replace and says why." Ported from the old app's `.interrupted-card` (`session_view.rs` and
-//! `app.css` at the reference commit). Here's the TLDR of the rules:
+//! R-2DFP2: "Opening an interrupted session shows a centered neutral card in the empty terminal area explaining that a
+//! host reboot or a Farhelm update ended the agent and that it needs an intentional restart. ... The card offers
+//! Restart when the session can resume its conversation (R-3XDE5), and Replace, which starts a fresh session under the
+//! same settings and keeps its inline destructive confirmation. A session that cannot resume offers only Replace and
+//! says why". Ported from the old app's `.interrupted-card` (`session_view.rs` and `app.css` at the reference commit).
+//! Here's the TLDR of the rules:
 //!
 //! - **When.** The card takes a reachable session whose row says Interrupted or whose supervisor reports no agent
 //!   terminal ([`shows`]), unless a Restart has just brought it back (below). An unreachable host has its own card,
@@ -35,23 +35,23 @@
 //!   open (`session_list::menu::launcher_wait`: a pending launch as well as a host change), as the row's and the
 //!   header's Replace with do, saying why in its hover help.
 //! - **While it asks.** The card's open Replace question is a lifecycle confirmation like any other, so it refuses the
-//!   session's other lifecycle actions (SPEC.md: "an open lifecycle confirmation or a pending request refuses another
-//!   lifecycle action"): the header's, the row menu's and the card's own Restart. It is inline, so a press elsewhere
-//!   does not close it as it closes the row's and the header's anchored questions; they have to refuse on their own.
-//!   So the question is kept here, under the UI session and the session it was asked for, rather than by the pane
-//!   alone, and [`asks`] is the fact `session_list::menu::refused` reads with only `&App`. The fact goes when the
-//!   question closes by any path: an answer (Escape is Cancel) closes it, which [`asks`] reads from the prompt itself,
-//!   and the pane drops it unanswered ([`drop_question`]) whenever the selection moves (the session deleted elsewhere
-//!   included) and whenever the card does not show: the session recovered, or its host dropped away, which hides the
-//!   card and with it the question. A card that shows again starts with no question, as the old card's did. A reset
-//!   makes a new UI session, under which nothing kept earlier is read.
+//!   session's other lifecycle actions (R-DEXZZ: "While a session has an open lifecycle confirmation or pending
+//!   request, another lifecycle action ... on it is refused"): the header's, the row menu's and the card's own Restart.
+//!   It is inline, so a press elsewhere does not close it as it closes the row's and the header's anchored questions;
+//!   they have to refuse on their own. So the question is kept here, under the UI session and the session it was asked
+//!   for, rather than by the pane alone, and [`asks`] is the fact `session_list::menu::refused` reads with only `&App`.
+//!   The fact goes when the question closes by any path: an answer (Escape is Cancel) closes it, which [`asks`] reads
+//!   from the prompt itself, and the pane drops it unanswered ([`drop_question`]) whenever the selection moves (the
+//!   session deleted elsewhere included) and whenever the card does not show: the session recovered, or its host
+//!   dropped away, which hides the card and with it the question. A card that shows again starts with no question, as
+//!   the old card's did. A reset makes a new UI session, under which nothing kept earlier is read.
 //! - **The lines move in.** While the card shows, a long Restart's or Replace's wait, the session's refusal or notice,
 //!   and the YOLO question its Replace met are drawn in the card and not below the top row, so nothing shows twice; the
 //!   wait line is the one copy announced, as the header's is otherwise.
-//! - **Focus.** The card is home while it shows (SPEC.md, "Where focus rests": focus rests "on a stopped session's card
+//! - **Focus.** The card is home while it shows (R-KE5VJ: focus rests "on a stopped session's card
 //!   when the selected session has stopped"; the migration's orchestrator decided on 2026-11-14 that the stopped
 //!   session's card is this one): a tab stop with nothing bound to Enter, so typing already under way cannot restart
-//!   anything, with Restart and Replace the next stops after it. The old card was never a stop; SPEC.md's rule was
+//!   anything, with Restart and Replace the next stops after it. The old card was never a stop; R-KE5VJ was
 //!   written after the old app. It is the component layer's focus stop (`components::focus_stop`) on a handle the pane
 //!   keeps, so the pane can make it home before its first frame. It has no hover help: a tooltip over the whole card
 //!   would cover the explanation it is there to show.
@@ -133,7 +133,7 @@ pub(crate) fn reachable(key: &str, cx: &App) -> bool {
 
 /// Whether the current UI session's store shows that there are no sessions at all ([`session_list::empty_fleet`]: an
 /// available, complete, unfiltered listing with no rows). That is also the proof the pane needs to make Start a
-/// session home (SPEC.md, "Where focus rests"). Keep it beside [`Follow`] so the pane and its follower use the same
+/// session home (R-R9CNH). Keep it beside [`Follow`] so the pane and its follower use the same
 /// evidence.
 pub(super) fn empty_fleet(cx: &App) -> bool {
     session::current_store(cx)
@@ -584,7 +584,7 @@ pub(crate) fn draw(
 
 /// The card sends Restart without stop consent. Its missing terminal gives the card no live process to ask about.
 /// The supervisor still checks for a live run, including a terminal published since the row was drawn. Failed cleanup
-/// of a legacy terminal can leave an untracked agent alive, the exception in SPEC.md under Terminal experience.
+/// of a legacy terminal can leave an untracked agent alive, the exception R-7DM9B accepts.
 /// The shown row supplies the guard while the current row still offers Restart on this card.
 fn restart_from_card(snapshot: Option<&ShownAction<menu::Actionable>>, cx: &mut App) {
     use session_list::environment::{self, Environment};

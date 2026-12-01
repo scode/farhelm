@@ -362,8 +362,8 @@ fn a_click_chooses_an_option_and_an_unavailable_one_cannot_be_chosen(cx: &mut Te
 }
 
 /// Why this matters: on macOS with Keyboard navigation off (the system default) Tab reaches text fields and pop-ups
-/// only, and a select is a pop-up: WebKit kept it in Tab's order there while skipping buttons (SPEC.md, "Keyboard
-/// focus"). A select given the button rule would be unreachable from the keyboard for most Mac users.
+/// only, and a select is a pop-up: WebKit kept it in Tab's order there while skipping buttons (R-HHRNV). A select given
+/// the button rule would be unreachable from the keyboard for most Mac users.
 ///
 /// Specified: with Tab reaching text fields and pop-ups only, Tab from nothing focused passes the button before the
 /// select and lands on the select.
@@ -461,7 +461,7 @@ fn open_marked(cx: &mut TestAppContext) -> &mut VisualTestContext {
     })
 }
 
-/// Why this matters: SPEC.md's New sandbox "lists recipes with a cube mark", and the closed control shows the chosen
+/// Why this matters: R-X40DV's New sandbox "lists recipes with a cube mark", and the closed control shows the chosen
 /// option, so a mark drawn only in the list would vanish once chosen, while one that stayed after choosing an unmarked
 /// option would mislabel it; an unmarked option must stay unmarked, or every option would look like a sandbox's.
 ///
@@ -687,11 +687,11 @@ impl Render for PickerPanel {
     }
 }
 
-/// Why this matters: SPEC.md has a click on the empty space of a dialog that does not keep focus on the control in use
-/// (Rename, say) focus the dialog itself, so Enter then presses its main action. With a select's list open inside the
-/// dialog, the same click first closes the list, which hands focus back to the select; the dialog then saw focus had
-/// moved during the press, took that for the click landing in a control, and left focus on the select, so the click
-/// acted as a click on the select. A press on empty space must mean the same with or without a list open.
+/// Why this matters: R-K8WN2 and R-JM7S7 have a click on the empty space of a dialog that does not keep focus on the
+/// control in use (Rename, say) focus the dialog itself, so Enter then presses its main action. With a select's list
+/// open inside the dialog, the same click first closes the list, which hands focus back to the select; the dialog then
+/// saw focus had moved during the press, took that for the click landing in a control, and left focus on the select, so
+/// the click acted as a click on the select. A press on empty space must mean the same with or without a list open.
 ///
 /// Specified: in a dialog whose empty space takes focus, a click on its empty space with nothing open focuses the
 /// dialog (the premise); with the select's list opened by a click on the select, a click on the same spot closes the
@@ -761,7 +761,7 @@ fn a_click_on_a_dialogs_empty_space_with_a_select_list_open_focuses_the_dialog(
 }
 
 /// Why this matters: Enter on the launcher's closed effort, agent-type and host selects launched with the value shown
-/// (SPEC.md: "Enter on the closed host picker, agent-type or effort dropdown ... launches with the values shown"),
+/// (R-YPHS5: "Enter on the closed host picker, agent-type or effort dropdown ... launches with the values shown"),
 /// while a choice made in the open list only chose, as the native pop-up's own Enter did. A list whose choosing Enter
 /// also launched would start a session before the user finished choosing.
 ///

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Capture the GPUI app's scenes from the current tree and lay them out next to the old app's reference screenshots.
 
-The GPUI port copies the old app's look (SPEC_impl.md, "GUI architecture": port, not redesign), so every area checks its
-screens side by side with the old app's pictures, which live outside the repository (the migration's reference set, a
-directory holding `scenes.json` and `old-app/`). This script makes that comparison one browsable page instead of a
-folder of files to open by hand. Its output never enters the repository: captured screenshots are not committed on
-main (`.agents/docs-media.md`).
+The GPUI port copies the old app's look (port, not redesign: `spec-lore/crates/gui/farhelm-gui/HISTORY.md`), so every
+area checks its screens side by side with the old app's pictures, which live outside the repository (the migration's
+reference set, a directory holding `scenes.json` and `old-app/`). This script makes that comparison one browsable page
+instead of a folder of files to open by hand. Its output never enters the repository: captured screenshots are not
+committed on main (`.agents/docs-media.md`).
 
     scripts/gui-screenshot-batch.py capture OUT_DIR [--no-build] [--lock FILE]
     scripts/gui-screenshot-batch.py page OUT_DIR --reference REF_DIR [--touched ID,...] [--copy-references]

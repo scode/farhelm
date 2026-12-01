@@ -573,7 +573,7 @@ fn leaving_with_unsaved_changes_asks_and_discard_goes_where_it_was_asked(cx: &mu
     assert!(helm.commands().is_empty(), "nothing was saved");
 }
 
-/// SPEC.md, "Settings": waiting for the helm's round trip is accepted, so a close of Add host while its embedded
+/// R-32JTB: waiting for the helm's round trip is accepted, so a close of Add host while its embedded
 /// recipe editor's save is out neither asks over the draft being saved nor closes over it. Specified: with a typed name
 /// and Save out, Escape keeps Add host open with no question and sends nothing more; the done answer returns to the
 /// form with the new recipe chosen, Add host still open.
@@ -1124,7 +1124,7 @@ fn a_refused_creation_reopens_add_host_with_the_fields_and_the_helms_words(
     assert!(helm.commands().is_empty(), "the account is not read again");
 }
 
-/// Why this matters: SPEC.md, "Keyboard focus": once the user has moved on, a result opens no dialog, and a refused
+/// Why this matters: R-V4P1S: once the user has moved on, a result opens no dialog, and a refused
 /// new host has no row, so the Hosts panel says it, as it does for a refused SSH setup.
 ///
 /// Specified: after Create sandbox, a key press, then a 409, nothing opens and the panel's line reads "Add host: "

@@ -516,8 +516,8 @@ impl Emulator {
     /// `max_bytes` by leaving out the oldest history.
     ///
     /// A restart runs a new program in a new host, which keeps the old
-    /// terminal's scrollback but not its last frame (SPEC.md, "Lifecycle
-    /// operations"); the new host starts from this blob as its initial
+    /// terminal's scrollback but not its last frame (R-TK73X, R-YHMHC); the
+    /// new host starts from this blob as its initial
     /// snapshot. It works at any boundary, since it keeps nothing of the
     /// parser.
     pub fn history_seed(&self, max_bytes: usize) -> Snapshot {

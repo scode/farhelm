@@ -246,7 +246,7 @@ fn escape_and_both_close_controls_return_focus_to_the_toggle(cx: &mut TestAppCon
     drop(helm);
 }
 
-/// Why this matters: a dialog about a host that is gone would save into nothing, and SPEC.md has a dialog go away when
+/// Why this matters: a dialog about a host that is gone would save into nothing, and R-2805S has a dialog go away when
 /// the thing it is about is gone (the old dialog closed when its host disappeared, `provisioning.spec.ts`). A failed
 /// refresh proves nothing, so it must not close it. Specified: with `build-box`'s settings open, a hosts list that
 /// fails to refresh leaves it open; a list read whole without `build-box` closes it.
@@ -316,7 +316,7 @@ fn a_click_on_edit_focuses_its_field_under_the_macos_click_rule(cx: &mut TestApp
 
 // ---- Permissions ---------------------------------------------------------------------------------------------------
 
-/// Why this matters: each permission is its own stored value on its own route (SPEC.md, "Agent-spawned sessions"), and
+/// Why this matters: each permission is its own stored value on its own route (R-G8CKR), and
 /// agents act on them, so a switch must save exactly its own value, at once, under the host's key. Specified: for each
 /// switch, a click sends `POST /api/hosts/2/<route>` with its field set to `true` alone (`allowed` for the two link
 /// permissions), the host's key holds a save meanwhile, and once the helm pushes the new value and answers, the switch
@@ -380,7 +380,7 @@ fn each_permission_saves_its_own_route_and_field(cx: &mut TestAppContext) {
     }
 }
 
-/// Why this matters: SPEC.md, "A failed save restores the last known value and shows an adjacent error", and with no
+/// Why this matters: R-CST9V, "A failed save restores the last known value and shows an adjacent error", and with no
 /// optimistic copy a switch that kept its refused value would claim a permission the helm does not hold. Specified: the
 /// YOLO switch shows on while its save is in flight; the helm's refusal puts it back off with the helm's words, escaped,
 /// in the line under it; the next save that succeeds takes the line away.
@@ -649,7 +649,7 @@ fn saving_an_untouched_alias_closes_it_without_writing(cx: &mut TestAppContext) 
     assert_eq!(focused_id(cx).as_deref(), Some("host-settings-edit-alias"));
 }
 
-/// Why this matters: the local host takes an alias too (SPEC.md, "Topology": "the local host can carry one too"), and
+/// Why this matters: the local host takes an alias too (R-SD8RV: "the local host may have one"), and
 /// the row must then name it by that alias rather than "Local (this machine)"; it has no destination, so its details
 /// show no destination line, aliased or not (`sidebar.spec.ts`, "aliasing the local host shows it in the host panel").
 /// Its settings offer the alias, Edit alias first (`focus_starts_on_the_first_edit`), and the alias field's save is
@@ -794,7 +794,7 @@ fn a_press_during_another_save_on_the_host_says_why_it_sent_nothing(cx: &mut Tes
 // ---- Appearance ------------------------------------------------------------------------------------------------------
 
 /// Why this matters: the helm stores a host's icon and color together and refuses a body without both, and a click must
-/// save at once (SPEC.md, "Topology"). Specified: a click on Rocket sends `{"icon": "rocket", "color": "default"}` and
+/// save at once (R-2W26P, R-MQYRV). Specified: a click on Rocket sends `{"icon": "rocket", "color": "default"}` and
 /// shows Rocket pressed while in flight; the helm's refusal puts Cloud back with its words under the picker; a click on
 /// Teal sends `{"icon": "cloud", "color": "teal"}`.
 #[gpui::test]
@@ -826,10 +826,10 @@ fn an_appearance_choice_saves_icon_and_color_together(cx: &mut TestAppContext) {
     assert_eq!(body, json!({ "icon": "cloud", "color": "teal" }));
 }
 
-/// Why this matters: SPEC.md, "Reaching everything by keyboard": every choice must be reachable and usable without a
-/// pointer, and the old picker's choices were buttons Tab reached one by one (not a radio group the arrows walk, which
-/// would save at every step). From the destination's Edit, Tab passes the alias and Tailscale switch to reach Cloud.
-/// One more Tab reaches House. Enter
+/// Why this matters: `CONTRACT/keyboard-focus.md`: every choice must be reachable
+/// and usable without a pointer, and the old picker's choices were buttons Tab reached one by one (not a radio group
+/// the arrows walk, which would save at every step). From the destination's Edit, Tab passes the alias and Tailscale
+/// switch to reach Cloud. One more Tab reaches House. Enter
 /// there sends House with the current color; fifteen more Tabs reach the Default color and one more Lavender, where
 /// Space sends Lavender with the current icon.
 #[gpui::test]
@@ -1042,7 +1042,7 @@ fn one_folder_command(helm: &mut FakeHelm, method: Method) -> (u64, Value) {
     (sent[0].id, sent[0].body.clone().unwrap_or_default())
 }
 
-/// Why this matters: SPEC.md, "Topology", puts every host's own checkout folder in its settings dialog, in a
+/// Why this matters: R-G8CKR and R-MQYRV put every host's own checkout folder in its settings dialog, in a
 /// Checkouts section between Appearance and Permissions "for every host kind", with the default it inherits shown as
 /// the empty field's placeholder; the old dialog had it there with its own note, and the footer already says the folder
 /// waits for Save. Specified: `build-box`'s dialog reads `/api/hosts/2/checkout-root` as it opens (the open helper
@@ -1273,8 +1273,8 @@ fn each_permissions_help_follows_its_switch(cx: &mut TestAppContext) {
 
 /// Why this matters: an SSH alias has no length cap, and the dialog's header names the host, so a long name must give
 /// way rather than take the height the settings scroll in, and the body must still show where the host is (the old
-/// "host-settings-pinned-controls: unbounded destination"; SPEC.md: "A shortened heading retains the full destination
-/// in the body"). Specified: with `build-box` under an alias of about 140 characters at a long destination, in a 900
+/// "host-settings-pinned-controls: unbounded destination"; R-E05H7: a shortened heading keeps the full destination in
+/// the body). Specified: with `build-box` under an alias of about 140 characters at a long destination, in a 900
 /// by 600 window, the dialog's own heading paints the name cut short with "…", the body keeps at least 200 pixels and
 /// paints the destination whole, and both close controls lie wholly inside the window.
 #[gpui::test]

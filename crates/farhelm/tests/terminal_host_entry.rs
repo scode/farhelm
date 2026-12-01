@@ -4,8 +4,7 @@
 //! The host's own behavior is the `terminal-host` crate's to test; what is
 //! Farhelm's here is that the entry point holds no version of Farhelm. A
 //! host lives for weeks, and a version lock it kept would hold that version
-//! against pruning and uninstall's exclusive lock for as long (SPEC_impl.md,
-//! "Terminal host").
+//! against pruning and uninstall's exclusive lock for as long (R-EPFWC).
 
 use std::io::{Read as _, Write as _};
 use std::os::fd::AsRawFd as _;

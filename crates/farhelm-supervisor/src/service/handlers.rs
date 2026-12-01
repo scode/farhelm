@@ -200,7 +200,7 @@ use crate::store::RESUME_TEMPLATE_ELEMENT_CAP;
 /// ([`SessionLaunch::validate_new`]), so a malformed one is refused before a
 /// reservation exists and stays correctable under the same key. Every refusal
 /// is `ErrorKind::InvalidRequest`, and the `Err` is the user-facing message
-/// verbatim (SPEC.md's concrete, actionable errors).
+/// verbatim (R-0GZCQ's concrete, actionable errors).
 fn create_launch(
     launch: Option<SessionLaunch>,
     inherit_agent: bool,
@@ -385,7 +385,7 @@ async fn handle_create_session(
         // copy into a durable fingerprint. Retention bounds a row's lifetime,
         // not its size: omitting parent or any part of the launch would leave
         // an unbounded write path through a cap the other fields cannot dodge.
-        // SPEC.md's 64 KiB create bound counts the whole launch (command,
+        // R-34SJ0's 64 KiB create bound counts the whole launch (command,
         // resume command, and the rest), using its stored shape and the
         // same byte budget as before the permission migration. The resume command's element count is bounded
         // separately: ten thousand EMPTY elements cost almost no bytes and are
@@ -564,7 +564,7 @@ async fn session_info_now(
 /// Restarts or Deletes sitting out their kill grace periods, waiting for a
 /// slot here froze this connection's read loop, and with it every
 /// keystroke to every session on the host, until one of them finished.
-/// SPEC.md "Waiting between operations on one host" forbids the list from
+/// R-1QVQG forbids the list from
 /// waiting on those operations at all. It takes a permit from
 /// `Supervisor::list_admission` instead, and waits for it INSIDE the
 /// spawned task, the way Delete waits for its management slot, so the read
@@ -861,7 +861,7 @@ async fn handle_stop_session(
         // exit it never observed and report success: Delete settles the
         // launch record and fences or ends whatever the launch left, and
         // Restart, where it is offered, settles it before relaunching
-        // (SPEC.md, "Lifecycle operations"). Nothing is recorded or closed
+        // (R-Y0HXW). Nothing is recorded or closed
         // here (the session's open tabs included, which an ordinary Stop
         // would close), so the launching state and its record stay for
         // those to settle.
@@ -887,7 +887,7 @@ async fn handle_stop_session(
         }
         // A dead or absent terminal, or a terminal-less (restart-gap)
         // entry, all mean there is no live pid worth walking
-        // ancestry from (`root_identity: None`). SPEC.md assigns
+        // ancestry from (`root_identity: None`). R-KSHJ6 assigns
         // reaping any leftover descendants of a PAST run to the
         // session's next stop or delete: a confirmed scope covers
         // them where the launch had one, and otherwise the
@@ -992,7 +992,7 @@ async fn handle_stop_session(
         let stop_error = if alive_pid.is_some() {
             // The original terminal stays viewable as long as its host
             // keeps it. A program killed in full-screen mode can leave
-            // that frame showing there (SPEC.md "Terminal experience").
+            // that frame showing there (R-7BF1B).
             stop_live_agent(&sup, &session_id, &entry, alive_identity)
                 .await
                 .err()
@@ -1126,7 +1126,7 @@ async fn handle_stop_session(
             };
             if let Err(e) = sup.record(&session_id, &entry, classification).await {
                 // Recording what this stop witnessed is part of its
-                // contract, not bookkeeping around it, and SPEC.md
+                // contract, not bookkeeping around it, and R-0GZCQ
                 // requires the failure to surface rather than be
                 // logged past. Nothing has been killed at this
                 // point either way.
@@ -1154,7 +1154,7 @@ async fn handle_stop_session(
                 cleanup_error_once(&sup, &entry).await;
             }
             // The reap still runs with no live pid to walk from:
-            // SPEC.md assigns reaping a PAST run's leftover
+            // R-KSHJ6 assigns reaping a PAST run's leftover
             // descendants to the session's next stop or delete, and
             // once there is no live pane the environment-marker
             // scan and this launch's cgroup are the only mechanisms
@@ -1175,8 +1175,7 @@ async fn handle_stop_session(
                 &SweepTarget::AgentOnly,
                 // Refuse, as the live-agent path does: survivors of an agent
                 // that already exited sit in its scope as well, and a stop
-                // that cannot confirm the scope gone must say so (SPEC.md
-                // "Lifecycle operations").
+                // that cannot confirm the scope gone must say so (R-A2RY0).
                 ScopeKillFailure::Refuse,
             )
             .await;
@@ -1387,8 +1386,7 @@ fn teardown_failure_message(error: TeardownError) -> String {
     }
 }
 
-/// The environment Delete ([`ControlMsg::DeleteSessionOrSeal`]; SPEC_impl.md,
-/// "Environment Delete and the seal"): delete this session and, if no other
+/// The environment Delete ([`ControlMsg::DeleteSessionOrSeal`]; R-HGZ4T): delete this session and, if no other
 /// session remains on this supervisor, seal it.
 ///
 /// Owned like [`handle_delete_session`] and taking the same locks in the
@@ -1769,7 +1767,7 @@ async fn handle_attach(
     // concurrent attaches can both pass the kick step and both install
     // output tasks, leaving one terminal with two live attachments (and,
     // worse, a session whose terminals are split between two clients,
-    // which SPEC.md forbids). It also makes the winner the *last* attach.
+    // which R-CQ5K5 forbids). It also makes the winner the *last* attach.
     let mut attachments = sup.attachments.lock().await;
     // Checked under `attachments`, before any output task exists: a stop
     // that began while this attach was being set up must not gain a new
@@ -1830,7 +1828,7 @@ async fn handle_attach(
         }
     };
 
-    // SPEC.md's one-viewer-per-session rule, enforced across
+    // R-CQ5K5's one-viewer-per-session rule, enforced across
     // the WHOLE session (PLAN_M4.md item 3): every channel held under
     // a different lease loses its attachment, whichever of the
     // session's terminals it was on. Running inside the same lock
@@ -2244,7 +2242,7 @@ async fn handle_restart_session(
     // after the connection's shutdown grace, leaving the stop intent
     // unfinished, the old tree signalled but not confirmed gone, and the
     // lifecycle claim released while signals were still in flight
-    // (SPEC_impl.md "Who owns an accepted action"). The connection keeps
+    // (R-S6GA7). The connection keeps
     // only the reply waiter.
     //
     // Refused rather than waited for when every management slot is taken,
@@ -2309,7 +2307,7 @@ async fn handle_restart_session(
 /// request carries into the reply that echoes it back. An empty
 /// title is ACCEPTED, exactly as an explicit empty title on
 /// create is — rename inventing a stricter rule than create
-/// would be an asymmetry SPEC.md nowhere asks for.
+/// would be an asymmetry the product spec nowhere asks for.
 ///
 /// Validation precedes the session lookup, so a malformed rename
 /// of a session that does not exist reports what the CALLER can
@@ -2487,7 +2485,7 @@ async fn handle_close_tab(
 /// Every request-shape check lives here, ahead of anything
 /// that touches disk — and note what is NOT among them: the
 /// filename. A name is never grounds for refusing an upload
-/// (SPEC.md rejects directories, never a file for what it is
+/// (R-9A5T9 rejects directories, never a file for what it is
 /// called), so it is sanitized rather than validated, just
 /// below.
 ///
@@ -3264,7 +3262,7 @@ pub(crate) async fn handle_restricted_control(
         // A session-authenticated create is no longer answered here. Every
         // `farhelm spawn`, `--inherit-agent` included, is relayed to the helm
         // as an agent `create` (protocol 41), which asks the user before it
-        // creates anything (SPEC.md, Agent-spawned sessions). Answering this
+        // creates anything (R-PHYNF). Answering this
         // shape locally would be a spawn no one was asked about, so it is
         // refused whatever it carries, before any credential or admission
         // work.
@@ -3504,12 +3502,12 @@ pub(crate) async fn handle_restricted_control(
 ///
 /// The asking session's stored launch is read from this supervisor's own
 /// store, and whatever the asking CLI sent in its place is discarded: the
-/// session's own launch is the only one inheritance may name (SPEC.md,
-/// Agent-spawned sessions). A spawn that does not inherit must not carry a
+/// session's own launch is the only one inheritance may name (R-89YGK).
+/// A spawn that does not inherit must not carry a
 /// launch either, since the helm resolves its launch from templates and
 /// flags; one that does is refused rather than silently stripped, because
 /// only a modified CLI sends it. A legacy session has no launch a new session
-/// may start from, so inheriting one is refused with the remedy SPEC.md
+/// may start from, so inheriting one is refused with the remedy R-EY4Z6
 /// names, before anything is relayed.
 ///
 /// Called with the asking session's request fence held, after the credential
@@ -4452,7 +4450,7 @@ mod tests {
     ///
     /// Why: a session's own `farhelm spawn --inherit-agent` used to be
     /// answered here with no one asked. It now goes through the helm, which
-    /// asks the user (SPEC.md, Agent-spawned sessions), so a create that still
+    /// asks the user (R-PHYNF), so a create that still
     /// carries the inheritance choice must not be carried out locally.
     #[test]
     fn create_launch_refuses_inheritance_and_invalid_launches() {
@@ -4512,7 +4510,7 @@ mod tests {
     ///
     /// Why: the helm shows this launch on the approval card and judges it by
     /// the YOLO rule, and the only launch inheritance may name is the
-    /// session's own (SPEC.md, Agent-spawned sessions). A CLI-supplied launch
+    /// session's own (R-89YGK). A CLI-supplied launch
     /// passed through would let a session spawn anything under the label of
     /// inheriting.
     #[farhelm_testtrace::test]
@@ -4541,7 +4539,7 @@ mod tests {
 
     /// Spec: a spawn that does not inherit but carries a launch is refused
     /// before it is relayed, and so is inheriting from a session created
-    /// before launch kinds, with the remedy SPEC.md names.
+    /// before launch kinds, with the remedy R-EY4Z6 names.
     ///
     /// Why: the first can only come from a modified CLI trying to pass its own
     /// launch off as inherited; the second has no launch a new session may
@@ -4718,7 +4716,7 @@ mod tests {
     /// Why it matters: a detached descendant can outlive the agent inside its
     /// cgroup scope, and this path is the one a retried Stop takes once a first
     /// attempt killed the agent; reporting success here would hide survivors
-    /// the sweep cannot see (SPEC.md "Lifecycle operations"). Specified: with a
+    /// the sweep cannot see (R-A2RY0, R-TMNM3). Specified: with a
     /// scope manager whose kills never confirm, Stop on an exited, scoped
     /// session replies with an error, not `SessionStopped`.
     #[farhelm_testtrace::test]
@@ -4954,7 +4952,7 @@ mod tests {
     /// which a client disconnect aborts after its shutdown grace, leaving the
     /// stop intent unfinished, the old tree signalled but not confirmed gone,
     /// and the lifecycle claim released while signals were in flight
-    /// (SPEC_impl.md "Who owns an accepted action"). Specified: with the
+    /// (R-S6GA7). Specified: with the
     /// same terminal-less, marker-only fixture the Stop test uses, a
     /// `RestartSession` whose connection tasks are aborted once it has
     /// claimed the session still sweeps the marked process away.
@@ -7685,8 +7683,7 @@ mod tests {
     /// off-list message gets `Unauthorized`, not a reply built from the
     /// session's own credential). The second pins that a session's spawn can
     /// no longer be carried out by this supervisor alone: every spawn goes
-    /// through the helm, which asks the user (SPEC.md, Agent-spawned
-    /// sessions), so a create answered here would be one nobody was asked
+    /// through the helm, which asks the user (R-PHYNF), so a create answered here would be one nobody was asked
     /// about.
     #[farhelm_testtrace::test]
     async fn restricted_dispatch_refuses_an_off_list_message_and_any_create() {
@@ -10779,7 +10776,7 @@ mod tests {
             | ExecutionClass::OwnedMutation
             | ExecutionClass::OwnedDelete
             | ExecutionClass::RenameHandoff => true,
-            // Preview's brief scan is accepted inline by SPEC.md. The restricted
+            // Preview's brief scan is accepted inline by R-2N1JJ. The restricted
             // relay deliberately serializes its dedicated connection; its full-
             // authority denial cannot prove the restricted path is nonblocking.
             ExecutionClass::InlinePreview | ExecutionClass::RestrictedRelay => false,
@@ -11207,7 +11204,7 @@ mod tests {
         }
     }
 
-    /// Spec (SPEC.md "Waiting between operations on one host"): the session
+    /// Spec (R-1QVQG, R-R9RPJ): the session
     /// list and terminal input keep working while every management slot is
     /// held.
     ///
@@ -11484,8 +11481,7 @@ mod tests {
         );
     }
 
-    /// The environment Delete (`ControlMsg::DeleteSessionOrSeal`; SPEC_impl.md,
-    /// "Environment Delete and the seal"), driven through the connection's
+    /// The environment Delete (`ControlMsg::DeleteSessionOrSeal`; R-HGZ4T), driven through the connection's
     /// dispatch as a helm's request would be. Sessions are planted as rows
     /// with no terminal (a session whose agent ended and whose host is
     /// gone), which an unconditional Delete tears down without any terminal

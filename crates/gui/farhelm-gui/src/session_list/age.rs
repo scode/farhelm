@@ -1,7 +1,7 @@
 //! How long ago a session was last active, as its row shows it: a short relative age (`2m`, `3h`) in the row's last
 //! column, with the full timestamp as the age's hover help.
 //!
-//! SPEC.md, "Status": the age says when the agent was last seen working or started waiting on the user, falling back to
+//! R-7X9TB: the age says when the agent was last seen working or started waiting on the user, falling back to
 //! the session's creation time for a helm that sends no activity stamp, and a session with neither stamp shows no age
 //! at all, "never one counted from 1970". The age is a difference between two machines' clocks and only as good as
 //! they are, so it is never the only place the time is recorded: the timestamp beside it is the stamp itself, in the
@@ -23,7 +23,7 @@
 //!
 //! The time comes from the ticker ([`crate::ticker::wall_now`]), never from the system clock, and the list holds the
 //! ticker's 30-second clock while any row shows an age, so ages move on with no row running a timer of its own
-//! (SPEC_impl.md, "Animation time: the ticker").
+//! (R-6JJR1).
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -151,7 +151,7 @@ mod tests {
         }
     }
 
-    /// SPEC.md, "Status": a session with no stamp gets "no age at all, never one counted from 1970", and a broken viewer
+    /// R-7X9TB: a session with no stamp gets "no age at all, never one counted from 1970", and a broken viewer
     /// clock must not paint every row `now`. Specified: a stamp of 0 or below gives no age; a viewer clock that is
     /// unavailable, at the epoch or before it gives none either; a clock reading before the epoch converts to `None`
     /// and one after it to its whole seconds.

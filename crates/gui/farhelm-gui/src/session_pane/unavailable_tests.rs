@@ -210,13 +210,13 @@ fn row_of(fixture: Fixture) -> SessionRow {
 
 // ---- The terminal or the card --------------------------------------------------------------------------------------
 
-/// SPEC.md, "Session list": "A session opened while unreachable has no terminal or tab strip", and it "shows one calm
-/// accent card naming the cause, with the helm's remedy and smaller diagnostics beneath it", its last-known status and
-/// age "in exactly one band". An attach there would only meet a host that does not answer. Specified: with a stale a
-/// open at startup, the pane opens no stream and draws no terminal and no strip; the card, named "Session unavailable",
-/// sits between the top row and the details bar with the heading, the explanation and the host's evidence line; the
-/// band names a's last-known Running and its age, whose stamp is the viewer's local time (the app's zone pinned five
-/// hours west of UTC), and the details bar names neither; the card holds focus.
+/// R-WHJ9X: "A session opened while unreachable has no terminal or tab strip", and R-08DR0: it "shows one calm accent
+/// card naming the cause, with the helm's remedy and smaller diagnostics beneath it", its last-known status and age "in
+/// exactly one band". An attach there would only meet a host that does not answer. Specified: with a stale a open at
+/// startup, the pane opens no stream and draws no terminal and no strip; the card, named "Session unavailable", sits
+/// between the top row and the details bar with the heading, the explanation and the host's evidence line; the band
+/// names a's last-known Running and its age, whose stamp is the viewer's local time (the app's zone pinned five hours
+/// west of UTC), and the details bar names neither; the card holds focus.
 #[gpui::test]
 fn a_session_opened_unreachable_shows_the_card_and_mounts_no_terminal(cx: &mut TestAppContext) {
     let (mut main, pane) = open(cx, fleet(&[a(true), session("b")], unreachable()));
@@ -262,15 +262,15 @@ fn a_session_opened_unreachable_shows_the_card_and_mounts_no_terminal(cx: &mut T
     assert_eq!(focused_id(main.cx).as_deref(), Some(CARD_ID));
 }
 
-/// SPEC.md: "A terminal already open keeps its last screen and tab strip dimmed and inert beneath the card, clearly no
-/// longer live", and "When the host returns, retained terminals retry promptly and automatically". The old card stood
+/// R-WHJ9X: "A terminal already open keeps its last screen and tab strip dimmed and inert beneath the card, clearly not
+/// live", and R-58N4A: "When the host returns, retained terminals retry promptly and automatically". The old card stood
 /// over the panes it found and went once the session read fresh (`terminal-multihost.spec.ts`, "supervisor-outage";
 /// "focus returns when replay precedes fresh detail"). Specified: with a live and its terminal focused, a push that
 /// lists a stale keeps its one stream attached, makes the set and its terminal inert, draws the card over the terminal,
 /// and focus, which the inert terminal no longer holds, settles on the card once the frames that send it home are
-/// drawn, so a typed key reaches no program, and a press on the page's empty space leaves focus
-/// on the card, which is home; a push that lists a reachable again makes the set live again on the same stream, takes
-/// the card away, and gives focus back to the terminal without a click.
+/// drawn, so a typed key reaches no program, and a press on the page's empty space leaves focus on the card, which is
+/// home; a push that lists a reachable again makes the set live again on the same stream, takes the card away, and
+/// gives focus back to the terminal without a click.
 #[gpui::test]
 fn a_session_whose_host_drops_away_keeps_its_terminal_inert_under_the_card(
     cx: &mut TestAppContext,
@@ -308,7 +308,7 @@ fn a_session_whose_host_drops_away_keeps_its_terminal_inert_under_the_card(
     assert!(terminal_focused(main.cx), "the terminal takes focus back");
 }
 
-/// SPEC.md, "Where focus rests": "The terminal never takes focus from a control that holds it", and things the user did
+/// R-QTNR6: "The terminal never takes focus from a control that holds it", and things the user did
 /// not start never take focus (`terminal-multihost.spec.ts`: "focus left on another control is not taken", "recovery
 /// does not steal focus"). The card moves focus only off the session's own terminal. Specified: with a live and focus
 /// on the details bar's directory field (clicked, which focuses it on Linux), a push that lists a stale and then one
@@ -368,7 +368,7 @@ fn reconnect_nows(main: &MainWindow, index: usize) -> usize {
         .count()
 }
 
-/// SPEC.md: "When the host returns, retained terminals retry promptly and automatically". The stream's own retry knows
+/// R-58N4A: "When the host returns, retained terminals retry promptly and automatically". The stream's own retry knows
 /// nothing of the host, and after a Suspend its wait had grown to 15 seconds or more, so a user watched "reconnecting"
 /// long after Hosts read Connected; the old app nudged its terminals when the session's `unavailable` flag cleared.
 /// Specified: with a live, gone stale, and its stream dropped into a reconnect's wait (the premise, with nothing asked
@@ -479,7 +479,7 @@ fn a_tab_that_arrives_under_the_card_leaves_focus_on_the_card(cx: &mut TestAppCo
     assert_eq!(settled_focus(&mut main).as_deref(), Some(CARD_ID));
 }
 
-/// SPEC.md, "Where focus rests": "Choosing a session, including the one already selected, focuses" what is home, and
+/// R-CAC7H: "Choosing a session, including the one already selected, focuses" what is home, and
 /// for a session on an unreachable host that is the card. Specified: with the reachable b open and its terminal
 /// focused, a click on stale a's row opens a with no terminal and focus on the card, not on the row that was clicked.
 #[gpui::test]
@@ -604,7 +604,7 @@ fn the_bands_age_moves_on_with_the_shared_clock(cx: &mut TestAppContext) {
     assert_eq!(painted_within(&frame(cx), BAND_AGE_ID), ["1h"]);
 }
 
-/// SPEC.md: "A rebooted session still shows its interrupted card", and stale beats interrupted only while the host is
+/// R-58N4A: "A rebooted session still shows its interrupted card", and stale beats interrupted only while the host is
 /// away. The retained terminal belonged to a run the reboot ended, so it must go when the host answers with the
 /// session interrupted, and focus must pass from the unavailable card to the interrupted one without falling through:
 /// the two cards share one focus handle for that. Specified: with a live and its terminal focused, a push lists a stale
@@ -684,8 +684,8 @@ fn escape_at_the_card_does_nothing_and_a_question_escaped_returns_to_it(cx: &mut
     assert_eq!(settled_focus(&mut main).as_deref(), Some(CARD_ID));
 }
 
-/// A reset throws away everything the window held from the helm but the selection (SPEC.md, "Losing the connection to
-/// the helm"), so the inert terminals of the session that went stale go with the old UI session, and the new one opens
+/// A reset throws away everything the window held from the helm but the selection (R-J5DDH,
+/// R-TQH4R), so the inert terminals of the session that went stale go with the old UI session, and the new one opens
 /// the session as any session opened while its host is away: with no terminals. Specified: with a live, then stale
 /// (the set inert), the channel breaks and reconnects with a snapshot that lists a stale; a is still selected, the old
 /// stream is closed and no new one opens, no terminals are mounted, and the card shows and holds focus.
@@ -983,7 +983,7 @@ fn a_session_without_a_host_name_is_still_named_and_a_name_is_escaped() {
 
 // ---- The band ------------------------------------------------------------------------------------------------------
 
-/// SPEC.md: the last-known status and age go "in exactly one band", and the details bar leaves them out while the card
+/// R-08DR0: the last-known status and age go "in exactly one band", and the details bar leaves them out while the card
 /// shows. What the band holds is decided from the row alone. Specified: a stale running row has the running mark and
 /// its age; a stale exited row its ended words and age; a stale row nobody classified only its age; a reachable row no
 /// band at all.

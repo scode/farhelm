@@ -11,12 +11,12 @@
 //! waypoint proves shell startup completed even when the wrapper refuses
 //! to start the shim. The shim exists because a sentinel
 //! written by the shell after a failed `exec` can never fire under zsh
-//! (zsh terminates on failed exec in every mode — audited in SPEC_impl.md);
+//! (zsh terminates on failed exec in every mode — audited, R-HWJTJ);
 //! the shim always exists, so its exec always succeeds, and it can record
 //! the real exec's errno before exiting. When Bash starts successfully, a
 //! command it cannot find instead exits normally with Bash's error; that is
 //! not a shim exec failure. The `-l -i` reproduces the file
-//! sourcing an SSH-and-type session gets, which is SPEC.md's environment
+//! sourcing an SSH-and-type session gets, which is R-06JRG's environment
 //! contract; `-i` is load-bearing (bare `-c` skips `.zshrc`/`.bashrc`).
 //! A command or wrapper's inner noninteractive Bash inherits the shim's final environment;
 //! it still honors explicit `BASH_ENV` and exported Bash functions. Those are
@@ -40,7 +40,7 @@ mod spare_take;
 
 /// The environment marker every launched session carries: its own session
 /// id, set by the shim just before `exec`. Two independent consumers rely
-/// on it, both documented in SPEC_impl.md/lore/2026-07-27-m2-process-tree-
+/// on it, both documented in R-FXNS8, R-8R2J8 and lore/2026-07-27-m2-process-tree-
 /// stop.md: it is the per-session spawn credential's session identifier,
 /// and — the reason it exists at THIS layer rather than only being passed
 /// as an argument — `kill_process_tree` (service.rs) scans same-user
@@ -231,7 +231,7 @@ pub struct LaunchSpec {
     pub container: Option<serde_json::Value>,
     /// Settings the agent's own conversation reporter reads, added to the
     /// agent's environment and to nothing else the shim runs (git and the
-    /// post-clone hook never see them). SPEC.md keeps the environment out
+    /// post-clone hook never see them). R-SRHNS keeps the environment out
     /// of turning integration on, because every process the agent starts
     /// inherits it; what arrives here is only what a reporter that an
     /// argument already loaded needs, plus Goose's resume switch. Empty
@@ -305,14 +305,14 @@ pub struct CheckoutPreparation {
 /// passwd database, then `/bin/sh`.
 ///
 /// The passwd fallback is not belt-and-braces: systemd user managers
-/// older than 255 do not set `$SHELL` for services (SPEC_impl.md), and a
+/// older than 255 do not set `$SHELL` for services (R-HV366), and a
 /// provisioned supervisor runs as exactly such a service — without it,
 /// those hosts would silently launch agents under `/bin/sh` and lose the
-/// user's rc-file environment, which is the contract SPEC.md makes.
+/// user's rc-file environment, which is the contract R-06JRG makes.
 ///
 /// Fallback transitions and failures are logged: `$SHELL`-missing is
 /// expected and unremarkable (`debug!`), and landing on `/bin/sh` breaks
-/// the SPEC.md environment contract and must be loud (`warn!`) — the
+/// the R-06JRG environment contract and must be loud (`warn!`) — the
 /// previous implementation swallowed every failure silently, which is
 /// exactly how this fallback chain went unnoticed when it mattered. A
 /// usable `$SHELL`, or a passwd lookup that resolves cleanly, logs
@@ -362,7 +362,7 @@ pub fn resolve_shell_from(env_shell: Option<String>, passwd_shell: Option<String
 /// Two rungs, in order, each covering the other's blind spot:
 ///
 /// 1. `getent passwd <euid>`, shelled out to. This supervisor binary is
-///    statically linked against musl for release builds (SPEC_impl.md),
+///    statically linked against musl for release builds (R-VR36A),
 ///    so its own libc can only read `/etc/passwd` directly (or nscd) — it
 ///    cannot load the host's glibc NSS modules, so LDAP/SSSD-backed
 ///    accounts would resolve to nothing through an in-process lookup.
@@ -663,7 +663,7 @@ fn lookup_with_growing_buffer(
 /// [`exec_wrapped_launch`], which writes its waypoint then execs the wrapper
 /// around the ordinary shim invocation. The wrapper stays after shell startup for two
 /// reasons that pull in the same direction: the login shell must still be
-/// the outermost thing the terminal host starts (SPEC.md's environment contract is what
+/// the outermost thing the terminal host starts (R-06JRG's environment contract is what
 /// `-l -i` delivers, and a scope around the SHELL would put the rc files'
 /// own subprocesses in the cgroup too), while everything the shim
 /// promises — its `exec` of the agent, its sentinel, its session-id marker
@@ -690,7 +690,7 @@ pub fn window_command(
     let mut words = Vec::new();
     // Both paths are valid UTF-8, so these conversions never replace
     // anything: supervisor startup refuses a farhelm program path or state
-    // directory that is not (SPEC.md "Paths that are not valid UTF-8"), and
+    // directory that is not (R-039HR), and
     // the spec file's name under the state directory is Farhelm's own. A
     // replaced byte here would name a program that does not exist and fail
     // every launch, which is why that refusal exists.
@@ -740,7 +740,7 @@ pub fn window_command(
 /// inside the cgroup. For an agent that is the shim and its exec'd agent,
 /// and keeping the login shell outside spares the rc files' own
 /// subprocesses from the scope. For a tab, "kills that shell and its
-/// processes" (SPEC.md) names the shell itself, so the shell must be in
+/// processes" (R-1TMAS) names the shell itself, so the shell must be in
 /// the cgroup, rc-file subprocesses and all.
 ///
 /// The terminal host runs this argv directly, so — unlike `window_command`'s `-c`
@@ -1238,7 +1238,7 @@ pub fn exec_launch_spec_with_seam(
 
     // No synthetic screen is written to the terminal before `exec`. The shim once
     // painted a "preamble" here — the previous run's captured last screen,
-    // handed over by a restart — and SPEC.md now forbids exactly that: a
+    // handed over by a restart — and R-YHMHC now forbids exactly that: a
     // frame with no process behind it looks live, accepts typing, and is
     // overwritten when the real program draws. The agent's own first byte
     // is the first thing the relaunched pane shows.
@@ -1246,7 +1246,7 @@ pub fn exec_launch_spec_with_seam(
     // `exec` only returns on failure. `Command::env` adds to (never clears)
     // the shim's own inherited environment, so this joins the rc-file
     // variables the login shell already sourced rather than replacing
-    // them — SPEC.md's environment contract is otherwise untouched.
+    // them — R-06JRG's environment contract is otherwise untouched.
     //
     // Among the things deliberately REMOVED is the opposite kind's marker
     // (see [`AGENT_ID_ENV_VAR`]): a supervisor running inside somebody's
@@ -1792,7 +1792,7 @@ fn run_checkout_preparation(
     // device+inode with what the create handed over.
     //
     // A plain `(dev, ino)` comparison, which is NOT the device-number
-    // identity check SPEC.md forbids for directories Farhelm created: the
+    // identity check R-W0T59 forbids for directories Farhelm created: the
     // value compared against is never the one recorded at allocation days
     // ago. A first attempt hands over what its own mkdir just captured, and
     // a retry hands over what `working_copies::verify_identity_observed`
@@ -3479,8 +3479,8 @@ mod tests {
         );
     }
 
-    /// The window command shape is a contract with SPEC_impl.md's
-    /// environment section: login + interactive + exec-shim, exactly.
+    /// The window command shape is a contract with R-ZBF29 and R-0FF8E:
+    /// login + interactive + exec-shim, exactly.
     /// `-i` is the load-bearing flag (bare `-c` skips rc files), so a
     /// regression that drops it must fail here.
     #[farhelm_testtrace::test]
@@ -3535,7 +3535,7 @@ mod tests {
     }
 
     /// The shim's window command writes NOTHING to the terminal before the
-    /// `exec` — SPEC.md's rule that Farhelm must never paint a captured
+    /// `exec` — R-YHMHC's rule that Farhelm must never paint a captured
     /// screen back ahead of a new process (a launch "preamble" once did
     /// exactly that from inside the shim). Pinned structurally rather than
     /// by full-string equality so incidental argv growth cannot rot it:
@@ -3572,7 +3572,7 @@ mod tests {
     /// wins over the same variable inherited from the supervisor, while
     /// the preparation children (git, the post-clone hook) never get it.
     ///
-    /// Why: SPEC.md moved reporter settings for new launches out of the
+    /// Why: R-SRHNS moved reporter settings for new launches out of the
     /// command line, so this field is the only way they reach the agent; an
     /// inherited value from a nested supervisor naming another executable
     /// must not survive, and a clone or user hook has no use for them.

@@ -34,14 +34,13 @@
 //! through [`RadioGroup::on_enter`]. Without it, Enter on a button option chooses it, and Enter on a radio goes on to
 //! whatever holds the group, as a native radio's did. With it (the owner's main action, a launch), Enter on a button
 //! option applies that option and then runs the action, and Enter on a radio runs the action with the values shown,
-//! unchanged (SPEC.md's launcher: "Enter on a choice button ... applies that choice and then launches"; "Enter on ...
+//! unchanged (R-YPHS5: "Enter on a choice button ... applies that choice and then launches"; "Enter on ...
 //! YOLO radios ... launches with the values shown"). A held Enter does nothing there, so holding it never launches
 //! twice. A modified Enter (Shift+Enter) is not an activation and goes on to the owner, as the shared rule says.
 //!
 //! A click chooses the option it lands on. Focus follows the platform's control rule
 //! ([`crate::focus::OnPress::Control`]): on Linux the click focuses the option, on macOS it does not, and with
-//! Keyboard navigation off a Mac's plain Tab skips the group, as WebKit skipped its radios and buttons there (SPEC.md,
-//! "Keyboard focus").
+//! Keyboard navigation off a Mac's plain Tab skips the group, as WebKit skipped its radios and buttons there (R-HHRNV).
 //!
 //! It holds no state: its owner says which value is chosen and hears each choice, so a refused change is undone by
 //! drawing the stored value again. A radio group reports a choice only when the option was not already chosen, as a
@@ -325,7 +324,7 @@ impl<V: Clone + PartialEq + 'static> RadioGroup<V> {
     ///
     /// A generic container has no accessibility node, so its `label` reaches no reader and its `help` is no accessible
     /// description; the help still shows on hover between the options. It takes both anyway because every control's
-    /// constructor requires a label and hover help (SPEC_impl.md, "The component layer and theme"), and a
+    /// constructor requires a label and hover help (R-NJES0), and a
     /// [`Role::Group`] port of the same row, should one be wanted, needs them.
     pub fn new(
         id: impl Into<SharedString>,
@@ -494,7 +493,7 @@ impl<V: Clone + PartialEq + 'static> RadioGroup<V> {
     /// `on_change` must change the owner's state directly: a choice sent through `window.dispatch_action` runs only
     /// after the key handler, and the action would see the previous choice.
     ///
-    /// It covers the whole group, every option alike. An option whose Enter must only choose (SPEC.md's Custom
+    /// It covers the whole group, every option alike. An option whose Enter must only choose (R-YPHS5's Custom
     /// permission mode, which selects the mode and focuses its flags editor instead of launching) is the owner's to
     /// handle: its action checks the choice it runs with. A per-option opt-out comes with the first consumer that
     /// needs it.

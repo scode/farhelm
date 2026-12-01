@@ -31,8 +31,7 @@
 //!   primitive. These SQLite commits survive process crashes. Under WAL/NORMAL,
 //!   a power loss can still retain a filesystem rename while losing its journal
 //!   or retirement record; managed checkouts are not required to survive that
-//!   fault (SPEC.md, "Power-loss durability of terminal file downloads and
-//!   checkouts"). Identity checks still refuse an unrelated replacement.
+//!   fault (R-45469). Identity checks still refuse an unrelated replacement.
 //! - **Explicit, transactional membership.** Lifetime association between
 //!   sessions and a working copy lives in `working_copy_members` rows,
 //!   never a counter and never a column: inserts and removals go through
@@ -114,7 +113,7 @@ pub const MAX_ADMITTED_CHECKOUT_PATH: usize = libc::PATH_MAX as usize - 1 - ARCH
 /// How many bytes archiving can add to a checkout path: a separator and the
 /// archive folder, the `-<UTC timestamp>` suffix, and one collision suffix.
 const ARCHIVE_PATH_GROWTH: usize = 1 + ARCHIVE_DIR_NAME.len() + "-YYYYMMDDTHHMMSSZ".len() + 1 + 32;
-// SPEC.md and the docs above quote this figure; keep them in step.
+// R-K7H20 and the docs above quote this figure; keep them in step.
 const _: () = assert!(ARCHIVE_PATH_GROWTH == 65);
 
 /// Hard ceiling on directory entries an occupancy scan will inspect. A
@@ -295,7 +294,7 @@ pub struct AcceptedDirectory {
     /// [`Self::canonical_path`] as text, which the session row records as
     /// its working directory and identity. Checked rather than converted
     /// lossily: [`allocate`] refuses a canonical path that is not valid
-    /// UTF-8 (SPEC.md "Paths that are not valid UTF-8").
+    /// UTF-8 (R-039HR).
     pub canonical_text: String,
 }
 
@@ -739,8 +738,8 @@ pub(crate) fn verify_archived_handle(
 /// Whether a row recorded without a creation time still observes none, so
 /// only device and inode, which a re-clone at the same path can reuse, vouch
 /// for the folder. Such a checkout is released on Delete, never deleted by
-/// the trash, and confers no trust on a new session started in it (SPEC.md,
-/// "Managed checkouts"); a legacy row whose folder reports a creation time
+/// the trash, and confers no trust on a new session started in it
+/// (R-WW17C); a legacy row whose folder reports a creation time
 /// now keeps the lenient comparison.
 pub(crate) fn creation_time_unconfirmed(recorded: Option<i64>, observed: Option<i64>) -> bool {
     recorded.is_none() && observed.is_none()
@@ -2298,7 +2297,7 @@ fn reconcile_archive_with_effects(
 /// archive safely: the registry row goes, and the folder stays wherever it is.
 ///
 /// Deliberately not [`retire`], whose `retired` state promises the directory
-/// was archived or confirmed gone. SPEC.md "Managed checkouts" makes
+/// was archived or confirmed gone. R-0H21T makes
 /// archiving never block Delete, so this is the outcome for every archive
 /// failure, including a removed or remounted root, a filesystem without
 /// no-replace rename, and an archive destination too long for the system.
@@ -4068,7 +4067,7 @@ mod tests {
         );
     }
 
-    /// Spec (SPEC.md "Managed checkouts"): no creation time on either side is
+    /// Spec (R-WW17C): no creation time on either side is
     /// unconfirmed, since a re-clone can reuse device and inode; a legacy row
     /// whose folder reports one now still archives. Tests cannot run without
     /// creation times, so the pure decision is pinned plus the legacy path.

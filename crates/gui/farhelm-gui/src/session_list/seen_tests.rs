@@ -108,13 +108,13 @@ fn help_after_crossing(
 
 // ---- The menu item -------------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Session list" and "Status": a row's menu offers a Mark read / Mark unread toggle that "sets or clears the
-/// stamp directly", and the old menu's label followed the row's current seen state on every render. The body is the
-/// route's contract: a stamp to record, or `null` to clear it (a missing key would be refused, never read as unread).
-/// The old `sidebar.spec.ts` case "the mark-seen item is reachable and operable by role and keyboard" is the first half.
-/// Specified: with a open and b idle with unseen output, b's menu offers "Mark read" right after Rename (Tab from Rename
-/// reaches it) with its description; Enter on it closes the menu, leaves focus on b's button and sends
-/// `PUT /api/sessions/b/seen` with b's latest activity; once the helm pushes b seen, b's menu offers "Mark unread", relabels itself "Mark read" when new
+/// R-X848T: a row's menu offers a Mark read / Mark unread toggle that "sets or clears the stamp directly", and the old
+/// menu's label followed the row's current seen state on every render. The body is the route's contract: a stamp to
+/// record, or `null` to clear it (a missing key would be refused, never read as unread). The old `sidebar.spec.ts` case
+/// "the mark-seen item is reachable and operable by role and keyboard" is the first half. Specified: with a open and b
+/// idle with unseen output, b's menu offers "Mark read" right after Rename (Tab from Rename reaches it) with its
+/// description; Enter on it closes the menu, leaves focus on b's button and sends `PUT /api/sessions/b/seen` with b's
+/// latest activity; once the helm pushes b seen, b's menu offers "Mark unread", relabels itself "Mark read" when new
 /// output arrives while it is open and "Mark unread" again once that is seen, and choosing it sends `null`; a stays
 /// open throughout; an ended row's menu offers neither.
 #[gpui::test]
@@ -186,13 +186,13 @@ fn the_menu_item_follows_the_seen_state_and_sends_the_stamp_or_null(cx: &mut Tes
     );
 }
 
-/// SPEC.md, "Errors and diagnostics": unlike the automatic mark, "a failed toggle … surfaces like any other operation",
-/// on the session's row, and the old app kept it there as "Seen: <the helm's words>" until the row's next operation.
-/// Its menu closed at acceptance, and the refusal must not close or take focus from a menu the user opened meanwhile
-/// (the old `sidebar.spec.ts` case "a failed manual mark closes on acceptance and preserves a newer menu"). Specified:
-/// b's toggle closes b's menu at once; with it unanswered, a's menu is opened; a refusal with the helm's words leaves
-/// a's menu open on Rename and shows the Mark read refusal under b's row and in b's menu. It stays through an
-/// unrelated pushed change, and goes once b's next toggle is sent, before it is answered.
+/// R-7BYDX: unlike the automatic mark, a failed toggle "surfaces like any other failed operation", on the session's
+/// row, and the old app kept it there as "Seen: <the helm's words>" until the row's next operation. Its menu closed at
+/// acceptance, and the refusal must not close or take focus from a menu the user opened meanwhile (the old
+/// `sidebar.spec.ts` case "a failed manual mark closes on acceptance and preserves a newer menu"). Specified: b's
+/// toggle closes b's menu at once; with it unanswered, a's menu is opened; a refusal with the helm's words leaves a's
+/// menu open on Rename and shows the Mark read refusal under b's row and in b's menu. It stays through an unrelated
+/// pushed change, and goes once b's next toggle is sent, before it is answered.
 #[gpui::test]
 fn a_refused_toggle_shows_on_the_row_until_the_next_operation(cx: &mut TestAppContext) {
     let rows = [(session("a"), 0), (unseen("b"), 0)];
@@ -241,7 +241,7 @@ fn a_refused_toggle_shows_on_the_row_until_the_next_operation(cx: &mut TestAppCo
     assert_eq!(answered(&mut fake), [seen_put("b", json!(250))]);
 }
 
-/// SPEC.md: a pending request refuses the session's other actions, and the brief for this port decided that a manual
+/// R-DEXZZ: a pending request refuses the session's other actions, and the brief for this port decided that a manual
 /// toggle is such a request (the old app ran it beside them). Other sessions stay usable. Specified: with b's toggle
 /// sent and unanswered, each of Rename, the toggle, Replace, Stop and Delete in b's menu ignores a click (the menu stays
 /// open and asks nothing), and a click on b's dot sends nothing more and does not open b; a's Replace still asks; once
@@ -296,13 +296,13 @@ fn a_pending_toggle_makes_the_sessions_other_actions_unavailable(cx: &mut TestAp
 
 // ---- The dot -------------------------------------------------------------------------------------------------------
 
-/// SPEC.md: the toggle is "reachable there or by clicking the dot itself", and "A clickable dot also names its mark
-/// read or mark unread action" after the status it explains. The old dot stopped its click so the row did not open,
-/// and a click on a row is an open (a selection, a visit, a seen mark), so a dot that let the click through would open
-/// the session and send writes the user did not ask for. Specified: with a open and its terminal focused, b's dot's
-/// help is "Idle — new output — Mark read"; a click on it sends b's toggle once, and nothing else (no visit), leaves a
-/// open and its terminal focused; once the helm pushes b seen, its help is "Idle — Mark unread". Every live row has a
-/// dot, so its accessible name says whose it is: b's is "Mark read: b", then "Mark unread: b".
+/// R-X848T: the toggle is "reachable there or by clicking the status dot", and R-DQXPF: "a clickable dot also names its
+/// mark read or unread action" after the status it explains. The old dot stopped its click so the row did not open, and
+/// a click on a row is an open (a selection, a visit, a seen mark), so a dot that let the click through would open the
+/// session and send writes the user did not ask for. Specified: with a open and its terminal focused, b's dot's help is
+/// "Idle — new output — Mark read"; a click on it sends b's toggle once, and nothing else (no visit), leaves a open and
+/// its terminal focused; once the helm pushes b seen, its help is "Idle — Mark unread". Every live row has a dot, so
+/// its accessible name says whose it is: b's is "Mark read: b", then "Mark unread: b".
 #[gpui::test]
 fn the_dot_toggles_once_without_opening_its_row(cx: &mut TestAppContext) {
     let rows = [(session("a"), 0), (unseen("b"), 0)];
@@ -347,13 +347,13 @@ fn the_dot_toggles_once_without_opening_its_row(cx: &mut TestAppContext) {
 
 // ---- The open session's seen memory --------------------------------------------------------------------------------
 
-/// SPEC.md, "Status": "A manual mark unread on the session currently open STICKS — the automatic rule does not
-/// immediately re-record it as seen — until the user leaves and returns to it, or new output arrives." The automatic
-/// rule runs on every pushed change, so each of those is a chance to undo the user's choice. Specified, with a open and
-/// seen: Mark unread from a's menu sends `null`, and the helm's push of a unseen sends nothing; nor does a pushed change
-/// to b; opening b sends only its visit and the query naming it, and opening a again sends its visit, the query naming
-/// it and its seen mark at its activity; a second Mark unread, from a's dot, sticks the same way, and new output on a
-/// sends its seen mark at the new activity.
+/// R-91S3P: "A manual Mark unread on the open session sticks until the user leaves and returns or new output arrives";
+/// "the automatic rule does not immediately re-record it as seen". The automatic rule runs on every pushed change, so
+/// each of those is a chance to undo the user's choice. Specified, with a open and seen: Mark unread from a's menu
+/// sends `null`, and the helm's push of a unseen sends nothing; nor does a pushed change to b; opening b sends only its
+/// visit and the query naming it, and opening a again sends its visit, the query naming it and its seen mark at its
+/// activity; a second Mark unread, from a's dot, sticks the same way, and new output on a sends its seen mark at the
+/// new activity.
 #[gpui::test]
 fn a_manual_unread_of_the_open_session_sticks_until_the_user_returns_or_output_arrives(
     cx: &mut TestAppContext,
@@ -460,12 +460,12 @@ fn the_seen_memory_survives_a_cut_listing_that_hides_the_open_session(cx: &mut T
     assert_eq!(answered(&mut fake), [seen_put("a", json!(150))]);
 }
 
-/// The same follow-up through a filter: SPEC.md, "Hiding the selected session changes neither that selection nor its
-/// open terminal", so choosing a host the open session is not on hides it without the user leaving it, and choosing
-/// All brings it back. Specified, with a open and marked unread by hand, over the local host and one remote: choosing
-/// the remote sends its session query; the helm's narrowed listing, which leaves a out of the list and carries it,
-/// keeps a open and sends nothing; choosing
-/// All and the helm's listing with a back, unseen at the same activity, send nothing but All's query.
+/// The same follow-up through a filter: R-MQ0PF: "hiding the selected session changes neither selection nor its
+/// terminal", so choosing a host the open session is not on hides it without the user leaving it, and choosing All
+/// brings it back. Specified, with a open and marked unread by hand, over the local host and one remote: choosing the
+/// remote sends its session query; the helm's narrowed listing, which leaves a out of the list and carries it, keeps a
+/// open and sends nothing; choosing All and the helm's listing with a back, unseen at the same activity, send nothing
+/// but All's query.
 #[gpui::test]
 fn the_seen_memory_survives_a_host_filter_that_hides_the_open_session(cx: &mut TestAppContext) {
     let rows = [(idle("a"), 0), (idle("b"), 0)];
@@ -522,7 +522,7 @@ fn the_seen_memory_survives_a_host_filter_that_hides_the_open_session(cx: &mut T
     );
 }
 
-/// SPEC.md, "Status": the open session's output is marked seen as it arrives, also while a filter hides its row,
+/// R-G6GBH: the open session's output is marked seen as it arrives, also while a filter hides its row,
 /// because the session is still the one open; and a manual Mark unread still sticks. The helm carries the hidden open
 /// session in the store, so its activity is known, unlike a moment with no row. Specified, with a open and marked
 /// unread by hand, over the local host and one remote: choosing the remote, answered with a listing of b that carries a
@@ -563,20 +563,19 @@ fn a_carried_open_session_is_marked_seen_as_its_output_arrives(cx: &mut TestAppC
     assert_eq!(answered(&mut fake), [seen_put("a", json!(150))]);
 }
 
-/// SPEC.md, "Status": a manual Mark unread sticks "until the user leaves and returns to it", and a filter that hides
-/// the open session must not hide the user leaving and coming back either. The quick switcher searches every host
-/// whatever the sidebar shows, so with a host chosen the user can open sessions the list does not show. Found by the
-/// review gate, as a memory kept for whichever hidden session was open. Specified, with a open and marked unread by
-/// hand, over the local host and one remote: choosing the remote hides a and c, the helm carrying a; the quick switcher
-/// opens c, picked by typing its title and Enter, which widens the query to All (`{"selected": "c"}`, as SPEC.md's
-/// quick switcher asks), and nothing is marked while c has no row; the helm's widened listing, with a unseen at the
-/// same activity, and its reply mark nothing either; the switcher then opens a again, and a is marked seen at that
-/// activity.
+/// R-91S3P: a manual Mark unread sticks "until the user leaves and returns", and a filter that hides the open session
+/// must not hide the user leaving and coming back either. The quick switcher searches every host whatever the sidebar
+/// shows, so with a host chosen the user can open sessions the list does not show. Found by the review gate, as a
+/// memory kept for whichever hidden session was open. Specified, with a open and marked unread by hand, over the local
+/// host and one remote: choosing the remote hides a and c, the helm carrying a; the quick switcher opens c, picked by
+/// typing its title and Enter, which widens the query to All (`{"selected": "c"}`, as R-N0X7F asks of the quick
+/// switcher), and nothing is marked while c has no row; the helm's widened listing, with a unseen at the same activity,
+/// and its reply mark nothing either; the switcher then opens a again, and a is marked seen at that activity.
 ///
 /// NOTE: The review gate's case left and returned with no row for either session, the helm's widened listing held back.
 /// That can no longer arrive: the helm pushes a query's listing before replying, and the switcher's read is answered
-/// after the query, so by the time a pick can be made the helm carries or lists the open session (SPEC.md's exception
-/// to "Existing removal detection" now reads a listing without it as its deletion).
+/// after the query, so by the time a pick can be made the helm carries or lists the open session (R-269TH's exception
+/// for the open session now reads a listing without it as its deletion).
 #[gpui::test]
 fn leaving_and_returning_while_the_session_is_hidden_marks_it_seen(cx: &mut TestAppContext) {
     let rows = [(idle("a"), 0), (idle("b"), 0), (idle("c"), 0)];

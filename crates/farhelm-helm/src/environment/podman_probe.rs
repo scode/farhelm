@@ -852,8 +852,8 @@ impl PodmanPlaces {
     /// With an identity the command goes through the same place proof as
     /// [`PodmanPlaces::command`]. The input still travels to whatever answers
     /// the route, since it is not withheld until the proof arrives; on a wrong
-    /// host the guard exits before any command reads it (SPEC_impl.md keeps
-    /// to cheap checks here rather than a two-phase exchange).
+    /// host the guard exits before any command reads it (R-420ZY accepts
+    /// this rather than a two-phase exchange).
     pub(crate) async fn command_with_input(
         &self,
         route: &BaseRoute,

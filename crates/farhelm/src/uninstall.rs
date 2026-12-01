@@ -527,7 +527,7 @@ fn app_supervisors(state_dirs: &[PathBuf], app: &app::AppPlan) -> Result<Vec<App
 /// exit within the grace refuses, and so does one that ended but whose last
 /// threads are still exiting a few seconds later (it may still hold the
 /// version and state it used); uninstall never kills one, because its stop
-/// is the supervisor's orderly one (SPEC.md, uninstall). A stop that could not
+/// is the supervisor's orderly one (R-NNPAG). A stop that could not
 /// be confirmed (the process could not be read or signalled) refuses too and
 /// keeps the record, which is what lets a later uninstall or app launch
 /// still recognize that supervisor. The record of a supervisor confirmed
@@ -813,15 +813,14 @@ mod tests {
     /// An installation that changes between the confirmation and the
     /// removal is not removed.
     ///
-    /// Why: SPEC.md ("Concurrent and interrupted runs") forbids removing a
-    /// file the command does not own or reporting a result that did not
-    /// happen, and an install or update that runs while the user reads the
-    /// prompt can change exactly what the confirmed plan listed. Uninstall
-    /// takes its locks after the confirmation and re-checks the plan under
-    /// them. Spec: when the installation changes at the moment the user
-    /// confirms (here the desktop executable an update would remove goes
-    /// away), uninstall refuses saying nothing was removed, every remaining
-    /// file is still there, and no lock is left behind.
+    /// Why: R-0SAFR forbids removing a file the command does not own or
+    /// reporting a result that did not happen, and an install or update that
+    /// runs while the user reads the prompt can change exactly what the
+    /// confirmed plan listed. Uninstall takes its locks after the confirmation
+    /// and re-checks the plan under them. Spec: when the installation changes
+    /// at the moment the user confirms (here the desktop executable an update
+    /// would remove goes away), uninstall refuses saying nothing was removed,
+    /// every remaining file is still there, and no lock is left behind.
     #[test]
     fn a_plan_that_changed_after_confirmation_refuses_without_removing() {
         let fixture = AppFixture::new();
@@ -917,7 +916,7 @@ mod tests {
     /// Why: an earlier installer holds this lock while it replaces binaries
     /// and their ownership record; removing them meanwhile could delete what
     /// it just installed or leave the record and binaries disagreeing, which
-    /// SPEC.md forbids. Spec: with the lock present at confirmation time,
+    /// R-0SAFR forbids. Spec: with the lock present at confirmation time,
     /// uninstall refuses naming it, removes nothing, and leaves the lock.
     #[test]
     fn a_held_install_lock_refuses_without_removing() {
@@ -1007,10 +1006,9 @@ mod tests {
     ///
     /// Why: on macOS the desktop app's supervisor and helm hold their
     /// state-directory locks, and removing the app and binaries under a
-    /// running app is the overlap SPEC.md's "Concurrent and interrupted
-    /// runs" requires a correct outcome for. Spec: with `supervisor.lock`
-    /// held by another descriptor, uninstall refuses naming it, removes
-    /// nothing, and leaves no install lock behind.
+    /// running app is the overlap R-9F8JR requires a correct outcome for.
+    /// Spec: with `supervisor.lock` held by another descriptor, uninstall
+    /// refuses naming it, removes nothing, and leaves no install lock behind.
     #[test]
     fn a_held_supervisor_lock_refuses_without_removing() {
         let fixture = AppFixture::new();
@@ -1402,7 +1400,7 @@ mod tests {
     /// An installation that changed after the user confirmed refuses before
     /// the supervisor is stopped.
     ///
-    /// Why: SPEC.md orders the stop after the installation-ownership checks;
+    /// Why: R-VXAVN orders the stop after the installation-ownership checks;
     /// stopping the user's supervisor for an uninstall that then refuses
     /// over a changed plan would end their sessions for nothing. Spec: when
     /// the app changes as the user confirms, uninstall refuses saying the
@@ -1443,7 +1441,7 @@ mod tests {
     /// A dry run names the supervisor uninstall would stop, and stops
     /// nothing.
     ///
-    /// Why: SPEC.md has `--dry-run` show what the uninstall would do without
+    /// Why: R-FTED3 has `--dry-run` show what the uninstall would do without
     /// changing anything, and stopping a process is now part of that. Spec:
     /// with the app's recorded supervisor alive, `--dry-run` prints the stop
     /// with its process number and state directory, and the supervisor keeps
@@ -1475,7 +1473,7 @@ mod tests {
     /// A supervisor that does not stop within the grace refuses the
     /// uninstall with nothing removed, and is not killed.
     ///
-    /// Why: SPEC.md promises the supervisor's orderly stop, never a kill, so
+    /// Why: R-NNPAG promises the supervisor's orderly stop, never a kill, so
     /// uninstall never escalates; and removing the app under a supervisor
     /// still running from it is what the locks exist to prevent.
     /// Spec: with the app's recorded supervisor ignoring SIGTERM, uninstall

@@ -1,5 +1,5 @@
-//! Launch templates and everything that launches from them (SPEC.md, "Creation": Launch templates, Quick launch,
-//! Template number shortcuts, Quick-launch sequences).
+//! Launch templates and everything that launches from them (`CONTRACT/templates.md` and
+//! `CONTRACT/templates-quick-launch.md`: quick launch, template number shortcuts, quick-launch sequences).
 //!
 //! The session launcher owns its draft, its dialog and its one submit path (`crate::launcher`); this module owns what a
 //! template does to that draft and everything that starts from a template. Built in pieces. So far:
@@ -33,8 +33,8 @@
 //! templates-only mode, the Cmd+J list.
 //!
 //! Templates, the ⚡ mark and the number keys are read from the store the helm pushes, never with a request per use.
-//! SPEC.md says the shortcuts read "the mark and templates fresh on each use, so an agent's or the command line's
-//! change takes effect at once"; the old app needed a request for that because it had no pushed copy. Here every
+//! R-NRZS2 says the shortcuts read "the mark and templates fresh on each use, so agent or command-line changes take
+//! effect at once"; the old app needed a request for that because it had no pushed copy. Here every
 //! change reaches the store as the helm sees it, and a change this window makes is pushed before its reply, so the
 //! store is that fresh read.
 
@@ -150,8 +150,8 @@ fn names_in(collections: &Collections) -> Vec<String> {
         .collect()
 }
 
-/// The ⚡ chord as the Templates dialog and its hover help name it on this platform (SPEC.md, "Quick launch": "Cmd+P on
-/// macOS or Ctrl+Shift+P elsewhere"). The old app, a web page that could not tell, printed both ("⌘P / Ctrl+Shift+P");
+/// The ⚡ chord as the Templates dialog and its hover help name it on this platform (R-QAPWR: "Cmd+P (macOS) or
+/// Ctrl+Shift+P elsewhere"). The old app, a web page that could not tell, printed both ("⌘P / Ctrl+Shift+P");
 /// the desktop app knows which one it handles, as the Keyboard shortcuts dialog's rule has it ("Each shortcut shows
 /// only the form this client handles").
 pub const QUICK_LAUNCH_SHORTCUT_NAME: &str = if cfg!(target_os = "macos") {
@@ -160,7 +160,7 @@ pub const QUICK_LAUNCH_SHORTCUT_NAME: &str = if cfg!(target_os = "macos") {
     "Ctrl+Shift+P"
 };
 
-/// The quick-launch sequence prefix as the dialog names it on this platform (SPEC.md, "Quick-launch sequences": Cmd+X on
+/// The quick-launch sequence prefix as the dialog names it on this platform (R-NJ651: Cmd+X on
 /// macOS, Ctrl+Shift+X on Linux).
 pub const SEQUENCE_PREFIX_NAME: &str = if cfg!(target_os = "macos") {
     "⌘X"
@@ -168,7 +168,7 @@ pub const SEQUENCE_PREFIX_NAME: &str = if cfg!(target_os = "macos") {
     "Ctrl+Shift+X"
 };
 
-/// A number key's chord as the dialog names it on this platform (SPEC.md, "Template number shortcuts": Cmd+digit on
+/// A number key's chord as the dialog names it on this platform (R-Q0EMW: Cmd+digit on
 /// macOS, Ctrl+Shift+digit on Linux), the old app's `number_chord`: `key` is the digit, or a placeholder such as
 /// "number" in the help text.
 pub fn number_key_name(key: &str) -> String {
@@ -191,8 +191,9 @@ pub fn open(
     dialog::open(ReturnTo::Control(opener.clone()), None, mark, window, cx)
 }
 
-/// Open the Templates dialog because a shortcut found nothing to launch, with `hint`'s line saying why (SPEC.md: "With
-/// no usable mark it opens Templates with an explanation"; "Unbound keys open Templates with a binding hint"). Closing
+/// Open the Templates dialog because a shortcut found nothing to launch, with `hint`'s line saying why (R-K4BPH:
+/// "With no usable ⚡ mark ... the chord opens Templates with an explanation"; R-DBAH9: "an unbound number key opens
+/// Templates with a binding hint"). Closing
 /// returns focus to what held it when the dialog opened: a shortcut is a key press, which moved no focus, so that is
 /// where the user was.
 pub fn open_with_hint(
@@ -210,7 +211,7 @@ pub fn open_at(name: &str, mark: &Mark, window: &mut Window, cx: &mut App) -> Op
     dialog::open_at(name, mark, window, cx)
 }
 
-/// Quick launch the template marked ⚡ (SPEC.md, "Quick launch"): the main view's handler of `QuickLaunch`, the ⚡
+/// Quick launch the template marked ⚡ (R-QAPWR): the main view's handler of `QuickLaunch`, the ⚡
 /// chord. It starts the marked template directly, opens New when the template needs more choices, or opens Templates
 /// with its hint when no usable template holds the mark. With the session launcher open it applies the marked template
 /// to its draft instead; under any other dialog, or while the launcher is busy, it does nothing ([`dispatch::dispatch`]).
@@ -223,7 +224,7 @@ pub fn quick_launch(window: &mut Window, cx: &mut App) {
     );
 }
 
-/// Start the template holding number key `digit` (SPEC.md, "Template number shortcuts"): the main view's handler of
+/// Start the template holding number key `digit` (R-Q0EMW): the main view's handler of
 /// `TemplateNumberKey`, which the physical-key table runs for Cmd+digit on a Mac and Ctrl+Shift+digit on Linux. It
 /// goes the ⚡ chord's way through the dispatcher, with two differences the number-key origin makes: an unbound key
 /// opens Templates with the binding hint, and a template that cannot launch alone (number keys may hold one) opens New
@@ -238,7 +239,7 @@ pub fn number_key(digit: u8, window: &mut Window, cx: &mut App) {
     );
 }
 
-/// Begin a quick-launch sequence for the prefix (SPEC.md, "Quick-launch sequences"), its pill centered over `anchor`,
+/// Begin a quick-launch sequence for the prefix (R-NJ651), its pill centered over `anchor`,
 /// the main pane as last drawn: the main view's handler of `BeginSequence`. Nothing happens while a dialog keeps the
 /// keyboard, while the window is inert, or before the pane was drawn ([`armed::begin`]).
 pub fn begin_sequence(anchor: Option<Anchor>, window: &mut Window, cx: &mut App) {
@@ -251,10 +252,10 @@ pub fn watch_sequence_presses() -> impl IntoElement {
     armed::watch_presses()
 }
 
-/// The Templates button's hover help: it advertises the ⚡ chord and the marked template (SPEC.md: "Templates' hover and
-/// a separate quick-switcher row advertise the chord and marked name"), in the old button's words. The marked name is
-/// a template name, which an agent may have written, so it is a host value in the sentence. Read from the store each
-/// time the button draws, so a mark set anywhere shows at once.
+/// The Templates button's hover help: it advertises the ⚡ chord and the marked template (R-G2G6C: "Templates' hover and
+/// a separate quick-switcher row advertise the quick-launch chord and the marked template's name"), in the old button's
+/// words. The marked name is a template name, which an agent may have written, so it is a host value in the sentence.
+/// Read from the store each time the button draws, so a mark set anywhere shows at once.
 pub fn button_help(cx: &App) -> HoverHelp {
     let marked = session::current_store(cx).and_then(|store| {
         store
@@ -278,8 +279,8 @@ pub fn button_help(cx: &App) -> HoverHelp {
 
 /// Name the session a quick launch just created and opened, under `key` and titled `created` by the create's reply, in
 /// `window`: the launcher's success path calls this when New was never shown and its success selected the session
-/// (SPEC.md, "Quick launch": "When New was never shown and success selects its session, the rename dialog opens over
-/// it while its agent is already starting"). The launch is already under way, so naming holds nothing up. It is the
+/// (R-PRE6K, R-29D8Z: when New was never shown and success selects its session, the rename dialog opens over it while
+/// its agent is already starting). The launch is already under way, so naming holds nothing up. It is the
 /// Rename editor in naming mode (`session_list::rename::open_naming`), unless the helm's preferences turn naming off:
 /// Settings' "Name sessions on quick launch", on by default, so an unset preference names too. The same for every
 /// origin, since the launcher's fact covers them all.

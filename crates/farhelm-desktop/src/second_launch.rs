@@ -24,8 +24,8 @@ use std::time::Duration;
 
 /// The socket's file name in the app's state directory: one per state directory, so two apps on two state directories
 /// never meet, and no fixed path outside it. No longer than `supervisor.sock`, which shares the directory, so any state
-/// directory whose supervisor socket fits the Unix socket path limit fits this one too (SPEC_impl.md, "Terminal
-/// host").
+/// directory whose supervisor socket fits the Unix socket path limit fits this one too (compare R-R41GB, for terminal
+/// hosts).
 pub(crate) const SOCKET_FILE: &str = "desktop.sock";
 
 /// One second launch: its activation token, when its launcher gave it one.

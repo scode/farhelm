@@ -94,9 +94,9 @@ fn codex() -> LaunchSelection {
 // Why Launch is refused
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// The reasons come one at a time, in the old app's order: a connected host first, then the tab's own fields (SPEC.md:
-/// "an incomplete attempt says why beside Launch"). A host the store lists but is not connected refuses as one that
-/// is gone.
+/// The reasons come one at a time, in the old app's order: a connected host first, then the tab's own fields (R-ZVB57:
+/// "an incomplete attempt says why beside Launch"). A host the store lists but is not connected refuses as one that is
+/// gone.
 #[test]
 fn refusals_name_the_first_thing_to_fix() {
     let hosts = hosts();
@@ -169,7 +169,7 @@ fn a_resumable_environment_allows_the_press_before_it_can_create() {
 /// A folder that is still New's default for an installation the host row no longer names waits, as a pending default
 /// does, even before the launcher decides it again while drawing; a folder the user took from that installation's
 /// history is refused instead. Why: in the frame between the registry's push and the next draw, a press must not send
-/// the old installation's last folder to the new one (SPEC.md, "Working directory").
+/// the old installation's last folder to the new one (R-EJQPF).
 #[test]
 fn a_folder_from_a_retargeted_installation_never_launches() {
     let hosts = hosts();
@@ -201,9 +201,9 @@ fn a_folder_from_a_retargeted_installation_never_launches() {
     );
 }
 
-/// The Command tab asks for a command and for the YOLO answer, which has no default (SPEC.md, "Command launch": "a
-/// required YOLO assertion"); a placeholder the shared command rule refuses is refused here too, capitalized. A command
-/// left on the Command tab does not refuse an agent launch.
+/// The Command tab asks for a command and for the YOLO answer, which has no default (R-TFMRJ: "The user states whether
+/// the command bypasses" safety checks); a placeholder the shared command rule refuses is refused here too,
+/// capitalized. A command left on the Command tab does not refuse an agent launch.
 #[test]
 fn the_command_tab_needs_a_command_and_a_yolo_answer() {
     let hosts = hosts();
@@ -397,7 +397,7 @@ fn each_agent_types_create_carries_only_what_it_takes() {
 }
 
 /// A launch that stored a workspace trust choice does not pass it on: a Clone of it creates without one, for each
-/// agent type the old case tried (SPEC.md, "Creation": "the old remembered trust value is neither read nor written").
+/// agent type the old case tried (R-3WWNF: "the old remembered trust value is neither read nor written").
 /// Why: the old `goose-pi-composer` spec checked that a trust value from before its removal never reached a create; a
 /// Clone copies a stored launch verbatim, so it is one way such a value could come back.
 #[test]
@@ -430,7 +430,7 @@ fn a_stored_trust_choice_is_never_sent_again() {
 }
 
 /// The initial prompt goes only where it can be sent: Goose offers no box, so its draft's dormant prompt stays in the
-/// draft and out of the request (SPEC.md: "Goose, Pi and command launches offer no box").
+/// draft and out of the request (R-0Z8G0: "Goose, Pi, shells and command launches offer no Initial prompt box").
 #[test]
 fn a_prompt_the_agent_cannot_take_stays_out_of_the_body() {
     let hosts = hosts();
@@ -500,7 +500,7 @@ fn a_command_launch_leaves_the_agent_draft_dormant() {
 }
 
 /// Replace with sends this draft's create and the delete precondition matching what the launcher showed about the
-/// source (SPEC.md, "Replace with"); an incomplete draft sends nothing.
+/// source (R-2PHC8); an incomplete draft sends nothing.
 #[test]
 fn a_replace_with_body_carries_the_create_and_the_shown_guard() {
     let hosts = hosts();
@@ -533,7 +533,7 @@ fn a_replace_with_body_carries_the_create_and_the_shown_guard() {
 // ---------------------------------------------------------------------------------------------------------------------
 
 /// Restart with's main action stays inactive until a setting changes or a conversation is named, and its request is
-/// the edited launch in the baseline's shape (SPEC.md, "Restart with"). Custom flags with spaces round-trip through
+/// the edited launch in the baseline's shape (R-RXD4A). Custom flags with spaces round-trip through
 /// their editor, so an untouched Custom launch is not taken for an edit.
 #[test]
 fn restart_with_needs_an_edit_and_sends_it() {
@@ -717,9 +717,8 @@ fn the_initial_prompt_is_checked_before_launch() {
     );
 }
 
-/// A session from before containerized sessions were retired supports Delete only (SPEC.md, "Retired containerized
-/// sessions"): its Clone keeps the container choice and refuses to launch rather than quietly starting an ordinary
-/// session.
+/// A session from before containerized sessions were retired supports Delete only (R-6BR2C): its Clone keeps the
+/// container choice and refuses to launch rather than quietly starting an ordinary session.
 #[test]
 fn a_retired_container_launch_is_refused() {
     let hosts = hosts();

@@ -544,7 +544,7 @@ fn attached_with_history(cx: &mut TestAppContext) -> Entity<TerminalView> {
     terminal
 }
 
-/// Scrollback is a window of the screen's height onto history then the screen (SPEC.md, "Terminal experience":
+/// Scrollback is a window of the screen's height onto history then the screen (R-GRDPD:
 /// scrollback stays viewable): scrolling back shows the history lines above the screen, it stops at the oldest line
 /// kept, and following again shows the live screen. Scrolled back, new history does not move the view off the text
 /// it shows (it is anchored to the line, as in the old app), even when the oldest line falls off the cap.
@@ -594,7 +594,7 @@ fn the_view_scrolls_into_history_and_stays_on_its_lines(cx: &mut TestAppContext)
 }
 
 /// When recovery lost some history, the notice "Some earlier output could not be recovered" is the line above the
-/// oldest history line (SPEC.md, "Terminal experience"; the old app's view), reached by scrolling to the top, and
+/// oldest history line (R-RVW58; the old app's view), reached by scrolling to the top, and
 /// never on the alternate screen, which shows no history.
 #[gpui::test]
 fn trimmed_history_shows_its_notice_above_the_oldest_line(cx: &mut TestAppContext) {

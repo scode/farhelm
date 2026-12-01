@@ -2,7 +2,7 @@
 //! asks the host, what becomes visible when the file is ready, when a hover counts as new, and which clicks
 //! a check admits. A program's `file://` hyperlink is no file link (it is inert, which
 //! `attached::tests::a_hyperlink_that_is_not_a_web_address_is_inert` pins), so it appears here only to show it asks
-//! nothing. One test per sentence of SPEC.md's file-path bullet in this
+//! nothing. One test per sentence of `CONTRACT/file-links.md` in this
 //! scope, ported from the old app's `terminal-files.test.js` and `e2e/tests/terminal-files.spec.ts` (each test names
 //! the cases it replaces).
 //!
@@ -627,7 +627,7 @@ fn a_hover_is_silent_until_the_host_confirms_the_file_is_ready(cx: &mut TestAppC
 }
 
 /// Evidence belongs to one hover: a check answered for an earlier hover must not stand for a later one, and a pending
-/// check must not outlive the pointer (SPEC.md: "Each hover checks afresh ... Leaving cancels it"). Specified (the old
+/// check must not outlive the pointer (R-HDDB6: "Each hover checks afresh ... Leaving cancels it"). Specified (the old
 /// "real departure aborts and hides, and a later same-path hover checks afresh", and the e2e "leaving cancels lookup
 /// and the next hover checks again"): leaving while checking abandons the request and hides the display; the next
 /// hover on the same path asks again, and its answer shows.
@@ -704,8 +704,8 @@ fn unsuccessful_file_checks_stay_silent_and_admit_nothing(cx: &mut TestAppContex
 // ---- Admission -------------------------------------------------------------------------------------------------------
 
 /// The display is the whole safeguard, so a click must not transfer anything the user could not fully see, and the
-/// refusal's advice must work. Specified (SPEC.md: "A click cannot transfer or open a file while the full hover
-/// disclosure does not fit in the window ... the click is refused with a visible explanation"; the old "clipping refuses
+/// refusal's advice must work. Specified (R-FAJVX: "A click on a file whose disclosure painted but is clipped or
+/// covered is refused with an explanation of how to move the pointer or enlarge the window"; the old "clipping refuses
 /// transfer and shows failure after its own click"): with a ready check whose display ran past the window's bottom edge
 /// when last drawn, a click is not admitted and the top of the terminal says the old words; hovering again, at another
 /// cell of the path, checks afresh and a click then is admitted.
@@ -829,7 +829,7 @@ fn a_covered_file_panel_refuses_the_transfer_even_if_the_press_dismisses_the_cov
     );
 }
 
-/// A drag across a link must never download it (SPEC.md: "Dragging across a terminal link never ... downloads a
+/// A drag across a link must never download it (R-Y6G4A: "Dragging across a terminal link never ... downloads a
 /// file"), while a hand's small jitter must still count as a click. Specified (the old "file transfers refuse gestures
 /// the terminal did not admit as clicks"): over a ready check, a press dragged past the jitter and released is not
 /// admitted, nor is one that wanders off and comes back; a press released 3 pixels away is.
@@ -939,7 +939,7 @@ fn ready_for_requires_the_same_cells_and_file() {
 
 /// Output under a resting pointer is the everyday case: a redraw that leaves the path's text as it was must keep the
 /// check (or every prompt redraw would restart it and refuse clicks), while one that changes the text over the same
-/// cells must withdraw it (SPEC.md: "A partial redraw that changes the link text withdraws transfer and opening
+/// cells must withdraw it (R-M5XPE: "A partial redraw that changes the link text withdraws transfer and opening
 /// permission"). Specified: with the pointer resting on a checked printed path, rewriting its own row with the same text,
 /// then the row below, starts no check and a click is admitted each time; rewriting its cells with another path, with
 /// the pointer still, starts a silent check of the new path and leaves a click there unadmitted.
@@ -1112,13 +1112,13 @@ fn a_replacement_file_check_cannot_inherit_a_press(cx: &mut TestAppContext) {
     assert_eq!(h.admitted(), ["/work/second/notes.txt"]);
 }
 
-/// SPEC.md: "Only a downloadable file gets an underline, a pointing hand, and a disclosure", and the old app gave a
+/// R-F53V8: "only a downloadable file gets an underline, pointing hand and a disclosure", and the old app gave a
 /// printed path the pointing hand only once its check was ready, so the hand never promises a click that would do
-/// nothing. The old app also gave a
-/// program's `file://` hyperlink the hand at once; that hyperlink is now inert. Specified: on a printed path, no hand
-/// while checking or after a refusal, and the hand once the file is ready; resting on the cells of a program's
-/// `file://` hyperlink labelled with a path-shaped `report.txt` (the grid model finds the hyperlink there), no link, no
-/// hand and no check at all, so neither the hyperlink nor its path-shaped label is a file link.
+/// nothing. The old app also gave a program's `file://` hyperlink the hand at once; that hyperlink is now inert.
+/// Specified: on a printed path, no hand while checking or after a refusal, and the hand once the file is ready;
+/// resting on the cells of a program's `file://` hyperlink labelled with a path-shaped `report.txt` (the grid model
+/// finds the hyperlink there), no link, no hand and no check at all, so neither the hyperlink nor its path-shaped label
+/// is a file link.
 #[gpui::test]
 fn the_pointing_hand_waits_for_a_ready_check_on_a_printed_path(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -1194,7 +1194,7 @@ fn under_mouse_reporting_a_file_click_is_admitted_and_still_reported(cx: &mut Te
     );
 }
 
-/// The Terminal settings' link choice is about web links (SPEC.md: it lets Farhelm open "their http(s) target" or not),
+/// The Terminal settings' link choice is about web links (R-VSRPH: it lets Farhelm open "their http(s) target" or not),
 /// and the old app's file links downloaded without reading it (terminal.js at the reference commit: only `activateWeb`
 /// passes the choice on). Specified: with the choice set to leave clicks to the program, a click on a checked printed
 /// path is still admitted.
@@ -1247,12 +1247,12 @@ fn saved(path: &str, open: OpenOutcome) -> SavedDownload {
 }
 
 /// The click is the whole point of a file link: it must ask the helm to save the very file the check disclosed, and
-/// then say where it went, since the helm, not the user, picks a free name. Specified (SPEC.md: "The desktop app saves
-/// into Downloads under a unique name and shows where it went ... Plain click only downloads"; the save half of the e2e
-/// "file hover and complete browser download", and the old "modifier opening is native-only and save outcomes survive
-/// opener refusal" for the plain case): a plain click asks the session's host for the resolved path, without opening,
-/// and the status line says "Downloading…", then "Saved to" the path the helm answered; a second click whose save the
-/// helm put under a free name shows that name.
+/// then say where it went, since the helm, not the user, picks a free name. Specified (R-M10FN: "The desktop app saves
+/// into Downloads under a unique name and shows where it went"; R-N7S0F: "A plain click on a file link only downloads";
+/// the save half of the e2e "file hover and complete browser download", and the old "modifier opening is native-only
+/// and save outcomes survive opener refusal" for the plain case): a plain click asks the session's host for the
+/// resolved path, without opening, and the status line says "Downloading…", then "Saved to" the path the helm answered;
+/// a second click whose save the helm put under a free name shows that name.
 #[gpui::test]
 fn a_click_saves_into_downloads_and_the_line_says_where(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -1283,7 +1283,7 @@ fn a_click_saves_into_downloads_and_the_line_says_where(cx: &mut TestAppContext)
 }
 
 /// A success is news for a moment, while a failure is something the user must read, so they leave differently
-/// (SPEC.md: "success fades after a few seconds, while a failure stays until the next click or download there").
+/// (R-9XT34: "success fades after a few seconds; a failure stays until the next click or download there").
 /// Specified (the old "browser and native successes fade, while a failure waits for a terminal click" and "replacement
 /// cancels an earlier notice deadline and retires a failure"): a success is gone five seconds after it showed, not
 /// before; a later download replaces it and the earlier deadline does not take the new line away; a failure, in the
@@ -1344,7 +1344,7 @@ fn a_success_fades_and_a_failure_stays_until_the_next_press_or_download(cx: &mut
 }
 
 /// Opening is the one thing a click can do beyond saving, so it must take the platform's own modifier and only what
-/// the user was offered at hover; and an opening that fails must not undo the save (SPEC.md: "Cmd-click on macOS
+/// the user was offered at hover; and an opening that fails must not undo the save (R-EDXZZ: "Cmd-click on macOS
 /// (Ctrl-click elsewhere) also opens the completed save ... an opening failure leaves the save successful and says why
 /// it was not opened"). Specified (the old "modifier opening is native-only and save outcomes survive opener refusal"
 /// and "a native modified click saves without opening when hover offered only download"): off a Mac a Ctrl-click on a
@@ -1725,7 +1725,7 @@ fn a_copy_refused_for_a_held_back_display_says_it_could_not_copy(cx: &mut TestAp
 }
 
 /// The status line sits over the top of the terminal, and the program must never be resized for it: a resize would
-/// redraw the program's screen on every download. Specified (SPEC.md: the status "appears at the top of that
+/// redraw the program's screen on every download. Specified (R-9XT34: the status "appears at the top of that
 /// terminal"; the old message was positioned over the grid): showing the status line, and then a failure that stays,
 /// asks the program for no new size and leaves the grid's area where it was.
 #[gpui::test]
@@ -1744,7 +1744,7 @@ fn the_status_line_never_resizes_the_terminal(cx: &mut TestAppContext) {
 }
 
 /// A TUI that breaks a long path itself still printed one file, and both halves must name it, check it once and save
-/// it whole, or a click on the tail would save the wrong file or none (SPEC.md: "a path cut by a program's line break
+/// it whole, or a click on the tail would save the wrong file or none (R-1TGWM: "a path cut by a program's line break
 /// links to the joined path from either half"). Specified (the e2e "both halves of a program-broken path disclose and
 /// download the whole file"): a path whose head ends four columns short of the right edge, continued indented on the
 /// next row, is checked once as the joined path, from its head; resting on the tail is the same hover and asks
@@ -1882,7 +1882,7 @@ fn a_save_outlives_the_hover_but_not_the_terminal(cx: &mut TestAppContext) {
 /// Why: the resolved path comes from the host, and it is the evidence the user reads before a click transfers a file.
 /// A right-to-left override in a file name would reorder what they read (`invoice`, U+202E, `txt.exe` is drawn as
 /// "invoiceexe.txt", an executable posing as text), so the display must show such characters rather than obey them.
-/// Spec (old `grid-attach.spec.ts`, "a host's file name with format characters is shown with them visible"; SPEC.md:
+/// Spec (old `grid-attach.spec.ts`, "a host's file name with format characters is shown with them visible"; R-KBW56:
 /// "File disclosures ... make presentation-unsafe characters visible"): hovering a printed path the host resolves to
 /// `/tmp/invoice` U+202E `txt.exe`, the name line is named "invoice<U+202E>txt.exe" and painted that way inside its own
 /// direction isolate, and no painted line carries the raw override.
@@ -1969,7 +1969,7 @@ fn history_message(lines: &[&str]) -> serde_json::Value {
 /// cursor and then a rewrite of another row start no check and keep the pending one; its answer then shows and a
 /// click is admitted. The control: with a fresh check pending, a rewrite of the path's own row with another path drops
 /// that check and starts one for the new path, which the display shows as checking. (The old control rewrote the line
-/// with its old text, which the old grid treated as a new line; SPEC.md's file-path bullet makes the same text at the
+/// with its old text, which the old grid treated as a new line; R-HDDB6 makes the same text at the
 /// same position the same hover, which the rewrite tests above pin, so the control here changes the path.)
 #[gpui::test]
 fn a_pending_check_survives_output_that_does_not_touch_its_line(cx: &mut TestAppContext) {
@@ -2054,9 +2054,9 @@ fn a_pending_check_is_not_used_for_a_line_scrolled_away(cx: &mut TestAppContext)
 /// pending, and the old grid refused the late answer by comparing the stored line itself. Here a file hover is the
 /// same hover whenever its link is equal (`FileLinks::follow` compares `hover.link == link`), and the replacement's
 /// link is equal, so the only thing that drops the old check is the view letting go of its place in history on the
-/// reset. SPEC.md does not ask for that; it is this app's viewport rule (line numbers no longer name the lines they
-/// named). A change that keeps the view's place through a reset must give the hover a line identity that a reset
-/// changes, not delete the `following` assertion below.
+/// reset. No rule asks for that; it is this app's viewport rule (line numbers no longer name the lines they named). A
+/// change that keeps the view's place through a reset must give the hover a line identity that a reset changes, not
+/// delete the `following` assertion below.
 #[gpui::test]
 fn a_pending_history_check_is_not_used_after_a_same_number_same_text_reset(
     cx: &mut TestAppContext,

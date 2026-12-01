@@ -1,44 +1,43 @@
 //! The launcher's draft: everything the session launcher holds while it is open, and every edit to it.
 //!
-//! SPEC.md, "Creation" and "Lifecycle operations". Framework-free on purpose (no GPUI type in here, tested without a
-//! window): the launcher's view draws a [`LaunchDraft`] and turns each control's input into one of its edit methods.
-//! The old app's equivalent was `create_form/draft.rs` with `launch_composer.rs` at reference commit `24bc0580`; the
-//! rules shared with the helm (reconciling an agent switch, efforts per model, which permissions an agent offers) are
-//! `farhelm_proto`'s and are called, never copied.
+//! `CONTRACT/launcher-composer.md` and `CONTRACT/sessions-lifecycle.md`. Framework-free on purpose (no GPUI type in
+//! here, tested without a window): the launcher's view draws a [`LaunchDraft`] and turns each control's input into one
+//! of its edit methods. The old app's equivalent was `create_form/draft.rs` with `launch_composer.rs` at reference
+//! commit `24bc0580`; the rules shared with the helm (reconciling an agent switch, efforts per model, which permissions
+//! an agent offers) are `farhelm_proto`'s and are called, never copied.
 //!
 //! Here's the TLDR of the shape:
 //!
 //! - Two tabs, each with its own fields ([`AgentChoices`], [`CommandChoices`]); switching tabs never copies one into
-//!   the other, so each keeps its draft (SPEC.md: "switching tabs keeps each tab's draft"). The initial prompt and the
+//!   the other, so each keeps its draft (R-RCSSY: "switching keeps each tab's draft"). The initial prompt and the
 //!   conversation selector are one-time inputs beside them.
 //! - A destination: host, folder and session name. The folder and the name are [`Draft`]s, because their touched mark
 //!   decides whether something else may overwrite them: a host change re-seeds only a folder the user has not typed or
-//!   picked (SPEC.md, "Working directory"). Instead of the folder, the destination can be a managed checkout
-//!   ([`Checkout`]): a new clone of a GitHub repository the helm makes for the session (SPEC.md, "Managed checkouts").
+//!   picked (R-QNDMB). Instead of the folder, the destination can be a managed checkout
+//!   ([`Checkout`]): a new clone of a GitHub repository the helm makes for the session (`CONTRACT/checkouts.md`).
 //!   The folder is kept, unused, while a checkout is chosen, so choosing Folder again brings it back.
 //! - A [`Mode`]: New, Clone, Replace with or Restart with. Clone, Replace with and Restart with are seeded from the
-//!   source session's stored launch, verbatim, never parsed back from a command line (SPEC.md, "Clone"). Seeding is a
+//!   source session's stored launch, verbatim, never parsed back from a command line (R-YXP5M). Seeding is a
 //!   separate path from editing: it marks nothing touched and raises no banner. [`LaunchDraft::holds`] answers which
 //!   fields a mode holds fixed.
 //! - Every hand edit is one method (`choose_*`, `edit_*`) that applies the edit with all its side effects:
 //!   reconciliation on an agent switch, the remembered wrapper prefix for the new agent, clearing what no longer fits,
 //!   and the permission-escalation detection the red banner shows. These methods are the launcher's seam for anything
 //!   that edits the draft the way a hand edit does: the composer search's results use them, and so will applying a
-//!   launch template (SPEC.md, "Launch templates": applying one makes "the edits it contains, in the same way and with
-//!   the same effects as making them by hand").
+//!   launch template (R-DSP39: applying one makes its edits "exactly as hand edits would").
 //!
 //! The draft is a snapshot of the source taken when the launcher opens, as the old app's was: a session that changes
 //! underneath an open Clone does not reseed it. The helm validates every launch again; nothing here turns a model id
 //! into argv.
 //!
 //! - A placement ([`LaunchDraft::target`]): an existing host, or a new disposable environment made from a recipe at a
-//!   place (SPEC.md, "Creation", the Runs on bullet). Its three hand edits are [`LaunchDraft::choose_runs_on`],
+//!   place (R-W2PMD). Its three hand edits are [`LaunchDraft::choose_runs_on`],
 //!   [`LaunchDraft::choose_recipe`] and [`LaunchDraft::choose_container_host`], a recent setup restores its whole
 //!   placement through [`LaunchDraft::choose_placement`], and Clone and New opened beside an environment session seed
 //!   the source's recipe and place through [`LaunchDraft::seed_target`]; the last two share the first edit's effects.
 //!   While a recipe is chosen a folder destination is the new environment's home, `~`, and nothing edits it: no folder
 //!   default waits for a host's history, and no installation binds it. A managed checkout works as on a host, its
-//!   repository cloned inside the new environment (SPEC.md, "Container sessions" and "Sandbox sessions"), and it
+//!   repository cloned inside the new environment (R-GMYWK, R-G5A4N), and it
 //!   survives entering and leaving.
 //!
 //! Not here: the composer search's parsing, recent setups and the host's default-folder precedence (the view passes
@@ -80,7 +79,7 @@ pub enum Mode {
     Clone,
     /// Replace with: a create on the source's own host and in its own folder or checkout, then the source's delete. It
     /// changes only what runs there (agent or command, model, effort, permissions, wrapper, prompt, title); Clone is
-    /// how a session moves to another folder, repository or host (SPEC.md, "Replace with").
+    /// how a session moves to another folder, repository or host (R-8885F).
     ReplaceWith {
         source: String,
     },
@@ -94,8 +93,8 @@ pub enum Mode {
 pub struct Restart {
     pub source: String,
     pub baseline: RestartBaseline,
-    /// The source has a stored resume command but no captured conversation, so this restart must name one (SPEC.md,
-    /// "Restart with": "its conversation field is required and explains why").
+    /// The source has a stored resume command but no captured conversation, so this restart must name one (R-0B625:
+    /// "its conversation field is then required and explains why").
     pub conversation_required: bool,
     /// The source's whole stored launch when the launcher opened, which a restart is refused against if the session's
     /// launch changed meanwhile (the old app compared the whole launch, not only its editable part).
@@ -103,7 +102,7 @@ pub struct Restart {
 }
 
 /// The source's launch as Restart with opened it, which an edit is compared against: the main action stays inactive
-/// until a setting differs from it (SPEC.md, "Restart with").
+/// until a setting differs from it (R-RXD4A).
 #[derive(Clone, Debug, PartialEq)]
 pub enum RestartBaseline {
     /// The agent's choices, with the permission the stored command was actually built with
@@ -115,7 +114,7 @@ pub enum RestartBaseline {
 impl RestartBaseline {
     /// The baseline Restart with edits for `launch`, or `None` when Restart with is not offered for it: an agent launch
     /// without a stored resume command (Cursor, OpenCode, an old Muse launch), a command launch that did not declare an
-    /// agent type and opt into Resume, and a launch from before launch kinds. SPEC.md, "Restart with"; old
+    /// agent type and opt into Resume, and a launch from before launch kinds. R-0B625 and R-GAJC1; old
     /// `RestartEdit::baseline` (`api.rs` at the reference commit).
     pub fn of(launch: &SessionLaunch) -> Option<RestartBaseline> {
         match launch {
@@ -142,7 +141,7 @@ impl RestartBaseline {
 }
 
 /// The fields a mode can hold fixed: their controls are hidden, and anything that would set one (a search result, a
-/// recent setup, a template) is refused even when it names the current value (SPEC.md, "Restart with").
+/// recent setup, a template) is refused even when it names the current value (R-THAT6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
     LaunchKind,
@@ -154,8 +153,8 @@ pub enum Field {
 }
 
 /// Which kind of destination the launcher's Where row shows chosen: an existing folder on the host, or a managed
-/// checkout the helm clones for the session (SPEC.md, "Managed checkouts": "the same segmented destination control:
-/// folder or managed checkout").
+/// checkout the helm clones for the session (R-XAFRE: "one segmented destination control: folder ... or managed
+/// checkout").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DestinationKind {
     Folder,
@@ -164,10 +163,10 @@ pub enum DestinationKind {
 
 /// A managed-checkout destination: what the repository field holds, and the repository the user chose.
 ///
-/// Only a chosen repository can launch. Typed text is never one, even a valid `owner/repo` pair: SPEC.md, "Empty,
-/// invalid or unselected repository input cannot launch using a previous folder", and selecting a repository is what
-/// "explicitly requests a new checkout". So typing drops the choice, and choosing from the suggestions (or `gh:` in the
-/// composer search, or a Clone of a checkout session) sets it.
+/// Only a chosen repository can launch. Typed text is never one, even a valid `owner/repo` pair: R-9T3AG, "Empty,
+/// invalid or unselected repository input cannot launch", and selecting a repository is what "explicitly requests a new
+/// checkout" (R-R5P4D). So typing drops the choice, and choosing from the suggestions (or `gh:` in the composer search,
+/// or a Clone of a checkout session) sets it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Checkout {
     /// The repository field's text while no repository is chosen.
@@ -180,7 +179,7 @@ pub struct Checkout {
     pub chosen: u64,
     /// Where a numbered default name stands: Clone's `<title>-clone`, or a launch template's base name, moves on to
     /// `-2` and up to `-50` each time the helm previews its candidate as taken ([`LaunchDraft::advance_checkout_name`]).
-    /// It starts over for another repository or host, since what is taken there says nothing about here (SPEC.md:
+    /// It starts over for another repository or host, since what is taken there says nothing about here (R-YVWZJ:
     /// "Changing hosts or repositories restarts the suffix search").
     pub naming: CheckoutNameSequence,
 }
@@ -207,7 +206,7 @@ pub(super) fn checkout_label(repo: &GithubRepo) -> String {
 }
 
 /// The repository a Clone of `session` starts a new managed checkout of: the checkout the session is in now, else the
-/// one its launch made (SPEC.md: "preferring its current checkout association over its launch provenance"). `None`
+/// one its launch made (R-KEN4X: "preferring current association over launch provenance"). `None`
 /// when the session is in no checkout, and `Some(None)` when it is but its repository cannot be carried.
 ///
 /// Only a repository the shared parser reads back as itself is carried. The helm and the supervisor accept nothing else,
@@ -249,7 +248,7 @@ pub struct AgentChoices {
     /// (the shared reconciliation), so switching back does not restore it, as in the old app.
     pub permissions: Option<LaunchPermission>,
     /// Whether `permissions` was chosen deliberately, rather than being the remembered value New starts with. Only a
-    /// deliberate choice made before any agent can be "escalated" by choosing the first agent (SPEC.md: "a displayed
+    /// deliberate choice made before any agent can be "escalated" by choosing the first agent (R-5RZZ4: "a displayed
     /// default or a remembered permission alone does not").
     pub permissions_explicit: bool,
     /// The Custom flags editor's raw text.
@@ -259,12 +258,12 @@ pub struct AgentChoices {
     pub wrapper: String,
     /// Whether `wrapper` is the user's own choice: typed or cleared by hand, set by a launch template, or restored with
     /// a Clone's launch. A remembered prefix an agent switch loaded is not, so Save as template offers it unchecked
-    /// (SPEC_impl.md: it "checks it only when the user explicitly changed or cleared it, so a passive remembered value
-    /// does not become a template edit").
+    /// (R-VB8K5: it is checked "only after an explicit choice (the user changed or cleared them)", because "a passive
+    /// remembered value must not become a template edit").
     pub wrapper_explicit: bool,
     /// A retired container choice carried by a session from before containerized sessions were retired. It is kept
-    /// only so that launching from it is refused: such a session supports Delete only (SPEC.md, "Retired containerized
-    /// sessions"), and dropping the choice would quietly relaunch it as an ordinary session.
+    /// only so that launching from it is refused: such a session supports Delete only (R-6BR2C), and dropping the
+    /// choice would quietly relaunch it as an ordinary session.
     pub container: Option<farhelm_proto::ContainerConfig>,
 }
 
@@ -338,8 +337,8 @@ pub struct Edit {
 const AGENT_TYPE_HELD: &str =
     "Agent type cannot change here: this dialog keeps the session's agent type";
 
-/// An agent switch that made the shown permission more dangerous (SPEC.md, "Creation": the red banner naming both
-/// modes, with Undo restoring the draft before the switch).
+/// An agent switch that made the shown permission more dangerous (R-2456G: the red banner naming both modes, with Undo
+/// restoring the draft before the switch).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Escalation {
     pub before: Option<LaunchPermission>,
@@ -388,11 +387,11 @@ pub struct LaunchDraft {
     pub name: Draft<String>,
     /// Whether the host is a hand pick ([`Self::choose_host`], which a launch template's host goes through too), rather
     /// than New's prefill or the source session's host a Clone inherited. Save as template checks the host only after
-    /// one (SPEC.md, "Launch templates": "host only after a hand pick"; "Clone's inherited host and folder are offered
+    /// one (R-VB8K5: "host only after a hand pick"; "Clone's inherited host and folder are offered
     /// unchecked"). The folder's and the name's equivalents are their drafts' touched marks.
     pub host_chosen: bool,
     /// How a launch template set the session name: a base name a managed checkout numbers when taken, or a fixed one
-    /// that keeps its spelling (SPEC.md, "Launch templates"). `None` for a name the user typed, or no name at all. Only
+    /// that keeps its spelling (R-YT3JS). `None` for a name the user typed, or no name at all. Only
     /// template application sets it ([`Self::set_template_name_kind`]), and [`Self::edit_name`] clears it, because
     /// typing a name makes it the user's exact name. It is the draft's own record of where the name came from, so
     /// Save as template and the managed-checkout name pill read it here rather than in a parallel record.
@@ -403,22 +402,23 @@ pub struct LaunchDraft {
     /// The installation the folder came from, when it came from one: the user took it from that installation's
     /// history (a recent setup, a saved folder), or it is New's default decided for that installation (its last folder,
     /// or the open session's there). `None` for a folder the user typed or chose otherwise, and for a source's own
-    /// folder. SPEC.md, "Working directory": such a folder "stays bound to the installation it came from", so a path
+    /// folder. R-EJQPF: such a folder "stays bound to the installation it came from", so a path
     /// that exists on two installations, possibly holding different work, never quietly launches on the other. Once
     /// the host row names another installation, a folder the user took is refused
     /// ([`Self::folder_installation_moved`]), and one that is still the untouched default is decided again
     /// ([`Self::redecide_moved_default`]): the user's edit mark tells the two apart.
     pub folder_install: Option<Install>,
     /// Where the launch runs when it is not an existing host: a new disposable environment made from a recipe at a
-    /// place, which the helm creates for this launch alone (SPEC.md, "Sandbox sessions" and "Container sessions").
-    /// `None` is Existing host, the Host row's choice. Set only through the Runs on edits
-    /// ([`Self::choose_runs_on`], [`Self::choose_recipe`], [`Self::choose_container_host`]), a recent setup's
-    /// ([`Self::choose_placement`]) and the seed a source's environment gives Clone and New ([`Self::seed_target`]);
-    /// [`Self::host`] is kept while it is set, so leaving the environment gives the Host row back as it was.
+    /// place, which the helm creates for this launch alone (`CONTRACT/environments-sandbox-sessions.md` and
+    /// `CONTRACT/environments-containers.md`). `None` is Existing host, the Host row's choice. Set only through the
+    /// Runs on edits ([`Self::choose_runs_on`], [`Self::choose_recipe`], [`Self::choose_container_host`]), a recent
+    /// setup's ([`Self::choose_placement`]) and the seed a source's environment gives Clone and New
+    /// ([`Self::seed_target`]); [`Self::host`] is kept while it is set, so leaving the environment gives the Host row
+    /// back as it was.
     pub target: Option<LaunchTarget>,
 }
 
-/// The Runs on switch's segments (SPEC.md, "Creation": "Existing host, New container and New sandbox"): an existing
+/// The Runs on switch's segments (R-W2PMD: Existing host, New container and New sandbox): an existing
 /// host, or a new environment of one provider.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RunsOn {
@@ -437,8 +437,8 @@ impl RunsOn {
 
 /// A host's installation as the launcher saw it: its registry row, and the installation identity the registry records
 /// for that row. A row retargeted onto another installation keeps its id and changes its identity. The recorded
-/// identity alone tells installations apart, as SPEC.md, "Host", compares them ("by the registry's recorded install
-/// identity"); a reconnect to the same installation changes neither.
+/// identity alone tells installations apart, as R-8X97J compares them (by "the registry's recorded install identity");
+/// a reconnect to the same installation changes neither.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Install {
     pub host: i64,
@@ -459,10 +459,10 @@ impl Install {
 /// words.
 pub const FOLDER_INSTALLATION_MOVED: &str = "The remembered folder belongs to a different installation; choose the host or folder again before launching";
 
-/// Where New's folder default stands for the chosen host (SPEC.md, "Working directory": New prefills "the selected
-/// session's directory when that session is on the target host's installation, else the directory of the newest recent
-/// setup on that installation that launched into a plain folder (a fresh managed checkout does not count), else `~`").
-/// The launcher decides it once per opening and once per host change, from the first history answer for that host
+/// Where New's folder default stands for the chosen host (R-FB2G4: New prefills "the selected session's directory when
+/// that session is on the target host's installation, else the directory of the newest recent setup on that
+/// installation that launched into a plain folder (a fresh managed checkout does not count), else `~`"). The launcher
+/// decides it once per opening and once per host change, from the first history answer for that host
 /// (`super::view::history`), so a later re-read never moves a folder the user is looking at.
 ///
 /// New opens pending unless it seeded the open session's folder (`entry::new_draft`). Clone, Replace with and Restart
@@ -503,9 +503,9 @@ impl LaunchDraft {
         }
     }
 
-    /// New: no agent type, the Agent tab, and the remembered permission as a passive default (SPEC.md: "The
-    /// permissions mode remembers the last successful agent launch"). The caller supplies New's host and folder
-    /// (SPEC.md, "Host" and "Working directory").
+    /// New: no agent type, the Agent tab, and the remembered permission as a passive default (R-RMC2Y: "The permission
+    /// mode of the last successful agent launch is remembered"). The caller supplies New's host and folder (R-8X97J and
+    /// R-FB2G4).
     pub fn new(
         host: Option<i64>,
         folder: String,
@@ -538,12 +538,12 @@ impl LaunchDraft {
 
     /// Clone of `session` on `host` (the caller resolves which host row still names the session's install): its
     /// folder, title and stored launch, with the initial prompt cleared and the conversation selector empty, so the
-    /// clone starts fresh (SPEC.md, "Clone").
+    /// clone starts fresh (R-EFS5P).
     ///
     /// A session in a managed checkout is cloned onto a new managed checkout of its repository, named `<title>-clone`
-    /// (SPEC.md, "Managed checkouts": "Clone of a session in a managed checkout starts on a managed checkout of that
-    /// repository, preferring its current checkout association over its launch provenance"). The source's folder and
-    /// title are seeded as for any Clone, so choosing Folder brings them back. Seeded, not chosen: nothing is touched.
+    /// (R-KEN4X: "Clone of a managed-checkout session starts on a new checkout of that repository, preferring current
+    /// association over launch provenance"). The source's folder and title are seeded as for any Clone, so choosing
+    /// Folder brings them back. Seeded, not chosen: nothing is touched.
     pub fn clone_of(session: &SessionInfo, host: Option<i64>) -> LaunchDraft {
         let mut draft = LaunchDraft::seeded(Mode::Clone, session, host);
         draft.seed_launch(&session.launch);
@@ -565,8 +565,8 @@ impl LaunchDraft {
         draft
     }
 
-    /// Replace with `source`: as Clone, but on the source's own host and folder, which the mode holds (SPEC.md,
-    /// "Replace with"). It never starts a managed checkout: a source in one keeps working in that checkout's folder.
+    /// Replace with `source`: as Clone, but on the source's own host and folder, which the mode holds (R-8885F). It
+    /// never starts a managed checkout: a source in one keeps working in that checkout's folder.
     pub fn replace_with(source: &str, session: &SessionInfo, host: Option<i64>) -> LaunchDraft {
         let mut draft = LaunchDraft::seeded(
             Mode::ReplaceWith {
@@ -673,7 +673,7 @@ impl LaunchDraft {
             permissions: selection.harness.request_permission(selection.permissions),
             permissions_explicit: true,
             // Flags are literal words, so their editor text quotes them back; a wrapper's words keep the quotes and
-            // escapes they were typed with, so they are only joined (SPEC.md, "Launch composer").
+            // escapes they were typed with, so they are only joined (R-QTED7, R-EK891).
             permission_flags: selection
                 .permission_flags
                 .as_deref()
@@ -686,7 +686,7 @@ impl LaunchDraft {
         self.agent.set_effort(selection.effort.as_ref());
     }
 
-    /// Take a recent setup's choices (SPEC.md, "Recent setups": "A recent row fills every saved choice"): the Agent tab,
+    /// Take a recent setup's choices (R-Q6GC6: "A recent row fills every saved choice"): the Agent tab,
     /// its agent type, model, effort, permission (as the helm would read it), Custom flags and wrapper prefix, all as
     /// deliberate choices, as a Clone's restored launch is. Its destination is the caller's to set through
     /// [`Self::edit_folder`] or [`Self::choose_repository`], which keep what the mode holds.
@@ -734,7 +734,7 @@ impl LaunchDraft {
     }
 
     /// Whether this mode holds `field` fixed. A presence check, not an equality one: Restart with refuses an attempt
-    /// to set a held field even when it names the current value (SPEC.md, "Restart with").
+    /// to set a held field even when it names the current value (R-THAT6).
     pub fn holds(&self, field: Field) -> bool {
         match &self.mode {
             Mode::New | Mode::Clone => false,
@@ -810,7 +810,7 @@ impl LaunchDraft {
 
     /// Choose the catalog model `id`, which `owner` offers. Within the current agent type it only clears an effort the
     /// model does not offer; a model of another type (picked from the full model list) switches the agent type on
-    /// purpose, with everything [`Self::choose_harness`] does (SPEC.md: "choosing another harness's model from the full
+    /// purpose, with everything [`Self::choose_harness`] does (R-98DHP: "choosing another harness's model from the full
     /// model list switches the harness on purpose").
     pub fn choose_catalog_model(
         &mut self,
@@ -882,7 +882,7 @@ impl LaunchDraft {
         self.agent.wrapper_explicit = false;
     }
 
-    /// A custom model id typed into the model field for the chosen agent type, which never changes the type (SPEC.md:
+    /// A custom model id typed into the model field for the chosen agent type, which never changes the type (R-58YZZ:
     /// "Typing a model never changes a selected harness"). The caller has already resolved Enter to a custom id; with
     /// no agent type chosen there is nothing to own it, so nothing changes.
     pub fn choose_custom_model(&mut self, id: &str, catalog: Catalog<'_>) -> Edit {
@@ -936,8 +936,8 @@ impl LaunchDraft {
             .set_effort(effort.map(LaunchEffortValue::from).as_ref());
     }
 
-    /// A permission chosen directly. It never raises the escalation banner (SPEC.md: "Choosing a permission directly
-    /// never triggers it"), and leaving Custom drops its flags, which belong to that choice alone.
+    /// A permission chosen directly. It never raises the escalation banner (R-5RZZ4: "choosing a permission directly
+    /// never does"), and leaving Custom drops its flags, which belong to that choice alone.
     pub fn choose_permissions(&mut self, permissions: Option<LaunchPermission>) {
         if permissions != Some(LaunchPermission::Custom) {
             self.agent.permission_flags.clear();
@@ -969,7 +969,7 @@ impl LaunchDraft {
 
     /// Reset choices: New's agent choices again, with permissions back to the remembered value; in Restart with, the
     /// source's own launch. The command tab, the one-time inputs and the destination stay (old `reset_choices` at the
-    /// reference commit; SPEC.md: "Reset choices returns permissions and the wrapper prefix to their remembered
+    /// reference commit; R-QGM1Z: "Reset choices returns permissions and the wrapper prefix to their remembered
     /// values").
     pub fn reset_choices(&mut self, remembered: Option<LaunchPermission>) {
         if let Mode::RestartWith(restart) = &self.mode
@@ -1051,14 +1051,13 @@ impl LaunchDraft {
         true
     }
 
-    /// Whether switching agents since `before` made the shown permission more dangerous (SPEC.md: "Chat and approve
-    /// are safest, then smart approve and Guarded, then YOLO and custom flags. Only a move to
-    /// a later group triggers the banner"). Before the first agent, only a permission chosen deliberately counts. A
-    /// switch made from the Command tab, onto it, or between a shell and an
-    /// agent compares no permissions for the shell.
+    /// Whether switching agents since `before` made the shown permission more dangerous (R-5RZZ4: "Chat and approve are
+    /// safest, then smart approve and Guarded, then YOLO and custom flags. Only a move to a later group triggers the
+    /// banner"). Before the first agent, only a permission chosen deliberately counts. A switch made from the Command
+    /// tab, onto it, or between a shell and an agent compares no permissions for the shell.
     ///
     /// Public because a batch of edits that counts as one action compares once, from before the whole batch: applying
-    /// a template is judged after all its edits (SPEC_impl.md, "Launch templates"), not edit by edit.
+    /// a template is judged after all its edits (R-4XYRN), not edit by edit.
     pub fn escalation_since(&self, before: &LaunchDraft) -> Option<Escalation> {
         let harness = self.agent.harness?;
         if before.agent.harness == Some(harness)
@@ -1115,10 +1114,10 @@ impl LaunchDraft {
     }
 
     /// Choose `host` as the target. `default_folder` is the folder New would seed for it, which replaces the folder
-    /// only while the user has not typed or picked one in this draft (SPEC.md, "Working directory": "Changing the host
-    /// re-seeds a folder the user has not typed or picked in that draft"). Choosing the host already chosen re-seeds
-    /// nothing, so it cannot re-seed a Clone's folder; it marks [`Self::host_chosen`] and ends a taken folder's tie to
-    /// its installation ([`Self::folder_install`]).
+    /// only while the user has not typed or picked one in this draft (R-QNDMB: "Changing the host re-seeds a folder the
+    /// user has not typed or picked in that draft"). Choosing the host already chosen re-seeds nothing, so it cannot
+    /// re-seed a Clone's folder; it marks [`Self::host_chosen`] and ends a taken folder's tie to its installation
+    /// ([`Self::folder_install`]).
     pub fn choose_host(&mut self, host: i64, default_folder: String) {
         // A host is Existing host's choice: picking one (from the search, or a template's host) leaves a new
         // environment, which gives the Host row back. Replace with and Restart with never hold a target.
@@ -1254,12 +1253,12 @@ impl LaunchDraft {
 
     /// The folder field's text, as typed, or a folder picked from the dropdown, Browse or search: either is the
     /// user's own choice, so a later host change keeps it. It also makes the destination that folder again if a managed
-    /// checkout was chosen (SPEC.md: "Selecting a folder or editing the ordinary directory returns to an
+    /// checkout was chosen (R-CPPQK: "Selecting a folder or editing the ordinary directory returns to an
     /// existing-directory launch without changing the agent choice"); the field itself is read-only then, so this is a
     /// folder picked elsewhere, as by the composer search.
     pub fn edit_folder(&mut self, text: String) {
-        // A new environment's folder is its home, fixed while its recipe is chosen (SPEC.md: "Folder is fixed to the
-        // new sandbox's home, without Browse or recent folders").
+        // A new environment's folder is its home, fixed while its recipe is chosen (R-G5A4N, R-GMYWK: Folder is fixed
+        // to the home, without Browse or recent folders).
         if self.holds(Field::Destination) || self.target.is_some() {
             return;
         }
@@ -1342,7 +1341,7 @@ impl LaunchDraft {
     /// The name a managed checkout is previewed and launched with: its folder is named after it, and empty means an
     /// unnamed checkout, which gets the lowest free `<repo>-N` as both folder and title.
     ///
-    /// In order (SPEC.md, "Managed checkouts"):
+    /// In order (`CONTRACT/checkouts.md`):
     /// - A launch template's base name ([`TemplateNameKind::Base`]) is numbered when taken: the base, then `-2` up to
     ///   `-50`. A fixed name, or one the user typed, is exact and stays a conflict when taken.
     /// - Clone into its source's own repository, with the copied title untouched and not empty, defaults to
@@ -1384,8 +1383,8 @@ impl LaunchDraft {
     /// The helm previewed `title`'s folder as taken. A numbered default name ([`Self::numbered_base`]) moves on to its
     /// next candidate, which the view then previews; an exact name stays as it is, a conflict the user resolves. Returns
     /// whether the name moved. Only an answer about the name the draft holds now counts (a late one about an earlier
-    /// candidate moves nothing), and at `-50` the series stops, leaving the conflict visible (SPEC.md: "the cap leaves the
-    /// conflict visible").
+    /// candidate moves nothing), and at `-50` the series stops, leaving the conflict visible (R-M7QSN: "past the cap
+    /// the conflict shows").
     pub fn advance_checkout_name(&mut self, title: &str) -> bool {
         if self.numbered_base().is_none() || self.checkout_title() != title {
             return false;
@@ -1405,8 +1404,8 @@ impl LaunchDraft {
     }
 
     /// The session name, typed or accepted from `name:`. It becomes the user's exact name: a template's name kind no
-    /// longer applies (SPEC.md: "Typing in Name or accepting `name:` makes it the user's exact name, removes the pill
-    /// and disables numbering").
+    /// longer applies (R-DAS1X: "Typing in Name or accepting `name:` makes it the user's exact name and removes the
+    /// pill").
     pub fn edit_name(&mut self, text: String) {
         let _ = self.name.edit(text);
         self.name_kind = None;
@@ -1414,7 +1413,7 @@ impl LaunchDraft {
 
     /// Record that a launch template set the session name, and with which kind. Called by template application
     /// right after it puts the template's name in through [`Self::edit_name`]; there is no hand edit that sets a
-    /// kind, so this is one of the few things template application sets directly (SPEC_impl.md, "Launch templates").
+    /// kind, so this is one of the few things template application sets directly (R-P14BV).
     pub fn set_template_name_kind(&mut self, kind: TemplateNameKind) {
         self.name_kind = Some(kind);
     }
@@ -1436,8 +1435,8 @@ pub const ENVIRONMENT_HOME: &str = "~";
 impl LaunchDraft {
     /// The Runs on switch's segment `segment`, with `entering` the target the view chose for it from what the store
     /// offers: the first recipe the provider can run, at the last container host used, or the first usable one. The
-    /// segment already chosen changes nothing, so it keeps the user's explicit recipe and place (SPEC.md: "An active
-    /// segment keeps its explicit choices"); so does a provider `entering` is not for, or none to enter with.
+    /// segment already chosen changes nothing, so it keeps the user's explicit recipe and place; so does a provider
+    /// `entering` is not for, or none to enter with.
     ///
     /// Entering an environment sets the folder to the environment's home ([`ENVIRONMENT_HOME`]), untouched, and the
     /// host's folder default and installation stop applying. A managed checkout stays chosen, and so does its
@@ -1462,15 +1461,15 @@ impl LaunchDraft {
     }
 
     /// Open the draft on a new environment made from `target`, the recipe and place of the environment a source
-    /// session ran in: Clone of such a session, and New opened beside one, start there (SPEC.md, "Sandbox sessions":
-    /// "Clone targets the recipe for a fresh sandbox", and New "preselect[s] its recipe for a new sandbox and use[s] the
-    /// new sandbox's home Folder default, never the disposable host or its old folder"; "Container sessions" follows).
+    /// session ran in: Clone of such a session, and New opened beside one, start there (R-QFTN1: Clone "targets the
+    /// recipe for a fresh sandbox", and R-WF938: New "preselects its recipe and place for a new environment with that
+    /// environment's home Folder default").
     ///
     /// A seed, as the rest of a source's seeding is: it marks nothing chosen, and its effects are exactly those of
     /// entering the segment by hand ([`Self::choose_runs_on`]), so the folder becomes the environment's home and the
     /// host the draft holds is what Existing host gives back. The target is taken as it is, even with a recipe the
     /// catalog no longer lists or a place whose host is gone: the view keeps such a choice as unavailable with its
-    /// reason, and Launch refuses it, rather than silently choosing another (SPEC.md: "A missing recipe stays
+    /// reason, and Launch refuses it, rather than silently choosing another (R-9Y3T0: "a missing recipe stays
     /// unavailable rather than silently choosing another host"). Refused, changing nothing, where the mode holds the
     /// host (Restart with and Replace with keep the existing environment).
     pub fn seed_target(&mut self, target: LaunchTarget) {
@@ -1481,7 +1480,7 @@ impl LaunchDraft {
     }
 
     /// Choose the whole placement `target` at once (`None` is Existing host), as taking a recent setup does: it
-    /// restores the recipe and place the setup ran with together (SPEC.md, "Creation"), even inside the segment already
+    /// restores the recipe and place the setup ran with together (R-RHA5A), even inside the segment already
     /// chosen, with the effects entering or leaving the segment by hand has ([`Self::choose_runs_on`]). The placement
     /// already chosen changes nothing, as with the hand edit, so a managed checkout's numbered name keeps its place in
     /// the series (an ordinary setup taken on Existing host would otherwise start Clone's `-clone-2` over). Refused,
@@ -1543,7 +1542,7 @@ impl LaunchDraft {
 // ---------------------------------------------------------------------------------------------------------------------
 
 /// The permission New starts with, from the helm's remembered word (`Preferences::remembered_permissions`). Custom is
-/// never remembered (SPEC.md: "Custom never becomes the remembered default permission"), and a word this build does
+/// never remembered (R-P2C21: "Custom never becomes the remembered default permission"), and a word this build does
 /// not know, written by a newer helm, starts with none rather than guessing (old `initial_structured_permissions`).
 pub fn remembered_permission(word: Option<&str>) -> Option<LaunchPermission> {
     match word {

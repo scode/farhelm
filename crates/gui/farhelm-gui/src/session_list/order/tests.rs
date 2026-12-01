@@ -260,8 +260,7 @@ fn a_click_opens_the_menu_on_its_first_order_and_escape_returns_to_the_title(
 /// arrows inside are the layer manager's. Specified: with focus on the closed title, Down opens the menu on Recently
 /// active; Down moves to Newest created; End goes to Compact, the last item, and Home back to Recently active; Escape
 /// closes it, and Up on the closed title opens it on Compact; Tab from there keeps the menu open with focus on one of
-/// its items (SPEC.md, "Keyboard focus": "Inside a dialog or menu, focus stays inside", where the old menu closed on
-/// Tab).
+/// its items (R-KR9GC: "Inside a dialog or menu focus stays inside", where the old menu closed on Tab).
 #[gpui::test]
 fn down_and_up_open_the_menu_at_either_end_and_home_and_end_walk_it(cx: &mut TestAppContext) {
     let (_fake, main, cx) = open(cx);
@@ -346,14 +345,13 @@ fn choosing_an_order_sends_only_its_sparse_write_and_rechoosing_sends_nothing(
     assert_eq!(focused_id(cx).as_deref(), Some(TITLE_ID));
 }
 
-/// SPEC.md, "Errors and diagnostics", makes the list's order a best-effort preference: a failed save is logged and
-/// stays silent, and the choice lasts only until the next read from the helm, which under the channel is at once (the
-/// helm pushes the list in the stored order). So a refused write must leave the title on the stored order and add
-/// nothing to the window (decided by the migration's orchestrator on 2026-11-14). Specified: choosing Title A–Z by
-/// click sends `{"list_sort": "title"}`; once the helm refuses it with words of its own, the title names Recently
-/// active again, the frame paints exactly what it painted before the choice (none of the helm's words), nothing is
-/// sent again (SPEC.md: a failed save "is never resent"), and the menu checks Recently active; choosing Newest created
-/// then still sends its own write.
+/// R-D9AFP makes the list's order a best-effort preference: a failed save is logged and stays silent, and the choice
+/// lasts only until the next read from the helm, which under the channel is at once (the helm pushes the list in the
+/// stored order). So a refused write must leave the title on the stored order and add nothing to the window (decided by
+/// the migration's orchestrator on 2026-11-14). Specified: choosing Title A–Z by click sends `{"list_sort": "title"}`;
+/// once the helm refuses it with words of its own, the title names Recently active again, the frame paints exactly what
+/// it painted before the choice (none of the helm's words), nothing is sent again (R-D9AFP: a failed save "is never
+/// resent"), and the menu checks Recently active; choosing Newest created then still sends its own write.
 #[gpui::test]
 fn a_refused_write_keeps_the_stored_order_and_shows_nothing(cx: &mut TestAppContext) {
     let (mut fake, _main, cx) = open(cx);
@@ -436,7 +434,7 @@ fn rows_compact(cx: &mut VisualTestContext) -> bool {
         .any(|text| text.text.as_ref() == "~/src/b")
 }
 
-/// SPEC.md, "Session list": the title's menu offers the orders "and **Compact**", and the old menu drew it last, after
+/// R-X215H: the title's menu offers the orders "and **Compact**", and the old menu drew it last, after
 /// a separator, as a checkbox, so a screen reader hears it as a choice that is on or off rather than a fourth order.
 /// Specified: the open menu's Compact is a checkbox item named Compact, below Title A–Z, unchecked while the preference
 /// is unset, its hover help `One line per session, with the folder shown on hover`; and with the preference pushed on,
@@ -510,12 +508,12 @@ fn choosing_compact_sends_its_sparse_write_and_the_rows_follow_it(cx: &mut TestA
     assert!(!rows_compact(cx));
 }
 
-/// SPEC.md, "Errors and diagnostics", names the "compact layout" among the best-effort preferences: a failed save is
-/// logged but stays silent, the choice lasts only until the next read from the helm, which under the channel is at
-/// once, and it "is never resent" (the order's rule, decided by the migration's orchestrator on 2026-11-14 for the
-/// order). Specified: choosing Compact sends `{"compact": true}`; once the helm refuses it with words of its own, the
-/// frame paints exactly what it painted before the choice (the rows' last lines, none of the helm's words), nothing is
-/// sent again, and the menu shows Compact unchecked; choosing it again still sends its write.
+/// R-D9AFP names the "compact layout" among the best-effort preferences: a failed save is logged but stays silent, the
+/// choice lasts only until the next read from the helm, which under the channel is at once, and it "is never resent"
+/// (the order's rule, decided by the migration's orchestrator on 2026-11-14 for the order). Specified: choosing Compact
+/// sends `{"compact": true}`; once the helm refuses it with words of its own, the frame paints exactly what it painted
+/// before the choice (the rows' last lines, none of the helm's words), nothing is sent again, and the menu shows
+/// Compact unchecked; choosing it again still sends its write.
 #[gpui::test]
 fn a_refused_compact_write_keeps_the_stored_density_and_shows_nothing(cx: &mut TestAppContext) {
     let (mut fake, _main, cx) = open(cx);
@@ -552,12 +550,12 @@ fn choose(cx: &mut VisualTestContext, item: &'static str) {
     click(cx, item);
 }
 
-/// The operation store admits one preference write at a time, and SPEC.md, "Losing the connection to the helm", never
-/// lets a user's action be lost silently, so an order chosen while Compact's write is out must wait for it rather than
-/// vanish (the old app's writer queued it; the earlier GPUI port dropped it). Specified: with `{"compact": true}` sent
-/// and unanswered, choosing Title A–Z sends nothing yet, while the title names Title A–Z at once and the rows stay
-/// compact; once the helm answers the Compact write, exactly `{"list_sort": "title"}` is sent, the title still naming
-/// Title A–Z; once that is answered too, nothing more is sent.
+/// The operation store admits one preference write at a time, and R-97RYH never lets a user's action be lost silently,
+/// so an order chosen while Compact's write is out must wait for it rather than vanish (the old app's writer queued it;
+/// the earlier GPUI port dropped it). Specified: with `{"compact": true}` sent and unanswered, choosing Title A–Z sends
+/// nothing yet, while the title names Title A–Z at once and the rows stay compact; once the helm answers the Compact
+/// write, exactly `{"list_sort": "title"}` is sent, the title still naming Title A–Z; once that is answered too,
+/// nothing more is sent.
 #[gpui::test]
 fn an_order_chosen_while_compact_is_saving_is_shown_at_once_and_sent_after_it(
     cx: &mut TestAppContext,
@@ -624,11 +622,11 @@ fn two_quick_choices_of_the_order_send_only_the_latest(cx: &mut TestAppContext) 
     assert_eq!(label(&frame(cx), TITLE_ID), "Sort: Recently active");
 }
 
-/// A queued choice is still a best-effort write once it is sent (SPEC.md, "Errors and diagnostics"): a refusal must put
-/// the title back on what the helm stores, as a refusal of a write sent at once does, and must not be resent. Specified:
-/// with `{"compact": true}` in flight, Title A–Z is chosen and shown; once Compact's write is answered and the helm
-/// stores it, `{"list_sort": "title"}` is sent; once the helm refuses that with words of its own, the title names
-/// Recently active again, the frame paints none of the helm's words, and nothing is sent again.
+/// A queued choice is still a best-effort write once it is sent (R-D9AFP): a refusal must put the title back on what
+/// the helm stores, as a refusal of a write sent at once does, and must not be resent. Specified: with `{"compact":
+/// true}` in flight, Title A–Z is chosen and shown; once Compact's write is answered and the helm stores it,
+/// `{"list_sort": "title"}` is sent; once the helm refuses that with words of its own, the title names Recently active
+/// again, the frame paints none of the helm's words, and nothing is sent again.
 #[gpui::test]
 fn a_refused_queued_order_restores_the_stored_order(cx: &mut TestAppContext) {
     let (mut fake, _main, cx) = open(cx);
@@ -661,10 +659,10 @@ fn a_refused_queued_order_restores_the_stored_order(cx: &mut TestAppContext) {
     assert_eq!(sent(&mut fake), [], "a refused write is not resent");
 }
 
-/// SPEC.md, "One GUI at a time", discards a failed save, but the choice the user made after it is a new action, and the
-/// old app's writer sent a newer choice whatever the earlier one's outcome; dropping it with the refusal would lose it
-/// silently. Specified: with `{"list_sort": "created"}` sent and unanswered, Title A–Z is chosen and nothing is sent;
-/// once the helm refuses the first write, exactly `{"list_sort": "title"}` is sent and the title names Title A–Z.
+/// R-ZAXXN discards a failed save, but the choice the user made after it is a new action, and the old app's writer sent
+/// a newer choice whatever the earlier one's outcome; dropping it with the refusal would lose it silently. Specified:
+/// with `{"list_sort": "created"}` sent and unanswered, Title A–Z is chosen and nothing is sent; once the helm refuses
+/// the first write, exactly `{"list_sort": "title"}` is sent and the title names Title A–Z.
 #[gpui::test]
 fn a_choice_queued_behind_a_refused_write_is_still_sent(cx: &mut TestAppContext) {
     let (mut fake, _main, cx) = open(cx);
@@ -758,12 +756,12 @@ fn the_count_is_named_and_helped_as_sessions_and_its_text(cx: &mut TestAppContex
 
 // ---- Templates -----------------------------------------------------------------------------------------------------
 
-/// The heading's Templates button is how the window reaches the Templates dialog without a shortcut, and SPEC.md's
-/// "Opening and closing" wants focus back where it was when the dialog closes. Its help is the Templates module's
-/// (`templates::button_help`), whose words that module's tests pin; here it is enough that the help is that one.
-/// Specified: the button is named "Templates", sits right of the title, and its hover help starts "Templates: " and
-/// names the ⚡ chord as the module spells it; under the Linux click rule a click on it opens the Templates dialog (its
-/// list drawn), and Escape closes it with focus back on the button.
+/// The heading's Templates button is how the window reaches the Templates dialog without a shortcut, and R-DK175 wants
+/// focus back where it was when the dialog closes. Its help is the Templates module's (`templates::button_help`), whose
+/// words that module's tests pin; here it is enough that the help is that one. Specified: the button is named
+/// "Templates", sits right of the title, and its hover help starts "Templates: " and names the ⚡ chord as the module
+/// spells it; under the Linux click rule a click on it opens the Templates dialog (its list drawn), and Escape closes
+/// it with focus back on the button.
 #[gpui::test]
 fn templates_opens_its_dialog_and_closing_returns_focus_to_the_button(cx: &mut TestAppContext) {
     let (_fake, _main, cx) = open(cx);
@@ -807,12 +805,12 @@ fn probe_in_flight(fake: &mut FakeHelm, cx: &mut VisualTestContext) -> u64 {
 }
 
 /// The heading's New is the window's way into the launcher without a shortcut, and the sidebar's one filled control
-/// (SPEC.md, "Session list": "Trash with its count, Templates and New are compact icon buttons beside the title ... New
-/// remains the sidebar's one filled control"). Its words are the old button's, which a screen reader user hears in
-/// place of the plus. Specified: the button is named "New session", sits right of Templates, takes clicks and focus,
-/// and its hover help is New's help word for word ("New session: start an agent or a command on any host", with " (⌘N)"
-/// on a Mac). A click opens the launcher and Escape restores focus to New. Enter and Space on the focused button
-/// reopen it with focus in search, so immediate typing lands there.
+/// (R-E2SJQ: "Trash (with its count), Templates and New are compact icon buttons beside the title ... New is the
+/// sidebar's one filled control"). Its words are the old button's, which a screen reader user hears in place of the
+/// plus. Specified: the button is named "New session", sits right of Templates, takes clicks and focus, and its hover
+/// help is New's help word for word ("New session: start an agent or a command on any host", with " (⌘N)" on a Mac). A
+/// click opens the launcher and Escape restores focus to New. Enter and Space on the focused button reopen it with
+/// focus in search, so immediate typing lands there.
 #[gpui::test]
 fn new_opens_the_launcher_and_closing_returns_focus_to_the_button(cx: &mut TestAppContext) {
     let (_fake, _main, cx) = open(cx);
@@ -853,12 +851,12 @@ fn new_opens_the_launcher_and_closing_returns_focus_to_the_button(cx: &mut TestA
     }
 }
 
-/// New is unavailable while a launch is pending or a host change is in flight (SPEC.md, "Creation": "Launches and
-/// changes to the host registry still exclude each other"), and the old button said so by being disabled; a button
-/// that looked ready and did nothing would read as broken. A host probe stands in for both, since it is the cheaper to
-/// stage and the button reads the one answer for either (`launcher::entry::new_available`). Specified: with Add host's
-/// probe in flight the button takes neither focus nor clicks, and a click on it opens nothing; once the probe is
-/// answered the button takes both again.
+/// New is unavailable while a launch is pending or a host change is in flight (R-0762X: "Launches and host-registry
+/// changes exclude each other"), and the old button said so by being disabled; a button that looked ready and did
+/// nothing would read as broken. A host probe stands in for both, since it is the cheaper to stage and the button reads
+/// the one answer for either (`launcher::entry::new_available`). Specified: with Add host's probe in flight the button
+/// takes neither focus nor clicks, and a click on it opens nothing; once the probe is answered the button takes both
+/// again.
 #[gpui::test]
 fn new_is_disabled_while_a_host_change_is_in_flight(cx: &mut TestAppContext) {
     let (mut fake, _main, cx) = open(cx);
@@ -878,7 +876,7 @@ fn new_is_disabled_while_a_host_change_is_in_flight(cx: &mut TestAppContext) {
 }
 
 /// New is reached from the heading only while Sessions shows, but the New shortcut works with the Hosts panel open too,
-/// and SPEC.md wants an accepted New to bring Sessions back ("All or a host avatar returns to Sessions, as does an
+/// and R-84SW3 wants an accepted New to bring Sessions back ("All or a host avatar returns to Sessions, as does an
 /// accepted quick-switcher pick or New handoff; a refused handoff leaves the panel as it was"). Specified: with the
 /// Hosts panel shown and a probe in flight, the New action opens nothing and the panel stays; once the probe is
 /// answered, the action opens the launcher and the list's column shows again in place of the panel.

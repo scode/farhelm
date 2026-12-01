@@ -765,15 +765,15 @@ async fn recipe_session_fresh_checkpoint_refuses_missing_or_unreadable_key_befor
     }
 }
 
-/// A sandbox launch's progress says SPEC.md's sandbox words ("Sandbox
-/// sessions"): **Creating a <recipe> sandbox…** and **Starting Farhelm in the
-/// sandbox…**, under the step ids every provider shares. Why: the launcher's
-/// pill shows these names as they are, and the shared launch used to show
-/// provider-neutral ones. Specified on the run's listed steps once it ends;
-/// the missing local key only ends the launch early (the names are fixed at
-/// admission), and the fresh prepared source keeps preparation's step hidden.
-/// So **Preparing <recipe> for sessions…** is not covered here; the container
-/// launch's test covers the path that names a revealed preparation step.
+/// A sandbox launch's progress says R-XVXMX's sandbox words: **Creating a
+/// <recipe> sandbox…** and **Starting Farhelm in the sandbox…**, under the
+/// step ids every provider shares. Why: the launcher's pill shows these names
+/// as they are, and the shared launch used to show provider-neutral ones.
+/// Specified on the run's listed steps once it ends; the missing local key
+/// only ends the launch early (the names are fixed at admission), and the
+/// fresh prepared source keeps preparation's step hidden. So **Preparing
+/// <recipe> for sessions…** is not covered here; the container launch's test
+/// covers the path that names a revealed preparation step.
 #[farhelm_testtrace::test]
 async fn recipe_session_progress_names_its_steps_in_sandbox_words() {
     let mut f = fixture(false).await;
@@ -1042,7 +1042,7 @@ async fn recipe_session_task_publishes_success_and_cleans_a_connected_create_fai
                 sessions.len() == 1 && sessions[0].id.ends_with("owned-child"),
                 "the created session is listed under the launch's host: {sessions:?}"
             );
-            // The read SPEC_impl names for finding the new session once the
+            // The read R-F49YG names for finding the new session once the
             // run completed: the host-filtered listing, which serves the
             // helm's cache and holds exactly this launch's session.
             let listing = f.listed_sessions(host).await;
@@ -1817,7 +1817,7 @@ async fn an_unrequested_name_collision_refuses_setup_and_delete_leaves_it_alone(
 }
 
 /// Every sandbox a session owns is created with the 30-minute idle timeout
-/// (SPEC.md), so a forgotten one stops billing for compute. A session-owned
+/// (R-NV79D), so a forgotten one stops billing for compute. A session-owned
 /// row can outlive its launch without a sandbox (the helm stopped before the
 /// create, or cleanup failed), and Hosts still offers the ordinary setup retry
 /// for it. That retry carries no session, so the timeout must follow the row's

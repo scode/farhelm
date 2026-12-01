@@ -251,7 +251,7 @@ fn row_names(cx: &mut VisualTestContext) -> Vec<String> {
 
 // ---- Opening and the list -------------------------------------------------------------------------------------------
 
-/// SPEC.md: "A list of names and summaries sits beside the selected template's editor". The Templates button opens one
+/// R-7TM3J: "a list of names and summaries beside the selected template's editor". The Templates button opens one
 /// dialog titled Templates whose list shows every template in the helm's order, each name over its summary, with the
 /// count under the list. The full summary is available as an accessible label even when the painted line is shortened.
 #[gpui::test]
@@ -348,8 +348,8 @@ fn a_template_name_is_drawn_as_host_text(cx: &mut TestAppContext) {
     );
 }
 
-/// A shortcut that found nothing to launch opens Templates with the line saying how to bind one (SPEC.md: "Unbound
-/// keys open Templates with a binding hint"); the Templates button opens it without.
+/// A shortcut that found nothing to launch opens Templates with the line saying how to bind one (R-DBAH9: "an unbound
+/// number key opens Templates with a binding hint"); the Templates button opens it without.
 #[gpui::test]
 fn a_shortcut_opens_the_dialog_with_its_hint(cx: &mut TestAppContext) {
     let (_helm, cx) = open_header(cx, &templates(), None);
@@ -362,7 +362,7 @@ fn a_shortcut_opens_the_dialog_with_its_hint(cx: &mut TestAppContext) {
     );
 }
 
-/// The window can be as narrow as 720 pixels (SPEC.md), and the old dialog clamped itself to the window less its
+/// The window can be as narrow as 720 pixels (R-A373P), and the old dialog clamped itself to the window less its
 /// backdrop's 20-pixel margins (`min(960px, 100%)`). Without that the 960-pixel dialog, centered, ran past both sides
 /// of a narrow window, its Close among what was cut off. Specified: in a 720-by-560 window the opened dialog is 20
 /// pixels clear of each side edge.
@@ -374,7 +374,7 @@ fn the_dialog_fits_the_narrowest_window(cx: &mut TestAppContext) {
     assert_eq!(
         cx.update(|window, _| window.viewport_size().width),
         px(720.),
-        "the premise: the window is the narrowest SPEC.md allows"
+        "the premise: the window is the narrowest R-A373P allows"
     );
     click(cx, "templates-button");
     assert!(any_open(cx), "the premise: the dialog opened");
@@ -418,7 +418,7 @@ fn closing_returns_focus_to_the_templates_button(cx: &mut TestAppContext) {
 }
 
 /// A shortcut that opens Templates with a hint is a key press, which moved no focus, so closing returns focus to
-/// wherever it was (SPEC.md: "Closing something the user opened returns focus to where it was before it opened"),
+/// wherever it was (R-DK175: "Closing something the user opened returns focus to where it was before it opened"),
 /// usually the terminal. Specified: with focus on one control (the Templates button) and clicks not focusing controls,
 /// as on macOS, a press of the stand-in shortcut's button opens Templates through the hint entry point, and Escape puts
 /// focus back on the Templates button, where it was, not on the button that was pressed.
@@ -465,9 +465,9 @@ fn the_header_close_closes_the_dialog(cx: &mut TestAppContext) {
 
 // ---- The Templates button's hover help --------------------------------------------------------------------------------
 
-/// SPEC.md: "Templates' hover ... advertise the chord and marked name". With no mark the button's help says how to get
-/// one; with one it names the marked template as a host value, read from the store each time the button draws, so a
-/// mark set anywhere shows at once.
+/// R-G2G6C: "Templates' hover ... advertise the quick-launch chord and the marked template's name". With no mark the
+/// button's help says how to get one; with one it names the marked template as a host value, read from the store each
+/// time the button draws, so a mark set anywhere shows at once.
 #[gpui::test]
 fn the_button_help_names_the_chord_and_the_marked_template(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_header(cx, &templates(), None);
@@ -555,11 +555,11 @@ fn bolt_lit(cx: &mut VisualTestContext, name: &str) -> Option<bool> {
         .map(|node| node.toggled == Some(gpui::Toggled::True))
 }
 
-/// SPEC.md: "at most one saved template is marked with ⚡ ... Clicking another bolt moves it; clicking the lit bolt
-/// clears it." (That a click means what the drawn bolt showed, even when the store changed before the redraw, is pinned
+/// R-DZPF9, R-KXXMT: "At most one saved template is marked ⚡"; "clicking another bolt moves it, clicking the lit bolt
+/// clears it". (That a click means what the drawn bolt showed, even when the store changed before the redraw, is pinned
 /// by `shortcuts_tests::a_bolt_click_writes_what_the_drawn_bolt_meant`: here it would depend on whether a push lands
-/// before the click is dispatched.) A click writes only the mark's field, the template's name to mark it and `null` to clear it, and the
-/// list shows the mark once the helm has stored it. A long list sets the centered dialog's height, so
+/// before the click is dispatched.) A click writes only the mark's field, the template's name to mark it and `null` to
+/// clear it, and the list shows the mark once the helm has stored it. A long list sets the centered dialog's height, so
 /// reserve the chord line's space before the first mark to keep both controls under the pointer.
 #[gpui::test]
 fn the_bolt_marks_and_clears_through_the_preferences(cx: &mut TestAppContext) {
@@ -604,9 +604,9 @@ fn the_bolt_marks_and_clears_through_the_preferences(cx: &mut TestAppContext) {
     assert_eq!(body, serde_json::json!({"quick_launch_template": null}));
 }
 
-/// A template that cannot launch on its own cannot be marked: its bolt is unavailable. A marked template that no
-/// longer qualifies keeps an available bolt, so the mark can still be cleared (SPEC.md: "A marked template that no
-/// longer qualifies can still be unmarked").
+/// A template that cannot launch on its own cannot be marked: its bolt is unavailable. A marked template that no longer
+/// qualifies keeps an available bolt, so the mark can still be cleared (R-W7W3F: "A marked template that does not
+/// qualify can still be unmarked").
 #[gpui::test]
 fn an_ineligible_bolt_is_unavailable_unless_it_is_lit(cx: &mut TestAppContext) {
     let mut list = templates();
@@ -640,10 +640,10 @@ fn an_ineligible_bolt_is_unavailable_unless_it_is_lit(cx: &mut TestAppContext) {
     assert_eq!(body, serde_json::json!({"quick_launch_template": null}));
 }
 
-/// SPEC.md: "Each row's key button opens a menu with No shortcut, then 1–9 and 0; every option has a description,
-/// occupied keys name their template there, and choosing one moves it." The button itself is named for its template
-/// ("Number shortcut my-codex"), as the old one was, so rows read apart. Choosing a key closes the menu and writes the
-/// whole map from what the store holds, so the key leaves the template that held it.
+/// R-JPF35: "Each template row's key button opens a menu (No shortcut, 1–9, 0) with descriptions naming occupants;
+/// choosing moves the key." The button itself is named for its template ("Number shortcut my-codex"), as the old one
+/// was, so rows read apart. Choosing a key closes the menu and writes the whole map from what the store holds, so the
+/// key leaves the template that held it.
 #[gpui::test]
 fn the_key_menu_offers_every_key_and_moves_the_chosen_one(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_header(cx, &templates(), None);
@@ -705,7 +705,7 @@ fn the_key_menu_offers_every_key_and_moves_the_chosen_one(cx: &mut TestAppContex
 }
 
 /// A refused write is reported under the panes in the helm's words, and the list goes on showing what the helm stores
-/// (SPEC.md, "One GUI at a time": a failed save is reported, then discarded).
+/// (R-ZAXXN: a failed save is reported, then discarded).
 #[gpui::test]
 fn a_refused_write_is_reported_and_nothing_changes(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_header(cx, &templates(), None);
@@ -896,7 +896,7 @@ fn the_key_menu_names_the_templates_own_key_as_this_template(cx: &mut TestAppCon
 }
 
 /// A refused number-key write is said as the write it answers, in the helm's words, and the list goes on showing the
-/// keys the helm stores (SPEC.md, "One GUI at a time": a failed save is reported, then discarded). The ⚡ write's twin
+/// keys the helm stores (R-ZAXXN: a failed save is reported, then discarded). The ⚡ write's twin
 /// is `a_refused_write_is_reported_and_nothing_changes`; the old "a failed number-key save is reported and never saved
 /// later" ran it for the keys. Specified: choosing key 1 for `my-codex`, refused with 503, shows "The number key was
 /// not saved: fixture key save refused", and `my-codex`'s key menu, opened again, shows no key as its own.
@@ -1183,7 +1183,7 @@ fn the_key_menu_names_holders_as_host_text(cx: &mut TestAppContext) {
 /// The key menu belongs to its row: when the template goes (deleted elsewhere, renamed by an agent), its row and the
 /// button the menu is anchored to go, and the menu closes with them rather than staying open for a template that no
 /// longer exists. The old `popover-template-movement.spec.ts` checked what happens when another row moves the anchor.
-/// SPEC.md's "Things changing underneath" supersedes those cases. Here a push removes `my-codex`, the menu's own
+/// R-ZQ9X6 and R-2805S supersede those cases. Here a push removes `my-codex`, the menu's own
 /// template, and closes its menu while leaving the dialog open.
 #[gpui::test]
 fn the_key_menu_closes_when_its_template_is_gone(cx: &mut TestAppContext) {
@@ -1236,7 +1236,7 @@ fn push_names(helm: &mut FakeHelm, names: &[&str], removed: &[&str], cx: &mut Vi
     settle(cx);
 }
 
-/// SPEC.md, "Things changing underneath": "Focus follows the thing, not the position", and "Opening and closing":
+/// R-ZQ9X6: "Focus follows the thing, not the position", and R-2805S:
 /// "Nothing closes a dialog, menu, popup list or confirmation that it did not open". The old app closed a template's
 /// open number-key menu whenever another change moved its button (`popover-template-movement.spec.ts` at reference
 /// commit `24bc0580`, whose six cases this inverts). The ⚡ mark adds a chord line below that row's controls, moving

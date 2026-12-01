@@ -1,7 +1,7 @@
 //! The Delete notice band: the newest notice a completed Delete carried, shown across the list's column under the status
 //! segments until the user dismisses it or a newer notice replaces it.
 //!
-//! SPEC.md, "Managed checkouts": when a deleted session's checkout could not be archived, Delete still removes the
+//! R-74JV4: when a deleted session's checkout could not be archived, Delete still removes the
 //! session, and "That outcome must never be silent: Delete completes with a visible notice that the checkout was not
 //! archived, naming the path left behind and, where known, why. Wherever Delete's result is shown, the notice is shown
 //! with it." The helm's Delete reply carries that notice as its `notice`, and a Replace's reply carries its source's as
@@ -44,18 +44,18 @@
 //!   list's own per-session state is out of reach of a Delete's completion, which runs with the app alone, not the
 //!   list (the same reason [`super::delete`]'s record of this window's own Deletes is a global).
 //! - **Dismiss and focus.** Dismiss takes the band away. A Dismiss that held focus goes with it, and the focus
-//!   coordinator then sends focus home (SPEC.md, "Where focus rests": "whenever nothing holds focus it goes to the
+//!   coordinator then sends focus home (R-S0XCJ: "whenever nothing holds focus it goes to the
 //!   selected session's terminal", "the last notice was dismissed" among the causes). Nothing here moves focus itself.
 //! - **Rows move, menus stay.** The band moves the rows below it as it comes and goes. An open row menu stays open and
 //!   follows its button, as every anchored layer does (the layer manager's "An overlay closes when its subject is gone,
 //!   not when it moves"); the old app closed it instead, which the foundations' parity file records as superseded by
-//!   SPEC.md's "Things changing underneath".
+//!   R-ZQ9X6 and R-2805S.
 //!
 //! While the Hosts panel shows in place of the list's column the band is not drawn, as the old band was hidden with the
 //! rest of the column, and it shows again when Sessions comes back.
 //!
 //! NOTE: A bulk Delete of several sessions whose checkouts could not be archived shows only the last notice to arrive:
-//! each replaces the one before, as in the old app, whose per-row completion published each reply in turn. SPEC.md
+//! each replaces the one before, as in the old app, whose per-row completion published each reply in turn. R-74JV4
 //! asks that each such outcome be visible, so this is a known gap. The bulk environment Delete, the one batch that can
 //! return several counts, keeps the same one-notice band (decided by the GPUI migration's orchestrator on 2026-11-16):
 //! each reply goes through [`publish_environment`] as it arrives, so a later count replaces an earlier one and a

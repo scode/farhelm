@@ -133,7 +133,7 @@ fn show_containers_with(
 
 // ---- The container hosts -------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Container sessions": "Settings → Containers shows probe status per host"; the old section listed every
+/// R-DNXMR: "Settings → Containers shows probe status per host"; the old section listed every
 /// host that can hold containers with Ready or the check's reason and "· Refreshing…", and asked for a fresh check of
 /// each when it opened. The hosts and their checks are pushed, so the rows draw at once; the leftovers are not, so the
 /// section reads them once per opening. Specified: with build-box passed, gpu-1 failed and checking, and a Tensorlake
@@ -543,7 +543,7 @@ fn a_failed_refresh_keeps_the_previous_leftovers_until_a_read_succeeds(cx: &mut 
 
 // ---- Delete --------------------------------------------------------------------------------------------------------
 
-/// SPEC.md: a container's removal destroys every session, process, file and unpushed change in it, so Delete must
+/// R-DNXMR: a container's removal destroys every session, process, file and unpushed change in it, so Delete must
 /// always ask, Cancel must send nothing, and the confirmed request must name only the row that was asked about (its
 /// place and canonical id; the helm rechecks ownership). A refusal must stay visible with the helm's words and leave
 /// the row, so the user can retry ("retryable failure"). Specified: Delete on a leftover without a host row asks
@@ -631,9 +631,9 @@ fn a_leftover_delete_asks_sends_its_place_and_id_and_shows_a_refusal(cx: &mut Te
     );
 }
 
-/// SPEC_impl.md, "Podman places, creation and images": "Row-backed leftovers use the ordinary confirmed whole-host
-/// Delete path with its actor hold and provisioning lock"; the container-orphans route refuses them. Specified: a
-/// confirmed Delete of a leftover that has host row 12 sends `DELETE /api/hosts/12` with no body.
+/// R-9W3V3: "A leftover that has a host row is removed through the ordinary confirmed whole-host Delete, with its actor
+/// hold and provisioning lock"; the container-orphans route refuses them. Specified: a confirmed Delete of a leftover
+/// that has host row 12 sends `DELETE /api/hosts/12` with no body.
 #[gpui::test]
 fn a_leftover_with_a_host_row_is_deleted_through_host_removal(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());

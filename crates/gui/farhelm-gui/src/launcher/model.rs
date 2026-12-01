@@ -6,7 +6,7 @@
 //! helm's (`GET /api/launch-catalog`); what a chosen model then does to the draft is the draft's
 //! ([`super::draft::LaunchDraft::choose_catalog_model`], [`super::draft::LaunchDraft::choose_custom_model`]).
 //!
-//! Two rules matter most, both SPEC.md's ("Creation"): typing a model never changes a chosen agent type (a typed id
+//! Two rules matter most, R-58YZZ and R-98DHP: typing a model never changes a chosen agent type (a typed id
 //! that only another agent offers is said, not applied), while picking another agent's model from the full list
 //! switches the agent on purpose. Enter uses an explicitly highlighted row or the typed text. Typing an exact
 //! family word can highlight its current model. A partial filter leaves the highlight alone.

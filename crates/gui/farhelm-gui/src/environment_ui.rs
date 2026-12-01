@@ -79,7 +79,7 @@ pub(crate) struct WakeWords {
 #[warn(clippy::wildcard_enum_match_arm)]
 impl ProviderUi {
     /// What an agent's environment-launch card says will happen on Allow. That card is the creation confirmation
-    /// (SPEC.md, "Agents and environments"), so it carries the consequence the launcher's own footer does, billing
+    /// (R-VC2HW), so it carries the consequence the launcher's own footer does, billing
     /// included, in this app's words rather than the helm's.
     pub(crate) fn agent_launch_consequence(self) -> &'static str {
         match self.0 {
@@ -237,7 +237,7 @@ impl ProviderUi {
     /// pill to each way the wake can fail. `stopped` is whether the host was Stopped when the launch was pressed, the
     /// same fact [`ProviderUi::wake_failed`] takes: a stopped container is started from scratch, not resumed, so its
     /// wake says Starting, start and stopped where a sandbox's and a paused container's say Resuming, resume and
-    /// suspended (SPEC.md, "Container sessions": "Stopped has its own state and is never labelled Suspended").
+    /// suspended (R-0H0EZ: "Stopped is a container state of its own and is never labelled Suspended").
     ///
     /// The launcher calls the host "the host" whatever its provider, so only the verbs change between the arms. A
     /// Tensorlake sandbox and a paused container keep the words the launcher used before containers had words of their
@@ -329,10 +329,10 @@ impl ProviderUi {
     }
 
     /// Where the launcher's Runs on switch creates this provider's environment when its segment is entered, or `None`
-    /// when it has no usable place, which hides the segment (SPEC.md: "A segment with no usable place is hidden").
-    /// `container_hosts` are the hosts whose Podman is usable now, in the registry's order, and `last` the container host
-    /// last launched on (the pushed preferences' `last_container_host`). A container goes to the last container host
-    /// while it is usable, else the first usable one (the old `PlacementPicker`'s default).
+    /// when it has no usable place, which hides the segment (R-W2PMD: environments are offered "wherever they have a
+    /// usable place"). `container_hosts` are the hosts whose Podman is usable now, in the registry's order, and `last`
+    /// the container host last launched on (the pushed preferences' `last_container_host`). A container goes to the
+    /// last container host while it is usable, else the first usable one (the old `PlacementPicker`'s default).
     ///
     /// `account` is the Tensorlake account as the launcher read it (`GET /api/tensorlake`), `None` while that read is
     /// out or after it failed. The account is a usable place once it has an API key, the old switch's whole rule for
@@ -407,8 +407,8 @@ impl ProviderUi {
     ///
     /// `account` is the Tensorlake account as the launcher read it, or the words for why it has none yet (its read is
     /// still out, or the read's own failure), which a provider that needs it gives as its reason. Whether the user has
-    /// registered the key with the account cannot be read from here, so it never refuses (SPEC.md: "Farhelm cannot
-    /// check account registration"); the launcher's note says so instead ([`ProviderUi::registration_note`]).
+    /// registered the key with the account cannot be read from here, so it never refuses (R-DHHS2: "Farhelm cannot
+    /// check registration"); the launcher's note says so instead ([`ProviderUi::registration_note`]).
     pub(crate) fn recipe_refusal(
         self,
         recipe: &RecipeView,
@@ -494,8 +494,8 @@ impl ProviderUi {
     }
 
     /// How the launcher's Recipe select lists a recipe for this provider: with the provider's mark and the recipe's
-    /// CPU and memory, or by name alone (`None`). SPEC.md, "Sandbox sessions": New sandbox "lists recipes with a cube
-    /// mark and CPU and memory size", which the old select did not draw; SPEC.md names neither for a container's
+    /// CPU and memory, or by name alone (`None`). R-X40DV: after New sandbox, "Recipe lists options with cube
+    /// mark and size", which the old select did not draw; no rule names either for a container's
     /// recipes, so they keep the old names alone. The size uses the words a sandbox host's details line uses.
     pub(crate) fn recipe_listing(self, recipe: &RecipeView) -> Option<RecipeListing> {
         match self.0 {
@@ -512,8 +512,8 @@ impl ProviderUi {
 
     /// What the launcher says about registering Farhelm's SSH key with the provider's account, once that key exists
     /// (`account`, as the launcher read it; `None` while it is out or failed): the old launcher's note, its command and
-    /// its copy button's words. SPEC.md, "Sandbox sessions": "Once Farhelm's SSH key exists, New sandbox shows the
-    /// existing copyable SSH-key registration command, whether or not a recipe is chosen".
+    /// its copy button's words. R-DHHS2: "Once Farhelm's SSH key exists, New sandbox shows the copyable
+    /// key-registration command".
     /// A container has no account to register with.
     pub(crate) fn registration_note(
         self,
@@ -537,10 +537,10 @@ impl ProviderUi {
     }
 
     /// What the launcher asks before it creates this provider's environment from `recipe`, or `None` when it creates
-    /// one without asking. SPEC.md, "Sandbox sessions": launching "asks Create a sandbox for this session?, naming
-    /// recipe, CPU, memory and disk, linking Tensorlake pricing, and explaining suspension, the idle timeout and
-    /// irreversible file deletion", and "Only Create Tensorlake sandboxes without asking skips this question". The
-    /// words are the old launcher's question at the reference commit (`create_form.rs`), sentence for sentence.
+    /// one without asking. R-1FQYB: launching "asks Create a sandbox for this session?, naming recipe, CPU, memory and
+    /// disk, linking Tensorlake pricing, and explaining suspension, the idle timeout and irreversible file deletion",
+    /// and R-H5QV0: "Only Create Tensorlake sandboxes without asking skips the sandbox question". The words are the old
+    /// launcher's question at the reference commit (`create_form.rs`), sentence for sentence.
     ///
     /// A sandbox bills from the moment it exists, so its question is asked unless `account`, as the launcher read it,
     /// has that setting on. The launcher may have read it a while ago: a setting turned off since is caught by the
@@ -625,7 +625,7 @@ impl ProviderUi {
     }
 
     /// The mark a session in this provider's environment draws where its host mark would be: the cube for a sandbox,
-    /// the shipping box for a container (SPEC.md: "a container mark distinct from the sandbox cube").
+    /// the shipping box for a container (R-G5AX6: "a container mark distinct from the sandbox cube").
     pub(crate) fn mark(self) -> Icon {
         match self.0 {
             ProviderKind::Tensorlake => Icon::EnvironmentSandbox,
@@ -643,8 +643,8 @@ impl ProviderUi {
         }
     }
 
-    /// What plain Stop leaves running, for an environment session's Stop help and its Stop question (SPEC.md: "Plain
-    /// Stop ends the chosen agent and tabs but keeps its sandbox running and billing").
+    /// What plain Stop leaves running, for an environment session's Stop help and its Stop question (R-5Y41Z: "Plain
+    /// Stop ends the agent and tabs but keeps the sandbox running and billing").
     pub(crate) fn stop_help(self) -> &'static str {
         match self.0 {
             ProviderKind::Tensorlake => {
@@ -852,12 +852,12 @@ impl ProviderUi {
     /// What starting a stopped environment does, for the card while it starts and for Resume's help on a stopped one:
     /// it cannot promise that the old processes survived.
     ///
-    /// A container's words follow SPEC.md ("Container sessions"), which has two cases the card cannot tell apart: "A
-    /// host reboot interrupts sessions last known live", and "A container stopped and started on the same host boot
-    /// returns ended sessions through ordinary exit classification", with Restart for a captured conversation either
-    /// way. Sessions that had already exited keep their outcome, so only the running ones are promised a change. The old
-    /// app said its sessions "return as interrupted, with Restart available", true only after a reboot; the GPUI
-    /// migration's orchestrator decided on 2026-11-16 to word it to SPEC.md instead.
+    /// A container's words follow R-XNR62, which has two cases the card cannot tell apart: "A host reboot interrupts
+    /// sessions last known live", and "A container stopped and started on the same host boot returns ended sessions
+    /// through ordinary exit classification", with Restart for a captured conversation either way (R-7SH56). Sessions
+    /// that had already exited keep their outcome, so only the running ones are promised a change. The old app said its
+    /// sessions "return as interrupted, with Restart available", true only after a reboot; the GPUI migration's
+    /// orchestrator decided on 2026-11-16 to word it to R-XNR62 instead.
     pub(crate) fn starting_help(self) -> &'static str {
         match self.0 {
             ProviderKind::Tensorlake => {
@@ -953,10 +953,10 @@ impl ProviderUi {
     }
 }
 
-/// How a session's own environment is named where its host's name would be (SPEC.md: "<recipe> sandbox", and "<recipe>
-/// container on <host>"): the old `target_label`. `place_name` is the helm's name for a container's place host, and a
-/// place the helm could not name reads "host <id>". Raw host text (the recipe and the place's name are the helm's), for
-/// the caller to escape. Decided here, over the place, so shared code names no provider.
+/// How a session's own environment is named where its host's name would be (R-9V9W1: "<recipe> sandbox", and R-G5AX6:
+/// "<recipe> container on <host>"): the old `target_label`. `place_name` is the helm's name for a container's place
+/// host, and a place the helm could not name reads "host <id>". Raw host text (the recipe and the place's name are the
+/// helm's), for the caller to escape. Decided here, over the place, so shared code names no provider.
 ///
 /// A target with no recipe chosen (an empty name, which the launcher's Runs on switch enters when the catalog offers
 /// the provider none) names the bare environment, "sandbox" or "container on <host>", so the footer reads "new

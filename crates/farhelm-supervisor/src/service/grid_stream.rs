@@ -71,7 +71,7 @@
 //! (a resize, an erasure, a restored emulator, a redefined palette entry),
 //! it sends `history_reset` and the history as it is: lines the viewer
 //! never received are gone from the supervisor too, so its history ends up
-//! the supervisor's either way (SPEC.md: flow control never drops terminal
+//! the supervisor's either way (R-N4AZ5: flow control never drops terminal
 //! output). A change of shape is acted on only once it has held for
 //! [`RELAYOUT_SETTLE`]: a viewer resized by dragging a window would
 //! otherwise be sent its whole history again at every step of the drag.

@@ -3,7 +3,7 @@
 //! spare switch ([`super::checkouts`]) are this kind of control; what they share lives here.
 //!
 //! The section reads the switch's route when it is first shown in an opening, and the switch is unavailable rather
-//! than shown off until that read answers (SPEC.md, "Failed settings reads never count as an off switch"). A flip saves
+//! than shown off until that read answers (R-FPC4P: a failed settings read never counts as an off switch). A flip saves
 //! at once through the operation store; while it is in flight the switch shows the value being saved, a done save
 //! becomes the value the section holds ([`Configured::saved`]), and a refusal shows the value read before with the
 //! helm's reason under the switch ([`failure`]). Nothing is retried or read back.

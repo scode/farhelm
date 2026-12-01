@@ -1,19 +1,19 @@
 //! The Hosts attention list: the hosts that need something, one row each, in the list's column above its heading, so a
 //! problem, a run going on or an update is visible without opening Hosts.
 //!
-//! SPEC.md, "Session list" (the attention list's paragraphs, and its place: "a compact host list sits below the app bar
-//! and above the session list's title and status filter ... absent when nothing needs attention and while Hosts is
-//! open"). Ported from the old app's `hosts/attention_list.rs` (`classify`, `problem_words`, `layout_key`,
-//! `HostAttentionList`, `AttentionHostRow`), `hosts/updates.rs` (`UpdateDismissal`), the attention parts of
-//! `list/view.rs` (dismissal, Details, the menu-retirement key, the placement) and the stylesheet's `.host-attention-*`
-//! rules, at reference commit `24bc0580`. Here's the TLDR of its rules:
+//! CONTRACT/hosts-ui.md (the attention list's rules), and its place: below the app bar and above the session list's
+//! title and status filter, absent when nothing needs attention and while Hosts is open (R-BTJAS, R-6SPBZ). Ported from
+//! the old app's `hosts/attention_list.rs` (`classify`, `problem_words`, `layout_key`, `HostAttentionList`,
+//! `AttentionHostRow`), `hosts/updates.rs` (`UpdateDismissal`), the attention parts of `list/view.rs` (dismissal,
+//! Details, the menu-retirement key, the placement) and the stylesheet's `.host-attention-*` rules, at reference commit
+//! `24bc0580`. Here's the TLDR of its rules:
 //!
 //! - **One row per host, one reason each** ([`classify`]): SSH sign-in takes precedence so the user can answer a
 //!   pending question even while setup is under way. Otherwise work going on (a setup, Update or uninstall run, or its
 //!   requests out) over a problem, over an update, so a host whose Update loses its connection stays one working row.
 //!   Rows are grouped problems, then working hosts, then updates, each group in the registry's order (the rail's order;
-//!   a host a session owns has no avatar but keeps its row, as SPEC.md has "the attention area retain ordinary
-//!   diagnostics and controls" for it). Every fact is [`crate::hosts::status`]'s, read per frame: the update badge's
+//!   a host a session owns has no avatar but keeps its row, as R-PQK43 has the attention area keep ordinary
+//!   diagnostics and controls for it). Every fact is [`crate::hosts::status`]'s, read per frame: the update badge's
 //!   test, the work going on, and the setup or Update warning.
 //! - **Problem rows** ([`problem_words`]) say what is wrong and offer Details; **working rows** say "Setting up",
 //!   "Updating" or "Uninstalling" and the current step (or "Deleting" for an environment being destroyed, below),
@@ -55,7 +55,7 @@
 //! flight (above), where the old ones queued the Update. An unaliased container's row reads its name, as Hosts does,
 //! where the old row read the helm's registry coordinate for it, `podman:<container>` ([`short_name`] says why).
 //!
-//! Keyboard focus on a working row's open control shows the same card (SPEC.md), since the layer manager shows a
+//! Keyboard focus on a working row's open control shows the same card (R-S21X7), since the layer manager shows a
 //! control's help on keyboard focus as well as on hover, beside the sidebar where the help sits there.
 //!
 //! **Sandbox and container hosts** get rows of their own, ported from the same `classify` and `problem_words`. This
@@ -67,7 +67,7 @@
 //!   credential-less machine that is going away is still only "Deleting"; it is drawn in the working group.
 //! - A failed deletion ("Deleting failed") and a stopped environment ("Stopped") are problem rows in their phase's own
 //!   words ([`phase::words`]), and a suspended one whose resume failed reads "Resume failed". An environment that is
-//!   merely suspended, suspending, resuming or starting has no row: that is routine, and SPEC.md lists it among the
+//!   merely suspended, suspending, resuming or starting has no row: that is routine, and R-9Z36J lists it among the
 //!   hosts that need none.
 //! - "Credentials not delivered" ([`phase::credential_warning`]) and "Tunnels failed" ([`phase::tunnels_failed`],
 //!   which counts only while the host reads connected, so stale forwarding health of a host that is away claims
@@ -77,10 +77,10 @@
 //! These rows offer Details like every problem row, and nothing else: the old list never had an inline Retry or Resume.
 //! Hosts offers Retry for a failed deletion, in the host's menu (`hosts/remedies.rs`).
 //!
-//! NOTE: SPEC.md, "Sandbox sessions", has the attention area show a failed deletion "with the reason and **Retry**".
+//! NOTE: R-4S0RT has the attention area show a failed deletion "with the reason and **Retry**".
 //! That sentence was already there at the old app's reference commit, whose row offered only Details, so the old app
 //! is its reference reading (decided by the GPUI migration's orchestrator on 2026-11-16): the row shows the failure and
-//! leads to Hosts, which shows the reason and Retry, with no Retry in the row. SPEC.md's wording is to be revised to
+//! leads to Hosts, which shows the reason and Retry, with no Retry in the row. R-4S0RT's wording is to be revised to
 //! say so.
 //!
 //! Details on a "Resume failed" or "Stopped" row takes the user to Hosts, whose menu offers Resume when the host's
@@ -199,8 +199,8 @@ pub(super) struct Row {
 
 /// The rows for `hosts` (each with what [`crate::hosts::status`] reads about it, in the registry's order), grouped and
 /// in order, with the optional update rows left out while `dismissed`. A host appears once, for its first reason of:
-/// work going on, a problem, an update (SPEC.md: "Live setup, update or uninstall progress takes precedence over a
-/// problem, which takes precedence over an available update"). An environment being destroyed counts as work going on:
+/// work going on, a problem, an update (R-2CZJV: live setup, update or uninstall progress in preference to a problem,
+/// and a problem in preference to an available update). An environment being destroyed counts as work going on:
 /// as a reason it ranks after a live run and above a problem, as the old `classify` ranked it, and its row is drawn in
 /// the working group. Pure, so the rules are tested without a window.
 pub(super) fn classify<'a>(
@@ -263,7 +263,7 @@ pub(super) fn classify<'a>(
 /// The warning is named both on a problem row and alongside the accessible status of a working row.
 const SETUP_WARNING: &str = "Setup or update needs attention";
 
-/// What is wrong with `host`, or `None` when nothing is: its phase's words for a phase that waits for someone (SPEC.md:
+/// What is wrong with `host`, or `None` when nothing is: its phase's words for a phase that waits for someone (R-JPHQX:
 /// "Unreachable (worded **Unreachable, retrying**), Identity mismatch, Identity unverified, Duplicate, Retired"), a
 /// protocol skew where the host is the newer side ("Too new; update the helm") or has no Update on offer to fix it,
 /// an environment's trouble ("Stopped", "Deleting failed", "Resume failed"), then "Credentials not delivered" and
@@ -350,7 +350,7 @@ impl Dismissal {
         Dismissal { hosts: updates }
     }
 
-    /// Whether `updates`, the hosts with an update now, include one the dismissal did not see, which ends it (SPEC.md:
+    /// Whether `updates`, the hosts with an update now, include one the dismissal did not see, which ends it (R-M8TK3:
     /// hidden "until a host outside the dismissed update set gains an update").
     pub(super) fn ended_by(&self, updates: &HashSet<i64>) -> bool {
         !updates.is_subset(&self.hosts)

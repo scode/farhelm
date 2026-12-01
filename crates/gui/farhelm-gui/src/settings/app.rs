@@ -1,12 +1,12 @@
 //! Settings → App shows the running version, the on-demand check and the app's automatic-updates switch. The switch
 //! belongs to this app installation. The check uses the sidebar readout's updater and leaves its result there.
 //!
-//! SPEC.md, "Session list" (the version row and the app's own setting) and "Installation and updates" (the shared
-//! on-demand check and its progress). The switch keeps the old app's label and hover help from its `settings-app`
+//! R-WJQWR (the version row and the app's own setting) and `CONTRACT/app-updates.md` (the shared on-demand check and
+//! its progress). The switch keeps the old app's label and hover help from its `settings-app`
 //! section at reference commit `24bc0580`.
 //!
 //! The section exists only while the desktop app's updater runs (`desktop::updates::runs`): the dialog lists App only
-//! then, as SPEC.md has it ("followed by **App** only in a desktop app whose updater is active"). The switch reads and
+//! then, as R-AP3N5 has it ("App appears only in a desktop app whose updater is active"). The switch reads and
 //! writes through the updater ([`crate::desktop::updates::automatic_updates`] and
 //! [`crate::desktop::updates::set_automatic_updates`]), which keeps the choice in the app's own state file, never the
 //! helm, so nothing here goes through the operation store or holds the preference row's key: it is neither refused

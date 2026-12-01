@@ -1,10 +1,9 @@
 //! Settings → Terminal's **File types to open with Cmd-click** field (Ctrl-click off macOS): the helm's shared list of
 //! final extensions that a modifier-click on a terminal file opens with the default app once the download is saved.
 //!
-//! SPEC.md, "Session list" (the Terminal paragraph) and "Local authority and trust between hosts" (the download
-//! opening rule); SPEC_impl.md, "Session-host file reads". Ported from the old app's `OpenExtensionsSettings`
-//! (`settings.rs` at reference commit `24bc0580`), with its words, its per-type warnings and its unit tests. Here's
-//! the TLDR of its rules:
+//! `CONTRACT/file-links.md` (R-BTDV3, the file types field, and the download opening rule). Ported from the old app's
+//! `OpenExtensionsSettings` (`settings.rs` at reference commit `24bc0580`), with its words, its per-type warnings and
+//! its unit tests. Here's the TLDR of its rules:
 //!
 //! - **The list is the helm's preference**, `open_extensions`, which the helm reads at hover and again at open time;
 //!   this field only edits it. Unset reads as the shared default ([`DEFAULT`]); a saved empty list opens nothing while
@@ -45,7 +44,7 @@ pub(super) const ID: &str = "settings-file-types";
 /// The preference row's field, as the wire names it.
 const FIELD: &str = "open_extensions";
 
-/// The label, by the modifier that opens a download on each platform (SPEC.md: "Ctrl-click outside macOS").
+/// The label, by the modifier that opens a download on each platform (R-BTDV3: "Ctrl-click outside macOS").
 const LABEL_MAC: &str = "File types to open with Cmd-click";
 const LABEL_OTHER: &str = "File types to open with Ctrl-click";
 

@@ -1,7 +1,7 @@
 //! What an admitted click on a file link asks for ([`ClickAction`]), and what a plain or opening click does: save the
 //! file into the user's Downloads through the helm, open the completed save on the platform's modifier-click, and say
 //! how it went on the status line at the top of the terminal (a copy click is [`super::copy`]'s)
-//! (SPEC.md, "Terminal experience", the file-path bullet; the old app's `FileLinks.download` and `message` in
+//! (R-N7S0F, R-9XT34; the old app's `FileLinks.download` and `message` in
 //! terminal-files.js at the reference commit).
 //!
 //! NOTE: Saving and opening both happen in the helm. The desktop app hands its embedded helm the Downloads folder and a

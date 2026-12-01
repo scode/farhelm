@@ -1,9 +1,10 @@
 //! A session row's notification bell and the list of the session's notifications it opens.
 //!
-//! SPEC.md, "Status" (the bell paragraphs) and "Session list" (the bell sits on the row's first line, before the last
-//! activity time). Ported from the old app's `list/bell.rs` (the bell, its accessible name, the list, `notification_runs`
-//! and `DOCS_LINK_PREFIX`), its `ListView`'s one read-on-close effect and clear (`list/view.rs`), and the stylesheet's
-//! `.session-bell*` and `.session-row-bell` rules, all at reference commit `24bc0580`. Here's the TLDR of the rules:
+//! `CONTRACT/notifications-notices.md` (the session bell) and R-D7JN9 (the bell sits on the row's first line, before
+//! the last activity time). Ported from the old app's `list/bell.rs` (the bell, its accessible name, the list,
+//! `notification_runs` and `DOCS_LINK_PREFIX`), its `ListView`'s one read-on-close effect and clear (`list/view.rs`),
+//! and the stylesheet's `.session-bell*` and `.session-row-bell` rules, all at reference commit `24bc0580`. Here's the
+//! TLDR of the rules:
 //!
 //! - **Only a row with notifications has a bell.** [`bell`] draws nothing for a session with none, so its row keeps its
 //!   full title width. The bell is grey while everything in it is read and red and filled while anything is unread
@@ -29,12 +30,12 @@
 //!   release sends `PUT /api/sessions/{id}/notifications/read` through the newest entry it showed, when that is above
 //!   the read mark the store holds by then. Watching the release rather than marking at each close site is what keeps a
 //!   close path added later from forgetting the mark, the old `ListView`'s reason for its one effect. The mark is a
-//!   keyless send and best effort: a failure is only logged (SPEC.md, "Errors and diagnostics"), and the bell stays
+//!   keyless send and best effort: a failure is only logged (R-82DE0), and the bell stays
 //!   loud until the list is next closed, which tries again.
 //! - **Clear all is something the user asked for.** It sends `PUT /api/sessions/{id}/notifications/cleared` through
 //!   the newest entry shown, as a keyless send. The helm pushes the emptied row before it answers, so on success the
 //!   bell goes, and the list with it, as its anchor is no longer drawn. A refusal is shown in the list, under the
-//!   button (SPEC.md: a failed clear "surfaces like any other operation").
+//!   button (R-7BYDX: a failed clear "surfaces like any other failed operation").
 //! - **Host text, with one exception.** An entry's text is the supervisor's, so it is drawn through host text, escaped
 //!   and direction-isolated, except a link to a page of Farhelm's docs ([`DOCS_LINK_PREFIX`], [`notification_runs`]),
 //!   which is a link button that opens through `cx.open_url`, the opener the app's other docs links use. Any other
@@ -124,7 +125,7 @@ const NEW_EDGE: f32 = 3.;
 
 /// Whether `notification` is unread under the helm's read mark `read_through`: unresolved and newer than the mark.
 /// It decides both whether the bell is loud and which entries the list marks New. A resolved entry counts as read even
-/// when nobody opened the list (SPEC.md: resolved entries "never make the bell loud or appear as new").
+/// when nobody opened the list (R-CX011: resolved entries "never make the bell loud or appear as new").
 pub(crate) fn is_unread(notification: &SessionNotification, read_through: u64) -> bool {
     !notification.resolved && notification.seq > read_through
 }
@@ -168,7 +169,7 @@ pub(crate) fn bell_help(unread: usize) -> String {
     )
 }
 
-/// `notifications` newest first, by sequence number, which only grows: the list's order (SPEC.md: "The list is newest
+/// `notifications` newest first, by sequence number, which only grows: the list's order (R-ACM8Z: the list "is newest
 /// first"). The helm already sends them so; ordering here keeps the list right whatever order arrives.
 fn newest_first(notifications: &[SessionNotification]) -> Vec<&SessionNotification> {
     let mut ordered: Vec<&SessionNotification> = notifications.iter().collect();
@@ -337,8 +338,8 @@ pub(crate) fn bell(
     let (opener, bell_focus) = (anchor.clone(), focus.clone());
     // The readout tier draws no padding, edge or fill, at rest or under the pointer, so the button is exactly the old
     // bell's box and the glyph's ink is all that changes; keyboard focus still draws every control's ring.
-    // Beside the sidebar, as every session-row hover is (SPEC.md, "Session list": "including the summary card and
-    // notification bell"), the ring in the on-fill ink on the selected row's accent fill.
+    // Beside the sidebar, as every session-row hover is (R-2XVX8), the ring in the on-fill ink on the selected row's
+    // accent fill.
     let help = HoverHelp::tooltip(bell_help(unread)).beside();
     let help = if selected { help.ring_on_fill() } else { help };
     let button = Button::new(id.clone(), bell_label(&title, unread), help, Role::Button)
@@ -444,7 +445,7 @@ impl NotificationList {
     /// the helm moved the mark meanwhile) or no frame drew an entry. A session gone from the store (its row filtered
     /// away while the list was open) is still marked: the list showed its entries.
     ///
-    /// Best effort and silent (SPEC.md, "Errors and diagnostics"): a lost mark costs a bell that stays loud until the
+    /// Best effort and silent (R-82DE0): a lost mark costs a bell that stays loud until the
     /// list is next closed, which tries again, so a refusal is only logged. On a reset there is no UI session to send
     /// through, and nothing goes.
     fn mark_read(&self, cx: &mut App) {

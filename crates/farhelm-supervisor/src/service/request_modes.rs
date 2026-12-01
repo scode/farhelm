@@ -39,7 +39,7 @@ pub(crate) enum ExecutionClass {
     /// the whole handler would race later data, resize, detach or abort frames.
     InlineChannel,
     /// Run the checkout preview's ordinarily brief filesystem and store scan
-    /// inline, without taking directory admission. SPEC.md's slow-host policy
+    /// inline, without taking directory admission. R-2N1JJ's slow-host policy
     /// accepts this scan delaying that host's terminal I/O; this is distinct
     /// from waiting out a management operation or spawning a long-lived job.
     InlinePreview,

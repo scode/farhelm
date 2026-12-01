@@ -1,9 +1,9 @@
 //! Answering an approval card: the command, the answer bar's pause, and a late answer's notice.
 //!
-//! SPEC.md, "Agent-spawned sessions": "Answer buttons pause for 700ms whenever the waiting list or the expanded request
-//! changes, so a click already aimed at the previous request cannot answer the next one", the first answer pressed
-//! wins, an answer that arrives after its request stopped waiting says so, and "if turning the setting on fails,
-//! nothing is approved and the card stays up with the reason". Ported from the old app's `ApprovalCards` answer
+//! R-6DGH0: "The answer buttons pause for 700 ms whenever the waiting list or the expanded request changes", so that
+//! "a click already aimed at the previous request cannot answer the next one"; the first answer pressed wins, an answer
+//! that arrives after its request stopped waiting says so (R-FBNMB), and "if turning the setting on fails, nothing is
+//! approved and the card stays up with the reason" (R-J5RH7). Ported from the old app's `ApprovalCards` answer
 //! handling at the reference commit.
 //!
 //! An answer is work in the operation store under the request's own key ([`OpKey::approval`]), so the first answer
@@ -18,7 +18,7 @@
 //! even when the request goes at about the same time: an Always allow refused for a changed install wrote no setting,
 //! and calling it late would wrongly say the setting may have been turned on.
 //!
-//! The answer route waits on no host, so it needs no bound of its own (SPEC_impl.md, "The UI channel"): it reads the
+//! The answer route waits on no host, so it needs no bound of its own (R-JC44E): it reads the
 //! helm's memory and database, briefly takes the host's cache-write lock for an Always allow, and for a host add's
 //! Allow waits on the add handler's in-memory receipt, which a dropped handler turns into a prompt 410.
 

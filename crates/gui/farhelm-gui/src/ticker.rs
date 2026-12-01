@@ -1,6 +1,7 @@
 //! The ticker: the one source of time for the GUI, for animation and for deadlines.
 //!
-//! SPEC_impl.md, "Animation time: the ticker". It serves these kinds of time:
+//! `crates/gui/farhelm-gui/src/components/CONTRACT.md`, the ticker's rules (R-YHQG8 onward). It serves these kinds of
+//! time:
 //!
 //! - Periodic animation ticks, at most [`TICKS_PER_SECOND`] a second, only while some view holds an [`Animating`],
 //!   [`Blinking`] or [`Pulsing`] handle, only for views whose window is active, and never under reduced motion. A view
@@ -32,7 +33,7 @@
 //! `SystemTime::now` at all.
 //!
 //! Whether a window counts as active comes from GPUI, unless [`set_active_override`] says otherwise: headless Mutter
-//! reports every window inactive forever (SPEC_impl.md, "GPUI cookbook: traps"), so the test-automation bridge's runs
+//! reports every window inactive forever (R-ARD2Y), so the test-automation bridge's runs
 //! pin it. In-process tests do not need the override: GPUI's test platform reports activity, and a test deactivates a
 //! window with `VisualTestContext::deactivate_window`. GPUI Kit feeds the operating system's reduced-motion setting
 //! into GPUI. When that setting changes, the ticker stops or restarts its animation loop. Clocks and deadlines keep
@@ -653,7 +654,7 @@ pub(crate) fn animation_subscribers(cx: &App) -> usize {
 /// [`pulse`] start, or the clock loops that [`clock`] and [`every_second`] start, which call this.
 #[allow(
     clippy::disallowed_methods,
-    reason = "the ticker is the one owner of GUI time (SPEC_impl.md, \"Animation time: the ticker\")"
+    reason = "the ticker is the one owner of GUI time (R-F8C4B, R-8MRC4)"
 )]
 fn timer(executor: &gpui::BackgroundExecutor, duration: Duration) -> gpui::Task<()> {
     executor.timer(duration)

@@ -160,11 +160,11 @@ fn ask_over_delete(cx: &mut VisualTestContext, over: Over) {
 
 // ---- The question before leaving -----------------------------------------------------------------------------------
 
-/// SPEC.md: "Leaving it with unsaved changes, whether by its own Back or Cancel or by closing Settings with Escape or a
-/// close control, asks whether to save, discard or keep editing"; leaving at once would drop work the user typed.
-/// Specified: for each of Back, Cancel, Escape, the header's close control and the footer's Close, with a new recipe's
-/// name typed, the question opens over the editor with Keep editing, Discard and Save in order, focus on
-/// Save, nothing sent and Settings still open; Keep editing takes it away and the draft is as typed.
+/// R-H6N07: "Leaving it with unsaved changes by its own Back or Cancel asks whether to save, discard or keep editing",
+/// and "Closing Settings includes the recipe draft in the dialog's unsaved-changes question"; leaving at once would
+/// drop work the user typed. Specified: for each of Back, Cancel, Escape, the header's close control and the footer's
+/// Close, with a new recipe's name typed, the question opens over the editor with Keep editing, Discard and Save in
+/// order, focus on Save, nothing sent and Settings still open; Keep editing takes it away and the draft is as typed.
 #[gpui::test]
 fn every_way_out_asks_first_and_keep_editing_stays(cx: &mut TestAppContext) {
     let (mut helm, cx) = show(cx, Vec::new());
@@ -548,7 +548,7 @@ fn a_delete_while_the_recipes_build_is_out_says_why_and_sends_nothing(cx: &mut T
     );
 }
 
-/// SPEC.md, "Opening and closing": nothing closes a confirmation it did not open, and Keep editing is the user taking
+/// R-2805S: nothing closes a confirmation it did not open, and Keep editing is the user taking
 /// back the leave or the close, not answering the Delete. Before this was aligned with Settings' close and custom
 /// agents, merely asking the recipe editor's leave question took the Delete question away, so Keep editing came back
 /// to a footer without it. Specified: with a change typed and Delete asked, Back's leave question, and then Settings'
@@ -640,7 +640,7 @@ fn a_close_save_takes_an_unanswered_delete_question_away(cx: &mut TestAppContext
     );
 }
 
-/// SPEC.md, "Settings": waiting for the helm's round trip before Settings closes is accepted, so a close asked while
+/// R-32JTB: waiting for the helm's round trip before Settings closes is accepted, so a close asked while
 /// the recipe's save is out asks nothing about a draft already on its way, and waits for it. Specified: with an update
 /// out, Escape asks nothing, sends nothing more and leaves Settings open; the done answer closes Settings.
 #[gpui::test]

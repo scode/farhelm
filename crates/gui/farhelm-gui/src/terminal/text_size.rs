@@ -1,7 +1,7 @@
 //! The terminal text size: one size for every open terminal, kept as the helm's shared `terminal_text_size`
 //! preference, and the − / readout / + group that steps it.
 //!
-//! SPEC.md, "Terminal experience": the magnifier − / + buttons at the start of the session's top row's right-hand
+//! R-1G35Z: the magnifier − / + buttons at the start of the session's top row's right-hand
 //! group, or Cmd+Shift with + or − on macOS (Ctrl+Shift elsewhere, by the US-layout positions of = and −), "step every
 //! open terminal's text size together, hidden tabs included, within a fixed range, and each terminal is resized so the
 //! program inside sees its new rows and columns". The readout between the buttons is display-only and follows every
@@ -17,8 +17,8 @@
 //!   holds it on screen until the helm answers the latest write, as the sidebar's width does, so held repeats step at
 //!   once and the last write wins (the channel keeps commands in order). A refusal or a lost command ends the hold too,
 //!   so the terminals then show what the helm stores; a failure is logged, never shown. The hold belongs to the UI
-//!   session: a reset drops it. It is the second of the two values a view shows ahead of the store, which SPEC_impl.md
-//!   ("The store, and how views redraw") allows, and it must stay as narrow as the sidebar width's: only the size this
+//!   session: a reset drops it. It is the second of the two values a view shows ahead of the store, which R-51HMW
+//!   allows, and it must stay as narrow as the sidebar width's: only the size this
 //!   client stepped, only until the reply to its latest write.
 //! - **The terminals** each follow [`current`] ([`crate::terminal::attached::AttachedTerminal`]'s store observer and
 //!   this module's global), re-measure their cell when it changes, and refit, which resizes the program.
@@ -124,8 +124,8 @@ pub(crate) fn open_terminals(cx: &App) -> Vec<gpui::Entity<AttachedTerminal>> {
         .unwrap_or_default()
 }
 
-/// Whether any terminal is open, which the shortcut needs to do anything (SPEC.md: "While a terminal is open the
-/// shortcut works wherever focus is").
+/// Whether any terminal is open, which the shortcut needs to do anything (R-WQ1JJ: "While a terminal is open, the text
+/// size shortcut works wherever focus is").
 pub(crate) fn any_terminal_open(cx: &App) -> bool {
     cx.try_global::<Terminals>().is_some_and(|terminals| {
         terminals
@@ -181,7 +181,7 @@ pub(crate) fn step(delta: i8, cx: &mut App) {
 /// the fixed-width readout of the current size in points. The readout is display-only, and the buttons step [`current`]
 /// by one point. In the macOS window the group is
 /// part of the title band, where the readout counts as text: a press on it neither drags nor zooms the window
-/// ([`title_band::claims_presses`]; SPEC.md, "Desktop window chrome").
+/// ([`title_band::claims_presses`]; R-N25GD).
 ///
 /// The three cells stretch to [`Button::toolbar_height`] so the group lines up with the lifecycle buttons in both
 /// layouts. The ordinary magnifiers are square and the condensed ones keep their narrow width.

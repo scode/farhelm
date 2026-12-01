@@ -5,8 +5,8 @@
 Run coding agents (Claude Code, Codex, other terminal agents) on machines you control and supervise all of them from one
 interface, through their real TUIs. Two pieces: a per-host **supervisor** that owns sessions and their terminals, and a
 **helm** that connects to every supervisor — remote ones over your existing SSH access, the one on its own machine
-directly — and serves the UI. This README is the how; see SPEC.md for what the system is and is not, and SPEC_impl.md
-for how it is built and why.
+directly — and serves the UI. This README is the how; see the module spec tree for what the system is and is not (the
+product spec under `CONTRACT/`) and for how it is built and why (each module's `INTERNALS.md`).
 
 NOTE: Every agent invocation entered through the GUI, whether typed into the create dialog or stored in a profile, is
 ordinary argv — visible to every local user via `ps`. Credentials do not belong in it.

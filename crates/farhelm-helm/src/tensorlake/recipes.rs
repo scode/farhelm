@@ -607,7 +607,7 @@ pub(crate) struct RecipeDeleteQuery {
 /// an empty Tensorlake side needs no cloud credentials for Podman cleanup.
 ///
 /// Unbounded, the cleanup could hold the GUI's one-at-a-time channel far past
-/// its watchdog (SPEC_impl.md, "The UI channel"): it waits for a cancelled
+/// its watchdog (R-FECK4): it waits for a cancelled
 /// build or preparation to stop, and a sandbox create in flight is never
 /// cancelled, which the Tensorlake client allows ten minutes; it then sweeps
 /// Tensorlake sandboxes and snapshots one call at a time and removes Podman

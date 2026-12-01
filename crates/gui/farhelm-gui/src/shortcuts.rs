@@ -3,7 +3,8 @@
 //! the assigned number keys. The terminal's other keys (Paste, Copy, Select All, Shift+PageUp and Shift+PageDown) are
 //! not listed.
 //!
-//! SPEC.md, "Desktop window chrome" (the Keyboard shortcuts paragraph), and "Feedback" for its place in the `?` menu.
+//! `CONTRACT/desktop-chrome-and-ui.md` (R-NV6YA onward, the Keyboard shortcuts rules), and R-QDVED for its place in
+//! the `?` menu.
 //! Ported from the old app's `keyboard_shortcuts.rs` (its rows, groups and per-platform forms), the chord labels of its
 //! `launch_sequence.rs` (`ShortcutChord`, `TEMPLATE_SHORTCUTS`), and the `.keyboard-shortcuts-*` and
 //! `.quick-switcher-template-keys kbd` rules of its stylesheet, at reference commit `24bc0580`. Here's the TLDR:
@@ -13,8 +14,8 @@
 //!   terminal or text field sees it, and drops its held repeats. The main view's ground hands it to
 //!   [`open_from_chord`]. The `?` menu's Keyboard shortcuts item opens the same dialog through [`open_from_menu`].
 //! - **Refusals.** The chord does nothing while a dialog or menu holds the keyboard (this dialog included), while the
-//!   window is inert, or before the helm's preferences have arrived with the snapshot, which stands in for SPEC.md's
-//!   "before preferences finish loading", exactly as the quick switcher's chord does.
+//!   window is inert, or before the helm's preferences have arrived with the snapshot, which stands in for R-NV6YA's
+//!   "before preferences load", exactly as the quick switcher's chord does.
 //! - **Closing.** Escape, Close and a press outside close it, and focus goes back where it was: to what held it when
 //!   the chord opened the dialog (the terminal, usually), or to the `?` button when the menu did.
 //! - **A static table, per platform.** [`sections`] is the old `rows` ported: fixed rows with their chords written out
@@ -163,18 +164,18 @@ struct Section {
 }
 
 /// The overview's groups and rows on `platform`, with the ⚡ row and the assigned number keys from `bindings`: the old
-/// `rows`, row for row. Keys used only inside other dialogs are not listed (SPEC.md).
+/// `rows`, row for row. Keys used only inside other dialogs are not listed (R-8SP9C).
 ///
 /// Every app shortcut is Command on a Mac and Ctrl+Shift on Linux. In the desktop app the old split between chords that
-/// follow the operating system and chords that follow the build (SPEC.md: "Each shortcut shows only the form this
-/// client handles") comes to the same thing, since a Mac build runs only on a Mac. Three rows differ: New exists in the
-/// Mac app only (SPEC.md: "the Linux app has no such shortcut"; decided for the overview by the migration's
+/// follow the operating system and chords that follow the build (R-1W0T8: "Each shortcut is shown only in the form
+/// this client handles") comes to the same thing, since a Mac build runs only on a Mac. Three rows differ: New exists
+/// in the Mac app only (R-8CDKF: "the Linux app has no New shortcut"; decided for the overview by the migration's
 /// orchestrator on 2026-11-13); Delete is Cmd+W on a Mac and Ctrl+Shift+Backspace on Linux, the one shortcut whose key
 /// differs; and terminal text size takes Shift on a Mac too, where unshifted Command was the old web page's own zoom.
 /// Close terminal tab shows Cmd+W on a Mac too, the same chord as Delete session, since there one chord does both
 /// (whichever applies to the shown terminal), and Ctrl+Shift+W on Linux.
-/// Paste via file upload is not an app shortcut but the terminal's own, the one terminal key listed (SPEC.md,
-/// "Attachments"): Command+Shift+V on a Mac and Ctrl+Alt+V on Linux, whose Ctrl+Shift+V is ordinary Paste.
+/// Paste via file upload is not an app shortcut but the terminal's own, the one terminal key listed (R-MV5XQ,
+/// R-8SP9C): Command+Shift+V on a Mac and Ctrl+Alt+V on Linux, whose Ctrl+Shift+V is ordinary Paste.
 ///
 /// The number keys get one generic row whatever is assigned ("Launch a numbered template", since an unassigned key
 /// still opens Templates with a binding hint), then one row per assigned key in the keys' own order, 1 to 9 then 0.
@@ -251,7 +252,7 @@ fn sections(platform: Platform, bindings: &Bindings) -> Vec<Section> {
             key,
         })
     };
-    // Paste via file upload is the one row a focused terminal alone answers (SPEC.md lists it in the dialog although
+    // Paste via file upload is the one row a focused terminal alone answers (R-8SP9C lists it in the dialog although
     // the dialog's other rows are app-wide). Its Linux chord is Ctrl+Alt+V, since Ctrl+Shift+V is Linux's Paste.
     let paste_via_file_upload = Keys::Chord(Chord {
         modifiers: ChordModifiers {
@@ -263,7 +264,7 @@ fn sections(platform: Platform, bindings: &Bindings) -> Vec<Section> {
         key: "V",
     });
     // Close terminal tab shares the Mac's Cmd+W with Delete session: on a Mac the chord closes the shown shell tab and
-    // deletes only from the main terminal (SPEC.md, "Session view"); Linux closes with Ctrl+Shift+W of its own.
+    // deletes only from the main terminal (R-X3S14); Linux closes with Ctrl+Shift+W of its own.
     let terminal = vec![
         words("New terminal tab", app("T")),
         words("Close terminal tab", app("W")),
@@ -296,7 +297,7 @@ fn sections(platform: Platform, bindings: &Bindings) -> Vec<Section> {
 /// calls this once it has checked the focused terminal's composition. The action counts as taken whatever this does,
 /// as `ONCE_PER_PRESS` requires of a listed action's handler.
 ///
-/// Does nothing while a dialog or menu holds the keyboard (SPEC.md: "does nothing while another modal is open"; a
+/// Does nothing while a dialog or menu holds the keyboard (R-NV6YA: "not while another modal is open"; a
 /// popover that never takes focus is not a modal), while the window is inert, or before the snapshot has brought the
 /// helm's preferences. Closing returns focus to what held it when the chord was pressed ([`ReturnTo::Opener`]), as for
 /// the quick switcher's chord.
@@ -310,8 +311,8 @@ pub(crate) fn open_from_chord(window: &mut Window, cx: &mut App) {
     let _ = open(ReturnTo::Opener, &mark, window, cx);
 }
 
-/// Open the overview from the `?` menu. `opener` is the `?` button, where closing returns focus (SPEC.md: "restores the
-/// opener's focus, including the terminal or the **?** button"); `mark` is the [`Mark`] taken in the menu item's click
+/// Open the overview from the `?` menu. `opener` is the `?` button, where closing returns focus (R-N66ZJ: "restores the
+/// opener's focus (such as the terminal or ? button)"); `mark` is the [`Mark`] taken in the menu item's click
 /// handler. Opens nothing when the user has moved on since `mark`. Returns the dialog's layer.
 pub(crate) fn open_from_menu(
     opener: &FocusHandle,
@@ -335,8 +336,8 @@ pub(crate) fn preferences_arrived(cx: &App) -> bool {
 }
 
 /// Open the dialog, with closing returning focus as `returns_to` says. Focus starts on Close, as the old dialog's did,
-/// and a press on the veil closes it the way Escape does (SPEC.md: "Escape, Close or a click outside closes the
-/// ordinary modal").
+/// and a press on the veil closes it the way Escape does (R-N66ZJ: "Escape, Close or a click outside closes
+/// Keyboard shortcuts").
 fn open(returns_to: ReturnTo, mark: &Mark, window: &mut Window, cx: &mut App) -> Option<LayerId> {
     let dialog = cx.new(|cx| KeyboardShortcuts {
         close: cx.focus_handle().tab_stop(true),

@@ -4,8 +4,9 @@
 //! Driven at the raw protocol level because `SupervisorClient` has no
 //! rename method yet — the helm's REST route and client convenience method
 //! are PLAN_M5.md item 4's PR. Everything asserted here is therefore the
-//! supervisor's own contract, which is where SPEC.md puts the authority
-//! anyway: the helm neither validates nor rewrites a title.
+//! supervisor's own contract, which is where the title rules (R-EGXWB,
+//! R-34SJ0) are enforced anyway: the helm neither validates nor rewrites a
+//! title.
 
 use crate::harness::*;
 
@@ -413,7 +414,7 @@ async fn a_malformed_rename_of_a_missing_session_reports_the_malformed_title() {
 ///
 /// The refusal exists because a title is echoed into terminals by
 /// `tracing` consumers, where an embedded escape sequence is terminal
-/// injection (SPEC.md names control characters as the refusal for a
+/// injection (R-EGXWB names control characters as the refusal for a
 /// supplied title's CONTENT). Rename shares `validate_create`'s
 /// explicit-title rule rather than restating it, and this pins both halves
 /// of that sharing: the same refusal, and the same message — the client's
@@ -452,7 +453,7 @@ async fn a_control_character_title_is_refused_with_the_supervisors_words() {
 /// title is echoed back in the reply and again in every list reply that
 /// carries the session, and bounding the input this far below the frame
 /// limit makes an oversized reply structurally impossible instead of
-/// merely unlikely. SPEC.md documents the bound as of this milestone, so
+/// merely unlikely. R-34SJ0 documents the bound as of this milestone, so
 /// it is user-visible behavior rather than an internal guard.
 #[farhelm_testtrace::test]
 async fn an_oversized_title_is_refused_before_anything_changes() {
@@ -499,12 +500,12 @@ async fn a_title_of_exactly_the_cap_is_accepted_end_to_end() {
 /// An explicitly empty title is ACCEPTED.
 ///
 /// Pins a decision, not an accident: create accepts an explicit empty
-/// title, SPEC.md names control characters as the only CONTENT-based
+/// title, R-EGXWB names control characters as the only CONTENT-based
 /// refusal for a supplied title (the size cap is the other refusal, and it
 /// is about size), and rename inventing a stricter rule would be an
 /// asymmetry between two verbs that share one validation. A future "reject
 /// blank titles" change is welcome to exist — but it has to change create,
-/// this test, and SPEC.md together rather than drifting in on one side.
+/// this test, and R-EGXWB together rather than drifting in on one side.
 #[farhelm_testtrace::test]
 async fn an_explicit_empty_title_is_accepted() {
     let h = harness().await;

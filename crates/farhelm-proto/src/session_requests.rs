@@ -17,13 +17,12 @@
 //! ([`LaunchSelection`], [`CommandLaunch`], [`GithubCheckoutRequest`]). The
 //! launcher's bodies are large, and a hand-built JSON value would drift from
 //! the helm's decoder without anything noticing, which is the copy-drift bug
-//! class the UI channel's no-mirror rule exists to stop (SPEC_impl.md, "What is
-//! pushed, and how changes are found"). The helm's tests serialize each body
-//! here and decode it into its own type, so a field renamed on one side fails
-//! there.
+//! class the UI channel's no-mirror rule exists to stop (R-5MTN3). The helm's
+//! tests serialize each body here and decode it into its own type, so a field
+//! renamed on one side fails there.
 //!
 //! What the GUI deliberately never sends: launch request keys
-//! (`intent_key`). SPEC.md, "Creation": the command line's and agents'
+//! (`intent_key`). R-2DHS2: the command line's and agents'
 //! idempotency keys are the create's retry keys, and "the GUI sends none";
 //! duplicates around a lost connection are accepted instead. Nor a terminal
 //! size: the first attach resizes the terminal to its viewer, so the helm's
@@ -48,12 +47,12 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CreateSessionBody {
     /// The registry id of the host to create on. Absent means the helm's own
-    /// host, which is also SPEC.md's fallback when no session is open.
+    /// host, which is also R-8X97J's fallback when no session is open.
     pub host: Option<i64>,
     /// The connection the launcher was looking at (`HostView::incarnation`),
     /// so a host retargeted or adopted onto another installation after the
     /// user chose it refuses the create rather than launching elsewhere
-    /// (SPEC.md, "Host").
+    /// (R-8X97J).
     pub expected_incarnation: Option<u64>,
     /// The folder, as typed: absolute, `~` or `~/path`. For a managed
     /// checkout, empty or exactly the accepted preview's `binding.cwd`; the
@@ -67,9 +66,8 @@ pub struct CreateSessionBody {
     pub prompt: Option<String>,
     /// The one-time conversation selector, passed to the agent literally.
     pub conversation: Option<String>,
-    /// The user answered the host's YOLO question for this launch (SPEC.md,
-    /// "Creation"); without it the helm refuses a YOLO launch on a host that
-    /// asks first.
+    /// The user answered the host's YOLO question for this launch (R-YA7TT);
+    /// without it the helm refuses a YOLO launch on a host that asks first.
     pub confirm_yolo: bool,
     /// A fresh managed checkout of a GitHub repository, with the preview the
     /// user accepted.
@@ -78,18 +76,18 @@ pub struct CreateSessionBody {
 
 /// `POST /api/environment-sessions`: a create in a new disposable environment
 /// (a sandbox or a container) that the helm makes from `recipe` at `place` for
-/// this launch alone (SPEC.md, "Sandbox sessions" and "Container sessions").
+/// this launch alone (`CONTRACT/environments-sandbox-sessions.md` and
+/// `CONTRACT/environments-containers.md`).
 ///
 /// A route of its own, not a target on [`CreateSessionBody`]: the ordinary
 /// create ignores fields it does not know and makes its session on an existing
 /// host (the helm's own when none is named), so a recipe launch sent there
-/// would run on the wrong machine instead of being refused (SPEC_impl.md,
-/// "Tensorlake sandbox sessions"). The ordinary body rides inside this one as
-/// [`EnvironmentCreateBody::request`].
+/// would run on the wrong machine instead of being refused (R-55JHY). The
+/// ordinary body rides inside this one as [`EnvironmentCreateBody::request`].
 ///
 /// The helm answers 202 with the launch's `{host_id, run_id}` once it has
 /// admitted it, and the outcome arrives in the pushed host progress
-/// (SPEC_impl.md, "The UI channel"). A refusal before admission (an
+/// (R-74FT7). A refusal before admission (an
 /// unconfirmed billed create, a missing recipe or place) is an ordinary error
 /// reply.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -161,8 +159,7 @@ pub struct ReplaceSessionBody {
     pub with: Option<CreateSessionBody>,
     /// The source delete that ends the replace may proceed only while nothing
     /// is alive: set when the question (or, with confirmations skipped, the
-    /// click) showed nothing alive (SPEC.md, "Lifecycle operations", the
-    /// confirmation rule). Set from the question's [`crate::DeleteGuard`]
+    /// click) showed nothing alive (R-9BG71). Set from the question's [`crate::DeleteGuard`]
     /// (`only_if_nothing_alive()`), never chosen independently of
     /// `only_if_agent_ended`.
     pub only_if_nothing_alive: bool,

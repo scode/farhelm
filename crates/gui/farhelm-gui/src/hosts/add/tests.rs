@@ -197,12 +197,12 @@ pub(crate) fn error_line(cx: &mut VisualTestContext) -> Option<String> {
 
 // ---- Before the probe is sent --------------------------------------------------------------------------------------
 
-/// SPEC.md, "Topology": "Adding a destination that is already a host entry is refused, naming that entry, before
-/// anything contacts the destination". The helm refuses it too, but only once the probe gets a planning slot; the app's
-/// own check answers at once, which is the only reason it exists (the module docs). Specified: with `build-box` listed
-/// at `dev@buildbox`, typing that destination and pressing Enter (Add) sends nothing and shows the helm's own words
-/// naming `build-box`; the destination stays in its field; a destination that differs only by case is not a duplicate
-/// (exact as typed) and is probed.
+/// R-0JSSM: "Adding a destination that is already a host entry (exactly as typed) is refused, naming that entry, before
+/// anything contacts it". The helm refuses it too, but only once the probe gets a planning slot; the app's own check
+/// answers at once, which is the only reason it exists (the module docs). Specified: with `build-box` listed at
+/// `dev@buildbox`, typing that destination and pressing Enter (Add) sends nothing and shows the helm's own words naming
+/// `build-box`; the destination stays in its field; a destination that differs only by case is not a duplicate (exact
+/// as typed) and is probed.
 #[gpui::test]
 fn a_destination_already_added_is_refused_naming_it_without_a_probe(cx: &mut TestAppContext) {
     let (mut helm, cx, _add) = open_rail(cx);
@@ -709,7 +709,7 @@ fn a_discovered_owner_requires_takeover_confirmation(cx: &mut TestAppContext) {
     assert!(focused(cx, &add));
 }
 
-/// SPEC.md, "Topology": a running supervisor is registered as it is. The dialog has nothing more to ask, and the new
+/// R-5JEKM: a running supervisor is registered as it is. The dialog has nothing more to ask, and the new
 /// host shows in the pushed hosts list; leaving the dialog open would invite a second Add that the helm refuses as a
 /// duplicate. Run under macOS's click rule, where the click on Add host leaves it unfocused, so focus gets back to it
 /// only because the dialog names it as where closing returns focus (nothing focuses it before the dialog opens).
@@ -737,8 +737,8 @@ fn a_discovered_host_closes_the_dialog(cx: &mut TestAppContext) {
 }
 
 /// Every answer short of a registered host leaves the user something to correct or to try again, so it shows in the
-/// dialog with the destination still there (the old dialog's error line, and SPEC.md's bounded-host-wait rule that a
-/// timeout is an ordinary reply). A 200 the app cannot decode may still have registered a host, so it must say so rather
+/// dialog with the destination still there (the old dialog's error line, and R-MBRDM's rule that a host timeout is
+/// an ordinary reply). A 200 the app cannot decode may still have registered a host, so it must say so rather
 /// than be dropped silently. One such reply is a plan without its steps: the old page kept a plain-text renderer for
 /// older helms that sent the plan's text alone (`provisioning.spec.ts`, "unstructured ${operation} plan keeps a named
 /// keyboard entry"), but this app's helm is the one built with it and its reply type requires the steps
@@ -860,7 +860,7 @@ fn escape_and_cancel_close_the_dialog_while_a_probe_is_out(cx: &mut TestAppConte
     }
 }
 
-/// SPEC.md, "Keyboard focus": once the user has moved on, a result moves no focus and opens nothing. A line in the
+/// R-V4P1S: once the user has moved on, a result moves no focus and opens nothing. A line in the
 /// dialog that is still open does neither, so it shows; and a reply after the dialog closed must not bring anything
 /// back, which is what the setup confirmation will rely on. Specified: Shift+Tab during a probe moves focus from Add to
 /// Cancel; a `manual` reply then shows its line and focus stays on Cancel; a second probe whose dialog was closed with

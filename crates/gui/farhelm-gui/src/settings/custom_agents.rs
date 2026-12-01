@@ -1,12 +1,12 @@
 //! Helm-wide custom agent registrations. The pushed catalog owns navigation, and each open editor owns its draft.
 //!
 //! Delete asks first with the shared inline question in the pinned footer, as a recipe's Delete does
-//! (SPEC_impl.md, "Questions: the prompt"; `settings/recipes/editor/leaving.rs`). It starts on Cancel, because a
+//! (R-0WP18; `settings/recipes/editor/leaving.rs`). It starts on Cancel, because a
 //! deleted registration is gone for good, and it is frozen on the registration's stable ID, which is what the Delete
 //! sends, with the display name it had when asked. Escape on the question cancels it and keeps Settings open; focus
 //! then returns to Delete, whose focus handle the editor keeps across the frames the question replaces it in. An
 //! accepted "Save changes before closing?" takes an unanswered Delete question away and saves the draft, rather than
-//! refusing the save while it is open: the newer question's answer wins (SPEC.md, "Opening and closing"). Keep editing
+//! refusing the save while it is open: the newer question's answer wins (R-2805S). Keep editing
 //! leaves the Delete question open. A recipe's Delete question follows the same rule, both for Settings' close and for
 //! the recipe editor's own leave question (`leaving.rs`, and `Editor::started` in `settings/recipes/editor.rs`).
 
@@ -538,7 +538,7 @@ impl Editor {
             HoverHelp::tooltip("Keep this registration"),
             Tier::Neutral,
         ))
-        // SPEC.md, "Opening and closing": a risky action that cannot be undone starts on Cancel.
+        // R-4PAGG: a risky action that cannot be undone starts on Cancel.
         .starts_on_cancel();
         let editor = cx.weak_entity();
         self.delete_question = Some(prompt::ask_inline(

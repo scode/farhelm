@@ -2,9 +2,9 @@
 //! commands, the helm's replies, and the state the helm pushes.
 //!
 //! The wire is `farhelm_proto::ui_channel`'s; this module is the helm's side
-//! of it. SPEC_impl.md's "GUI architecture" section states the rules, and
-//! SPEC.md's "Losing the connection to the helm" and "One GUI at a time" the
-//! product behavior they serve. The GUI may treat the channel as a stream that
+//! of it. `crates/farhelm-helm/src/ui_channel/CONTRACT.md` states the rules,
+//! and the helm-connection part (`CONTRACT/helm-connection.md`) the product
+//! behavior they serve. The GUI may treat the channel as a stream that
 //! delivers changes in wire order and keeps the GUI's chosen command ordering:
 //!
 //! - **Ordered commands are admitted in receive order.** [`run`] starts one
@@ -52,7 +52,7 @@
 //! ## What the helm owes the GUI's watchdog
 //!
 //! The GUI treats any command left unanswered for too long as a broken
-//! channel and resets (SPEC.md). That only works if handlers answer promptly,
+//! channel and resets (R-E830M). That only works if handlers answer promptly,
 //! which is each route's business, not this module's: a route that waits on a
 //! host bounds that wait and answers "the host timed out" as an ordinary reply
 //! (`crate::sessions::HOST_REPLY_BOUND`), and genuinely long work answers
@@ -133,8 +133,7 @@ pub(crate) const MAX_QUEUED_COMMANDS: usize = 2 * farhelm_proto::LIST_SESSIONS_C
 // The seat
 // ---------------------------------------------------------------------------
 
-/// Which UI holds this helm: at most one, and the newest wins (SPEC.md, "One
-/// GUI at a time").
+/// Which UI holds this helm: at most one, and the newest wins (R-JF0J0).
 ///
 /// Taking the seat displaces the holder: its channel is told and closes, and
 /// it does not reconnect on its own. Agent approvals ask [`Self::is_held`]
@@ -577,10 +576,10 @@ pub(crate) struct Channel {
 }
 
 /// The list order a channel uses when the helm has none stored, or has one
-/// this build does not serve: most recent activity, which SPEC.md ("Session
-/// list") says is what a client shows until someone picks otherwise. Not the
-/// list route's own default (creation order), which stays what an HTTP caller
-/// that names no order gets.
+/// this build does not serve: most recent activity, which R-0D2WF says is what
+/// a client shows until someone picks otherwise. Not the list route's own
+/// default (creation order), which stays what an HTTP caller that names no
+/// order gets.
 const DEFAULT_LIST_ORDER: crate::store::ListSort = crate::store::ListSort::Activity;
 
 /// A routed command in flight: the future that runs it through the router
@@ -743,7 +742,7 @@ impl Channel {
     /// it back in the wrong order until the query was answered. Reading it
     /// again on every re-projection is what makes a change to the preference
     /// made elsewhere (an agent, the command line) move the open list, as
-    /// SPEC.md ("Session list") asks of every shared preference: a preference
+    /// R-A39SS asks of every shared preference: a preference
     /// write bumps the fleet feed, and the re-projection that follows reads
     /// the new order. The read is one more GET of a helm-local row per
     /// re-projection.
@@ -974,8 +973,8 @@ async fn route(router: axum::Router, request: Request<Body>) -> Routed {
 ///
 /// One lookup for every route: the channel knows the closed set of helm-only
 /// headers, not which route sets which, so a route that starts marking its
-/// refusals reaches the GUI unchanged (SPEC_impl.md, "The UI channel": no
-/// second, typed command API). A header counts only with the one value its
+/// refusals reaches the GUI unchanged (R-G39MG: no second, typed command
+/// API). A header counts only with the one value its
 /// marker names; any other value is not that marker. The router's responses
 /// are the helm's own, and a supervisor's words only ever reach a body, so
 /// nothing a host says can set one of these.

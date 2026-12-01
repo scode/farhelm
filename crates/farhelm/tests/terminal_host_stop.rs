@@ -5,19 +5,20 @@
 //! The command is what removes a host's last chance of outliving an
 //! install: a newer helm runs it on remote hosts whose `farhelm` may be
 //! older, so its command line and the meaning of exit status 0 are a
-//! contract (SPEC_impl.md, "Terminal host"). These tests pin that contract
-//! on the shipped path, and every success they accept is checked against
-//! the host processes at the moment the command returns, not after: live
-//! hosts are shut down and their programs get the hangup, a killed host's
-//! socket file is removed, a stopped host is ended by the verified signal,
-//! a state directory reached through a symlink stops its live hosts but
-//! signals none, a `hosts` that is itself a symlink leads nowhere (the
-//! hosts it points at are left alone), a missing directory succeeds,
-//! something that cannot be confirmed stopped (a stand-in that is not a
-//! host, one that acknowledges `Shutdown` and stays) fails the run without
-//! being signalled, a relative or empty state directory is a usage error,
-//! and a stderr nobody reads cannot hold the exit back. The search's edges, the budget and the confirmation rule are
-//! also unit tests in the supervisor (`hosts::stop::tests`).
+//! contract (R-MAH6H). These tests pin that contract on the shipped path,
+//! and every success they accept is checked against the host processes at
+//! the moment the command returns, not after: live hosts are shut down
+//! and their programs get the hangup, a killed host's socket file is
+//! removed, a stopped host is ended by the verified signal, a state
+//! directory reached through a symlink stops its live hosts but signals
+//! none, a `hosts` that is itself a symlink leads nowhere (the hosts it
+//! points at are left alone), a missing directory succeeds, something
+//! that cannot be confirmed stopped (a stand-in that is not a host, one
+//! that acknowledges `Shutdown` and stays) fails the run without being
+//! signalled, a relative or empty state directory is a usage error, and a
+//! stderr nobody reads cannot hold the exit back. The search's edges, the
+//! budget and the confirmation rule are also unit tests in the supervisor
+//! (`hosts::stop::tests`).
 //!
 //! Hosts are started here, never inside a test process, for the reason
 //! `terminal_host_spawn.rs` gives (a host forks). Every host a test starts

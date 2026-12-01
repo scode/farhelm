@@ -121,8 +121,8 @@ impl Supervisor {
         self.resolve_resumable_notifications(&entries).await;
     }
 
-    /// Turn one tripwire firing into the session's notification (SPEC.md,
-    /// Status). The store records it only while that launch's row still holds
+    /// Turn one tripwire firing into the session's notification (R-C7QWK).
+    /// The store records it only while that launch's row still holds
     /// no captured conversation, checked in the same statement as the insert:
     /// a report committed between this pass's mirror refresh and the tripwire
     /// is not in the capture state yet, and a notification, unlike the log
@@ -213,7 +213,7 @@ pub(super) async fn handoff_seen_before_input(state_dir: &Path, entry: &SessionE
 /// apart from viewer input), and the focus reports the supervisor encodes
 /// from the client's focus messages, `CSI I` and `CSI O`, carry no carriage
 /// return. That firing is a user-facing notification, so it must be true
-/// (SPEC.md, Status). The whole frame must have been accepted for the
+/// (R-C7QWK). The whole frame must have been accepted for the
 /// terminal (`grid_stream::HostAttach::send_input`).
 /// `before_input` must be the latest reading taken before delivery:
 /// answering a dialog can dismiss it before the send completes, but that Enter
@@ -237,12 +237,12 @@ pub(crate) fn note_first_input(entry: &SessionEntry, before_input: ScreenState, 
 ///
 /// Such a frame can start the silent-hook clock ([`note_first_input`]),
 /// because an agent has nothing to report before the user submits something,
-/// and its firing is a user-facing notification that must be true (SPEC.md,
-/// Status). A carriage return counts unless it is:
+/// and its firing is a user-facing notification that must be true (R-C7QWK).
+/// A carriage return counts unless it is:
 ///
 /// - preceded by ESC: Farhelm's own Shift+Enter (and Alt+Enter) sends `ESC CR`
 ///   precisely so the agent inserts a newline instead of submitting
-///   (SPEC.md, "Terminal experience");
+///   (R-69Y1W);
 /// - inside a bracketed paste (`ESC [200~` .. `ESC [201~`) in the same frame:
 ///   an agent with bracketed paste enabled keeps the paste in its composer
 ///   unsubmitted. The grid sender judges a
@@ -694,7 +694,7 @@ mod tests {
             .insert(id.to_string(), Arc::new(published));
     }
 
-    /// Spec (SPEC.md, Status): a hooked launch that has not reported a
+    /// Spec (R-C7QWK, R-QCJFR): a hooked launch that has not reported a
     /// minute after the first submitted line gets exactly one notification
     /// when it can resume. A launch with a stored identity or without a
     /// resume command gets none.
@@ -1148,7 +1148,7 @@ mod tests {
             .unwrap();
     }
 
-    /// Spec (SPEC.md, Status): an agent that reports only after its first
+    /// Spec (R-C7QWK): an agent that reports only after its first
     /// reply (Pi here; OMP alike) is never told its hook is silent, because a
     /// first turn can outlast any wait and the notification has to be true.
     #[farhelm_testtrace::test]

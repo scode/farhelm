@@ -24,7 +24,7 @@ use crate::session_list::tests::{painted, preferences_state};
 use crate::test_support;
 use crate::test_support::{any_open, frame, settle};
 
-/// SPEC.md: the switcher's section takes over "With a leading `tl:` (case-insensitive)", and "`tl:` alone lists every
+/// R-3MAZA: the switcher's section takes over "With a leading `tl:` (case-insensitive)", and "`tl:` alone lists every
 /// template". The label is read as the old launcher's search read it, so a query that only looks similar must not
 /// turn into a template search. Specified: `tl:` asks for everything, `  TL: build ` for `build`, `Tl:a:b` for `a:b`
 /// (only the first colon ends the label); `tl : x`, `x tl:y` and `build` are not template queries.
@@ -44,12 +44,12 @@ fn names(filter: &str, cx: &mut VisualTestContext) -> Vec<String> {
     rows.into_iter().map(|row| row.name).collect()
 }
 
-/// SPEC.md: rows show "the template name, summary and its ⚡ or number shortcut", matched "using the session launcher's
-/// own template search"; the old search kept the helm's order and matched a lowercased substring. The switcher, the
-/// launcher's `tl:` and Cmd+J share these rows, so a wrong match or order would show in all three. Specified: an empty
-/// filter lists all six in the helm's order; `O` (any case) finds the five names with an o; ` GO ` finds `go` alone;
-/// `partial`'s row carries its summary and its number key 3, and `go`'s its ⚡ and no key; once `Nightly-Build` is
-/// added, `build` finds it (the name is lowercased too).
+/// R-42F0M, R-3MAZA: rows show "the template name, summary and its ⚡ or number shortcut", matched "using the session
+/// launcher's own template search"; the old search kept the helm's order and matched a lowercased substring. The
+/// switcher, the launcher's `tl:` and Cmd+J share these rows, so a wrong match or order would show in all three.
+/// Specified: an empty filter lists all six in the helm's order; `O` (any case) finds the five names with an o; ` GO `
+/// finds `go` alone; `partial`'s row carries its summary and its number key 3, and `go`'s its ⚡ and no key; once
+/// `Nightly-Build` is added, `build` finds it (the name is lowercased too).
 #[gpui::test]
 fn rows_match_a_lowercased_substring_in_order_with_summaries_and_shortcuts(
     cx: &mut TestAppContext,
@@ -102,7 +102,7 @@ fn rows_match_a_lowercased_substring_in_order_with_summaries_and_shortcuts(
     assert_eq!((rows[0].marked, rows[0].key), (true, None));
 }
 
-/// SPEC.md has a failed template read shown where `tl:` shows refusals, in the old words. Rows from a collection the
+/// R-RTA1T has a failed template read shown where `tl:` shows refusals, in the old words. Rows from a collection the
 /// helm cannot read would be stale without saying so. Specified: with the templates unavailable ("busy"), the rows are
 /// "Couldn't load templates: busy".
 #[gpui::test]
@@ -124,12 +124,13 @@ fn unavailable_templates_give_the_reason_instead_of_rows(cx: &mut TestAppContext
     );
 }
 
-/// SPEC.md: "Picking one opens New with its edits applied, without using the query as the session name ... Neither
-/// name nor template pick launches a session: Launch remains the user's action", and an incomplete pick gets the
-/// needs-more-choices banner. A pick that launched would start a session the user only meant to look at. Specified: a
-/// pick of `go` opens New with its command and nothing to say, sends no create; once closed, a pick of `partial` opens
-/// New with its folder and the banner, which is still there just before the banner's time is up after the template
-/// applied and gone just after it, New staying open, as every quick-launch banner goes.
+/// R-5Q8F9, R-C13SA: "Picking a template in the switcher opens New with its edits applied (query not used as the
+/// name)"; "Neither a name pick nor a template pick in the quick switcher launches a session; Launch remains the user's
+/// action", and an incomplete pick gets the needs-more-choices banner. A pick that launched would start a session the
+/// user only meant to look at. Specified: a pick of `go` opens New with its command and nothing to say, sends no
+/// create; once closed, a pick of `partial` opens New with its folder and the banner, which is still there just before
+/// the banner's time is up after the template applied and gone just after it, New staying open, as every quick-launch
+/// banner goes.
 #[gpui::test]
 fn a_switcher_pick_opens_new_with_the_template_and_never_launches(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx, None);
@@ -244,7 +245,7 @@ fn new_stays_editable_after_a_picks_refusal(cx: &mut TestAppContext) {
     assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
 }
 
-/// SPEC.md: with no query, "a separate final 'Quick launch: <template>' row uses the direct quick-launch path, or opens
+/// R-DMFYA: with no query, "a separate final 'Quick launch: <template>' row uses the direct quick-launch path, or opens
 /// Templates to mark one". Its label is what tells the user which template the row starts. Specified: with nothing
 /// marked the label is "Quick launch: Mark a template" and the action opens Templates with the ⚡ hint, sending
 /// nothing; with `go` marked the label is "Quick launch: go" and the action sends one create with no layer open.

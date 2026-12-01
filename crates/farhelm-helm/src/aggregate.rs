@@ -28,7 +28,7 @@
 //!
 //! ## Whole, in memory, by contract
 //!
-//! SPEC.md's Session list section fixes the scale this list is built for
+//! R-H5R6G and R-BC26T fix the scale this list is built for
 //! (tens of sessions on a few hosts) and says outright that no layer
 //! paginates, cursors, streams, or indexes it: the whole fleet is read,
 //! sorted, counted and served per request, and the one bound is the cap
@@ -36,7 +36,7 @@
 //! to its own reply. A read here therefore decodes every cached row in
 //! scope — up to the cap PER HOST, so the input work grows with the number
 //! of cache-serving hosts while only the merged OUTPUT is cut back to one
-//! cap — and sorts them in Rust. At the scale SPEC.md fixes that input is
+//! cap — and sorts them in Rust. At the scale R-H5R6G fixes that input is
 //! a few hundred small JSON payloads. An earlier shape paged this list with keyset cursors over
 //! per-order indexes; the cursor-drift edge cases that came with sorting
 //! by mutable keys under pagination (a row crossing the cursor between two
@@ -70,7 +70,7 @@
 //!
 //! ## Filtering, and why it happens HERE
 //!
-//! SPEC.md's session list filters by host, directory, status and
+//! The session list (`CONTRACT/session-list.md`) filters by host, directory, status and
 //! title, and every one of those predicates is applied in this merged view
 //! — not in the drains, and not in the client.
 //!
@@ -127,7 +127,7 @@ pub(crate) fn host_display_name(
     }
     match kind {
         // Not the machine's hostname: the helm's own machine is wherever
-        // the user is sitting, and SPEC.md's promise is that it is always
+        // the user is sitting, and R-FMHRZ's promise is that it is always
         // present as itself rather than as a registered address. A
         // hostname here would also be a second, quietly different identity
         // for the one host the registry deliberately keeps address-less.
@@ -166,7 +166,7 @@ pub(crate) type NotificationMarks = (u64, u64);
 ///
 /// The cap is enforced here as well as in the supervisor because the list
 /// is peer data: a supervisor that sent more, or out of order, must not
-/// grow the UI's popover past what SPEC.md promises.
+/// grow the UI's popover past what R-KPMHA promises.
 pub(crate) fn apply_notification_marks(info: &mut SessionInfo, marks: NotificationMarks) -> u64 {
     let (read_through, cleared_through) = marks;
     // A sequence number SQLite cannot store could never be marked, which
@@ -528,8 +528,8 @@ async fn session_list_staged(
     // `cached_slice` read as its rows): the flag describes the rows being
     // served, and those rows are served in every non-connected state and
     // across a helm restart. Gating it on the connection would present a
-    // capped host's stale list as the whole one — the case SPEC.md's
-    // Session list section forbids. The one host without a cache
+    // capped host's stale list as the whole one — the case R-39S32
+    // forbids. The one host without a cache
     // (identity-less, serving from the actor's memory) carries its flag on
     // the snapshot beside its rows.
     //
@@ -1209,7 +1209,7 @@ mod tests {
 
     /// The cap cuts a SORTED, FILTERED array and says so; a host's own cap
     /// flag carries through; landing exactly on the cap is not a cut.
-    /// These are the whole of what SPEC.md's "could not read to the end"
+    /// These are the whole of what R-39S32's "could not read to the end"
     /// notice means, so each half is pinned: the filter applies before the
     /// cap (or `matching` would describe rows the client cannot see), the
     /// cut keeps what sorts FIRST in the requested order, and the flag is
@@ -1500,10 +1500,11 @@ mod tests {
         );
     }
 
-    /// The row builder enforces SPEC.md's "at most 10, newest first", one per
-    /// sequence number, itself, because the list arrives from a supervisor as
-    /// peer data, and drops every entry at or below the cleared mark so a
-    /// cleared bell stays cleared.
+    /// The row builder itself keeps only R-KPMHA's "10 newest notifications",
+    /// one per sequence number and newest first (the order R-ACM8Z's list
+    /// shows), because the list arrives from a supervisor as peer data; it
+    /// also drops every entry at or below the cleared mark so a cleared bell
+    /// stays cleared.
     #[test]
     fn notification_marks_drop_cleared_entries_and_cap_the_rest() {
         let mut info = crate::rest_harness::session("s", 1);
@@ -1641,7 +1642,7 @@ mod tests {
         assert_eq!(filtered.sessions[0].pin_position, Some(3));
     }
 
-    /// `SessionRow::seen_activity_at`'s listing join (SPEC.md, Status): a
+    /// `SessionRow::seen_activity_at`'s listing join (R-S6QD9): a
     /// marked session's row carries exactly the stamp `HelmStore::mark_seen`
     /// recorded, an unmarked (or manually marked-unread) one carries `None`,
     /// and both are true JSON `null`/value pairs at the wire — not merely

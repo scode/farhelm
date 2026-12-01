@@ -1,7 +1,7 @@
 //! The desktop window's saved frame: its on-disk format, the arithmetic that decides whether and where a saved frame is
 //! restored, and [`FrameKeeper`], which follows the live window and writes the frame as it changes. A saved frame is
 //! reused only when it still fits a connected display, and the maximized state never overwrites the last ordinary
-//! frame (SPEC.md, "Desktop window chrome").
+//! frame (R-PQG7D).
 //!
 //! This is the framework-free half of the window's frame tracking. Most of it moved unchanged from the old Dioxus
 //! window when that UI was deleted; the half that read and set a live window (Tao's monitor list, outer and inner
@@ -18,12 +18,11 @@
 //! as invalid and takes the safe fallback once.
 //!
 //! The old app wrote the frame once, when the window closed. GPUI gives the app's quit handlers 200 ms in all
-//! (SPEC_impl.md, "Startup and quit: the bootstrap"), so the frame is written while the app runs instead: the keeper
-//! holds the latest change ([`FrameKeeper::observe`] never writes) and writes it when the window has settled, which the
-//! window side says a second after the window stops changing (`farhelm_gui::desktop::follow_frame`), and the quit
-//! handler writes whatever is still pending (one small file, well inside the deadline). A drag is written once, when it
-//! ends, not on every pixel. The cost is that a crash within about a second of a move or resize can lose that last
-//! change.
+//! (R-PHJV3), so the frame is written while the app runs instead: the keeper holds the latest change
+//! ([`FrameKeeper::observe`] never writes) and writes it when the window has settled, which the window side says a
+//! second after the window stops changing (`farhelm_gui::desktop::follow_frame`), and the quit handler writes whatever
+//! is still pending (one small file, well inside the deadline). A drag is written once, when it ends, not on every
+//! pixel. The cost is that a crash within about a second of a move or resize can lose that last change.
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -795,10 +794,10 @@ mod tests {
         assert_eq!(on_disk(&path), Some((FRAME, false)));
     }
 
-    /// SPEC.md: the app remembers "its last ordinary window rectangle and whether it was maximized", and "native
-    /// fullscreen is not persisted". Maximizing keeps the ordinary frame and saves the flag; going fullscreen from a
-    /// maximized window keeps both as they were before it (fullscreen itself is never saved); unmaximizing to a new
-    /// frame saves that frame.
+    /// R-PQG7D, R-63YFC: the app remembers "its last ordinary window rectangle and whether it was maximized", and
+    /// "native fullscreen is not persisted". Maximizing keeps the ordinary frame and saves the flag; going fullscreen
+    /// from a maximized window keeps both as they were before it (fullscreen itself is never saved); unmaximizing to a
+    /// new frame saves that frame.
     #[test]
     fn maximize_keeps_the_ordinary_frame_and_fullscreen_is_not_saved() {
         let (_root, path, mut keeper) = keeper();
@@ -834,9 +833,9 @@ mod tests {
         );
     }
 
-    /// SPEC.md: "On Wayland ... Farhelm keeps a usable saved size and the maximized state while leaving placement to
-    /// the compositor." Where positions are not reported, a report's position is ignored and the prior frame's origin
-    /// kept; the placement then centers the saved size.
+    /// R-4DY53: "On Wayland Farhelm keeps a usable saved size and the maximized state but leaves placement to the
+    /// compositor." Where positions are not reported, a report's position is ignored and the prior frame's origin kept;
+    /// the placement then centers the saved size.
     #[test]
     fn without_positions_only_the_size_is_kept_and_the_placement_centers_it() {
         let (_root, path, mut keeper) = keeper();

@@ -642,7 +642,7 @@ fn creating_and_deleting_a_custom_agent_follows_the_catalog(cx: &mut TestAppCont
     click(cx, "custom-agent-delete");
     click(cx, "prompt-confirm");
     let (delete, _) = one_command(&mut helm, Method::Delete, "/api/custom-agents/example-code");
-    // A close while the Delete is out waits for it (SPEC.md, "Settings"), even when the push that removes the editor
+    // A close while the Delete is out waits for it (R-NR1D5), even when the push that removes the editor
     // comes before the Delete's reply.
     keys(cx, "escape");
     assert!(any_open(cx), "Escape waits for the Delete");
@@ -836,7 +836,7 @@ fn the_close_question_names_each_custom_agent_draft_and_stays_put(cx: &mut TestA
     assert_eq!(sent(&mut helm), []);
 }
 
-/// SPEC.md, "One GUI at a time": a control acts only on what it showed. The footer's Save sits in the same place on
+/// R-G9KB0 and R-2JC9M: a control acts only on what it showed. The footer's Save sits in the same place on
 /// every page, so a pointer press started on one page's Save and released after the page changed would otherwise land
 /// on the next page's Save and send drafts the person never chose to save. Specified: with drafts on Checkouts and
 /// Notifications, a press held on Checkouts' Save while the keyboard shows Notifications, then released on the same
@@ -880,7 +880,7 @@ fn a_press_held_across_a_page_change_saves_nothing(cx: &mut TestAppContext) {
     assert_eq!(saved[0].path, "/api/ntfy-alerts");
 }
 
-/// SPEC.md, "Session list": "The gear always opens sessions and focuses its first switch". A Settings that opened on
+/// R-7GS15: "The gear always opens the Sessions section and focuses its first switch". A Settings that opened on
 /// another section, or with focus outside it, would leave a keyboard user hunting for where they are. Specified: the
 /// gear's click opens one dialog showing the Sessions heading, with Skip session confirmations holding focus.
 #[gpui::test]
@@ -895,7 +895,7 @@ fn the_gear_opens_settings_at_sessions_with_focus_on_its_first_switch(cx: &mut T
     );
 }
 
-/// Settings groups the sections in SPEC.md's order and omits App when the updater is unavailable. The driver should
+/// Settings groups the sections in R-AP3N5's order and omits App when the updater is unavailable. The driver should
 /// find the group labels and every section button in that order, with Sessions the only pressed button.
 #[gpui::test]
 fn the_dialog_lists_only_the_sections_this_build_has(cx: &mut TestAppContext) {
@@ -1096,8 +1096,8 @@ fn enabling_upgrade_highlights_starts_from_the_running_release(cx: &mut TestAppC
     );
 }
 
-/// SPEC.md: the App switch installs updates automatically, "on by default", and "unlike the host choices it is a
-/// setting of that app installation, kept with the app rather than by the helm"; a refused write must not show as
+/// R-0HWDW: the App switch installs updates automatically, "on by default", and R-WJQWR: it is "a setting of that
+/// app installation, not a helm preference"; a refused write must not show as
 /// saved, since the user would then believe updates install on their own (the old switch: "Only a saved choice is shown
 /// as the choice"). Specified: over an updater whose setting is on, the section shows its Mac scope and the switch on
 /// with the on help. A press writes off through the updater, sends the helm nothing and holds no preference save; the
@@ -1226,12 +1226,12 @@ fn the_header_says_this_device_only_where_app_is_listed(cx: &mut TestAppContext)
     assert!(painted(cx).contains("For every host on this helm, and for this device"));
 }
 
-/// SPEC.md: "Escape and either close control return focus to the gear", and the old app returned it there on every
-/// platform, also on macOS, where a click leaves a button unfocused, so focus would otherwise go back to whatever held it
-/// before (the terminal). Run under macOS's click rule for that reason. Specified: with a click that focuses no button,
-/// the gear's click leaves the gear unfocused, and nothing focuses it before Settings opens: Settings names it as where
-/// closing returns focus. Escape, the header's "Close settings" and the footer's Close each close the dialog and leave
-/// focus on the gear.
+/// R-JAXZF: Escape and either close control return focus to the gear, which opened Settings, and the old app returned
+/// it there on every platform, also on macOS, where a click leaves a button unfocused, so focus would otherwise go back
+/// to whatever held it before (the terminal). Run under macOS's click rule for that reason. Specified: with a click
+/// that focuses no button, the gear's click leaves the gear unfocused, and nothing focuses it before Settings opens:
+/// Settings names it as where closing returns focus. Escape, the header's "Close settings" and the footer's Close each
+/// close the dialog and leave focus on the gear.
 #[gpui::test]
 fn escape_and_both_close_controls_return_focus_to_the_gear(cx: &mut TestAppContext) {
     let (_helm, cx, gear) = open_rail(cx, &Preferences::default());
@@ -1265,7 +1265,7 @@ fn escape_and_both_close_controls_return_focus_to_the_gear(cx: &mut TestAppConte
     }
 }
 
-/// Why this matters: Enter on a dialog itself presses the dialog's main action (SPEC.md, "Opening and closing"), and
+/// Why this matters: Enter on a dialog itself presses the dialog's main action (R-JM7S7), and
 /// Settings has none on purpose (`settings.rs`), since every choice in it saves on its own; a main action there would
 /// toggle or save something the user never pressed. The old spec `settings.spec.ts`, "settings gap keeps focus while
 /// text and container Enter keep their own behavior", pinned that container Enter changed no choice and wrote no
@@ -1419,7 +1419,7 @@ fn each_switchs_help_sits_under_it_nearer_than_the_next_switch(cx: &mut TestAppC
     }
 }
 
-/// The frame must not move when the user switches sections (SPEC.md: "The dialog keeps one height across sections,
+/// The frame must not move when the user switches sections (R-4YYYY: "The dialog keeps one height across sections,
 /// capped by the window"); a section change that resized it would jump Close away from under the pointer. Specified: in
 /// a window 1000 pixels tall, Settings is 760 by 780 pixels and stays exactly where it was, its header close control
 /// too, when Hosts is shown; in a window 600 pixels tall it is 60 pixels shorter than the window (the frame's margins,
@@ -1454,7 +1454,7 @@ fn the_frame_keeps_one_size_across_sections_capped_by_the_window(cx: &mut TestAp
     assert_eq!(bounds(cx, "settings").size.height, px(600. - 2. * 30.));
 }
 
-/// SPEC.md, "Reaching everything by keyboard": a control Tab reaches must come into view, and in a short window the
+/// R-W4PPP: a control Tab reaches must come into view, and in a short window the
 /// Sessions section is taller than the page viewport. The page itself must reveal the switch without moving the
 /// heading or the section list. Specified: in a window 400 pixels tall, the last Sessions switch starts below the
 /// fold. After two Tabs it has focus and lies wholly inside the viewport, with the heading and navigation unmoved.
@@ -1602,7 +1602,7 @@ fn each_switch_saves_its_own_preference_field_under_the_preferences_key(cx: &mut
     }
 }
 
-/// SPEC.md: "A failed save restores the last known value and shows an adjacent error", and SPEC_impl.md rules out an
+/// R-GP73S: a failed save puts back the saved choice and shows an adjacent error, and R-898GY rules out an
 /// optimistic copy: a switch that kept the refused value would claim a choice the helm does not hold. The old spec held
 /// the reply to show the switch keeps the clicked value only while the save is pending. Specified: with naming unset
 /// (on), a click sends `false` and the switch shows off while the save is in flight; the helm's refusal puts it back on,
@@ -1907,12 +1907,12 @@ fn each_sound_switch_saves_its_own_preference_field(cx: &mut TestAppContext) {
 
 // ---- Sections keep their state; closing does not stop a save -------------------------------------------------------
 
-/// SPEC.md: "Switching sections preserves unsaved fields, outcome lines and pending saves". A section rebuilt on each
-/// switch would drop a pending save's value and a failure line the user has not read yet. It also pins the rule this
-/// port has for a click while another preference save is in flight (the module docs): the operation store refuses it,
-/// so it sends nothing and changes no switch. Specified: a naming save in flight, Sessions left for Hosts and shown
-/// again still shows the pending value; a click on the on-by-default Hosts switch sends nothing and leaves it on; the naming
-/// save refused while Hosts is shown, Sessions shows the stored value with the failure line.
+/// R-EV4ZQ: Settings "keeps unsaved fields, outcome lines and pending saves across section switches". A section rebuilt
+/// on each switch would drop a pending save's value and a failure line the user has not read yet. It also pins the rule
+/// this port has for a click while another preference save is in flight (the module docs): the operation store refuses
+/// it, so it sends nothing and changes no switch. Specified: a naming save in flight, Sessions left for Hosts and shown
+/// again still shows the pending value; a click on the on-by-default Hosts switch sends nothing and leaves it on; the
+/// naming save refused while Hosts is shown, Sessions shows the stored value with the failure line.
 #[gpui::test]
 fn switching_sections_keeps_a_pending_save_and_a_failure_line(cx: &mut TestAppContext) {
     let naming = Choice::NameSessionsOnQuickLaunch.id();
@@ -1962,7 +1962,7 @@ fn switching_sections_keeps_a_pending_save_and_a_failure_line(cx: &mut TestAppCo
     );
 }
 
-/// SPEC.md, "Settings": the helm is a presumed low-latency remote, and waiting for its round trip before Settings
+/// R-V4FJX and R-32JTB: the helm is a presumed low-latency remote, and waiting for its round trip before Settings
 /// closes is accepted. A switch that saves at once has no draft for the close question to name, so without the wait a
 /// close would drop the switch's refusal unseen. Specified: Escape while a switch's save is out leaves Settings open,
 /// with the save still on the preference row's key; the helm's push and reply settle it, and Settings then closes on
@@ -2001,8 +2001,8 @@ fn escape_waits_for_a_switch_save_then_closes(cx: &mut TestAppContext) {
 
 // ---- Following the helm ---------------------------------------------------------------------------------------------
 
-/// SPEC.md: a change to these preferences, "by an agent or the command line included, reaches the open window as it
-/// happens", and the help now promises such a change shows right away; and "Each switch explains the current
+/// R-A39SS: a change to these preferences, "by an agent or the command line included, reaches the open window as it
+/// happens", and the help now promises such a change shows right away; and R-Y3802: "Each switch explains the current
 /// behavior". The dialog draws the row from the store rather than a copy, and a copy would only be caught by a push that
 /// comes with no save of the dialog's own, since a settling save redraws the dialog anyway. Specified: with Settings open
 /// at Hosts and both host switches off, their help says Farhelm asks; the helm pushing a row that skips both
@@ -2095,7 +2095,7 @@ fn link_row(word: &str) -> Preferences {
     }
 }
 
-/// SPEC.md, "Session list": Terminal chooses between three link behaviors, and "The latter two choices explain the risk
+/// R-VSRPH: Terminal chooses between three link behaviors, and "The two choices that pass the click on explain the risk
 /// of a second browser tab and that a program without mouse reporting cannot act on a click". Assistive technology and
 /// the test bridge find the choice by the group's name and role, as the old browser test did ("terminal link segments
 /// keep native keys and descriptions"). Specified: Terminal shows a radio group named "Terminal web links" whose three
@@ -2205,7 +2205,7 @@ fn a_link_choice_saves_only_its_preference_field_and_follows_the_helm(cx: &mut T
     assert_eq!(sent(&mut helm), [], "the dialog sent nothing of its own");
 }
 
-/// SPEC.md lists link clicks among the choices that "put back the saved choice and show an adjacent error when their
+/// R-GP73S lists link clicks among the choices that "put back the saved choice and show an adjacent error when their
 /// newest save fails", and with no optimistic copy a refused choice never reached a terminal. Specified: a click on
 /// "Open in Farhelm and also pass the click on" shows it while the save is in flight; the helm's refusal brings the
 /// stored Intercept back with the old failure line, an alert, below the choices.
@@ -2307,7 +2307,7 @@ fn show_terminal<'a>(
     (helm, cx)
 }
 
-/// Only the Mac opens tunnels (SPEC.md: "In the Mac app, a loopback link in a remote session's terminal offers
+/// Only the Mac opens tunnels (R-EAST9: "In the Mac app, a loopback link in a remote session's terminal offers
 /// Cmd-click to tunnel"), and the switch, its help and its warning all speak of this Mac, so elsewhere the switch would
 /// be a control for nothing with words about another machine. Specified: decided for Linux, Terminal draws the link
 /// choices and no tunnel switch, and no word of its help; decided for the Mac, it draws the switch.
@@ -2331,7 +2331,7 @@ fn the_tunnel_switch_is_drawn_only_on_the_mac(cx: &mut TestAppContext) {
     assert!(drawn(cx, TUNNELS), "the switch on the Mac");
 }
 
-/// SPEC.md: tunnel consent "is off until they accept the warning", so the switch must never grant it on its own, and
+/// R-Z0J91: tunnel consent is "off until accepted", so the switch must never grant it on its own, and
 /// with no optimistic copy it must not claim consent the helm has not stored. Specified: a click on the off switch
 /// sends nothing and puts up the warning; Cancel sends nothing, leaves the switch off with no failure line and hands
 /// focus back to what held it when the warning opened, here the switch, which the click focused under the test's Linux
@@ -2378,7 +2378,7 @@ fn the_tunnel_switch_turns_on_only_through_the_warning(cx: &mut TestAppContext) 
     assert_eq!(tunnel_failure(cx), None);
 }
 
-/// A refused consent save must not look like consent (SPEC.md, "Errors and diagnostics": a failed save is reported
+/// A refused consent save must not look like consent (R-ZAXXN: a failed save is reported
 /// beside its control), and the old switch showed the helm's own words. Specified: Allow's save refused leaves the
 /// switch off with the helm's words under it as an alert; the next click, which asks again, takes the line away.
 #[gpui::test]
@@ -2407,7 +2407,7 @@ fn a_refused_allow_leaves_the_switch_off_with_the_helms_words(cx: &mut TestAppCo
     assert_eq!(tunnel_failure(cx), None, "the new press took the line away");
 }
 
-/// SPEC.md: Settings "can turn it off, closing existing tunnels", with no warning; and the goal's rule for every saved
+/// R-Z0J91: Settings "can turn it off, closing existing tunnels", with no warning; and the goal's rule for every saved
 /// control, that a failed save restores the stored value with an adjacent error, so a refused withdrawal never shows
 /// tunnels off while the helm still allows them. Specified: with consent stored, a click sends `PUT /api/preferences`
 /// with only `{"tunnel_consent": false}` at once, with no warning, and the switch shows off while it is in flight;
@@ -2594,7 +2594,7 @@ fn an_appearance_choice_saves_only_its_preference_field(cx: &mut TestAppContext)
     assert_eq!(body, json!({ "appearance": "system" }));
 }
 
-/// SPEC.md: "A failed save restores the last known value and shows an adjacent error", and with no optimistic copy a
+/// R-ZAXXN: a failed save is reported and the attempted change discarded, and with no optimistic copy a
 /// refused choice never took effect, so showing it chosen would claim a palette the helm does not hold. Dark is stored
 /// so the stored value differs from the default and from the dialog's own seed. Specified: with Dark stored, Settings
 /// opens Appearance showing Dark; a click on Light shows Light while the save is in flight; the helm's refusal brings
@@ -2665,9 +2665,9 @@ fn an_open_appearance_section_follows_a_choice_made_elsewhere(cx: &mut TestAppCo
     assert_eq!(appearance_chosen(cx), Some("System"));
 }
 
-/// SPEC.md: System is the default, and the helm reads a word it does not know back as unset; the window must agree, or
-/// a row written by a newer build would leave this one showing no choice at all. Specified: no row, an unset field and
-/// an unknown word read as System; `dark` and `light` read as Dark and Light.
+/// R-0TGP5: System is the default, and the helm reads a word it does not know back as unset (R-XNSEJ); the window must
+/// agree, or a row written by a newer build would leave this one showing no choice at all. Specified: no row, an unset
+/// field and an unknown word read as System; `dark` and `light` read as Dark and Light.
 #[test]
 fn an_unset_or_unknown_appearance_reads_as_system() {
     use crate::theme::Preference;
@@ -2702,7 +2702,7 @@ fn dark(cx: &mut VisualTestContext) -> bool {
     cx.update(|_, cx| theme::palette(cx).dark)
 }
 
-/// SPEC.md: the choice is a helm preference "and a change applies live in the open window". The main view's
+/// R-4CR8M: the choice is a helm preference "and a change applies live in the open window". The main view's
 /// subscription hands the stored row to the theme; a palette that followed only this window's own saves would leave the
 /// first snapshot and a reconnect's new snapshot unpainted. It also records what the window shows before the first
 /// snapshot, which is a deviation from the old app (the parity file): the connecting screen is in the operating
@@ -2744,7 +2744,7 @@ fn the_stored_appearance_paints_the_window_from_the_first_snapshot_on(cx: &mut T
     assert!(!dark(cx), "the reconnect's snapshot applies");
 }
 
-/// SPEC.md: "System follows each device's current appearance, including changes while Farhelm stays open; an explicit
+/// R-0TGP5: "System follows each device's current appearance, including changes while Farhelm stays open; an explicit
 /// choice overrides it." Specified: with System stored, the operating system turning dark turns the window dark and
 /// turning light again turns it light; with Light stored, the system turning dark leaves the window light.
 #[gpui::test]
@@ -3024,7 +3024,7 @@ fn trust_failure(cx: &mut VisualTestContext, agent: TrustAgent) -> Option<String
 }
 
 /// A trust switch saves at once through its agent's own route, and the helm's done reply makes it the choice shown;
-/// a refusal restores the choice read before with the helm's reason beside it (SPEC.md, "Errors and diagnostics").
+/// a refusal restores the choice read before with the helm's reason beside it (R-ZAXXN).
 /// Specified: Codex's switch sends `PUT /api/checkout-agent-trust/codex` with `{"enabled": true}` under the preference
 /// row's key and shows on while it is in flight, then stays on once the helm answers. In a later opening Antigravity
 /// sends `{"enabled": true}` to its route and a refusal restores off with "Could not save or read Antigravity trust settings:" and
@@ -3132,7 +3132,7 @@ fn a_trust_read_reaches_only_the_opening_it_was_sent_for(cx: &mut TestAppContext
     assert_eq!(switch_on(cx, TrustAgent::Claude.id()), Some(true));
 }
 
-/// SPEC.md: a hint's Don't show again "stores a shared dismissal, reversible beside the switch". The hint switches are
+/// R-FX96Y: a hint's Don't show again "stores a shared dismissal, reversible beside the switch". The hint switches are
 /// Each agent's hint switch uses the same pushed dismissal as its band. Codex's switch starts on and a toggle writes
 /// just Codex's dismissal. Antigravity's switch on its own page follows an independent dismissal pushed later.
 #[gpui::test]
@@ -3271,7 +3271,7 @@ fn dialog_holds_focus(cx: &mut VisualTestContext) -> bool {
     })
 }
 
-/// SPEC.md, "Keyboard focus": a result that arrives after the user moved on moves no focus. The handover waits on a
+/// R-V4P1S: a result that arrives after the user moved on moves no focus. The handover waits on a
 /// read, and the user may tab away first; taking focus back then would yank it from where they put it. Specified:
 /// opened for Codex, with the dialog itself holding focus while the reads are out, a Tab moves focus into the dialog;
 /// once the reads answer, focus stays where the Tab put it and Codex's switch does not take it.
@@ -3308,7 +3308,7 @@ fn a_trust_read_that_answers_after_the_user_moved_on_moves_no_focus(cx: &mut Tes
     assert_ne!(focused_id(cx).as_deref(), Some(TrustAgent::Codex.id()));
 }
 
-/// SPEC.md, "Keyboard focus", counts any click inside Farhelm as moving on, also one that leaves focus where it was:
+/// R-8E0C9 counts any click inside Farhelm as moving on, also one that leaves focus where it was:
 /// Settings keeps focus on the dialog when the user clicks its empty space or its words. Only the mark taken at the
 /// hint's click tells that click apart from no input at all, so this pins the handover's mark check (the Tab test
 /// would still pass without it, since a Tab also takes focus off the dialog). Specified: opened for Codex, a click on
@@ -3499,13 +3499,13 @@ fn checkouts_reads_its_routes_once_and_stays_locked_until_they_answer(cx: &mut T
     assert_eq!(sent(&mut helm), [], "read once per opening");
 }
 
-/// SPEC.md: "Settings saves each field explicitly ... and clears it when an all-whitespace field is saved"; the old
-/// field also trimmed the folder it sent, and read the route again after a save so the field showed what the helm
-/// stored rather than what was typed. The save is work under the preference row's key like every Settings save.
-/// Specified: typing "  ~/edited  " and Save sends `PUT /api/checkout-root` with `{"root": "~/edited"}` while the
-/// preference row's key holds a save, Save reads "Saving…" and the field takes no typing; the helm's done reply sends
-/// one GET of the route and shows "Checkout folder saved", and its answer shows "~/edited"; typing hides the saved
-/// line; emptying the field and Save sends `{"root": null}`.
+/// R-GG4C8: checkout Settings "save each field explicitly" and "clear on all-whitespace save"; the old field also
+/// trimmed the folder it sent, and read the route again after a save so the field showed what the helm stored rather
+/// than what was typed. The save is work under the preference row's key like every Settings save. Specified: typing
+/// "  ~/edited  " and Save sends `PUT /api/checkout-root` with `{"root": "~/edited"}` while the preference row's key
+/// holds a save, Save reads "Saving…" and the field takes no typing; the helm's done reply sends one GET of the route
+/// and shows "Checkout folder saved", and its answer shows "~/edited"; typing hides the saved line; emptying the field
+/// and Save sends `{"root": null}`.
 #[gpui::test]
 fn the_folder_saves_an_edited_draft_trimmed_and_reads_it_back(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
@@ -3685,12 +3685,12 @@ fn a_stale_post_clone_save_waits_for_a_fresh_base_before_editing_again(cx: &mut 
     );
 }
 
-/// SPEC.md: "The command field preserves all other spacing and newlines", only "an all-whitespace field" clears it,
-/// and Enter in the multi-line field types a line break rather than saving. A command is executable text, so a client
-/// that trimmed it or dropped a line would change what runs in every new checkout. Specified: a command typed as two
-/// lines with leading and trailing spaces (Enter between them) is sent verbatim in `PUT /api/checkout-post-clone`, and
-/// the helm's done reply reads the route back and shows "Post-clone command saved"; in a later opening, a field of
-/// spaces and a line break sends `{"command": null}`.
+/// R-GG4C8: "The command field keeps all other spacing and newlines", only "an all-whitespace field" clears it, and
+/// Enter in the multi-line field types a line break rather than saving. A command is executable text, so a client that
+/// trimmed it or dropped a line would change what runs in every new checkout. Specified: a command typed as two lines
+/// with leading and trailing spaces (Enter between them) is sent verbatim in `PUT /api/checkout-post-clone`, and the
+/// helm's done reply reads the route back and shows "Post-clone command saved"; in a later opening, a field of spaces
+/// and a line break sends `{"command": null}`.
 #[gpui::test]
 fn the_post_clone_command_keeps_its_spacing_and_only_all_whitespace_clears_it(
     cx: &mut TestAppContext,
@@ -3746,7 +3746,7 @@ fn a_stored_carriage_return_survives_an_edit(cx: &mut TestAppContext) {
     assert_eq!(sent.replacen(" # edited", "", 1), stored);
 }
 
-/// SPEC.md, "Settings": waiting for the helm's round trip before Settings closes is accepted, so a close does not ask
+/// R-32JTB: waiting for the helm's round trip before Settings closes is accepted, so a close does not ask
 /// about a save already out (which it could neither send again nor discard) and simply waits for it. Specified: Escape
 /// while the folder's save is out asks nothing and keeps Settings open; the done answer sends the field's read back and
 /// closes Settings.
@@ -3772,7 +3772,7 @@ fn a_folder_save_in_flight_holds_settings_open_until_done(cx: &mut TestAppContex
 
 /// The spare switch follows Agent trust's rules: a failed read never counts as off, a flip saves at once through its
 /// own route, and a refusal restores the stored choice with the helm's reason (the old "prepared checkout settings
-/// preserve saved choices across reads, refusals and close"). SPEC.md also has the help link "the full earlier-clone
+/// preserve saved choices across reads, refusals and close"). R-A4C2C also has the help link "the full earlier-clone
 /// caveats". Specified: a refused read leaves the switch taking no click, with "Could not save or read prepared
 /// checkout settings:" and the helm's words; in a new opening, read on, the documentation link is drawn as a link; a
 /// click sends `PUT /api/checkout-spare` with `{"enabled": false}` under the preference row's key and shows off while
@@ -3848,7 +3848,7 @@ fn the_spare_switch_saves_through_its_route_and_a_refusal_restores_it(cx: &mut T
     );
 }
 
-/// A root view drawing one host-scoped folder field, as the host settings dialog is to (SPEC.md, "Topology").
+/// A root view drawing one host-scoped folder field, as the host settings dialog is to (R-MQYRV).
 struct HostFolder {
     root: root::Attachment,
     field: Entity<super::CheckoutField>,
@@ -3864,7 +3864,7 @@ impl Render for HostFolder {
     }
 }
 
-/// The shared folder field is also the host settings dialog's (SPEC.md, "Topology": "An empty folder uses the default
+/// The shared folder field is also the host settings dialog's (R-MQYRV: "An empty folder uses the default
 /// from Settings → Checkouts, shown as a placeholder; Use default clears a saved override"), and that dialog is built
 /// later on this interface, so the host scope is pinned here. A host's folder is its own work key, so it never waits
 /// on a Settings save. Specified: a field over host 2 reads `GET /api/hosts/2/checkout-root`; with an override of
@@ -4017,9 +4017,9 @@ fn a_failed_folder_read_shows_its_reason_and_retry_reads_again(cx: &mut TestAppC
     assert!(drawn(cx, CHECKOUTS_SAVE));
 }
 
-/// SPEC.md: "Switching sections preserves unsaved fields", and Discard in the close question drops them. A draft
-/// that a section switch dropped would lose what the user typed; one that outlived a discarded close would show text
-/// the helm does not hold. Specified: a command typed but neither saved nor refused is still there after showing
+/// R-EV4ZQ: Settings "keeps unsaved fields" across section switches, and Discard in the close question drops them. A
+/// draft that a section switch dropped would lose what the user typed; one that outlived a discarded close would show
+/// text the helm does not hold. Specified: a command typed but neither saved nor refused is still there after showing
 /// Sessions and Checkouts again, with nothing sent; after Escape, Discard and a new opening, the field shows the stored
 /// command.
 #[gpui::test]
@@ -4041,7 +4041,7 @@ fn an_unsaved_draft_survives_a_section_switch_and_goes_with_the_dialog(cx: &mut 
 
 /// Checkouts' single footer Save must serialize the two writes on the shared key. Its first read-back is still sent as
 /// before, and the second field waits for the first acknowledgment. A Close pressed meanwhile waits for the whole Save
-/// (SPEC.md, "Settings") rather than asking about drafts already on their way. Specified: Save sends the folder; Close
+/// (R-NR1D5) rather than asking about drafts already on their way. Specified: Save sends the folder; Close
 /// asks nothing and sends nothing more; the folder's answer sends its read-back and the command; once both settle,
 /// the command's read-back goes out and Settings closes with nothing unsaved.
 #[gpui::test]
@@ -4151,12 +4151,12 @@ fn close_save_stops_at_the_first_failure_and_shows_that_page(cx: &mut TestAppCon
     assert_eq!(text(cx, Field::PostClone), "make setup");
 }
 
-/// SPEC.md, "Settings": "The close answers apply to the drafts listed when the question opened. A page Save also
-/// applies only to the drafts it started with. New or changed drafts stay in Settings for a fresh action." A save must
-/// never send a value the person did not approve. Specified: a Checkouts page Save sends the folder; the command edited
-/// again meanwhile is not sent when the folder is answered. Then Escape lists File types and Checkout settings, and
-/// Save sends only the file types; a new Notifications server and the command edited again while that save is out stay
-/// unsaved, nothing else is sent, Settings stays open, and the footer Save of Checkouts sends the newest command.
+/// R-7HPJ6: "The close answers apply to the drafts listed when the question opened, and a page Save to the drafts it
+/// started with"; new or changed drafts "stay in Settings for a fresh action". A save must never send a value the
+/// person did not approve. Specified: a Checkouts page Save sends the folder; the command edited again meanwhile is not
+/// sent when the folder is answered. Then Escape lists File types and Checkout settings, and Save sends only the file
+/// types; a new Notifications server and the command edited again while that save is out stay unsaved, nothing else is
+/// sent, Settings stays open, and the footer Save of Checkouts sends the newest command.
 #[gpui::test]
 fn close_save_leaves_unlisted_forms_and_later_versions_unsaved(cx: &mut TestAppContext) {
     let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
@@ -4223,7 +4223,7 @@ fn close_save_leaves_unlisted_forms_and_later_versions_unsaved(cx: &mut TestAppC
 
 // ---- Closing while work is out -------------------------------------------------------------------------------------
 
-/// SPEC.md, "Settings": a close waits for the helm's answer, and a switch that saves at once has no draft for the close
+/// R-NR1D5: a close waits for the helm's answer, and a switch that saves at once has no draft for the close
 /// question to name, so a close that went on over its refusal would leave the switch snapped back with nobody told
 /// why. Specified: a frames-switch save out on Sessions, then Hosts shown and Escape: Settings stays open and asks
 /// nothing; the helm's refusal keeps it open, shows Sessions again with the switch's failure line, and still asks
@@ -4281,8 +4281,8 @@ fn a_close_waits_for_a_preference_save_no_settings_form_owns(cx: &mut TestAppCon
 }
 
 /// A waiting close belongs to the press that asked for it: input after that press means the person went on with
-/// something else, and closing Settings under them when the save answers would take that away (SPEC.md, "Who may move
-/// focus", applied to closing). Specified: a frames-switch save out and Escape; then Hosts shown; the save's answer
+/// something else, and closing Settings under them when the save answers would take that away (R-NR1D5: any input
+/// meanwhile cancels the close). Specified: a frames-switch save out and Escape; then Hosts shown; the save's answer
 /// leaves Settings open on Hosts with nothing asked.
 #[gpui::test]
 fn input_after_a_waiting_close_cancels_it(cx: &mut TestAppContext) {
@@ -4802,7 +4802,7 @@ fn a_stored_grace_period_outside_the_presets_is_offered(cx: &mut TestAppContext)
     assert!(!drawn(cx, NOTIFICATIONS_SAVE), "nothing unsaved");
 }
 
-/// SPEC.md: the settings "are explicitly saved helm configuration", and "The stored token is never returned": the form
+/// R-FN3SH: the settings "are explicitly saved helm configuration", and "The stored token is never returned": the form
 /// must send what was typed, show the helm's answer, and then hold no token, or the next Save would send it again,
 /// possibly to another server. Specified: a server, topic and token typed, the switch turned on and High pressed in the
 /// priority segments, Save sends all five in one `PUT` and shows "Working…" while it is out; the helm's answer shows
@@ -4856,12 +4856,12 @@ fn a_save_sends_the_whole_form_and_holds_no_token_after(cx: &mut TestAppContext)
     assert_eq!(body, form, "the token field was emptied");
 }
 
-/// SPEC.md: "Save refusals appear inline", and SPEC.md's "Switching sections preserves unsaved fields, outcome lines
-/// and pending saves". The helm refuses a bad topic with its own fixed words, and the user must be able to correct the
-/// form rather than retype it. Specified: a topic with a slash, saved and refused, shows the helm's words as an alert;
-/// after showing Sessions and Notifications again the words are still there and Save sends the same topic; once
-/// Settings is closed with Discard in the close question and opened again, the form reads the settings again and Save
-/// sends the stored topic.
+/// R-FN3SH: "Save refusals appear inline", and R-EV4ZQ: Settings "keeps unsaved fields, outcome lines and pending saves
+/// across section switches". The helm refuses a bad topic with its own fixed words, and the user must be able to
+/// correct the form rather than retype it. Specified: a topic with a slash, saved and refused, shows the helm's words
+/// as an alert; after showing Sessions and Notifications again the words are still there and Save sends the same topic;
+/// once Settings is closed with Discard in the close question and opened again, the form reads the settings again and
+/// Save sends the stored topic.
 #[gpui::test]
 fn a_refused_save_keeps_the_form_with_the_helms_words_until_closed(cx: &mut TestAppContext) {
     let refusal = "topic must contain at most 64 letters, numbers, underscores or dashes";
@@ -4909,15 +4909,15 @@ fn a_refused_save_keeps_the_form_with_the_helms_words_until_closed(cx: &mut Test
     );
 }
 
-/// SPEC.md: "Changing to another server clears a saved token unless a new one is entered, and the form says so before
-/// saving", and the token can be cleared on purpose. The hint must follow the helm's same-server rule, or it would
-/// promise a removal that does not happen, or stay silent about one that does. Specified: with a token saved, another
-/// server shows the hint; the saved server with a path added hides it; another server with a token typed hides it, and
-/// emptying the token brings it back; Save then sends no token. The token field's placeholder, the form's only sign of
-/// whether a token is saved, reads "Token saved; leave blank to keep it" on the saved server, "Saved token will be
-/// cleared" on another, and "No token saved" once the helm answers that none is. Clear saved token holds the token field
-/// read-only, as the old field was: text typed into it then never reaches the form, so with Clear turned off again Save
-/// sends no token; with Clear on, Save sends an empty one.
+/// R-FN3SH: "Changing to another server clears a saved token unless a new one is entered; while the entered server
+/// would do that, the form says so before saving", and the token can be cleared on purpose. The hint must follow the
+/// helm's same-server rule, or it would promise a removal that does not happen, or stay silent about one that does.
+/// Specified: with a token saved, another server shows the hint; the saved server with a path added hides it; another
+/// server with a token typed hides it, and emptying the token brings it back; Save then sends no token. The token
+/// field's placeholder, the form's only sign of whether a token is saved, reads "Token saved; leave blank to keep it"
+/// on the saved server, "Saved token will be cleared" on another, and "No token saved" once the helm answers that none
+/// is. Clear saved token holds the token field read-only, as the old field was: text typed into it then never reaches
+/// the form, so with Clear turned off again Save sends no token; with Clear on, Save sends an empty one.
 #[gpui::test]
 fn another_server_says_a_saved_token_will_be_cleared_before_saving(cx: &mut TestAppContext) {
     let hint = "ntfy-token-origin-hint";
@@ -5045,7 +5045,7 @@ fn ctrl_f_keeps_focus_in_a_settings_field_at_its_end(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|_, cx| topic.text(cx)).as_ref(), "axby");
 }
 
-/// SPEC_impl.md, "Drafts": while a save is in flight the value on screen is the one sent, and the bound field's tests
+/// R-QDXYX: while a save is in flight the value on screen is the one sent, and the bound field's tests
 /// include "a keystroke while saving". This form binds its fields to its draft itself (the drafts module's
 /// `DraftInput` saves one field per request), so the same legs are tested here: an edit taken while saving would be
 /// marked saved by the reply although it was never sent. Specified: while the `PUT` is unanswered, typing into the
@@ -5286,8 +5286,8 @@ fn the_tallest_sections_last_line_clears_the_footer_scrolled_to_the_end(cx: &mut
     );
 }
 
-/// SPEC.md: "Send test uses the saved configuration, even while disabled, and reports success or failure inline", and
-/// the old spec's rule: "A test send is a separate request with no form payload. Drafts and both outcomes survive
+/// R-YAFDH: "**Send test** uses the saved configuration even while disabled" and "reports success or failure inline",
+/// and the old spec's rule: "A test send is a separate request with no form payload. Drafts and both outcomes survive
 /// navigation; closing discards drafts". The old form also locked itself while the test was out, so a Save could not
 /// overtake it, and showed one outcome at a time. Specified: right after a done save, Send test sends one `POST
 /// /api/ntfy-alerts/test` with no body, shows "Working…" and takes the saved line away; meanwhile Save and the switch

@@ -196,13 +196,13 @@ fn a_dialogs_answers_wrap_in_a_narrow_window_in_every_footer_shape(cx: &mut Test
     }
 }
 
-/// Why this matters: SPEC.md gives editors such as Rename "a shared title and Close header" and has Tab follow "Close,
-/// the title field, Cancel, Save". The Close must be reachable from the keyboard and come first, or a keyboard user
-/// tabbing out of the field would never reach it, and it must do what its dialog says when clicked or pressed.
+/// Why this matters: R-HT9A2 gives editors such as Rename "a shared title and Close header" and R-SA17S has Tab follow
+/// "Close, the title field, Cancel, Save". The Close must be reachable from the keyboard and come first, or a keyboard
+/// user tabbing out of the field would never reach it, and it must do what its dialog says when clicked or pressed.
 ///
 /// Specification: in a frame with a Close, a field and Cancel and Save answers, Tab from nothing focused goes to Close,
 /// then the field, then Cancel, then Save, then back to Close; Enter on the focused Close and a click on it each run
-/// its handler once. A disabled Close, as Rename draws it while saving (SPEC.md: Close follows Cancel's busy rules),
+/// its handler once. A disabled Close, as Rename draws it while saving (R-SA17S: Close follows Cancel's busy rules),
 /// ignores a click.
 #[gpui::test]
 fn the_dialog_close_comes_first_in_tab_order_and_runs_its_handler(cx: &mut TestAppContext) {
@@ -314,7 +314,7 @@ fn body_stop_drawn(cx: &mut VisualTestContext) -> bool {
     role_and_name(cx, "news-body-stop") == (Some(Role::Region), Some("Announcement content".into()))
 }
 
-/// Why this matters: SPEC.md, "Reaching everything by keyboard", gives a region with nothing focusable in it its own
+/// Why this matters: R-A06TZ gives a region with nothing focusable in it its own
 /// named tab stop. A long announcement without a link, or a list whose every action is disabled, has no other way in
 /// for the keyboard; a body with a control is reached through it, so a stop there would only cost a Tab press. As in
 /// the old app, the stop does not wait for the body to overflow. Whether the body holds a control is read from its last
@@ -437,7 +437,7 @@ fn notices_stop_drawn(cx: &mut VisualTestContext) -> bool {
 
 /// Why this matters: the old Trash dialog drew its global Delete all question in the same scroll region as a dialog's
 /// body, which became a named tab stop whenever none of the question's answers could take focus, so the warning stayed
-/// keyboard-scrollable while a deletion was in flight (SPEC.md, "Reaching everything by keyboard"). With an answer
+/// keyboard-scrollable while a deletion was in flight (R-A06TZ). With an answer
 /// usable it was no stop, and Tab went straight to the answers.
 ///
 /// Specified, in a dialog with a control in its body, a question in its notices and a Close answer: while the
@@ -591,9 +591,8 @@ fn page_keys_scroll_the_notices_from_an_answer_inside_them(cx: &mut TestAppConte
 }
 
 /// Why this matters: for the notices, taking keys from a control inside them is an opt-in, not a property of every
-/// notices region (SPEC_impl.md, "The component layer and theme", names plain notices among the exceptions to the rule
-/// that a scrolling region scrolls with the page keys from a control inside it). The launcher's notices, for one, do
-/// not opt in.
+/// notices region (R-4QMTF names plain notices among the exceptions to the rule that a scrolling region scrolls with
+/// the page keys from a control inside it). The launcher's notices, for one, do not opt in.
 ///
 /// Specified, in the same overflowing question drawn through plain notices (no `notices_stop`), with Tab on Delete
 /// permanently (which scrolls the notices to show it): Page Up and Home leave the notices where they are, and the
@@ -634,7 +633,7 @@ fn first_line(cx: &mut VisualTestContext) -> gpui::Pixels {
     bounds(cx, "line-0").top()
 }
 
-/// Why this matters: SPEC.md, "Reaching everything by keyboard", has every scrollable region scrolled from the keyboard,
+/// Why this matters: R-W4PPP has every scrollable region scrolled from the keyboard,
 /// and the old app's browser scrolled the container around a focused control. A body holding controls is no stop of its
 /// own, so without these keys the rest of a long body (the Templates editor's) is reached only by tabbing through it.
 ///

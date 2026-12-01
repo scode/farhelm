@@ -53,7 +53,7 @@ fn new_launcher(
     launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None))
 }
 
-/// SPEC.md, "Creation": New "starts focus on search", and a word and Enter make one choice: typing `codex` shows the
+/// R-E3V4R: New opens with focus in the command field, and a word and Enter make one choice: typing `codex` shows the
 /// results with the agent type, and Enter chooses it, empties the box, closes the results and leaves focus in the box
 /// for the next word. Why: this is the keyboard path a whole setup is built by, word, Enter, word, Enter.
 #[gpui::test]
@@ -214,8 +214,8 @@ fn model_search_draws_the_older_group_and_selects_with_enter(cx: &mut TestAppCon
 }
 
 /// Text that matches nothing offers "Set session name", and Enter names the session, the name field showing it. Why:
-/// typing a name and pressing Enter is how the old launcher named a session from search (SPEC.md: "the visible Set
-/// session name row for unmatched text").
+/// typing a name and pressing Enter is how the old launcher named a session from search (R-CZ78B: "unmatched unlabelled
+/// search text offers one visible Set session name row").
 #[gpui::test]
 fn unmatched_text_and_enter_name_the_session(cx: &mut TestAppContext) {
     let (_helm, cx) = new_launcher(cx);
@@ -241,8 +241,8 @@ fn unmatched_text_and_enter_name_the_session(cx: &mut TestAppContext) {
 }
 
 /// Before an agent type is chosen, `yolo` (bare, or after `perms:`) chooses YOLO and leaves the agent unchosen. Why:
-/// SPEC.md, "Creation": "On the Agent tab, Guarded and YOLO can also be chosen before a harness, by their bare words
-/// or `perms:` choices" (the old `${query} selects YOLO before choosing a harness`).
+/// R-6HS4Y: "On the Agent tab, Guarded and YOLO can be chosen before a harness by their bare words or `perms:` choices"
+/// (the old `${query} selects YOLO before choosing a harness`).
 #[gpui::test]
 fn yolo_from_search_before_an_agent_type(cx: &mut TestAppContext) {
     for query in ["yolo", "perms:yolo"] {
@@ -259,9 +259,10 @@ fn yolo_from_search_before_an_agent_type(cx: &mut TestAppContext) {
     }
 }
 
-/// Enter on an empty box presses the main action, so an incomplete draft says why beside it (SPEC.md: "Enter on an
-/// empty box launches only a complete selection"); a box holding only spaces is a query, and says it has nothing to
-/// offer instead of pressing. Why: Enter in the box must never launch by accident while a query is in it.
+/// Enter on an empty box presses the main action, so an incomplete draft says why beside it (R-ZVB57: "Enter on an
+/// empty search with no highlight launches only a complete, valid selection"); a box holding only spaces is a query,
+/// and says it has nothing to offer instead of pressing. Why: Enter in the box must never launch by accident while a
+/// query is in it.
 #[gpui::test]
 fn enter_on_an_empty_box_presses_launch_and_spaces_do_not(cx: &mut TestAppContext) {
     let (_helm, cx) = new_launcher(cx);
@@ -316,8 +317,8 @@ fn arrows_move_the_highlight_and_enter_or_a_click_takes_a_row(cx: &mut TestAppCo
 }
 
 /// Escape closes open results and keeps what was typed; with them closed it is the dialog's, and closes the launcher.
-/// Enter on closed results opens them again rather than taking a row the user cannot see. Why: SPEC.md, "Escape or a
-/// click outside closes the rows without clearing the query".
+/// Enter on closed results opens them again rather than taking a row the user cannot see. Why: R-9TKH5, "Escape or an
+/// outside click closes results without clearing the query".
 #[gpui::test]
 fn escape_closes_the_results_and_keeps_the_query(cx: &mut TestAppContext) {
     let (_helm, cx) = new_launcher(cx);
@@ -513,8 +514,8 @@ fn host_and_folder_rows_set_the_destination(cx: &mut TestAppContext) {
 }
 
 /// An agent type or model taken on the Command tab switches to the Agent tab, where it belongs, even a model of the
-/// agent type already chosen (which changes no agent). Why: SPEC.md, "Command launch": search on that tab "still
-/// offers agent types, models and recent setups, which switch to the Agent tab".
+/// agent type already chosen (which changes no agent). Why: R-GV6GH: search on that tab "still offers agents, models
+/// and recent setups (taking one switches to the agent tab)".
 #[gpui::test]
 fn a_model_taken_on_the_command_tab_switches_to_the_agent_tab(cx: &mut TestAppContext) {
     let (mut helm, cx) = new_launcher(cx);
@@ -652,7 +653,7 @@ fn the_whole_keyboard_path_builds_a_launch_and_sends_it(cx: &mut TestAppContext)
 }
 
 /// Enter on an empty box launches a complete draft, once; a query that offers nothing sends nothing; and a held Enter
-/// right after taking a row, which empties the box, sends nothing either (SPEC.md: "A held Enter never launches").
+/// right after taking a row, which empties the box, sends nothing either (R-9RDJC: "A held Enter never launches").
 /// Why: the auto-repeat of the Enter that took a row would otherwise land on the emptied box and launch the setup
 /// the user was still building.
 #[gpui::test]
@@ -720,8 +721,8 @@ fn custom_from_search_moves_focus_to_its_flags(cx: &mut TestAppContext) {
 
 /// Restart with refuses a row that would change what it holds, even one naming the current value, and says why above
 /// the box in the old words; the box keeps its text and the draft is unchanged. Rows it does not hold still apply.
-/// Why: SPEC.md, "Restart with": "Search results and recent setups that set a held field are still refused even when
-/// they name its current value".
+/// Why: R-THAT6: "search results and recent setups that set a held field never apply, even when they name its current
+/// value".
 #[gpui::test]
 fn restart_with_refuses_a_held_field_and_says_why(cx: &mut TestAppContext) {
     let mut source = super::draft_tests::session(codex(None, None, None));
@@ -776,8 +777,9 @@ fn restart_with_refuses_a_held_field_and_says_why(cx: &mut TestAppContext) {
     );
 }
 
-/// Clone and Replace with start focus in the search box too; only Restart with starts on Cancel. Why: SPEC.md,
-/// "Ordinary launches still start focus on search", and the old Clone and Replace with tests typed into search first.
+/// Clone and Replace with start focus in the search box too; only Restart with starts on Cancel. Why: R-E3V4R, "New,
+/// Clone and Replace with open in the command field, Restart with on Cancel", and the old Clone and Replace with tests
+/// typed into search first.
 #[gpui::test]
 fn clone_and_replace_with_start_focus_in_the_search_box(cx: &mut TestAppContext) {
     let source = super::draft_tests::session(codex(None, None, None));
@@ -1109,11 +1111,11 @@ fn launcher_with_these_templates(
     (helm, window)
 }
 
-/// SPEC.md, "Creation": "`tl:name` in the search box offers templates by name, and accepting one applies it", and
-/// applying keeps the launch kind unless the template sets one. Taking the row is the keyboard path to a template's
-/// edits, so it must make them exactly as applying elsewhere does. Specified: with New open and its catalog read,
-/// `tl:partial` offers "Template: partial", and Enter puts its folder in the draft, keeps the Agent tab and empties the
-/// box; `tl:go` and Enter then switch to the Command tab with the command `true`, the template's own launch kind.
+/// R-5D77E: "`tl:name` in launcher search offers templates by name; accepting one applies it", and (R-GV6GH) applying
+/// keeps the launch kind unless the template sets one. Taking the row is the keyboard path to a template's edits, so it
+/// must make them exactly as applying elsewhere does. Specified: with New open and its catalog read, `tl:partial`
+/// offers "Template: partial", and Enter puts its folder in the draft, keeps the Agent tab and empties the box; `tl:go`
+/// and Enter then switch to the Command tab with the command `true`, the template's own launch kind.
 #[gpui::test]
 fn a_tl_row_applies_its_template_and_keeps_the_launch_kind(cx: &mut TestAppContext) {
     let (mut helm, cx) = new_launcher_with_templates(cx, None);
@@ -1486,10 +1488,10 @@ fn a_tl_row_that_escalates_raises_the_banner(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md: a template that does not apply "is refused with a message naming the field, and nothing from it is
-/// applied", and the launcher says so beneath its command field. Applying part of it would leave a draft the user did
-/// not ask for. Specified: `tl:nowhere` and Enter leave the folder `~` and show the refusal, naming `nowhere`, in the
-/// launcher's note, drawn below the field.
+/// R-94924: a template that does not apply "is refused naming the field and applies nothing", and the launcher says so
+/// beneath its command field. Applying part of it would leave a draft the user did not ask for. Specified: `tl:nowhere`
+/// and Enter leave the folder `~` and show the refusal, naming `nowhere`, in the launcher's note, drawn below the
+/// field.
 #[gpui::test]
 fn a_refused_tl_row_changes_nothing_and_says_why_below_the_field(cx: &mut TestAppContext) {
     let (mut helm, cx) = new_launcher_with_templates(cx, None);
@@ -1566,8 +1568,8 @@ fn a_tl_row_waiting_for_the_catalog_refuses_when_the_templates_become_unavailabl
     );
 }
 
-/// SPEC.md: a template list that cannot be read is "a reason shown in the results area", in the old launcher's words.
-/// Saying "No template matches" instead would tell the user their templates are gone. Specified: with the helm's
+/// R-PZ31S: for a template list that cannot be read, "the reason shows in the results area", in the old launcher's
+/// words. Saying "No template matches" instead would tell the user their templates are gone. Specified: with the helm's
 /// templates unavailable ("busy"), `tl:` shows "Couldn't load templates: busy" in the results and offers no row.
 #[gpui::test]
 fn unavailable_templates_are_the_reason_in_the_results(cx: &mut TestAppContext) {
@@ -1599,9 +1601,9 @@ fn saved_folder(path: &str) -> serde_json::Value {
 
 /// A recent setup taken from search fills the draft as a click on the strip's row does (its choices, its folder, the
 /// Agent tab), empties the box and keeps focus there, and launches nothing, from Enter either. Why: the old search's
-/// Recent row only filled; SPEC.md's "Enter on a focused row launches" is the strip's row, which has focus, not a
-/// search row picked from the box (old `sidebar.spec.ts` composer search recents, and `apply_search_result`'s Recent
-/// arm).
+/// Recent row only filled; R-Q6GC6's "Enter on its highlight from the empty field launches" is the strip's row, which
+/// has focus, not a search row picked from the box (old `sidebar.spec.ts` composer search recents, and
+/// `apply_search_result`'s Recent arm).
 #[gpui::test]
 fn a_recent_setup_from_search_fills_and_launches_nothing(cx: &mut TestAppContext) {
     // The launcher starts at home, so only taking the setup can put the folder in `/tmp`.
@@ -1639,7 +1641,7 @@ fn a_recent_setup_from_search_fills_and_launches_nothing(cx: &mut TestAppContext
 
 /// A saved folder taken from search becomes the folder, and the field shows it (that the folder list then stops
 /// filtering is `folder_list_tests::a_path_from_search_does_not_filter_the_next_list`, through the same arm). Why:
-/// SPEC.md, "Creation": the launch-composer search matches "folders and recent setups", and "Folder search uses that
+/// R-EYQVX: the launch-composer search matches "folders and recent setups", and R-BMT37: "Folder search uses the
 /// bounded history".
 #[gpui::test]
 fn a_saved_folder_from_search_sets_the_folder(cx: &mut TestAppContext) {
@@ -1680,8 +1682,8 @@ fn a_past_model_from_search_chooses_its_agent_type(cx: &mut TestAppContext) {
 
 /// Restart with refuses a recent setup and a saved folder from search with the destination's words, and so does Replace
 /// with, which holds the source's folder too. A setup with a retired container choice is refused above the box
-/// with the shared reason. Why: SPEC.md, "Restart with": "Search results and recent setups that set a held field are
-/// still refused", and a container setup supports Delete only (old `retired_recent_is_refused_without_changing_the_draft`).
+/// with the shared reason. Why: R-THAT6: "search results and recent setups that set a held field never apply", and a
+/// container setup supports Delete only (old `retired_recent_is_refused_without_changing_the_draft`).
 #[gpui::test]
 fn history_rows_are_refused_where_they_cannot_apply(cx: &mut TestAppContext) {
     let mut answer = history(vec![launched(

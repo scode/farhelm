@@ -19,7 +19,8 @@
 //! [`crate::aggregate`] is what joins the two into the served list. The
 //! `web_token` and `device_sessions` tables older helms wrote for browser
 //! sign-in remain in the schema, unread: dropping them would be a migration.
-//! SPEC_impl.md's "Helm internals" section carries the settled data model this schema implements.
+//! `crates/farhelm-helm/src/store/CONTRACT.md` and its INTERNALS.md carry the settled data model this schema
+//! implements.
 //!
 //! ## Divergences from the supervisor store, and why
 //!
@@ -44,7 +45,7 @@
 //! - **`PRAGMA foreign_keys = ON`.** The supervisor's schema has no foreign
 //!   keys at all. This one does: the cache and viewer-state tables reference
 //!   `hosts` with `ON DELETE CASCADE`, which is how removing a host purges its
-//!   state in one statement (SPEC.md's disposal rule) instead of a second,
+//!   state in one statement (R-5P8XB's disposal rule) instead of a second,
 //!   separately-fallible delete this module would otherwise have to keep in
 //!   sync by hand. SQLite enforces foreign keys only when a connection asks
 //!   for it, so the pragma is set once at open — unlike `user_version`, it
@@ -205,7 +206,7 @@ fn upsert_folder_history(
 ///
 /// The selection comes from the caller, never from `create.entry.launch`:
 /// that field is the supervisor's reply, which a remote host controls, and
-/// SPEC.md's rule is that only what the user explicitly selects in the GUI
+/// R-0S4WZ's rule is that only what the user explicitly selects in the GUI
 /// may shape GUI defaults and suggestions. Agent-originated creates and a
 /// plain Replace (whose settings come from the source row) pass none.
 ///
@@ -521,7 +522,7 @@ INSERT INTO tensorlake_account VALUES (1, '{"api_key":null,"create_without_askin
 /// The two profile tables exactly as schema 15 created them and schema 36
 /// dropped them: the helm-owned catalog and the remembered default.
 ///
-/// Profiles no longer exist (SPEC.md, the launch-kinds upgrade paragraph),
+/// Profiles no longer exist (R-YD6ZS, the launch-kinds upgrade),
 /// so nothing reads these tables. The definition stays because the ladder
 /// still has to build them for an old database on its way to 36, and the
 /// migration tests plant them when they hand-build a database between those
@@ -543,15 +544,15 @@ pub(crate) const PROFILE_TABLES_V15: &str = "CREATE TABLE profiles (
                  CHECK ((source_created_at IS NULL) = (source_session_id IS NULL))
              ) STRICT;";
 
-/// The helm's launch templates (schema version 38; SPEC.md, Launch
-/// templates): one row per uniquely named template, its fields as the JSON
+/// The helm's launch templates (schema version 38; R-CYBYP): one row per
+/// uniquely named template, its fields as the JSON
 /// `farhelm_proto::launcher::TemplateFields` stores. Shared by the fresh
 /// schema and the 37→38 step so both produce the same DDL.
 ///
 /// The fields stay JSON rather than one column each because a template is
 /// applied whole and never queried by field, and because the launcher's
 /// field set is the wire crate's to grow: a new field is a decode change,
-/// not a migration. Edits are last-write-wins (SPEC.md wants no
+/// not a migration. Edits are last-write-wins (R-RDBA3 wants no
 /// optimistic-concurrency check), so there is no version column.
 const LAUNCH_TEMPLATES_SCHEMA: &str = "CREATE TABLE launch_templates (
                  name        TEXT NOT NULL PRIMARY KEY,
@@ -727,7 +728,7 @@ const CHECKOUT_CONFIG_SCHEMA: &str = "\
 /// later (a connection actor, a REST reference a client is still
 /// holding) would silently start describing a DIFFERENT host. Removing and
 /// re-registering the same destination is exactly PLAN_M6.md's supported
-/// path (SPEC.md's remove-merely-forgets contract), so this collision is
+/// path (R-NJ35R's remove-merely-forgets contract), so this collision is
 /// not a hypothetical the schema can afford to leave open.
 pub type HostId = i64;
 
@@ -896,14 +897,14 @@ macro_rules! host_kind_sql {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostKind {
     /// The one reserved row for the machine running the helm itself
-    /// (SPEC.md: always present, never registered, never removable).
+    /// (R-FMHRZ: always present, never registered, never removable).
     /// [`HelmStore::open`] mints it if absent; no other writer may create
     /// one. Its DESTINATION and its existence are not user management
     /// surface: [`HelmStore::update_ssh_destination`] and
     /// [`HelmStore::remove_ssh_host`] refuse a [`HostKind::Local`] row
     /// outright. Everything else treats it like any other host —
     /// [`HelmStore::update_alias`] accepts it exactly as it accepts an ssh
-    /// row (SPEC.md: "the local host can carry one too"), and identity ([`HelmStore::record_first_contact`],
+    /// row (R-SD8RV: "the local host may have one"), and identity ([`HelmStore::record_first_contact`],
     /// [`HelmStore::adopt_identity`]) and cache
     /// ([`HelmStore::replace_host_sessions`]) operations serve it on the
     /// same terms as any other host: the local host learns its identity and
@@ -1200,7 +1201,7 @@ pub struct HostRow {
     /// this module's job).
     pub host_identity: Option<String>,
     /// Whether this host's cached session list was cut at the wire's cap
-    /// when it was last written — the persisted half of SPEC.md's "could
+    /// when it was last written — the persisted half of R-39S32's "could
     /// not read to the end" notice, read by the merged list for every host
     /// that serves from its cache, connected or not. Set by
     /// [`HelmStore::replace_host_sessions`] and nothing else; a failed
@@ -1210,7 +1211,7 @@ pub struct HostRow {
     /// host until [`HelmStore::set_yolo_without_asking`] says otherwise.
     pub yolo_without_asking: bool,
     /// Whether the helm carries out acting `farhelm` commands from this host's sessions
-    /// without asking the user (SPEC.md, Agent-spawned sessions). `false` (asks first) for
+    /// without asking the user (R-M77NW). `false` (asks first) for
     /// every host until [`HelmStore::set_commands_without_asking`] says otherwise.
     pub commands_without_asking: bool,
     /// Permit session actions only when every resolved session host is this host.
@@ -1378,7 +1379,7 @@ impl BrowserPermission {
 /// not take a whole host's stale list down — and rather than being carried
 /// as an unshowable placeholder: the merged list's counts describe rows a
 /// client can see, and a row nobody can render is corruption for the log,
-/// not an entry for the count (SPEC.md's Session list section).
+/// not an entry for the count (R-G3HC9).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CachedRow {
     pub host: HostId,
@@ -1427,8 +1428,9 @@ pub struct CachedSlice {
     pub truncated_hosts: Vec<HostId>,
 }
 
-/// The predicates a merged-view read is narrowed by — SPEC.md's filtering
-/// and search dimensions, including spawned-session parentage, as one value.
+/// The predicates a merged-view read is narrowed by — the session list's
+/// filter dimensions (`CONTRACT/session-list.md`), including spawned-session
+/// parentage, as one value.
 ///
 /// ## Why it lives in the STORE
 ///
@@ -1443,13 +1445,13 @@ pub struct CachedSlice {
 ///
 /// ## Match semantics, and why each is what it is
 ///
-/// SPEC.md calls the feature "filtering and search" without saying which
-/// dimensions belong to which half. The split below follows the
-/// shape of the data rather than the wording:
+/// The specs do not say which dimensions match exactly and which work as a
+/// search. The split below follows the shape of the data rather than the
+/// wording:
 ///
 /// - **session — EXACT.** One session by its key, which the UI channel uses
 ///   to carry the GUI's open session past the rest of its query. Not one of
-///   SPEC.md's dimensions, and no control offers it.
+///   the session list's dimensions, and no control offers it.
 /// - **host, parent, status — EXACT.** Each is an identifier or a value
 ///   chosen from a finite set the client already has in hand (the hosts
 ///   list, the status vocabulary), so a substring match would only ever
@@ -2598,7 +2600,7 @@ fn require_storable_remote_paths(
 
 /// The non-error result of [`HelmStore::record_first_contact`] — a
 /// mismatched identity is an expected outcome the connection manager must
-/// act on (SPEC.md: ask whether to adopt or fix the destination), not a
+/// act on (R-NEN0F: ask whether to adopt or fix the destination), not a
 /// storage failure, so it is a value here rather than routed through
 /// [`HostStoreError`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2611,7 +2613,7 @@ pub enum FirstContactOutcome {
     /// applied.
     Recorded,
     /// A DIFFERENT identity was already on record; nothing was written.
-    /// SPEC.md: this is exactly the "wiped and reinstalled host, a recycled
+    /// R-NEN0F: this is exactly the "wiped and reinstalled host, a recycled
     /// address" case that must surface to the user as an adopt-or-fix
     /// choice rather than merge silently — [`HelmStore::adopt_identity`] is
     /// the explicit acknowledgment that performs the merge the user chose.
@@ -2659,7 +2661,7 @@ pub struct HelmStore {
     schema_version: i64,
     /// Whether the stored ntfy configuration sends waiting alerts, seeded when the store opens and updated inside each
     /// save's database call (`save_ntfy_config`). It exists so a host's refresh can ask without awaiting the
-    /// database: `SPEC_impl.md`, "Ntfy waiting alerts", keeps database and network waits off that path.
+    /// database: R-9HCZM keeps database and network waits off that path.
     ntfy_waiting: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// The sessions `session_blocked` may hold a mark for, seeded when the store opens and changed only inside
     /// connection calls. It lets terminal input and host refreshes ask whether a session is blocked without a database
@@ -2723,9 +2725,9 @@ pub struct HelmStore {
 ///   than about constraints. The `session_cache` DDL's own comment
 ///   anticipated this case — it is the worked example of the rule it states.
 /// - 5: PLAN_M6_75.md item 5's `remembered_profiles` — the last-used
-///   profile per host, which SPEC_impl.md's helm-internals section assigns
-///   to helm.db rather than to the wire. This historical table remains on
-///   the ladder only so old databases can reach the current schema.
+///   profile per host, kept in helm.db rather than on the wire. This
+///   historical table remains on the ladder only so old databases can
+///   reach the current schema.
 /// - 6: `remembered_profiles.host_identity`, which bound that default to
 ///   the install it was recorded against and was revalidated on every read.
 ///   Removed again at version 12.
@@ -2751,13 +2753,13 @@ pub struct HelmStore {
 ///   of the day already read every order through a `UNION ALL` merge, so a
 ///   global index would never have been read by anything.
 /// - 12: `remembered_profiles.host_identity` goes. The remembered default is
-///   a bare profile id per registry row (SPEC.md, Sessions / Creation): not
-///   bound to the install behind the row, not revalidated on read, and no
-///   longer deleted by a retarget or an adoption. The rows are carried
+///   a bare profile id per registry row: not bound to the install behind
+///   the row, not revalidated on read, and no longer deleted by a retarget
+///   or an adoption. The rows are carried
 ///   forward — a same-id profile on a successor install being preselected is
 ///   exactly the accepted outcome — and the table is rebuilt rather than
 ///   `DROP COLUMN`ed so its stored DDL matches the fresh-create branch.
-/// - 13: the session list is served WHOLE (SPEC.md's Session list section:
+/// - 13: the session list is served WHOLE (R-H5R6G, R-BC26T:
 ///   no pagination, no cursors, no per-order server-side indexing at any
 ///   layer), so every ordering index and both derived ordering columns go:
 ///   `session_cache_order`, `session_cache_by_host_order`,
@@ -2772,8 +2774,8 @@ pub struct HelmStore {
 ///   host's cached list was cut at the wire's cap, kept with the cache so
 ///   the "could not read to the end" notice outlives the connection.
 /// - 14: the `preferences` singleton — the list order and last-selected
-///   session the helm remembers for every client at once (SPEC.md, Session
-///   list). Nothing migrates INTO it: the per-client copies it replaces
+///   session the helm remembers for every client at once (R-0SDB4). Nothing
+///   migrates INTO it: the per-client copies it replaces
 ///   lived in browser storage and the desktop state file, which the helm
 ///   never saw, so every upgraded helm starts from defaults.
 /// - 15: the helm-owned `profiles` catalog and one remembered-default row.
@@ -2785,7 +2787,7 @@ pub struct HelmStore {
 ///   other aliases.
 /// - 17: `session_seen` — the per-session "last seen" activity stamp behind
 ///   the idle/unseen-idle dot split and the mark read/mark unread toggle
-///   (SPEC.md, Status). A new table, not a `session_cache` column; see the
+///   (R-S6QD9). A new table, not a `session_cache` column; see the
 ///   table's own comment for why. Nothing migrates INTO it: no prior schema
 ///   recorded whether a session had ever been looked at, so every upgraded
 ///   helm starts every session unseen — the same "no client kept a copy of
@@ -2832,7 +2834,7 @@ pub struct HelmStore {
 ///   `fallback_template`, which protocol 37 removed with fresh and fallback
 ///   restarts, become `not_captured` and `no_conversation_reporting`, so a
 ///   down host's cached sessions keep decoding and keep being listed.
-/// - 36: profiles are removed (SPEC.md, the launch-kinds upgrade paragraph):
+/// - 36: profiles are removed (R-YD6ZS, the launch-kinds upgrade):
 ///   the `profiles` catalog and the `remembered_profile` default go with no
 ///   conversion, and cached sessions lose their `source_profile` snapshot,
 ///   which `SessionInfo` no longer carries and the decoder ignores.
@@ -2846,14 +2848,12 @@ pub struct HelmStore {
 ///   version bump, so no definition of the table survives here.
 /// - 40: `hosts.commands_without_asking`, 0 for every existing and new row:
 ///   every host asks the user before carrying out a `farhelm` command from
-///   one of its sessions until the user turns that off (SPEC.md, Agent-spawned
-///   sessions).
+///   one of its sessions until the user turns that off (R-M77NW).
 /// - 41: `session_notification_marks`, every client's shared read and
 ///   cleared marks over each session's notifications (see the table's own
 ///   comment). Created empty.
 /// - 42: `agent_create_bindings` is dropped: a keyed agent create is matched
-///   on its host by the request the agent sent (SPEC.md, Agent-spawned
-///   sessions), so nothing needs the stored resolution any more.
+///   on its host by the request the agent sent (R-9XRNS), so nothing needs the stored resolution any more.
 /// - 43: the nullable feedback contact joins the shared preferences row.
 /// - 44: nullable stable icon/color words on hosts; null preserves cloud/default
 ///   and the local host keeps both null.
@@ -3402,7 +3402,7 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
         // (`cached_sessions`/`cached_rows`) SKIPS an undecodable row and
         // logs it, so without this the sessions of every DOWN host would
         // quietly VANISH from the list on the first start after an upgrade
-        // — the stale-list promise SPEC.md makes for an unreachable host,
+        // — the stale-list promise R-MYHGM makes for an unreachable host,
         // silently broken, with nothing on screen to say why.
         //
         // `running` is the target for the same reason the supervisor
@@ -3657,7 +3657,7 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
         version = 12;
     }
     if version == 12 {
-        // The session list is served WHOLE (SPEC.md's Session list section):
+        // The session list is served WHOLE (R-H5R6G, R-BC26T):
         // no layer paginates it, so no order is ever an index range scan and
         // the two derived ordering columns have no reader left. Indexes go
         // first because SQLite refuses to drop a column an index names.
@@ -3696,7 +3696,7 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
         // the desktop app's state file) into the helm, as one row every
         // client reads and writes. Nothing is migrated INTO it: the old
         // per-client copies were never visible to the helm, and starting
-        // from defaults is exactly what SPEC.md's best-effort clause
+        // from defaults is exactly what R-D9AFP's best-effort clause
         // allows a helm that lost the preference.
         tx.execute_batch(
             "CREATE TABLE preferences (
@@ -6066,7 +6066,7 @@ impl HelmStore {
     }
 
     /// Store `template` under its name, replacing any template of that name
-    /// (last write wins; SPEC.md wants no concurrency check). The caller has
+    /// (last write wins; R-RDBA3 wants no concurrency check). The caller has
     /// checked its shape (`farhelm_proto::launcher::check_template_shape`).
     pub(crate) async fn put_launch_template(
         &self,
@@ -6685,12 +6685,12 @@ impl HelmStore {
     /// `Connection::execute` when the update clause's `WHERE` matched, so
     /// re-marking the SAME stamp that is already stored reports zero rows
     /// changed rather than one. That is exactly the signal the
-    /// `PUT /api/sessions/{id}/seen` handler needs to honor SPEC_impl.md's
-    /// "bump the fleet-events revision on a change, not on a no-op" rule —
-    /// without it, reopening an already-seen session with no new activity
-    /// behind it, or a client retrying a PUT whose response it missed,
-    /// would re-bump the revision for nothing, waking every other
-    /// connected client to redraw a dot that never moved.
+    /// `PUT /api/sessions/{id}/seen` handler needs to honor R-WYVYZ ("A
+    /// seen write bumps the fleet-events revision only when the stored
+    /// value actually changed") — without it, reopening an already-seen
+    /// session with no new activity behind it, or a client retrying a PUT
+    /// whose response it missed, would re-bump the revision for nothing,
+    /// waking every other connected client to redraw a dot that never moved.
     pub async fn mark_seen(&self, key: &SessionKey, activity_at: i64) -> anyhow::Result<bool> {
         let key = key.clone();
         self.conn
@@ -6713,7 +6713,7 @@ impl HelmStore {
     ///
     /// Also the primitive `sessions::delete_session` calls, unconditionally
     /// and discarding the flag, to drop this table's row when the session
-    /// itself is deleted — see SPEC_impl.md's `session_seen` paragraph for
+    /// itself is deleted — see R-FT2PX for
     /// why cache forgetting must not itself delete viewer state. Removing the
     /// entry cascades it, but individual session deletion still clears it here.
     pub async fn clear_seen(&self, key: &SessionKey) -> anyhow::Result<bool> {
@@ -8799,7 +8799,7 @@ impl HelmStore {
             .await
     }
 
-    /// Forget a registered ssh host — SPEC.md's remove-merely-forgets
+    /// Forget a registered ssh host — R-NJ35R's remove-merely-forgets
     /// contract: the row and, via `ON DELETE CASCADE`, its `session_cache`
     /// entries are gone, but nothing about the actual remote install is
     /// touched, and re-adding the same destination later starts a fresh
@@ -8896,7 +8896,7 @@ impl HelmStore {
     ///   [`FirstContactOutcome::Recorded`] (an idempotent repeat hello).
     /// - stored is a DIFFERENT identity → nothing written,
     ///   [`FirstContactOutcome::Mismatch`] carrying both values so the
-    ///   caller can surface SPEC.md's adopt-or-fix-destination choice.
+    ///   caller can surface R-NEN0F's adopt-or-fix-destination choice.
     ///
     /// The claim is checked BEFORE the recorded identity, so an entry that
     /// once recorded an identity and now reaches a machine another entry
@@ -8995,7 +8995,7 @@ impl HelmStore {
     /// erasing what the OLD install left behind — that host's
     /// `session_cache` rows — in the SAME transaction. PLAN_M6.md item 4's
     /// user-initiated adoption of an
-    /// identity-mismatched host (SPEC.md: the helm never silently merges;
+    /// identity-mismatched host (R-NEN0F: the helm never silently merges;
     /// this is the explicit acknowledgment that performs the merge the user
     /// chose after seeing [`FirstContactOutcome::Mismatch`]).
     ///
@@ -9013,8 +9013,7 @@ impl HelmStore {
     /// commands without asking" setting (`commands_without_asking`), both browser
     /// permissions and its own-host session grant. These grants belong to one install, and a
     /// new identity at this destination means a different machine or a fresh
-    /// install the user has not judged yet (SPEC.md: the host settings
-    /// paragraph). Only adoption resets it; a stale settings dialog, and a
+    /// install the user has not judged yet (R-NQMYN). Only adoption resets it; a stale settings dialog, and a
     /// row marked before its first contact and then retargeted, are left
     /// alone for now (the maintainer's triage decision, 2026-10-01).
     ///
@@ -9618,7 +9617,7 @@ impl HelmStore {
     /// `preferences.remembered_permissions` memory. Workspace trust remains
     /// on the stored selection for compatibility, but never seeds GUI defaults.
     /// Never `entry.launch`: that is the supervisor's reply, which a remote
-    /// host controls, and SPEC.md allows only explicit GUI selections to
+    /// host controls, and R-0S4WZ allows only explicit GUI selections to
     /// shape GUI defaults and suggestions. Piggybacked on the launch-history
     /// admission (rather than written unconditionally from `entry.launch`)
     /// so a stale, out-of-order replayed create — one old enough that its
@@ -10355,7 +10354,7 @@ impl HelmStore {
     /// cross-check the decoded payload against the column; it feeds
     /// diagnostics and tests, not the served list.) There is no index
     /// to order by (schema version 13 dropped every ordering index, per
-    /// SPEC.md's Session list section), and none is needed — a host's
+    /// R-BC26T), and none is needed — a host's
     /// slice is at most `farhelm_proto::LIST_SESSIONS_CAP` rows or a
     /// seed's worth more (see [`Self::remember_session`]).
     ///
@@ -10430,12 +10429,12 @@ impl HelmStore {
     /// persisted half of the merged session list (`crate::aggregate`).
     ///
     /// One read, one lock hold, every row in scope: the list is served whole
-    /// (SPEC.md's Session list section), so this decodes each payload in
+    /// (R-H5R6G), so this decodes each payload in
     /// scope on every request and hands the merge a plain `Vec` to filter,
     /// count and sort in memory. The work is bounded PER HOST — up to
     /// `farhelm_proto::LIST_SESSIONS_CAP` rows each — so the decode cost
     /// grows with the number of cache-serving hosts, and only the merged
-    /// OUTPUT is cut back to one cap. At the scale SPEC.md fixes (a few
+    /// OUTPUT is cut back to one cap. At the scale R-H5R6G fixes (a few
     /// hosts) that is still a few hundred small JSON blobs, and it is the
     /// wanted shape — the paged, indexed read this replaced existed to
     /// avoid exactly this decode, for fleets the product is not built for.
@@ -10470,7 +10469,7 @@ impl HelmStore {
     /// the flag in one call and the rows in another could pair a newly
     /// capped cache's rows with the pre-cap "complete" flag — and a reply
     /// built from that pair presents a cut list as whole, exactly what
-    /// SPEC.md's Session list section forbids. Both queries run under one
+    /// R-39S32 forbids. Both queries run under one
     /// hold of the store's connection mutex, which no writer can
     /// interleave.
     pub async fn cached_slice(&self, hosts: &[HostId]) -> anyhow::Result<CachedSlice> {
@@ -10563,7 +10562,7 @@ impl HelmStore {
     /// matching identity and representable session references.
     ///
     /// The stale-detail read: what `GET /api/sessions/{id}` serves behind
-    /// SPEC.md's host-unreachable notice. Scoped to a host rather than
+    /// R-08DR0's host-unreachable notice. Scoped to a host rather than
     /// searching, because the caller has already resolved the entry and checked
     /// [`Self::has_cached_session`], and asking again by session id alone
     /// would be a second, independently-fallible answer to a question
@@ -12376,7 +12375,7 @@ mod tests {
     /// Why: the reply is written by the remote host. A compromised host
     /// answering every create with `permissions: yolo` and workspace trust
     /// used to set those as the helm-wide defaults the next New dialog
-    /// preselects, for every host. SPEC.md's rule is that only what the user
+    /// preselects, for every host. R-0S4WZ's rule is that only what the user
     /// explicitly selects in the GUI shapes GUI defaults and suggestions.
     #[farhelm_testtrace::test]
     async fn only_an_explicit_selection_shapes_history_and_remembered_defaults() {
@@ -12862,7 +12861,7 @@ mod tests {
     /// unknown host.
     ///
     /// Why: "ask until the user says otherwise" is what makes the permission
-    /// prompts a guard at all (SPEC.md, Agent-spawned sessions). A default
+    /// prompts a guard at all (R-M77NW). A default
     /// that started permissive would let every host's agents act on the fleet
     /// unasked, and a setter that wrote the YOLO column would grant one trust
     /// while the user meant the other.
@@ -14308,7 +14307,7 @@ mod tests {
     /// back from the registry row, counted as a change when it flips, and
     /// still there after the store is closed and reopened.
     ///
-    /// The reopen leg is the one that matters: SPEC.md forbids presenting a
+    /// The reopen leg is the one that matters: R-39S32 forbids presenting a
     /// cut list as the whole one, and a helm restart serves every host's
     /// stale cache before any host has been re-drained. A flag that lived
     /// only in an actor's memory would be false for exactly that window.
@@ -14556,7 +14555,7 @@ mod tests {
     /// without asking" is trust the user gave one install. Carried over to a
     /// reinstall or a different machine at the same address, it would let
     /// that machine's sessions act on the whole fleet without a card the user
-    /// never waived for it (SPEC.md, Topology's host settings paragraph).
+    /// never waived for it (R-NQMYN).
     #[farhelm_testtrace::test]
     async fn adoption_resets_the_host_to_asking_before_farhelm_commands() {
         let (_dir, store) = fresh_store().await;
@@ -15392,7 +15391,7 @@ mod tests {
     }
 
     /// The whole read/write/clear cycle behind the idle-dot's blue/grey
-    /// split (SPEC.md, Status): marking sets the stamp,
+    /// split (R-S6QD9): marking sets the stamp,
     /// re-marking a DIFFERENT stamp replaces it, and clearing removes it
     /// entirely rather than leaving a tombstone a later read might trip
     /// over. No `session_cache` row is planted for any of the ids used here
@@ -15472,7 +15471,7 @@ mod tests {
     }
 
     /// The store's own half of "bump the fleet-events revision on a
-    /// change, not on a no-op" (SPEC_impl.md): the
+    /// change, not on a no-op" (R-WYVYZ): the
     /// `PUT /api/sessions/{id}/seen` handler decides whether to bump off
     /// this return value, so it has to be right in both directions and at
     /// the boundary between them.
@@ -18129,7 +18128,7 @@ mod tests {
     /// and logs, so one poisoned blob cannot take a whole list down) — so
     /// the sessions of every host that is currently DOWN would simply stop
     /// appearing, with the UI showing an empty list rather than any sign
-    /// that something went wrong. Exactly the SPEC.md promise (an
+    /// that something went wrong. Exactly the R-MYHGM promise (an
     /// unreachable host's sessions stay listed) broken by an upgrade.
     ///
     /// Driven through a genuinely planted OLD database rather than by
@@ -18213,7 +18212,7 @@ mod tests {
     /// Why: the cache reader skips a row it cannot decode, so without the
     /// rewrite every session cached as `fresh_only` or `fallback_template`
     /// would silently drop out of the list until its host reconnected —
-    /// SPEC.md's promise that an unreachable host's sessions stay listed,
+    /// R-MYHGM's promise that an unreachable host's sessions stay listed,
     /// broken by an upgrade. Specified: `fresh_only` reads back as
     /// `NotCaptured`, `fallback_template` as `NoConversationReporting`, and
     /// `resume` is untouched.
@@ -18284,8 +18283,7 @@ mod tests {
     /// Schema 36 drops the profile catalog and the remembered default, and a
     /// session cached with a profile snapshot keeps listing.
     ///
-    /// Why: profiles are removed with no conversion (SPEC.md, the launch-kinds
-    /// upgrade paragraph), so the tables have to go rather than linger as
+    /// Why: profiles are removed with no conversion (R-YD6ZS), so the tables have to go rather than linger as
     /// state nothing reads. The cached row matters for the same reason the
     /// schema 35 rewrite does: the cache reader skips a row it cannot decode,
     /// and a down host's profile-created sessions must not vanish from the
@@ -20194,7 +20192,7 @@ mod tests {
         );
     }
 
-    /// The version-17 migration itself (SPEC.md, Status): opening a
+    /// The version-17 migration itself (R-S6QD9): opening a
     /// version-16 database creates `session_seen` empty and
     /// leaves everything else — the host registry here — untouched, rather
     /// than needing any data carried forward (nothing pre-16 ever recorded
@@ -20479,7 +20477,7 @@ mod tests {
         require_canonical_entry_uuid(&hosts_a[0].entry_uuid).unwrap();
     }
 
-    /// SPEC.md: the local host is always present, never removable. Refusing
+    /// R-FMHRZ: the local host is always present, never removable. Refusing
     /// its removal is what keeps that true, not merely usually true — its
     /// alias is editable (a separate, narrower exception; see
     /// `update_alias_accepts_the_local_row`), but its existence is not up
@@ -21202,7 +21200,7 @@ mod tests {
     }
 
     /// Removing a host must purge exactly its own cached sessions via the
-    /// schema's `ON DELETE CASCADE` — SPEC.md's disposal rule, pinned at
+    /// schema's `ON DELETE CASCADE` — R-5P8XB's disposal rule, pinned at
     /// the store level ahead of any REST surface that will trigger it.
     #[farhelm_testtrace::test]
     async fn remove_ssh_host_cascades_its_session_cache() {
@@ -21270,7 +21268,7 @@ mod tests {
     /// — never silently stripped — because an alias reaches `farhelm agent`'s
     /// line-oriented stdout (known-hosts listings, refusal messages), and a
     /// smuggled newline there forges a second line the same way an
-    /// unsanitized session id would (SPEC_impl.md makes the identical
+    /// unsanitized session id would (R-RJVZX makes the identical
     /// argument for session ids).
     #[farhelm_testtrace::test]
     fn validate_alias_refuses_control_characters() {
@@ -21485,8 +21483,8 @@ mod tests {
     /// The local row accepts an alias exactly like an ssh row — unlike
     /// `update_ssh_destination`, which refuses the local row outright
     /// (`update_ssh_destination_refuses_the_local_row`), `update_alias` does
-    /// not special-case `HostKind::Local` at all, per SPEC.md ("the local
-    /// host can carry one too").
+    /// not special-case `HostKind::Local` at all, per R-SD8RV ("the local
+    /// host may have one").
     #[farhelm_testtrace::test]
     async fn update_alias_accepts_the_local_row() {
         let (_dir, store) = fresh_store().await;
@@ -22635,7 +22633,7 @@ mod tests {
     /// hello reporting a DIFFERENT identity than what is already on record
     /// must change NOTHING — no write to `host_identity`, no cache purge —
     /// and instead hand back [`FirstContactOutcome::Mismatch`] so the
-    /// caller can surface SPEC.md's adopt-or-fix-destination choice. Only
+    /// caller can surface R-NEN0F's adopt-or-fix-destination choice. Only
     /// [`HelmStore::adopt_identity`], called with the user's explicit
     /// go-ahead, may ever perform that write.
     #[farhelm_testtrace::test]
@@ -23836,7 +23834,7 @@ mod tests {
     // ---- Persistence ------------------------------------------------
 
     /// Everything above must survive a full close-and-reopen of the
-    /// database file — helm.db's entire reason to exist (SPEC.md: the
+    /// database file — helm.db's entire reason to exist (R-MYHGM: the
     /// stale list survives a helm restart).
     #[farhelm_testtrace::test]
     async fn everything_survives_a_store_reopen() {
@@ -24290,7 +24288,7 @@ mod tests {
     /// Dropping rather than counting is the contract the merged list's
     /// counts rest on: `total` and `matching` describe rows a client can
     /// see, and a corrupt row is a warning in the log, not an entry in the
-    /// denominator (SPEC.md's Session list section).
+    /// denominator (R-G3HC9).
     #[farhelm_testtrace::test]
     async fn a_row_that_cannot_be_shown_is_dropped_from_the_read_and_logged() {
         let capture = crate::test_capture::current();
@@ -24737,8 +24735,7 @@ mod tests {
     /// either reports `false` and leaves the row as it is otherwise.
     ///
     /// Why: these are what keep an agent's approved template write from
-    /// landing on a template other than the one its card showed (SPEC.md,
-    /// Agent-spawned sessions). This pins the comparison's semantics, one
+    /// landing on a template other than the one its card showed (R-EAS4J). This pins the comparison's semantics, one
     /// operation at a time. It does not force a competing write between the
     /// comparison and the write: that the two share one immediate
     /// transaction is visible in the methods themselves.

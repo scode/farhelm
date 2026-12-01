@@ -1,6 +1,6 @@
-//! The focus coordinator: the one owner of keyboard focus, implementing SPEC.md's "Keyboard focus".
+//! The focus coordinator: the one owner of keyboard focus, implementing `CONTRACT/keyboard-focus.md`.
 //!
-//! SPEC_impl.md, "Focus: the focus coordinator". Focus used to be decided one bug at a time, mostly in code that ran
+//! R-J71VR. Focus used to be decided one bug at a time, mostly in code that ran
 //! when something finished later. Here every focus move goes through this module, which holds the one exemption from
 //! the bans on GPUI's focus calls (`crates/gui/clippy.toml`); in GPUI a focus move also redraws the whole window and
 //! drops pending keystrokes, one more reason for one owner. What it owns:
@@ -9,7 +9,7 @@
 //!   motion and switching apps leave it alone. Key presses are counted where GPUI shows
 //!   every keystroke before any binding runs (the actions module's keystroke interceptor, which hands each key-down to
 //!   [`note_press`] before anything else): a key that a binding handles, Farhelm's own Tab and Escape or GPUI Kit's
-//!   editing keys in a text input, never reaches an ordinary key listener, and SPEC.md counts every key press. The same
+//!   editing keys in a text input, never reaches an ordinary key listener, and R-X3YRT counts every key press. The same
 //!   interceptor stops a repeat of a key press that closed a layer before any binding sees it, and it is not counted,
 //!   although focus has moved since ([`Closing`] says which presses repeat it). Enter goes through as ordinary input. Work
 //!   that finishes later takes a [`Mark`] when the user starts it and asks [`has_moved_on`] before it moves focus or
@@ -18,8 +18,8 @@
 //!   makes after the user acted, [`choose_terminal`], [`focus_control`] and [`focus_in_layer`], take the mark of that
 //!   action for the same reason. A fourth, [`move_within_control`], needs none and is the component layer's alone: it
 //!   carries focus inside the control whose arrow key is being handled (a radio group, for one).
-//! - **Home.** When nothing holds focus and no layer that holds focus is open, focus goes home, which SPEC.md's "Where
-//!   focus rests" defines: the selected session's terminal, New when there are no sessions, a stopped session's card
+//! - **Home.** When nothing holds focus and no layer that holds focus is open, focus goes home, which R-S0XCJ and the
+//!   rules after it define: the selected session's terminal, New when there are no sessions, a stopped session's card
 //!   when the selected session has stopped. The views that own those set it: [`set_home`] in general, and
 //!   [`choose_terminal`] when the user chooses a session (its terminal becomes home and takes focus). Only when none of
 //!   them is on screen does focus rest on the window's root view, which is not a tab stop, so a key press still starts
@@ -33,10 +33,10 @@
 //!   where it was before it opened, or home or a control its opener named instead ([`ReturnTo`]); when the focused
 //!   control disappears inside a dialog or menu, focus moves to the closest remaining control there (by the controls'
 //!   last drawn positions), and to the layer itself only when no control is left. A menu traps Tab like a dialog
-//!   (SPEC.md: "Inside a dialog or menu, focus stays inside"). A popover that never takes focus (a list floating under
+//!   (R-KR9GC: "Inside a dialog or menu focus stays inside"). A popover that never takes focus (a list floating under
 //!   the field the user types in) is not a layer for any of this: it traps nothing and gives nothing back, and while
 //!   only such a popover is open, focus moves on the page as if nothing were open ([`layers::focus_layer_open`]). A
-//!   popover that takes focus but lets Tab through (SPEC.md's tunnel list, [`layers::Popover::traps_tab`]) is a layer
+//!   popover that takes focus but lets Tab through (R-Z7T07's tunnel list, [`layers::Popover::traps_tab`]) is a layer
 //!   for all of it but the trap: Tab walks its controls as if they stood right after its toggle in the page, and on out
 //!   of it ([`walk_through`]), and the layer manager closes it once focus has left it.
 //!   Inside the topmost layer, the app moves focus to another control of the layer (because of the user's action
@@ -78,7 +78,7 @@
 //! - **Scrolling the focused control into view.** When the keyboard (Tab, Shift+Tab, a menu's arrows) or the app (a
 //!   layer returning focus, [`focus_control`], [`focus_in_layer`], the recovery when a focused control vanishes) moves
 //!   focus onto a control inside a scrolling container, the container scrolls the least distance that shows the whole
-//!   control, as a browser's scroll-into-view does: SPEC.md's "Reaching everything by keyboard" means little if Tab
+//!   control, as a browser's scroll-into-view does: R-W4PPP means little if Tab
 //!   reaches a control the user cannot see. A container opts in by drawing through [`scroll_region`]; every one around
 //!   the control scrolls as far as needed, innermost first, and only vertically. A pointer press that focuses a control
 //!   does not scroll (browsers do not either, and it would move what the user is clicking), and neither does pointer
@@ -93,9 +93,9 @@
 //!   update that shows it) has no position yet and is not scrolled to, and [`move_within_control`] scrolls nothing. A
 //!   move to another control of the open dialog goes through [`focus_in_layer`], which moves and scrolls only once a
 //!   frame has drawn the control, whether a result arrives later or the user's action there shows the control: the
-//!   launcher's Custom choice, for one, moves focus into the flags field it shows (SPEC.md). Nothing here scrolls to a
+//!   launcher's Custom choice, for one, moves focus into the flags field it shows (R-17G3N). Nothing here scrolls to a
 //!   layer's start below the fold (the select's list does it for itself, asking [`reveal_control`] for its start after
-//!   its first frame); SPEC.md's archive global confirmation, whose actions are brought into view when it opens, will
+//!   its first frame); R-SD38R's archive global confirmation, whose actions are brought into view when it opens, will
 //!   need it.
 //!
 //! NOTE: Agent approval cards (the layer manager's approval region, [`layers::install_approval_region`]) are the one
@@ -133,7 +133,7 @@ pub enum TabReach {
     /// Every focusable control, buttons included: Linux, and macOS with the system's Keyboard navigation setting on.
     EveryControl,
     /// Text fields and pop-ups only, skipping buttons: macOS with Keyboard navigation off, the system default there.
-    /// SPEC.md: "keyboard-only users reach buttons with Keyboard navigation or Option-Tab".
+    /// R-HHRNV: "Keyboard-only users reach buttons with the system's Keyboard navigation setting or Option-Tab".
     TextFieldsAndPopups,
 }
 
@@ -220,7 +220,7 @@ const CLOSING_REPEAT: Duration = Duration::from_millis(500);
 /// - A close after which a layer opens ([`enter_layer`]), such as a menu item opening its question: the new layer starts
 ///   where the next press is meant to go.
 /// - Tab or Shift+Tab out of a session header's caret menu ([`layers::close_on_tab`]), which closes the menu and
-///   returns focus to its caret: the key is navigation that happens to close the menu, and SPEC.md's caret rule means a
+///   returns focus to its caret: the key is navigation that happens to close the menu, and R-TB8SP's caret rule means a
 ///   second Tab to go on from the caret to the next control.
 ///
 /// Any other fresh key press or a click ends it.
@@ -508,7 +508,7 @@ fn state(window: &Window, cx: &App) -> Option<Entity<WindowFocus>> {
 }
 
 /// Set the window's home: where focus goes whenever nothing holds it and no layer that holds focus is open. The
-/// selected session's terminal is home (SPEC.md, "Where focus rests"); `None` leaves the window without one. If nothing
+/// selected session's terminal is home (R-S0XCJ); `None` leaves the window without one. If nothing
 /// holds focus now, it goes home at once if the frame on screen draws home, and otherwise once a frame does
 /// ([`settle_home`]); home never takes focus from a control that holds it.
 pub fn set_home(home: Option<&FocusHandle>, window: &mut Window, cx: &mut App) {
@@ -522,13 +522,13 @@ pub fn set_home(home: Option<&FocusHandle>, window: &mut Window, cx: &mut App) {
     }
 }
 
-/// The user chose a session, so its terminal `terminal` becomes home and takes focus (SPEC.md, "Where focus rests":
+/// The user chose a session, so its terminal `terminal` becomes home and takes focus (R-CAC7H:
 /// "Choosing a session, including the one already selected, focuses its terminal"), taking it from whatever control
 /// holds it, such as the session's row the user clicked.
 ///
 /// `chosen` is the mark taken when the user chose. A choice that completes later (the terminal finishing loading, an
 /// open the helm accepts after a reply) passes the mark from the moment of choosing; once the user has moved on since,
-/// the terminal only becomes home, and takes focus only if nothing holds it (SPEC.md: the session filter typed into
+/// the terminal only becomes home, and takes focus only if nothing holds it (R-QTNR6: the session filter typed into
 /// meanwhile keeps focus when the terminal arrives). With a layer that holds focus open the same holds, since focus never leaves the
 /// topmost dialog or menu for the page behind it: a dialog that chose a session (the quick switcher) closes itself
 /// first, or closing it returns focus to its opener rather than to the terminal.
@@ -723,7 +723,7 @@ pub(crate) fn move_within_control(
     }
 }
 
-/// Whether nothing holds focus in SPEC.md's sense: no element at all, or only the root view, which stands in for
+/// Whether nothing holds focus in R-S0XCJ's sense: no element at all, or only the root view, which stands in for
 /// "nothing" so that keys still reach Farhelm's bindings.
 fn holds_nothing(window: &Window, cx: &App) -> bool {
     match window.focused(cx) {
@@ -872,7 +872,7 @@ pub enum OnPress {
     /// wherever it was, including in the child. The trigger still follows the platform's button Tab order.
     KeepControl,
     /// An element that takes focus whenever it is pressed, with any mouse button and on every platform: a terminal,
-    /// which a click types into, a pop-up control, or a dialog whose empty space takes focus (the dialogs SPEC.md does
+    /// which a click types into, a pop-up control, or a dialog whose empty space takes focus (the dialogs R-K8WN2 does
     /// not list as keeping it on the control in use). Any mouse button as the old terminal focused itself on every
     /// mousedown, so the keys typed after a right or middle click into a full-screen program reach it. A tab stop of
     /// this kind counts as a text field or pop-up for [`TabReach`]: Tab always reaches it.
@@ -939,7 +939,7 @@ pub fn track<E: InteractiveElement + ParentElement>(
 /// Record where the tab stop `handle` focuses is drawn, for "the closest remaining control", without tracking its focus.
 ///
 /// For a control whose focus something else tracks: GPUI Kit's text input tracks its own focus handle (its focus moves
-/// on a click are the accepted exception in SPEC_impl.md), so [`track`] cannot wrap it, yet a text field is as much a
+/// on a click are the accepted exception, R-GRAV1), so [`track`] cannot wrap it, yet a text field is as much a
 /// candidate for taking focus over as a button. `element` must draw where the control is (its wrapper). A handle that
 /// is not a tab stop records nothing. The control counts as a text field for [`TabReach`]: it is in Tab's order on every
 /// platform.
@@ -1114,9 +1114,9 @@ where
 
 /// Where a region that reports ([`ScrollRegion::report`]) keeps, across frames, whether a tab stop was recorded inside
 /// it the last time it was prepared ([`track`], [`record_position`]): a control with a tab stop, through which the
-/// keyboard reaches the region too. A button counts whatever [`TabReach`] says, as SPEC.md's "button-only regions need
-/// no extra stop" has it. A disabled control is not tracked, so it does not count. Kept in keyed element
-/// state, like the region's scroll handle; it starts `false`, before the region has been prepared.
+/// keyboard reaches the region too. A button counts whatever [`TabReach`] says, as R-HHRNV's "regions holding only
+/// buttons need no extra tab stop" has it. A disabled control is not tracked, so it does not count. Kept in keyed
+/// element state, like the region's scroll handle; it starts `false`, before the region has been prepared.
 pub type RegionReport = Rc<Cell<bool>>;
 
 /// A container drawn through [`scroll_region`]. Its only work is during prepaint: while its content is prepared, it is
@@ -1362,10 +1362,10 @@ fn apply_and_reveal(target: Move, window: &mut Window, cx: &mut App) {
 }
 
 /// Tab or Shift+Tab, and Option-Tab: the next or previous tab stop, staying inside the topmost layer when one is open
-/// (SPEC.md: every modal dialog keeps Tab within its controls, and inside a dialog or menu focus stays inside), except
-/// a popover that lets Tab through, whose controls Tab walks in the page's order ([`walk_through`]). With
-/// `every` false, buttons are skipped ([`TabReach::TextFieldsAndPopups`]); Option-Tab and [`TabReach::EveryControl`]
-/// pass `true`.
+/// (R-FSJA7: every modal dialog keeps Tab within its controls, and R-KR9GC: inside a dialog or menu focus stays
+/// inside), except a popover that lets Tab through, whose controls Tab walks in the page's order ([`walk_through`]).
+/// With `every` false, buttons are skipped ([`TabReach::TextFieldsAndPopups`]); Option-Tab and
+/// [`TabReach::EveryControl`] pass `true`.
 ///
 /// When no stop qualifies (a dialog of buttons only, with Tab reaching text fields only), focus stays where it was:
 /// moving it to the dialog itself would let a following Enter press the dialog's main action from a Cancel the user
@@ -1598,8 +1598,8 @@ fn press_was_taken(
 }
 
 /// The pointer moved onto `item`, a control in a menu: it takes the menu's highlight, which is keyboard focus, so Up,
-/// Down and Enter go on from where the pointer is. SPEC.md: "A menu has one highlight. Whichever moved last, the
-/// pointer or the keys, sets it". A menu item calls this when the pointer moves over it, on every platform (the click
+/// Down and Enter go on from where the pointer is. R-9GM3R: "A menu has one highlight, set by whichever moved last
+/// (pointer or keys)". A menu item calls this when the pointer moves over it, on every platform (the click
 /// rule in [`track`] is about presses, not this).
 ///
 /// Only inside the topmost layer: a pointer crossing a menu that is covered, or the page behind an open menu, never
@@ -1665,27 +1665,27 @@ pub(crate) fn force_focus(handle: &FocusHandle, window: &mut Window, cx: &mut Ap
 /// for both.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReturnTo {
-    /// What held focus when the dialog opened: SPEC.md, "Closing something the user opened returns focus to where it
+    /// What held focus when the dialog opened: R-DK175, "Closing something the user opened returns focus to where it
     /// was before it opened". Every dialog but those below.
     Opener,
     /// The control the opener names, however the dialog closes: the button that opened it (Settings' gear, Add host, a
     /// session row's menu toggle), so that closing returns focus to that button on every platform. On macOS a click
     /// leaves a button unfocused, so what held focus when the dialog opened is whatever held it before the click (the
-    /// terminal, say), not the button SPEC.md returns focus to ("Escape and either close control return focus to the
-    /// gear"); the old app named the return target explicitly for the same reason (`RETURN_FOCUS`). Naming it here,
-    /// rather than focusing the button before opening, costs no extra focus move, and works from inside another dialog,
-    /// where the coordinator moves no focus to a control on the page's behalf.
+    /// terminal, say), not the button R-JAXZF returns focus to ("focus returns to the control that opened it"); the old
+    /// app named the return target explicitly for the same reason (`RETURN_FOCUS`). Naming it here, rather than
+    /// focusing the button before opening, costs no extra focus move, and works from inside another dialog, where the
+    /// coordinator moves no focus to a control on the page's behalf.
     ///
     /// The control only when it is drawn inside the topmost layer that holds focus once the dialog has closed, or on
     /// the page when no such layer is left; otherwise it falls back to [`ReturnTo::Opener`]: when the opener named a
     /// control on the page while another dialog stays open, or a control that went while the dialog was open (the gear
-    /// no longer drawn), whatever held focus before it opened is the closer match to SPEC.md's "returns focus to where
+    /// no longer drawn), whatever held focus before it opened is the closer match to R-DK175's "returns focus to where
     /// it was before it opened". When what held focus then is the named control itself (a click focused it, on
     /// Linux), there is nothing to fall back to, and focus recovers as from a control that vanished.
     Control(FocusHandle),
     /// Home as it is when the dialog closes (the selected session's terminal), whatever held focus when it opened. For
-    /// a dialog SPEC.md sends back to the terminal however it closes: the Rename editor opened with its shortcut, which
-    /// may have been pressed while a row reached with Tab held focus ("Desktop window chrome").
+    /// a dialog R-JV4T2 sends back to the terminal however it closes: the Rename editor opened with its shortcut, which
+    /// may have been pressed while a row reached with Tab held focus.
     ///
     /// Home only once no other layer that holds focus is left open, since focus never leaves a dialog for the page
     /// behind it; with such a layer still open, or with no home, it falls back to [`ReturnTo::Opener`]. A home the
@@ -1693,8 +1693,8 @@ pub enum ReturnTo {
     Home,
     /// [`ReturnTo::Home`] when the user dismisses the layer (Escape, through the layer manager's dismissal), and
     /// [`ReturnTo::Opener`] when it closes any other way (an answer, a press outside a question, its subject going).
-    /// SPEC.md, "Keyboard focus", for the session header's Stop, Restart, Replace and Delete questions: "Escape cancels
-    /// the header's … question and returns focus to the terminal", while every other close returns focus to where it
+    /// R-M8STH, for the session header's Stop, Restart, Replace and Delete questions: "Escape cancels the session
+    /// header's … question and returns focus to the terminal", while every other close returns focus to where it
     /// was before it opened.
     HomeOnEscape,
 }
@@ -1769,7 +1769,7 @@ pub(crate) fn return_to(
 
 /// Nothing holds focus (its holder disappeared, or a layer closed and its opener is gone): focus stays inside the
 /// topmost layer if one is open, and otherwise goes home. Inside a layer it moves to the closest remaining control
-/// (SPEC.md, "Opening and closing"), and to the layer itself only when no control is left; never to the page or a
+/// (R-KR9GC), and to the layer itself only when no control is left; never to the page or a
 /// terminal behind it.
 ///
 /// It scrolls nothing into view itself, because a press on the page's empty space recovers too and a pointer press
@@ -1878,9 +1878,9 @@ fn note_input(keyboard: bool, window: &mut Window, cx: &mut App) {
     }
 }
 
-/// What breaks SPEC.md's focus rules in `window` right now, if anything: exactly one element holds focus (GPUI holds at
-/// most one, so this checks that something does), the frame on screen draws it, and with a dialog open it is inside the
-/// topmost one, a layer opened above it, or an approval card. The test harness runs this after every step.
+/// What breaks the focus rules (R-8GH0R) in `window` right now, if anything: exactly one element holds focus (GPUI
+/// holds at most one, so this checks that something does), the frame on screen draws it, and with a dialog open it is
+/// inside the topmost one, a layer opened above it, or an approval card. The test harness runs this after every step.
 ///
 /// Focus on an element the frame does not draw is the dead-keys state [`drawn_home`] describes: it holds focus in
 /// GPUI's eyes, yet no key reaches Farhelm's bindings. That check holds only once the frame after a focus move is

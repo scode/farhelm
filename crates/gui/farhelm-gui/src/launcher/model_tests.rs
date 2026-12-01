@@ -129,10 +129,10 @@ fn model_options_filter_and_keep_harness_defaults() {
 }
 
 /// Enter applies only a row moved to, or the typed text's own meaning, never the first row by default, which could
-/// erase a valid choice (SPEC.md, "Creation"). Specified: a row moved to wins over the text; blank text does nothing;
-/// another agent type's model typed under Codex is said, not applied (typing never switches the agent); with no agent
-/// chosen a known id names its catalog owner and spelling; a custom id keeps its exact bytes under the chosen agent,
-/// and needs an agent when none is chosen; a stale row index does nothing.
+/// erase a valid choice (R-95K17). Specified: a row moved to wins over the text; blank text does nothing; another agent
+/// type's model typed under Codex is said, not applied (typing never switches the agent); with no agent chosen a known
+/// id names its catalog owner and spelling; a custom id keeps its exact bytes under the chosen agent, and needs an
+/// agent when none is chosen; a stale row index does nothing.
 #[test]
 fn model_enter_target_distinguishes_navigation_and_draft_semantics() {
     let catalog = catalog();

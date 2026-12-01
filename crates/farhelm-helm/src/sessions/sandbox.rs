@@ -1,11 +1,10 @@
 //! Session controls adapt existing whole-machine operations for disposable
 //! environments. The user's Delete of a session asks the environment's own
 //! supervisor, which deletes the session and, if it was the last, seals
-//! itself so the helm can destroy the environment (SPEC_impl.md, "Environment
-//! Delete and the seal"); the helm never counts sessions itself. When that
-//! supervisor cannot be asked, the helm's marker asks a client to offer the
-//! warned whole-environment Delete, which destroys the resource without any
-//! count. Replace's internal
+//! itself so the helm can destroy the environment (R-NE49M, R-CNY1E); the
+//! helm never counts sessions itself. When that supervisor cannot be asked,
+//! the helm's marker asks a client to offer the warned whole-environment
+//! Delete, which destroys the resource without any count. Replace's internal
 //! source removal remains a supervisor session operation that never seals.
 //! Stop and suspend chains the ordinary Stop and the host's Suspend under one
 //! reply bound ([`stop_and_suspend`]). Both environment Deletes and the Retry
@@ -48,7 +47,7 @@ pub(crate) struct EnvironmentCreateRequest {
 /// The launch takes minutes (preparing the recipe, creating the sandbox or
 /// container, starting Farhelm in it), far longer than the UI channel lets one
 /// command hold up the commands behind it, so the route takes the accepted
-/// form (SPEC_impl.md, "The UI channel"). The outcome lands in the new
+/// form (R-JC44E). The outcome lands in the new
 /// environment host's run in the pushed host progress: completed, with the
 /// session already in the session listing under that host, or failed with the
 /// "Not launched." reason, which stays listed even after the launch's cleanup
@@ -149,7 +148,7 @@ pub(crate) const ENVIRONMENT_DELETE_REPLY_DEADLINE: std::time::Duration =
     std::time::Duration::from_secs(240);
 
 /// The user's Delete of a session in a disposable environment, after the
-/// confirmation that states both outcomes (SPEC.md, "Sandbox sessions").
+/// confirmation that states both outcomes (R-CGF1W).
 ///
 /// In order: deny the session's pending approval cards (a spawn card still
 /// waiting would hold the agent fence the supervisor waits for); wait for

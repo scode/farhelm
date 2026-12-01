@@ -269,7 +269,7 @@ fn idle(key: &'static str) -> Fixture {
 
 // ---- The row and its actions ---------------------------------------------------------------------------------------
 
-/// SPEC.md, "Terminal experience": the top row holds, on the right, Stop, Restart, Replace, Clone and Delete, with the
+/// R-81NFE: the top row holds, on the right, Stop, Restart, Replace, Clone and Delete, with the
 /// terminal area's tabs on the left. Restart is named for its offer, as the old button's `aria-label` was, because
 /// "Restart" alone does not say whether the conversation survives. Specified: the five buttons are drawn left to right
 /// in that order, after the empty tabs region; they paint "Stop", "Restart", "Replace", "Clone" and "Delete" and are
@@ -360,8 +360,8 @@ fn each_actions_hover_help_is_the_old_headers_tooltip(cx: &mut TestAppContext) {
     );
 }
 
-/// A session's open terminal tabs make its Delete ask even with Skip session confirmations on (SPEC.md, "Lifecycle
-/// operations"), and the header's help must say so: help that promised a Delete on the click would be wrong about the
+/// A session's open terminal tabs make its Delete ask even with Skip session confirmations on (R-PAD9D),
+/// and the header's help must say so: help that promised a Delete on the click would be wrong about the
 /// one Delete the maintainer wants asked. Specified: with the preference on, for a running session with one tab, the
 /// header Delete's help keeps "after you confirm"; its click opens the question and sends nothing, and the question's
 /// Confirm sends the session's Delete.
@@ -395,7 +395,7 @@ fn open_tabs_keep_the_header_delete_asking_with_questions_skipped(cx: &mut TestA
 
 // ---- Restart -------------------------------------------------------------------------------------------------------
 
-/// SPEC.md: Restart is "greyed out when the session cannot resume its conversation; their tooltips and accessible
+/// R-46TP5: Restart is "greyed out when the session cannot resume its conversation; their tooltips and accessible
 /// descriptions explain the specific reason", and greyed rather than disabled, so the reason stays reachable. A click
 /// must send nothing: a Restart that silently loses the conversation is a bug. Specified, one session open at a time:
 /// for an uncaptured running Codex session, an agent without conversation reporting, a command launch without Resume
@@ -464,12 +464,11 @@ fn restart_says_why_it_is_unavailable_and_sends_nothing(cx: &mut TestAppContext)
     }
 }
 
-/// SPEC.md: "Restart on a session whose agent is working … confirms"; an idle, waiting or unknown agent "is stopped and
-/// relaunched without asking", and the request carries the consent the user gave, which the supervisor checks against
-/// its own reading. Specified: on an idle session, Restart asks nothing and sends `stop_if_running: false`; on a working
-/// one it asks "Still running — restarting stops the agent and its whole process tree first:" with focus on Confirm
-/// restart and Cancel's help "Cancel: leave the agent running", Cancel sends nothing, and Confirm sends
-/// `stop_if_running: true`.
+/// R-ZHVGQ: "A working agent's Restart confirms"; "an idle, waiting or unknown live agent is stopped and relaunched
+/// unasked", and the request carries the consent the user gave, which the supervisor checks against its own reading.
+/// Specified: on an idle session, Restart asks nothing and sends `stop_if_running: false`; on a working one it asks
+/// "Still running — restarting stops the agent and its whole process tree first:" with focus on Confirm restart and
+/// Cancel's help "Cancel: leave the agent running", Cancel sends nothing, and Confirm sends `stop_if_running: true`.
 #[gpui::test]
 fn restart_asks_only_while_the_agent_works_and_sends_the_consent_it_was_given(
     cx: &mut TestAppContext,
@@ -501,7 +500,7 @@ fn restart_asks_only_while_the_agent_works_and_sends_the_consent_it_was_given(
     assert_eq!(answered(&mut fake), [restart("b", true)]);
 }
 
-/// SPEC.md: Skip session confirmations skips the "header Restart" question, and the click then authorizes only the
+/// R-CR7XB: Skip session confirmations skips the "header Restart" question, and the click then authorizes only the
 /// state the screen showed: a working agent's Restart goes ahead and carries the consent to stop it. Specified: with the
 /// preference on, Restart on a working session opens nothing and sends `stop_if_running: true`.
 #[gpui::test]
@@ -515,12 +514,12 @@ fn a_skipped_restart_question_goes_ahead_with_consent_for_the_working_agent(
     assert_eq!(answered(&mut fake), [restart("a", true)]);
 }
 
-/// SPEC.md: "After a Restart request has waited about two seconds, an adjacent status shows a spinner, the host and
-/// elapsed seconds, updated about once a second until the reply arrives", and a refusal shows as "Restart: <words>"
-/// where the session is shown. Time is the executor's clock. Specified: with an idle session's Restart sent and
-/// unanswered, nothing shows 1.9 seconds in; at two seconds the header says "Restarting on buildbox…" and "2 s", then
-/// "3 s"; once the helm refuses, the line is gone, and the header and the row both say "Restart: the host refused this
-/// operation".
+/// R-N3XXK: "After a Restart request has waited about two seconds, the sidebar row, session header and
+/// interrupted-session card share a spinner, the host and elapsed seconds until the reply", and "The display updates
+/// about once a second"; a refusal shows as "Restart: <words>" where the session is shown. Time is the executor's
+/// clock. Specified: with an idle session's Restart sent and unanswered, nothing shows 1.9 seconds in; at two seconds
+/// the header says "Restarting on buildbox…" and "2 s", then "3 s"; once the helm refuses, the line is gone, and the
+/// header and the row both say "Restart: the host refused this operation".
 #[gpui::test]
 fn a_restart_says_after_two_seconds_how_long_it_has_waited_and_then_its_refusal(
     cx: &mut TestAppContext,
@@ -648,8 +647,8 @@ fn a_restart_still_waiting_after_switching_away_shows_and_announces_on_its_row(
 
 // ---- Stop, Replace and Delete: the row's questions and preconditions ---------------------------------------------
 
-/// The header's Stop is the row's Stop (SPEC.md, "Lifecycle operations"): the same question, from the same row, and the
-/// same frozen preconditions, so the two entry points can never warn about different things or authorize different
+/// The header's Stop is the row's Stop (`CONTRACT/sessions-lifecycle.md`): the same question, from the same row, and
+/// the same frozen preconditions, so the two entry points can never warn about different things or authorize different
 /// work. While it runs, the header says so on the button, and the session's other actions wait. Specified: on a running
 /// session with one tab, the header's Stop asks "Stop the agent and close 1 terminal tab?" with the title quoted and
 /// focus on Confirm stop; Confirm sends the Stop with tabs shown and a live agent; while it is unanswered, the Stop
@@ -734,7 +733,7 @@ fn lines_height(cx: &mut VisualTestContext) -> gpui::Pixels {
     node_bounds(cx, "terminal-grid").top() - row
 }
 
-/// SPEC.md, "Creation": the YOLO confirmation is "shown with the control or surface that started the launch", so a
+/// R-1QBY8: the YOLO confirmation is "shown with the control or surface that started the launch", so a
 /// Replace from the header meets it in the header, not at a row the user did not use; it sits below the top row, as the
 /// header's other lines do, so it cannot push an action out of the 650-pixel floor. Specified: with an ended a's
 /// Replace confirmed from the header and nothing touched since, a YOLO refusal draws one question, below the header's
@@ -764,7 +763,7 @@ fn a_yolo_refused_replace_from_the_header_asks_below_its_top_row(cx: &mut TestAp
     assert_eq!(pending(&mut fake), [], "exactly once");
 }
 
-/// SPEC.md, "Terminal experience": "The terminal loses no height in the steady state". The question takes height from
+/// R-HD5JQ: "The terminal loses no height in the steady state". The question takes height from
 /// the terminal while it is up, and a cancelled one shows nothing, so the terminal must get all of it back; an empty
 /// band left behind would stay until the session's next Replace. Specified: the distance from the top row to the
 /// terminal is the same after the header's YOLO question is cancelled as before the Replace was asked, and larger while
@@ -796,7 +795,7 @@ fn cancelling_the_headers_question_gives_the_terminal_its_height_back(cx: &mut T
 }
 
 /// The old `terminal-restart.spec.ts` case "Cancel queued behind don't ask again keeps a refused Replace save visible".
-/// While the permanent answer's host write is out, a Cancel must not close the question: SPEC.md has a failed write
+/// While the permanent answer's host write is out, a Cancel must not close the question: R-W3WBW has a failed write
 /// leave "the confirmation ... up with the reason", and a question already closed would have nowhere to show that
 /// reason, while a write that succeeded would then replace a session the user had dismissed. The prompt freezes every
 /// answer until the write settles (`prompt`'s fallible answers); this pins that for the header's Replace. Specified:
@@ -848,11 +847,10 @@ fn a_cancel_during_the_host_write_keeps_the_question_for_its_refusal(cx: &mut Te
 }
 
 /// The header is drawn only for the open session, so a question asked from it would be shown nowhere once the user
-/// opened another session, and its refusal's record is gone (the question says it instead). SPEC.md, "Lifecycle
-/// operations": "A failure or partial result appears on the source session's row and at the top when it is opened
-/// again". Specified: with a's Replace from the header out, the user opens b; the YOLO refusal draws the question in
-/// a's row and not in b's header; once the user opens a again, it is drawn below the header's top row and not in a's
-/// row, and there is still one question.
+/// opened another session, and its refusal's record is gone (the question says it instead). R-FYHV7: "a failure or
+/// partial result shows on the source row and at the top when reopened". Specified: with a's Replace from the header
+/// out, the user opens b; the YOLO refusal draws the question in a's row and not in b's header; once the user opens a
+/// again, it is drawn below the header's top row and not in a's row, and there is still one question.
 #[gpui::test]
 fn a_header_question_shows_at_its_row_while_its_session_is_not_open(cx: &mut TestAppContext) {
     let (mut fake, cx, id) = replacing_from_the_header(cx);
@@ -904,8 +902,8 @@ fn a_header_replace_keeps_its_confirmed_nothing_alive_answer_when_told_not_to_as
     nothing_alive_guard_survives(cx, ReplaceFrom::Header, Consent::StopAsking);
 }
 
-/// In the macOS window the top row is half of the title band, where text keeps its presses (SPEC.md, "Desktop window
-/// chrome"): while a Delete is in flight, a press on the "Deleting…" progress that stands in for the actions must not
+/// In the macOS window the top row is half of the title band, where text keeps its presses (R-N25GD):
+/// while a Delete is in flight, a press on the "Deleting…" progress that stands in for the actions must not
 /// drag the window. Pressed through the real row, with the band's decisions recorded instead of performed. macOS only,
 /// where the band exists.
 #[cfg(target_os = "macos")]
@@ -945,7 +943,7 @@ fn the_delete_progress_in_the_title_band_keeps_its_presses(cx: &mut TestAppConte
     assert_eq!(decided, [(Row::SessionTop, PressAction::None)]);
 }
 
-/// SPEC.md: the header's Delete "asks first in the same anchored way, even for a session that has ended, with the same
+/// R-PWN9D: the header's Delete "asks first in the same anchored way, even for a session that has ended, with the same
 /// consequence text the row's delete prompt shows", while the row deletes such a session unasked; and from the moment
 /// it is committed, "the open session's header shows the same in place of its actions", which come back with a refusal.
 /// Specified: on an ended session with no tabs, the header's Delete asks ("Delete anyway:") and Confirm sends the Delete
@@ -992,9 +990,10 @@ fn the_headers_delete_asks_even_with_nothing_alive_and_its_progress_replaces_the
     );
 }
 
-/// SPEC.md: "a pending request refuses another lifecycle action" on that session, whichever surface started it. A
-/// Stop sent from the row must leave the header's actions inert. Specified: with a Stop of the open session sent from
-/// its row's menu and unanswered, the header's Restart, Replace and Delete each open nothing and send nothing.
+/// R-DEXZZ: while a session has a "pending request, another lifecycle action ... on it is refused", whichever surface
+/// started it. A Stop sent from the row must leave the header's actions inert. Specified: with a Stop of the open
+/// session sent from its row's menu and unanswered, the header's Restart, Replace and Delete each open nothing and send
+/// nothing.
 #[gpui::test]
 fn a_request_from_the_row_leaves_the_headers_actions_unavailable(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, snapshot_of(vec![entry(&idle("a"), 0)], false));
@@ -1029,7 +1028,7 @@ fn takes_clicks(cx: &mut VisualTestContext, id: &str) -> bool {
 
 /// The old `sidebar.spec.ts` "a pending header Restart survives switching and permits another session's Stop"
 /// (reference commit `24bc0580`): a Restart waits on its own session's key, so opening another session must neither
-/// drop it nor hold that session back, and coming back must find it still refusing a second lifecycle action (SPEC.md:
+/// drop it nor hold that session back, and coming back must find it still refusing a second lifecycle action (R-DEXZZ:
 /// "Each session excludes its own competing actions"). The fake answers in order, so what is sent behind the waiting
 /// Restart is read now and answered after it. The reattach after a Restart is `session_pane/tests.rs`
 /// `a_restart_reattaches_without_a_card_or_a_red_band`'s.
@@ -1131,7 +1130,7 @@ fn a_pending_restart_survives_opening_another_session_and_leaves_its_stop_alone(
     );
 }
 
-/// Restart and Replace start sessions, so they are launches, and SPEC.md, "Creation", says "Launches and changes to the
+/// Restart and Replace start sessions, so they are launches, and R-0762X says "Launches and changes to the
 /// host registry still exclude each other": a launch that picked its host while the registry was changing could aim at
 /// an entry the change is about to rewrite. The migration's orchestrator decided on 2026-11-15 that they wait for a
 /// host change as the launcher's Launch does, giving its reason; this pins both surfaces that offer them, which a later
@@ -1238,7 +1237,7 @@ fn a_newly_available_replace_waits_for_presentation(cx: &mut TestAppContext) {
     assert_eq!(answered(&mut fake), [replace("a", false, false)]);
 }
 
-/// SPEC.md, "Errors and diagnostics": "Every failed operation surfaces a concrete, actionable error", and no dialog
+/// R-0GZCQ: "Every failed operation surfaces a concrete, actionable error", and no dialog
 /// may close as though it succeeded. A question that opened before a host change and is confirmed during one cannot
 /// send its launch (Restart and Replace wait for host changes), so the refusal must show where the session's refusals
 /// do; before this, the question closed and nothing said why. The inline YOLO question makes this easy to reach, since
@@ -1412,11 +1411,12 @@ fn an_open_header_question_does_not_follow_automatic_selection(cx: &mut TestAppC
 
 // ---- Focus ---------------------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Keyboard focus": "Escape cancels the header's Stop, Restart, Replace or Delete question and returns focus
-/// to the terminal", while "Closing something the user opened returns focus to where it was before it opened" for every
-/// other close. The click rule is Linux's, so a click on a header button focuses it and the question's opener is that
-/// button. Specified: Replace asked by a click and answered Cancel leaves focus on the Replace button; asked again and
-/// dismissed with Escape, focus is on the terminal and nothing was sent.
+/// R-M8STH, R-DK175: "Escape cancels the session header's Stop, Restart, Replace or Delete question and returns focus
+/// to the terminal", while any other close returns focus: "Where focus was before it opened and the button that opened
+/// it are the same control, focus returns there." The click rule is Linux's, so a click on a header button focuses it
+/// and the question's opener is that button, which is that settled case. Specified: Replace asked by a click and
+/// answered Cancel leaves focus on the Replace button; asked again and dismissed with Escape, focus is on the terminal
+/// and nothing was sent.
 #[gpui::test]
 fn escape_returns_to_the_terminal_and_cancel_to_the_button(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, snapshot_of(vec![entry(&session("a"), 0)], false));
@@ -1488,11 +1488,11 @@ fn the_button_of_an_open_question_is_pressed_and_inert(cx: &mut TestAppContext) 
     );
 }
 
-/// SPEC.md, "Desktop window chrome": the Delete shortcut "invokes the open session's header Delete action with its
-/// ordinary confirmation", and the header's Delete "asks first in the same anchored way, even for a session that has
-/// ended". The row's Delete goes ahead unasked on a session with nothing alive, so this is where the two differ.
-/// Specified: on an ended session with no tabs, the chord asks the Delete question below the header's Delete with
-/// "Delete anyway:" and nothing sent; Enter sends the Delete guarded by nothing alive.
+/// R-X3S14: the Delete shortcut "invokes the open session's header Delete action with its ordinary confirmation", and
+/// R-PWN9D's header Delete "asks first in the same anchored way, even for a session that has ended". The row's Delete
+/// goes ahead unasked on a session with nothing alive, so this is where the two differ. Specified: on an ended session
+/// with no tabs, the chord asks the Delete question below the header's Delete with "Delete anyway:" and nothing sent;
+/// Enter sends the Delete guarded by nothing alive.
 #[gpui::test]
 fn the_delete_shortcut_asks_the_headers_question_even_with_nothing_alive(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, snapshot_of(vec![entry(&ended("a"), 0)], false));
@@ -1529,7 +1529,7 @@ fn launch_action(cx: &mut VisualTestContext) -> String {
     label_of(cx, "launcher-launch").expect("the launcher is drawn")
 }
 
-/// SPEC.md, "Terminal experience": the right of the top row is "Stop, Restart ▾, Replace ▾, Clone and Delete", the two
+/// R-81NFE: the right of the top row is "Stop, Restart ▾, Replace ▾, Clone and Delete", the two
 /// split buttons each a main part and a caret. The caret is a control of its own, so it needs a name that says whose
 /// options it opens, and every control has hover help (the old caret's and the old header Clone's tooltips, pinned).
 /// Specified: Stop, Restart, Restart's caret, Replace, Replace's caret, Clone and Delete are drawn left to right; each
@@ -1594,7 +1594,7 @@ fn clone_and_the_split_carets_sit_in_the_old_order_with_the_old_words(cx: &mut T
     );
 }
 
-/// SPEC.md: "Split menus follow the app's shared keyboard rules: ... arrows and Home/End move between choices ...
+/// R-TB8SP: "Split menus follow the app's shared keyboard rules: ... arrows and Home/End move between choices ...
 /// Escape or Tab closes the menu and returns focus to its caret", and the old caret opened its menu with Down and Up.
 /// Tab returning to the caret is these menus' own rule (every other menu keeps Tab inside), so the next Tab goes on to
 /// the row's next control as if the menu had never opened. Specified, under the Linux click rule: a click on Restart's
@@ -1667,12 +1667,12 @@ fn a_caret_menu_walks_its_choices_and_escape_or_tab_returns_to_the_caret(cx: &mu
     assert_eq!(pending(&mut fake), []);
 }
 
-/// SPEC.md, "Things changing underneath": "A menu has one highlight. Whichever moved last, the pointer or the keys, sets
-/// it, and Enter acts on the highlighted item." The old `menu-highlight.spec.ts` pinned it for the split menus
-/// ("restart and replace menus keep one highlight and Enter uses the hovered choice", reference commit `24bc0580`):
-/// with two choices the arrows wrap at once while the pointer rests on the variant, which is where a hover fill of its
-/// own once lit a second item. Restart's menu stands for Replace's, which is the same menu type. The fill is read from
-/// the painted frame ([`lit`]), so a second fill fails even when focus is right.
+/// R-9GM3R: "A menu has one highlight, set by whichever moved last (pointer or keys), and Enter acts on it." The old
+/// `menu-highlight.spec.ts` pinned it for the split menus ("restart and replace menus keep one highlight and Enter uses
+/// the hovered choice", reference commit `24bc0580`): with two choices the arrows wrap at once while the pointer rests
+/// on the variant, which is where a hover fill of its own once lit a second item. Restart's menu stands for Replace's,
+/// which is the same menu type. The fill is read from the painted frame ([`lit`]), so a second fill fails even when
+/// focus is right.
 ///
 /// Specified, on a running session under the Linux click rule: a click on Restart's caret opens its menu on Restart,
 /// the only choice filled; the pointer entering Restart with… moves focus and the fill there; with the pointer resting
@@ -1876,7 +1876,7 @@ fn a_menus_plain_choice_asks_the_main_parts_question(cx: &mut TestAppContext) {
 }
 
 /// The "with…" choices and Clone are the header's ways into the launcher (its Clone, Replace with and Restart with),
-/// and SPEC.md has "Cancelling Restart with returns to that persistent caret"; Clone's launcher returns to Clone.
+/// and R-TB8SP has "Cancelling Restart with returns to that persistent caret"; Clone's launcher returns to Clone.
 /// Specified, under the Linux click rule on a running session: Restart with… closes the menu and opens the launcher in
 /// restart mode (its action "Stop and restart …", the agent being at work); Escape closes it with focus on Restart's
 /// caret; Replace with… opens it in Replace with mode (its action "Replace …"), Escape returning to Replace's caret;
@@ -1933,14 +1933,15 @@ fn the_with_choices_and_clone_open_the_launcher_and_return_focus_on_cancel(
     );
 }
 
-/// SPEC.md: "An unavailable plain Restart does not hide an independently available Restart with; the menu remains
-/// available to inspect reasons", and Restart with stays "visible but greyed out ... with a hover tooltip and
-/// accessible description explaining why". So the caret opens even when nothing in it can run, and each choice keeps
-/// its reason as its description and help. Specified: for a command launch without a resume command, Restart's caret
-/// says "Neither option is available. Open the menu for the reasons."; its menu says "Unavailable for this session",
-/// the plain choice's help is "This command launch did not opt into Resume, so it has no resume command and Replace
-/// starts it over" and the variant's "This command launch has no resume command, so it cannot be restarted; use Replace
-/// with…" (both also painted as descriptions); a click on either leaves the menu open and opens and sends nothing.
+/// R-CTR2H: "An unavailable plain Restart does not hide an independently available Restart with; the menu stays
+/// available to inspect reasons", and R-GAJC1: the "Restart with entry stays visible, greyed, with a tooltip saying
+/// why", which is "both a hover tooltip and the entry's accessible description". So the caret opens even when nothing
+/// in it can run, and each choice keeps its reason as its description and help. Specified: for a command launch without
+/// a resume command, Restart's caret says "Neither option is available. Open the menu for the reasons."; its menu says
+/// "Unavailable for this session", the plain choice's help is "This command launch did not opt into Resume, so it has
+/// no resume command and Replace starts it over" and the variant's "This command launch has no resume command, so it
+/// cannot be restarted; use Replace with…" (both also painted as descriptions); a click on either leaves the menu open
+/// and opens and sends nothing.
 #[gpui::test]
 fn an_unavailable_choice_stays_in_its_menu_with_its_reason(cx: &mut TestAppContext) {
     let mut row = offering(&session("a"), 0, "no_resume_command", "claude");
@@ -2050,7 +2051,7 @@ fn restart_help_and_menu_isolate_a_failed_hook_reason(cx: &mut TestAppContext) {
     }
 }
 
-/// Clone and the "with…" choices open the launcher, which SPEC.md keeps from opening while a launch is pending or a
+/// Clone and the "with…" choices open the launcher, which R-0762X keeps from opening while a launch is pending or a
 /// host change runs ("Launches and changes to the host registry still exclude each other"), so they are drawn
 /// unavailable then, as New's button is, and say why: a greyed entry's "tooltips and accessible descriptions explain
 /// the specific reason". Clone keeps its place in Tab's order, as Restart and Replace do while they wait. A host probe
@@ -2123,7 +2124,7 @@ fn clone_and_the_with_choices_wait_while_a_host_change_runs(cx: &mut TestAppCont
     assert!(clone(cx).flags.click, "Clone takes clicks again");
 }
 
-/// The old `hosts-panel.spec.ts` case "header Clone from Hosts reveals Sessions and restores launcher focus". SPEC.md
+/// The old `hosts-panel.spec.ts` case "header Clone from Hosts reveals Sessions and restores launcher focus". R-84SW3
 /// has "an accepted ... New handoff" return the sidebar to Sessions and "a refused handoff" leave the panel, and the
 /// header's Clone, Restart with… and Replace with… count as New handoffs (decided by the GPUI migration's orchestrator
 /// on 2026-11-16, as the old app behaved): otherwise a launch started while Hosts shows makes a session the user cannot
@@ -2274,7 +2275,7 @@ fn clone_says_why_it_waits_while_a_launch_is_pending(cx: &mut TestAppContext) {
     assert!(!launcher_drawn(cx), "a click on Clone opens nothing");
 }
 
-/// SPEC.md, "Keyboard focus": a menu goes away "when the thing it is about is gone (a deleted session's open menu,
+/// R-2805S: a menu goes away "when the thing it is about is gone (a deleted session's open menu,
 /// say)". A caret menu is about the open session, and the command line or an agent can delete that session while the
 /// menu is open; the next session then opens under the same carets, and a menu left open would act on the wrong
 /// session or show nothing. Specified: with a's Restart caret menu open, a complete listing pushed without a opens b,
@@ -2315,7 +2316,7 @@ fn drawn_node(nodes: &[gpui::DriverNode], action: Action) -> &gpui::DriverNode {
 
 /// Each of the five actions and both split carets in `nodes` is drawn whole (nothing of it clipped) inside a 650-pixel
 /// pane, and all of them sit on one line; so are the text size group's two buttons and readout, which share that line
-/// and whose buttons track a focus handle, so Tab reaches them (SPEC.md names text size first among what must stay
+/// and whose buttons track a focus handle, so Tab reaches them (R-57121 names text size first among what must stay
 /// whole and reachable at 650 pixels, and "both parts of each split button" among the rest).
 fn assert_whole_on_one_line(nodes: &[gpui::DriverNode]) {
     use crate::terminal::text_size::{LARGER_ID, READOUT_ID, SMALLER_ID};
@@ -2391,16 +2392,17 @@ impl Render for PaneOnly {
     }
 }
 
-/// SPEC.md: "Text size, Stop, both parts of each split button, Clone, Delete and the tunnel pill remain fully visible
-/// and keyboard reachable from a 650px main pane; … Narrower panes may clip the row, which never wraps." Text width
-/// decides this, and the test context's text system gives every character the same width, so this runs with the real
-/// text system and the bundled fonts (laid out, not rendered). Nothing else in the top row competes for its width yet
-/// (the tab strip that will is the terminal area's), so what this pins today is that the five actions and the two
-/// carets fit whole on one line at 650 pixels; it becomes a real guard once the left region fills. The one thing that
-/// could already push them is a long host name, which a Restart's wait line names: the line sits below the row, so it
-/// must not. Specified: in a 650-pixel pane, with an idle session on a host with a long name, each of the five actions
-/// and both carets is drawn whole inside the pane, all on one line, and each tracks a focus handle, so Tab reaches it;
-/// once its Restart has waited three seconds (the wait line drawn), they are still drawn whole on one line.
+/// R-57121, R-C4V0D: "Text size, Stop, both parts of each split button, Clone, Delete and the tunnel pill remain fully
+/// visible and keyboard reachable from a 650px main pane", and "Panes narrower than 650px may clip the top row, which
+/// never wraps." Text width decides this, and the test context's text system gives every character the same width, so
+/// this runs with the real text system and the bundled fonts (laid out, not rendered). Nothing else in the top row
+/// competes for its width yet (the tab strip that will is the terminal area's), so what this pins today is that the
+/// five actions and the two carets fit whole on one line at 650 pixels; it becomes a real guard once the left region
+/// fills. The one thing that could already push them is a long host name, which a Restart's wait line names: the line
+/// sits below the row, so it must not. Specified: in a 650-pixel pane, with an idle session on a host with a long name,
+/// each of the five actions and both carets is drawn whole inside the pane, all on one line, and each tracks a focus
+/// handle, so Tab reaches it; once its Restart has waited three seconds (the wait line drawn), they are still drawn
+/// whole on one line.
 #[test]
 fn every_action_is_whole_and_reachable_in_a_650_pixel_pane() {
     let text_system = Arc::new(gpui_wgpu::CosmicTextSystem::new_without_system_fonts(
@@ -2752,26 +2754,26 @@ fn long_host() -> String {
     format!("a-very-long-host-name{}.example.internal", "-x".repeat(40))
 }
 
-/// SPEC.md: "Text size, Stop, both parts of each split button, Clone, Delete and the tunnel pill remain fully visible
-/// and keyboard reachable from a 650px main pane; … Narrower panes may clip the row, which never wraps." Before the
-/// actions could condense, a pill at its floor (154 pixels, which keeps both ports readable) was drawn over the first
-/// 49 pixels of the actions at 650 pixels; the old app condensed its actions instead (`header-layout.js` and
-/// `.actions-compact`), and the terminal area agreed on 2026-11-16 that the pill keeps its floor. The tab strip's old
-/// 112-pixel floor beside a pill competes for the same width, and at 650 pixels neither row has room for all of it:
-/// kept fixed, it draws the pill over the first action, and dropped, it lets the pill take width from the strip that
-/// the pill's own floor does not need, so it gives way only as far as the pill's floor needs (decided with the session
-/// view's owner on 2026-11-16). Specified: in a 650-pixel pane, for a remote session and for a container environment's
-/// session, once the terminal lists one tunnel to a very long host name, every action, both carets, the text size group
-/// and the environment's control are drawn once each, whole, inside the pane, on one line, each but the readout
-/// tracking a focus handle so Tab reaches it; the pill is drawn whole, no narrower than its floor and ending left of
-/// the actions. At 650 pixels without a pill the actions and a scrollable strip also fit. With the pill, the tab strip
-/// is narrower than 112 pixels and ends left of the pill by the same gap as the pill and actions. That clearance can
-/// shrink from 6 to 2 pixels so the strip has room to reveal more than a sliver of a tab. The pill stays exactly its
-/// 154-pixel floor wide, so the strip has all the room the pill's floor leaves; Stop is narrower than it
-/// was at 1400 pixels by more than its side padding (the condensed look). Three more frames draw Stop and the
-/// pill in the same place, so the look does not flip between frames. The same row widened to 1400 pixels draws
-/// Stop at its ordinary width, and narrowed to 650 again draws it condensed as before, so a condensed look
-/// neither sticks nor fails to come back.
+/// R-57121, R-C4V0D: "Text size, Stop, both parts of each split button, Clone, Delete and the tunnel pill remain fully
+/// visible and keyboard reachable from a 650px main pane", and "Panes narrower than 650px may clip the top row, which
+/// never wraps." Before the actions could condense, a pill at its floor (154 pixels, which keeps both ports readable)
+/// was drawn over the first 49 pixels of the actions at 650 pixels; the old app condensed its actions instead
+/// (`header-layout.js` and `.actions-compact`), and the terminal area agreed on 2026-11-16 that the pill keeps its
+/// floor. The tab strip's old 112-pixel floor beside a pill competes for the same width, and at 650 pixels neither row
+/// has room for all of it: kept fixed, it draws the pill over the first action, and dropped, it lets the pill take
+/// width from the strip that the pill's own floor does not need, so it gives way only as far as the pill's floor needs
+/// (decided with the session view's owner on 2026-11-16). Specified: in a 650-pixel pane, for a remote session and for
+/// a container environment's session, once the terminal lists one tunnel to a very long host name, every action, both
+/// carets, the text size group and the environment's control are drawn once each, whole, inside the pane, on one line,
+/// each but the readout tracking a focus handle so Tab reaches it; the pill is drawn whole, no narrower than its floor
+/// and ending left of the actions. At 650 pixels without a pill the actions and a scrollable strip also fit. With the
+/// pill, the tab strip is narrower than 112 pixels and ends left of the pill by the same gap as the pill and actions.
+/// That clearance can shrink from 6 to 2 pixels so the strip has room to reveal more than a sliver of a tab. The pill
+/// stays exactly its 154-pixel floor wide, so the strip has all the room the pill's floor leaves; Stop is narrower than
+/// it was at 1400 pixels by more than its side padding (the condensed look). Three more frames draw Stop and the pill
+/// in the same place, so the look does not flip between frames. The same row widened to 1400 pixels draws Stop at its
+/// ordinary width, and narrowed to 650 again draws it condensed as before, so a condensed look neither sticks nor fails
+/// to come back.
 #[test]
 fn a_pill_at_650_pixels_condenses_the_actions_beside_it() {
     use super::header::ENVIRONMENT_ID;
@@ -2898,7 +2900,7 @@ fn a_pill_at_650_pixels_condenses_the_actions_beside_it() {
 
 /// The old app condensed its actions only for measured pressure: "a wide row keeps its ordinary spacing even with
 /// tunnels" (the old stylesheet's comment on `.actions-compact`). The strip takes the left region's free width, so its
-/// New terminal stays at the tab area's right end, just left of the pill (SPEC.md, "Session view"), where adding a tab
+/// New terminal stays at the tab area's right end, just left of the pill (R-VH1YW), where adding a tab
 /// never moves it. Specified: in a 1400-pixel pane, once a remote session's terminal lists one tunnel to a very long
 /// host name, the pill is drawn and Stop, Restart and the gap between them have the same widths as before the pill
 /// showed; the tab strip is at least 112 pixels wide and ends left of the pill; and New terminal ends where the strip
@@ -3153,7 +3155,7 @@ fn overflow_controls_settle_beside_a_pill_at_every_width() {
     );
 }
 
-/// SPEC.md keeps the tunnel pill fully visible down to a 650-pixel pane, and a pill counting two or more tunnels has
+/// R-57121 keeps the tunnel pill fully visible down to a 650-pixel pane, and a pill counting two or more tunnels has
 /// no floor of its own (unlike one showing a mapping, which shrinks to 154 pixels by cutting the host's name): any
 /// width it gives up cuts its words. So beside such a pill the strip's floor must leave the pill its whole content
 /// width, not its floor of nothing, or the strip's 112 pixels squeeze it (to 58 of its 100 pixels, measured), and the
@@ -3197,7 +3199,7 @@ fn a_count_pill_at_650_pixels_keeps_its_whole_width() {
     );
 }
 
-/// SPEC.md keeps every control of the top row keyboard reachable from a 650-pixel pane, and the tab strip is the part
+/// R-57121 keeps every control of the top row keyboard reachable from a 650-pixel pane, and the tab strip is the part
 /// of the row that scrolls rather than drops a control. Beside a pill at 650 pixels, an environment session's strip
 /// gives up nearly all of its 112-pixel floor (`header/fit.rs`), leaving it narrower than a single tab, so its controls
 /// stay usable only through that scrolling: one that took focus out of view would be invisible. Specified: in a
@@ -3520,7 +3522,7 @@ fn a_running_delete_in_a_narrow_pane_keeps_the_pill_whole_beside_many_tabs() {
     );
 }
 
-/// SPEC.md's 650-pixel rule holds for an environment session too, whose header carries one more control, Suspend or
+/// R-57121's 650-pixel rule holds for an environment session too, whose header carries one more control, Suspend or
 /// Resume, left of Stop, and whose pending states once widened that control until Delete was cut off (the review of
 /// 2026-11-16 measured Delete 52 of 72 pixels visible while suspending). Specified: in a 650-pixel pane with an idle
 /// session on a container host, the environment control, each of the five actions and both carets are drawn whole
@@ -3695,7 +3697,7 @@ fn size_writes(fake: &mut FakeHelm) -> Vec<(u64, Value)> {
     found
 }
 
-/// SPEC.md, "Terminal experience": the magnifier − / + buttons "step every open terminal's text size together ...
+/// R-1G35Z: the magnifier − / + buttons "step every open terminal's text size together ...
 /// within a fixed range", with the display-only readout between them following every change; the size is the helm's
 /// shared preference, unset meaning 14 points. The size must show the step at once and survive the helm's answer, or a
 /// press would flicker back until the push lands, and a held key would step from a stale size. Specified: with the
@@ -3794,11 +3796,11 @@ fn the_text_size_stops_at_the_ends_of_its_range(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md, "Terminal experience": "While a terminal is open the shortcut works wherever focus is"; with none open it
-/// has nothing to size and must not write the shared preference behind the user's back. The chord's binding is the
-/// physical-key table's (its own tests); this is what the action does once dispatched. Specified: with session `a`'s
-/// terminal open, the Larger and Smaller actions dispatched to the window send 15 and then 14 (stepping from the held
-/// size). The window without a terminal is the next test.
+/// R-WQ1JJ: "While a terminal is open, the text size shortcut works wherever focus is"; with none open it has nothing
+/// to size and must not write the shared preference behind the user's back. The chord's binding is the physical-key
+/// table's (its own tests); this is what the action does once dispatched. Specified: with session `a`'s terminal open,
+/// the Larger and Smaller actions dispatched to the window send 15 and then 14 (stepping from the held size). The
+/// window without a terminal is the next test.
 #[gpui::test]
 fn the_text_size_shortcut_steps_only_while_a_terminal_is_open(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, sized(None));
@@ -3900,10 +3902,10 @@ fn the_text_size_buttons_keep_their_places_as_the_readout_and_the_session_change
 }
 
 /// The old app's limit-button case: a press on a size button at the end of the range once dropped the terminal's focus,
-/// so the next typing went nowhere. Here a click focuses a control only where the platform's rule says so (SPEC.md,
-/// "Keyboard focus"); under the Mac's rule the terminal must keep focus through any press, at a limit or not, so typing
-/// goes on reaching the program. Specified: with clicks not focusing controls and the terminal focused, Larger at 28
-/// (sending nothing) and then Smaller (stepping to 27) each leave focus on the terminal.
+/// so the next typing went nowhere. Here a click focuses a control only where the platform's rule says so
+/// (`CONTRACT/keyboard-focus.md`); under the Mac's rule the terminal must keep focus through any press, at a limit or
+/// not, so typing goes on reaching the program. Specified: with clicks not focusing controls and the terminal focused,
+/// Larger at 28 (sending nothing) and then Smaller (stepping to 27) each leave focus on the terminal.
 #[gpui::test]
 fn a_text_size_press_leaves_focus_on_the_terminal_under_the_macs_click_rule(
     cx: &mut TestAppContext,
@@ -3924,7 +3926,7 @@ fn a_text_size_press_leaves_focus_on_the_terminal_under_the_macs_click_rule(
     assert_eq!(focused_id(cx).as_deref(), Some("terminal-grid"));
 }
 
-/// SPEC_impl.md, "The store, and how views redraw": a step held ahead of the store belongs to the UI session, and a
+/// R-KG94Z, R-51HMW: a step held ahead of the store belongs to the UI session, and a
 /// reset forgets it, since the reset drops the reply that would end the hold. A hold that outlived the reset would keep
 /// every terminal at a size the helm may never have stored, with nothing left to release it. Specified: Larger shows
 /// 15 with its write unanswered; after the channel breaks and the reconnect's snapshot still has the size unset, the

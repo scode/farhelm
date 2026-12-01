@@ -1,29 +1,29 @@
 //! The list's order: the heading's title, which names the order the list is in and opens the menu that changes it.
 //!
-//! SPEC.md, "Session list": "The chosen order is the list's title: **Recently active**, **Newest created** or **Title
-//! A–Z**, with a menu offering those orders", and the order is "one preference shared by every client". Ported from the
-//! old app's `list/sort_menu.rs` (the title toggle, the menu and its keys), `list/view.rs` (`apply_sort`,
-//! `remember_sort`) and the stylesheet's `.sort-title` and `.sort-menu-item` rules at the reference commit.
+//! R-X215H: the list's title is the chosen order (**Recently active**, **Newest created**, **Title A–Z**), "with a menu
+//! offering those", and R-0D2WF: the order is "one helm preference shared by every client". Ported from the old app's
+//! `list/sort_menu.rs` (the title toggle, the menu and its keys), `list/view.rs` (`apply_sort`, `remember_sort`) and
+//! the stylesheet's `.sort-title` and `.sort-menu-item` rules at the reference commit.
 //!
 //! **The helm sorts.** The list draws the sessions in the order the helm pushes them, and the UI channel serves them in
-//! the stored order for as long as the list's own query names no sort (SPEC_impl.md, "The UI channel"; the query in
-//! [`super::filters`] never does). So choosing an order is a preference write and nothing else: a sparse `PUT
-//! /api/preferences` with `{"list_sort": <word>}`, saved under the preference row's key through
-//! [`super::queued_preference`]. The helm re-sorts the pushed list as part of that write, before its reply, and an
-//! order the helm stores any other way reaches this window the same way. Re-choosing the order shown sends nothing.
+//! the stored order for as long as the list's own query names no sort (R-28GD0; the query in [`super::filters`] never
+//! does). So choosing an order is a preference write and nothing else: a sparse `PUT /api/preferences` with
+//! `{"list_sort": <word>}`, saved under the preference row's key through [`super::queued_preference`]. The helm
+//! re-sorts the pushed list as part of that write, before its reply, and an order the helm stores any other way reaches
+//! this window the same way. Re-choosing the order shown sends nothing.
 //!
 //! **What the title says.** While a choice waits to be sent or its write is in flight the title names that order; at
 //! every other moment it names the stored order, an unknown or missing word reading as Recently active (the helm's own
 //! default for the channel). There is no copy of the order on this side.
 //!
-//! **A refused write is silent.** SPEC.md, "Errors and diagnostics", counts the list's order among the best-effort
-//! preferences: a failed save is logged and nothing is shown, and the choice stays in effect only until the next read
-//! from the helm. The old page re-sorted itself and kept that order until its next read. Under the channel the next
-//! read is immediate, since the helm pushes the list in the stored order before it answers, so a refused write leaves
-//! the list and the title in the stored order at once, and only the log says why (decided by the migration's
-//! orchestrator on 2026-11-14). The operation store still records the refusal under the preference row's key, as for
-//! any work on a key; nothing in the list draws it, and the Templates dialog, the one view that reads that key's
-//! refusal, shows only one that its own write in the same opening left.
+//! **A refused write is silent.** R-D9AFP counts the list's order among the best-effort preferences: a failed save is
+//! logged and nothing is shown, and the choice stays in effect only until the next read from the helm. The old page
+//! re-sorted itself and kept that order until its next read. Under the channel the next read is immediate, since the
+//! helm pushes the list in the stored order before it answers, so a refused write leaves the list and the title in the
+//! stored order at once, and only the log says why (decided by the migration's orchestrator on 2026-11-14). The
+//! operation store still records the refusal under the preference row's key, as for any work on a key; nothing in the
+//! list draws it, and the Templates dialog, the one view that reads that key's refusal, shows only one that its own
+//! write in the same opening left.
 //!
 //! **A choice while another preference write is in flight waits for it**, shown at once and sent when it settles, the
 //! newest choice winning ([`super::queued_preference`]).
@@ -37,14 +37,14 @@
 //! so the same happens on macOS, where the click that opened it left the title unfocused. Choosing closes it the same
 //! way, so focus stays on the title under its new name.
 //!
-//! **Compact.** The menu's last item turns the helm-wide compact preference on or off (SPEC.md, "Session list": "a menu
-//! offering those orders and **Compact**"; the rows' side is `super::row`'s "Compact rows"). It is the order's write in
-//! every way that matters: a sparse `PUT /api/preferences` with `{"compact": <bool>}`, queued and saved apart from the
-//! order's under the same key, shown (by the item's check and by the rows) as the choice waiting or being saved and as
-//! the stored value at every other moment, an unset preference reading as off. SPEC.md, "Errors and diagnostics", names
-//! the "compact layout" among the best-effort preferences, so a refused write is logged and shows nothing, the rows and
-//! the check going back to the stored density as the order's title goes back to the stored order, for the reason given
-//! above; and a choice while another preference write is in flight waits for it the same way.
+//! **Compact.** The menu's last item turns the helm-wide compact preference on or off (R-X215H: "a menu offering those
+//! and **Compact**"; the rows' side is `super::row`'s "Compact rows"). It is the order's write in every way that
+//! matters: a sparse `PUT /api/preferences` with `{"compact": <bool>}`, queued and saved apart from the order's under
+//! the same key, shown (by the item's check and by the rows) as the choice waiting or being saved and as the stored
+//! value at every other moment, an unset preference reading as off. R-D9AFP names the "compact layout" among the
+//! best-effort preferences, so a refused write is logged and shows nothing, the rows and the check going back to the
+//! stored density as the order's title goes back to the stored order, for the reason given above; and a choice while
+//! another preference write is in flight waits for it the same way.
 //!
 //! The order state belongs to the UI session (`super::Current`), an entity so the writes' saves and their queue can
 //! reach it when the operation store changes and the open menu can read it while it draws: a reset starts it over, with
@@ -52,7 +52,7 @@
 //!
 //! NOTE: Not ported yet: placing the menu beside the sidebar with a pointer notch (it opens below its anchor, the layer
 //! manager's default placement, and the layer manager draws no notch); and `aria-haspopup`, which GPUI cannot report.
-//! Tab stays inside the open menu, as SPEC.md's "Keyboard focus" has every menu keep focus, where the old Tab on an
+//! Tab stays inside the open menu, as R-KR9GC has every menu keep focus, where the old Tab on an
 //! item closed the menu (a parity deviation).
 
 #[cfg(test)]
@@ -181,8 +181,7 @@ impl Order {
     }
 
     /// The order the helm stored in `preferences`: a word this build does not know, or none, is most recent activity,
-    /// as for the channel (SPEC_impl.md, "Shared preferences and announcements": the row outlives the build that
-    /// validated it).
+    /// as for the channel (R-X6DX6: the row outlives the build that validated it).
     pub(crate) fn stored(preferences: Option<&Preferences>) -> Order {
         match preferences.and_then(|preferences| preferences.list_sort.as_deref()) {
             Some("created") => Order::Created,
@@ -209,7 +208,7 @@ fn compact_command(compact: bool) -> Result<Command, PathError> {
 }
 
 /// Whether the helm stores the compact preference on in `collections`: unset (or no preference row yet) is off,
-/// SPEC.md's "defaults off".
+/// R-VPZTC's "defaults off".
 pub(crate) fn compact_stored(collections: &Collections) -> bool {
     selection::preferences(collections).and_then(|preferences| preferences.compact) == Some(true)
 }
@@ -301,9 +300,9 @@ impl SessionList {
             items,
         });
         let opened = layers::open_popover(
-            // Tab stays inside the open menu (SPEC.md, "Keyboard focus": "Inside a dialog or menu, focus stays
-            // inside"), where the old sort menu closed on Tab; a parity deviation, since SPEC names Tab closing a
-            // menu only for the session view's caret menus.
+            // Tab stays inside the open menu (R-KR9GC: "Inside a dialog or menu focus stays inside"), where the old
+            // sort menu closed on Tab; a parity deviation, since R-TB8SP names Tab closing a menu only for the session
+            // view's caret menus.
             Popover::menu(view, cx.focus_handle(), anchor, start)
                 // The title, not what held focus before: on macOS the click that opened the menu left the title
                 // unfocused, and the old menu returned focus to the title when it closed.

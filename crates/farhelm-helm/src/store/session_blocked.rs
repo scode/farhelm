@@ -1,5 +1,5 @@
 //! A session's blocked mark: its agent said it is blocked (`farhelm agent notify`) and the user has not attended to the
-//! session since (SPEC.md, Status).
+//! session since (R-KFV1D, R-KAMR0).
 //!
 //! ## Where the mark lives
 //!
@@ -7,9 +7,8 @@
 //! and an adoption, and goes with its host entry when that is removed. It is not a `session_cache` column: the cache is
 //! replaced wholesale by every refresh, and the mark is the helm's fact, not the supervisor's. Nor is it a row in
 //! `session_seen`, whose stamp is required and whose rows a Mark unread deletes: the two facts have different writers
-//! and different lifetimes. The supervisor that names the session is not trusted (SPEC.md, "Local authority and trust
-//! between hosts"), so a host keeps at most [`LIST_SESSIONS_CAP`] marks, as many as its listing can show sessions; the
-//! newest win.
+//! and different lifetimes. The supervisor that names the session is not trusted (R-BN9KY), so a host keeps at most
+//! [`LIST_SESSIONS_CAP`] marks, as many as its listing can show sessions; the newest win.
 //!
 //! ## The in-memory gate
 //!

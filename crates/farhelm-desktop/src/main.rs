@@ -2,7 +2,7 @@
 //!
 //! D6 ships the Mac app as two bare binaries, `farhelm` (CLI, helm, supervisor) and `farhelm-desktop` (this one),
 //! installed side by side in `~/.local/bin`. `install.sh` also wraps copies of the pair in an assembled
-//! `~/Applications/Farhelm.app` for launcher identity (SPEC_impl.md, "Native app packaging"); the sibling contract is
+//! `~/Applications/Farhelm.app` for launcher identity (R-QSWBR); the sibling contract is
 //! the same in both places.
 //!
 //! Everything this binary does lives in the library half ([`farhelm_desktop::run`]): it starts the embedded helm and the

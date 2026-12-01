@@ -1,10 +1,10 @@
 //! A session row's hover summary card: the facts the row abbreviates or leaves out, on one card beside the sidebar.
 //!
-//! SPEC.md, "Session list": "The summary card names the title, status, agent, host, checkout when managed, directory,
-//! start and last-activity times, and what a click does", and "the same card appears from the title or any unmarked
-//! part of the open button, in either density and on keyboard focus". Ported from the old app's
-//! `list/summary_card.rs` and the stylesheet's `.session-summary*` rules at the reference commit, row for row and label
-//! for label. Here's the TLDR of what it shows:
+//! R-Q8MNT: "The card names the title, status, agent, host, checkout when managed, directory, start and last-activity
+//! times, and what a click does", and R-G2PSX: "The summary card opens from the title or any unmarked part of the open
+//! button, in either density and on keyboard focus". Ported from the old app's `list/summary_card.rs` and the
+//! stylesheet's `.session-summary*` rules at the reference commit, row for row and label for label. Here's the TLDR of
+//! what it shows:
 //!
 //! - **A header**: the title, bold and cut at eight lines, with the status beside it (a live status's mark and word,
 //!   or an ended status's word alone, `Exited` without its code, since the card is no place for a long failure message
@@ -13,7 +13,7 @@
 //!   the shield has status-line evidence ([`agent_line`]). A stale row's status is grey and still, as on its row.
 //! - **The facts**, each under its label and only when the session has it ([`Fact`]): Host (the host's mark in its own
 //!   color, never the selected row's inverse ink, and the helm's full name for it), Checkout (the repository and the
-//!   checkout's folder), Directory (the full path, unabbreviated: SPEC.md says an abbreviation is never the only place
+//!   checkout's folder), Directory (the full path, unabbreviated: R-SEM24 says an abbreviation is never the only place
 //!   a value is recorded, and this is where the row's `~` form is recorded in full), Started and Last active (the
 //!   relative age and the stamp), each stamp in the viewer's local time ([`crate::local_time`]).
 //! - **A footer**: "Click to open" and "⋯ For actions".
@@ -27,7 +27,7 @@
 //! the row's help look changed on every frame. The view keeps only the session's key and the frame's animation steps; it
 //! reads the session from the store as it draws, so it never shows facts older than the row beside it.
 //!
-//! The card also shows when keyboard focus reaches the row's open control, as SPEC.md and the old app have it. The
+//! The card also shows when keyboard focus reaches the row's open control, as R-G2PSX and the old app have it. The
 //! open control is a [`ListRow`](crate::components::ListRow), which hands its own focus stop to its hover help, so
 //! the layer manager shows the card for a keyboard landing as it does for every focusable control's help: after the
 //! same hover delay as the pointer's (or at once in the grace another tooltip left), beside the sidebar with its notch

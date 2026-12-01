@@ -1626,7 +1626,7 @@ mod tests {
         );
     }
 
-    /// SPEC_impl.md's embedded-helm listener contract and triage outcome
+    /// R-71PG1's embedded-helm listener contract and triage outcome
     /// `tunnel-shadows-busy-wildcard-port.md` require address reuse off:
     /// macOS can otherwise shadow another program's wildcard listener.
     /// Linux rejects that shadowing either way, so read the socket option

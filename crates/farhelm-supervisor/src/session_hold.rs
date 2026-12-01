@@ -1,6 +1,6 @@
 //! New sessions hold their version through the login shell's startup
-//! (SPEC_impl.md, "Side-by-side versions inside Farhelm.app", and the
-//! race-free installer design it implements).
+//! (`SHARED/mac-bundle-layout.md`, and the race-free installer design it
+//! implements).
 //!
 //! A session's window must start the supervisor's own version (the launch
 //! shim reads a launch description only that version writes), so it does

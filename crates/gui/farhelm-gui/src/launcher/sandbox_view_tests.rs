@@ -3,7 +3,7 @@
 //! refusals, the registration note, the footer's words when no recipe can be chosen (New container's too, from the
 //! same window), and "Create a sandbox for this session?": a press asking it, its answers, the setting that skips it,
 //! an edit retiring it, and a quick launch prepared out of sight waiting for the account and coming back to ask it.
-//! SPEC.md, "Creation" (the Runs on bullet), "Sandbox sessions" and "Keyboard focus".
+//! R-W2PMD, `CONTRACT/environments-sandbox-sessions.md` and `CONTRACT/keyboard-focus.md`.
 //!
 //! The fleet is the helm's pinned fixture's first three hosts, as in `environment_view_tests`; the catalog holds
 //! `plain`, with no snapshot, then `ready`, with one, both on managed Ubuntu at 2 CPUs, 4 GB memory and 20 GB disk,
@@ -85,7 +85,7 @@ fn new_sandbox_is_hidden_without_an_api_key(cx: &mut TestAppContext) {
     assert_eq!(name_of(cx, "launcher-host-option-New sandbox"), None);
 }
 
-/// SPEC.md, "Sandbox sessions": a missing "local Farhelm SSH key also disables" a recipe; the old switch still entered
+/// R-X40DV: "an absent or unreadable local Farhelm SSH key, also disables" a recipe; the old switch still entered
 /// New sandbox on the first recipe with a snapshot, so the user sees which key to create rather than an empty choice
 /// (kept by the launcher area on 2026-11-16). Specified: with an API key and no SSH key, New sandbox shows; entering it
 /// chooses `ready`, the first built recipe, over the unbuilt `plain`; Folder is the sandbox's home; a press sends
@@ -113,7 +113,7 @@ fn entering_new_sandbox_chooses_the_first_built_recipe_and_names_the_missing_key
     assert_eq!(cx.debug_bounds("launcher-registration-note"), None);
 }
 
-/// SPEC.md, "Sandbox sessions": New sandbox "lists recipes with a cube mark and CPU and memory size", and "A recipe
+/// R-X40DV: after New sandbox, "Recipe lists its options with a cube mark and CPU and memory size", and "A recipe
 /// without a built snapshot is disabled with No snapshot yet". A disabled option that could still be chosen would only
 /// lead to a refused press. Specified: in New sandbox with a usable account, the open Recipe list shows `plain` as
 /// "plain · 2 CPUs · 4 GB memory · No snapshot yet", unavailable, and with the mark (how the select draws a mark and
@@ -136,12 +136,12 @@ fn sandbox_recipes_are_listed_with_their_mark_size_and_refusal(cx: &mut TestAppC
     );
 }
 
-/// SPEC.md, "Sandbox sessions": "The selected recipe shows the existing copyable SSH-key registration command and
-/// explains that Farhelm cannot check account registration." A key that exists but was never registered fails only at
-/// launch, minutes later, so the note is the one place the user learns the step. Specified: in New sandbox with the key
-/// made, the note says the old sentences and names the helm's command shown escaped (it holds a zero-width space) in
-/// its command well, and the well's "Copy registration command" puts the raw command on the clipboard byte for byte;
-/// back on Existing host the note is gone.
+/// R-DHHS2: "Once Farhelm's SSH key exists, New sandbox shows the copyable key-registration command and says Farhelm
+/// cannot check registration." A key that exists but was never registered fails only at launch, minutes later, so the
+/// note is the one place the user learns the step. Specified: in New sandbox with the key made, the note says the old
+/// sentences and names the helm's command shown escaped (it holds a zero-width space) in its command well, and the
+/// well's "Copy registration command" puts the raw command on the clipboard byte for byte; back on Existing host the
+/// note is gone.
 #[gpui::test]
 fn the_registration_note_shows_and_copies_the_command(cx: &mut TestAppContext) {
     let (_helm, cx) = opened(cx, &usable());
@@ -184,7 +184,7 @@ fn the_registration_note_shows_and_copies_the_command(cx: &mut TestAppContext) {
 
 /// With no recipe in the catalog, entering New sandbox or New container chooses none (an empty name), and the footer
 /// and Launch's name used to say "new  sandbox", with two spaces around the missing recipe, as the old footer did too.
-/// SPEC.md, "Creation": Launch's accessible name describes the target. With no recipe chosen it names only the
+/// R-84YN8 and R-HD03Q: Launch's accessible name describes the target. With no recipe chosen it names only the
 /// environment, its host when known, and the path.
 /// New sandbox also shows the SSH-key registration note with no recipe chosen, as the old launcher did.
 #[gpui::test]
@@ -277,13 +277,13 @@ fn the_create(sent: &[FakeCommand]) -> (&FakeCommand, Value) {
     (create, body)
 }
 
-/// SPEC.md, "Sandbox sessions": "Launching asks Create a sandbox for this session?, naming recipe, CPU, memory and
-/// disk, linking Tensorlake pricing, and explaining suspension, the idle timeout and irreversible file deletion", and
-/// "Keyboard focus": a risky action that cannot be undone "starts on Cancel". A sandbox bills from the moment it
-/// exists, so nothing may be sent before the user answers. Specified: a press in New sandbox on `ready` sends nothing
-/// and asks the question in the launcher, titled "Create a sandbox for this session?", naming "Recipe ready" and "2 CPU
-/// · 4 GB memory · 20 GB disk", with the old billing paragraph; its answers are Cancel and "Create and launch", focus
-/// on Cancel; its "Tensorlake pricing" link opens the pricing page, leaving the question up and nothing sent.
+/// R-1FQYB: the question "Create a sandbox for this session?" "names the recipe, CPU, memory and disk, links Tensorlake
+/// pricing, and explains suspension, the idle timeout and irreversible file deletion", and R-4PAGG: a prompt that warns
+/// of an unexpected risk "start[s] on Cancel". A sandbox bills from the moment it exists, so nothing may be sent before
+/// the user answers. Specified: a press in New sandbox on `ready` sends nothing and asks the question in the launcher,
+/// titled "Create a sandbox for this session?", naming "Recipe ready" and "2 CPU · 4 GB memory · 20 GB disk", with the
+/// old billing paragraph; its answers are Cancel and "Create and launch", focus on Cancel; its "Tensorlake pricing"
+/// link opens the pricing page, leaving the question up and nothing sent.
 #[gpui::test]
 fn a_press_asks_before_creating_a_sandbox_with_cancel_focused(cx: &mut TestAppContext) {
     let (mut helm, cx) = opened(cx, &usable());
@@ -384,7 +384,7 @@ fn a_saved_yolo_setting_stays_visible_beside_a_new_sandbox_question(cx: &mut Tes
     assert!(answer_with(&mut helm, cx, Some(&account), keep_create).is_empty());
 }
 
-/// SPEC.md, "Sandbox sessions": "Cancel creates nothing"; the old Cancel's help, "create no sandbox and keep the
+/// R-1FQYB: "Cancel creates nothing"; the old Cancel's help, "create no sandbox and keep the
 /// launcher open", is the promise. Specified: Cancel sends nothing, takes the question away and leaves the launcher
 /// open on its draft, still New sandbox on `ready`, with no refusal shown.
 #[gpui::test]
@@ -483,7 +483,7 @@ fn create_and_launch_sends_the_size_shown_before_a_catalog_edit(cx: &mut TestApp
     );
 }
 
-/// SPEC.md, "Sandbox sessions": "Only Create Tensorlake sandboxes without asking skips this question". The create then
+/// R-H5QV0: "Only "Create Tensorlake sandboxes without asking" skips the sandbox question". The create then
 /// goes unconfirmed, as the old launcher sent it, and the helm checks the setting again, so a setting turned off since
 /// the launcher read it is refused there rather than billed (accepted by the launcher area on 2026-11-16 in place of
 /// the old re-read at the press). Specified: with the account read saying the setting is on, a press sends one

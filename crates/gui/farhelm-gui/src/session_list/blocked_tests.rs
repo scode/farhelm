@@ -1,5 +1,5 @@
 //! Tests of a blocked session in the session list: a session whose agent ran `farhelm agent notify`, which the helm
-//! reports as `SessionRow::blocked` (SPEC.md, "Status").
+//! reports as `SessionRow::blocked` (R-KFV1D).
 //!
 //! The drawing rules are pure functions of one row ([`status::live`], [`mute::after_title`]), so they are pinned on
 //! rows decoded from the same fixtures the window tests push ([`Fixture::row`]). What the window sends when the user

@@ -256,8 +256,7 @@ pub(crate) async fn take_over_discovered_host(
 /// The confirmation consumes the plan, claims the host and starts the run on
 /// its own task. It needs no bound, because it does not wait for the host's
 /// provisioning lock: it refuses at once with a 409 while another operation
-/// holds it (`ProvisioningService::start_update`; SPEC_impl.md, "The UI
-/// channel").
+/// holds it (`ProvisioningService::start_update`; R-FECK4).
 pub(crate) async fn update_host(
     State(state): State<Arc<AppState>>,
     AxPath(host): AxPath<HostId>,

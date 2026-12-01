@@ -3,7 +3,7 @@
 //! These port the old app's card tests at the reference commit (re-expressed for the model, which the drawing only lays
 //! out) and add one card per request kind with every fact and answer it must carry. They matter because a card is the
 //! only thing the user sees before an agent acts: a fact left out, a value shown as the app's own words, or an Always
-//! allow offered where SPEC.md forbids it would let an approval cover something the user never saw.
+//! allow offered where R-KWAT6 forbids it would let an approval cover something the user never saw.
 
 use farhelm_proto::approvals::{
     ApprovalAction, ApprovalAnswer, ApprovalLaunchKind, ApprovalSession, HostFieldChange,
@@ -143,7 +143,7 @@ fn offered(card: &Card) -> Vec<ApprovalAnswer> {
 
 // ---- The waiting list -----------------------------------------------------------------------------------------------
 
-/// SPEC.md: the oldest request opens first; a chosen header stays expanded until it is answered or expires, after
+/// R-8H1WV: the oldest request opens first; a chosen header stays expanded until it is answered or expires, after
 /// which the oldest remaining request opens. Keeping the choice by identity is what stops an answer elsewhere in the
 /// list from putting another request under the user's pointer in its place.
 #[test]
@@ -180,7 +180,8 @@ fn the_oldest_request_opens_until_the_user_chooses_another_while_it_waits() {
 // ---- Facts and their layout -----------------------------------------------------------------------------------------
 
 /// Security-relevant URL and flag tails wrap in full, and only technical destinations scroll sideways; long texts
-/// leave the fact list for boxes of their own, so the layout can shrink them before the fact list scrolls (SPEC.md).
+/// leave the fact list for boxes of their own, so the layout can shrink them before the fact list scrolls (R-NXJE0,
+/// R-ZGZWJ).
 #[test]
 fn facts_keep_their_layout_contracts() {
     for key in [
@@ -1093,7 +1094,7 @@ fn a_shortcut_card_shows_every_move() {
 }
 
 /// A template write that leaves a wrapper prefix always needs the user's own Allow: a later launch counts that prefix
-/// as user-configured, so no host setting or Always allow may stand in for this card (SPEC.md).
+/// as user-configured, so no host setting or Always allow may stand in for this card (R-XBBYS).
 #[test]
 fn a_template_write_leaving_a_prefix_offers_allow_or_deny_only() {
     let fields = TemplateFields {
@@ -1313,10 +1314,10 @@ fn a_link_card_names_the_site_it_opens() {
     );
 }
 
-/// A link card's answers follow SPEC.md: Allow, Always allow (for that category only) and Deny; Open and Dismiss for a
-/// preapproved link; and on an eligible loopback card in the Mac app, Tunnel and open first, with its note naming the
-/// port and host, and no Always allow. A local-network link explains its separate permission unless the tunnel is
-/// offered. Where the app cannot offer the tunnel, the same card falls back to its ordinary answers.
+/// A link card's answers follow R-KWAT6 and R-34JY5: Allow, Always allow (for that category only) and Deny; Open and
+/// Dismiss for a preapproved link; and on an eligible loopback card in the Mac app, Tunnel and open first, with its
+/// note naming the port and host, and no Always allow. A local-network link explains its separate permission unless
+/// the tunnel is offered. Where the app cannot offer the tunnel, the same card falls back to its ordinary answers.
 #[test]
 fn link_cards_offer_the_answers_their_kind_and_platform_allow() {
     let link = |url: &str, local_network, preapproved, tunnel_available| {

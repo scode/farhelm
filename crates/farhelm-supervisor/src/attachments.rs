@@ -1,8 +1,8 @@
 //! Where a session's uploaded attachments live, and what they are called
 //! (PLAN_M4.md item 4).
 //!
-//! SPEC.md's contract is short and this module is what makes each half of
-//! it true on disk: uploads land in a per-session directory under the
+//! The contract (R-3N6VC, R-A24HN) is short and this module is what makes
+//! each half of it true on disk: uploads land in a per-session directory under the
 //! supervisor's own state directory — never in the working directory,
 //! because dropping untracked files into a workspace is exactly the
 //! implicit mutation this system promises not to make — and they are
@@ -42,7 +42,7 @@
 //! to `_`. The original name is kept recognizable rather than replaced by
 //! a hash because agents read paths, and `screenshot.png` beats a digest.
 //!
-//! A name is never a reason to REFUSE an upload: SPEC.md rejects
+//! A name is never a reason to REFUSE an upload: R-9A5T9 rejects
 //! directories, never a file for what it is called. A proposal that
 //! reduces to nothing usable — empty, a bare path separator, the reserved
 //! components `.` and `..`, or one of this module's own reserved directory
@@ -60,8 +60,8 @@
 //! race. Nothing here ever tests a name for existence: any such test
 //! would be a check-then-create the other uploader can interleave with.
 //! The sequence ends in generated names rather than running out, because
-//! "your file could not be named" is not one of the refusals SPEC.md
-//! allows.
+//! "your file could not be named" is not one of the refusals
+//! `CONTRACT/attachments.md` allows.
 
 use std::path::{Path, PathBuf};
 use tracing::{debug, warn};
@@ -127,7 +127,7 @@ const GENERATED_CANDIDATES: usize = 4;
 pub const GENERATED_NAME_PREFIX: &str = "attachment-";
 
 /// The attachments root inside a state directory: one subdirectory per
-/// session, as SPEC_impl.md's layout names it, plus this module's
+/// session, as R-AR0S4 names it, plus this module's
 /// reserved [`QUARANTINE_DIR`].
 pub fn attachments_root(state_dir: &Path) -> PathBuf {
     state_dir.join("attachments")
@@ -184,7 +184,8 @@ pub async fn ensure_session_dirs(state_dir: &Path, session_id: &str) -> std::io:
 /// already has, and so cannot be created — or one that collides with a
 /// reserved directory name, which would put a user's file where the
 /// startup reconciliation deletes debris. The caller answers `None` with
-/// [`generated_name`]; a refusal is never the answer, per SPEC.md.
+/// [`generated_name`]; a refusal is never the answer, per
+/// `CONTRACT/attachments.md`.
 fn sanitize(proposed: &str) -> Option<String> {
     let basename = proposed.rsplit('/').next().unwrap_or("");
     let safe: String = basename
@@ -315,7 +316,7 @@ fn split_extension(name: &str) -> (&str, &str) {
 ///
 /// Fail-closed for the reason the launch artifacts and the alt-screen
 /// snapshot are: these are the user's own files, delete is the last
-/// moment anything comes back for them, and SPEC.md's "removed when their
+/// moment anything comes back for them, and R-A24HN's "removed when their
 /// session is deleted" is not a best-effort promise.
 pub async fn quarantine_session_dir(
     state_dir: &Path,
@@ -606,7 +607,7 @@ mod tests {
     }
 
     /// The names that sanitize to NOTHING take a generated name rather
-    /// than a refusal — SPEC.md rejects directories, never a file for
+    /// than a refusal — R-9A5T9 rejects directories, never a file for
     /// what it is called.
     ///
     /// `.` and `..` are the interesting members: they survive the
@@ -672,7 +673,7 @@ mod tests {
     /// The tail matters as much as the head: after the bounded numbered
     /// walk the sequence continues with GENERATED names rather than
     /// ending, because an upload that cannot be named is still an upload
-    /// SPEC.md does not let us refuse.
+    /// `CONTRACT/attachments.md` does not let us refuse.
     #[farhelm_testtrace::test]
     fn collision_candidates_suffix_the_stem_then_fall_back_to_generated_names() {
         let candidates: Vec<String> = name_candidates("screenshot.png").take(3).collect();
@@ -755,7 +756,7 @@ mod tests {
     ///
     /// Both are cases where the alternative — leaving them — means a
     /// deleted session's files living on indefinitely, which is exactly
-    /// what SPEC.md's "removed when their session is deleted" forbids.
+    /// what R-A24HN's "removed when their session is deleted" forbids.
     #[farhelm_testtrace::test]
     async fn reconciliation_removes_orphans_and_quarantined_directories() {
         let state = tempfile::tempdir().unwrap();

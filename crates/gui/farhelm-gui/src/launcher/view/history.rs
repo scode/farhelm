@@ -2,7 +2,7 @@
 //! recent setups strip, `recents`) that launched successfully before on the chosen host's current installation
 //! (`GET /api/launch-history?host=<id>`).
 //!
-//! SPEC.md, "Recent setups" and "Working directory"; SPEC_impl.md, "Composer history". Ported from the old launcher's
+//! R-5QZ93 and R-FB2G4; R-6AHDZ (the composer history). Ported from the old launcher's
 //! `request_launch_history` (`list/create_form.rs` at reference commit `24bc0580`). Here's the TLDR:
 //!
 //! - **Per host connection.** The history is read for the chosen host on the connection the launcher sees it on

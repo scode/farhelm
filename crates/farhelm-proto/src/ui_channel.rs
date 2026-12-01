@@ -1,9 +1,9 @@
 //! The UI channel's wire types: one ordered WebSocket per UI, carrying the
 //! GUI's commands, the helm's replies, and the state the helm pushes.
 //!
-//! SPEC_impl.md's "GUI architecture" section is the rulebook this module
-//! implements the wire for; SPEC.md's "Losing the connection to the helm" is
-//! the product behavior it exists to make simple. The short version:
+//! `crates/farhelm-proto/src/gui_api/CONTRACT.md` is the rulebook this module
+//! implements the wire for; R-E2H8W and R-PT9X1 (losing the connection to the
+//! helm) are the product behavior it exists to make simple. The short version:
 //!
 //! - The GUI sends [`ClientMessage::Command`]s, each an `{id, method, path,
 //!   body, lane}` envelope that the helm runs through its ordinary HTTP router in
@@ -22,7 +22,7 @@
 //!   with one generic piece of code under that key, never per kind.
 //! - A command's path is an [`ApiPath`], never a plain string: the one type
 //!   that both builds canonical paths for the GUI and refuses non-canonical
-//!   ones on the helm (SPEC_impl.md, "Paths are a trust boundary").
+//!   ones on the helm (R-D243J, R-6QE7B).
 //!
 //! Entries travel as JSON values inside the envelope and are decoded with the
 //! entry types below ([`SessionRow`], [`HostView`], [`Preferences`]) and the
@@ -178,7 +178,7 @@ pub enum ServerMessage {
     Reply(Reply),
     /// The answer to a [`ClientMessage::Ping`].
     Pong { n: u64 },
-    /// Another UI took this helm's seat (SPEC.md, "One GUI at a time"). The
+    /// Another UI took this helm's seat (R-JF0J0). The
     /// helm closes the channel right after sending it. Only this message
     /// counts as a takeover; a channel that merely drops is a reset.
     Displaced,
@@ -230,7 +230,7 @@ pub struct Reply {
 /// On the wire each is its snake_case name. Decoding is strict, like
 /// [`Collection`]'s: an unknown word does not decode. That is safe only
 /// because the desktop app attaches to the helm it embeds, never to another
-/// build (SPEC.md, "Non-goals for v1": a remote helm); a remote helm would need
+/// build (R-B9WN9, the non-goals: a remote helm); a remote helm would need
 /// unknown markers ignored instead.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -492,7 +492,7 @@ pub struct ListCounts {
 /// query that sets one is refused by a helm older than the field (unknown
 /// fields are refused), which is acceptable only because the desktop app
 /// attaches to the helm it embeds, from the same build, and a standalone helm
-/// serves no UI (SPEC.md, "Topology"). A UI attaching to a remote helm would
+/// serves no UI (R-RH35H). A UI attaching to a remote helm would
 /// need a version check first.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -591,9 +591,9 @@ pub struct SessionRow {
     pub host_name: String,
     /// Whether this row is last-known knowledge rather than a live report:
     /// true for every row of a host that is not currently connected, in
-    /// ANY of the non-connected states. SPEC.md requires such rows to stay
-    /// listed and be clearly marked, and requires operations against them
-    /// to be refused — this flag is the first half, and
+    /// ANY of the non-connected states. R-MYHGM requires such rows to stay
+    /// listed and be clearly marked, and R-5Z5D9 requires operations against
+    /// them to be refused — this flag is the first half, and
     /// `crate::route_session` is the second.
     pub stale: bool,
     /// The activity stamp that was current the last time some client had
@@ -602,7 +602,7 @@ pub struct SessionRow {
     /// because no client has ever opened the session, or because a client
     /// manually marked it unread (`store::HelmStore::clear_seen` DELETES
     /// the row rather than writing a sentinel, so the two cases are
-    /// indistinguishable here on purpose: SPEC.md, Status defines "unseen"
+    /// indistinguishable here on purpose: R-ZYMSN defines "unseen"
     /// from the absence of a stamp either way). Compared against
     /// `SessionInfo::effective_activity` on the CLIENT to decide whether
     /// the idle dot draws grey (seen) or blue (unseen output).
@@ -637,14 +637,14 @@ pub struct SessionRow {
     /// helm has read (`store::HelmStore::notification_marks`): a
     /// notification whose sequence number is above it is unread, which
     /// decides whether the row's bell shouts and which entries its list sets
-    /// apart (SPEC.md, Status). Cleared notifications never reach the row at
+    /// apart (R-22CEA). Cleared notifications never reach the row at
     /// all: the helm's row builder drops them from `info.notifications`, so a row with
     /// none left shows no bell.
     #[serde(default)]
     pub notifications_read_through: u64,
     /// Whether the session's agent said it is blocked (`farhelm agent notify`) and nothing has cleared that since:
     /// the user switching to the session or typing into it, or the session ending, disappearing, stopping, restarting,
-    /// being replaced or being deleted (SPEC.md, Status). A helm-owned fact beside the supervisor's report, never
+    /// being replaced or being deleted (R-KAMR0). A helm-owned fact beside the supervisor's report, never
     /// written into `info.status`, so lifecycle guards keep reading the raw status; the waiting presentation, the
     /// Activity order and the Waiting filter read the two together through
     /// [`SessionStatus::effectively_waiting`](crate::SessionStatus::effectively_waiting) ([`Self::effectively_waiting`]).
@@ -677,7 +677,7 @@ pub struct SessionGroup {
 ///
 /// `sessions`/`total`/`truncated` are the keys the UI has read since the
 /// list first existed; `matching` arrived with filtering. There is no
-/// cursor and no page size, by contract (SPEC.md's Session list section).
+/// cursor and no page size, by contract (R-BC26T).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SessionList {
     /// Every row of the view that satisfies the filter, in the requested
@@ -707,13 +707,13 @@ pub struct SessionList {
     /// list was cut at the wire's cap (a fact kept with that host's cache,
     /// so it holds for a host that has since gone down and across a helm
     /// restart), or the merged, filtered, sorted array hit the cap. This is
-    /// the one signal behind SPEC.md's "could not read to the end" notice;
+    /// the one signal behind R-39S32's "could not read to the end" notice;
     /// nothing else produces it.
     pub truncated: bool,
 }
 
 /// The client preference this helm remembers for every client at once
-/// (SPEC.md, Session list): the chosen list order, session the user last
+/// (R-0D2WF, R-QSAZ4): the chosen list order, session the user last
 /// selected, compact-row choice, and structured-launch defaults. One row, one shape — the stored row and
 /// the `GET` reply.
 ///
@@ -875,7 +875,7 @@ pub struct Preferences {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub appearance: Option<String>,
     /// The sidebar's resize width in whole logical pixels, within
-    /// [`SIDEBAR_WIDTH_RANGE`] (SPEC.md, "Session list"): the width with the
+    /// [`SIDEBAR_WIDTH_RANGE`] (R-VJJZA): the width with the
     /// 56px collapsed rail included, which keeps its meaning whether or not
     /// the rail is expanded (expanding adds 164px on screen, not here). Unset
     /// means the 396px default; the helm reads a stored value outside the
@@ -885,7 +885,7 @@ pub struct Preferences {
     /// Whether the host rail is expanded. Unset means collapsed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub host_rail_open: Option<bool>,
-    /// The waiting sound switch (SPEC.md, "Status"). Unset means on.
+    /// The waiting sound switch (R-5SAXR). Unset means on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sound_waiting: Option<bool>,
     /// The approval-request sound switch. Unset means on.
@@ -927,14 +927,14 @@ impl Preferences {
 }
 
 /// The widths [`Preferences::sidebar_width`] may hold, in logical pixels
-/// (SPEC.md, "Session list": the drag range of the sidebar's right edge).
+/// (R-VJJZA: the drag range of the sidebar's right edge).
 /// The helm refuses a write outside it rather than clamping, so a client bug
 /// shows up as a refused save instead of a silently different width.
 pub const SIDEBAR_WIDTH_RANGE: std::ops::RangeInclusive<u32> = 296..=656;
 
 /// The sizes [`Preferences::terminal_text_size`] may hold, in points: the
-/// existing steps, every whole point size from 9 to 28 (SPEC_impl.md, "GPUI
-/// cookbook: traps", the glyph atlas; SPEC.md says only "a fixed range").
+/// existing steps, every whole point size from 9 to 28 (R-WNZFC, the glyph
+/// atlas; R-1G35Z says only "a fixed range").
 /// Refused outside, like [`SIDEBAR_WIDTH_RANGE`].
 pub const TERMINAL_TEXT_SIZE_RANGE: std::ops::RangeInclusive<u32> = 9..=28;
 
@@ -1176,7 +1176,7 @@ pub struct TensorlakeHostView {
 /// gains a payload field starts reading as a different phase somewhere.
 ///
 /// Every variant carries its own evidence rather than a shared error
-/// string, because SPEC.md requires errors to be actionable: "unreachable"
+/// string, because R-0GZCQ requires errors to be actionable: "unreachable"
 /// and "the host runs an older farhelm" call for opposite responses, and a
 /// renderer cannot invent the difference from prose.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1210,8 +1210,8 @@ pub enum HostStateView {
         /// does not publish a valid semantic version.
         old_version: bool,
         /// Whether the peer's parseable build is NEWER than this helm's: the
-        /// host list labels such a host "too new" (SPEC.md, host version
-        /// advisories) and Update refuses it, since an Update would install
+        /// host list labels such a host "too new" (R-15A3P) and Update
+        /// refuses it, since an Update would install
         /// this helm's older build over it. `false` also represents an
         /// unknown age, as for `old_version`.
         newer_version: bool,

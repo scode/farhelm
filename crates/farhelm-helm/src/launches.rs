@@ -485,9 +485,7 @@ pub(crate) fn normalize_selection(mut selection: LaunchSelection) -> LaunchSelec
 
 /// Compose an agent launch from an explicit choice: its start command and,
 /// for an agent type with conversation reporting, its resume command, each
-/// with `{farhelm_args}` where Farhelm's own arguments go (SPEC.md, "Farhelm
-/// composes an agent launch's resume command from the same choices as its
-/// start command").
+/// with `{farhelm_args}` where Farhelm's own arguments go (R-Q5K2X).
 ///
 /// The composed agent words are literal argv: a custom model is one element
 /// after validation. An optional wrapper retains raw shell words at the front;
@@ -1752,11 +1750,11 @@ mod tests {
     /// selector with `{conversation}`, then `{farhelm_args}`; Cursor and
     /// OpenCode get none. Every composed launch passes the launch rules.
     ///
-    /// Why: SPEC.md has Farhelm compose both commands from the same choices
-    /// and Restart run the resume command as composed. `{farhelm_args}` at
-    /// the end is where the previous release appended Farhelm's arguments,
-    /// and where the upgrade puts it in converted sessions, so a new launch
-    /// and an upgraded one spawn alike.
+    /// Why: R-Q5K2X and R-DMGBE have Farhelm compose both commands from the
+    /// same choices and Restart run the resume command as composed.
+    /// `{farhelm_args}` at the end is where the previous release appended
+    /// Farhelm's arguments, and where the upgrade puts it in converted
+    /// sessions, so a new launch and an upgraded one spawn alike.
     #[farhelm_testtrace::test]
     fn every_agent_type_composes_start_and_resume_with_farhelm_args() {
         for harness in LaunchHarness::BUILT_INS.iter().copied() {
@@ -2392,7 +2390,7 @@ mod tests {
     /// Why: several bare Zen names are also another harness's catalog ids,
     /// and comparing the typed text refused an OpenCode launch of
     /// `gpt-6-luna` as "a different harness" although `opencode/gpt-6-luna`
-    /// worked. Spec (SPEC.md, OpenCode's bare-name contract): every catalog
+    /// worked. Spec (R-DZD9X, OpenCode's bare-name contract): every catalog
     /// OpenCode model launches under either spelling, the selection keeps
     /// the spelling typed, and the argv is provider-qualified. The same bare
     /// name stays its own harness's model for that harness. A current

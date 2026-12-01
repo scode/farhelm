@@ -1,11 +1,11 @@
 //! The launcher's inline Save as template panel: a template name, the checklist of what the launcher offers to keep,
 //! and Save and Cancel.
 //!
-//! SPEC.md, "Launch templates": "New, Clone and Restart with also offer "Save as template": an inline name field and
-//! checklist"; "A taken template name is refused without overwriting. Enter in the name field saves without launching;
-//! Escape returns to the launcher. Successful saving closes the launcher and opens the new template in the Templates
-//! editor; errors preserve the launcher draft." Ported from the old app's `SaveTemplatePanel`
-//! (`list/save_template.rs` at reference commit `24bc0580`) and its `.save-template-*` rules in `assets/app.css`.
+//! R-MRGZF and R-THAAP: "New, Clone and Restart with offer "Save as template" (inline name and checklist)"; Save as
+//! template "refuses a taken name without overwriting; Enter in the name field saves without launching". "Escape
+//! returns to the launcher. Successful saving closes the launcher and opens the new template in the Templates editor;
+//! errors preserve the launcher draft." Ported from the old app's `SaveTemplatePanel` (`list/save_template.rs` at
+//! reference commit `24bc0580`) and its `.save-template-*` rules in `assets/app.css`.
 //!
 //! Here's the TLDR of its rules:
 //!
@@ -98,8 +98,8 @@ impl SavePanel {
         cx: &mut Context<Self>,
     ) -> SavePanel {
         let name = TextInputState::new(window, cx);
-        // Enter in the name field saves, and never reaches the launcher's Launch (SPEC.md: "Enter in the name field saves
-        // without launching").
+        // Enter in the name field saves, and never reaches the launcher's Launch (R-THAAP: "Enter in the name field
+        // saves without launching").
         let name_events = name.subscribe(window, cx, |panel: &mut Self, event, window, cx| {
             if let TextInputEvent::Submitted { .. } = event {
                 panel.save(window, cx);
@@ -140,7 +140,7 @@ impl SavePanel {
     }
 
     /// Why the template cannot be saved, in the old panel's order: the new-name rules (Save as template always checks
-    /// them, SPEC_impl.md), the helm's shape check, the checked fields by the editor's rules, then a name the store
+    /// them, R-Y9CTY), the helm's shape check, the checked fields by the editor's rules, then a name the store
     /// already holds.
     fn refusal(&self, template: &LaunchTemplate, cx: &App) -> Option<HostSentence> {
         let plain = |reason: String| HostSentence::new("save-template-error-text").text(reason);
@@ -235,7 +235,7 @@ impl SavePanel {
     }
 
     /// The save settled: the owner's success handler to call, or the helm's words in the panel, the launcher's draft
-    /// kept and nothing retried (SPEC.md, "One GUI at a time").
+    /// kept and nothing retried (R-ZAXXN, R-9VCZC).
     fn settled(&mut self, outcome: Outcome, cx: &mut Context<Self>) -> Option<OnSaved> {
         self.saving = false;
         self.name.set_read_only(false, cx);

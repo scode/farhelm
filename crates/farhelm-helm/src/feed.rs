@@ -439,7 +439,7 @@ mod tests {
     /// nothing does not.
     ///
     /// Both halves matter. A host appearing or disappearing is exactly what
-    /// SPEC.md's always-visible connection state must not need a poll to
+    /// R-CF9KE's always-visible connection state must not need a poll to
     /// notice; and `sync_registry` is called after every host mutation
     /// INCLUDING the ones that failed or were no-ops, so a bump per call
     /// would turn the idempotent-reconcile habit into a stream of spurious

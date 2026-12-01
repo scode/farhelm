@@ -1,5 +1,5 @@
 //! Restart of a Claude session whose report named a transcript: the resume command when Claude saved the
-//! conversation, the start command when it saved nothing (SPEC.md, Restart).
+//! conversation, the start command when it saved nothing (R-KFY26).
 //!
 //! Each test drives the public Restart path on a supervisor with real terminal hosts and reads the launch spec the
 //! supervisor published for the relaunched generation, which is what the launch shim would execute. The shim itself is

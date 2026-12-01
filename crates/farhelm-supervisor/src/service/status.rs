@@ -159,7 +159,7 @@ fn terminal_evidence(terminal: Option<&HostTerminal>) -> TerminalEvidence {
 ///    (the reboot conversion) and `Exited` (a previously witnessed exit,
 ///    with the code and annotation it was witnessed with) are RETAINED
 ///    KNOWLEDGE, not guesses, and outrank M2's blanket exited-unknown.
-/// 4. A `Launching` row with no terminal is `Unknown`, not `Exited`: SPEC.md's
+/// 4. A `Launching` row with no terminal is `Unknown`, not `Exited`: R-158VX's
 ///    exited means the agent RAN, and a launch whose side effects were
 ///    never found has not established that. It stays pending for item 3's
 ///    sentinel (error) or item 6's reservation (retry) to resolve.
@@ -180,7 +180,7 @@ fn terminal_evidence(terminal: Option<&HostTerminal>) -> TerminalEvidence {
 /// depends on which, so a wrong guess never moves a session across the
 /// live/exited boundary.
 ///
-/// The annotation returned alongside the status is SPEC.md's user-legible
+/// The annotation returned alongside the status is R-ZKTPS's user-legible
 /// qualifier ("stopped by user"), which lives with the recorded outcome
 /// and therefore survives restarts and reboots. It is returned only for a
 /// status that ends up `Exited`: a session that has since been relaunched
@@ -380,7 +380,7 @@ pub(crate) fn entry_info(entry: &SessionEntry) -> SessionInfo {
     );
     // Tabs are not stored anywhere at all (`SessionInfo::tabs`): the list is
     // the session's own cell, in the order they were opened. An exited one
-    // is hidden: SPEC.md reaps a tab whose process exited, and the ticker's
+    // is hidden: R-X6VMT reaps a tab whose process exited, and the ticker's
     // reap may lag this reply by a tick — hiding the corpse here is what
     // keeps the listing honest in that window.
     info.tabs = super::core::listed_host_tabs(&entry.session.host_tabs, false);

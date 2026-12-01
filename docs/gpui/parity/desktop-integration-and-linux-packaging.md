@@ -1,8 +1,9 @@
 # Parity: Desktop integration and Linux packaging
 
 Old Playwright specs (reference commit `24bc0580`; read one with `git show 24bc0580:e2e/<path>`) and what replaces them
-in the GPUI app. Port behavior from SPEC.md and these specs' acceptance cases, not one spec file at a time. SPEC.md
-sections: Desktop window chrome, Installation and updates, Desktop Quit, Status.
+in the GPUI app. Port behavior from the product spec and these specs' acceptance cases, not one spec file at a time.
+Product spec parts: `CONTRACT/desktop-chrome-and-ui.md`, `CONTRACT/app-updates.md`, `CONTRACT/install-local.md`,
+`CONTRACT/attachments.md`, `CONTRACT/notifications-notices.md`, `CONTRACT/notifications-alerts.md`.
 
 ### `tests/window-chrome.spec.ts`
 
@@ -431,10 +432,10 @@ superseded: the bridge drives the app by its controls rather than by pixels; typ
   animates a hover. The status words carry the readout's hover (a status mark needs one; the old status had none), and
   the screen-reader live region and hidden "Update ready" announcement are not built (a known gap). Closing the update
   menu when the status beside it changed width is not ported (the old menu was placed from a snapshot; a GPUI popover
-  follows its toggle), nor is moving focus to the Settings gear after Check failed is dismissed (SPEC.md now sends focus
+  follows its toggle), nor is moving focus to the Settings gear after Check failed is dismissed (R-S0XCJ now sends focus
   home), nor opening the menu with an arrow key. Its keyboard focus ring is the shared control ring, 1 px outside the
   control, where the old sheet drew the readout's ring 2 px out.
-- **The Linux window draws a title bar of its own where the compositor draws none.** SPEC.md says the Linux window
+- **The Linux window draws a title bar of its own where the compositor draws none.** R-ZF97Y says the Linux window
   layout keeps its appearance and gains no drag or zoom; under GNOME's Mutter, which draws no decorations, the window
   would otherwise have no title bar at all and could not be moved with the pointer (settled by the migration's
   coordinator on 2026-11-13). The bar is inert while a dialog is open, as the macOS band is, and under KDE the minimum

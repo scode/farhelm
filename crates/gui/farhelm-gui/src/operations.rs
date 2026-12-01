@@ -1,9 +1,9 @@
 //! The operation store: work that finishes later, owned above the views that start it.
 //!
-//! SPEC_impl.md, "Work that finishes later: the operation stores". A Rename or a Delete is started from a row's menu or
-//! a dialog, but its reply can arrive after that menu closed, after the user opened another session, or after the row
-//! scrolled away; a template's or the preferences' save outlives its editor the same way. In GPUI, dropping a `Task`
-//! cancels it, so work held by a view dies with the view, and the old app's answer (spawning into a scope that
+//! R-1ASHS: the operation stores outlive the views that start work. A Rename or a Delete is started from a row's menu
+//! or a dialog, but its reply can arrive after that menu closed, after the user opened another session, or after the
+//! row scrolled away; a template's or the preferences' save outlives its editor the same way. In GPUI, dropping a
+//! `Task` cancels it, so work held by a view dies with the view, and the old app's answer (spawning into a scope that
 //! outlived the view) is a detached task, which the GUI lints ban. Here the task is held by the [`Operations`] of the
 //! current UI session, under the [`OpKey`] of what it acts on, until it settles or a reset retires the store.
 //!
@@ -14,8 +14,8 @@
 //!
 //! - One request per key at a time. While a session's Rename is in flight, a Delete of it is refused at
 //!   [`Operations::start`], and a view draws the session's controls as busy from [`Operations::in_flight`]. This is
-//!   the request half of SPEC.md's rule that "an open lifecycle confirmation or a pending request refuses another
-//!   lifecycle action" (the old app's row exclusion for requests, `admit_row_op`
+//!   the request half of R-DEXZZ, under which an open lifecycle confirmation or a pending request refuses another
+//!   lifecycle action (the old app's row exclusion for requests, `admit_row_op`
 //!   and `row_pending` in `list/view.rs` at reference commit `24bc0580`). The confirmation half is not here: an open
 //!   Delete question belongs to the session list, which keeps the row's menu button inert while its question is open,
 //!   and the Rename editor to its own feature. Work on different keys is independent: each keeps its own completion
@@ -30,16 +30,15 @@
 //!   search being retyped), and none of the work here is. The first supersedable work adds it here, as a property of
 //!   its [`Work`] variant, so that no other work can be superseded by accident.
 //! - Dropping a waiter never cancels the helm's work. The command is on the channel once [`Operations::start`]
-//!   returns, and nothing here ever sends a cancel: a retired store drops only its own waiting (SPEC_impl.md, "Who owns
-//!   an accepted action").
+//!   returns, and nothing here ever sends a cancel: a retired store drops only its own waiting (R-S6GA7).
 //! - A completion asks the focus coordinator. [`Settled::user_moved_on`] says whether the user pressed a key or
 //!   clicked since the work started (the [`Mark`] is taken at the start). When they have, the completion moves no
-//!   focus, opens no dialog and switches no session (SPEC.md, "Who may move focus"). Closing its own subject is not on
-//!   that list: a successful Rename closes its editor either way, as the field's docs say.
+//!   focus, opens no dialog and switches no session (R-V4P1S). Closing its own subject is not on that list: a
+//!   successful Rename closes its editor either way, as the field's docs say.
 //! - A refusal is reported where its subject is shown: [`Operations::failure`] keeps the helm's words until the next
-//!   operation on that key starts (SPEC.md, for sessions: "A failure or partial result appears on the source
-//!   session's row"). A partial result goes in the same place ([`Operations::note`]). Nothing here retries. A feature
-//!   that showed a refusal somewhere else, such as a dialog, forgets the record ([`Operations::forget`]).
+//!   operation on that key starts (R-FYHV7, for sessions: a failure or partial result shows on the source row). A
+//!   partial result goes in the same place ([`Operations::note`]). Nothing here retries. A feature that showed a
+//!   refusal somewhere else, such as a dialog, forgets the record ([`Operations::forget`]).
 //! - A refusal is more than words. Its completion gets a [`Refusal`]: the words, the reply's status and the helm-only
 //!   markers the reply carried ([`HelmMarker`]), so a feature tells a refusal it answers (a YOLO launch to confirm, a
 //!   host busy with another operation, a timeout whose work goes on) from one it only shows, without reading the
@@ -47,7 +46,7 @@
 //!
 //! A reset retires the store with its UI session ([`crate::session`]): every task, and with it every completion
 //! callback, is dropped, as are the recorded failures. A completion that was already on its way reaches nobody, and
-//! the generic connection-lost notice is the only report (SPEC_impl.md, "One failure path: the reset").
+//! the generic connection-lost notice is the only report (R-XC6EG, R-B403W).
 //!
 //! Extension points (`docs/gpui/foundation-ownership.md`): a [`Work`] variant for a new kind of work, which also
 //! decides its channel lane, whether it creates a session, and whether it changes the host registry
@@ -88,7 +87,7 @@ pub enum Work {
     /// A title change, from the Rename editor.
     Rename,
     /// The session's Delete, after its confirmation, with the precondition that confirmation covered. The guard is
-    /// what lets the row say what is happening while the Delete runs (SPEC.md, "Lifecycle operations"): an
+    /// what lets the row say what is happening while the Delete runs (R-GDF5Z): an
     /// [`DeleteGuard::Unconditional`] Delete is stopping the agent, an [`DeleteGuard::AgentEnded`] one is stopping its
     /// terminal tabs, and a [`DeleteGuard::NothingAlive`] one has only state to remove ("deleting"). The old app chose
     /// its in-progress label from the same status that chose the guard (`delete_guard` and `delete_progress_label` in
@@ -108,12 +107,12 @@ pub enum Work {
     Replace,
     /// The session's manual Mark read or Mark unread, from its row's menu or its status dot (`session_list::seen`).
     /// Not supersedable. It takes the session's key like any request, so while it is in flight the session's other
-    /// actions are unavailable, as SPEC.md has every pending request refuse the session's competing ones. The
+    /// actions are unavailable, as R-DEXZZ has every pending request refuse the session's competing ones. The
     /// automatic seen mark is not work here: it is a best-effort write nobody waits for.
     Seen { read: bool },
     /// The session's plain Restart from the open session's header, which resumes its own conversation, with the consent
     /// to stop a working agent that its question (or a skipped one) gave (`session_list::restart`). Not supersedable:
-    /// Restart makes no promise that a second press is harmless (SPEC.md, "Lifecycle operations").
+    /// Restart makes no promise that a second press is harmless (R-2TAFE).
     Restart,
     /// A host probe (`POST /api/hosts/probe`): Add host's check of a new destination, which registers a supervisor that
     /// answers and otherwise returns the helm's setup plan or why setup is manual. Not supersedable: a second Add while
@@ -131,7 +130,7 @@ pub enum Work {
     /// all closes them one after another. Not supersedable.
     TunnelClose,
     /// The session launcher's New or Clone (`POST /api/sessions`), under a fresh launch key ([`OpKey::new_launch`])
-    /// for each submit (`launcher::launch`). Not supersedable: SPEC.md has one intended create yield one session or a
+    /// for each submit (`launcher::launch`). Not supersedable: R-VQ08N has one intended create yield one session or a
     /// clear error, so nothing replaces a create on the wire. Restart with and Replace with act on their source session
     /// and run as its [`Work::Restart`] and [`Work::Replace`] instead.
     Launch,
@@ -141,7 +140,7 @@ pub enum Work {
     RemoveHost,
     /// The user's answer to an agent's approval request (`POST /api/approvals/{id}`), under the request's own key
     /// ([`OpKey::approval`]). Not supersedable: the first answer pressed wins, and a second waits for it to settle
-    /// (SPEC.md, "Agent-spawned sessions").
+    /// (`CONTRACT/agent-cli-approvals.md`).
     Answer,
     /// A host's Update (`POST /api/hosts/{id}/update`), under the host's key: first the plan request without a body,
     /// which answers 200 with a one-use plan, then the confirming request naming that plan, which the helm accepts
@@ -154,7 +153,7 @@ pub enum Work {
     SendFeedback,
     /// A permanent cleanup of archived checkouts on one host (`POST /api/checkout-trash/delete`), under the host's trash
     /// key ([`OpKey::trash`]): the Trash dialog's own Delete or Retry of one checkout (`crate::trash`). Not supersedable:
-    /// the trash control prevents overlapping deletes of its own (SPEC.md, "Managed checkouts").
+    /// the trash control prevents overlapping deletes of its own (R-1BFZ9).
     TrashDelete,
     /// Removing Farhelm from a remote host (`POST /api/hosts/{id}/uninstall`), under the host's key: first the plan
     /// request without a body, which answers 200 with the one-use plan the user confirms, then the confirming request
@@ -163,7 +162,7 @@ pub enum Work {
     /// step forgets the host.
     UninstallHost,
     /// Opening a terminal tab in a session (`POST /api/sessions/{id}/tabs`), on the session's own key, so an open
-    /// lifecycle request refuses it and it holds the session's lifecycle actions while it runs (SPEC.md: a pending
+    /// lifecycle request refuses it and it holds the session's lifecycle actions while it runs (R-DEXZZ: a pending
     /// request refuses "another lifecycle action, New terminal or Clone on that session"). Not supersedable: each press
     /// opens one shell.
     TabOpen,
@@ -197,7 +196,7 @@ pub enum Work {
     /// row menu or header, runs on the session's own key, so its other lifecycle actions wait for it as the old app's
     /// session claim made them wait (`session_list::environment`); the Hosts panel's Suspend runs on the host's key
     /// (`OpKey::host`). The two surfaces hold separate requests, as in the old app, and the helm's provisioning lock
-    /// answers an overlap as busy. Not supersedable. It changes no registry entry: SPEC.md says Suspend and Resume are
+    /// answers an overlap as busy. Not supersedable. It changes no registry entry: R-0762X says Suspend and Resume are
     /// not changes to the host registry, so host changes and launches elsewhere go on beside it.
     Suspend,
     /// The Resume of an environment session's host, or of an ordinary host a session's card offers to resume
@@ -217,7 +216,7 @@ pub enum Work {
     EnvironmentDelete,
 }
 
-/// The two halves of SPEC.md's "Launches and changes to the host registry still exclude each other". Each side refuses
+/// The two halves of R-0762X, "Launches and host-registry changes exclude each other". Each side refuses
 /// its own action, with a reason, while the other side's work is in flight anywhere in the store (one of these methods
 /// passed to [`Operations::any_in_flight`]); there is no shared lock (decided by the migration's orchestrator,
 /// 2026-11-14).
@@ -386,7 +385,7 @@ enum Key {
     /// The Send feedback dialog's one submission at a time ([`OpKey::feedback`]).
     Feedback,
     /// A host's trash, by the host's registry id: apart from the host's own key, so a trash delete never blocks the
-    /// host's other operations (SPEC.md: "Trash deletes do not block other actions").
+    /// host's other operations (R-1BFZ9: "Trash deletes do not block other actions").
     Trash(String),
     /// A named credential of the helm's catalog, by its name, which the helm never changes after creation.
     Credential(String),
@@ -431,8 +430,8 @@ impl OpKey {
     }
 
     /// A fresh key for a launch, sent before any session exists for it. Every call gives a key no other call in this
-    /// run of the app gives, so a launch never shares its key with an earlier one still in flight (SPEC.md lets New
-    /// and the shortcuts start a fresh launch at once) or with a stale key a view held across a reset. Keep the key
+    /// run of the app gives, so a launch never shares its key with an earlier one still in flight (R-X9EF2 lets
+    /// other launches proceed during a pending one) or with a stale key a view held across a reset. Keep the key
     /// for as long as the launch's busy state or refusal is shown.
     pub fn new_launch() -> OpKey {
         OpKey(Key::Launch(next_number()))
@@ -845,11 +844,11 @@ pub(crate) fn decode<T: DeserializeOwned>(
 pub struct Settled {
     pub outcome: Outcome,
     /// Whether the user pressed a key or clicked inside Farhelm since the operation started. When true, the completion
-    /// moves no focus, opens no dialog and switches no session; its result shows where it belongs instead (SPEC.md,
-    /// "Who may move focus").
+    /// moves no focus, opens no dialog and switches no session; its result shows where it belongs instead
+    /// (R-V4P1S).
     ///
     /// A completion that closes its own subject still closes it. The Rename editor's rule, decided for the GPUI port:
-    /// a successful save closes the editor whether or not the user moved on (SPEC.md: "A successful rename closes that
+    /// a successful save closes the editor whether or not the user moved on (R-XRY0V: "A successful rename closes the
     /// editor"), and focus goes back to the editor's opener only if focus is still inside the editor; otherwise it
     /// stays where the user put it (an agent approval card, say). The old app did the same (`on_rename_submit` at
     /// reference commit `24bc0580` returned focus only while the dialog owned it).
@@ -967,8 +966,8 @@ impl Operations {
     }
 
     /// Whether any key has work in flight that `matches`: the session list asks it about Deletes, whose settling
-    /// its automatic selection waits for (SPEC.md: "Automatic selection after Delete waits until every admitted Delete
-    /// has settled"), wherever they were started.
+    /// its automatic selection waits for (R-Y9ZAR: "Automatic selection after Delete waits for every admitted Delete
+    /// to settle"), wherever they were started.
     pub fn any_in_flight(&self, matches: impl Fn(Work) -> bool) -> bool {
         self.in_flight.values().any(|running| matches(running.work))
     }
@@ -1193,8 +1192,8 @@ impl Operations {
     }
 
     /// Hold `key` for `work` that the user accepted but that is not sent yet: a bulk Stop, Delete, Restart or Replace
-    /// row queued behind the other rows of its host (`session_list::bulk`). SPEC.md, "Session list": "Accepted queued
-    /// rows remain pending until their completions finish", and the old app reserved every admitted row at acceptance.
+    /// row queued behind the other rows of its host (`session_list::bulk`). R-7VQSH: "Accepted queued rows
+    /// stay pending until done", and the old app reserved every admitted row at acceptance.
     /// While held, the key reads as `work` in flight ([`Operations::in_flight`], [`Operations::any_in_flight`]), so
     /// every view draws it pending and every other start on it is refused, but nothing is sent and nothing settles.
     /// Holding clears the key's last failure, as a start does.

@@ -2,7 +2,7 @@
 //! runs.
 //!
 //! Ported from the old app's `list/row.rs` (the row body) and the stylesheet's `.session-row` rules at the reference
-//! commit. SPEC.md, "Session list": a row's first line shows its status, locality mark, title, agent mark and last
+//! commit. R-D7JN9: a row's first line shows its status, locality mark, title, agent mark and last
 //! activity time; status and locality occupy aligned columns, and times share a right-aligned column before the row
 //! menu. A noncompact row shows an ended status in full on a line of its own that wraps, followed on that line by the
 //! cause a stale row's status is only last-known ([`status::stale_cause`]); the last line names the host and the
@@ -35,24 +35,24 @@
 //! sits next to the title and leaves the waiting mark visible. An ended row has the mute in its help.
 //!
 //! **Compact rows.** With the helm-wide compact preference on ([`Steps::compact`]), every row is its first line alone:
-//! no ended line and no last line. SPEC.md, "Session list": "The second line is hidden when the helm-wide compact
-//! preference is on", and "Compact ended rows replace the live dot with a distinct ended-state icon, preserving complete
-//! status details in accessible text and a tooltip". So an ended status draws its mark in the status column
-//! ([`status::EndedGlyph`], named and helped by the complete wording, with no mark-read action: SPEC.md's "Ended icons
-//! do not have the live dot's mark-read action"), and a stale row draws a clock after its title, named by its cause and
-//! helped as the cause is on a noncompact row. The row's hover help is the same summary card as a noncompact row's,
-//! which shows the full working directory (the compact menu item says "with the folder shown on hover"), and its
+//! no ended line and no last line. R-VPZTC: "The second line is hidden by the helm-wide compact preference", and
+//! R-Q77HK: "Compact ended rows replace the live dot with a distinct ended-state icon, preserving the complete status
+//! details in accessible text and a tooltip". So an ended status draws its mark in the status column
+//! ([`status::EndedGlyph`], named and helped by the complete wording, with no mark-read action: R-EFWC2's "Ended-state
+//! icons do not have the live dot's mark-read action"), and a stale row draws a clock after its title, named by its
+//! cause and helped as the cause is on a noncompact row. The row's hover help is the same summary card as a noncompact
+//! row's, which shows the full working directory (the compact menu item says "with the folder shown on hover"), and its
 //! description says what the hidden lines said ([`compact_help`]): the complete ended wording, the cause and the full
 //! working directory, which the old row kept in hidden text inside its button.
 //!
 //! **Hover help beside the sidebar.** The row's own hover help is its summary card ([`super::summary`]), shown from the
 //! title or any part of the open control no mark covers, and every mark's help asks to sit beside the sidebar too
-//! ([`row_marks::HelpPlace`]): SPEC.md, "Session list", puts every session-row hover "just right of the sidebar" with a
-//! notch pointing to its target. A control also gets a ring, in the on-fill ink on the selected row. The innermost help wins
+//! ([`row_marks::HelpPlace`]): R-2XVX8 puts every session-row hover "just right of the sidebar" with a notch pointing
+//! to its target. A control also gets a ring, in the on-fill ink on the selected row. The innermost help wins
 //! ([`crate::layers::hover_began`]), so a mark's own help replaces the card while the pointer is on the mark. The bell
 //! asks for the same placement in [`crate::notices_bell`], which draws it. Keyboard focus shows the same help as the
-//! pointer, in the same place: the card when Tab lands on the open control, and the bell's or the actions button's
-//! own help when it lands on one of them, each a shared control that hands its focus stop to its hover help. The other
+//! pointer, in the same place: the card when Tab lands on the open control, and the bell's or the actions button's own
+//! help when it lands on one of them, each a shared control that hands its focus stop to its hover help. The other
 //! marks are no tab stops (the status dot is a pointer shortcut for the menu's Mark read and Mark unread, the pin grip
 //! takes focus only from the press that starts its drag, and the rest are status marks), so their help shows for the
 //! pointer only.
@@ -867,11 +867,11 @@ fn stale_cause_mark(
 
 /// A compact row's words for its summary card, which are its accessible description and what the tooltip reports: what
 /// its hidden lines would have said, then what a click does. The card itself shows the folder; these words keep the
-/// complete ended wording and the cause for assistive technology, as SPEC.md asks of compact rows. Its parts, each
-/// only when the row has it, joined by ` · `: the status (the complete ended wording, or the live word), a stale row's
-/// cause, and the full working directory (unabbreviated, as the old row's hidden copy gave it); then ` — open this
-/// session`. For example `Exited (code 17) · Waiting for supervisor · /home/user/src/a — open this session`. A
-/// sentence, since the wording and the directory are host text.
+/// complete ended wording and the cause for assistive technology, as R-Q77HK and R-MYHGM ask of compact rows. Its
+/// parts, each only when the row has it, joined by ` · `: the status (the complete ended wording, or the live word), a
+/// stale row's cause, and the full working directory (unabbreviated, as the old row's hidden copy gave it); then ` —
+/// open this session`. For example `Exited (code 17) · Waiting for supervisor · /home/user/src/a — open this session`.
+/// A sentence, since the wording and the directory are host text.
 fn compact_help(
     row_id: &SharedString,
     row: &SessionRow,
@@ -987,9 +987,9 @@ fn detail_line(
 /// colon, and the working directory with the user's home folded to `~`, cut from the left when it does not fit so the
 /// end of the path stays visible; the directory is in the monospace face, like the age. With no host name the line is
 /// the directory alone, and with no directory the host alone, never a dangling separator; with neither there is no line
-/// at all (`None`), since an empty line would only add height. SPEC.md, "Session list": the row shows only the
-/// directory "rather than inventing a local identity or a dangling separator". The docs capture points at this line's
-/// own bounds so the callout follows it when other content changes the row's height.
+/// at all (`None`), since an empty line would only add height. R-Y12FT: the row shows only the directory "rather than
+/// inventing a local identity or a dangling separator". The docs capture points at this line's own bounds so the
+/// callout follows it when other content changes the row's height.
 fn meta_line(
     row_id: &str,
     session: Listed,

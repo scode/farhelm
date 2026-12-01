@@ -182,7 +182,7 @@ fn only_a_running_run_has_a_card(cx: &mut TestAppContext) {
 
 // ---- What it shows ---------------------------------------------------------------------------------------------------
 
-/// Why this matters: SPEC.md, "Topology": the card shows "the host's mark and name, operation and completed-step count
+/// Why this matters: R-CM77P: the card shows "the host's mark and name, operation and completed-step count
 /// with elapsed time, every step with its status and explanation, the current step highlighted, and any degraded or
 /// failed step's reason"; the sidebar is too narrow for any of it, so the card is the one place it shows on hover.
 /// Specified: the title is the host's short name (its alias); the count reads "Setting up: 2 of 4 steps done", a
@@ -289,7 +289,7 @@ fn the_connection_detail_follows_the_hosts_phase(cx: &mut TestAppContext) {
 
 // ---- Time --------------------------------------------------------------------------------------------------------------
 
-/// Why this matters: SPEC.md has the Hosts row's status and the attention row's card be "the same card", and the old
+/// Why this matters: R-CM77P has the Hosts row's status and the attention row's card be "the same card", and the old
 /// spec checked that the two surfaces agree; a card counting from when it was made would read 0:00 on every hover while
 /// the row reads minutes. And the count must move on by itself while the card shows, in an inactive window (often still
 /// on screen) and under reduced motion too, where no pulse redraws the card: the ticker's one-second clock, which the
@@ -459,7 +459,7 @@ fn previews_only_what_cannot_fit(steps: usize, cx: &mut TestAppContext) {
     );
 }
 
-/// Why this matters: SPEC.md: "If connection detail or a run message cannot fit beside a readable current step, only
+/// Why this matters: R-1JGF5: "If connection detail or a run message cannot fit beside a readable current step, only
 /// the oversized text becomes a preview of whole lines from its end and the card says `Full details in Hosts`.
 /// Messages that fit stay whole." The old spec ran it in a 300-pixel window and again in a tall one. Specified: the
 /// cases of [`previews_only_what_cannot_fit`], with three steps.
@@ -493,7 +493,7 @@ fn long_run(current: usize) -> ProvisioningView {
     view
 }
 
-/// Why this matters: SPEC.md, "Topology": "In a short window the step list shrinks, keeping the current step in view
+/// Why this matters: R-1JGF5: "In a short window the step list shrinks, keeping the current step in view
 /// as it changes", so the card must keep each new current step in view as the helm pushes the run, not only the one it
 /// first drew. The old card followed its marked step list again after every update (`tooltip.spec.ts`, "a card
 /// follows only its marked step list after every clone", at reference commit `24bc0580`, which moved the current step
@@ -524,7 +524,7 @@ fn the_current_step_stays_whole_as_the_run_moves_it(cx: &mut TestAppContext) {
 
 // ---- The fit's arithmetic --------------------------------------------------------------------------------------------
 
-/// Why this matters: the old preview's rule, which SPEC.md keeps ("Messages that fit stay whole"): a short message is
+/// Why this matters: the old preview's rule, which R-1JGF5 keeps ("Messages that fit stay whole"): a short message is
 /// never cut to spare a long one, and the long ones share what is left. Specified: a 2-line text beside a long one
 /// keeps its whole height and the long one takes the rest; two texts both over half share equally; three texts where
 /// only the shortest fits a third keep it whole and split the rest; no room gives nothing.
@@ -593,7 +593,7 @@ fn tooltip(cx: &mut VisualTestContext) -> Option<layers::ShownTooltip> {
     cx.update(|window, cx| layers::shown_tooltip(window, cx))
 }
 
-/// Why this matters: SPEC.md, "Topology": "Hovering that status opens the same card as a working host in the attention
+/// Why this matters: R-CM77P, R-J21MP: "Hovering that status opens the same card as a working host in the attention
 /// list", placed "beside the sidebar" with "the shared hover delay"; the sidebar is too narrow for the run, so the card
 /// is the one place its steps and diagnosis show on hover. The card's view holds the ticker's clock and pulse, so it
 /// must go with the hover, and moving within the status must keep the card rather than make it again.

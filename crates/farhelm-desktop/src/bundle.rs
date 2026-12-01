@@ -17,11 +17,11 @@ pub(super) fn desktop_state_dir() -> anyhow::Result<PathBuf> {
 /// at all: such a build reports the development version, has no release to
 /// download payloads from, and otherwise refuses Update. With this set it
 /// pushes whatever Linux binaries `scripts/devbuild-mac.sh` staged, with no
-/// signature check, on any build (SPEC_impl.md, the provisioning payload
-/// paragraphs under D2/D3). An installed app launched from Finder or the Dock
-/// never sees the variable, its updater strips every `FARHELM_*` variable
-/// before running the installer, and the managed supervisor is spawned
-/// without it, so it is opt-in per launch and stays inside this process.
+/// signature check, on any build (R-TNAMC). An installed app launched from
+/// Finder or the Dock never sees the variable, its updater strips every
+/// `FARHELM_*` variable before running the installer, and the managed
+/// supervisor is spawned without it, so it is opt-in per launch and stays
+/// inside this process.
 ///
 /// An empty value counts as unset rather than selecting the app's working
 /// directory.
@@ -36,7 +36,7 @@ pub(super) fn helm_payload_dir() -> Option<PathBuf> {
 ///
 /// D6 ships two bare binaries that install side by side, so "next to me" is
 /// the base contract. The Mac app bundle with side-by-side versions
-/// (SPEC_impl.md, "Side-by-side versions inside Farhelm.app") is the one
+/// (R-83D64, `SHARED/mac-bundle-layout.md`) is the one
 /// place this code looks inside a bundle: there the sibling
 /// `Contents/MacOS/farhelm` is the forwarder, and the app starts its
 /// supervisor from its own version's folder instead (see

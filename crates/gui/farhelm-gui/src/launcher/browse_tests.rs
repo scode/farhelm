@@ -71,9 +71,9 @@ fn tmp_listing() -> Value {
 
 /// Browse asks the chosen host, on its connection, for the folder as typed, and lists what it answers: the folder
 /// itself, its parent, that there are more, then each folder (a host value drawn escaped); taking one makes it the
-/// folder as the user's own choice and closes the listing. Browse follows the Folder segment. Why: SPEC.md,
-/// "explicit browsing asks the selected supervisor for one bounded directory level" (old "composer path actions …
-/// browse the selected remote host" and "launcher action-button Enter keeps reset browse and cancel").
+/// folder as the user's own choice and closes the listing. Browse follows the Folder segment. Why: R-BMT37, "browsing
+/// asks the supervisor for one bounded directory level" (old "composer path actions … browse the selected remote host"
+/// and "launcher action-button Enter keeps reset browse and cancel").
 #[gpui::test]
 fn browse_lists_one_level_and_taking_a_folder_chooses_it(cx: &mut TestAppContext) {
     let (mut helm, cx) = new_in_tmp(cx);
@@ -297,7 +297,7 @@ fn browse_is_not_offered_where_the_folder_cannot_change(cx: &mut TestAppContext)
     );
 }
 
-/// Replace with holds its host and its folder (SPEC.md, "Replace with": the destination stays the source's), so Browse,
+/// Replace with holds its host and its folder (R-8885F: the destination stays the source's), so Browse,
 /// which picks another folder, is not offered there, as in Restart with. Why: a Browse pick that the request then
 /// ignored, or one that moved the replacement out of the source's checkout, would contradict what the form shows.
 #[gpui::test]

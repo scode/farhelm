@@ -39,7 +39,7 @@
 //! Two listings assembled two ways would drift, and the drift would show
 //! up as an agent confidently naming a host that is not in the panel the
 //! user is reading; two rename implementations would drift on exactly the
-//! validation rule that matters (SPEC.md's control-character refusal); two
+//! validation rule that matters (R-EGXWB's control-character refusal); two
 //! create implementations would drift on the cache seed that makes a new
 //! session appear in the UI without a refresh. Recording the launch as the
 //! user's explicit choice is deliberately not shared: only a user-originated
@@ -89,8 +89,8 @@
 //! `farhelm spawn` through create, the template writes, and the host add, edit and
 //! remove) is carried out only once the user has
 //! approved it on a card in the GUI, or the requesting host's "run farhelm
-//! commands from this host without asking" setting is on (SPEC.md,
-//! Agent-spawned sessions). The setting never covers a host add, edit or remove,
+//! commands from this host without asking" setting is on (R-M77NW).
+//! The setting never covers a host add, edit or remove,
 //! nor an agent-supplied wrapper: those always wait for the user's own Allow
 //! (`ApprovalAction::requires_direct_allow`). [`approved`] is that gate: it asks
 //! (`approvals::ask`) after the verb has resolved exactly what it would do,
@@ -105,8 +105,8 @@
 //! # Agents inside disposable environments reach only their own
 //!
 //! A sandbox or container session runs on a session-owned host row, and an
-//! agent there is confined to that row ([`AgentScope`], SPEC.md "Agents and
-//! environments"): its listings show only its environment, its creates land
+//! agent there is confined to that row ([`AgentScope`],
+//! R-53E06): its listings show only its environment, its creates land
 //! there, its lifecycle verbs reach only sessions there, and clone, the
 //! template verbs and the host verbs are refused before any card. What makes
 //! this safe to decide here is the same thing that makes `current`
@@ -125,8 +125,7 @@
 //! re-verify against.
 //!
 //! That is sound only because of how far the claim reaches. The helm's
-//! trust in a supervisor is scoped by EFFECT (SPEC_impl.md, "What the helm
-//! believes from a supervisor"): it is believed about things that affect
+//! trust in a supervisor is scoped by EFFECT (R-KT45S): it is believed about things that affect
 //! only its own host, and "which of my sessions is asking" is one of them —
 //! a supervisor lying about it can misattribute only its own sessions, over
 //! which it already has full authority. It is NOT believed, by virtue of
@@ -354,7 +353,7 @@ const AGENT_PROMPTS_OFF_REFUSAL: &str = "sending prompts to other sessions is tu
      was sent";
 
 /// The one refusal an agent in a sandbox or container session gets for
-/// anything outside its own environment (SPEC.md, "Agents and environments").
+/// anything outside its own environment (R-S521F).
 /// One fixed sentence for every verb, so an agent learns the rule rather than
 /// a per-verb detail it could probe around.
 const ENVIRONMENT_SCOPE_REFUSAL: &str =
@@ -748,7 +747,7 @@ impl AgentRequestHandler for HelmAgentRequests {
                         Err(unroutable) => return outcome_of(Err(unroutable), mutating),
                     };
                 // A plain restart resumes the session's own stored launch, so
-                // the YOLO rule does not apply (SPEC.md); the card shows that
+                // the YOLO rule does not apply (R-8TVE4); the card shows that
                 // launch, resume command included, as the cache knows it.
                 // Without the launch there is nothing to show on the card and
                 // nothing to hold the restart to, so the user would approve a
@@ -900,7 +899,7 @@ impl AgentRequestHandler for HelmAgentRequests {
                 remove_host_for_agent(&state, origin, session_id, host.into_string()).await
             }
             // `confirm_yolo` is ignored on both creating verbs: an agent has
-            // no YOLO override (SPEC.md, Agent-spawned sessions), whatever a
+            // no YOLO override (R-HB607), whatever a
             // modified CLI sends; `yolo_guard::check_agent_wrapper` decides instead.
             ParsedAgentVerb::Create {
                 host,
@@ -1693,7 +1692,7 @@ impl LaunchEditsRequest {
 
 /// The request an agent's keyed create or clone is matched by on its host,
 /// as the helm digests it (`ControlMsg::CreateSession::request_fingerprint`;
-/// SPEC.md, Agent-spawned sessions): what the agent sent, never what it
+/// R-9XRNS): what the agent sent, never what it
 /// resolved to, so a retry repeating the request replays its first attempt
 /// even after a template it names, or a clone's source, was edited.
 ///
@@ -1764,7 +1763,7 @@ struct ResolvedCreate<L = farhelm_proto::SessionLaunch> {
     /// still reaches that installation: the row can be pointed at another
     /// machine, and the new installation adopted, between resolution and
     /// dispatch (the approval's own recheck covers only the wait for the
-    /// user, not the stretches on either side of it), and SPEC.md has a
+    /// user, not the stretches on either side of it), and R-N5PTQ has a
     /// template's host then stop applying "rather than silently aiming at
     /// the successor".
     template_identity: Option<String>,
@@ -1797,7 +1796,7 @@ struct CloneRequest {
 /// names are user-chosen and an ssh host's name is its destination, so
 /// `builder` and `Builder` are two names a fleet may legitimately carry;
 /// guessing between them would put a session on the wrong machine, which
-/// is precisely the mistake SPEC.md's ask-don't-guess rule forbids.
+/// is precisely the mistake R-93YW1's ask-don't-guess rule forbids.
 ///
 /// An AMBIGUOUS name is refused, never arbitrated, and that is the one
 /// behavior here worth stating twice. Display names are not unique by
@@ -1977,7 +1976,7 @@ fn on_host<T>(result: anyhow::Result<T>, host_name: &str) -> anyhow::Result<T> {
 /// asked, so an unscoped key let one session replay another's result: a
 /// child re-running its parent's keyed `farhelm agent create` got the
 /// parent's create back, which is the child itself, printed as "the new
-/// session" (SPEC.md "Agent-spawned sessions": keys are scoped to the asking
+/// session" (R-76B1T: keys are scoped to the asking
 /// session). A supervisor supplies the session ID, so that ID alone cannot
 /// authorize recovery of another host's approved checkout. The host is the
 /// helm's connection origin, never a host named by the request.
@@ -1988,7 +1987,7 @@ fn on_host<T>(result: anyhow::Result<T>, host_name: &str) -> anyhow::Result<T> {
 /// longer match: such a retry is approved afresh and creates a new session
 /// (or checkout) instead of returning the earlier one. The host is the
 /// registry entry the request arrived on, which approvals follow across a
-/// destination change or an adopted identity (SPEC.md, 2026-10-10).
+/// destination change or an adopted identity (R-MXNY1).
 /// The random entry UUID also distinguishes a host number reused after a
 /// registry rollback; a numeric row must never inherit an earlier entry's
 /// approval. The registry namespace separates fresh databases. Keys from
@@ -2035,12 +2034,12 @@ fn asker_scoped_intent_key(
 /// inheriting spawn takes its launch from its supervisor
 /// ([`inherited_spawn_resolution`]) rather than from templates and flags. Otherwise an explicit `--host` name
 /// wins; failing that, the install a template named; failing both, the
-/// create is refused, since SPEC.md's creation contract has no default host.
+/// create is refused, since R-7K4D5's creation contract has no default host.
 ///
 /// ## What a keyed retry is matched by
 ///
-/// The request as the agent sent it, not what it resolves to (SPEC.md,
-/// Agent-spawned sessions). Every attempt resolves the templates and flags
+/// The request as the agent sent it, not what it resolves to (R-9XRNS).
+/// Every attempt resolves the templates and flags
 /// afresh and sends the target the request's digest
 /// ([`AgentRequestDigest`]) beside its key; the target compares the digest,
 /// so a retry repeating the request replays the first attempt's outcome even
@@ -2075,7 +2074,7 @@ fn asker_scoped_intent_key(
 /// installation or fails.
 ///
 /// A host that came from a TEMPLATE is different: the template names an
-/// installation, not a row (SPEC.md, Launch templates), so its identity is
+/// installation, not a row (R-N5PTQ), so its identity is
 /// carried from resolution to dispatch (`ResolvedCreate::template_identity`)
 /// and dispatch refuses when the connection's claim names another one
 /// (`template_host_moved`). That is an installation check; the approval
@@ -2150,7 +2149,7 @@ async fn create_for_agent(
     // start a second session there, so a keyed create must name its host
     // explicitly; `--host` also makes the templates' host fields irrelevant.
     // A host NAME reassigned to another machine between the two attempts is
-    // the remaining gap, accepted (SPEC.md, Agent-spawned sessions): the
+    // the remaining gap, accepted (R-NZY6Z): the
     // retry is then an ordinary create on that machine, with every check a
     // fresh create gets. A spawn always creates on its own host and takes no
     // `--host`, and neither does a confined origin's create, whose host is its
@@ -2698,11 +2697,11 @@ async fn resolve_agent_create(
 /// (`SpawnPlacement::inherited_launch`), in the folder and under the title
 /// the CLI gave, on the asking session's own host.
 ///
-/// SPEC.md makes `--inherit-agent` exclusive with every launch flag; the CLI
+/// R-D5BQ2 makes `--inherit-agent` exclusive with every launch flag; the CLI
 /// refuses the combination, and so does this, since only a folder and a title
 /// may ride beside it. The launch is believed as the supervisor sent it: a
 /// spawn acts only on its own host, which the threat model already trusts
-/// (SPEC.md accepts that a compromised supervisor could misreport it).
+/// (R-KA084 accepts that a compromised supervisor could misreport it).
 /// This only selects the source launch: `create_for_agent` still checks its
 /// original words and recomputes destination trust before approval.
 fn inherited_spawn_resolution(
@@ -2817,7 +2816,7 @@ struct ApprovedLaunch {
 /// The YOLO rule comes first so the user is never asked to approve something
 /// the target host's own setting rules out (`yolo_guard::check_agent_wrapper`), and
 /// again after the approval, because the setting can change during the wait
-/// (SPEC.md: the rule is applied again when the user approves). The origin
+/// (R-KMZV5: the rule is applied again when the user approves). The origin
 /// recheck is [`approved`]'s. The wrapper bit is true only after the special
 /// wrapper card's Allow; the final dispatch needs it because a host's command
 /// shortcut can approve an ordinary card without ever showing one.
@@ -3118,7 +3117,7 @@ fn agent_delete_guard(
 ///
 /// The recheck is what keeps an approval from carrying over to whatever
 /// replaced or re-identified the host while the user took their time
-/// (SPEC.md: an approval holds only for the connection the request arrived
+/// (R-YB868: an approval holds only for the connection the request arrived
 /// on). It is the same check `handle` makes on the way in.
 /// Only covered session verbs may pass a same-host fact; template and host
 /// mutations and the dormant prompt path must always pass false.
@@ -3401,7 +3400,7 @@ fn apply_template_shortcuts(
 /// install identity, which is how every template names a host; a `host` field
 /// in the request itself is refused, so an agent cannot pin a template to an
 /// install the helm did not resolve. An edit sets only the fields it is given
-/// (SPEC.md: no way to unset one). The template is read again after the
+/// (R-WVMVV: no way to unset one). The template is read again after the
 /// approval, and a write whose template changed during the wait is refused
 /// rather than applied over a change the card did not show.
 async fn write_template_for_agent(
@@ -3925,8 +3924,8 @@ fn with_launch_kind(
 /// Such a template can never apply (`launcher::apply_template` refuses the
 /// side that does not match the kind), and an agent cannot repair one: an
 /// edit cannot unset a field, and an edit's flags never write the agent kind. Only
-/// the agent verbs' own merge can produce one, so it is refused there; the
-/// GUI's editor stores shape only (SPEC.md).
+/// the agent verbs' own merge can produce one, so it is refused there
+/// (R-4BFBR); the GUI's editor stores shape only.
 fn mixes_launch_kinds(fields: &farhelm_proto::launcher::TemplateFields) -> bool {
     use farhelm_proto::launcher::LauncherKind;
     let agent_side = fields.kind == Some(LauncherKind::Agent) || fields.sets_agent_only_fields();
@@ -3936,7 +3935,7 @@ fn mixes_launch_kinds(fields: &farhelm_proto::launcher::TemplateFields) -> bool 
 
 /// `existing` with every field `edits` sets replaced, and every other field
 /// left as it was. `None` in `edits` means "not given", never "unset": an
-/// edit has no way to remove a field (SPEC.md). Retired trust is always dropped
+/// edit has no way to remove a field (R-WVMVV). Retired trust is always dropped
 /// from the outgoing definition; callers retain the raw old fields separately
 /// as the approval's compare-and-swap precondition.
 fn merge_template_fields(
@@ -4159,8 +4158,8 @@ async fn clone_for_agent(
     )
     .await?;
     // A copy of a session in a disposable environment is a new environment,
-    // never a session on an existing host (SPEC.md, "Agents and
-    // environments"), so it leaves this path before the host is required.
+    // never a session on an existing host (R-NEFS8),
+    // so it leaves this path before the host is required.
     if crate::hosts::registry_row(state, source_key.host)
         .await?
         .is_session_owned()
@@ -4381,7 +4380,7 @@ fn reject_clone_replay(
 }
 
 // ---------------------------------------------------------------------
-// Launching new environments (SPEC.md, "Agents and environments")
+// Launching new environments (R-VZRF9)
 // ---------------------------------------------------------------------
 
 /// `farhelm agent create --recipe NAME [--container-host HOST]` as the agent
@@ -4597,7 +4596,7 @@ fn unqualified_launch_session(
 
 /// `clone` of a session in a disposable environment: a new environment from
 /// the same recipe at the same place, with the source's launch, title and
-/// repository, never a copy of its disk (SPEC.md, "Agents and environments",
+/// repository, never a copy of its disk (R-PQX7A,
 /// as GUI Clone does).
 ///
 /// The source's launch is read live from its owning supervisor, as ordinary
@@ -5032,7 +5031,7 @@ fn agent_row_of_mutation(
         host_name: host_name.clone().unwrap_or_default(),
         // Never read by `agent_session` below — the agent-facing `AgentSession`
         // reply carries no seen-state field at all, since that state is a
-        // human-viewer fact (SPEC.md, Status) an agent verb has no use for.
+        // human-viewer fact (R-S6QD9) an agent verb has no use for.
         seen_activity_at: None,
         // Like seen state, pins are omitted by the agent-facing projection.
         pinned: false,
@@ -5277,7 +5276,7 @@ mod tests {
     /// Why it matters: nothing else in a create or clone records who asked,
     /// so a child re-running its parent's keyed create used to get the
     /// parent's result back, which is the child itself, reported as the new
-    /// session (SPEC.md "Agent-spawned sessions": keys are scoped to the
+    /// session (R-76B1T: keys are scoped to the
     /// asking session). The full tuple must be unambiguous and bounded even
     /// when the supervisor supplies an unusually long session ID. No key
     /// stays no key; retrying the same tuple keeps the stored key.
@@ -6294,7 +6293,7 @@ mod tests {
         assert!(notify_reason(&"x".repeat(cap + 1)).is_err());
     }
 
-    /// SPEC.md: `farhelm agent notify` concerns the asking session only, asks nobody, and always reaches the session
+    /// R-RJET0: `farhelm agent notify` concerns the asking session only, asks nobody, and always reaches the session
     /// list, whatever the ntfy settings say; the notifications bell no longer carries it. Specified: on a fleet whose
     /// local session `local-live` is listed, a Notify from it answers `Notified`, marks exactly that
     /// session blocked (its listing row says so, its neighbour's does not, and its raw status is untouched) and
@@ -6501,7 +6500,7 @@ mod tests {
         h.await_refreshed(local).await;
         h.await_refreshed(remote).await;
         // The remote's rows are now cached. Taking it down is what makes
-        // them STALE without removing them, which is the state SPEC.md
+        // them STALE without removing them, which is the state R-MYHGM
         // requires to stay visible and marked.
         h.fleet.take_down(remote);
         h.await_state(remote, |state| state.phase() != "connected")
@@ -7683,10 +7682,10 @@ mod tests {
     /// the approved restart carries that launch to the supervisor as its
     /// precondition (`RestartSession::expected_launch`). With no launch to
     /// show, the user would be approving whatever the session holds by the
-    /// time the restart runs, which SPEC.md's "an approval carries out
+    /// time the restart runs, which R-HFCDH's approval that "carries out
     /// exactly what the card showed" rules out. The owner lookup reads only
-    /// the cached row's host, so an undecodable payload still routes; that is
-    /// the state this test builds.
+    /// the cached row's host, so an undecodable payload still routes; that
+    /// is the state this test builds.
     #[farhelm_testtrace::test]
     async fn a_restart_whose_launch_cannot_be_read_is_refused_without_a_card() {
         let (client_side, _peer) = tokio::io::duplex(64 * 1024);
@@ -8010,7 +8009,7 @@ mod tests {
             other => panic!("expected a session reply, got {other:?}"),
         }
     }
-    /// Spec: a title the supervisor refuses (SPEC.md's control-character
+    /// Spec: a title the supervisor refuses (R-EGXWB's control-character
     /// rule) reaches the agent as the supervisor's OWN refusal text,
     /// verbatim — the same passthrough contract `rename_session`'s REST
     /// route holds, now proven over the agent path.
@@ -9075,7 +9074,7 @@ mod tests {
     /// title and host from it: the template's host is matched by install
     /// identity, and `--cwd`/`--host` may then be omitted.
     ///
-    /// Why: SPEC.md lets "a flag required by the verb, such as `--cwd` or
+    /// Why: R-RWJSJ lets "a flag required by the verb, such as `--cwd` or
     /// the target host" be omitted when a template sets it; this pins that
     /// the helm, which owns the templates and the registry, resolves them,
     /// and that the identity selects the right installation. The destination also needs the opted-in hook setup for
@@ -9145,8 +9144,8 @@ mod tests {
     /// sends another digest; an unkeyed create sends none; a keyed create
     /// without `--host` is refused naming it, with nothing sent.
     ///
-    /// Why: the host replays a keyed create by that digest (SPEC.md,
-    /// Agent-spawned sessions), so a retry across a template edit gets the
+    /// Why: the host replays a keyed create by that digest (R-9XRNS),
+    /// so a retry across a template edit gets the
     /// first session back rather than a key-reuse refusal, and a reused key
     /// for another request is still refused. Only `--host` keeps a retry on
     /// the host holding the key's record.
@@ -9472,7 +9471,7 @@ mod tests {
     /// naming an install no host has any more, and a create with neither is
     /// refused naming `--host`.
     ///
-    /// Why: SPEC.md has explicit flags win over templates, and agents cannot
+    /// Why: R-RWJSJ has explicit flags win over templates, and agents cannot
     /// edit templates, so a template pinned to a reinstalled host would
     /// otherwise be unusable from the CLI; the refusal is how an agent
     /// learns the host is its to name.
@@ -9534,7 +9533,7 @@ mod tests {
     /// before the replacement goes through. Explicit `--host` is not checked
     /// this way (`an_explicit_host_wins_over_a_templates_host`).
     ///
-    /// Why: SPEC.md names a template's host by install identity so that a
+    /// Why: R-N5PTQ names a template's host by install identity so that a
     /// retargeted row makes the template's host stop applying "rather than
     /// silently aiming at the successor"; resolution checks the identity,
     /// but dispatch comes later and used to send on whatever the row then
@@ -9644,7 +9643,7 @@ mod tests {
     /// and a parent other than the asking session, are refused for a spawn,
     /// with nothing sent.
     ///
-    /// Why: SPEC.md keeps `farhelm spawn` to its own host whichever way its
+    /// Why: R-FJYK7 keeps `farhelm spawn` to its own host whichever way its
     /// launch is described, and a parent may only ever be the asking session;
     /// the helm is the one creating it here.
     #[farhelm_testtrace::test]
@@ -9731,8 +9730,8 @@ mod tests {
     /// sets, withholding command and resume-command text, and names the
     /// host a template's install identity currently resolves to.
     ///
-    /// Why: this is an agent's only view of templates (SPEC.md: "listed as
-    /// set without their text"), and the host name is how an agent reads a
+    /// Why: this is an agent's only view of templates (R-W5QJT: command
+    /// text shows only as set), and the host name is how an agent reads a
     /// template's identity-valued host field.
     #[farhelm_testtrace::test]
     async fn the_templates_listing_withholds_command_text() {
@@ -10489,8 +10488,8 @@ mod tests {
     /// override that names a value, even the source's own, is another
     /// request and another digest.
     ///
-    /// Why: the target replays a keyed clone by that digest (SPEC.md,
-    /// Agent-spawned sessions), so the retry gets the first copy back rather
+    /// Why: the target replays a keyed clone by that digest (R-9XRNS),
+    /// so the retry gets the first copy back rather
     /// than a key-reuse refusal after the source was edited; an override the
     /// agent spelled out differs from one it left to the source.
     #[farhelm_testtrace::test]
@@ -10662,7 +10661,7 @@ mod tests {
     /// not exist there is the case this stands for — reaches the agent as
     /// that supervisor's own refusal text, verbatim.
     ///
-    /// SPEC.md's agent section requires it in those words ("a directory
+    /// R-K5YDV requires it in those words ("a directory
     /// that does not exist on the target is that supervisor's own refusal,
     /// reported verbatim rather than paraphrased on the way back"), and it
     /// is worth pinning because this side has every
@@ -11388,7 +11387,7 @@ mod tests {
     ///
     /// Why: this pins the authoritative helm boundary independently of
     /// clap. An agent's create never borrows the GUI's remembered agent
-    /// type (SPEC.md), so the helm must not choose an agent on its behalf.
+    /// type (R-64YSH), so the helm must not choose an agent on its behalf.
     #[farhelm_testtrace::test]
     async fn create_with_no_launch_is_refused() {
         let (client_side, peer) = tokio::io::duplex(64 * 1024);
@@ -11433,7 +11432,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------
-    // The approval gate (SPEC.md, Agent-spawned sessions)
+    // The approval gate (R-RS4TZ)
     // -----------------------------------------------------------------
 
     /// Answer the one waiting card over the real REST route.
@@ -12086,7 +12085,7 @@ mod tests {
     ///
     /// Why: this is the guarantee the permission prompts exist for. A create
     /// reaching the target before the user's answer, or after a denial, is an
-    /// agent acting on the fleet without the user (SPEC.md, Local authority).
+    /// agent acting on the fleet without the user (R-6QGPK).
     #[farhelm_testtrace::test]
     async fn an_agent_create_waits_for_approval_and_a_denial_sends_nothing() {
         let (client_side, peer) = tokio::io::duplex(64 * 1024);
@@ -12873,7 +12872,7 @@ mod tests {
     /// request carries the old `confirm_yolo` override; an agent launch that
     /// is not YOLO gets the ordinary card.
     ///
-    /// Why: Farhelm cannot check a command's assertion, and SPEC.md lets an
+    /// Why: Farhelm cannot check a command's assertion, and R-8C1PK lets an
     /// agent start on such a host only what runs the way the user approved.
     /// The override was the agent's own word, which the rule replaces.
     #[farhelm_testtrace::test]
@@ -12948,7 +12947,7 @@ mod tests {
     ///
     /// Why: a card for a session that does not exist asks the user a question
     /// with no right answer; and the stop, like every acting verb, must wait
-    /// for the user (SPEC.md).
+    /// for the user (R-RS4TZ).
     #[farhelm_testtrace::test]
     async fn a_stop_waits_for_approval_and_an_unknown_target_gets_no_card() {
         let (h, local, _remote) = two_host_fleet().await;
@@ -13383,7 +13382,7 @@ mod tests {
     /// the host to allow it does not add guarded flags to the inherited copy.
     ///
     /// Why: inheritance now goes through the helm so the user is asked, and
-    /// SPEC.md keeps `--inherit-agent` exclusive with every launch flag and
+    /// R-D5BQ2 and R-FJYK7 keep `--inherit-agent` exclusive with every launch flag and
     /// on the asking host only.
     #[farhelm_testtrace::test]
     async fn an_inherited_spawn_creates_the_supplied_launch_on_its_own_host() {
@@ -13581,7 +13580,7 @@ mod tests {
     /// command launch carded while its target allowed YOLO launches is refused,
     /// and nothing is sent, if the target was set to ask before the answer.
     ///
-    /// Why: SPEC.md has the helm judge the setting as it stands when the user
+    /// Why: R-KMZV5 has the helm judge the setting as it stands when the user
     /// approves; a launch carried out on the strength of a setting the user
     /// has since turned off would start what the host now says not to.
     #[farhelm_testtrace::test]
@@ -13631,7 +13630,7 @@ mod tests {
     ///
     /// Why: `--inherit-agent` used to be answered by the session's own
     /// supervisor with nobody asked; it now goes through the same gate and
-    /// the same agent YOLO rule as every other spawn (SPEC.md).
+    /// the same agent YOLO rule as every other spawn (R-8C1PK).
     #[farhelm_testtrace::test]
     async fn an_inherited_spawn_is_carded_and_held_to_the_yolo_rule() {
         let (client_side, peer) = tokio::io::duplex(64 * 1024);
@@ -13695,7 +13694,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------
-    // Template writes (SPEC.md, Agent-spawned sessions)
+    // Template writes (R-XNJQT)
     // -----------------------------------------------------------------
 
     fn template_fields(command: &str) -> farhelm_proto::launcher::TemplateFields {
@@ -14251,7 +14250,7 @@ mod tests {
     /// create pins the agent kind, so a later command edit is refused rather
     /// than reinterpreting the template as a different launch.
     ///
-    /// Why: these are SPEC.md's template verbs for agents. An edit that
+    /// Why: these are R-62JFN's and R-FVC4K's template verbs for agents. An edit that
     /// replaced the whole template would silently drop command text the
     /// listing withholds, and a template whose host field an agent could set
     /// itself could pin launches to an install the helm never resolved.
@@ -14789,7 +14788,7 @@ mod tests {
     /// as changed. An edit or delete whose template the GUI changed while
     /// the card waited is refused the same way, and the GUI's version stays.
     ///
-    /// Why: SPEC.md lets the GUI's own template writes win last, but an
+    /// Why: R-EAS4J lets the GUI's own template writes win last, but an
     /// agent's write was approved against a specific card. Without the
     /// condition, the second create would silently replace the first (the
     /// store upserts) and an approved delete could remove a definition the
@@ -14930,7 +14929,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------
-    // Host edit and remove (SPEC.md, Agent-spawned sessions)
+    // Host edit and remove (R-RFQ34, R-ZXC3S)
     // -----------------------------------------------------------------
 
     /// This machine plus a CONNECTED ssh host, each with a session that can
@@ -14968,7 +14967,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------
-    // Agents and environments (SPEC.md, "Agents and environments")
+    // Agents and environments (`CONTRACT/agent-cli-environments.md`)
     // -----------------------------------------------------------------
 
     /// A Podman provider that says every container is running and asks for no
@@ -15393,7 +15392,7 @@ mod tests {
     }
 
     /// An agent in a sandbox or container session reaches its own
-    /// environment and nothing else (SPEC.md, "Agents and environments"):
+    /// environment and nothing else (R-53E06):
     /// this is the whole trust boundary that lifting the old blanket refusal
     /// rests on, so every verb family is checked, for both providers, and each
     /// refusal must happen before any card or any supervisor contact elsewhere.
@@ -15967,7 +15966,7 @@ mod tests {
     /// A new environment requested by an agent always waits for the user's
     /// own Allow, even from a host the user lets run every command without
     /// asking: the card is the creation confirmation for a new machine, and
-    /// for Tensorlake a bill (SPEC.md, "Agents and environments"). If any
+    /// for Tensorlake a bill (R-4DZPF, R-VC2HW). If any
     /// host setting could skip it, an agent could create machines silently.
     ///
     /// Spec: `create --recipe` with `--container-host`, a plain create naming
@@ -16501,7 +16500,7 @@ mod tests {
     }
 
     /// Spec: a recipe that cannot run at the chosen place is refused before
-    /// any card (SPEC.md, "Agents and environments"; the launch task's own
+    /// any card (`CONTRACT/agent-cli-environments.md`; the launch task's own
     /// recipe checks, made early).
     ///
     /// Why: the card is a creation confirmation; asking the user to approve
@@ -16599,8 +16598,8 @@ mod tests {
     /// Spec: an environment clone carries its source's stored launch as
     /// stored (only destination trust may change), even when today's catalog
     /// would refuse to compose that selection: it gets its card, and the
-    /// create in the new environment runs exactly that launch (SPEC.md,
-    /// "Agents and environments": the source's launch, as Clone copies it).
+    /// create in the new environment runs exactly that launch (R-NEFS8:
+    /// the source's launch, as Clone copies it).
     ///
     /// Why: compiling a copied selection again refuses a session started
     /// under an older catalog, so an agent could not copy it into a new
@@ -16725,8 +16724,7 @@ mod tests {
     /// Spec: an environment clone acts on its source read only while the same
     /// owner still has the same source: a source gone by the time the user
     /// answers refuses the clone after Allow, and nothing is registered or
-    /// built (SPEC_impl.md, "Clone resolves the explicitly named source's
-    /// live owner").
+    /// built (R-8W6MT).
     ///
     /// Why: the read is what the new environment runs, and approval can take
     /// minutes; launching from a read of a session that no longer exists, or
@@ -17126,7 +17124,7 @@ mod tests {
     /// the card's fields are written: a color the GUI changed while the
     /// card waited stays, and the reply names the host by its new alias.
     ///
-    /// Why: SPEC.md never lets an agent's host change through on the
+    /// Why: R-P0GA9 never lets an agent's host change through on the
     /// host's setting, and an approval covers only what its card showed.
     /// The appearance write takes icon and color together, so an edit that
     /// wrote back the color it read before the card would silently undo the
@@ -17213,7 +17211,7 @@ mod tests {
     /// answerable, without turning the host's setting on; a Deny then
     /// refuses the request and changes nothing.
     ///
-    /// Why: Always allow would turn on the very setting SPEC.md says never
+    /// Why: Always allow would turn on the very setting R-P0GA9 says never
     /// covers host changes, and approve this one change with it.
     #[farhelm_testtrace::test]
     async fn host_cards_refuse_always_allow_and_a_denial_changes_nothing() {
@@ -17456,7 +17454,7 @@ mod tests {
     /// registry row and its cached sessions go and the connection actor
     /// stops. The card names the host and its destination.
     ///
-    /// Why: SPEC.md has the agent's remove be the GUI's remove, with its
+    /// Why: R-ZXC3S has the agent's remove be the GUI's remove, with its
     /// remove-merely-forgets contract, rather than a second implementation
     /// that could leave an actor dialing a host the registry has forgotten.
     #[farhelm_testtrace::test]
@@ -18978,8 +18976,8 @@ mod tests {
         assert!(seen.lock().expect("seen mutex").is_empty());
     }
 
-    /// The user's Delete of a session in a sandbox or container (SPEC.md,
-    /// "Sandbox sessions"; SPEC_impl.md, "Environment Delete and the seal"),
+    /// The user's Delete of a session in a sandbox or container (R-21Z2X,
+    /// R-NE49M),
     /// through the protected REST route, against a scripted environment
     /// supervisor. Kept beside the confinement tests for their fixtures: a
     /// connected environment of either provider, and a container stand-in

@@ -148,7 +148,7 @@ const META_ROW_ID: i64 = 0;
 /// `Error`, an outcome only ever accepts MONOTONIC enrichment: a missing
 /// exit code may be filled in by an observation that has one, and a plain
 /// exit may gain a stop annotation, but nothing ever loses information
-/// (SPEC.md's no-guessing rule: retained knowledge is not a guess).
+/// (R-CZ0W6's no-guessing rule: retained knowledge is not a guess).
 ///
 /// One transition crosses terminal classes anyway, and it is not an
 /// exception to that rule so much as its sharpest application: a launch
@@ -170,7 +170,7 @@ pub enum LastOutcome {
     /// Deliberately NOT terminal and deliberately never converted to one
     /// by the mere absence of side effects: PLAN_M3.md item 2 sends a
     /// launching row whose side effects cannot be found to error-or-retry
-    /// territory (item 3's sentinel, item 6's reservation), and SPEC.md's
+    /// territory (item 3's sentinel, item 6's reservation), and R-158VX's
     /// an unannotated `Exited` means the agent RAN. A launch that may never have started
     /// is reported as `Unknown` until one of those PRs can say which.
     Launching,
@@ -201,7 +201,7 @@ pub enum LastOutcome {
     /// saw it. `exit_code` is the code the terminal host recorded for its
     /// child when it had one to give — `None` covers a signal death and the
     /// case where no terminal survived to be asked.
-    /// `annotation` is SPEC.md's user-legible qualifier, set only by a
+    /// `annotation` is R-ZKTPS's user-legible qualifier, set only by a
     /// user-initiated stop. The ordinary and stopped-before-start proto
     /// annotations both survive supervisor restarts and reboots as the
     /// first committed annotation, independent of later artifact cleanup.
@@ -426,7 +426,7 @@ impl Transition {
     /// - **`Exited` enriches monotonically.** A terminal can read as dead
     ///   before its exit code is known (a host's exit record arrives after
     ///   the child is gone), so the FIRST observer of an
-    ///   exit routinely has no code while a later one does; SPEC.md
+    ///   exit routinely has no code while a later one does; R-RSKP3
     ///   requires showing the code when it is known, so a known code
     ///   replaces a missing one and never the reverse. The stop annotation
     ///   is the same shape of enrichment on the other field.
@@ -1203,7 +1203,7 @@ fn resume_template_from_column(text: Option<String>) -> anyhow::Result<Option<Ve
 pub type BootTxFault = Arc<dyn Fn() -> anyhow::Result<()> + Send + Sync>;
 
 /// Where a session's agent terminal lives: in a terminal host of its own
-/// (SPEC_impl.md, "Terminal host"), or, for a row an earlier release wrote,
+/// (R-12JQZ), or, for a row an earlier release wrote,
 /// in that release's private tmux server.
 ///
 /// Stored per row as `sessions.terminal_kind` (schema 32), because a
@@ -1375,7 +1375,7 @@ pub struct StoredSession {
     /// value, so one logical create keeps one place in the sequence.
     pub creation_seq: u64,
     pub cwd: String,
-    /// What this session runs and how it resumes (SPEC.md's launch kinds),
+    /// What this session runs and how it resumes (`CONTRACT/session-creation.md`'s launch kinds),
     /// JSON in one column. The integration kind and the displayed command
     /// are derived from it ([`StoredSession::agent_kind`],
     /// [`farhelm_proto::SessionLaunch::display_command`]) rather than stored
@@ -1557,7 +1557,7 @@ pub struct DeleteSettlement {
     pub retired: Vec<String>,
     /// Checkouts the teardown saw as missing whose absence could not be
     /// re-proved at commit time, released unarchived instead. The Delete
-    /// owes the user a notice for each (SPEC.md "Managed checkouts").
+    /// owes the user a notice for each (R-74JV4).
     pub late_released: Vec<LateRelease>,
 }
 
@@ -1719,7 +1719,7 @@ pub(crate) enum NotificationAdmission {
 ///   the no-report diagnostic now keeps its own launch-scoped timer in memory.
 /// - 25: drop `source_profile_id`/`source_profile_name`: profiles were
 ///   removed, and with them every session's snapshot of the profile it came
-///   from (SPEC.md, the launch-kinds upgrade paragraph). Nothing else read
+///   from (R-TJR3D). Nothing else read
 ///   them; the session's own stored launch is unaffected.
 /// - 28: notification resolution. A nullable timestamp preserves unresolved
 ///   history from older versions; reopening retains the unique launch/kind row.
@@ -1742,8 +1742,7 @@ pub(crate) enum NotificationAdmission {
 ///   `sessions.pane` becomes `terminal_address`, which a host row fills with
 ///   its socket name and a tmux row with its pane id, and `terminal_kind`
 ///   loses its `'tmux'` default. One-way like every step: a build at 33
-///   refuses the database (SPEC.md, "Upgrade compatibility and client
-///   scale").
+///   refuses the database (R-K25S1).
 /// - 35: `supervisor_meta.sealed`, the environment seal
 ///   ([`SessionStore::seal_unless_other_sessions`]). A column rather than a
 ///   file beside the database so that a build from before the seal, which
@@ -2027,7 +2026,7 @@ fn apply_schema(conn: &Connection, may_migrate: bool) -> anyhow::Result<()> {
         version = 6;
     }
     if version == 6 {
-        // PLAN_M6.md item 2's host identity: SPEC.md's promise that a
+        // PLAN_M6.md item 2's host identity: R-VDHBP's promise that a
         // supervisor is "generated by its supervisor at install time" and
         // immutable thereafter. Nullable, and deliberately backfilled with
         // NOTHING (unlike `launch_scoped`'s `DEFAULT 0` above) — there is no
@@ -2457,7 +2456,7 @@ fn apply_schema(conn: &Connection, may_migrate: bool) -> anyhow::Result<()> {
     }
     if version == 24 {
         // Profiles are gone, built-in and stored, with no conversion
-        // (SPEC.md); a session no longer remembers which one it came from.
+        // (R-TJR3D); a session no longer remembers which one it came from.
         conn.execute_batch(
             "BEGIN;
              ALTER TABLE sessions DROP COLUMN source_profile_id;
@@ -2473,8 +2472,8 @@ fn apply_schema(conn: &Connection, may_migrate: bool) -> anyhow::Result<()> {
         version = 26;
     }
     if version == 26 {
-        // Session notifications (SPEC.md, Status; SPEC_impl.md's helm and
-        // supervisor storage notes). A new table and nothing else: no
+        // Session notifications (`CONTRACT/notifications-notices.md`;
+        // R-X3CFR). A new table and nothing else: no
         // existing row changes. The once-per-launch rule IS the unique key,
         // so it holds across a supervisor restart with no separate latch,
         // and the trigger deletes a session's notifications with it on every
@@ -2753,7 +2752,8 @@ fn migrate_unclassified_agent_permissions(conn: &Connection) -> anyhow::Result<(
 }
 
 /// Schema 26: every session's launch becomes one `session_launch` value
-/// (SPEC.md's launch kinds), and the four columns it replaces go.
+/// (`CONTRACT/session-creation.md`'s launch kinds), and the four columns it
+/// replaces go.
 ///
 /// A row created from structured choices (its `launch` column holds the
 /// selection) becomes an agent launch and every other row stays legacy,
@@ -3251,7 +3251,7 @@ fn read_session_columns(r: &rusqlite::Row<'_>) -> rusqlite::Result<SessionColumn
 /// command a restart could exec, no `{cwd}` as a program, and an
 /// integrated kind's resume command carrying `{conversation}` (without it a
 /// session could capture an identity and then be unable to resume with it,
-/// SPEC.md's exact-conversation promise silently false).
+/// R-75ND8's exact-conversation promise silently false).
 fn decode_session_row(columns: SessionColumns) -> anyhow::Result<StoredSession> {
     let (
         mut row,
@@ -4140,7 +4140,7 @@ impl SessionStore {
                                 )
                             })?;
                             // Delete could not archive this checkout safely and gives it up instead
-                            // (SPEC.md "Managed checkouts": archiving never blocks Delete).
+                            // (R-0H21T: archiving never blocks Delete).
                             if released.contains(&working_copy_id) {
                                 crate::working_copies::release_unarchived(&tx, &working_copy_id)
                                     .context("releasing the unarchived checkout's record")?;
@@ -6006,7 +6006,7 @@ impl SessionStore {
     /// holds a captured conversation: a notification that says Farhelm never
     /// learned the conversation must be true when written, and checking the
     /// row in the same statement as the insert is what closes the race with a
-    /// report committed a moment earlier (SPEC_impl.md, the tripwire).
+    /// report committed a moment earlier (R-QCJ51, the tripwire).
     pub async fn record_session_notification(
         &self,
         id: &str,
@@ -6331,7 +6331,7 @@ impl SessionStore {
     }
 
     /// Read this host's identity, minting and persisting a fresh UUIDv4 on
-    /// the row's first read — SPEC.md's promise that a supervisor's
+    /// the row's first read — R-VDHBP's promise that a supervisor's
     /// identity is "generated by its supervisor at install time" and, per
     /// the same passage, immutable thereafter. Idempotent across any number
     /// of calls, in this process or any other: a supervisor calls this once
@@ -6351,7 +6351,7 @@ impl SessionStore {
     /// The database, not this process, is the source of truth for whether
     /// minting has happened: wiping the state directory (and therefore this
     /// database) is indistinguishable from a genuine first run, which is
-    /// exactly SPEC.md's reinstall semantics — a fresh install gets a fresh
+    /// exactly R-VDHBP's reinstall semantics — a fresh install gets a fresh
     /// identity because nothing durable says otherwise.
     ///
     /// Minting commits at least at FULL synchronous durability before returning,
@@ -6650,7 +6650,7 @@ impl SessionStore {
     /// Remove a session's row, if any. Deleting an id with no matching row
     /// is success, not an error — `DELETE` affecting zero rows is simply
     /// what SQLite already does, not a promise this module has to keep on
-    /// SPEC.md's behalf — and the supervisor's delete handler relies on
+    /// the product spec's behalf — and the supervisor's delete handler relies on
     /// exactly that to call this unconditionally rather than checking
     /// existence first (a check-then-delete would just be a second query
     /// racing nothing, since this connection is already serialized
@@ -10777,7 +10777,7 @@ mod tests {
 
     /// Every outcome shape must survive the on-disk round trip — the stop
     /// annotation and the exit code especially, since those are exactly
-    /// what SPEC.md promises a user still sees after a supervisor restart
+    /// what R-CZ0W6 promises a user still sees after a supervisor restart
     /// or a reboot. `Error`'s detail rides along even though nothing
     /// writes that state yet (PLAN_M3.md item 3 does), so the column is
     /// proven before its writer exists rather than after.
@@ -11118,7 +11118,7 @@ mod tests {
     /// The reboot conversion in its normal (uninterrupted) form: a changed
     /// boot id stores the new id AND converts every still-live session —
     /// launching, running, or with a stop in flight — to interrupted,
-    /// while leaving already-ended sessions completely alone. SPEC.md's
+    /// while leaving already-ended sessions completely alone. R-CZ0W6's
     /// retained knowledge is not something a reboot gets to overwrite.
     ///
     /// A stop that was mid-sweep is interrupted rather than annotated on
@@ -12322,7 +12322,7 @@ mod tests {
         assert_eq!(sync, 1);
     }
 
-    /// SPEC.md's core promise for this identity: minted once, and stable
+    /// R-VDHBP's core promise for this identity: minted once, and stable
     /// for the life of the install — pinned across a full close-and-reopen
     /// of the database file, `ensure_host_identity`'s durable-persistence
     /// path. (An EARLIER version of this test also repeated the call
@@ -12410,7 +12410,7 @@ mod tests {
         );
     }
 
-    /// The other half of SPEC.md's reinstall semantics: wiping the state
+    /// The other half of R-VDHBP's reinstall semantics: wiping the state
     /// directory must NOT be distinguishable from "reuse the old
     /// identity" — a fresh database mints its own, independent of what a
     /// prior install at the SAME path ever minted.
@@ -12499,7 +12499,7 @@ mod tests {
             .expect("deleting an already-deleted row must be idempotent");
     }
 
-    /// Spec (SPEC.md, Status; SPEC_impl.md's notification storage): a
+    /// Spec (R-X3CFR, R-7WX44): a
     /// session keeps its 10 most recent notifications, numbered by a
     /// sequence that only grows; one launch records at most one of each kind,
     /// and that holds across a close and reopen of the database; a record for
@@ -15240,7 +15240,7 @@ mod tests {
     /// refused at LOAD rather than discovered later — most sharply the
     /// integrated-kind-without-placeholder row, which describes a session
     /// that could capture an identity and then be unable to resume with
-    /// it: SPEC.md's exact-conversation promise silently false, discovered
+    /// it: R-75ND8's exact-conversation promise silently false, discovered
     /// only at the restart that needed it.
     ///
     /// A matrix rather than one case, because these are independent
@@ -15665,9 +15665,8 @@ mod tests {
     /// (`source_profile_id`, `source_profile_name`) and keeps everything else
     /// about the row, including one whose snapshot was set.
     ///
-    /// Why: profiles were removed with no conversion (SPEC.md, the
-    /// launch-kinds upgrade paragraph), so the snapshot has nothing left to
-    /// describe, but a session created from a profile is a live session the
+    /// Why: profiles were removed with no conversion (R-TJR3D), so the
+    /// snapshot has nothing left to describe, but a session created from a profile is a live session the
     /// user still owns: the step must not lose it, its command, or its
     /// captured conversation along with the columns.
     #[farhelm_testtrace::test]
@@ -15783,7 +15782,7 @@ mod tests {
     /// classifies the omitted structured permission as YOLO.
     ///
     /// Why: this is the upgrade promise for sessions that are running when
-    /// the release lands (SPEC.md's launch-kinds upgrade paragraph). A
+    /// the release lands (R-H7DBX, R-XAK2B). A
     /// structured session must keep behaving exactly as before, which needs
     /// the placeholder where the old build injected its options; a typed
     /// command was never classified, so converting it to anything but
@@ -16381,7 +16380,7 @@ mod tests {
     /// takes the previous run's whole description with it, while handing
     /// that description back so a failed relaunch can put it right back.
     ///
-    /// The stop annotation is the clause that matters most: SPEC.md makes
+    /// The stop annotation is the clause that matters most: R-CZ0W6 makes
     /// it durable session metadata, and item 4 says a SUCCESSFUL restart is
     /// what clears it. Clearing it here and RETURNING it is what makes
     /// "only a successful one" enforceable rather than merely intended (see
@@ -16500,7 +16499,7 @@ mod tests {
     /// relaunch that fails before touching anything external puts the
     /// previous run's outcome back, annotation included. Without the
     /// restore, opening the generation up front — which the crash-ordering
-    /// rule requires — would silently destroy the very metadata SPEC.md
+    /// rule requires — would silently destroy the very metadata R-CZ0W6
     /// calls durable.
     #[farhelm_testtrace::test]
     async fn aborting_a_relaunch_restores_the_outcome_it_replaced() {

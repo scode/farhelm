@@ -73,7 +73,7 @@ fn the_region_is_centered_below_the_terminal_area_and_capped() {
     assert_eq!((placed.width, placed.left), (px(476.), px(312.)));
 }
 
-/// SPEC.md: the card's header and answer bar stay visible within the cap; if session chrome leaves less than they
+/// R-AVDHZ: the card's header and answer bar stay visible within the cap; if session chrome leaves less than they
 /// need, the region uses the whole viewport and may cover that chrome; below that minimum the region scrolls as a
 /// whole. Specified: below a terminal area at 700 in an 800-pixel pane the cap is 76; fixed parts of 200 then take the
 /// whole 800-pixel window from its top, unscrolled; fixed parts of 900 scroll it.
@@ -244,7 +244,7 @@ fn the_region_draws_only_while_a_request_waits(cx: &mut TestAppContext) {
     assert_eq!(expanded(cx).as_deref(), Some("a"));
 }
 
-/// SPEC.md: the oldest waiting request opens first; a selected header stays selected until that request is answered or
+/// R-8H1WV: the oldest waiting request opens first; a selected header stays selected until that request is answered or
 /// expires, then the oldest remaining one opens; the others are listed below as headers. Specified: with a and b
 /// waiting, a opens and b is a header named for its action and host; choosing b opens it; a newer request c arriving
 /// leaves b open; b ending opens a, the oldest.
@@ -284,7 +284,7 @@ fn the_oldest_opens_and_a_chosen_header_stays_until_its_request_ends(cx: &mut Te
 
 // ---- Focus and answers -------------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Keyboard focus": a request arriving moves no focus, and Enter typed into a focused terminal keeps going to
+/// R-GF2M4, R-Y35VV: a request arriving moves no focus, and Enter typed into a focused terminal keeps going to
 /// it, never answering a card. Specified: with focus on the stand-in terminal, a request arrives; focus stays there,
 /// and Enter sends nothing.
 #[gpui::test]
@@ -301,7 +301,7 @@ fn an_arriving_request_takes_no_focus_and_enter_answers_nothing(cx: &mut TestApp
     assert!(helm.commands().is_empty(), "Enter answered nothing");
 }
 
-/// SPEC.md: answer buttons pause for 700 ms whenever the waiting list or the expanded request changes. Specified: a
+/// R-6DGH0: answer buttons pause for 700 ms whenever the waiting list or the expanded request changes. Specified: a
 /// press on Deny right after the list changed sends nothing; once 700 ms have passed, it sends the Deny.
 #[gpui::test]
 fn the_answers_pause_after_the_list_changes(cx: &mut TestAppContext) {
@@ -317,7 +317,7 @@ fn the_answers_pause_after_the_list_changes(cx: &mut TestAppContext) {
     assert_eq!(body, json!({ "answer": "deny" }));
 }
 
-/// SPEC.md: cards remain answerable over open dialogs. Specified: with a dialog open, Deny on the card sends the answer
+/// R-WSGMQ: cards remain answerable over open dialogs. Specified: with a dialog open, Deny on the card sends the answer
 /// and the dialog stays open.
 #[gpui::test]
 fn a_card_is_answerable_over_an_open_dialog(cx: &mut TestAppContext) {
@@ -333,7 +333,7 @@ fn a_card_is_answerable_over_an_open_dialog(cx: &mut TestAppContext) {
 
 // ---- The late notice ---------------------------------------------------------------------------------------------------
 
-/// SPEC.md: an answer that arrives after its request stopped waiting says so, in the region, above the card, until
+/// R-ZGZWJ: an answer that arrives after its request stopped waiting says so, in the region, above the card, until
 /// dismissed. Specified: with a request waiting, the posted late-answer notice is drawn with its words above that
 /// request's card; with nothing waiting it still draws the region; Dismiss withdraws it and the region draws nothing
 /// again.
@@ -364,7 +364,7 @@ fn the_late_notice_shows_in_the_region_until_dismissed(cx: &mut TestAppContext) 
     assert!(!drawn(cx), "dismissed: nothing left to draw");
 }
 
-/// SPEC.md: if session chrome leaves less than the card's header and answer bar need, the region uses the whole
+/// R-AVDHZ: if session chrome leaves less than the card's header and answer bar need, the region uses the whole
 /// viewport. What those need is measured as they are drawn, so the first frame of a new card cannot know it: the region
 /// must draw again by itself once it does, not wait for something else to redraw the window. Specified: in a window
 /// 150 pixels high (a cap of 112, less than a card's header, From line and answer bar), a request arriving puts the region at the window's top (the fallback) once the window settles,
@@ -629,13 +629,13 @@ fn bounds_of(nodes: &[gpui::DriverNode], id: &str) -> Option<Bounds<gpui::Pixels
         .map(|node| node.bounds)
 }
 
-/// SPEC.md: the card's header and answer bar stay visible within the region's cap; long texts give way first. The old
-/// app checked every request kind in panes 960, 650 and 320 pixels wide ("every approval kind keeps its header and
-/// answers visible in a <width>px pane"), stepping one region through the kinds so that geometry a previous kind left
-/// behind is caught too. Specified: in windows of those widths, 900 and 500 pixels high, each kind's expanded card has
-/// its heading and every answer button inside the region, and the region inside the window, with at least two answers;
-/// and the card keeps one left edge and width across the kinds. This test context's text gives every character one
-/// width, so the real fonts' version of the same layout is the running app's screenshot scene.
+/// R-J2DEK, R-ZGZWJ: the card's header and answer bar stay visible within the region's cap; long texts give way first.
+/// The old app checked every request kind in panes 960, 650 and 320 pixels wide ("every approval kind keeps its header
+/// and answers visible in a <width>px pane"), stepping one region through the kinds so that geometry a previous kind
+/// left behind is caught too. Specified: in windows of those widths, 900 and 500 pixels high, each kind's expanded card
+/// has its heading and every answer button inside the region, and the region inside the window, with at least two
+/// answers; and the card keeps one left edge and width across the kinds. This test context's text gives every character
+/// one width, so the real fonts' version of the same layout is the running app's screenshot scene.
 #[gpui::test]
 fn every_kind_keeps_its_heading_and_answers_inside_the_region_at_the_old_pane_widths(
     cx: &mut TestAppContext,
@@ -754,7 +754,7 @@ fn queued_with_the_late_notice<'a>(
     (helm, cx, window)
 }
 
-/// SPEC.md: the other waiting requests are listed below the card in a list of their own, which scrolls by itself, and
+/// R-ZGZWJ: the other waiting requests are listed below the card in a list of their own, which scrolls by itself, and
 /// the late-answer notice sits above the card; neither may push the card's answers out of reach, and in a window too
 /// short even for those the region scrolls as a whole. The old app checked a long queue below a tall card ("waiting
 /// requests scroll independently below a tall card and fixed late notice") and the same in a short, narrow window ("a
@@ -974,7 +974,7 @@ fn answers_presses(cx: &mut VisualTestContext, id: &str) -> bool {
         .click
 }
 
-/// SPEC.md: the other waiting requests are headers that open their card, every control is reachable from the
+/// R-8H1WV, R-6DGH0: the other waiting requests are headers that open their card, every control is reachable from the
 /// keyboard, and the answers pause whenever the expanded request changes. The old app chose a header from the keyboard
 /// ("one request stays selected across refreshes and rapid switches rearm the buttons": the second header focused, then
 /// Enter), and the choice must pause the answers as a click on a header does, or an Enter or a press already aimed at
@@ -1033,7 +1033,7 @@ fn a_header_chosen_from_the_keyboard_opens_its_card_and_pauses_the_answers(
     assert_eq!(body, json!({ "answer": "deny" }));
 }
 
-/// SPEC.md: inside the region's cap the card's body gives way first, its boxes shrinking toward two lines and only then
+/// R-ZGZWJ: inside the region's cap the card's body gives way first, its boxes shrinking toward two lines and only then
 /// its fact list scrolling, so the header and the answer bar stay. The old app checked it in two steps ("long boxes
 /// shrink to their computed minima before the body scrolls"): a first resize takes away half of what the boxes can give
 /// up, which a card that scrolled its body at once, its boxes still at their caps, cannot pass; a second exhausts it,
@@ -1167,7 +1167,7 @@ fn long_boxes_give_way_before_the_body_scrolls_and_then_the_answers_stay(cx: &mu
     fixed_inside_region(&scrolled, "scrolled");
 }
 
-/// SPEC.md: the answer bar wraps in a narrow pane with every answer visible. The old app checked an 80-character host
+/// R-ZT5HP: the answer bar wraps in a narrow pane with every answer visible. The old app checked an 80-character host
 /// name ending in a direction control in both Always allow buttons of a 320-pixel pane (the long-host half of "a
 /// compact card follows the main pane and keeps the answer buttons visible"): a row that wraps whole buttons can still
 /// leave one host token wider than the card, which runs the button's words past the card's edge where nothing scrolls
@@ -1243,7 +1243,7 @@ fn a_long_host_stays_whole_inside_both_always_allow_buttons_in_a_narrow_pane(
     );
 }
 
-/// SPEC.md: below the minimum its fixed parts need, the region scrolls as a whole, so the request and its answers stay
+/// R-AVDHZ: below the minimum its fixed parts need, the region scrolls as a whole, so the request and its answers stay
 /// reachable however short the window. The old app checked a 48-pixel window, whose top row and margins once used up
 /// the whole region ("a short viewport keeps approval content and answers reachable"); a region with some height could
 /// still hold Deny out of reach, so it turned the wheel over the region and pressed Deny. The fallback's arithmetic is
@@ -1289,11 +1289,11 @@ fn in_a_tiny_window_the_wheel_scrolls_the_region_to_deny_and_deny_answers(cx: &m
     assert!(!drawn(cx), "the answered card went");
 }
 
-/// SPEC.md: the region draws nothing while nothing waits, and it places its card from what the card's fixed parts need
-/// as they are drawn. The old app's region went when the last request did, and the next request's region came back
-/// "with a fresh measured anchor" (the remount half of "placement follows the empty pane, session mount, and approval
-/// remount"). This region is never removed: once it has had nothing to draw, the settled placement of the next card
-/// must follow that card's own measurements, not hold it in the whole-window fallback for what earlier, taller
+/// R-P1Y6J, R-83KZX: the region draws nothing while nothing waits, and it places its card from what the card's fixed
+/// parts need as they are drawn. The old app's region went when the last request did, and the next request's region
+/// came back "with a fresh measured anchor" (the remount half of "placement follows the empty pane, session mount, and
+/// approval remount"). This region is never removed: once it has had nothing to draw, the settled placement of the next
+/// card must follow that card's own measurements, not hold it in the whole-window fallback for what earlier, taller
 /// occupants needed. (The region also resets its measurements when it empties; that only spares the first frame after
 /// the card arrives, which this test cannot observe.) Specified: in a 320 by 500 window, a long-host launch with four
 /// more requests waiting needs more than the cap, so the region takes the window from its top; once every one of them
@@ -1329,7 +1329,7 @@ fn a_card_after_the_region_emptied_is_placed_by_its_own_needs(cx: &mut TestAppCo
     );
 }
 
-/// SPEC.md: the card is centered at the top of the main area below the session's tabs. The old app moved the card
+/// R-PMH0P: the card is centered at the top of the main area below the session's tabs. The old app moved the card
 /// below a newly mounted session's terminal (the session-mount half of "placement follows the empty pane, session
 /// mount, and approval remount"); the placement tests give the region an area's top as a number, and only a window
 /// shows the session pane handing its terminal area over as the region's anchor. Specified: in the real main window,
@@ -1371,7 +1371,7 @@ fn with_a_session_open_the_region_starts_below_its_tabs(cx: &mut TestAppContext)
     );
 }
 
-/// SPEC.md, "Keyboard focus": a request arriving moves no focus and opens nothing, and "an existing draft or another
+/// R-GF2M4, R-G4PW5: a request arriving moves no focus and opens nothing, and "an existing draft or another
 /// modal is kept". The old app let an agent's host add arrive while the user typed into the ordinary Add host dialog
 /// (the arrival half of "host add preserves a manual draft and defers only an explicit open"): the card shows, and the
 /// draft is untouched. The explicit open's half is the host add tests'. Specified: with the ordinary Add host open and
@@ -1424,7 +1424,7 @@ fn an_agents_host_add_arriving_leaves_a_typed_add_host_draft_alone(cx: &mut Test
     assert!(alias_focused(cx), "the arrival left focus in the alias");
 }
 
-/// SPEC.md, "Agent-spawned sessions": "Opening is not approval", and repeated Enter cannot answer a new question.
+/// R-G4PW5: "opening it is not approval", and repeated Enter cannot answer a new question.
 /// Opening the prefilled Add host dialog is a chance to review the agent's request. Enter on the armed card moves
 /// focus to the destination on key-down. Repeats of that press must send neither Allow nor a probe. After release,
 /// a fresh Enter in the destination sends exactly one Allow for the displayed destination.

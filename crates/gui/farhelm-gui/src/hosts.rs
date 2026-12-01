@@ -1,7 +1,8 @@
 //! Host management: the Hosts panel the sidebar shows in place of its session list while its Hosts control is pressed,
 //! and the per-host rules behind it.
 //!
-//! SPEC.md, "Session list" (the Hosts control, host rows, the update button and Too new) and "Topology", ported from
+//! `CONTRACT/hosts-ui.md` (the Hosts control, host rows, the update button and Too new) and
+//! `CONTRACT/hosts-provisioning.md`, ported from
 //! the old app's `hosts.rs` (`HostsPanel`, `HostRow`, the phase vocabulary) and `provisioning.rs`
 //! (`ProvisioningMenuState::offered`) and the stylesheet's `.hosts-heading` and `.host-row` rules at reference commit
 //! `24bc0580`.
@@ -10,8 +11,8 @@
 //!
 //! [`HostsPanel`] is the view. The sidebar makes one with `cx.new(HostsPanel::new)` and keeps it for the window's life,
 //! drawing it as a child in place of the session list's column while Hosts is pressed and not drawing it otherwise.
-//! Keeping the one instance across the swap is what keeps the Details choice (SPEC.md: opening or closing Hosts "keeps
-//! the current ... details choice"); nothing in the panel needs to run while it is hidden, since everything it shows is
+//! Keeping the one instance across the swap is what keeps the Details choice (R-Q4HRN: opening or closing Hosts "keeps
+//! ... details choice"); nothing in the panel needs to run while it is hidden, since everything it shows is
 //! read from the store when it draws. It fills the box it is given and scrolls its rows inside it, so the box needs a
 //! definite height.
 //!
@@ -58,9 +59,9 @@
 //! focused ([`HostsPanel::reveal`]).
 //!
 //! [`progress_card`] makes the progress card of a host's running setup, Update or uninstall ([`progress::card`]): the
-//! hover card SPEC.md gives the Hosts row's inline status and the attention list's working rows alike. Both offer it as
-//! lazy card help beside the sidebar: the row's running status ([`progress::status_mark`]) and the attention list's
-//! working rows.
+//! hover card R-CM77P and R-S21X7 give the Hosts row's inline status and the attention list's working rows alike. Both
+//! offer it as lazy card help beside the sidebar: the row's running status ([`progress::status_mark`]) and the
+//! attention list's working rows.
 //!
 //! How a host is named and marked, here and in every other area that shows a host, is [`identity`].
 //!
@@ -68,7 +69,7 @@
 //!
 //! A heading band with the host count ("Hosts 3", read out as "3 hosts"), the Details switch, Update all (unavailable
 //! while no host's Update is) and the add button, then one row per host in the registry's order, session-owned hosts
-//! included (SPEC.md: they "participate in ordinary host management"). A row is the host's identity mark, its name (the
+//! included (R-JHRV0: they "take part in host management"). A row is the host's identity mark, its name (the
 //! alias, else the helm's display name, "Local (this machine)" for the local host under the registry's own name; the
 //! destination behind an alias shows in the details), a suspended or stopped sandbox's or container's inline Resume
 //! ([`lifecycle`]), its phase dot and words ([`identity::phase`]) with the inline `↑ Update` after them for a host on
@@ -80,7 +81,7 @@
 //! A row is open while the Details switch is on, or while the row opens itself ([`disclosed`]): a setup is running on
 //! it that the user has not folded, its last provisioning run failed, the last work on it was refused, or it is the
 //! helm's own machine with no supervisor running. The switch is the user's alone: nothing else turns it on, and it is
-//! not saved anywhere (SPEC.md: "its unpersisted details switch"). The old app turned the switch on for a failed local
+//! not saved anywhere (R-VQBJT: "an unpersisted details switch"). The old app turned the switch on for a failed local
 //! setup; the port opens that row instead.
 //!
 //! A host with a setup, an Update or an uninstall running, or its requests out, shows the run's inline status on a line
@@ -95,7 +96,7 @@
 //! provider to suspend or resume a machine ([`phase::asked_ago`]), the panel holds the ticker's shared one-second clock
 //! ([`ticker::every_second`]), which redraws it once a second in an inactive window and under reduced motion too, so
 //! the count moves on with nothing pushed; while its window is active and a row shows a run in progress or a machine
-//! changing, it also holds the shared pulse, which is the changing row's spinner (SPEC.md, "Topology"). It lets go of
+//! changing, it also holds the shared pulse, which is the changing row's spinner (R-6HA0W). It lets go of
 //! both the moment the sidebar hides it ([`HostsPanel::hidden`]) and when a reset replaces the UI session, so a panel
 //! nobody sees keeps no ticker loop awake.
 //!
@@ -105,7 +106,7 @@
 //! The helm's own machine with no supervisor running reads "Unreachable, retrying" and opens its own row to show the
 //! helm's dial failure as evidence and to tell the user to quit Farhelm and open it again, since the desktop app starts
 //! that machine's supervisor when it opens ([`identity::phase::remedy`]), so it never reads as a phantom unreachable
-//! host (SPEC.md, "Topology"). It offers no install ([`offers`]). The old app also probed the machine for the helm's
+//! host (R-8E43S). It offers no install ([`offers`]). The old app also probed the machine for the helm's
 //! `farhelm helm setup` handoff; the migration's settings-and-hosts area decided on 2026-11-14 that the row shows the
 //! remedy instead, and no probe is planned.
 
@@ -327,8 +328,8 @@ impl HostsPanel {
     }
 
     /// The sidebar started drawing the panel (Hosts shows instead of Sessions): acknowledge every host's setup or
-    /// Update warning, and warn of none while it shows, since the panel's rows show the failure itself (SPEC.md: the
-    /// warning shows "until Hosts is opened"). The sidebar calls it wherever it shows the panel, the attention list's
+    /// Update warning, and warn of none while it shows, since the panel's rows show the failure itself (R-6V03Q: the
+    /// warning shows "until Hosts opens"). The sidebar calls it wherever it shows the panel, the attention list's
     /// Details included, as it calls [`HostsPanel::hidden`] wherever it hides it; a reset needs no call, since what the
     /// rail's state keeps belongs to one UI session and the sidebar shows Sessions after a reset. Every path that shows
     /// the panel must call it, a test's or a golden scene's included, since the rail's state keeps its own copy of
@@ -338,8 +339,9 @@ impl HostsPanel {
     }
 
     /// Bring `host`'s row into view with its menu toggle focused, for the press that took `mark`: the attention list's
-    /// Details and its rows (SPEC.md: they open "Hosts with that host's row in view and its menu button focused"), which
-    /// call it right after showing the panel. Nothing else changes: not the Details switch, no row opens, and no menu.
+    /// Details and its rows (R-QSNZS: they show "Hosts with that host's row in view and its menu toggle focused"),
+    /// which call it right after showing the panel. Nothing else changes: not the Details switch, no row opens, and no
+    /// menu.
     ///
     /// The panel draws only once shown, and a toggle's focus handle is element state, so the move waits for the frames
     /// that draw the row: the first frame that draws its toggle after this call records where it is, and the frame after
@@ -439,10 +441,10 @@ impl HostsPanel {
 /// Whether `host`'s row is open: the Details switch is on, a setup or an uninstall is running on the host that the user
 /// has not folded (`progress`, and what the panel keeps about it, `seen`), the host's last provisioning run failed, the
 /// last work on the host was refused (`refused`), or the host is the helm's own machine with no supervisor running. All
-/// but the switch open the row by themselves: a running setup or uninstall once, so its steps show as they go (SPEC.md:
+/// but the switch open the row by themselves: a running setup or uninstall once, so its steps show as they go (R-ZCG2R:
 /// "the running row expands once"), a failure always, so it shows its evidence and remedies whatever was folded, and
 /// the local host without a supervisor so it shows what to do rather than reading as a phantom unreachable host
-/// (SPEC.md, "Topology"). Each closes it again once it no longer holds: success ends the first, a new run or new work
+/// (R-8E43S). Each closes it again once it no longer holds: success ends the first, a new run or new work
 /// on the host replaces the next two, and a supervisor starting ends the last.
 pub(crate) fn disclosed(
     details: bool,
@@ -1164,8 +1166,8 @@ fn save_permanent_answer(
 /// A launch waking an existing host counts through hidden preparation. An environment create the launcher still waits
 /// on counts too (`launcher::launch::environment_create_running`): its
 /// operation key clears on the helm's 202, while the launch goes on for minutes, so the launcher's wait for it is what
-/// keeps launches and host-registry changes exclusive for the whole create (SPEC.md, "Launches and changes to the host
-/// registry still exclude each other").
+/// keeps launches and host-registry changes exclusive for the whole create (R-0762X: "Launches and host-registry
+/// changes exclude each other").
 pub(crate) fn launch_in_flight(cx: &App) -> bool {
     crate::launcher::launch::waking(cx)
         || crate::launcher::launch::environment_create_running(cx)
@@ -1183,7 +1185,7 @@ pub(crate) fn launch_in_flight(cx: &App) -> bool {
 /// that the probe counts, which the old app left outside its token, and that a save of a registered host's settings
 /// does not, its destination and alias included: that window is one short save, so a launch does not wait for it (a
 /// destination save refuses itself during a launch instead: [`settings::Field::waits_for_launches`]). Suspend and
-/// Resume are not registry changes (SPEC.md), and nothing done to a session is.
+/// Resume are not registry changes (R-0762X), and nothing done to a session is.
 pub(crate) fn host_change_in_flight(cx: &App) -> bool {
     session::current_operations(cx).is_some_and(|operations| {
         operations
@@ -1226,7 +1228,7 @@ fn identity_mark(host: &HostView, locality: Locality, palette: &Palette) -> AnyE
 /// versions and the remedy, which is then also its description, as the old status described only Too new. A changing
 /// sandbox or container adds `asked_ago` after its words ("asked Tensorlake 12 s ago"), outside its name, as the old
 /// elapsed was hidden from assistive technology, wrapping under the words where the line is too narrow; and its dot
-/// pulses at `pulse`, the old row's spinner (SPEC.md, "Topology": "with a spinner"), still under reduced motion, where
+/// pulses at `pulse`, the old row's spinner (R-6HA0W: "with a spinner"), still under reduced motion, where
 /// the pulse stays full.
 fn phase_status(
     host: &HostView,

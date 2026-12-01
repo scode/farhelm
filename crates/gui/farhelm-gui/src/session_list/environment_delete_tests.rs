@@ -125,11 +125,11 @@ fn push_host_gone(fake: &mut FakeHelm, cx: &mut VisualTestContext) {
 
 // ---- The lane and the questions --------------------------------------------------------------------------------------
 
-/// SPEC.md: the whole-sandbox Delete is offered only "when the helm cannot ask the sandbox's Farhelm", and the old app
-/// decided that from a current hosts read alone, so that "an uncertain read can never widen the consent". Choosing it
-/// from a stale or failed read, or from the provider, would destroy sessions the user was never warned about.
-/// Specified: a host listed connected picks the session lane, one listed suspended the whole lane; with no hosts read
-/// yet, with the host gone from a successful read, and with a failed read that still holds the suspended host, the
+/// R-T9JPD, R-ADJTZ: the whole-sandbox Delete is offered only when the helm cannot ask the sandbox's Farhelm, and the
+/// old app decided that from a current hosts read alone, so that "an uncertain read can never widen the consent".
+/// Choosing it from a stale or failed read, or from the provider, would destroy sessions the user was never warned
+/// about. Specified: a host listed connected picks the session lane, one listed suspended the whole lane; with no hosts
+/// read yet, with the host gone from a successful read, and with a failed read that still holds the suspended host, the
 /// session lane.
 #[test]
 fn the_lane_is_whole_only_when_a_current_read_lists_the_host_not_connected() {
@@ -179,7 +179,7 @@ fn each_lane_sends_its_own_flag_as_environment_delete_work() {
 }
 
 /// The old app's e2e "a connected sandbox's Delete asks its Farhelm and reports the sandbox that stays": with Skip
-/// session confirmations on and nothing alive, an ordinary session is deleted unasked, but SPEC.md never skips an
+/// session confirmations on and nothing alive, an ordinary session is deleted unasked, but R-KZ5JW never skips an
 /// environment Delete, since one outcome destroys the sandbox; and the count of sessions that stay is the sandbox's
 /// own, which this window cannot derive from its list. Specified, skip on, a ended with no tabs and b beside it on a
 /// connected sandbox: a's menu says Delete's lane help; Delete asks, with the session lane's consequence and the
@@ -333,7 +333,7 @@ fn a_suspended_sandboxs_delete_is_the_warned_whole_sandbox_delete(cx: &mut TestA
     assert!(!drawn(cx, TEXT_ID), "the whole Delete reports no count");
 }
 
-/// SPEC.md, "Container sessions": a paused container's Farhelm cannot be asked either, so the row too offers only the
+/// R-HKQQ0: a paused container's Farhelm cannot be asked either, so the row too offers only the
 /// whole-container Delete, whose warning must name the container's own losses (no snapshots, which only a sandbox has).
 /// Specified, on a paused container: a's menu describes Delete as "Delete this session together with its whole
 /// container and everything in it"; Delete asks with the container's warning and its name, answered "Delete session
@@ -414,7 +414,7 @@ fn a_whole_container_delete_says_what_the_row_showed_running(cx: &mut TestAppCon
     }
 }
 
-/// SPEC.md's header Delete "asks first in the same anchored way", and the Delete shortcut is that Delete; for an
+/// R-PWN9D's header Delete "asks first in the same anchored way", and the Delete shortcut is that Delete; for an
 /// environment session neither may take the skipped path, whose help ("Delete: remove this session and its state
 /// (…)") would promise a Delete without a question. Specified, skip on, a ended with no tabs on a connected sandbox:
 /// the header's Delete is helped by the session lane's help ", after you confirm (<shortcut>)"; it asks the session
@@ -551,7 +551,7 @@ fn the_headers_unasked_delete_reopens_as_the_whole_sandbox_delete(cx: &mut TestA
     );
 }
 
-/// A completion must not open a dialog once the user has moved on (SPEC.md, "Who may move focus"), so an "unasked"
+/// A completion must not open a dialog once the user has moved on (R-V4P1S), so an "unasked"
 /// answer that arrives after a key press cannot ask; its words are then the only report and must stay. Specified: a
 /// row's session-lane Delete answered, after a key press, 409 unasked opens nothing and leaves the helm's words on the
 /// row.
@@ -641,7 +641,7 @@ fn a_404_counts_as_deleted_and_retires_the_count(cx: &mut TestAppContext) {
     assert!(!drawn(cx, TEXT_ID), "the count is retired");
 }
 
-/// SPEC.md: a session whose environment is being deleted has its actions unavailable, and the old question's answer
+/// R-4S0RT: a session whose environment is being deleted has its actions unavailable, and the old question's answer
 /// was disabled once that began. A question opened just before must not send a Delete into a destruction under way.
 /// Specified: a's Delete question opened on a connected sandbox, answered after the sandbox is pushed as being deleted,
 /// sends nothing.

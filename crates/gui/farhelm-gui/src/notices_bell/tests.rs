@@ -150,10 +150,10 @@ fn decoded(value: Value) -> SessionNotification {
 
 // ---- What the bell says ----------------------------------------------------------------------------------------------
 
-/// SPEC.md: the bell is "unmistakable when something is unread", and resolved entries "count as read even if the user
-/// has never opened them". Counting a resolved entry would keep a bell loud for a problem that went away. Specified: an
-/// entry is unread when it is unresolved and above the read mark; at the mark or below, or resolved above it, it is
-/// read; a row's count is its unread entries.
+/// R-22CEA, R-CX011: the bell is "unmistakable when something is unread", and resolved entries "count as read even if
+/// the user has never opened them". Counting a resolved entry would keep a bell loud for a problem that went away.
+/// Specified: an entry is unread when it is unresolved and above the read mark; at the mark or below, or resolved above
+/// it, it is read; a row's count is its unread entries.
 #[test]
 fn only_unresolved_entries_above_the_read_mark_are_unread() {
     assert!(is_unread(&decoded(note(5, 0, "x")), 4));
@@ -174,7 +174,7 @@ fn only_unresolved_entries_above_the_read_mark_are_unread() {
     assert_eq!(unread(&row), 2);
 }
 
-/// SPEC.md: the bell's "accessible name says how many are unread", since a screen reader cannot hear the red, and the
+/// R-22CEA: the bell's "accessible name says how many are unread", since a screen reader cannot hear the red, and the
 /// session's title is a host value, which must reach the accessible name escaped. Specified: the name is
 /// "Notifications for <title>: N unread", or "none unread", with a hidden character in the title escaped; the hover
 /// help gives the same count, then what a click does.
@@ -219,8 +219,8 @@ fn the_bells_ink_and_drawing_follow_unread_selection_and_open() {
     assert_eq!(bell_hover_ink(palette, false, true), None);
 }
 
-/// SPEC.md: "The list is newest first". The helm sends them so, but the list must not depend on arrival order.
-/// Specified: entries come back by sequence number, highest first.
+/// R-ACM8Z: "The session notification list is newest first". The helm sends them so, but the list must not depend on
+/// arrival order. Specified: entries come back by sequence number, highest first.
 #[test]
 fn the_list_is_newest_first_whatever_order_arrives() {
     let entries: Vec<SessionNotification> = [note(2, 0, "b"), note(9, 0, "c"), note(5, 0, "a")]
@@ -236,7 +236,7 @@ fn the_list_is_newest_first_whatever_order_arrives() {
 
 // ---- The docs-link rule ----------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Status": in notification text, a link to a page of Farhelm's docs is cut out as a link, ending at
+/// R-92FCZ: in notification text, a link to a page of Farhelm's docs is cut out as a link, ending at
 /// whitespace and without trailing sentence punctuation; the text around it stays plain. The notice that Farhelm ended
 /// a session's old terminal ends with the docs page to read, and a user who cannot click it has to copy an address out
 /// of a small list. Ported from the old app's test of the same name.
@@ -268,7 +268,7 @@ fn a_docs_link_in_notification_text_is_cut_out() {
     );
 }
 
-/// SPEC.md, "Status": "any other address stays plain text, since a host's supervisor must not be able to put a link to
+/// R-92FCZ: "any other address stays plain text", because "a host's supervisor must not be able to put a link to
 /// anywhere it likes in front of the user". Notification text comes from a host, which the app does not trust, so a
 /// clickable link must never lead anywhere but Farhelm's docs, and an odd-looking one costs only its clickability.
 /// Specified: another site, another part of farhelm.io, plain http, look-alike hosts (`farhelm.io.evil`,
@@ -323,11 +323,11 @@ fn nothing_but_a_plain_docs_link_is_ever_a_link() {
 
 // ---- The bell on the row ---------------------------------------------------------------------------------------------
 
-/// SPEC.md: "A session with notifications shows a bell on its sidebar row; a row without notifications shows none",
-/// placed after the agent marks and before the last activity time, grey once everything is read. A bell on every row,
-/// or one that pushed the age out of its column, would be noise. Specified: `a`, with two unread, has a button named
-/// "Notifications for a: 2 unread" whose hover help gives the count, wholly between its agent track and its age and on
-/// the age's line; `b`, with none, has no bell; once the helm pushes a read mark past both, the name says none unread.
+/// R-ZD3HY: "A session row with notifications shows a bell; a row without notifications shows none", placed after the
+/// agent marks and before the last activity time, grey once everything is read. A bell on every row, or one that pushed
+/// the age out of its column, would be noise. Specified: `a`, with two unread, has a button named "Notifications for a:
+/// 2 unread" whose hover help gives the count, wholly between its agent track and its age and on the age's line; `b`,
+/// with none, has no bell; once the helm pushes a read mark past both, the name says none unread.
 #[gpui::test]
 fn only_a_row_with_notifications_draws_a_bell_before_its_age(cx: &mut TestAppContext) {
     let notes = json!([note(2, 60, "newer problem"), note(1, 600, "older problem")]);
@@ -372,11 +372,11 @@ fn assert_bell_before_age(nodes: &[DriverNode]) {
     );
 }
 
-/// The old bell case checked the bell's place in both densities. A compact row drops its last line (SPEC.md,
-/// "Session list"), and the bell must stay on the one line left, in the age's slot, rather than go with the hidden line
-/// or push the age out. Specified: with the helm-wide compact preference on, `a`'s row, active a minute ago, paints
-/// exactly its title and its age (`a`, `1m`), as `session_list::compact_tests` pins for every compact row, and its bell
-/// is drawn between its agent track and its age, on the age's line.
+/// The old bell case checked the bell's place in both densities. A compact row drops its last line (R-VPZTC), and the
+/// bell must stay on the one line left, in the age's slot, rather than go with the hidden line or push the age out.
+/// Specified: with the helm-wide compact preference on, `a`'s row, active a minute ago, paints exactly its title and
+/// its age (`a`, `1m`), as `session_list::compact_tests` pins for every compact row, and its bell is drawn between its
+/// agent track and its age, on the age's line.
 #[gpui::test]
 fn a_compact_row_keeps_its_bell_before_its_age(cx: &mut TestAppContext) {
     let compact = preferences_state(Preferences {
@@ -401,7 +401,7 @@ fn a_compact_row_keeps_its_bell_before_its_age(cx: &mut TestAppContext) {
 
 // ---- Opening the list ------------------------------------------------------------------------------------------------
 
-/// SPEC.md: clicking the bell "opens the session's notifications in a list in the style of the row's actions menu,
+/// R-0CABA: clicking the bell "opens the session's notifications in a list in the style of the row's actions menu,
 /// never clipped by the sidebar, and does not open the session". Opening the session on a bell click would yank the
 /// user away from the session they were in. Specified: with `b` open, a click on `a`'s bell opens the list, named
 /// "Notifications for a" and headed "Notifications", beside the bell (its left edge past the bell's right) and reaching
@@ -452,13 +452,13 @@ fn the_bell_opens_its_list_beside_it_without_opening_the_session(cx: &mut TestAp
     assert_eq!(selected(cx).as_deref(), Some("b"));
 }
 
-/// SPEC.md: "The list is newest first, each entry saying how long ago it happened, with the full time available on the
-/// entry the way the row's activity age has it, and the entries new since the list was last opened set apart", and
-/// resolved entries "remain visible, greyed and marked 'Resolved'", never new. Specified: under a read mark of 4, with
-/// entries 4 (an hour ago), 5 (two minutes ago, unresolved) and 6 (resolved), the list draws 6, 5, 4 top to bottom; the
-/// word New appears once and Resolved once; entry 5's age reads "2m ago" and is named by its full stamp in the viewer's
-/// local time (two hours east of UTC here, which moves it into the next day); the bell counts one unread, the resolved
-/// entry not among them.
+/// R-ACM8Z: "The session notification list is newest first, shows each entry's age with full time available, and sets
+/// apart entries new since it was last opened", the full time "the same way the row's activity age has it"; and
+/// resolved entries "stay visible, greyed and marked "Resolved"" (R-CX011), never new. Specified: under a read mark of
+/// 4, with entries 4 (an hour ago), 5 (two minutes ago, unresolved) and 6 (resolved), the list draws 6, 5, 4 top to
+/// bottom; the word New appears once and Resolved once; entry 5's age reads "2m ago" and is named by its full stamp in
+/// the viewer's local time (two hours east of UTC here, which moves it into the next day); the bell counts one unread,
+/// the resolved entry not among them.
 #[gpui::test]
 fn entries_are_newest_first_with_new_ones_set_apart_and_resolved_greyed(cx: &mut TestAppContext) {
     let notes = json!([
@@ -493,7 +493,7 @@ fn entries_are_newest_first_with_new_ones_set_apart_and_resolved_greyed(cx: &mut
     );
 }
 
-/// SPEC_impl.md, "Host-supplied text": notification text is written by a host's supervisor, so it is drawn escaped,
+/// R-BHA03: notification text is written by a host's supervisor, so it is drawn escaped,
 /// like every host value, and a look-alike docs address is no link. Specified: each spoofing string in an entry's text
 /// paints as its escaped form, with no link drawn; `https://farhelm.io.evil/docs/x` paints as plain text with no link.
 #[gpui::test]
@@ -526,7 +526,7 @@ fn entry_text_is_host_text_and_a_look_alike_is_no_link(cx: &mut TestAppContext) 
     );
 }
 
-/// SPEC.md: a link to a page of Farhelm's docs "is clickable and opens the way the app's other external links do; any
+/// R-92FCZ: a link to a page of Farhelm's docs "is clickable and opens the way the app's other external links do; any
 /// other address stays plain text". Specified: in "Not <foreign> but see <docs>", exactly one link is drawn, named by
 /// the docs address; the foreign address is painted as plain text; a click on the link asks the app's opener for
 /// exactly the docs address and leaves the list open.
@@ -558,10 +558,10 @@ fn only_a_docs_link_is_clickable_and_it_opens_through_the_apps_opener(cx: &mut T
 
 // ---- Closing marks what it showed read -------------------------------------------------------------------------------
 
-/// SPEC.md: "Closing the list, by clicking away, pressing Escape, or clicking the bell again, marks everything it
-/// showed as read", and an overlay also closes when its row goes. A close path that forgot the mark would leave a bell
-/// loud after the user read it. Specified: with entries 5 (unread) and 4 under a mark of 4, each of Escape, a second
-/// click on the bell and a press elsewhere in the window closes the list and sends exactly one
+/// R-0NJM3: "Closing the session notification list (click away, Escape, clicking the bell) marks everything it showed
+/// as read", and an overlay also closes when its row goes. A close path that forgot the mark would leave a bell loud
+/// after the user read it. Specified: with entries 5 (unread) and 4 under a mark of 4, each of Escape, a second click
+/// on the bell and a press elsewhere in the window closes the list and sends exactly one
 /// `PUT /api/sessions/a/notifications/read` with `{"through": 5}` (the helm's answer is left without a push, so each
 /// close sends again); and the row leaving the list while the list is open closes it and sends the same mark.
 #[gpui::test]
@@ -600,7 +600,7 @@ fn every_close_path_marks_what_the_list_showed_read(cx: &mut TestAppContext) {
     assert_eq!(answered(&mut fake, cx, 200), [read_mark(5)]);
 }
 
-/// SPEC.md's old acceptance case: closing a list that showed nothing unread has nothing to mark and sends nothing; the
+/// R-0NJM3's old acceptance case: closing a list that showed nothing unread has nothing to mark and sends nothing; the
 /// old app skipped it too. Specified: with every entry at or below the read mark, opening and closing the list sends no
 /// notification command.
 #[gpui::test]
@@ -685,7 +685,7 @@ fn a_push_is_marked_read_only_once_the_list_has_shown_it(cx: &mut TestAppContext
     );
 }
 
-/// SPEC.md, "Errors and diagnostics": the read mark is best effort, and "a lost mark costs a bell that stays loud until
+/// R-82DE0: the read mark is best effort, and "a lost mark costs a bell that stays loud until
 /// the list is next closed". The old acceptance case had the next close try again. Specified: a mark the helm refuses
 /// shows nothing and leaves the bell loud, and the next open and close sends the same mark again.
 #[gpui::test]
@@ -707,10 +707,10 @@ fn a_refused_read_mark_is_sent_again_on_the_next_close(cx: &mut TestAppContext) 
 
 // ---- Clear all -------------------------------------------------------------------------------------------------------
 
-/// SPEC.md: "A clear button removes them all, and the bell disappears until a new one arrives." Specified: Clear all
-/// sends `PUT /api/sessions/a/notifications/cleared` with `{"through": 7}`, the newest entry shown; once the helm pushes
-/// the emptied row (with its read mark at 7) and answers, the bell and the list are gone and no read mark follows; a
-/// notification pushed after that brings the bell back with one unread.
+/// R-MT19N: "A clear button removes all of a session's notifications, and the bell disappears until a new one arrives."
+/// Specified: Clear all sends `PUT /api/sessions/a/notifications/cleared` with `{"through": 7}`, the newest entry
+/// shown; once the helm pushes the emptied row (with its read mark at 7) and answers, the bell and the list are gone
+/// and no read mark follows; a notification pushed after that brings the bell back with one unread.
 #[gpui::test]
 fn clear_all_removes_the_bell_until_a_new_notification_arrives(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, snapshot(belled(json!([note(7, 30, "clear me")]), 0)));
@@ -745,10 +745,9 @@ fn clear_all_removes_the_bell_until_a_new_notification_arrives(cx: &mut TestAppC
     );
 }
 
-/// SPEC.md, "Errors and diagnostics": "a failed toggle or clear surfaces like any other operation". A clear that failed
-/// silently would read as done. Specified: when the helm refuses the clear with "the session's host is not connected",
-/// the list stays open with the bell, and under Clear all it says "Clear notifications: the session's host is not
-/// connected".
+/// R-7BYDX: "a failed one surfaces to the row, or the list, like any other operation". A clear that failed silently
+/// would read as done. Specified: when the helm refuses the clear with "the session's host is not connected", the list
+/// stays open with the bell, and under Clear all it says "Clear notifications: the session's host is not connected".
 #[gpui::test]
 fn a_refused_clear_says_why_in_the_list(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, snapshot(belled(json!([note(7, 30, "keep me")]), 7)));
@@ -854,7 +853,7 @@ fn painted_inside(cx: &mut VisualTestContext, id: &str) -> Vec<String> {
         .collect()
 }
 
-/// SPEC.md, "Things changing underneath": "When the session list reorders, a focused row, or its open menu, moves with
+/// R-ZQ9X6: "When the session list reorders, a focused row, or its open menu, moves with
 /// its session", and "Nothing closes a dialog, menu, popup list or confirmation that it did not open". The old app
 /// closed a row's open notification list whenever something moved its bell (the bell cases of
 /// `popover-movement.spec.ts`, `popover-header-movement.spec.ts`, `popover-host-movement.spec.ts` and

@@ -4,7 +4,7 @@
 //! registry's own facts, each host's live connection state with the
 //! evidence that makes it actionable (both versions on skew, both
 //! identities on a mismatch, the twin on a duplicate), and the six
-//! mutations SPEC.md's host management consists of — add, retarget,
+//! mutations host management (`CONTRACT/hosts-connection.md`) consists of — add, retarget,
 //! remove, adopt, retry, alias.
 //!
 //! ## Two reads, joined
@@ -359,7 +359,7 @@ async fn host_view(state: &AppState, host: HostId) -> anyhow::Result<HostView> {
 
 /// `GET /api/hosts` — every registered host with its live connection state.
 ///
-/// The whole registry every time, never paginated: SPEC.md's promise is
+/// The whole registry every time, never paginated: R-8E8QE's promise is
 /// that per-host connection state is ALWAYS visible, and a fleet whose host
 /// count needed paging is not a fleet a person is managing by hand.
 pub(crate) async fn list_hosts(State(state): State<Arc<AppState>>) -> impl IntoResponse {
@@ -868,8 +868,7 @@ pub(crate) async fn add_host(
 /// ## Answering while a setup or Update runs
 ///
 /// Waiting for the provisioning lock means waiting for a whole install or
-/// update on this host, which SPEC.md's "Waiting between operations on one
-/// host" accepts but the GUI's channel cannot: it admits one command at a
+/// update on this host, which R-F39XV accepts but the GUI's channel cannot: it admits one command at a
 /// time and resets the window when one stays unanswered. So the reply comes
 /// within the host reply bound (`crate::sessions::HOST_REPLY_BOUND`), saying
 /// the change waits for the host's setup or update, while the change itself
@@ -1279,7 +1278,7 @@ pub(crate) async fn registry_row(state: &AppState, host: HostId) -> anyhow::Resu
 
 /// `DELETE /api/hosts/{id}` — forget a registered host.
 ///
-/// SPEC.md's remove-merely-forgets contract: the row and its cached
+/// R-NJ35R's remove-merely-forgets contract: the row and its cached
 /// sessions go, the actor stops, and nothing about the remote install is
 /// touched — re-adding the same destination later rediscovers everything
 /// under a fresh host id. Refuses the reserved local row (409) and an
@@ -1325,7 +1324,7 @@ pub(crate) async fn registry_row(state: &AppState, host: HostId) -> anyhow::Resu
 ///
 /// Removal never waits for an install, update or uninstall of the host: while
 /// one runs (it holds the host's provisioning lock), removal answers 409 at
-/// once and leaves the run alone. SPEC.md "Waiting between operations on one host"
+/// once and leaves the run alone. R-09A25
 /// requires removal to respond promptly whatever the host is doing, if only
 /// to refuse, and a run can sit in a throttled download or stalled upload for
 /// a long time. Otherwise removal takes the provisioning lock and then the
@@ -1592,7 +1591,7 @@ pub(crate) struct AdoptReq {
 /// `POST /api/hosts/{id}/adopt` — accept the identity a mismatched host is
 /// reporting, purging the superseded identity's cached sessions.
 ///
-/// The user-decision half of SPEC.md's never-silently-merge rule: the helm
+/// The user-decision half of R-NEN0F's never-silently-merge rule: the helm
 /// refuses to merge two installs on its own, and this is the explicit
 /// acknowledgment that performs the merge the user chose. Only meaningful
 /// for a host currently in `identity-mismatch`; anything else is a 409
@@ -1655,7 +1654,7 @@ pub(crate) async fn take_over_host(
 
 /// `POST /api/hosts/{id}/retry` — reconnect this host now.
 ///
-/// The "try again" control SPEC.md's always-visible connection state
+/// The "try again" control R-8E8QE's always-visible connection state
 /// implies, mapped onto the manager's `retry_now`: drop whatever connection
 /// the host has, reload its registry row, and attempt it again from
 /// scratch. Deliberately ONE attempt rather than a fresh retry ladder — a
@@ -1977,7 +1976,7 @@ mod tests {
 
     /// Issue one request against the harness's real router and return the
     /// status plus the body — decoded as JSON where it is JSON, and as its
-    /// own text where it is a refusal (which is prose, per SPEC.md's
+    /// own text where it is a refusal (which is prose, per R-0GZCQ's
     /// requirement that errors be readable).
     async fn call(
         harness: &Harness,
@@ -2100,7 +2099,7 @@ mod tests {
     /// The list must always contain the helm's own machine, named as
     /// itself, with no destination and no management affordances implied.
     ///
-    /// SPEC.md: the machine running the helm is always in the list, "never
+    /// R-FMHRZ: the machine running the helm is always in the list, "never
     /// a ghost, never needing registration". Asserted on the JSON because
     /// that is what a hosts panel decodes.
     #[farhelm_testtrace::test]
@@ -2353,7 +2352,7 @@ mod tests {
     /// refuse anyway (another host's destination) is refused at once instead,
     /// never answered as waiting.
     ///
-    /// Why: SPEC.md lets registry edits wait for an install or update, which
+    /// Why: R-F39XV lets registry edits wait for an install or update, which
     /// runs for minutes, but the GUI's channel admits one command at a time
     /// and resets the window when one stays unanswered for 30 seconds. And a
     /// refusal that came only after the run would reach nobody, since the 504
@@ -2817,7 +2816,7 @@ mod tests {
     }
 
     /// Removing a host forgets it AND its cached sessions, while the host
-    /// itself is untouched — SPEC.md's remove-merely-forgets contract, as
+    /// itself is untouched — R-NJ35R's remove-merely-forgets contract, as
     /// the REST layer expresses it.
     ///
     /// The cache half is the part worth asserting: a removal that dropped
@@ -3511,7 +3510,7 @@ mod tests {
     /// decision, surface both identities, and resolve only when the user
     /// adopts — at which point the dead install's cached sessions are gone.
     ///
-    /// SPEC.md forbids silently merging two installs, and adopt is the
+    /// R-NEN0F forbids silently merging two installs, and adopt is the
     /// explicit acknowledgment that performs the merge the user chose. The
     /// purge is the part that would be easy to get wrong and hard to
     /// notice: carrying the old identity's sessions forward would
@@ -3936,7 +3935,7 @@ mod tests {
     /// needs: both protocol numbers, both build strings, and the sentence
     /// telling the user what to do.
     ///
-    /// SPEC.md requires errors to be actionable rather than merely
+    /// R-7H7DZ requires errors to be actionable rather than merely
     /// diagnostic, and a chip that said only "version skew" would leave the
     /// user to guess WHICH side is behind. PR 7's host panel renders these
     /// fields directly, so their presence is a contract rather than a
@@ -4263,7 +4262,7 @@ mod tests {
     /// A second entry reaching an already-registered install surfaces as an
     /// entry needing resolution, while the machine is served only once.
     ///
-    /// SPEC.md's rule that Farhelm never connects two entries to one machine
+    /// R-JWFRY's rule that Farhelm never connects two entries to one machine
     /// and the user's ability to fix a mistyped address have to coexist, and
     /// this is how: the duplicate ENTRY is visible (so the user can remove
     /// the other entry or change this one's destination, then Retry) but

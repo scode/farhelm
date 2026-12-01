@@ -1,5 +1,5 @@
-//! Turning an agent's create request into a launch (SPEC.md, Agent-spawned
-//! sessions): the templates `farhelm agent create` and `farhelm spawn` name,
+//! Turning an agent's create request into a launch (R-HVVWM,
+//! R-64YSH): the templates `farhelm agent create` and `farhelm spawn` name,
 //! then their flags, applied to an empty launcher exactly as the GUI applies
 //! templates, and the result validated like a GUI launch.
 //!
@@ -14,7 +14,7 @@
 //! What is deliberately absent: the remembered GUI defaults. An empty
 //! launcher here is empty, so a field no template or flag set is a refusal
 //! naming the flag, never a value borrowed from the user's last launch
-//! (SPEC.md: "the same templates can launch differently from the CLI than
+//! (R-64YSH: "the same templates can launch differently from the CLI than
 //! from a GUI that preselected a remembered permission").
 //!
 //! Which host the session lands on is decided by the caller
@@ -119,7 +119,7 @@ fn flag_refusal(refusal: TemplateRefusal) -> anyhow::Error {
 /// which keeps its own host and so refuses a template that sets one.
 ///
 /// `host_given` says the request named a host with `--host`. The flag wins
-/// over a template's host (SPEC.md: "an explicit flag wins over a
+/// over a template's host (R-RWJSJ: "an explicit flag wins over a
 /// template"), so the templates' host fields are dropped before they are
 /// applied: a template pinned to a host that was since reinstalled or
 /// removed stays usable with an explicit `--host`, rather than being
@@ -165,7 +165,7 @@ pub(crate) struct Placement<'a> {
 }
 
 /// Resolve a hostless, non-spawn create whose templates or flags may place
-/// it in a NEW disposable environment (SPEC.md, "Agents and environments"),
+/// it in a NEW disposable environment (R-VZRF9, R-V8Z4G),
 /// returning the recipe target beside the launch when the final placement is
 /// one.
 ///
@@ -630,7 +630,7 @@ mod tests {
     /// replacing an earlier one, so an installed-host template under a recipe
     /// template resolves to the recipe target and the reverse order to the
     /// installed host; `--host` drops every template placement, recipe
-    /// targets included (SPEC.md, "Agents and environments").
+    /// targets included (R-V8Z4G).
     ///
     /// Why: the agent path picks an environment launch or an ordinary create
     /// from this result, so judging by the first template instead would send
@@ -703,7 +703,7 @@ mod tests {
     /// `my-codex` with a different model; a template's folder and name
     /// satisfy `--cwd` and `--title`, and an explicit flag wins over them.
     ///
-    /// Why: this is SPEC.md's definition of how the CLI combines templates
+    /// Why: this is R-HVVWM's and R-RWJSJ's definition of how the CLI combines templates
     /// and flags, and the reason required flags may be omitted at all.
     /// Use a supported ordinary-host template here: retired container choices
     /// are refused before resolution and have their own refusal coverage.
@@ -820,7 +820,7 @@ mod tests {
     ///
     /// Why: an agent's create must say everything the launch needs; a gap
     /// filled from the user's GUI defaults would launch something the agent
-    /// never chose, which SPEC.md rules out for the CLI.
+    /// never chose, which R-64YSH rules out for the CLI.
     #[farhelm_testtrace::test]
     fn a_launch_without_its_required_fields_is_refused_naming_the_flag() {
         let resolved = resolve(
@@ -888,7 +888,7 @@ mod tests {
     /// destination is a fresh GitHub checkout is refused, as is a template
     /// that sets a host on a spawn.
     ///
-    /// Why: these are SPEC.md's CLI refusals. Each names what to change,
+    /// Why: these are `CONTRACT/agent-cli-launch.md`'s CLI refusals. Each names what to change,
     /// because the caller is an agent that can only act on the message.
     #[farhelm_testtrace::test]
     fn refusals_name_the_template_or_flag_at_fault() {

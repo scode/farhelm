@@ -2,14 +2,14 @@
 //! host, recipe build or preparation on this helm owns, each with a confirmed Delete that terminates it and deletes its
 //! snapshots.
 //!
-//! SPEC.md, "Topology" (the paragraph that starts "Settings also lists **Sandboxes not on this helm**"); SPEC_impl.md,
-//! "The UI channel" (the Tensorlake settings routes' bound) and "Tensorlake account". Ported from the old app's
+//! `CONTRACT/environments-recipes.md` (the Sandboxes not on this helm rules, R-HXMHF to R-XAR5F); R-E34X2 (the
+//! Tensorlake settings routes' bound) and `crates/farhelm-helm/src/tensorlake/CONTRACT.md`. Ported from the old app's
 //! `OrphanList` (`tensorlake/orphans.rs`) and its look from the `.tensorlake-orphans*` rules in `app.css`, all at
 //! reference commit `24bc0580`, with the old words. Here's the TLDR of its rules:
 //!
 //! - **Shown with a saved key.** The list needs the saved API key, so it reads nothing and is not drawn while the
 //!   opening's account says no key is saved, unless something is left to show (rows, a failure, an open question).
-//!   With a key it stays drawn even when empty, with its heading and Refresh (SPEC.md).
+//!   With a key it stays drawn even when empty, with its heading and Refresh (R-R0GSG).
 //! - **Read when it can change, never on a timer.** The list is not pushed, and reading it lists the user's whole
 //!   Tensorlake account, so it is read only when its answer can have changed: when the account read first says a key is
 //!   saved (the opening), on Refresh, after a Save or Clear of the key in either form of this opening, after every
@@ -42,7 +42,7 @@
 //! - **Plain commands.** Nothing here is a saved choice, so reads go out with [`crate::operations::read`] and Deletes
 //!   with [`crate::operations::send`]. Every name, state and reason is the helm's or Tensorlake's, drawn as host text.
 //! - **Times are the viewer's.** "None found · checked HH:MM" is the hours and minutes of the last answered read in the
-//!   viewer's local time, as SPEC.md asks and the old list showed it; a row's creation time is the app's stamp, to the
+//!   viewer's local time, as R-NQXPW asks and the old list showed it; a row's creation time is the app's stamp, to the
 //!   second, in local time too ([`crate::local_time`]). The old creation time was UTC, to the minute; the maintainer
 //!   decided on 2026-11-15 that the app's times are local. The read's instant is kept, not its words, so a zone change
 //!   shows at the next draw; a clock at or before 1970 is broken, and "None found" then gives no time at all.
@@ -340,7 +340,7 @@ impl Sandboxes {
             HoverHelp::tooltip("Cancel: keep this sandbox"),
             Tier::Neutral,
         ))
-        // Deleting a sandbox cannot be undone (SPEC.md, "Opening and closing": focus starts on Cancel then).
+        // Deleting a sandbox cannot be undone (R-4PAGG: focus starts on Cancel then).
         .starts_on_cancel();
         self.question = Some(prompt::ask_inline(
             question,
@@ -479,7 +479,7 @@ impl Sandboxes {
         )
         .tier(Tier::Neutral)
         // Busy, not disabled, while a Delete is out, so the Delete that was confirmed gets focus back from the question
-        // and keeps it (SPEC_impl.md, "Drafts"); only a running cleanup offers nothing to press.
+        // and keeps it (R-7P3DR); only a running cleanup offers nothing to press.
         .busy(self.deleting)
         .disabled(row.cleanup == Some(OrphanCleanup::Running))
         .on_click(move |_, window, cx| {

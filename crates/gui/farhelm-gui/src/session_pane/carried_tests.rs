@@ -113,9 +113,9 @@ fn confirm_delete_of_a(fake: &mut FakeHelm, cx: &mut VisualTestContext) -> FakeC
 
 // ---- The open session the list leaves out --------------------------------------------------------------------------
 
-/// SPEC.md: "Hiding the selected session changes neither that selection nor its open terminal" (the old status spec's
+/// R-MQ0PF, R-KFDYW: "hiding the selected session changes neither selection nor its terminal" (the old status spec's
 /// filtered-out selected session, whose terminal stayed and whose pane still named it), and Rename's shortcut "opens
-/// Rename for the open session, including when its row is filtered out" (the old `session-action-shortcuts.spec.ts`
+/// Rename for the open session, even if its row is filtered out" (R-JV4T2; the old `session-action-shortcuts.spec.ts`
 /// case "browser Rename chord edits the filtered open session"). The header and the details bar read the same row, so
 /// before the helm carried it they drew the actions disabled and no bar, and Rename did nothing. Specified, with
 /// Waiting hiding a ("Hidden work") and the helm carrying it: a stays selected and nothing but the query was sent (no
@@ -207,8 +207,8 @@ fn this_windows_delete_of_a_hidden_open_session_opens_the_next_session(cx: &mut 
     hide_idle_a(&mut fake, cx);
     let delete = confirm_delete_of_a(&mut fake, cx);
     // The helm pushes the removal before its reply; settling in between shows that the pending Delete holds the
-    // automatic choice back (SPEC.md: "Automatic selection after Delete waits until every admitted Delete has
-    // settled"), so a is dropped and b is not opened yet.
+    // automatic choice back (R-Y9ZAR: "Automatic selection after Delete waits for every admitted Delete to settle"), so
+    // a is dropped and b is not opened yet.
     fake.push(change(filtered(&["b"], 1, 1), &[], &["a"]));
     settle(cx);
     assert_eq!(
@@ -326,7 +326,7 @@ fn a_quick_return_to_a_session_is_not_undone_by_the_query_it_overtook(cx: &mut T
     assert_eq!(test_support::label(cx, TITLE_ID).as_deref(), Some("Return"));
 }
 
-/// SPEC.md's exception to "Existing removal detection still needs a complete, unfiltered fleet reply" (decided by the
+/// R-269TH's exception to "Existing removal detection still needs a complete, unfiltered fleet reply" (decided by the
 /// maintainer on 2026-11-15): once the helm has answered a query naming the open session, it carries that session in
 /// every listing while it exists, so a filtered listing without it means someone else deleted it (an agent, the command
 /// line). Before, the pane stayed on the deleted session as an unavailable pane, with no header actions and no details

@@ -2,12 +2,12 @@
 //! presses Launch on a resumable host. The ordinary progress pill takes over once the create has waited two seconds.
 //! A launch that succeeded without opening its session leaves a brief "Started" report.
 //!
-//! SPEC.md, "Creation": "after about two seconds, a small pending pill appears at the bottom of the window with a
-//! spinner, Launching (Restarting or Replacing for those modes), the captured host's name, the session name when
-//! supplied, and elapsed seconds", announced once rather than every second, and a launch that does not open its session
-//! shows "a display-only pill that says Started “name” for about four seconds". Ported from the old app's
-//! `LaunchProgress` (`launch_progress.rs`) and its `started_report` (`list/view.rs`) at reference commit `24bc0580`,
-//! with their `.launch-progress-pill` styles (`app.css` around line 6548). Here's the TLDR:
+//! R-E733N: after about two seconds, a small pill at the bottom of the window shows a spinner, Launching (Restarting or
+//! Replacing for those modes), the captured host's name, the session name when supplied, and elapsed seconds, announced
+//! once rather than every second; and a launch that does not open its session shows a display-only "Started “name”"
+//! pill for about four seconds (R-KYPFG). Ported from the old app's `LaunchProgress` (`launch_progress.rs`) and its
+//! `started_report` (`list/view.rs`) at reference commit `24bc0580`, with their `.launch-progress-pill` styles
+//! (`app.css` around line 6548). Here's the TLDR:
 //!
 //! - **One slot.** Each goes through the layer manager's launch pill (`layers::show_launch_pill`), which places it centered
 //!   20 pixels above the window's bottom edge, keeps it from taking focus or the pointer, and lets a later report
@@ -24,7 +24,7 @@
 //!   lands on (`launch::followed_run`), the pill names that run's running step instead ("Preparing <recipe> on
 //!   <host>…", "Creating a <recipe> container on <host>…"), with the step's explanation beside it and in its accessible
 //!   name, and the seconds counted from when the pill first saw the step (the first one it sees, from the press), read
-//!   from the pushed host progress as it draws (SPEC.md: "Existing launch progress names … each with elapsed time"; the
+//!   from the pushed host progress as it draws (R-XVXMX: launch progress names each step "with elapsed time"; the
 //!   old `PendingLaunch::observe_stage`). The steps' words are the helm's and name a recipe and a host, so they are
 //!   drawn as host text.
 

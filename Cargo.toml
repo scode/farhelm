@@ -41,7 +41,7 @@ exclude = [
 # job's explicit `-p farhelm-desktop` steps are what notice it break.
 #
 # `farhelm-gui` (the GPUI desktop GUI) IS a default member, so the ordinary `cargo clippy --all-targets` lints it under
-# crates/gui/clippy.toml's bans (SPEC_impl.md, "GUI architecture"). It compiles GPUI, which needs a few Linux
+# crates/gui/clippy.toml's bans (R-WRGZB). It compiles GPUI, which needs a few Linux
 # development packages (.agents/validation.md lists them; CI's clippy job installs them). `farhelm-gui-lint-demo`
 # (crates/gui/lint-demo) is a member but not a default one: it exists to violate those bans on purpose, behind its
 # `violations` feature, for scripts/check-gui-lints.py.
@@ -65,7 +65,7 @@ default-members = [
 ]
 
 # Shared package metadata. One version number across the workspace is a
-# SPEC_impl.md decision: the protocol hello carries it, and version skew is
+# rule (R-X5BBH): the protocol hello carries it, and version skew is
 # handled at the edges rather than per-crate.
 #
 # ## Main is always `0.0.0-unreleased`; only a release commit names a release
@@ -93,8 +93,7 @@ homepage = "https://github.com/scode/farhelm"
 license = "Apache-2.0"
 repository = "https://github.com/scode/farhelm"
 
-# Shared dependency versions. Pinned here so every crate agrees; SPEC_impl.md
-# calls for workspace-level pinning of churn-prone dependencies.
+# Shared dependency versions. Pinned here so every crate agrees.
 [workspace.dependencies]
 anyhow = "1"
 async-trait = "0.1"
@@ -173,8 +172,8 @@ regex = "1"
 reqwest = { version = "0.13", features = ["json", "stream"] }
 # `bundled` compiles SQLite from source rather than linking the host's
 # libsqlite3 — required for the musl-static supervisor artifacts
-# SPEC_impl.md's cross-compilation plan ships (audited there: builds fine
-# for both target triples under cargo-zigbuild).
+# the release ships (R-VR36A, audited there: builds fine for both target
+# triples).
 rusqlite = { version = "0.40", features = ["bundled", "hooks"] }
 # Safe descriptor-relative filesystem operations keep trash deletion on the
 # verified archive and refuse mount boundaries, including Linux bind mounts.
@@ -252,7 +251,7 @@ terminal-host = { path = "crates/terminal-host" }
 
 # GPUI, Zed's GPU-rendered UI framework (the crates.io snapshot published as gpui-pre), and GPUI Kit (gpui-component and
 # its base crate), for the desktop GUI. Pinned exactly: Kit pins its GPUI exactly, and both are upgraded only together,
-# as a dedicated change (SPEC_impl.md, "GUI architecture"). gpui-pre and three of its platform crates are vendored and
+# as a dedicated change (R-N5DRS, R-47XMQ). gpui-pre and three of its platform crates are vendored and
 # patched (vendor/README.md, "GPUI"); the patch table below swaps them in only while these versions match.
 gpui = { package = "gpui-pre", version = "=0.3.12" }
 # The test-automation bridge's in-app half (vendor/README.md, "GPUI"), built against the vendored gpui-pre 0.3.12. Only
@@ -261,7 +260,7 @@ gpui-agent = { path = "vendor/gpui-agent/gpui/gpui-agent", default-features = fa
 gpui-base = "=0.9.1"
 gpui-component = "=0.9.1"
 # Platform features, chosen rather than defaulted: `wayland` without `x11`, because Linux is supported on Wayland only
-# (SPEC.md, Topology); `font-kit` for system font lookup; `runtime_shaders`, so the macOS build needs no Xcode Metal
+# (R-XQ4XS); `font-kit` for system font lookup; `runtime_shaders`, so the macOS build needs no Xcode Metal
 # compiler and instead compiles its Metal shaders when the app starts (the startup cost of that is not measured).
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12", default-features = false, features = [
   "font-kit",

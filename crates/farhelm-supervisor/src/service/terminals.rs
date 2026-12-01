@@ -79,7 +79,7 @@ impl From<TerminalSelector> for TerminalId {
 /// What one live attachment is FOR: a session's terminal, not merely a
 /// session.
 ///
-/// SPEC.md caps a session's viewers at one (one viewer per session),
+/// R-CQ5K5 caps a session's viewers at one (one viewer per session),
 /// never its attached terminals — a view owning a session owns all of
 /// its terminals at once, each on its own channel with its own output
 /// task and input side (PLAN_M4.md item 3). So the attachment map is
@@ -130,7 +130,7 @@ pub(crate) async fn resolve_terminal(
 /// [`resolve_terminal`] for the CLOSE path, which must be able to find a
 /// tab whose shell has exited: an exited tab is exactly what the ticker's
 /// reap (and a user's close racing it) has to locate and destroy, while
-/// every interactive resolver treats it as already gone (SPEC.md reaps it;
+/// every interactive resolver treats it as already gone (R-X6VMT reaps it;
 /// offering its "discarded" scrollback through attach would contradict the
 /// listing that no longer shows it).
 pub(crate) async fn resolve_terminal_for_close(
@@ -155,7 +155,7 @@ enum TabResolution {
 /// recovery card. An attach can still race that row or a Restart, so this
 /// refusal stays an ordinary detach reason. A missing tab is different:
 /// [`no_such_tab`] gives it the `tab_closed` reason, which ends that stream.
-/// SPEC.md's reboot contract forbids inferring whether the agent exited
+/// R-RATX7's reboot contract forbids inferring whether the agent exited
 /// before the machine went down or was killed by it, and "interrupted"
 /// exists to say exactly that, so no wording orders the agent's end
 /// against the event that ended its terminal. The durable outcome therefore
@@ -177,7 +177,7 @@ enum TabResolution {
 /// Each ends with the way out, per the session's own [`RestartOffer`]: a
 /// Restart of a session with no terminal starts the agent in a new
 /// terminal (`core::host_restart`), but only a session whose conversation
-/// was captured can be promised a resume, and SPEC.md makes Restart
+/// was captured can be promised a resume, and R-3XDE5 makes Restart
 /// unavailable otherwise, so such a session is pointed at Replace instead.
 fn missing_terminal_message(
     id: &str,
@@ -253,7 +253,7 @@ async fn resolve_terminal_inner(
 /// An entry without a terminal was reloaded from the store at supervisor
 /// startup with no terminal it could use, or lost it since. Reporting
 /// `NotFound` — rather than fabricating a dead terminal to attach to — is
-/// the same "do not guess" discipline SPEC.md applies elsewhere; the session
+/// the same "do not guess" discipline R-RSKP3 applies elsewhere; the session
 /// stays visible in the list either way.
 async fn agent_terminal(
     sup: &Supervisor,
@@ -317,7 +317,7 @@ pub(crate) struct InputRoute {
 }
 
 /// Whether an existing attachment is displaced by an incoming attach —
-/// the session-scoped half of SPEC.md's one-viewer-per-session rule
+/// the session-scoped half of R-CQ5K5's one-viewer-per-session rule
 /// (PLAN_M4.md item 3).
 ///
 /// A pure function rather than an inline closure so the rule can be
@@ -356,7 +356,7 @@ fn same_lease_client(incumbent: &str, requester: &str) -> bool {
 }
 
 /// The reason a client is told it lost its attachment to a DIFFERENT
-/// client (SPEC.md's one-viewer-per-session rule, made visible).
+/// client (R-CQ5K5's one-viewer-per-session rule, made visible).
 ///
 /// One constant because a session-scoped takeover emits it once per
 /// terminal channel the loser held: the identical string across all of
@@ -380,7 +380,7 @@ pub(crate) const DETACH_REASON_TAKEOVER: &str = farhelm_proto::ATTACH_REFUSED_TA
 /// makes them different events: equal non-empty leases are one client
 /// reconnecting (a reload, a re-mount), and telling that client "another
 /// client attached" is simply false — it would surface a takeover banner
-/// accusing a second user who does not exist, in the one case SPEC.md
+/// accusing a second user who does not exist, in the one case R-A2QJ0
 /// treats as an ordinary reconnect. Both reasons are still rendered
 /// generically by clients (`ControlMsg::Detached` takes an open-ended
 /// string), so the split costs nothing but honesty gains everything.
@@ -507,7 +507,7 @@ mod tests {
     /// with the same way forward. The
     /// negative assertion guards the regression this replaced — wording
     /// that stated the restart came "after the agent ended", an ordering
-    /// SPEC.md says the supervisor cannot know after a reboot.
+    /// R-RATX7 says the supervisor cannot know after a reboot.
     #[farhelm_testtrace::test]
     fn missing_terminal_wording_follows_the_durable_outcome() {
         let resumable = missing_terminal_message(

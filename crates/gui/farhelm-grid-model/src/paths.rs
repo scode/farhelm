@@ -1,17 +1,17 @@
 //! File paths a program printed, as terminal links: the old web client's detection in `terminal-files.js` at reference
 //! commit 24bc0580 (`pathTokens`, `cutPathLink`, `pathLinks`, `softPathLinks` and `sameRange`), ported to the grid
 //! model's rows. The old client's `oscTarget`, which also made a program's `file://` hyperlink a file link, is not
-//! ported: every hyperlink that is not a web address is inert (SPEC.md, "Terminal experience").
+//! ported: every hyperlink that is not a web address is inert (R-017WP).
 //!
 //! NOTE: This is recognition only. A path link grants nothing: the session's host decides what the path names (a
 //! relative path is resolved against the session's directory, never a shell's later one), and the terminal must
-//! show that host's answer in a hover before a click may transfer anything (SPEC.md, "Terminal experience").
+//! show that host's answer in a hover before a click may transfer anything (R-F53V8, R-XH6XQ).
 //!
-//! The rules, from SPEC.md: absolute and `~/` paths, and relative paths containing a slash or a file extension, count;
-//! plain words, version numbers and scheme-bearing text do not, and file names with whitespace are not supported.
-//! Diagnostic `:line:column` suffixes and trailing sentence punctuation stay outside the link. A path that a soft wrap
-//! splits joins as one logical line. As a deliberate exception, a path a program cut with its own line break joins
-//! across one isolated pair of rows when the continuation could not have fit on the head row (see
+//! The rules, from CONTRACT/file-links.md: absolute and `~/` paths, and relative paths containing a slash or a file
+//! extension, count; plain words, version numbers and scheme-bearing text do not, and file names with whitespace are
+//! not supported. Diagnostic `:line:column` suffixes and trailing sentence punctuation stay outside the link. A path
+//! that a soft wrap splits joins as one logical line. As a deliberate exception, a path a program cut with its own line
+//! break joins across one isolated pair of rows when the continuation could not have fit on the head row (see
 //! [`GridModel::cut_path_link`]).
 //!
 //! A program's hyperlink (OSC 8) owns its cells, whatever its scheme and whether or not it is concealed: a printed path
@@ -377,7 +377,7 @@ impl GridModel {
             .collect()
     }
 
-    /// A path a program cut with its own line break between `head` and the next row, joined: SPEC.md's deliberate
+    /// A path a program cut with its own line break between `head` and the next row, joined: R-1TGWM's deliberate
     /// exception to conservative recognition, for a TUI that breaks a long path while leaving columns for its right
     /// margin.
     ///

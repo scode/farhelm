@@ -92,8 +92,8 @@ pub(crate) fn inject_hooks(mut argv: Vec<String>, policy: &HookPolicy<'_>) -> Ho
 /// gets no argument: Goose persisted that extension in the session it
 /// resumes, so the reporter is switched on or off only through
 /// `FARHELM_GOOSE_REPORTER_ENABLED`, which is why both phases carry the
-/// reporter's environment even with hooks disabled. That is SPEC.md's one
-/// accepted use of the environment to control integration. An agent launch
+/// reporter's environment even with hooks disabled. That is the one use of
+/// the environment to control integration (an open question, R-Y307A). An agent launch
 /// already names Goose's `session` subcommand, so nothing is inserted.
 pub(crate) fn farhelm_args(
     phase: super::LaunchPhase,

@@ -1,14 +1,14 @@
 //! The open session's top row and its lifecycle actions: Stop, Restart ▾, Replace ▾, Clone and Delete, at the right of
 //! the row, with their questions anchored under their buttons and the split buttons' menus under their carets.
 //!
-//! SPEC.md, "Terminal experience" (the session view's one top row, and the 650-pixel rule), "Lifecycle operations" and
-//! "Keyboard focus". Ported from the old app's `.session-topbar` and `.titlebar-actions` (`session_view.rs` and
-//! `app.css` at the reference commit). Here's the TLDR of the rules:
+//! `CONTRACT/session-view.md` (the session view's one top row, and the 650-pixel rule),
+//! `CONTRACT/sessions-lifecycle.md` and `CONTRACT/keyboard-focus.md`. Ported from the old app's `.session-topbar` and
+//! `.titlebar-actions` (`session_view.rs` and `app.css` at the reference commit). Here's the TLDR of the rules:
 //!
 //! - **The row.** A plain flex row, at least 30 pixels high, on `--bg-1`: a flexible left region that may shrink to
 //!   nothing ([`TABS_SLOT`], where the terminal area's tab strip and open-tunnels pill go; the pill is the terminal's
 //!   to draw, [`AttachedTerminal::tunnel_pill`](crate::terminal::attached::AttachedTerminal::tunnel_pill)), then the
-//!   actions, which never shrink. The row never wraps; a pane too narrow for it clips it. SPEC.md's floor is a
+//!   actions, which never shrink. The row never wraps; a pane too narrow for it clips it. R-57121's floor is a
 //!   650-pixel pane, where every action stays fully visible and keyboard reachable.
 //! - **Ordinary and condensed actions.** The ordinary look uses the same 26-pixel buttons as the marked sessions
 //!   bar. When the actions, tab strip and any tunnel pill need more room than the pane has, the actions take the
@@ -26,7 +26,7 @@
 //! - **Restart and Replace are split buttons** ([`Split`]): the main part performs the plain action, question included,
 //!   and the caret beside it opens a menu of that action and its "with…" variant, which opens the launcher
 //!   (`launcher::entry::open_restart_with`, `open_replace_with`). The menu ([`CaretMenu`]) is a popover below its
-//!   caret that names the caret as where closing returns focus; Escape or Tab closes it there, as SPEC.md asks of these
+//!   caret that names the caret as where closing returns focus; Escape or Tab closes it there, as R-TB8SP asks of these
 //!   menus alone. A choice that cannot run stays in the menu, greyed but focusable, with its reason as its description
 //!   and help, and a caret whose choices all are unavailable still opens, muted, since its menu is where the reasons
 //!   are. Clone opens the launcher too (`launcher::entry::open_clone`). Clone and the "with…" choices are unavailable
@@ -37,7 +37,7 @@
 //!   its session, so the menu closes when another session opens (a Delete from elsewhere, say).
 //! - **Into the launcher from Hosts.** Clone, Restart with… and Replace with… are New handoffs: once the launcher has
 //!   opened, the sidebar shows Sessions in place of the Hosts panel (`session_list::show_sessions`), so the session
-//!   the launch makes appears where the user can see it, as the old app did (SPEC.md: "All or a host avatar returns to
+//!   the launch makes appears where the user can see it, as the old app did (R-84SW3: "All or a host avatar returns to
 //!   Sessions, as does an accepted quick-switcher pick or New handoff"; the GPUI migration's orchestrator counted these
 //!   three as New handoffs on 2026-11-16; the interrupted card's Replace with…, which took the same path in the old
 //!   app, is one too, applied by the sidebar-and-session-view area on 2026-11-17, `super::card`). A refused one leaves
@@ -46,11 +46,11 @@
 //!   the same `begin` and `confirm` the row's menu calls (`session_list::stop`, `replace`, `delete`), which hold each
 //!   action's ask-or-send rule: the same questions, the same frozen preconditions, the same commands, the same pending
 //!   lines and refusal words. Restart, which the old row menu never had, is `session_list::restart`. What is the
-//!   header's own: where each question is anchored, and two decisions that differ from the row's because SPEC.md says
-//!   so: Delete asks even for a session with nothing alive (`delete::begin`'s flag), and Restart's button is greyed but
-//!   focusable, its hover help and accessible name saying why, when the session cannot resume
+//!   header's own: where each question is anchored, and two decisions that differ from the row's because R-PWN9D and
+//!   R-46TP5 say so: Delete asks even for a session with nothing alive (`delete::begin`'s flag), and Restart's button
+//!   is greyed but focusable, its hover help and accessible name saying why, when the session cannot resume
 //!   ([`crate::components::Button::busy`]).
-//! - **The Delete shortcut** is this Delete (SPEC.md, "Desktop window chrome"): the main view hands it to
+//! - **The Delete shortcut** is this Delete (R-X3S14): the main view hands it to
 //!   [`SessionPane::header_action`].
 //! - **Exclusion.** While the session has any request in flight, or the YOLO question its Replace met or the
 //!   interrupted card's Replace question is open, every action is unavailable, carets and Clone included, as the row's
@@ -65,7 +65,7 @@
 //!   listed one. With no row at all (the moment before the helm answers the query that names a newly opened session,
 //!   or a selected key that names no session), the row draws no actions, since there is nothing they could ask from.
 //! - **Focus.** Each question returns focus home (the terminal) on Escape and to where it was on any other close, which
-//!   is SPEC.md's "Escape cancels the header's Stop, Restart, Replace or Delete question and returns focus to the
+//!   is R-M8STH's "Escape cancels the header's Stop, Restart, Replace or Delete question and returns focus to the
 //!   terminal" ([`crate::prompt::Question::returns_home_on_escape`]).
 //! - **A retired containerized session** supports Delete only (`session_list::retired`), so its row draws Delete
 //!   alone, with the ordinary question, and none of Stop, Restart, Replace, Clone or the terminal's text size controls
@@ -561,7 +561,7 @@ impl SessionPane {
             px(ROW_MIN_HEIGHT)
         };
         // The terminal area's part of the left region: the strip of the session's terminals, then the open-tunnels pill
-        // while the session has tunnels open (the agent terminal's: SPEC.md's tunnels belong to the session). Buttons,
+        // while the session has tunnels open (the agent terminal's: R-C5RDQ's tunnels belong to the session). Buttons,
         // so they keep their presses inside the title band. Only the fit gives them their floors beside a pill (`fit`'s
         // module docs); a left region built without a fit has none.
         let set = self
@@ -661,7 +661,7 @@ impl SessionPane {
         let mut carets = HashMap::new();
         let mut slots = Vec::new();
         for &action in actions {
-            // An environment session's Suspend or Resume, immediately left of Stop (SPEC.md, "Sandbox sessions").
+            // An environment session's Suspend or Resume, immediately left of Stop (R-WK9P2).
             if action == Action::Stop && shown.offer.environment.is_some() {
                 let anchor = Anchor::for_element(
                     SharedString::from(format!("{ENVIRONMENT_ID}-anchor-{key}")),
@@ -849,7 +849,7 @@ impl SessionPane {
                 }
             }
             Action::Delete => {
-                // SPEC.md: the header's Delete "asks first in the same anchored way, even for a session that has
+                // R-PWN9D: the header's Delete "asks first in the same anchored way, even for a session that has
                 // ended", unlike the row's, which deletes a session with nothing alive unasked.
                 if let Some(ask) = delete::begin(target, true, cx) {
                     let again = self.ask_delete_again(window, cx);
@@ -1010,7 +1010,7 @@ impl Drawn<'_> {
         let mut buttons: Vec<AnyElement> = Vec::new();
         for (action, caret) in self.slots {
             let action = *action;
-            // An environment session's Suspend or Resume, immediately left of Stop (SPEC.md, "Sandbox sessions").
+            // An environment session's Suspend or Resume, immediately left of Stop (R-WK9P2).
             if action == Action::Stop
                 && let Some(environment) = self.shown.offer.environment
             {
@@ -1087,7 +1087,7 @@ impl Drawn<'_> {
             } else {
                 TOOLBAR_ACTION_GAP
             })
-            // The terminal area's text size group starts the right-hand group (SPEC.md's top row), for a session that
+            // The terminal area's text size group starts the right-hand group (R-81NFE's top row), for a session that
             // has a terminal to size, drawn in the same look as the buttons so it stays exactly as tall as they are.
             .children((!self.retired).then(|| crate::terminal::text_size::controls(condensed, cx)))
             .children(buttons)
@@ -1185,7 +1185,7 @@ fn action_button(
 
 /// An environment session's own control, immediately left of Stop, activating through `pane`: Suspend with the pause
 /// glyph, or while the environment is suspended or stopped Resume with the play glyph as the filled primary control
-/// (SPEC.md, "Sandbox sessions"), each with its provider's help. While a request or the change it asked for is under
+/// (R-HE14H), each with its provider's help. While a request or the change it asked for is under
 /// way it is unavailable, the spinner turns in the glyph's slot, and its label names the direction ("Resume" while
 /// resuming, else "Suspend"), so the control keeps its width and the actions stay whole at the 650-pixel floor; its
 /// accessible name and hover help say what is under way ("Resuming…"). Unavailable too while the environment changes
@@ -1245,9 +1245,9 @@ fn environment_button(
 impl Drawn<'_> {
     /// `split`'s caret, offering `choices`, drawn open while its menu is (`open`), in the actions' ordinary look or
     /// `condensed`, tracking `focus`, and opening its menu through `pane`. It is unavailable only while the session's
-    /// commands are refused (`busy`), as the old caret was: while neither choice can run it is muted but still opens the
-    /// menu, which is where the reasons are (SPEC.md: "the menu remains available to inspect reasons"). Down and Up open the
-    /// closed menu on its first or last choice, as the old caret did.
+    /// commands are refused (`busy`), as the old caret was: while neither choice can run it is muted but still opens
+    /// the menu, which is where the reasons are (R-CTR2H: "the menu stays available to inspect reasons"). Down and Up
+    /// open the closed menu on its first or last choice, as the old caret did.
     fn caret_button(
         &self,
         split: Split,
@@ -1354,7 +1354,7 @@ impl SessionPane {
         let opened = layers::open_popover(
             Popover::menu(view, cx.focus_handle(), anchor, start)
                 // The caret, not what held focus before: on macOS the click that opened the menu left the caret
-                // unfocused, and SPEC.md returns focus to the caret when the menu closes.
+                // unfocused, and R-TB8SP returns focus to the caret when the menu closes.
                 .returns_to(focus::ReturnTo::Control(caret)),
             &mark,
             window,
@@ -1375,7 +1375,7 @@ impl SessionPane {
     /// A choice of `split`'s menu for `target` was activated at `mark`: close the menu, which returns
     /// focus to the caret, then go on as the plain action's button goes on ([`SessionPane::act_from_header`], so the
     /// same question hangs under the main part), or open the variant's launcher, which returns focus to the caret when
-    /// it closes (SPEC.md: "Cancelling Restart with returns to that persistent caret"). Nothing happens when the open
+    /// it closes (R-TB8SP: "Cancelling Restart with returns to that persistent caret"). Nothing happens when the open
     /// session has changed.
     fn caret_choice(
         &mut self,
@@ -1408,7 +1408,7 @@ impl SessionPane {
 /// An unavailable choice stays focusable, so its reason is reachable by keyboard, and does nothing when activated
 /// ([`MenuItem::disabled`]). Up and Down walk the two choices (the layer manager's menu context), Home and End go to
 /// the first and the last ([`home_end_keys`]), and Escape closes the menu with focus back on the caret, all as the old
-/// menu did. Tab closes it the same way, which SPEC.md asks of these menus alone ("Escape or Tab closes the menu and
+/// menu did. Tab closes it the same way, which R-TB8SP asks of these menus alone ("Escape or Tab closes the menu and
 /// returns focus to its caret"): the menu takes Tab's action itself, before the focus coordinator's trap would keep it
 /// inside, so it needs nothing from the layer manager.
 pub(crate) struct CaretMenu {
@@ -1545,7 +1545,7 @@ impl Render for CaretMenu {
 /// Tab or Shift+Tab in `pane`'s open caret menu: close it, which returns focus to its caret, through the layer
 /// manager's Tab close ([`layers::close_on_tab`]), which swallows only the key's held repeats. Since the focus
 /// coordinator now swallows fresh presses only for Escape, a plain close or a dismissal would behave the same; the Tab
-/// close is kept so a second Tab still goes on from the caret to the next control, as SPEC.md's caret rule means.
+/// close is kept so a second Tab still goes on from the caret to the next control, as R-TB8SP's caret rule means.
 fn tab_out(pane: &WeakEntity<SessionPane>, window: &mut Window, cx: &mut App) {
     let open = pane
         .upgrade()

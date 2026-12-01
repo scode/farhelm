@@ -164,7 +164,7 @@ fn answer_path() -> String {
 
 // ---- Tests ----------------------------------------------------------------------------------------------------------
 
-/// SPEC.md offers Tunnel and open "in the Mac app" only. Specified: the Mac offers it, Linux does not.
+/// R-34JY5 offers Tunnel and open "in the Mac app" only. Specified: the Mac offers it, Linux does not.
 #[test]
 fn tunnel_and_open_is_offered_in_the_mac_app_only() {
     assert_eq!(offer(Platform::Mac), TunnelOffer::Offered);
@@ -320,7 +320,7 @@ fn a_press_while_a_tunnel_warning_is_up_asks_nothing_and_says_why(cx: &mut TestA
     assert!(helm.commands().is_empty(), "nothing was sent");
 }
 
-/// The old app opened the card's warning over whatever dialog was open, and SPEC.md's "Nothing closes a dialog, menu,
+/// The old app opened the card's warning over whatever dialog was open, and R-2805S, "Nothing closes a dialog, menu,
 /// popup list or confirmation that it did not open" holds for the dialog's owner: closing that dialog (a bulk question
 /// whose targets went away) must not take the warning the user is reading along, as closing a layer closes the layers
 /// opened from it. On macOS a press on the card moves no focus, so focus is still in the dialog when the warning opens,
@@ -385,7 +385,7 @@ fn a_press_while_the_consent_is_being_saved_asks_nothing(cx: &mut TestAppContext
 }
 
 /// With consent recorded, Tunnel and open opens nothing and answers at once, over a dialog as anywhere: cards stay
-/// answerable over dialogs (SPEC.md). Specified: with consent and a dialog open, the press is sent.
+/// answerable over dialogs (R-WSGMQ). Specified: with consent and a dialog open, the press is sent.
 #[gpui::test]
 fn with_consent_a_press_over_a_dialog_is_sent(cx: &mut TestAppContext) {
     let (mut helm, cx, arming, _tunnels) = fixture(cx, true);

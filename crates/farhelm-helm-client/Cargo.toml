@@ -18,9 +18,9 @@ dist = false
 test-support = []
 
 # This crate lives outside `crates/gui/` on purpose: it owns the async runtime and its threads, which the GUI crates'
-# bans (crates/gui/clippy.toml) forbid everywhere else. SPEC_impl.md, "Where the GUI meets the helm", names it the
-# GUI's one exemption from that ban. It must never depend on the helm crate (dev-dependencies excepted, for tests
-# against a real helm); `scripts/check-crate-layering.py` keeps the GUI crates from reaching the helm through it.
+# bans (crates/gui/clippy.toml) forbid everywhere else. R-MMSW3 names it the GUI's one exemption from that ban. It must
+# never depend on the helm crate (dev-dependencies excepted, for tests against a real helm);
+# `scripts/check-crate-layering.py` keeps the GUI crates from reaching the helm through it.
 [dependencies]
 farhelm-proto.workspace = true
 futures-util = { workspace = true, features = ["sink", "std"] }
@@ -42,8 +42,8 @@ tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 # The GUI calls into this crate from its platform callbacks, where a panic aborts the app on macOS, so it never unwraps
-# or expects outside tests (`clippy.toml` beside this manifest lets tests). SPEC_impl.md, "Where the GUI meets the
-# helm"; `scripts/check-crate-layering.py` checks this table is here.
+# or expects outside tests (`clippy.toml` beside this manifest lets tests). R-PYF94; `scripts/check-crate-layering.py`
+# checks this table is here.
 [lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"

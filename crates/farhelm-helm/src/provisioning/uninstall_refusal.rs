@@ -117,7 +117,7 @@ pub(super) fn unusable_host(state: &HostState, twin: Option<(&str, HostKind)>) -
                 ),
                 // No twin means the registry no longer holds the entry that owned
                 // the machine: it was removed, and this entry stays a duplicate
-                // until Retry lets it connect (SPEC.md's duplicate remedy). Pointing
+                // until Retry lets it connect (R-JWFRY's duplicate remedy). Pointing
                 // the user at the removed entry would be advice they cannot follow.
                 // Uninstall's ordinary checks still apply after the retry, so this
                 // promises only that uninstall can be chosen again, not that it

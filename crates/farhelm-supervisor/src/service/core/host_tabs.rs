@@ -68,7 +68,7 @@
 //! before the end fails; a user's close of a live tab is not, so a failed
 //! Close does not hand a tab whose shell still runs to the reap. The mark lives in
 //! memory only: a supervisor restarted before a retry succeeds leaves the
-//! rest to the session's Delete (SPEC.md, "Session view"). The
+//! rest to the session's Delete (R-BV9CM). The
 //! automatic reap is driven by the host's exit event:
 //! the runtime announces it on the supervisor's liveness notifier, which
 //! wakes the ticker's reap pass, so an exited tab disappears without a poll
@@ -1096,7 +1096,7 @@ impl Supervisor {
             // record, so that a manual Close or the reap sweeps again; only
             // a confirmed sweep forgets it. Kept in memory only: a supervisor
             // restart before then leaves the remainder to the session's
-            // Delete (SPEC.md, "Session view").
+            // Delete (R-BV9CM).
             (Ok(()), Err(survivors)) => {
                 mark_end_failed(&entry.session.host_tabs, &tab.host);
                 Err(super::tab_close_cleanup_error(tab_id, survivors))
@@ -1815,7 +1815,7 @@ mod tests {
     /// whose earlier close failed is reaped again, once its retry time has
     /// come, while still listed.
     ///
-    /// Why: SPEC.md promises a tab strip in creation order, and host tabs
+    /// Why: R-F9MX6 relies on a tab strip in opening order, and host tabs
     /// have no window ids to order them by; their tags' creation stamps are
     /// the order (the cell's own order changes as tabs are adopted after a
     /// restart, all at once). An exited tab must vanish from the strip and be

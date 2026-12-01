@@ -356,10 +356,10 @@ fn save_leaves_only_once_the_save_succeeds(cx: &mut TestAppContext) {
 
 // ---- Delete and Undo -----------------------------------------------------------------------------------------------
 
-/// SPEC.md: "Delete takes effect immediately and offers undo inside the dialog for about ten seconds", and Undo
-/// "never restores the mark" (or a key). Specified: Delete on the marked `codex-deep` with an unsaved edit sends the
-/// deletion at once; once deleted, the editor goes, focus moves to "+ New template" and the notice says "Deleted
-/// codex-deep."; Undo saves the stored copy (not the edit) under its old name and nothing else, and the notice goes.
+/// R-F116A: Delete "is immediate with about ten seconds of in-dialog undo", and Undo "never restores the mark" (or a
+/// key; R-ERVXQ, R-NE523). Specified: Delete on the marked `codex-deep` with an unsaved edit sends the deletion at
+/// once; once deleted, the editor goes, focus moves to "+ New template" and the notice says "Deleted codex-deep."; Undo
+/// saves the stored copy (not the edit) under its old name and nothing else, and the notice goes.
 #[gpui::test]
 fn delete_takes_effect_at_once_and_undo_restores_the_loaded_copy(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_header(cx, &templates(), Some("codex-deep"));
@@ -398,7 +398,7 @@ fn delete_takes_effect_at_once_and_undo_restores_the_loaded_copy(cx: &mut TestAp
     );
 }
 
-/// The notice's lifetime is SPEC.md's: about ten seconds, replaced by a later deletion, ended by closing the dialog.
+/// The notice's lifetime is R-F116A's: about ten seconds, replaced by a later deletion, ended by closing the dialog.
 /// A replaced notice must not be cut short by the earlier one's deadline. Specified: a second deletion six seconds
 /// after the first shows its own notice, which lasts past the first one's ten seconds and is gone ten seconds after
 /// it; closing the dialog with a notice up drops the dialog, its notice and its deadline with it, and the dialog
@@ -431,10 +431,10 @@ fn undo_lasts_ten_seconds_a_later_delete_replaces_it_and_closing_ends_it(cx: &mu
     assert!(!drawn(cx, "templates-undo-notice"));
 }
 
-/// SPEC.md: "undo refuses if its old name has been taken", while names stored with whitespace before the new-name
-/// rule "retain delete undo". Specified: with `my review` (a spaced name storing workspace trust) deleted and then
-/// created again by someone else, Undo is refused in the status line, sending nothing, and the notice stays; once the
-/// name is free again, Undo saves it under the spaced name without workspace trust.
+/// R-F116A: "undo refuses if the name was taken", while names stored with whitespace before the new-name rule "retain
+/// delete undo" (R-G1759). Specified: with `my review` (a spaced name storing workspace trust) deleted and then created
+/// again by someone else, Undo is refused in the status line, sending nothing, and the notice stays; once the name is
+/// free again, Undo saves it under the spaced name without workspace trust.
 #[gpui::test]
 fn undo_refuses_a_taken_name_and_keeps_a_spaced_one(cx: &mut TestAppContext) {
     let spaced = template(
@@ -475,7 +475,7 @@ fn undo_refuses_a_taken_name_and_keeps_a_spaced_one(cx: &mut TestAppContext) {
     assert_eq!(body, json!({"kind": "command", "command": "make review"}));
 }
 
-/// SPEC.md: a stored template "that fails current save rules" shows "Delete permanently" and gets no undo, since Undo
+/// R-NNAQK: a stored template "that fails current save rules" shows "Delete permanently" and gets no undo, since Undo
 /// saves through the ordinary path the helm would refuse. Specified: a template whose command holds a zero-width
 /// space shows "Delete permanently"; deleting it shows no notice, and ends an earlier deletion's notice.
 #[gpui::test]
@@ -516,11 +516,10 @@ fn a_template_with_a_quoted_placeholder_can_be_opened_and_deleted(cx: &mut TestA
     assert!(!drawn(cx, "templates-undo-notice"));
 }
 
-/// SPEC.md: "The label the user saw decides: a click on "Delete permanently" never offers undo, and a click on plain
-/// "Delete" always does, even if the template list changed in between". The press hands the dialog the kind its
-/// label was drawn with; this drives that hand-over directly with a kind the store would no longer decide. Specified:
-/// the permanent kind on a template that passes the rules offers no Undo, and the ordinary kind on one that fails them
-/// does.
+/// R-NNAQK: "A click on "Delete permanently" never offers undo, and a click on plain "Delete" always does, even if the
+/// stored copy changed in between". The press hands the dialog the kind its label was drawn with; this drives that
+/// hand-over directly with a kind the store would no longer decide. Specified: the permanent kind on a template that
+/// passes the rules offers no Undo, and the ordinary kind on one that fails them does.
 #[gpui::test]
 fn the_label_the_user_saw_decides_the_undo(cx: &mut TestAppContext) {
     let mut list = templates();

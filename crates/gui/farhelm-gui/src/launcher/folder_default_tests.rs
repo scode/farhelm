@@ -6,7 +6,7 @@
 //! took, and an untouched default is decided again for the new one. The draft's own rules (once per opening or host
 //! change, a typed folder kept, Clone and the held modes) are `draft_tests`'.
 //!
-//! SPEC.md, "Working directory"; SPEC_impl.md, "Launch templates" (the hidden quick launch). Ported from the old
+//! R-FB2G4 and R-EJQPF; R-XH3G1 (the hidden quick launch). Ported from the old
 //! `e2e/tests/destination-authority.spec.ts` ("the launcher's folder follows each host's last launch until the user
 //! types one", "applied … retains installation authority through Launch"), `quick-launch.spec.ts` ("quick launch shows
 //! New when the host's recent setups cannot be read") and `podman-environments.spec.ts`'s held-read wait, at reference
@@ -110,9 +110,9 @@ fn new_without_a_session(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestC
 
 /// New without an open session starts in `~` and waits for the host's history: Launch says it waits for the host's last
 /// folder and sends nothing. The answer moves the folder, and its field, to where the newest launch into a plain folder
-/// started (a newer launch into a fresh managed checkout does not count), and Launch then launches there. Why: SPEC.md,
-/// "Working directory" (the folder prefill's middle step), and the old app's refusal while the read was out (old
-/// "the launcher's folder follows each host's last launch until the user types one").
+/// started (a newer launch into a fresh managed checkout does not count), and Launch then launches there. Why: R-FB2G4
+/// (the folder prefill's middle step), and the old app's refusal while the read was out (old "the launcher's folder
+/// follows each host's last launch until the user types one").
 #[gpui::test]
 fn new_waits_for_the_hosts_last_folder_and_starts_there(cx: &mut TestAppContext) {
     let (mut helm, cx) = new_without_a_session(cx);
@@ -163,7 +163,7 @@ fn new_waits_for_the_hosts_last_folder_and_starts_there(cx: &mut TestAppContext)
 }
 
 /// A host chosen after New settled makes the folder wait again for that host's own default, and its history settles it
-/// as the first host's did. Why: SPEC.md, "Changing the host re-seeds a folder the user has not typed or picked" (old
+/// as the first host's did. Why: R-QNDMB, "Changing the host re-seeds a folder the user has not typed or picked" (old
 /// "the launcher's folder follows each host's last launch until the user types one", its host change).
 #[gpui::test]
 fn a_host_change_waits_for_the_new_hosts_folder(cx: &mut TestAppContext) {
@@ -378,7 +378,7 @@ fn a_failed_history_read_settles_on_home(cx: &mut TestAppContext) {
 }
 
 /// New beside an open session on the chosen host's installation takes that session's folder and waits for nothing.
-/// Why: SPEC.md puts "the selected session's directory" first, ahead of the history.
+/// Why: R-FB2G4 puts "the selected session's directory" first, ahead of the history.
 #[gpui::test]
 fn new_beside_an_open_session_waits_for_nothing(cx: &mut TestAppContext) {
     let (_helm, cx) = window_with(cx, Some("a"));
@@ -434,7 +434,7 @@ fn quick_launch(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext, V
 }
 
 /// A quick launch prepared out of sight waits, still unseen, for the host's history, then launches into the folder it
-/// names. Why: SPEC_impl.md, "Launch templates": "a hidden quick launch waits for it", so a template's shortcut starts
+/// names. Why: R-XH3G1: "a hidden quick launch waits for history", so a template's shortcut starts
 /// in the host's last folder rather than in `~` or opening New to say it waits.
 #[gpui::test]
 fn a_quick_launch_waits_out_of_sight_for_the_hosts_last_folder(cx: &mut TestAppContext) {
@@ -613,9 +613,9 @@ fn refused_after_retarget(
 }
 
 /// A recent setup's folder taken while host1 named its first installation refuses Launch once the row is retargeted
-/// onto another, and choosing the host again ends the refusal: Launch then goes out to that folder. Why: SPEC.md,
-/// "Working directory": a path on two installations may hold different work, and the helm refuses only a missing one
-/// (old `destination-authority.spec.ts`, "applied {ordinary recent|search recent|saved folder} retains installation
+/// onto another, and choosing the host again ends the refusal: Launch then goes out to that folder. Why: R-YX48Z: a
+/// path on two installations may hold different work, and the helm refuses only a missing one (old
+/// `destination-authority.spec.ts`, "applied {ordinary recent|search recent|saved folder} retains installation
 /// authority through Launch").
 #[gpui::test]
 fn a_recent_setups_folder_refuses_launch_on_a_retargeted_host(cx: &mut TestAppContext) {
@@ -691,7 +691,7 @@ fn a_reconnect_to_the_same_installation_keeps_the_folder(cx: &mut TestAppContext
 
 /// New's default from host1's history is decided again once the row is retargeted onto another installation: Launch
 /// waits for the new installation's history, whose answer moves the untouched folder to its own last folder. Why: the
-/// old installation's history says nothing about the new one (SPEC.md, "Working directory").
+/// old installation's history says nothing about the new one (R-5QZ93).
 #[gpui::test]
 fn a_default_is_decided_again_on_a_retargeted_host(cx: &mut TestAppContext) {
     let (mut helm, cx) = new_without_a_session(cx);

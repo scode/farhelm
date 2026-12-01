@@ -134,9 +134,9 @@ fn mark(cx: &mut VisualTestContext, rows: &[&'static str]) {
 
 // ---- Batches ---------------------------------------------------------------------------------------------------------
 
-/// Why this matters: SPEC.md: "Each bulk Stop or Delete batch runs one request at a time on each host, with different
-/// hosts progressing independently; a second batch started while the first is still running has its own pace", and
-/// pending rows "do not prevent opening sessions, marking other rows, Clear"; the old spec's "Stop paces nine rows on
+/// Why this matters: R-YRP81: each bulk Stop or Delete batch sends one request at a time per host, hosts
+/// independently, and "a second batch started while the first is still running has its own pace", and R-JB2D0: pending
+/// rows "do not prevent opening sessions, marking other rows, Clear"; the old spec's "Stop paces nine rows on
 /// one host while another progresses". A burst would trip the supervisor's management limit, and a batch that held up
 /// everything after it would freeze the list. Specified: with a, b and c on one host and d and e on another, all marked
 /// and listing no tabs, Stop asks nothing and sends a's and d's Stops only, each refusing a tab opened since; the bar's
@@ -222,8 +222,8 @@ fn a_batch_sends_one_request_per_host_and_a_second_batch_keeps_its_own_pace(
     assert_eq!(fake.commands().len(), 0, "every row was sent once");
 }
 
-/// Why this matters: SPEC.md: "A failure remains on its own row without undoing successful siblings. Each refused row
-/// gets the ordinary action-specific not-started message, including a row engaged by its own question or rename", and a
+/// Why this matters: R-87FAP: a failure stays on its own row without undoing siblings, and each refused row, one
+/// engaged by its own question or rename included, gets the ordinary action-specific not-started message; R-Q4DVY: a
 /// batch "clears its own targets when every completion has finished, including when some rows failed or were refused";
 /// the old spec's "Stop reports an engaged row and runs its sibling". Specified: with b's Rename in flight and a, b and
 /// c marked, Stop sends a's Stop alone and b's row says "Stop: not started, another operation was in progress. Try
@@ -277,7 +277,7 @@ fn a_refused_row_keeps_its_line_and_its_siblings_go_on(cx: &mut TestAppContext) 
     );
 }
 
-/// Why this matters: SPEC.md: a batch "that has been refused" for every row still settles, and "a second batch ... has
+/// Why this matters: R-Q4DVY: a batch whose every row was refused still settles, and R-YRP81: "a second batch ... has
 /// its own pace", but a row another batch still holds is that batch's: sending it twice would delete or stop it twice;
 /// the old spec's "direct Delete" case pressed Delete again while the first batch held both rows. Specified: with a and
 /// b ended and listing no tabs on one host, Delete asks nothing and sends a's Delete with `only_if_nothing_alive`; a
@@ -328,11 +328,11 @@ fn a_second_batch_skips_the_rows_the_first_still_holds(cx: &mut TestAppContext) 
     assert_eq!(label_of(cx, "session-outcome-b"), None);
 }
 
-/// Why this matters: the queues and the holds belong to the UI session (SPEC_impl.md, "One failure path: the reset"):
-/// a queued Delete that outlived a reset would hold the automatic selection back for good, and a batch that went on
-/// sending would act for a connection that is gone. Specified: with a open, a's Delete in flight and b's queued on the
-/// same host (both ended), a broken channel and a new snapshot listing b and c open b, the newest visit, show no
-/// pending Delete on b, and send no Delete of b afterwards.
+/// Why this matters: the queues and the holds belong to the UI session (R-XC6EG): a queued Delete that outlived a reset
+/// would hold the automatic selection back for good, and a batch that went on sending would act for a connection that
+/// is gone. Specified: with a open, a's Delete in flight and b's queued on the same host (both ended), a broken channel
+/// and a new snapshot listing b and c open b, the newest visit, show no pending Delete on b, and send no Delete of b
+/// afterwards.
 #[gpui::test]
 fn a_reset_drops_the_queued_rows(cx: &mut TestAppContext) {
     let (mut fake, _list, cx) = open_list(
@@ -372,12 +372,12 @@ fn a_reset_drops_the_queued_rows(cx: &mut TestAppContext) {
     );
 }
 
-/// Why this matters: SPEC.md: "Accepted queued rows remain pending until their completions finish", and an open
-/// lifecycle confirmation or a pending request refuses another lifecycle action; the old app reserved every admitted
-/// row at acceptance. A queued row that looked idle would take a second Stop or Delete that the batch then runs into.
-/// Specified: with a and b on one host and listing no tabs, Stop sends a's and holds b, which shows "Stopping…" and
-/// whose own menu's Stop is unavailable (the menu stays open on it); a's answer sends b's Stop in the hold's place,
-/// still "Stopping…"; b's answer leaves b idle, and its menu's Stop then sends at once.
+/// Why this matters: R-7VQSH: "Accepted queued rows remain pending until their completions finish", and (R-DEXZZ) an
+/// open lifecycle confirmation or a pending request refuses another lifecycle action; the old app reserved every
+/// admitted row at acceptance. A queued row that looked idle would take a second Stop or Delete that the batch then
+/// runs into. Specified: with a and b on one host and listing no tabs, Stop sends a's and holds b, which shows
+/// "Stopping…" and whose own menu's Stop is unavailable (the menu stays open on it); a's answer sends b's Stop in the
+/// hold's place, still "Stopping…"; b's answer leaves b idle, and its menu's Stop then sends at once.
 #[gpui::test]
 fn a_queued_row_is_pending_until_its_turn_and_free_after_it(cx: &mut TestAppContext) {
     let (mut fake, _list, cx) = open_list(cx, fleet(&["a", "b"]));
@@ -526,8 +526,8 @@ fn completion_preserves(later: Later, cx: &mut TestAppContext) {
     }
 }
 
-/// Why this matters: SPEC.md: a batch clears its own targets "only if the user has made no newer marking choice or
-/// opened a marked-actions menu or bulk question", and "set equality cannot identify that ownership" (the old view's
+/// Why this matters: R-Q4DVY: a batch clears its own targets "only if the user has made no newer marking choice and
+/// opened no marked-actions menu or bulk question", and set equality cannot identify that ownership (the old view's
 /// interaction revision). Specified: a later bulk question about other marks keeps those marks and the question.
 #[gpui::test]
 fn completion_keeps_the_marks_of_a_later_question(cx: &mut TestAppContext) {
@@ -558,8 +558,8 @@ fn completion_keeps_the_marks_of_a_later_question_about_them(cx: &mut TestAppCon
 
 // ---- Automatic selection ---------------------------------------------------------------------------------------------
 
-/// Why this matters: SPEC.md: "Automatic selection after Delete waits until every admitted Delete has settled, queued
-/// rows and other hosts included, and never opens a session that is still being deleted"; queued Deletes are not in the
+/// Why this matters: R-Y9ZAR: automatic selection after Delete waits until every admitted Delete has settled, queued
+/// rows and other hosts included, and never opens a session that is still being deleted; queued Deletes are not in the
 /// operation store until they are sent, so the store alone would let the selection open one; the old spec's "cross-host
 /// selection exclusion". Specified: with a open and a and b ended on one host, c ended on another and d alive and
 /// unmarked, Delete sends a's and c's; a's Delete done and a gone from a complete listing opens nothing while b is
@@ -620,7 +620,7 @@ fn automatic_selection_waits_for_every_admitted_delete(cx: &mut TestAppContext) 
     assert_eq!(selected(cx).as_deref(), Some("d"));
 }
 
-/// Why this matters: SPEC.md: "Pending Stop batches do not delay automatic selection"; only Deletes hold it back, and a
+/// Why this matters: R-Y9ZAR: pending Stop batches do not delay automatic selection; only Deletes hold it back, and a
 /// queued Stop is held in the operation store as a Stop, which must not count as one. Specified: with a open and a and
 /// b stopping on one host (a's in flight, b's queued), a complete listing without a opens another session at once.
 #[gpui::test]
@@ -649,13 +649,13 @@ fn a_stop_batch_holds_no_automatic_selection_back(cx: &mut TestAppContext) {
 
 // ---- The question ----------------------------------------------------------------------------------------------------
 
-/// Why this matters: SPEC.md: bulk Stop and Delete "ask once when any target would need its ordinary confirmation", a
-/// row's Stop asks only about tabs, and "Stop names the agent and terminal tabs it ends, with a separate no-tabs
-/// precondition for every target whose displayed state showed no tabs"; after confirming, "keyboard focus returns to
-/// the marked count". Specified: Stop of a lone tabless a asks nothing; Stop of a, b (two tabs) and c (ended, no tabs)
-/// asks "Stop 3 sessions?" with focus on its Confirm and each row's own consequence; Confirm sends a's Stop refusing a
-/// new tab, then b's with no precondition, then c's refusing a new tab and a running agent, with focus on "N marked"
-/// meanwhile and in the terminal once the batch has cleared the marks and the bar.
+/// Why this matters: R-BTHWQ: bulk Stop and Delete "ask once when any target would need its ordinary confirmation", a
+/// row's Stop asks only about tabs, and R-X4PSX: "Stop names the agent and terminal tabs it ends, with a separate
+/// no-tabs precondition for every target whose displayed state showed no tabs"; after confirming, focus returns to the
+/// marked count (R-WDCMN). Specified: Stop of a lone tabless a asks nothing; Stop of a, b (two tabs) and c (ended, no
+/// tabs) asks "Stop 3 sessions?" with focus on its Confirm and each row's own consequence; Confirm sends a's Stop
+/// refusing a new tab, then b's with no precondition, then c's refusing a new tab and a running agent, with focus on "N
+/// marked" meanwhile and in the terminal once the batch has cleared the marks and the bar.
 #[gpui::test]
 fn a_bulk_stop_asks_about_tabs_and_freezes_each_rows_preconditions(cx: &mut TestAppContext) {
     let (mut fake, _list, cx) = open_list(
@@ -753,11 +753,11 @@ fn a_finished_stop_batch_leaves_the_open_sessions_terminal_focused(cx: &mut Test
     assert_eq!(selected(cx).as_deref(), Some("c"));
 }
 
-/// Why this matters: SPEC.md: the bulk question "lists one row per target with status, name, full host and what the
-/// action will do, with the same conditional managed-checkout consequence for Delete", and "Cancel, Close and Escape
-/// dismiss their current question without clearing marks"; the old app returned focus to the ⋯ after a Cancel. The rows
+/// Why this matters: R-MVW5B: the bulk question "lists one row per target with status, name, full host and what the
+/// action will do", with Delete's conditional managed-checkout consequence, and R-WDCMN: Cancel, Close and Escape
+/// dismiss it without clearing marks; the old app returned focus to the ⋯ after a Cancel. The rows
 /// are what the answer authorizes, so each must say what will happen to its own session, and a keyboard user must be
-/// able to scroll every row into view before answering, as the old body's "Sessions affected" region let them (SPEC.md
+/// able to scroll every row into view before answering, as the old body's "Sessions affected" region let them (R-FSJA7
 /// keeps Tab within a modal's "keyboard scroll regions"). Specified: Delete of a (running, in a managed checkout), b
 /// (exited, on a host named `a-very-long-host.example.test`) and c (status unknown) asks "Delete 3 sessions?" with
 /// focus on Confirm, rows saying "Running", "Exited (code 0)" and "Unknown", each title, b's full host, each row's
@@ -843,7 +843,7 @@ fn a_bulk_delete_question_lists_each_target_and_cancel_keeps_the_marks(cx: &mut 
     }
 }
 
-/// Why this matters: SPEC.md: Skip session confirmations "skips session row, header and bulk Stop, session row and bulk
+/// Why this matters: R-CR7XB: Skip session confirmations "skips session row, header and bulk Stop, session row and bulk
 /// Delete", and each runs "with consent from the state shown by that render"; the old spec's "direct Delete skips the
 /// live question". Specified: with Skip on, Stop of a (one tab) and b asks nothing and sends a's Stop with no
 /// precondition; once both are done, Delete of a and b asks nothing and sends a's Delete with no precondition.
@@ -974,15 +974,15 @@ fn add_tab_before_marked_stop(cx: &mut gpui::App) {
     assert_eq!(tab_count(cx), 1);
 }
 
-/// Why this matters: SPEC.md: "An accepted changed target rewords the question and replaces its opening; authoritative
-/// disappearance can remove it, while a filtered, partial, failed or non-authoritative omission cannot", and
-/// "answer-time admission may only remove targets no longer displayed or marked"; the old spec's "Delete rewords and
-/// shrinks without gaining targets". The reword is in place, as the old question's was, so focus stays on the answer
-/// the user was on rather than jumping while they read. Specified: with a, b and d asked about (all running) and c
-/// unmarked, b exiting rewords b's row to "Delete anyway:" with focus still on Confirm; a complete listing without d
-/// removes d's row ("Delete 2 sessions?"); a filtered listing that leaves a out keeps a's row; once the new words are
-/// on screen, Confirm sends b's Delete alone, with the reworded row's `only_if_nothing_alive`, since a is no longer
-/// shown.
+/// Why this matters: R-G7ACS: "An accepted changed target rewords the question and replaces its opening; authoritative
+/// disappearance can remove a target, while a filtered, partial, failed or non-authoritative omission cannot", and
+/// "answer-time admission may only remove targets that have stopped being displayed or marked"; the old spec's "Delete
+/// rewords and shrinks without gaining targets". The reword is in place, as the old question's was, so focus stays on
+/// the answer the user was on rather than jumping while they read. Specified: with a, b and d asked about (all running)
+/// and c unmarked, b exiting rewords b's row to "Delete anyway:" with focus still on Confirm; a complete listing
+/// without d removes d's row ("Delete 2 sessions?"); a filtered listing that leaves a out keeps a's row; once the new
+/// words are on screen, Confirm sends b's Delete alone, with the reworded row's `only_if_nothing_alive`, since a is no
+/// longer shown.
 #[gpui::test]
 fn a_changed_target_rewords_the_question_which_never_gains_one(cx: &mut TestAppContext) {
     let unmanaged = |key| session(key).unmanaged();
@@ -1087,10 +1087,10 @@ fn a_batch_acts_only_on_the_marks_shown(cx: &mut TestAppContext) {
     );
 }
 
-/// Why this matters: SPEC.md: "authoritative disappearance can remove" a target, and a question about nothing would
+/// Why this matters: R-G7ACS: "authoritative disappearance can remove" a target, and a question about nothing would
 /// authorize nothing; the old reconcile closed the question once no target was left. The close runs before the frame
 /// that drops the bar, so focus goes to the ⋯ still on screen and, once it goes, recovers to the open session's terminal
-/// (SPEC.md, "Where focus rests"); a fallback to what held focus at opening would land on a row instead. Specified:
+/// (R-S0XCJ); a fallback to what held focus at opening would land on a row instead. Specified:
 /// with c open and focused on its row, a and b marked, and the macOS click rule (the bar's Delete takes no focus, so
 /// row c holds it when the question opens), the Delete question asks about a and b; a complete listing without either
 /// closes it, sends nothing, and leaves focus on the terminal, not on row c.
@@ -1137,7 +1137,7 @@ fn the_question_closes_once_no_target_is_left(cx: &mut TestAppContext) {
     );
 }
 
-/// Why this matters: SPEC.md, "Nothing closes a dialog, menu, popup list or confirmation that it did not open". The
+/// Why this matters: R-2805S, "Nothing closes a dialog, menu, popup list or confirmation it did not open". The
 /// bulk question's own close, once a listing proves every target gone, must take only the question and what was opened
 /// from it, not a dialog another owner opened above it: an approval card's tunnel warning, which a press on the card
 /// opens over any dialog. On macOS that press leaves focus in the question, so the focus rules alone would make the
@@ -1297,12 +1297,12 @@ fn a_reword_keeps_focus_where_the_user_put_it_in_the_question(cx: &mut TestAppCo
 
 // ---- Retired containerized sessions ---------------------------------------------------------------------------------
 
-/// Why this matters: SPEC.md, "Retired containerized sessions": such a session supports Delete only, and the helm
-/// refuses its Stop, so a bulk Stop that sent one would only leave a refusal behind; the old bar left it out of Stop
-/// without a word and kept its mark, since it was never the batch's; its Delete took every mark. Specified: with
-/// ordinary o open and retired r and ordinary b marked, Stop asks nothing and sends b's Stop alone, r gets no line, and
-/// once b's Stop is answered b's mark is gone and r's stays ("1 marked"); with b marked again, Delete asks about r and
-/// b, and its Confirm sends r's Delete and then b's.
+/// Why this matters: R-6BR2C: such a session supports Delete only, and the helm refuses its Stop, so a bulk Stop that
+/// sent one would only leave a refusal behind; the old bar left it out of Stop without a word and kept its mark, since
+/// it was never the batch's; its Delete took every mark. Specified: with ordinary o open and retired r and ordinary b
+/// marked, Stop asks nothing and sends b's Stop alone, r gets no line, and once b's Stop is answered b's mark is gone
+/// and r's stays ("1 marked"); with b marked again, Delete asks about r and b, and its Confirm sends r's Delete and
+/// then b's.
 #[gpui::test]
 fn a_bulk_stop_leaves_a_retired_session_out_and_delete_takes_it(cx: &mut TestAppContext) {
     let (mut fake, list, cx) = open_list(cx, rows(vec![session("o"), retired("r"), session("b")]));
@@ -1349,7 +1349,7 @@ fn a_bulk_stop_leaves_a_retired_session_out_and_delete_takes_it(cx: &mut TestApp
     );
 }
 
-/// Why this matters: SPEC.md, "Sandbox sessions": a session whose environment is being deleted has its actions
+/// Why this matters: R-4S0RT: a session whose environment is being deleted has its actions
 /// unavailable, and the old batch left such a target out with "Delete: <reason>" on its row while its siblings went on.
 /// The ordinary not-started line ("another operation was in progress. Try again.") would send the user to retry what
 /// cannot run until the environment is gone. Specified: with Skip on, a on a sandbox being deleted and ordinary b on
@@ -1550,7 +1550,7 @@ fn open_environment<'a>(
     (fake, cx)
 }
 
-/// Mark each of `rows` (row selectors) with SPEC.md's toggle gesture on this platform: Cmd-click on macOS, Ctrl-click
+/// Mark each of `rows` (row selectors) with R-XMZWD's toggle gesture on this platform: Cmd-click on macOS, Ctrl-click
 /// elsewhere, as GPUI's secondary key names it.
 fn toggle(cx: &mut VisualTestContext, rows: &[&'static str]) {
     let modifiers = cx.update(|_, cx| Modifiers::secondary_key(cx));
@@ -1588,7 +1588,7 @@ fn in_flight(cx: &mut VisualTestContext, key: &str) -> Option<Work> {
 
 /// The old e2e ":929", "bulk Delete of a connected sandbox's sessions sends one environment Delete each": only the
 /// sandbox's own Farhelm knows which session is its last, so each marked session must be its own session-lane request,
-/// one at a time; one whole-sandbox Delete would destroy sessions nobody marked. SPEC.md never skips an environment
+/// one at a time; one whole-sandbox Delete would destroy sessions nobody marked. R-KZ5JW never skips an environment
 /// Delete, bulk included, since one outcome destroys the sandbox, and a "stays" count is true only until a later Delete
 /// on the same sandbox. Specified, Skip on, a and b ended with no tabs on a connected sandbox: Delete asks, though an
 /// ordinary batch would not; the question is "Delete 2 sessions?" answered "Delete sessions", helped by "Delete the
@@ -1717,13 +1717,13 @@ fn an_unconnected_environments_marked_sessions_share_one_whole_delete(cx: &mut T
     assert_eq!(count(cx), None, "the batch cleared both marks");
 }
 
-/// SPEC.md: a bulk Delete sends each marked session the Delete its own row would, so an ordinary session beside an
-/// environment session keeps its guarded ordinary Delete, and different hosts progress independently. The old client
-/// counted a 404 as deleted: an earlier Delete, perhaps another window's, already sealed and destroyed the environment.
-/// Specified, with ordinary c running on the local host and a and b running on a connected sandbox, all marked: the
-/// question rows say c's ordinary consequence and a's session-lane one; the answer sends c's plain Delete and a's
-/// session-lane Delete together; a answered 404 leaves no line on a's row and counts as this window's Delete, and b's
-/// is sent next; b's count of 0 shows "The sandbox stays: no other sessions are in it".
+/// R-YKQTS, R-YRP81: a bulk Delete sends each marked session the Delete its own row would, so an ordinary session
+/// beside an environment session keeps its guarded ordinary Delete, and different hosts progress independently. The old
+/// client counted a 404 as deleted: an earlier Delete, perhaps another window's, already sealed and destroyed the
+/// environment. Specified, with ordinary c running on the local host and a and b running on a connected sandbox, all
+/// marked: the question rows say c's ordinary consequence and a's session-lane one; the answer sends c's plain Delete
+/// and a's session-lane Delete together; a answered 404 leaves no line on a's row and counts as this window's Delete,
+/// and b's is sent next; b's count of 0 shows "The sandbox stays: no other sessions are in it".
 #[gpui::test]
 fn mixed_marks_keep_each_rows_delete_and_a_404_counts_as_deleted(cx: &mut TestAppContext) {
     let host = environment_host(Provider::Sandbox, connected());
@@ -1975,7 +1975,7 @@ fn the_bars_stop_and_delete_are_unavailable_while_every_marks_environment_is_bei
     );
 }
 
-/// SPEC.md bases a row's Delete on whether the helm could ask its sandbox "when the modal opened", and the answer
+/// R-F6ZZ7 bases a row's Delete on whether the helm could ask its sandbox "when the bulk modal opened", and the answer
 /// authorizes only the consequence the question drew. A reword that took the lane from a newer hosts read would turn a
 /// session-lane row into a whole-sandbox Delete the user never saw warned, or the reverse. Specified, a and b running
 /// on a connected sandbox: with the question open, the sandbox pushed as suspended and a pushed as exited, a's row is

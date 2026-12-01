@@ -618,9 +618,9 @@ MESSAGE
 check "Linux refusal matches the approved text" [ "$ERR" = "$LINUX_REFUSAL" ]
 
 # ===========================================================================
-# Helpers for the side-by-side version layout (SPEC_impl.md, "Side-by-side
-# versions inside Farhelm.app"): the app bundle is the whole installation,
-# ~/.local/bin/farhelm only a symlink to its forwarder.
+# Helpers for the side-by-side version layout (SHARED/mac-bundle-layout.md):
+# the app bundle is the whole installation, ~/.local/bin/farhelm only a
+# symlink to its forwarder.
 # ===========================================================================
 MAC_TOOLS="$TOOLCHAIN_FULL"
 
@@ -1060,7 +1060,7 @@ rm -f "$REPAIR_APP/Contents/MacOS/.farhelm-new.4243.link"
 # Scenario: an update refuses to write through a symlinked folder of the app.
 # Why: creating a folder or renaming a file into one follows a symlink, so a
 # linked Contents, MacOS, Resources, Versions or version folder (or a linked
-# app) would send the update's writes somewhere else entirely. SPEC.md
+# app) would send the update's writes somewhere else entirely. R-BEPD8
 # forbids symlinks redirecting uninstall's removal, and the installer must
 # not do the opposite. Each case links one folder to a copy elsewhere holding
 # a sentinel; the update must refuse, name the link, and change nothing on
@@ -1182,9 +1182,9 @@ check "file version: the lock was released" [ ! -e "$home/Applications/.farhelm-
 # holds the forwarder's path in its hook command lines, reporter variables
 # and PATH, so what it runs, and that it passes everything through unchanged
 # and replaces itself with the program, is relied on by sessions that
-# outlive any one version (SPEC_impl.md, "What running sessions hold across
-# versions"). A synthetic bundle holds the installed forwarder and versions
-# whose farhelm reports its arguments, environment, stdin, pid and exit.
+# outlive any one version (SHARED/running-sessions.md, R-JGSPR). A synthetic
+# bundle holds the installed forwarder and versions whose farhelm reports
+# its arguments, environment, stdin, pid and exit.
 #
 # The forwarder also claims a version before starting it, by running that
 # version's farhelm once as `internal version-lock 8` (the real lock is the
@@ -1398,7 +1398,7 @@ check "old bundle recorded for another directory: nothing changed" \
 
 # ===========================================================================
 # Scenario: an app bundle this installer did not build is the user's, and
-# a refusal changes nothing at all. Why: SPEC.md's installation rule (a file
+# a refusal changes nothing at all. Why: R-S8460 (a file
 # is not destroyed because its name matches), and since the app is the
 # whole installation there is nothing else to install first.
 # ===========================================================================

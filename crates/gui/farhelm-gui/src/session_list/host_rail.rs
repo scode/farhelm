@@ -2,8 +2,8 @@
 //! host names the list's other filter controls share with it (the chip under the heading and the empty sentence, both
 //! drawn by [`super::filters`]).
 //!
-//! SPEC.md, "Session list" (the rail), ported from the old app's `hosts.rs` (`HostRailAvatar`, the rail's entries) and
-//! the stylesheet's `.host-rail` rules at the reference commit.
+//! CONTRACT/hosts-ui.md (the host rail), ported from the old app's `hosts.rs` (`HostRailAvatar`, the rail's entries)
+//! and the stylesheet's `.host-rail` rules at the reference commit.
 //!
 //! The rail lists, top to bottom: **All**, one avatar per registered host in the registry's order (a host a session
 //! owns, a sandbox or container made for one session, has no avatar of its own: its sessions appear under All), a "?"
@@ -35,11 +35,11 @@
 //! ([`crate::rail_notices`]), Hosts under it above the Settings gear, the `?` Help button below the gear
 //! ([`crate::help_menu`]), and the Expand control last, in the old foot's order. Hosts swaps the list's column for the
 //! Hosts panel ([`crate::hosts::HostsPanel`]) and back, keeping focus on itself; choosing All or a host returns to
-//! Sessions (SPEC.md: "All or a host avatar returns to Sessions"), and while the panel shows, the rail's chosen entry
+//! Sessions (R-84SW3: "All or a host avatar returns to Sessions"), and while the panel shows, the rail's chosen entry
 //! wears a quieter look so the filled Hosts control marks the view on screen. Whether the panel shows belongs to the UI
 //! session, like the choice. The gear opens the Settings dialog ([`crate::settings::open`]) with itself as the opener,
-//! so that Escape and either close control bring focus back to it (SPEC.md: "Escape and either close control return
-//! focus to the gear").
+//! so that Escape and either close control bring focus back to it (R-JAXZF: focus returns to the control that
+//! opened Settings).
 //!
 //! The foot is drawn by the list after its own column rather than inside the rail, as the old app placed its
 //! `.host-rail-footer` after the sidebar's content: GPUI's Tab order follows the order controls are drawn in, and the
@@ -67,11 +67,11 @@
 //!
 //! **An avatar's menu.** A secondary click on an avatar (a right press, or a Ctrl+click on macOS, which the platform
 //! layer turns into one), or Shift+F10 while it has focus, opens that host's actions menu beside the avatar's icon box
-//! through the host menu's entry point ([`crate::hosts::open_menu`]), the same menu as the Hosts panel row's ⋯ (SPEC.md:
-//! "Host actions open on demand from the row menu or the same menu on its rail avatar"). It never chooses the host: the
-//! old rail kept selection and the menu separate gestures so that opening a host's actions never changes which sessions
-//! the list shows. The avatar is the menu's opener, so Escape, and every dialog the menu opens, return focus to it, and
-//! it wears the open look while its menu is open (the old avatar's `aria-expanded`).
+//! through the host menu's entry point ([`crate::hosts::open_menu`]), the same menu as the Hosts panel row's ⋯
+//! (R-NBDPZ: "Host actions open on demand from the row menu or the same menu on its rail avatar"). It never chooses the
+//! host: the old rail kept selection and the menu separate gestures so that opening a host's actions never changes
+//! which sessions the list shows. The avatar is the menu's opener, so Escape, and every dialog the menu opens, return
+//! focus to it, and it wears the open look while its menu is open (the old avatar's `aria-expanded`).
 //!
 //! NOTE: The old avatar also opened its menu with the keyboard's ContextMenu key. GPUI names no such key on either
 //! platform, so only Shift+F10 is ported; the GPUI migration's browser behaviors survey
@@ -174,8 +174,8 @@ const SETTINGS_HELP: &str = "Settings: choices that apply to every host on this 
 
 impl SessionList {
     /// The user pressed Hosts: show the Hosts panel in place of the list's column, or Sessions again if it shows. The
-    /// query, the sort, the open session and the panel's own Details choice are untouched (SPEC.md: "opening or closing
-    /// Hosts keeps the current query, sort, selected session and details choice"). Focus stays on Hosts (SPEC.md: "The
+    /// query, the sort, the open session and the panel's own Details choice are untouched (R-Q4HRN: "opening or closing
+    /// Hosts keeps the current query, sort, selected session and details choice"). Focus stays on Hosts (R-Q4HRN: "The
     /// control keeps focus"), also where a click focuses no button (macOS), as the old app focused it explicitly.
     /// `mark` is the one taken in the control's handler.
     fn toggle_hosts(&mut self, mark: &Mark, window: &mut Window, cx: &mut Context<Self>) {
@@ -190,8 +190,8 @@ impl SessionList {
     /// Show Sessions in place of the Hosts panel, if the panel shows, without a focus move. The query, the sort and the
     /// open session are untouched. Every path that hides the panel goes through here, because the panel must hear of it
     /// ([`HostsPanel::hidden`]: the rail's warnings keep their own copy of whether Hosts shows): Hosts pressed again,
-    /// SPEC.md's returns to Sessions ("All or a host avatar returns to Sessions, as does an accepted quick-switcher pick
-    /// or New handoff"; [`Self::choose_host`], [`Self::picked_from_switcher`], [`super::open_new`], and
+    /// R-84SW3's returns to Sessions ("All or a host avatar returns to Sessions, as does an accepted quick-switcher
+    /// pick or New handoff"; [`Self::choose_host`], [`Self::picked_from_switcher`], [`super::open_new`], and
     /// [`super::show_sessions`] for a quick launch from the page and the session pane's ways into the launcher). Unguarded:
     /// none of those runs while the window is inert, and a reset shows Sessions on its own.
     ///
@@ -318,7 +318,7 @@ pub(super) fn unregistered(id: i64) -> String {
 }
 
 /// Whether the registry was ever read: the hosts collection arrived and either is available or kept the hosts of an
-/// earlier read. A failed first read holds no hosts, and the rail then invents none (SPEC.md: "a failed first read
+/// earlier read. A failed first read holds no hosts, and the rail then invents none (R-7M61P: "a failed first read
 /// invents no hosts").
 fn registry_read(collections: &Collections) -> bool {
     collections
@@ -327,7 +327,7 @@ fn registry_read(collections: &Collections) -> bool {
 }
 
 /// Whether the hosts shown are the last ones read: the registry was read once, and its refresh has failed since
-/// (SPEC.md: "A failed registry refresh retains the avatars and names their state as last-read").
+/// (R-7M61P: "A failed registry refresh keeps the avatars, naming their state as last-read").
 fn last_read(collections: &Collections) -> bool {
     collections
         .meta(Collection::Hosts)
@@ -842,10 +842,10 @@ pub(super) fn foot(
         .border_r_1()
         .border_color(theme::color(palette.border_row))
         .bg(theme::color(palette.bg_1))
-        // The notices bell first, above Hosts (SPEC.md: "at the top of the navigation rail's footer, above Hosts").
+        // The notices bell first, above Hosts (R-MQG5A: "at the top of the navigation rail's footer, above Hosts").
         .child(parts.notices.clone())
         // The glyph at the old `ActionIcon`'s 14 pixels in the button's ink, which its pressed look turns to the
-        // inverse. SPEC.md: Hosts "exposes its pressed and expanded state". GPUI's driver record has no expanded field,
+        // inverse. R-Q4HRN: Hosts "exposes its pressed and expanded state". GPUI's driver record has no expanded field,
         // so no in-process test reads the expanded state back; the pressed state is tested, and the button's own
         // `aria-expanded` wiring is the one every expanded button shares (the row menu's ⋯ among them).
         .child(

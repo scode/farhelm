@@ -1,4 +1,4 @@
-# Bans for the GPUI GUI crates (SPEC_impl.md, "GUI architecture").
+# Bans for the GPUI GUI crates (R-8MRC4, R-WRGZB).
 #
 # Clippy reads the nearest clippy.toml above the crate being linted, so this file covers every crate under crates/gui/
 # and nothing else: the helm, the supervisor and the command line legitimately spawn threads, sleep and read clocks.

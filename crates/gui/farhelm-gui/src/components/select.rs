@@ -28,8 +28,8 @@
 //!   on to whatever holds the control, unless the owner gave the dialog's main action ([`Select::on_enter`]), which
 //!   Enter then runs with the value shown, under the choice controls' shared Enter rule ([`super::enter_choice`]). A
 //!   closed select has no focused choice to apply first, and the old launcher applied none: its selects' Enter called
-//!   `enter_choice` with nothing to apply, since each pick had already reached the owner on its own, and SPEC.md's
-//!   launcher has Enter on "the closed host picker, agent-type or effort dropdown" launch "with the values shown".
+//!   `enter_choice` with nothing to apply, since each pick had already reached the owner on its own, and R-YPHS5
+//!   has Enter on "the closed host picker, agent-type or effort dropdown" launch "with the values shown".
 //! - **Focus** follows the pop-up rule ([`focus::OnPress::Focus`]): a press on it focuses it on every platform, and Tab
 //!   reaches it even on macOS with Keyboard navigation off, where Tab reaches text fields and pop-ups only and skips
 //!   buttons. With the button rule it would drop out of Tab's order there.
@@ -44,7 +44,7 @@
 //! user picks another ([`Select::retained`]), as the old environment selects did with "Unavailable recipe (retained)".
 //! And a select with nothing chosen shows a placeholder in the closed control ([`Select::placeholder`]), as the old
 //! "Choose a host" and "Choose a recipe" options did. An option can carry a mark drawn before its label, in the list and
-//! in the closed control while it is chosen ([`SelectOption::mark`]), for SPEC.md's New sandbox recipes "with a cube
+//! in the closed control while it is chosen ([`SelectOption::mark`]), for R-X40DV's New sandbox recipes "with a cube
 //! mark"; a native `<option>` could hold no image, so the old selects had none.
 //!
 //! NOTE: Deviations from the old native control, all decided or accepted as part of the GPUI migration. The pop-up was

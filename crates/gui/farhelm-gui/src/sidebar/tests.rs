@@ -222,7 +222,7 @@ fn the_wordmark_is_the_file_for_the_appearances_ground() {
 
 // ---- The stored width ----------------------------------------------------------------------------------------------
 
-/// The width is a helm preference shared by every client (SPEC.md, "Session list"), so the sidebar must draw what the
+/// The width is a helm preference shared by every client (R-HMEQP), so the sidebar must draw what the
 /// helm stores and follow it when the helm pushes a change, and fall back to the default where nothing is stored.
 /// Specified: with nothing stored the sidebar is 396 pixels wide; a pushed 500 redraws it at 500; a pushed unset
 /// returns it to 396; a pushed 9000, outside the range (which no helm sends, since it reads such a stored value back as
@@ -338,7 +338,7 @@ fn a_drag_whose_release_was_lost_keeps_its_last_width(cx: &mut TestAppContext) {
     assert_eq!(written(&mut fake), Vec::<u64>::new());
 }
 
-/// Double-click is the way back to the default (SPEC.md), and its first click must not count as a drag of its own.
+/// Double-click is the way back to the default (R-CG77E), and its first click must not count as a drag of its own.
 /// Specified: over a stored 500, a press and release with no move writes nothing; the second press of a double-click
 /// then draws 396 and writes 396, once.
 #[gpui::test]
@@ -358,12 +358,12 @@ fn a_double_click_resets_to_the_default_and_writes_it(cx: &mut TestAppContext) {
     assert_eq!(written(&mut fake), [396]);
 }
 
-/// The arrows are the divider's keyboard path (SPEC.md: "focus the separator and use Left and Right to step by
-/// 10px"). Each press writes, so a second press before the helm answers must step from what the first one showed, not
-/// from the store's older width; and the divider keeps focus, or the next press would go elsewhere. Specified: with
-/// the divider focused over a stored 300, Right writes 310 and Right again 320 before any answer, the sidebar showing
-/// 320; the first reply (with the helm's push of 310) leaves 320 shown; Left Left Left from there write 310, 300 and
-/// 296 (clamped); a stored 656 then Right writes 656; and focus is on the divider throughout.
+/// The arrows are the divider's keyboard path (R-CG77E: "the focused separator steps by 10px with Left and Right").
+/// Each press writes, so a second press before the helm answers must step from what the first one showed, not from the
+/// store's older width; and the divider keeps focus, or the next press would go elsewhere. Specified: with the divider
+/// focused over a stored 300, Right writes 310 and Right again 320 before any answer, the sidebar showing 320; the
+/// first reply (with the helm's push of 310) leaves 320 shown; Left Left Left from there write 310, 300 and 296
+/// (clamped); a stored 656 then Right writes 656; and focus is on the divider throughout.
 #[gpui::test]
 fn the_arrows_step_clamp_write_each_press_and_keep_focus(cx: &mut TestAppContext) {
     let (mut fake, window) = open(cx, Some(300));
@@ -565,7 +565,7 @@ fn a_press_just_right_of_the_grip_reaches_the_terminal(cx: &mut TestAppContext) 
     assert!(!wrote_width, "the press was the terminal's, not a drag");
 }
 
-/// SPEC.md: "The main pane keeps its 320px floor; a narrower window scrolls horizontally." Without the sideways scroll,
+/// R-3WZ1J: "The main pane keeps a 320px floor; a narrower window scrolls horizontally." Without the sideways scroll,
 /// the part of the pane past the window's edge, most of the terminal, could never be shown. Specified: in a 720 by 560
 /// window over a stored 656, a vertical wheel over the part of the pane still inside the window moves nothing (only a
 /// sideways wheel scrolls the row, so a wheel over the list or the terminal scrolls only those), and a sideways wheel
@@ -573,7 +573,7 @@ fn a_press_just_right_of_the_grip_reaches_the_terminal(cx: &mut TestAppContext) 
 /// header floats above both panes (the macOS window, whose cutoff this window is under), the header stays where it was.
 ///
 /// The wheel goes over the pane, not over the app header, because the header is part of the scrolling row only where
-/// it does not float. In the narrow macOS window it is drawn above the row, fixed (SPEC.md, "Desktop window chrome":
+/// it does not float. In the narrow macOS window it is drawn above the row, fixed (R-M3ANW:
 /// "the app-level row stays fixed above both scrolling panes"), so a wheel over it scrolls nothing; a test wheeling
 /// there held on Linux and failed on a Mac. Whether the header floats is read from the sidebar's own rule
 /// ([`super::header_floats`], which starts from the macOS title band's flag) rather than repeated here, so the check
@@ -676,12 +676,12 @@ impl Render for BesideProbe {
     }
 }
 
-/// SPEC.md puts the session rows' help and the host progress card "just right of the sidebar", and that placement
-/// needs the sidebar to draw the edge the help sits against; without it, such help is placed as ordinary help is,
-/// against its control. The old app measured the 6-pixel gap from outside the column's 1-pixel right border, which a
-/// tracker on the bordered column itself would miss by that pixel. Specified, in a 1200 by 800 window over the default
-/// width: help asking for beside placement, on a control over the sidebar's column, shows beside the sidebar, its
-/// card's left edge 6 pixels past the column's outer right edge.
+/// R-2XVX8 and R-WN3S5 put the session rows' help and the host progress card "just right of the sidebar", and that
+/// placement needs the sidebar to draw the edge the help sits against; without it, such help is placed as ordinary help
+/// is, against its control. The old app measured the 6-pixel gap from outside the column's 1-pixel right border, which
+/// a tracker on the bordered column itself would miss by that pixel. Specified, in a 1200 by 800 window over the
+/// default width: help asking for beside placement, on a control over the sidebar's column, shows beside the sidebar,
+/// its card's left edge 6 pixels past the column's outer right edge.
 #[gpui::test]
 fn help_beside_the_sidebar_sits_six_pixels_past_the_columns_outer_edge(cx: &mut TestAppContext) {
     let (mut fake, _connection) = started(cx);
@@ -716,7 +716,7 @@ fn help_beside_the_sidebar_sits_six_pixels_past_the_columns_outer_edge(cx: &mut 
 
 // ---- The main pane's floor, with the real text system --------------------------------------------------------------
 
-/// SPEC.md: "The main pane keeps its 320px floor; a narrower window scrolls horizontally." At the window's 720-pixel
+/// R-3WZ1J: "The main pane keeps a 320px floor; a narrower window scrolls horizontally." At the window's 720-pixel
 /// minimum the widest sidebar (656) leaves the pane 64 pixels, so without the floor the terminal would be crushed to a
 /// handful of columns. Only real layout shows it, so this lays the main view out with the bundled fonts in a headless
 /// app. Specified: in a 720 by 560 window over a stored 656, the sidebar is 656 wide and the pane beside it starts at

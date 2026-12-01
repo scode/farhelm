@@ -1,6 +1,6 @@
 //! The session launcher's dialog: what the user sees of a [`LaunchDraft`] and how their input reaches it.
 //!
-//! SPEC.md, "Creation" (the launcher layout paragraph and the launch composer bullet) and "Keyboard focus". Ported from
+//! `CONTRACT/launcher-composer.md` and `CONTRACT/keyboard-focus.md`. Ported from
 //! the old app's `list/create_form.rs` and `launch_controls.rs`, and the `.create-session-form` and `.launch-composer-*`
 //! rules in its stylesheet, at reference commit `24bc0580`. Here's the TLDR:
 //!
@@ -14,7 +14,7 @@
 //!   Name). Host also offers new environments, which put their placement controls beside Host in place of the
 //!   editable folder ([`placement`]). A managed checkout puts Repository and the preview there. Next come the
 //!   Agent and Command tabs, and the chosen tab's fields. The other tab's fields are not drawn, but its draft is kept
-//!   (SPEC.md: "switching tabs keeps each tab's draft"). Where the Agent tab offers model, effort and permissions,
+//!   (R-RCSSY: "switching keeps each tab's draft"). Where the Agent tab offers model, effort and permissions,
 //!   [`choices`] keeps them together and wraps entire fields to fit the available width.
 //!   [`more_options`] keeps the less common Agent settings reachable and opens their editors when the draft needs them.
 //! - **Input to edits.** Every field's change becomes one of the draft's edit methods; nothing here decides a launch
@@ -223,8 +223,8 @@ pub(super) fn show(
             start,
             subject: None,
             main_action: Some(main_action),
-            // SPEC.md, "Opening and closing": "A primary click on empty space keeps focus on the control in use in the
-            // session launcher, Restart with".
+            // R-K8WN2: a primary click on empty space keeps focus on the control in use in the session launcher and
+            // Restart with.
             keeps_focus_on_empty_click: true,
             returns_to: ReturnTo::Opener,
             // Close the command results first, as the narrow popover does, so Escape preserves the template draft.
@@ -288,8 +288,8 @@ impl Global for Shown {}
 /// template name escaped.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Note {
-    /// A prominent banner: a quick launch's templates need more choices before they can launch (SPEC.md, "Quick
-    /// launch" and "Quick-launch sequences"). The old `.partial-template-banner` look. It also goes on its own
+    /// A prominent banner: a quick launch's templates need more choices before they can launch
+    /// (`CONTRACT/templates-quick-launch.md`). The old `.partial-template-banner` look. It also goes on its own
     /// [`BANNER_SHOWS_FOR`] after the templates applied, as the old banner did whatever its origin.
     Banner(HostSentence),
     /// Why a quick launch opened New instead of launching (its sentence starting "Not launched."), or why a template
@@ -305,7 +305,7 @@ pub enum Note {
 }
 
 /// How long a quick launch's banner stays once its templates applied, unless an edit takes it away first: the old
-/// launcher's six seconds, which SPEC.md gives as "about six seconds".
+/// launcher's six seconds, which R-S53ZM gives as "about six seconds".
 pub(crate) const BANNER_SHOWS_FOR: Duration = Duration::from_secs(6);
 
 /// What a quick launch prepared out of sight ([`prepare_unseen`]) does once its templates are applied.
@@ -323,8 +323,8 @@ pub enum Prepared {
 /// prefill), hold it in the launch slot while it reads its model catalog and the Tensorlake account, then let `finish`
 /// apply the templates to its draft against that catalog and say what happens next ([`Prepared`]); a launch then still
 /// waits out of sight for New's folder default or a managed checkout's preview when it needs one
-/// ([`Launcher::start_or_wait_for_folder`]). SPEC.md, "Quick launch": a shortcut "starts it directly ... without showing
-/// the launcher on success", through "exactly New's defaults and ordinary launch path".
+/// ([`Launcher::start_or_wait_for_folder`]). R-QAPWR: a shortcut "starts the marked template directly ... without
+/// showing the launcher on success", through what R-RH01T calls "the same snapshot and submit path as New".
 ///
 /// The catalog read is the launcher's own, and the template rules need it (a model-only template picks the one agent
 /// type that offers its model; a model the chosen agent type does not offer is refused). While it runs, the slot holds
@@ -391,7 +391,7 @@ impl Launcher {
     }
 
     /// Go on with a quick launch prepared out of sight, its templates applied: wait for New's folder default first
-    /// (SPEC_impl.md, "Launch templates": "a hidden quick launch waits for it"), then wait for a managed checkout's
+    /// (R-XH3G1: "a hidden quick launch waits for history"), then wait for a managed checkout's
     /// preview, as the old app's quick launch did (`checkout`), then start. Returns `true` while it waits out of
     /// sight; `false` when it started or refused, or needs the user. A folder the history could not settle (a failed
     /// read) needs the user: New is shown with the reason instead of launching into `~` (the old app's rule).
@@ -684,8 +684,8 @@ pub(crate) struct Launcher {
     /// which it asks instead (`sandbox_question`).
     sandbox_skip_spent: bool,
     /// Set while this launcher is a quick launch's that has never been drawn ([`prepare_unseen`]), and cleared for good
-    /// the first time it is ([`show`]). The success path reads it to hand the new session to naming (SPEC.md, "Quick
-    /// launch": only "When New was never shown"; `launch::settle`).
+    /// the first time it is ([`show`]). The success path reads it to hand the new session to naming (R-PRE6K: only
+    /// "When New was never shown"; `launch::settle`).
     pub(super) quick_launch_unseen: bool,
     /// A quick launch prepared out of sight that waits for the chosen host's history to settle New's folder default
     /// ([`Launcher::start_or_wait_for_folder`]), with the mark it started from and its window; it goes on when the
@@ -716,8 +716,8 @@ pub(crate) struct Launcher {
     /// and holding the launcher's Launch, and while it saves, its Cancel, Close and Escape too.
     save_panel: Option<Entity<SavePanel>>,
     /// Why Save as template did not open (a wrapper prefix that does not parse, a retired container choice), said as a
-    /// plain line in the notices region, not as a refused launch (SPEC.md: "Errors that are not a refused launch, such
-    /// as "Save as template" refusing a wrapper, keep the plain line"), until the draft changes.
+    /// plain line in the notices region, not as a refused launch (R-EZ7S8: an error that is not a refused launch, such
+    /// as "Save as template" refusing a wrapper, keeps the plain line), until the draft changes.
     save_refusal: Option<String>,
     _fields: Vec<Subscription>,
 }
@@ -888,7 +888,7 @@ impl Launcher {
                             launcher.sync_fields(window, cx);
                         }
                     }
-                    // SPEC.md: "A held Enter never launches". A single-line field reports Submitted on every
+                    // R-9RDJC: "A held Enter never launches". A single-line field reports Submitted on every
                     // auto-repeat of Enter, and its `held` says which (buttons, the choices and the dialog's own
                     // Enter already ignore a held key). In the folder field, Enter on a row an arrow highlighted takes
                     // that row instead of launching (`folder_list`).
@@ -1009,8 +1009,8 @@ impl Launcher {
         }
     }
 
-    /// Where focus starts: Cancel in Restart with, the search box otherwise, a managed checkout's included (SPEC.md:
-    /// "Ordinary launches still start focus on search; Restart starts on Cancel").
+    /// Where focus starts: Cancel in Restart with, the search box otherwise, a managed checkout's included (R-E3V4R:
+    /// New, Clone and Replace with open in the command field, "Restart with on Cancel").
     fn start_focus(&self, cx: &App) -> gpui::FocusHandle {
         match self.draft.mode {
             Mode::RestartWith(_) => self.cancel_focus.clone(),
@@ -1055,10 +1055,10 @@ impl Launcher {
         cx.notify();
     }
 
-    /// Take a quick launch's banner away [`BANNER_SHOWS_FOR`] from now, unless an edit has already (SPEC.md, "Template
-    /// number shortcuts": "The banner expires about six seconds after application finishes, or when the user starts
-    /// editing"). Called once the templates applied, so a slow catalog read does not spend the time the banner is
-    /// there to be read in. A refusal note never expires: it says why nothing launched, and stays until an edit.
+    /// Take a quick launch's banner away [`BANNER_SHOWS_FOR`] from now, unless an edit has already (R-S53ZM: "the
+    /// banner goes about six seconds after application finishes, or when the user starts editing"). Called once the
+    /// templates applied, so a slow catalog read does not spend the time the banner is there to be read in. A refusal
+    /// note never expires: it says why nothing launched, and stays until an edit.
     fn schedule_banner_expiry(&mut self, cx: &mut Context<Self>) {
         let launcher = cx.weak_entity();
         self.banner_expiry = Some(ticker::after(BANNER_SHOWS_FOR, cx, move |cx| {
@@ -1071,7 +1071,7 @@ impl Launcher {
         }));
     }
 
-    /// Apply one batch of template edits to the draft (one shortcut press or one completed sequence: SPEC.md, "Each
+    /// Apply one batch of template edits to the draft (one shortcut press or one completed sequence: R-KP0KP, "each
     /// completed sequence is one refusal unit"; or a quick switcher pick). `edit` makes the edits through the draft's
     /// own hand-edit methods (`crate::templates::apply`), given the catalog as read and the `App` to read the store
     /// from (a batch that waited for the catalog reads it then, not at the press), and returns what the launcher says
@@ -1687,15 +1687,15 @@ fn on_launcher(
 
 impl Launcher {
     /// A text field of the launcher's, as [`TextInput::new`] makes one, where, while Save as template's panel is
-    /// closed, the quick-launch sequence prefix pressed with nothing selected begins a sequence (SPEC.md, "Quick-launch
-    /// sequences": "In the launcher's own text fields it starts a sequence only when no text is selected; with a
-    /// selection it keeps Cut"; [`TextInput::on_unselected_prefix`]). The prefix's own action is dispatched from the
-    /// field, so it reaches the main view's handler as the chord does from any control that is not a text field, and
-    /// arms the launcher's form of the sequence, which applies to this draft. Every field the launcher draws is made
-    /// here, so none keeps the prefix while the panel is closed.
+    /// closed, the quick-launch sequence prefix pressed with nothing selected begins a sequence (R-NJ651: "in the
+    /// launcher's own text fields the prefix starts a sequence only when no text is selected"; with a selection it
+    /// keeps Cut; [`TextInput::on_unselected_prefix`]). The prefix's own action is dispatched from the field, so it
+    /// reaches the main view's handler as the chord does from any control that is not a text field, and arms the
+    /// launcher's form of the sequence, which applies to this draft. Every field the launcher draws is made here, so
+    /// none keeps the prefix while the panel is closed.
     ///
     /// While the panel is open the fields keep the chord, as every other text field does: the old launcher let them
-    /// keep Cut then, and SPEC.md has a template shortcut consumed without changing the draft while a template is
+    /// keep Cut then, and R-Y78T9 has a template shortcut consumed without changing the draft while a template is
     /// being saved.
     pub(super) fn launcher_input(
         &self,
@@ -1910,7 +1910,7 @@ impl TargetWords {
 
 impl Launcher {
     /// The main action's visible words: Launch, Replace or Restart, and "Stop and restart" while Restart with's source
-    /// reads working (SPEC.md, "Restart with": its primary action reads "Restart", or "Stop and restart" while the shown
+    /// reads working (R-V600X: its primary action reads "Restart", or "Stop and restart" while the shown
     /// agent is working).
     fn verb(&self, cx: &App) -> &'static str {
         match self.draft.mode {
@@ -2476,10 +2476,10 @@ impl Render for Launcher {
         }
 
         // A held destination (Replace with's and Restart with's) is shown, not edited: its folder as read-only text
-        // (SPEC.md, "Restart with": held fields' "editing controls are hidden", and "The held agent type, host and
-        // folder stay visible"; "Replace with": "Folder is shown read-only").
-        // A new environment's folder is its home, shown as a held destination is (SPEC.md: "Folder is fixed to the new
-        // sandbox's home, without Browse or recent folders").
+        // (R-2YBBH: held fields' "editing controls are hidden", and "held agent type, host and folder stay visible";
+        // R-8885F: "Folder is shown read-only").
+        // A new environment's folder is its home, shown as a held destination is (R-G5A4N: "Folder is fixed to the
+        // home, without Browse or recents").
         let managed_checkout = self.draft.checkout.is_some();
         let folder = if managed_checkout {
             None

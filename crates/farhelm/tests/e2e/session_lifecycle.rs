@@ -327,7 +327,7 @@ async fn wait_for_echo_activity(
     }
 }
 
-/// Last attach wins (SPEC.md): a second attach visibly detaches the
+/// Last attach wins (R-CQ5K5): a second attach visibly detaches the
 /// first — the old stream gets a Detached event, and input keeps working
 /// on the new attachment.
 #[farhelm_testtrace::test]
@@ -375,7 +375,7 @@ async fn second_attach_detaches_first() {
 }
 
 /// Two DISTINCT leases are two clients, so the second attach takes the
-/// first over — SPEC.md's one-viewer-per-session rule, now enforced by
+/// first over — R-CQ5K5's one-viewer-per-session rule, now enforced by
 /// lease identity rather than by "any second attach wins" (PLAN_M4.md item 3).
 ///
 /// The loser must learn about it (the takeover reason on its own channel)
@@ -432,7 +432,7 @@ async fn an_attach_under_a_different_lease_takes_over_and_silences_the_loser() {
 /// while another lease holds the session, and refuses without touching
 /// anything — PLAN_M6.md item 7's auto-reconnect safety property, at the
 /// layer that enforces it. The current helm never sends this attach (the
-/// app is single-UI, SPEC_impl.md, "The seat: one UI per helm"); the
+/// app is single-UI, R-A2QJ0, R-R9QBW); the
 /// supervisor keeps it for older helms, which sent their automatic
 /// reconnects this way, and this suite's read-only viewers use it.
 ///
@@ -992,7 +992,7 @@ async fn attachment_channels_must_be_nonzero_and_unique() {
 /// supervisor catalog wire. A version-14 supervisor could otherwise read a
 /// resolved profile bundle as a raw create, discarding its new source
 /// snapshot, while old profile CRUD tags no longer have a receiver. That
-/// silent mixed state is exactly what SPEC.md's version rule forbids
+/// silent mixed state is exactly what R-7H7DZ's version rule forbids
 /// ("Incompatible versions refuse to connect with a clear, actionable
 /// error; there is no silent degradation"). Since the old binary cannot be
 /// recompiled to prove that here, this proves the gate that makes it
@@ -1135,7 +1135,7 @@ async fn unknown_control_message_tears_down_the_connection() {
 }
 
 /// Precondition failures fail the create with a visible error and no
-/// session (SPEC.md's creation-failure split).
+/// session (R-WN0VK).
 ///
 /// The in-memory check alone only proves this process's own map stayed
 /// empty; it says nothing about whether a row still landed in SQLite
@@ -1474,8 +1474,8 @@ async fn helm_bind_failure_happens_before_any_durable_setup() {
 ///
 /// This is the test that would fail if replay sent only the visible
 /// screen: the earlier assertions all fit inside one 24-row viewport, so a
-/// screen-only replay would pass them while silently violating SPEC.md's
-/// replay floor.
+/// screen-only replay would pass them while silently violating the replay
+/// floor (R-KXZG3, R-6F2BJ).
 #[farhelm_testtrace::test]
 async fn reattach_replays_content_scrolled_off_screen() {
     let h = harness().await;
@@ -1680,7 +1680,7 @@ async fn wait_for_launch_directory_report(marker: &std::path::Path) -> String {
 
 /// A session whose agent exits stays viewable and replayable.
 ///
-/// SPEC.md: a stopped or exited session's terminal stays viewable while its
+/// R-7BF1B: a stopped or exited session's terminal stays viewable while its
 /// host is up. A terminal host keeps its exited child's final screen, so the
 /// reattach below must succeed.
 #[farhelm_testtrace::test]
@@ -1886,7 +1886,7 @@ async fn unparseable_invocations_error_without_creating_a_session() {
 }
 
 /// The launch shim's sentinel is what separates "could not start" from
-/// "ran and exited" (SPEC.md's error/exited split), and it is the entire
+/// "ran and exited" (R-158VX's error/exited split), and it is the entire
 /// reason the shim exists — a shell-side sentinel after `exec` never
 /// fires under zsh. Both directions are checked: failure writes it,
 /// success does not. The shim must also unlink the spec on every path —
@@ -3466,13 +3466,13 @@ async fn an_unconfirmed_delete_is_refused_while_anything_is_alive() {
     assert!(h.client.list_sessions().await.unwrap().sessions.is_empty());
 }
 
-/// Why this matters: a delete prompt that warned only about open tabs
-/// (the agent had ended) authorizes closing tabs, not killing an agent that
-/// the command line or an agent restarted before the click. Spec
-/// (`farhelm_proto::DeleteGuard::AgentEnded`, SPEC.md "Lifecycle
-/// operations"): with that guard the supervisor refuses with `Conflict`
-/// while the agent is running, and once the agent has ended it deletes the
-/// session, closing an open tab, where `NothingAlive` would refuse.
+/// Why this matters: a delete prompt that warned only about open tabs (the
+/// agent had ended) authorizes closing tabs, not killing an agent that the
+/// command line or an agent restarted before the click. Spec
+/// (`farhelm_proto::DeleteGuard::AgentEnded`, R-MSEN9, R-9BG71): with that
+/// guard the supervisor refuses with `Conflict` while the agent is
+/// running, and once the agent has ended it deletes the session, closing
+/// an open tab, where `NothingAlive` would refuse.
 #[farhelm_testtrace::test]
 async fn a_tabs_only_confirmation_refuses_a_running_agent_but_closes_tabs() {
     let h = harness().await;
@@ -3567,7 +3567,7 @@ async fn delete_while_attached_detaches_the_client() {
     );
 }
 
-/// Delete must work on a restart-gap (terminal-less) session too — SPEC.md
+/// Delete must work on a restart-gap (terminal-less) session too — R-K3WPG
 /// promises delete "in any state" — mirroring the restart-gap setup in
 /// `restart_gap_lists_sessions_without_a_terminal_and_attach_fails`.
 #[farhelm_testtrace::test]
@@ -3726,9 +3726,9 @@ async fn stop_then_delete_both_succeed() {
     );
 }
 
-/// Attaching after Stop replays the original terminal, as SPEC.md's "Terminal
-/// experience" describes. The regression checks that Stop does not store
-/// a separate capture or append it to the exited terminal's replay.
+/// Attaching after Stop replays the original terminal, as R-7BF1B
+/// describes. The regression checks that Stop does not store a separate
+/// capture or append it to the exited terminal's replay.
 ///
 /// The `altscreen` fixture restores the primary screen on SIGTERM (like
 /// claude). The alternate grid can remain in the emulator's inactive
@@ -5200,13 +5200,14 @@ async fn wait_for_shim_to_consume_spec(spec_path: &std::path::Path) {
     }
 }
 
-/// Fail-closed artifact removal (SPEC.md/lore/2026-07-27-m2-process-tree-
-/// stop.md): a real launch spec that cannot be removed must fail the WHOLE
-/// delete, row and map entry intact — never silently proceed and lose the
-/// last handle on a file that may hold credentials. Removing WRITE
-/// permission on the launch directory itself (not the file) is what
-/// actually makes a file undeletable on POSIX: `unlink` needs write+exec
-/// on the containing directory, not any particular mode on the file.
+/// Fail-closed artifact removal (R-1N89H;
+/// lore/2026-07-27-m2-process-tree-stop.md): a real launch spec that
+/// cannot be removed must fail the WHOLE delete, row and map entry intact
+/// — never silently proceed and lose the last handle on a file that may
+/// hold credentials. Removing WRITE permission on the launch directory
+/// itself (not the file) is what actually makes a file undeletable on
+/// POSIX: `unlink` needs write+exec on the containing directory, not any
+/// particular mode on the file.
 ///
 /// The replacement must use the generation-qualified path the supervisor
 /// actually owns. This test once planted the old unqualified `<id>.json`
