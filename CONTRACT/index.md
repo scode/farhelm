@@ -98,7 +98,7 @@ content = ["CREATE TABLE","ALTER TABLE","DROP TABLE","PRAGMA","user_version","SC
 name = "running-sessions"
 question = "Could a session started by an older farhelm, or a resumed conversation, hand this build something it no longer accepts, or reach a path this change moves or deletes?"
 paths = ["crates/farhelm/src/**","crates/farhelm-supervisor/src/launch.rs","crates/farhelm-supervisor/src/agent_kind/**","crates/farhelm-supervisor/src/procs.rs","crates/farhelm-supervisor/src/procs/**","crates/farhelm-supervisor/src/pi_extension.rs","crates/farhelm-supervisor/assets/**","crates/farhelm-supervisor/src/hook_report.rs","crates/farhelm-supervisor/src/version_lock.rs","crates/farhelm-supervisor/src/session_hold.rs","crates/farhelm-supervisor/src/app_bundle.rs","crates/farhelm-supervisor/src/service/core/host_restart.rs","crates/farhelm-supervisor/src/service/core/host_handover.rs","crates/farhelm-supervisor/src/service/core/host_reclaim.rs","crates/farhelm-supervisor/src/hosts/terminal.rs","crates/farhelm-helm/src/units.rs","crates/farhelm-helm/units/**","scripts/install.sh","crates/terminal-host/**"]
-open = ["SHARED/running-sessions.md","crates/terminal-host","durability-and-upgrades"]
+open = ["SHARED/running-sessions.md","crates/terminal-host/CONTRACT.md","durability-and-upgrades"]
 content = ["FARHELM_(AGENT_ID|SESSION_ID|SESSION_TOKEN|SUPERVISOR_SOCK|TAB_ID|SESSION_START_PATH|GOOSE_[A-Z_]+|OMP_REPORTER_EXE|PI_REPORTER_EXE|LAUNCH_[A-Z_]+|WRAPPED_CHILD_[A-Z_]+)","internal (hook|goose-hook|version-lock|hold|keep-version|launch|stop-terminal-hosts|stdio|tab-shell|terminal-host)"]
 
 [[trigger]]
