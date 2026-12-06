@@ -42,6 +42,10 @@ reason = "release gate's static-ELF verdict, also used by devbuild and provision
 file = "INTERNALS.md"
 kind = "share"
 reason = "ten short target and metadata rules, several with only an enforced_by detail; the summaries come to about a third of a small file"
+
+[[bookkeeping]]
+path = "releasing/changelog.d/"
+reason = "changelog fragments and the README describing them: draft notes the stable release curates and deletes; their content is no rule, and the code change they describe routes on its own"
 +++
 
 # Releasing: what a release is and carries
