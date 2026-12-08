@@ -9,6 +9,9 @@ admission. Read before changing or removing a cited rule; nothing here is a curr
   Restart is preferred but not mandated, and keeping the old capture (each Restart starts fresh again) is permitted,
   settling the open question between I0446.6 (keep the old capture) and P0433.10 and P0213.2 (no report, no Restart);
   the supervisor keeps the old capture, which stays allowed; source: maintainer decision 2026-12-08
+- 2026-12-08 (R-XV9Y4, R-S249S): the maintainer allowed the preferred behavior if it proved simple, and it did: every
+  fresh Claude start now clears the old capture through the named restart's clear and abort path, so a new run without
+  an accepted report offers no Restart; the kept capture is no longer permitted; source: maintainer decision 2026-12-08
 
 ## Restart only resumes
 

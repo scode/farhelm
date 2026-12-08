@@ -35,10 +35,6 @@ consequences.
   session whose row shows a running agent and no shell tabs authorizes ending everything, so a tab opened after the row
   was drawn is ended unasked, with or without the Delete question; R-MSEN9 says such a Delete should be refused.
 
-- [`trailing-claude-fresh-start-keeps-old-capture.md`](trailing-claude-fresh-start-keeps-old-capture.md) — After Restart
-  starts Claude fresh, Farhelm keeps the old never-saved conversation; if the new Claude cannot report its own, every
-  later Restart silently starts yet another blank Claude and drops the conversation the user worked in.
-
 ## High priority: material UX degradation
 
 - [`trailing-recent-setup-wrapper-prefix-elided.md`](trailing-recent-setup-wrapper-prefix-elided.md) — Two Recent setups

@@ -346,8 +346,10 @@ async fn captured_claude_conversation(h: &Harness, session: &SessionInfo) -> Str
 /// submitted, so a Restart before that ran `claude --resume` for a conversation that did not exist, which failed and
 /// left an empty terminal. Specified, end to end through the injected hook with a `transcript_path` as real Claude
 /// sends it: a reported conversation whose transcript does not exist is stored with its transcript, and Restart runs
-/// the session's start command (no `--resume` in the relaunched argv); once the new Claude has written its record and
-/// reported it the same way, the next Restart resumes exactly that conversation.
+/// the session's start command (no `--resume` in the relaunched argv) and clears that capture, so until the new Claude
+/// reports, the session offers no Restart and a Restart is refused; once the new Claude has written its record and
+/// reported it the same way, the next Restart resumes exactly that conversation. The refusal matters because a kept
+/// capture would send that Restart to the same missing file and start over, abandoning a new run that never reported.
 #[farhelm_testtrace::test]
 async fn a_claude_restart_starts_fresh_until_claude_saves_then_resumes() {
     let (h, fixture, _accepting) = restart_with_harness().await;
@@ -399,6 +401,27 @@ async fn a_claude_restart_starts_fresh_until_claude_saves_then_resumes() {
         !fresh.iter().any(|word| word == "--resume"),
         "nothing was saved, so the start command runs: {fresh:?}"
     );
+    // The fresh start cleared the never-saved conversation (R-XV9Y4), and the new run has not reported yet: the
+    // fixture writes its record on the liveness token but reports only when told to below. Until it does, Restart is
+    // unavailable rather than another silent fresh start (R-S249S).
+    let unreported = snapshot_of(&h, &session.id).await;
+    assert_eq!(
+        unreported.captured_conversation, None,
+        "the fresh start clears the old capture"
+    );
+    assert_eq!(
+        unreported.restart_offer,
+        farhelm_proto::RestartOffer::NotCaptured
+    );
+    let refused = h
+        .client
+        .restart_session(&session.id, true)
+        .await
+        .expect_err("a fresh run that has not reported cannot be restarted");
+    let refused = refused
+        .downcast_ref::<SupervisorError>()
+        .expect("the refusal carries its classification");
+    assert_eq!(refused.kind(), ErrorKind::Conflict, "{}", refused.message());
 
     // The new Claude writes its record on its first input and is then reported with its transcript. That input was
     // already typed: `observed_argv`'s liveness exchange above sends this generation a token, which the fixture takes

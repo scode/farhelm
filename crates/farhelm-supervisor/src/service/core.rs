@@ -4170,7 +4170,9 @@ struct RelaunchPlan {
     setup_persistent_hooks: bool,
     /// The helm's extra instructions for this relaunch (`ControlMsg::RestartSession::extra_instructions`), never stored.
     extra_instructions: Option<String>,
-    /// Withdraw old capture only for a named start without subsequent reports.
+    /// Withdraw the old capture in the generation-opening transaction: on every
+    /// fresh Claude start (R-XV9Y4), and for a named start that might get no
+    /// replacement report. A definitive failure's abort puts it back.
     clear_capture: bool,
     argv: Vec<String>,
     /// Which of the launch's commands `argv` is: the resume command, or the
@@ -12902,25 +12904,36 @@ impl Supervisor {
         } else {
             false
         };
-        // Keep the old capture only when the launch has an ordinary report path. A destination that might carry
-        // its own reporter still needs a clean capture slot, since it could be an external conversation without one.
-        let clear_capture = named_start.is_some()
-            && executable_launch
-                .agent_selection()
-                .is_some_and(|selection| {
-                    let needs_clear = match selection.harness.named_conversation_capture() {
-                        NamedConversationCapture::Always => false,
-                        NamedConversationCapture::ExistingReporter
-                        | NamedConversationCapture::Never => true,
-                    };
-                    needs_clear
-                        || executable_launch.custom_reporting() == Some(false)
-                        || reporter_failed
-                        || self
-                            .seams
-                            .agent_hooks
-                            .silences(selection.harness.agent_kind())
-                });
+        // A fresh start always withdraws the old capture (R-XV9Y4): it names a
+        // transcript that does not exist (never saved, or removed after real
+        // turns), and the new run is a different conversation.
+        // Kept, it would let a later Restart check the same missing file and
+        // start over again, silently leaving behind whatever the new run did
+        // if its report never arrived (R-S249S wants Restart unavailable then).
+        // Cleared, Restart waits for the new run's own report.
+        //
+        // A named start keeps the old capture only when the launch has an
+        // ordinary report path. A destination that might carry its own
+        // reporter still needs a clean capture slot, since it could be an
+        // external conversation without one.
+        let clear_capture = phase == crate::agent_kind::LaunchPhase::Start
+            || (named_start.is_some()
+                && executable_launch
+                    .agent_selection()
+                    .is_some_and(|selection| {
+                        let needs_clear = match selection.harness.named_conversation_capture() {
+                            NamedConversationCapture::Always => false,
+                            NamedConversationCapture::ExistingReporter
+                            | NamedConversationCapture::Never => true,
+                        };
+                        needs_clear
+                            || executable_launch.custom_reporting() == Some(false)
+                            || reporter_failed
+                            || self
+                                .seams
+                                .agent_hooks
+                                .silences(selection.harness.agent_kind())
+                    }));
         let relaunch = tokio::spawn(async move {
             // The claim MOVES into the task with the work it protects.
             // Holding it in the caller instead would release it the moment
@@ -13070,9 +13083,10 @@ impl Supervisor {
                 .into());
             }
         };
-        // When a named restart withdraws the durable capture, give
-        // publication its own cleared mirror; late observers of the prior run
-        // must never be able to put the old conversation back into this cell.
+        // When a restart withdraws the durable capture (a fresh Claude start,
+        // or a named start), give publication its own cleared mirror; late
+        // observers of the prior run must never be able to put the old
+        // conversation back into this cell.
         let cleared_entry = clear_capture.then(|| SessionEntry {
             info: entry.info.clone(),
             terminal: entry.terminal.clone(),

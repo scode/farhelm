@@ -1,5 +1,5 @@
 //! Restart of a Claude session whose report named a transcript: the resume command when Claude saved the
-//! conversation, the start command when it saved nothing (R-KFY26).
+//! conversation, the start command when it saved nothing (R-KFY26), which also clears the capture (R-XV9Y4).
 //!
 //! Each test drives the public Restart path on a supervisor with real terminal hosts and reads the launch spec the
 //! supervisor published for the relaunched generation, which is what the launch shim would execute. The shim itself is
@@ -103,16 +103,25 @@ fn ran_start(spec: &LaunchSpec) -> bool {
     start
 }
 
-/// Create a Claude session whose old agent is alive (with `prompt` as its initial prompt, if any), record a capture
-/// of [`ID`] for it as `transcript` says, run the Restart `how` says, and return the spec the relaunched generation
-/// published, with the session's id.
-async fn restart_claude(
+/// A Claude session ready to be restarted: its old agent runs and its capture of [`ID`] is recorded.
+struct ClaudeSession {
+    sup: Arc<Supervisor>,
+    id: String,
+    /// Where the capture says Claude's transcript is (or would be).
+    transcript_path: std::path::PathBuf,
+    /// Set by the `restart_stopped` seam for [`Transcript::SavedWhileStopping`] when it ran with the old agent's process
+    /// already gone; false otherwise.
+    stopped: Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// Create a Claude session whose old agent is alive (with `prompt` as its initial prompt, if any) and record a capture
+/// of [`ID`] for it as `transcript` says, checking each fixture premise before any Restart runs.
+async fn claude_session(
     state: &StateDir,
     transcript: Transcript,
     launch: Launch,
-    how: How,
     prompt: Option<&str>,
-) -> (Arc<Supervisor>, String, LaunchSpec) {
+) -> ClaudeSession {
     let path = state.path().join("projects").join(format!("{ID}.jsonl"));
     std::fs::create_dir_all(path.parent().unwrap()).expect("the transcript's directory");
     match transcript {
@@ -209,11 +218,21 @@ async fn restart_claude(
         matches!(transcript, Transcript::Saved | Transcript::NotAFile),
         "the fixture premise: the transcript's state before the Restart"
     );
+    ClaudeSession {
+        sup,
+        id: created.id,
+        transcript_path: path,
+        stopped,
+    }
+}
 
+/// Run the Restart `how` says on `session`, whose launch was created from `launch`, and return its outcome unchecked.
+async fn restart(session: &ClaudeSession, launch: Launch, how: How) -> anyhow::Result<SessionInfo> {
+    let (sup, id) = (&session.sup, &session.id);
     match how {
-        How::Plain => sup.restart_session(&created.id, true, None, None).await,
+        How::Plain => sup.restart_session(id, true, None, None).await,
         How::With(replacement) => {
-            sup.restart_session(&created.id, true, Some(*replacement), None)
+            sup.restart_session(id, true, Some(*replacement), None)
                 .await
         }
         How::Named => {
@@ -225,7 +244,7 @@ async fn restart_claude(
                     .expect("the named resume argv"),
             };
             sup.restart_session_named(
-                &created.id,
+                id,
                 true,
                 Some(launch),
                 None,
@@ -236,30 +255,83 @@ async fn restart_claude(
             .await
         }
     }
-    .expect("the Restart");
+}
+
+/// Create the session [`claude_session`] describes, run the Restart `how` says, which must succeed, and return the spec
+/// the relaunched generation published, with the session's id.
+///
+/// For a plain Restart or Restart with that resumed, it also checks that the capture survived unchanged and Resume is
+/// still offered: the fresh-start clear (R-XV9Y4) must follow the check's "start" answer, never a Restart as such. A
+/// named Restart is left out, since its capture follows the named-start rules (R-K9YVJ, R-7ST9B).
+async fn restart_claude(
+    state: &StateDir,
+    transcript: Transcript,
+    launch: Launch,
+    how: How,
+    prompt: Option<&str>,
+) -> (Arc<Supervisor>, String, LaunchSpec) {
+    let session = claude_session(state, transcript, launch, prompt).await;
+    let named = matches!(how, How::Named);
+    let before = session
+        .sup
+        .store
+        .session(&session.id)
+        .await
+        .unwrap()
+        .unwrap();
+    restart(&session, launch, how).await.expect("the Restart");
     if transcript == Transcript::SavedWhileStopping {
         assert!(
-            stopped.load(std::sync::atomic::Ordering::SeqCst) && path.is_file(),
+            session.stopped.load(std::sync::atomic::Ordering::SeqCst)
+                && session.transcript_path.is_file(),
             "the fixture premise: the transcript was saved after the old agent's process was gone"
         );
     }
-    let generation = sup
+    let generation = session
+        .sup
         .store
-        .session(&created.id)
+        .session(&session.id)
         .await
         .unwrap()
         .unwrap()
         .generation;
     assert_eq!(generation, 1, "the Restart relaunched once");
-    let spec = spec_of(state, &created.id, generation);
-    (sup, created.id, spec)
+    let spec = spec_of(state, &session.id, generation);
+    if !named && !ran_start(&spec) {
+        let after = session
+            .sup
+            .store
+            .session(&session.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (&after.captured_conversation, &after.conversation_source),
+            (&before.captured_conversation, &before.conversation_source),
+            "{transcript:?}: a Restart that resumed keeps its capture"
+        );
+        assert_eq!(
+            session
+                .sup
+                .session_snapshot(&session.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .restart_offer,
+            RestartOffer::Resume,
+            "{transcript:?}: a Restart that resumed still offers Resume"
+        );
+    }
+    (session.sup, session.id, spec)
 }
 
 /// The bug this fixes: Claude reports its id at launch but saves nothing until the first prompt, so resuming before
 /// that fails with "No conversation found" and leaves an empty terminal. Specified, for a command launch and an agent
-/// launch: with the reported transcript missing, a plain Restart runs the session's start command, and the capture is
-/// kept, so Restart still offers Resume and checks again next time. The agent launch is created with an initial
-/// prompt, which the fresh start must not send again: a prompt is never stored, and a Restart passes none.
+/// launch: with the reported transcript missing, a plain Restart runs the session's start command and clears the
+/// capture (R-XV9Y4), so the session offers no Restart until the new run reports (R-S249S). A kept capture would let a
+/// new run that never reports be abandoned by the next Restart, which would find the same missing file and start over.
+/// The agent launch is created with an initial prompt, which the fresh start must not send again: a prompt is never
+/// stored, and a Restart passes none.
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_restart_before_claude_saved_anything_runs_the_start_command() {
     for (launch, prompt) in [(Launch::Command, None), (Launch::Agent, Some(PROMPT))] {
@@ -273,12 +345,19 @@ async fn a_restart_before_claude_saved_anything_runs_the_start_command() {
             spec.argv
         );
         let row = sup.store.session(&id).await.unwrap().unwrap();
-        assert!(
-            row.captured_conversation.as_deref().is_some_and(
-                |stored| stored.starts_with(farhelm_proto::conversation::CLAUDE_LOCATOR_PREFIX)
+        assert_eq!(
+            (
+                row.captured_conversation.as_deref(),
+                row.conversation_source.as_deref()
             ),
-            "{launch:?}: the capture is kept: {:?}",
-            row.captured_conversation
+            (None, None),
+            "{launch:?}: the fresh start clears the capture and its source"
+        );
+        let entry = sup.sessions.lock().await[&id].clone();
+        assert_eq!(
+            entry.run.capture.lock().unwrap().committed_conversation(),
+            None,
+            "{launch:?}: the published mirror is cleared too"
         );
         assert_eq!(
             sup.session_snapshot(&id)
@@ -286,14 +365,91 @@ async fn a_restart_before_claude_saved_anything_runs_the_start_command() {
                 .unwrap()
                 .unwrap()
                 .restart_offer,
-            RestartOffer::Resume,
+            RestartOffer::NotCaptured,
             "{launch:?}"
         );
     }
 }
 
+/// Clearing the capture is part of the relaunch, so a fresh start that fails before anything spawned must leave the
+/// session as it was rather than strand it without the Restart it had. Specified: with the transcript missing and the
+/// next launch spec's path occupied, a plain Restart fails at publication, and the stored capture, its source and
+/// ownership version, the in-memory mirror and the listed Resume offer all come back as they were. Once the obstruction
+/// is gone, the same Restart runs the start command and clears the capture, so the clear is undone only by the abort.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_fresh_start_that_fails_before_spawning_keeps_the_old_capture() {
+    let state = StateDir::new();
+    let session = claude_session(&state, Transcript::Missing, Launch::Command, None).await;
+    let (sup, id) = (&session.sup, &session.id);
+    let before = sup.store.session(id).await.unwrap().unwrap();
+    assert!(
+        before.captured_conversation.is_some(),
+        "the fixture premise: the session has a capture to keep"
+    );
+    // A launch-spec collision fails the relaunch after the generation transaction cleared the capture and before the
+    // new terminal can start: the definitive pre-spawn failure whose abort restores what the transaction cleared.
+    let obstruction = crate::launch::spec_path_for_launch(state.path(), id, before.generation + 1);
+    drop(std::fs::File::create_new(&obstruction).expect("occupy the next launch spec"));
+    let error = restart(&session, Launch::Command, How::Plain)
+        .await
+        .expect_err("the launch-spec collision aborts the Restart");
+    assert!(
+        format!("{error:#}").contains("publishing this restart's launch spec"),
+        "the failure comes from the definitive pre-spawn step: {error:#}"
+    );
+
+    let restored = sup.store.session(id).await.unwrap().unwrap();
+    assert_eq!(
+        restored.generation,
+        before.generation + 1,
+        "the generation was opened, so the capture was restored by the abort, not left untouched by a refusal"
+    );
+    assert_ne!(restored.outcome, LastOutcome::Launching);
+    assert_eq!(restored.captured_conversation, before.captured_conversation);
+    assert_eq!(restored.conversation_source, before.conversation_source);
+    assert_eq!(
+        restored.capture_ownership_version,
+        before.capture_ownership_version
+    );
+    let entry = sup.sessions.lock().await[id].clone();
+    assert_eq!(
+        entry.run.capture.lock().unwrap().committed_conversation(),
+        before.captured_conversation.as_deref(),
+        "the in-memory mirror is restored with the row"
+    );
+    let listed = crate::service::listing::list_all(sup)
+        .await
+        .expect("list after the failed Restart")
+        .sessions
+        .into_iter()
+        .find(|row| &row.id == id)
+        .expect("the failed Restart republishes the session");
+    assert_eq!(listed.restart_offer, RestartOffer::Resume);
+
+    std::fs::remove_file(&obstruction).expect("remove the deliberate collision");
+    restart(&session, Launch::Command, How::Plain)
+        .await
+        .expect("the Restart succeeds once the obstruction is gone");
+    let relaunched = sup.store.session(id).await.unwrap().unwrap();
+    assert_eq!(relaunched.generation, restored.generation + 1);
+    assert!(
+        ran_start(&spec_of(&state, id, relaunched.generation)),
+        "the retry starts fresh: the transcript is still missing"
+    );
+    assert_eq!(relaunched.captured_conversation, None);
+    assert_eq!(
+        sup.session_snapshot(id)
+            .await
+            .unwrap()
+            .unwrap()
+            .restart_offer,
+        RestartOffer::NotCaptured
+    );
+}
+
 /// A saved conversation must resume exactly as before; the check may only ever add a fresh start where resuming
-/// would have failed. Specified: with the transcript a regular file, the resume command of the reported id runs.
+/// would have failed. Specified: with the transcript a regular file, the resume command of the reported id runs, and
+/// the capture and the Resume offer stay (checked in [`restart_claude`]).
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_restart_after_claude_saved_its_conversation_resumes_it() {
     let state = StateDir::new();
@@ -321,7 +477,8 @@ async fn a_transcript_that_is_not_a_file_still_resumes() {
 
 /// The choice is made once the old agent has stopped, so a prompt Claude saved at the last moment is resumed rather
 /// than lost to a check made too early. Specified: with the transcript missing when the Restart begins and written
-/// only once the old agent is gone (before the check), the resume command runs.
+/// only once the old agent is gone (before the check), the resume command runs, and the capture and the Resume offer
+/// stay (checked in [`restart_claude`]).
 #[farhelm_testtrace::test(flavor = "multi_thread")]
 async fn a_transcript_saved_while_the_old_agent_stops_is_resumed() {
     let state = StateDir::new();
