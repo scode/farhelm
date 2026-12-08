@@ -87,7 +87,7 @@ the test in R-8E0C9.
 - R-DK175: Closing something the user opened returns focus to where it was before it opened, on every platform, also
   when the button that opened it never held focus.
 - R-KR9GC: Inside a dialog or menu focus stays inside; when the focused control goes, focus moves to the closest
-  remaining control there, never out.
+  remaining control there (or one the action that removed it names, R-RW94D), never out.
 - R-2805S: Nothing closes a dialog, menu, popup list or confirmation it did not open, except when the thing it is about
   is gone, an anchored question's anchor goes, or the connection to the helm resets (one Settings Save exception in
   detail).

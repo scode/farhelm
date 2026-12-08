@@ -38,7 +38,7 @@ terminal-core part.
 - R-Y78T9: With only the launcher open, the chord applies the template to its draft and leaves Launch to the user;
   presses apply in order (refusals and busy states in detail).
 - R-ESBSE: Applying by shortcut to the open launcher leaves focus and search text alone while the focused control
-  survives; when the edits remove it, focus returns to the launcher's search (known gap).
+  survives; when the edits remove it, focus returns to the launcher's search.
 
 **What a quick launch does**
 
@@ -237,13 +237,12 @@ review
 
 Applying a template by shortcut to an open launcher leaves focus and the search text alone while the focused control
 survives the edits. When the edits remove the focused control (a launcher question the template clears, say), focus
-returns to the launcher's search, so typing continues there; it never leaves the launcher.
-
-Known gap: the launcher leaves a removed control's focus to the general recovery inside a dialog (R-KR9GC), which moves
-it to the closest remaining launcher control rather than the search.
+returns to the launcher's search, so typing continues there, unless the user pressed a key or clicked first (R-8E0C9);
+it never leaves the launcher.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_shortcut_clearing_the_yolo_question_keeps_focus_and_selection,
+test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_shortcut_removing_the_focused_control_moves_focus_to_the_search,
 review
 
 ### R-JAC03: Where a direct quick launch goes

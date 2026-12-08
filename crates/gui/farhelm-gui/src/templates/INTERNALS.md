@@ -83,7 +83,7 @@ in the root parts `templates` and `templates-quick-launch`.
   the catalog read waits in order, or is dropped if Launch sends first.
 - R-QWG1W: A taken `tl:` row in the composer search is one batch, keeping the launch kind unless the template sets one.
 - R-VYHXV: Applying a batch by shortcut leaves focus where it is; when the batch's edits remove the focused control,
-  focus goes to the launcher's search (known gap).
+  focus goes to the launcher's search.
 - R-MC5FK: While the launcher's YOLO question's host write is out, a template press changes nothing.
 - R-B589R: While Save as template is open, shortcuts and template picks change nothing, waiting presses are dropped and
   the prefix arms nothing; during a launch a press is taken without effect (details in detail).
@@ -411,12 +411,12 @@ enforced_by: review
 ### R-VYHXV: Applying a batch leaves focus where it is
 
 Beyond R-ESBSE: a batch applied by shortcut leaves focus where it is. When the batch's edits remove the focused control,
-focus goes to the launcher's search.
+focus goes to the launcher's search. A key or click between the press that asked for the batch and the frame that draws
+its edits, including while the batch waits for the catalog, means the user moved on (R-8E0C9), and focus then stays
+where the general recovery puts it, the closest remaining control (R-KR9GC).
 
-Known gap: a removed control's focus goes to the focus coordinator's recovery, the closest remaining launcher control,
-and not to the search.
-
-enforced_by: test:dispatch_tests.rs::a_shortcut_clearing_the_yolo_question_keeps_focus_and_selection, review
+enforced_by: test:dispatch_tests.rs::a_shortcut_clearing_the_yolo_question_keeps_focus_and_selection,
+test:dispatch_tests.rs::a_shortcut_removing_the_focused_control_moves_focus_to_the_search, review
 
 ### R-MC5FK: No template press during the YOLO host write
 

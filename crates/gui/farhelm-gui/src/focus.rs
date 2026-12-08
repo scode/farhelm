@@ -55,6 +55,14 @@
 //!   opening), and so do a layer that took focus closing with focus returned, and the user moving on since its mark.
 //!   A dialog closed before its first frame (a reset before the next draw) returns no focus and keeps the move,
 //!   harmlessly: its target belonged to that dialog and is never drawn elsewhere, so the later judgement refuses it.
+//! - **Where recovery goes for one frame.** An action that may remove the control holding focus, in a dialog whose rule
+//!   sends focus somewhere other than the closest remaining control, states that from the action with
+//!   [`recover_in_layer_to`]: the launcher's template shortcuts send it to the search box (R-RW94D). Whether the
+//!   control survived is known only once the next frame is drawn, so the coordinator keeps the preference for that one
+//!   frame: the root view's element arms it while the frame is prepared and queues its end with `window.defer`
+//!   ([`arm_preferred`]), and the recovery GPUI runs in that frame's focus phase, when the frame no longer draws the
+//!   focused control, goes to the preferred target if the user has not moved on. The same moves that drop the pending
+//!   move drop it, so area code never waits on a frame for this either.
 //! - **Which press focuses an element.** Every focusable element is tracked through [`track`], which suppresses GPUI's
 //!   own focus-on-press (GPUI focuses any tracked element on a press of any mouse button, a move no lint could see)
 //!   and applies the coordinator's rule instead: on Linux a click focuses the control it lands on; on macOS it does
@@ -393,6 +401,11 @@ pub struct WindowFocus {
     /// draw) returns no focus and keeps it, harmlessly: its target belonged to that dialog and is never drawn
     /// elsewhere, so a later judgement refuses it or it never fires.
     pending: Option<Pending>,
+    /// Where recovery goes in the next frame instead of the closest remaining control, as [`recover_in_layer_to`] asked
+    /// ([`Preferred`]). One per window, as [`Self::pending`] is: a newer call replaces it, [`apply`] drops it with
+    /// every focus move but recovery, [`return_to`] when a layer closes, and the end of the frame it speaks for drops
+    /// it whether or not recovery ran then ([`arm_preferred`]).
+    preferred: Option<Preferred>,
 }
 
 /// The pointer's focus move can reach GPUI's key dispatch before the drawn highlight reaches the window.
@@ -408,6 +421,19 @@ struct Pending {
     target: WeakFocusHandle,
     /// The mark of the user's action the move answers: still checked when the move is made.
     chosen: Mark,
+}
+
+/// A [`recover_in_layer_to`] preference: should the control holding focus vanish in the next frame, recovery inside
+/// `layer` goes to `target` rather than to the closest remaining control. Weak, as [`Pending`] is.
+struct Preferred {
+    target: WeakFocusHandle,
+    /// The topmost layer's container when the preference was asked for: a recovery in any other layer ignores it.
+    layer: WeakFocusHandle,
+    /// The mark of the user's action that asked for it: a key or click since leaves recovery its own choice (R-8E0C9).
+    chosen: Mark,
+    /// Whether the frame it speaks for is being drawn: set while that frame is prepared, which also queues the
+    /// preference's end once that frame is done ([`arm_preferred`]).
+    drawing: bool,
 }
 
 /// One recorded control: its handle, where it was last drawn, its kind, and the scroll regions around it then.
@@ -479,6 +505,7 @@ pub fn attach<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> Attachmen
         activity_waiter: None,
         pointer_landing: None,
         pending: None,
+        preferred: None,
     });
     let id = window.window_handle().window_id();
     if let Some(windows) = installed_mut::<Windows>(cx) {
@@ -611,6 +638,87 @@ pub fn focus_in_layer(target: &FocusHandle, chosen: &Mark, window: &mut Window, 
         }
         InLayer::Refuse => {}
     }
+}
+
+/// Should the user's action just handled remove the control holding focus inside the topmost layer, focus goes to
+/// `target` rather than to the closest remaining control (R-KR9GC's general recovery): the launcher's template shortcut
+/// whose edits retire the focused control sends focus to the launcher's search box this way.
+///
+/// Whether the focused control survives the action is known only once the next frame has drawn its result, and waiting
+/// for a frame is the coordinator's job (R-RW94D), so the caller only states the preference from its action. The
+/// coordinator applies it in its own recovery, in the focus phase of the next frame, when that frame no longer draws
+/// the focused control, if the topmost layer is still the one asked in, `target` is drawn inside it, and the user has
+/// not moved on since `chosen` (R-8E0C9: a key or click before that frame leaves recovery's choice). A focused control
+/// that survives the frame keeps focus, and the preference ends with the frame either way, so a control removed by a
+/// later frame recovers to the closest one as usual. Any other focus move drops it before then, as it drops a pending
+/// [`focus_in_layer`] move, and so does a layer closing. One per window: a newer call replaces it. It does nothing
+/// while no layer holds focus or focus is outside the topmost one, which has nothing to recover inside.
+pub fn recover_in_layer_to(target: &FocusHandle, chosen: &Mark, window: &mut Window, cx: &mut App) {
+    let Some(state) = state(window, cx) else {
+        return;
+    };
+    if has_moved_on(chosen, cx) {
+        return;
+    }
+    let Some(layer) = layers::top_container(window, cx) else {
+        return;
+    };
+    if !layer.contains_focused(window, cx) {
+        return;
+    }
+    state.update(cx, |state, _| {
+        state.preferred = Some(Preferred {
+            target: target.downgrade(),
+            layer: layer.downgrade(),
+            chosen: *chosen,
+            drawing: false,
+        });
+    });
+}
+
+/// While a frame is prepared: a [`recover_in_layer_to`] preference asked for since the last frame speaks for this one.
+/// Its end is queued to run once this frame is drawn, which is after the frame's focus phase has run any recovery
+/// ([`recover`]), so the preference never outlives the frame it speaks for. The root view's element calls this on every
+/// frame ([`root`]).
+fn arm_preferred(window: &mut Window, cx: &mut App) {
+    let Some(state) = state(window, cx) else {
+        return;
+    };
+    let armed = state.update(cx, |state, _| match &mut state.preferred {
+        Some(preferred) if !preferred.drawing => {
+            preferred.drawing = true;
+            true
+        }
+        _ => false,
+    });
+    if armed {
+        window.defer(cx, |window, cx| {
+            if let Some(state) = self::state(window, cx) {
+                // Only the preference this frame spoke for: a newer call since is not drawing yet.
+                state.update(cx, |state, _| {
+                    state.preferred.take_if(|preferred| preferred.drawing);
+                });
+            }
+        });
+    }
+}
+
+/// The [`recover_in_layer_to`] target recovery inside `container` goes to, if the preference speaks for the frame
+/// being finished and still holds: asked in `container`, `target` drawn inside it in that frame, and the user not moved
+/// on. Taken either way while the frame is being drawn: one recovery answers it.
+fn preferred_target(container: &FocusHandle, window: &Window, cx: &mut App) -> Option<FocusHandle> {
+    let state = state(window, cx)?;
+    let preferred = state.update(cx, |state, _| {
+        state.preferred.take_if(|preferred| preferred.drawing)
+    })?;
+    if has_moved_on(&preferred.chosen, cx) || preferred.layer.upgrade().as_ref() != Some(container)
+    {
+        return None;
+    }
+    preferred
+        .target
+        .upgrade()
+        .filter(|target| container.contains(target, window))
 }
 
 /// Focus the caller's return target after closing an editor. Use the mark
@@ -841,6 +949,7 @@ pub fn root(element: Div, attachment: &Attachment) -> Div {
                 |_, window, cx| {
                     let frame_focus = window.focused(cx);
                     window.defer(cx, move |window, cx| settle_home(frame_focus, window, cx));
+                    arm_preferred(window, cx);
                 },
                 |_, _, window, _| {
                     window.on_mouse_event(|_: &MouseDownEvent, phase, window, cx| {
@@ -1324,18 +1433,20 @@ fn scroll_into_view(
 /// The one focus move the coordinator makes, in one of four forms.
 enum Move<'a> {
     To(&'a FocusHandle),
-    /// A move to the handle that [`recover`] chose, the one move that keeps a pending [`focus_in_layer`] move: when the
-    /// control holding focus vanishes in the same frame that draws the pending move's target (an action that replaces
-    /// the control it was pressed on, or an inline question taking the place of the button that asked it), focus is
-    /// recovered inside the layer before the pending move runs, and that recovery must not cancel it.
+    /// A move to the handle that [`recover`] chose (the closest remaining control, or a [`recover_in_layer_to`]
+    /// target), the one move that keeps a pending [`focus_in_layer`] move: when the control holding focus vanishes in
+    /// the same frame that draws the pending move's target (an action that replaces the control it was pressed on, or
+    /// an inline question taking the place of the button that asked it), focus is recovered inside the layer before the
+    /// pending move runs, and that recovery must not cancel it.
     Recover(&'a FocusHandle),
     Next,
     Previous,
 }
 
 /// Every focus move in the GUI crates goes through here, and every one of them but a [`Move::Recover`] drops the
-/// pending [`focus_in_layer`] move: a newer move replaces it, and a layer opening above is such a move too. A layer
-/// that took focus closing drops it in [`return_to`] when focus is returned, whichever way it goes back.
+/// pending [`focus_in_layer`] move and the [`recover_in_layer_to`] preference: a newer move replaces them, and a layer
+/// opening above is such a move too. A layer that took focus closing drops them in [`return_to`] when focus is
+/// returned, whichever way it goes back.
 #[allow(
     clippy::disallowed_methods,
     reason = "the focus coordinator is the one owner of focus moves"
@@ -1346,6 +1457,7 @@ fn apply(target: Move, window: &mut Window, cx: &mut App) {
     {
         state.update(cx, |state, _| {
             state.pending = None;
+            state.preferred = None;
             state.pointer_landing = None;
         });
     }
@@ -1729,8 +1841,12 @@ pub(crate) fn return_to(
     note_closing(held_only, window, cx);
     // A layer closing with focus returned ends any pending move made in it, also when focus returns through recovery
     // below, which would keep it.
+    // So does it end a recovery preference asked in it: recovery after the close is in the layer below.
     if let Some(state) = state(window, cx) {
-        state.update(cx, |state, _| state.pending = None);
+        state.update(cx, |state, _| {
+            state.pending = None;
+            state.preferred = None;
+        });
     }
     let opener = opener.and_then(WeakFocusHandle::upgrade);
     let (named, undrawn) = match target {
@@ -1794,13 +1910,16 @@ pub(crate) fn return_to(
 /// Nothing holds focus (its holder disappeared, or a layer closed and its opener is gone): focus stays inside the
 /// topmost layer if one is open, and otherwise goes home. Inside a layer it moves to the closest remaining control
 /// (R-KR9GC), and to the layer itself only when no control is left; never to the page or a
-/// terminal behind it.
+/// terminal behind it. In the frame a [`recover_in_layer_to`] preference speaks for, it goes to that preference's
+/// target instead, when the preference still holds.
 ///
 /// It scrolls nothing into view itself, because a press on the page's empty space recovers too and a pointer press
 /// never scrolls; the keyboard and app paths that recover call [`reveal_focused`] afterwards.
 fn recover(window: &mut Window, cx: &mut App) {
     if let Some(container) = layers::top_container(window, cx) {
-        let target = closest_control(&container, window, cx).unwrap_or(container);
+        let target = preferred_target(&container, window, cx)
+            .or_else(|| closest_control(&container, window, cx))
+            .unwrap_or(container);
         apply(Move::Recover(&target), window, cx);
     } else if let Some(resting) = resting_place(window, cx) {
         apply(Move::Recover(&resting), window, cx);

@@ -175,6 +175,20 @@ pub(crate) fn shown_name_focus_and_selection(cx: &mut VisualTestContext) -> (boo
     })
 }
 
+/// Whether the shown launcher's search box holds focus, and the text it holds, found as [`shown_draft`] finds the
+/// launcher. [`search_focused`] and [`search_text`] cannot answer for a launcher a quick launch revealed, which the
+/// test global they read never records.
+pub(crate) fn shown_search_focus_and_text(cx: &mut VisualTestContext) -> (bool, String) {
+    cx.update(|window, cx| {
+        let launcher = super::entry::open_launcher(window, cx).expect("a launcher is shown");
+        let search = &launcher.read(cx).search;
+        (
+            search.focus_handle(cx).is_focused(window),
+            search.text(cx).to_string(),
+        )
+    })
+}
+
 /// The open launcher's draft.
 pub(crate) fn draft(cx: &mut VisualTestContext) -> LaunchDraft {
     read(cx, |launcher, _, _| launcher.draft.clone())
