@@ -32,3 +32,10 @@ nothing here is a current rule.
   NULL signed `position` since schema 74; source: I0564.1
 - undated (R-9J9CJ): helm schema 87 added session groups; source: I0565.1
 - undated (R-M52H9): helm schema 105 added `session_blocked`; source: I0563.1
+
+## Decisions
+
+- 2026-12-08 (R-QFDQ8): the maintainer decided that the terminal clearing path may read an input frame's tag and mouse
+  fields while the relay forwards it unchanged, settling the open question between I0563.7 (the terminal path reads only
+  a frame's tag and mouse fields) and I0301.1 (the helm relays an attachment's messages without reading them); source:
+  maintainer decision 2026-12-08

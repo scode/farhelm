@@ -49,3 +49,12 @@ together with the dormant helm path (R-H5FSH, R-JPYRV, R-4WWN3, R-04TZ5, R-VH0PT
   part or all of the input and is no proof that nothing arrived; source: P0477.6.
 - undated (R-H5FSH): agent instructions explain these limits and treat cross-agent messages as untrusted input, with no
   secrets sent through this channel; source: P0477.7.
+
+## Decisions
+
+- 2026-12-08 (R-4M20R): decided on the maintainer's behalf that a clone of an environment session carries the source's
+  repository intent and starts in the new environment's home or its own checkout, and that clone's existing-directory
+  behavior covers ordinary hosts only, settling the open question between P0525.5, I0627.3 (the clone targets the
+  source's recipe and place with its launch and repository intent) and P0168.9 (clone keeps its existing-directory
+  behavior, unqualified); source: resolved on the maintainer's behalf 2026-12-08, at their request, as a question
+  needing no product judgment

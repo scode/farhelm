@@ -123,8 +123,8 @@ itself in the session-list part.
 - R-S21X7: Hovering a working row or focusing its identity button opens the shared progress card; before step data, the
   row shares the button's plain tooltip.
 - R-AYWDD: A connection interruption during setup, update or uninstall does not replace its progress row with a problem.
-- R-JPHQX: Problem rows offer Details for a fixed set of host conditions (list in detail); whether an environment host's
-  further own problems are problem rows too is undecided (open question).
+- R-JPHQX: Problem rows offer Details for a fixed set of host conditions, an environment host's own trouble included
+  (list in detail); an environment being destroyed is a working Deleting row.
 - R-9Z36J: Connecting, connected current, usable newer-build and ordinarily suspended environment hosts need no row
   absent other warnings; a host leaves when it clears.
 - R-QSNZS: Details, or a press on a row outside its button, shows Hosts with that host's row in view and its menu toggle
@@ -157,8 +157,7 @@ itself in the session-list part.
 - R-Y6P3D: The attention list's close control dismisses only optional Update rows; required updates, problems and
   working hosts cannot be dismissed.
 - R-M8TK3: Dismissal keeps rail badges, ends when a host outside the dismissed set gains an update, and is in-memory
-  only, so restarts and resets bring reminders back; whether a helm build change also ends it is undecided (open
-  question).
+  only, so restarts and resets bring reminders back; it does not track the helm's build.
 
 ## Rules
 
@@ -624,17 +623,13 @@ test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::rows_group_prob
 
 Problem rows offer **Details**. The problem conditions are: Unreachable (worded **Unreachable, retrying**), Identity
 mismatch, Identity unverified, Duplicate, Retired, Unrecognized, a protocol skew without an available Update or with the
-host's higher protocol, an environment resume or tunnel failure, and an unacknowledged setup or Update warning, which
-reads **Setup or update needs attention**. A protocol skew whose required Update is on offer is an Update row (R-X9NQB),
-not a problem.
+host's higher protocol, an environment host's own trouble (**Resume failed**, **Stopped**, **Deleting failed**,
+**Credentials not delivered**, **Tunnels failed**), and an unacknowledged setup or Update warning, which reads **Setup
+or update needs attention**. A protocol skew whose required Update is on offer is an Update row (R-X9NQB), not a
+problem. An environment being destroyed is a working **Deleting** row, with no button (R-EQYJ5).
 
-open-question: I0786.4 says a sandbox or container host's own problems "(a failed resume, a stopped or failed-to-delete
-environment, undelivered credentials, failed tunnels) and its deletion as work going on are not classified yet"; P0300.1
-(this rule) names only "a environment resume or tunnel failure". The code today shows all of them (`classify` and
-`problem_words` in `crates/gui/farhelm-gui/src/session_list/attention.rs`). Whether the conditions beyond this list and
-R-4S0RT are attention rows is for the maintainer. Other side: R-EQYJ5. Old precedence, not a resolution: under I0001.2
-(now R-STXSN) the product spec governs observable behavior, and P0300.1 names no environment condition beyond resume and
-tunnel failures; neither old text makes the further conditions the code shows problem rows.
+Why: a sandbox or container a session owns has no avatar in the host rail, so the attention list is the main place its
+own trouble shows.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::each_problem_has_its_words_and_healthy_hosts_have_none,
@@ -774,18 +769,10 @@ test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::dismissal_hides
 
 ### R-M8TK3: How long a dismissal lasts
 
-Common ground: the dismissal leaves the rail badges in place and hides the dismissed optional reminders; a host outside
-the dismissed update set gaining an update ends it. It lives only in interface memory, so a restart, or a reset after a
-lost connection, shows optional reminders again.
-
-open-question: P0303.2 says the dismissal "hides those reminders until a host outside the dismissed update set gains an
-update or the helm build changes". I0787.3 (R-936S3) says "until a host outside the set that had an update at the
-dismissal gains one ... It belongs to the UI session, so a reset shows the reminders again", with no helm-build
-condition. The code today has no helm-build condition: the UI channel reports no helm build, so a dismissal lasts its UI
-session, and a helm restarted on another build starts a new UI session anyway (the module docs of
-`crates/gui/farhelm-gui/src/session_list/attention.rs`). Does a helm build change end a dismissal within one UI session?
-The other side is R-936S3. Old precedence, not a resolution: under I0001.2 (now R-STXSN) the product spec governs
-observable behavior, which favours P0303.2's side (a helm build change ends the dismissal).
+The dismissal leaves the rail badges in place and hides the dismissed optional reminders; a host outside the dismissed
+update set gaining an update ends it. It lives only in interface memory, so a restart, or a reset after a lost
+connection, shows optional reminders again. The helm's build is not tracked: a helm restarted on another build starts a
+new UI session, which shows the reminders again.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::dismissal_hides_optional_rows_until_another_host_gains_an_update,

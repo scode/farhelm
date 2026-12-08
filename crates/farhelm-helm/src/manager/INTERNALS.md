@@ -86,8 +86,8 @@ refreshed, and the reconnection trail in the helm's log. The registry's tables l
 - R-7TRZ7: A hint stays pending until a refresh that started after it completes; while one is pending, a refresh the
   helm discarded because one of its own seeded writes overtook it is retried as soon as the gap allows, not left to the
   poll.
-- R-9HWHF: The 30-second backstop poll keeps its changed-only rule and covers only changes no hint reports, which are
-  bugs (hints are owed, not dropped: R-B18YY).
+- R-9HWHF: The 30-second backstop poll keeps its changed-only rule and covers changes no hint reports, which are bugs
+  (hints are owed, not dropped: R-B18YY), and a hint held owed behind a saturated connection (accepted gap, R-B18YY).
 - R-611TM: A refresh that fails while a hint is pending retries after 3 seconds, a waiting session's ntfy alert gets a
   refresh at its deadline (R-49RWM), and enabling waiting alerts refreshes every host at once (R-KBGC5).
 - R-68S0P: A supervisor that stays connected but stops answering is caught only when a refresh runs: up to about a
@@ -350,7 +350,8 @@ test:crates/farhelm-helm/src/manager.rs::a_host_that_stops_answering_its_list_is
 
 The helm refreshes on each supervisor change hint (R-ZHA8A), so multi-host aggregation does not leave the visible list
 staler than the supervisor's own reports. A refresh that failed while a hint waited is retried after 3 seconds
-(R-611TM).
+(R-611TM). The list is only as current as the hints that reach the helm: a hint held owed behind a saturated connection
+leaves it to the backstop poll (R-9HWHF).
 
 enforced_by: test:crates/farhelm-helm/src/manager.rs::a_hint_refreshes_at_once_and_always_raises_a_feed_event, review
 
@@ -383,14 +384,19 @@ test:crates/farhelm-helm/src/manager.rs::a_hint_sent_during_the_handshake_is_sti
 
 ### R-9HWHF: The backstop poll
 
-The poll raises an event only when something changed. Since hints are retried rather than dropped (R-B18YY), it covers
-only a change no hint reports.
+The poll raises an event only when something changed. Since hints are retried rather than dropped (R-B18YY), it covers a
+change no hint reports, and one case that is not a bug: a hint that terminal output keeps owed on a saturated
+connection, where this poll is what brings the list up to date, up to about 30 seconds late (R-B18YY's accepted gap).
 
 enforced_by: test:crates/farhelm-helm/src/manager.rs::a_periodic_refresh_replaces_the_cached_list_wholesale, review
 
 ### R-611TM: Refreshes with their own schedule
 
 Turning waiting alerts on refreshes every host at once so the waiting baseline is taken right away.
+
+A waiting spell's deadline refresh starts only once a listing has read the session waiting, so it does not shorten the
+lag of a hint held owed behind a saturated connection (R-B18YY's accepted gap): the alert is late by as much as the
+list.
 
 enforced_by: test:crates/farhelm-helm/src/manager.rs::a_failed_refresh_with_a_hint_pending_is_retried_soon,
 test:crates/farhelm-helm/src/manager.rs::a_waiting_spell_gets_a_refresh_at_its_alert_deadline,

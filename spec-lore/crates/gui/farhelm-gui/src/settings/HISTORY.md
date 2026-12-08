@@ -6,3 +6,11 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 - 2026-11-15 (R-R2Y93): decided that a successful Tensorlake key Test reads nothing, whether the list was healthy or
   failed; source: I0684.10
+
+## Decisions
+
+- 2026-12-08 (R-8WHZV): decided that a trust or hint-dismissal save made while another preference save is in flight is
+  refused with a "try again" reason, and that only the stored dismissal shows, settling the open question between
+  I0382.6 (trust saves through the configuration ordering funnel, dismissal through the per-field preference queue with
+  a pending dismissal shown) and the code's one operation key; source: resolved on the maintainer's behalf 2026-12-08,
+  at their request, as a question needing no product judgment

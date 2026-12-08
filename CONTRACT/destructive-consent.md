@@ -18,8 +18,9 @@ bulk bar and marks in the session-list part.
 - R-MSEN9: A destructive confirmation authorizes only what the prompt on screen at the click said; a skipped prompt
   authorizes only the state the screen showed (exception: R-A4QZ1).
 - R-9BG71: Destructive requests carry the shown state as a precondition; the supervisor refuses when the session has
-  more alive than that (cases and the Restart exception in detail).
-- R-T55JR: A destructive prompt names the processes that are still running and says which ones the action would stop.
+  more alive than that (cases, the Restart exception and tab Close's exemption in detail).
+- R-T55JR: A destructive prompt names the processes that are still running and says which ones the action would stop; a
+  tab Close's question names the shell and everything it started as a whole.
 - R-SBZ3E: A consent refusal deletes, replaces or stops nothing (a Replace's new session already exists), opens no
   prompt by itself, and the next attempt asks afresh from the current state (or skips again while Skip session
   confirmations is on).
@@ -65,12 +66,13 @@ bulk bar and marks in the session-list part.
 
 ### R-MSEN9: Consent covers only what the prompt said
 
-This covers every destructive confirmation: Stop, Delete, Restart, Restart with, Replace and Replace with, and permanent
-deletion in the archived-checkout trash, whose answer applies only to the hosts and checkouts it was asked about. It
-includes a prompt that rewords itself while it is open because the session changed underneath it: the answer applies to
-the wording on screen at the click, never to a state the user was not shown. When Skip session confirmations skips a
-prompt, the click authorizes only the state the screen showed, under the same guards (R-9BG71). R-A4QZ1 is the one
-exception.
+This covers every destructive confirmation: Stop, Delete, Restart, Restart with, Replace and Replace with, a terminal
+tab's Close, and permanent deletion in the archived-checkout trash, whose answer applies only to the hosts and checkouts
+it was asked about. A tab Close applies only to the tab its question named, or with the question skipped, to the tab on
+screen at the click (R-453WA, R-M0DN7). It includes a prompt that rewords itself while it is open because the session
+changed underneath it: the answer applies to the wording on screen at the click, never to a state the user was not
+shown. When Skip session confirmations skips a prompt, the click authorizes only the state the screen showed, under the
+same guards (R-9BG71). R-A4QZ1 is the one exception.
 
 enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_confirmation_acts_only_on_what_it_showed,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_batch_acts_only_on_the_marks_shown,
@@ -92,6 +94,10 @@ the session has more alive than that:
 
 Exception: as for a Restart with no prompt, an idle, waiting or unknown agent is still stopped unasked (R-ZHVGQ).
 
+A tab Close carries no such liveness precondition: its question says that closing kills the terminal's shell and every
+process it started, so the answer covers whatever runs in that tab at the click. What it must match is the tab
+(R-MSEN9).
+
 Why: these races are reachable in ordinary use because the command line and agents act on sessions while a GUI is open.
 
 enforced_by:
@@ -103,6 +109,9 @@ test:crates/farhelm/tests/e2e/restart_with_resume.rs::restarting_a_working_sessi
 review
 
 ### R-T55JR: A destructive prompt says what it would stop
+
+A tab Close's question names the terminal's shell and every process it started as a whole, not each program running in
+the tab (R-9BG71).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/stop.rs::the_consequence_names_the_agent_only_while_it_lives_and_counts_the_tabs,

@@ -470,8 +470,8 @@ test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::skipped_confirmation
 
 Split menus follow the app's shared keyboard rules: mouse or pen movement focuses the hovered choice without scrolling,
 arrows and Home/End move between choices, and only the focused enabled choice has the highlight fill. Leaving the menu
-keeps that focus. Escape or Tab closes the menu and returns focus to its caret. Cancelling Restart with returns to that
-persistent caret.
+keeps that focus. Escape or Tab closes the menu and returns focus to where it was before the menu opened (R-DK175), to
+the caret only if it held focus then; cancelling Restart with returns focus the same way. R-DK175's known gap applies.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_caret_menu_walks_its_choices_and_escape_or_tab_returns_to_the_caret,

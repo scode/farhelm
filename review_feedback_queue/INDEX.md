@@ -221,9 +221,9 @@ consequences.
 - [`trailing-claude-refused-start-command-restart-untested.md`](trailing-claude-refused-start-command-restart-untested.md)
   — Test gap: nothing pins that a Claude Restart still resumes when the stored start command fails this build's checks.
 
-- [`trailing-ntfy-disclosure-omits-blocked-reason.md`](trailing-ntfy-disclosure-omits-blocked-reason.md) — the spec's
-  outbound-network and non-goal rules (R-TJ3KT, R-B9WN9) say ntfy carries only waiting alerts with titles and host
-  names; blocked alerts also send the agent's free-text reason. R-TJ3KT's `open-question:` names this item.
+- [`trailing-ntfy-disclosure-omits-blocked-reason.md`](trailing-ntfy-disclosure-omits-blocked-reason.md) — Settings'
+  Notifications intro and the website's security and session-list pages say ntfy alerts carry only titles and host
+  names; blocked alerts also send the agent's free-text reason (R-TJ3KT's known gap).
 
 - [`trailing-blocked-alert-master-switch-untested.md`](trailing-blocked-alert-master-switch-untested.md) — Test gap:
   nothing pins that a blocked-agent ntfy alert needs ntfy alerts switched on, or that it does not depend on the waiting

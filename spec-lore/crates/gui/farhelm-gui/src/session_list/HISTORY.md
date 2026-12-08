@@ -13,3 +13,29 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   `crates/gui/farhelm-gui/src/trash.rs`: no recheck after any failed trash read; source: I0423.2
 - 2026-11-15 (R-RN38S): decided and recorded at `TrashButton::deleted`: a trash delete the helm answers with a host
   timeout (504) is followed by no read; source: I0424.7
+
+## Decisions
+
+- 2026-12-08 (R-EQYJ5, R-JPHQX): decided that a sandbox's or container's failed resume, stopped or failed-to-delete
+  environment, undelivered credentials and failed tunnels are attention problem rows and its deletion a working Deleting
+  row, as the code shows, settling the open question between P0300.1 (resume and tunnel failures only) and I0786.4 (the
+  further conditions not classified yet); source: resolved on the maintainer's behalf 2026-12-08, at their request, as a
+  question needing no product judgment
+- 2026-12-08 (R-936S3, R-M8TK3): decided that an update-reminder dismissal does not track the helm's build, since a helm
+  on another build starts a new UI session anyway, settling the open question between P0303.2 (a helm build change ends
+  it) and I0787.3 (no helm-build condition); source: resolved on the maintainer's behalf 2026-12-08, at their request,
+  as a question needing no product judgment
+- 2026-12-08 (R-63DS4, R-HHXP7): decided that a failed trash read does not end the rechecks of a removing host, which go
+  on every few seconds until a listing reports completion, settling the open question between P0197.2 (rechecks until
+  completion) and I0423.2 (a failed read pauses them); this reverses the 2026-11-15 coordinator decision above, and the
+  code still pauses after a failed read; source: resolved on the maintainer's behalf 2026-12-08, at their request, as a
+  question needing no product judgment
+- 2026-12-08 (R-MM3BQ, R-Z7E2H): decided that the archive cue's row outline flying into the trash stays the intended
+  cue, with the wiggle alone an unfinished step, settling the open question between P0198.1 (the outline flies, then the
+  can wiggles) and I0424.15 (the flight not built yet); the code plays only the wiggle until an overlay above the
+  sidebar exists, and no code change is asked for now; source: resolved on the maintainer's behalf 2026-12-08, at their
+  request, as a question needing no product judgment
+- 2026-12-08 (R-WA74T, R-FPE95, R-H5R6G): decided that the session list builds only the rows in view and a few beyond,
+  with every row reachable by scrolling, so assistive technology and the test bridge see only those rows, settling the
+  open question between P0285.1 (the client renders the whole list) and I0086.1, I0086.3 (virtualized rows); source:
+  resolved on the maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment

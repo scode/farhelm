@@ -173,8 +173,8 @@ bound, counted from the handler's start.
 - R-H5QMQ: `POST /api/hosts/probe` accepts `tensorlake` and `tensorlake-host` targets, which refuse remote path
   overrides and `new_entry`.
 - R-E9DEE: A Tensorlake probe checks key, recipe and alias locally and freezes recipe, size and sandbox name in a
-  bounded one-use plan, with no API call; whether an explicit Add probe may generate Farhelm's SSH key, or only a
-  request in Settings, is undecided (open question).
+  bounded one-use plan, with no API call; it may create Farhelm's SSH key when missing, under R-XJC7V's condition that
+  the UI says so.
 - R-BQNDA: The `tensorlake-provisionable` reply carries the confirmation and the step descriptions later used for
   progress.
 - R-DMA03: Confirming writes the host row before any billed work, then uses the host provisioning lock and the
@@ -402,17 +402,14 @@ review
 
 ### R-E9DEE: What a probe does
 
-Common ground: a probe checks the saved API key, the recipe and the alias locally, and freezes the recipe definition,
-size and generated sandbox name in a bounded, one-use outer plan. It makes no Tensorlake API call, so Continue is free
-of billing.
+A probe checks the saved API key, the recipe and the alias locally, and freezes the recipe definition, size and
+generated sandbox name in a bounded, one-use outer plan. It makes no Tensorlake API call, so Continue is free of
+billing.
 
-open-question: I0633.2 says a probe "checks the saved key, recipe and alias locally, ensures Farhelm's SSH key exists";
-P0560.2 says the key is "generated with `ssh-keygen` only when the user asks for it in Settings and never replaced while
-it exists". The code generates the key during the probe (`Tensorlake::ensure_host_key` in
-`crates/farhelm-helm/src/tensorlake/mod.rs`, "Generate the helm's key during an explicit add probe, before billing"),
-and sandbox session preparation calls the same function. Does an explicit Add probe count as asking for the key? The
-other side is R-XJC7V. Old precedence, not a resolution: under I0001.2 (now R-STXSN) the product spec governs observable
-behavior, which favours P0560.2's side (the key is generated only when the user asks for it in Settings).
+Beyond R-XJC7V (the key is generated only when the user asks for it): an explicit probe counts as asking, so it ensures
+Farhelm's SSH key exists, generating a missing one before any billed work, provided the UI tells the user that it does.
+That condition and its accepted gap are R-XJC7V's. Sandbox session preparation does not generate the key: it refuses
+first when the key is missing.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::tensorlake_probe_is_free_and_validates_outer_fields
@@ -454,9 +451,9 @@ enforced_by: review
 ### R-VH3G7: Reruns on a sandbox that is not running
 
 An existing sandbox's setup probe refuses while the sandbox is suspended, changing state or being deleted, before
-touching the host key or saving an offer (whether a probe may generate the key is R-E9DEE's open question). Confirmation
-checks the binding and lifecycle again under the provisioning lock before holding the connection or replacing progress.
-A refusal leaves the host state and any earlier failed setup visible.
+touching the host key or saving an offer (a probe that passes may generate the key, R-E9DEE). Confirmation checks the
+binding and lifecycle again under the provisioning lock before holding the connection or replacing progress. A refusal
+leaves the host state and any earlier failed setup visible.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::a_setup_rerun_probe_refuses_before_creating_the_key_or_plan,

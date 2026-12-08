@@ -123,9 +123,9 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
 - R-MWZE0: Under reduced motion entrance and slide draw their final state at once (an entrance starts opaque and asks
   for no frame); the outline stays full color.
 - R-7KSHE: GPUI's `with_animations` and `with_spring` are not used in the GUI crates.
-- R-WFSDX: When the quick-launch sequence pill draws an entrance (R-20AN9), it goes through the transition owner.
-- R-20AN9: Under reduced motion the quick-launch sequence pill has no entrance motion; whether its entrance fades and
-  scales, fades only, or does not animate is undecided (open question).
+- R-WFSDX: The quick-launch sequence pill's entrance (R-20AN9) goes through the transition owner.
+- R-20AN9: The quick-launch sequence pill fades in over 200 ms at full size, without scaling, and has no entrance motion
+  under reduced motion.
 - R-R7J8W: The launcher's permission-escalation banner slides in over 200 ms and its outline fades over 2.5 s.
 - R-R29H5: The banner's slide is a layout offset, not a transform.
 - R-QM4AY: The terminal scrollbar shows and hides without a fade (known gap).
@@ -559,8 +559,8 @@ enforced_by: lint:crates/gui/clippy.toml::gpui::AnimationExt::with_spring, check
 
 ### R-WFSDX: The pill's entrance
 
-Beyond R-CST41 (the sequence pill's look): when the quick-launch sequence pill draws an entrance (whether it does is
-R-20AN9's open question), its 200 ms ease-out uses the one-shot transition owner (`components::entrance`, called from
+Beyond R-CST41 (the sequence pill's look): the quick-launch sequence pill's entrance (R-20AN9), a 200 ms ease-out fade,
+uses the one-shot transition owner (`components::entrance`, called from
 `crates/gui/farhelm-gui/src/components/sequence_pill.rs`) because the ticker cannot carry it.
 
 Why: at ten ticks a second a 200 ms entrance is two or three frames (a jump, not a fade); a ticker handle carries no
@@ -569,20 +569,13 @@ elapsed time and needs a subscribing view; and an inactive window gets no ticks,
 enforced_by: test:crates/gui/farhelm-gui/src/components/tests/transition.rs::the_entrance_curve_is_css_ease_out,
 test:crates/gui/farhelm-gui/src/components/tests/transition.rs::an_entrance_fades_in_on_the_old_curve_and_ends_at_the_elements_own_opacity
 
-### R-20AN9: The sequence pill's entrance is undecided
+### R-20AN9: The sequence pill fades in
 
-Common ground: under reduced motion the quick-launch sequence pill has no entrance motion.
+The quick-launch sequence pill fades in over 200 ms at its full size, once per armed sequence, and does not scale. Under
+reduced motion it has no entrance motion.
 
-open-question: P0132.12 (R-CST41) says the pill has "a short fade/scale entrance that is disabled for reduced motion".
-I0172.2 says "Only the fade is drawn (a deviation from the old entrance, to surface to the maintainer)", because drawing
-the old scale from 96% needs a GPUI patch (GPUI transforms only sprites, not quads or shadows) and animating the text
-size instead would re-lay out the text every frame and add each in-between size to the glyph atlas, which never evicts.
-I0861.9 (R-NHPWW) says "The old 200 ms entrance is not drawn". Today the code draws a 200 ms ease-out fade with no scale
-(`crates/gui/farhelm-gui/src/components/sequence_pill.rs` through `components::entrance`; its module docs: "There is no
-scale-up"; `an_entrance_fades_in_on_the_old_curve_and_ends_at_the_elements_own_opacity`). Should the entrance fade and
-scale, fade only, or not animate at all? The other sides are R-CST41 and R-NHPWW. Old precedence, not a resolution:
-under I0001.2 (now R-STXSN) the product spec governs observable behavior, which favours P0132.12's side (centered over
-the terminal area while a session is open, with a short fade and scale entrance).
+Why: scaling the pill needs a GPUI patch (GPUI transforms only sprites, not quads or shadows), and stepping its text
+size instead would re-lay out the text every frame and fill the glyph atlas, which never evicts.
 
 enforced_by: test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::the_pill_fades_in_once_per_sequence
 

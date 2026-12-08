@@ -32,3 +32,13 @@ or removing a cited rule; nothing here is a current rule.
   off in CI and enabled with FARHELM_REAL_AGENT=1. It was the Playwright e2e/tests/spawn.spec.ts, deleted with the
   browser interface (commit 6ef88c9a4); real-agent coverage is now the opt-in drift suite
   (`docs/harness-drift-tests.md`); source: I0809.6
+
+## Decisions
+
+- 2026-12-08 (R-8F135): the maintainer decided that the rule that the helm and the supervisor meet only over the wire
+  also forbids the build-time link, so the helm crate's dependency on the supervisor crate is debt, settling the open
+  question between I0032.1 read as covering the build and the code's library dependency; no follow-up to move the shared
+  code out exists yet; source: maintainer decision 2026-12-08
+- 2026-12-08 (R-8F135): the maintainer decided that tests may keep a dev-dependency from the helm on the supervisor when
+  they run the supervisor's own runtime in-process; only the non-test link is debt; source: maintainer decision
+  2026-12-08

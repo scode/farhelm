@@ -1,0 +1,10 @@
+# History: scripts
+
+Read before changing or removing a cited rule; nothing here is a current rule.
+
+## Decisions
+
+- 2026-12-08 (R-MCPW6): decided on the maintainer's behalf that the desktop smoke ends local terminal hosts even when
+  the local supervisor did not stop, settling the open question between I0265.4 (run the command only once that
+  directory's supervisor is seen gone) and the code, which waits for remote state directories only; source: resolved on
+  the maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment

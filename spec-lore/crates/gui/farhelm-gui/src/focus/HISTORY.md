@@ -6,6 +6,14 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 
 - 2026-11-13 (R-MC09V): which controls Tab reaches per platform (macOS following the system Keyboard navigation setting,
   read on every press; Linux reaching every control) was settled for the GPUI migration; source: I0091.7.
+- 2026-12-08 (R-60DWB): decided that closing a dialog or menu opened from a button returns focus to where it was before
+  the opening, the button only if it held focus then, settling the open question between P0392.1 and I0094.10; the code
+  still focuses the named button even when it never held focus (on macOS); source: resolved on the maintainer's behalf
+  2026-12-08, at their request, as a question needing no product judgment
+- 2026-12-08 (R-C6Q1P): decided that Welcome's Start a session is home with no terminal on screen and an empty fleet,
+  settling the open question between P0385.1 and I0095.3; the code already does this, and only the focus module's docs
+  still say New; source: resolved on the maintainer's behalf 2026-12-08, at their request, as a question needing no
+  product judgment
 
 ## Findings
 

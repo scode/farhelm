@@ -221,6 +221,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   existing contracts and kept the prohibitions on lasting damage; source: P0593.1, P0593.2, P0593.3, P0593.4
 - 2026-11-08 (R-W79B6): the maintainer decided that a schema-version bump on its own, where older releases merely refuse
   the newer data and nothing is lost, is not worth raising as potential data loss; source: P0710.2
+- 2026-12-08 (R-W0R12): decided that Restart of an interrupted session starts on one click, with no confirmation, since
+  Restart asks only about a working agent, settling the open question between P0432.6 (an agent restarts or is replaced
+  only when the user chooses and confirms) and I0431.2 (the interrupted card's Restart starts without confirmation);
+  source: resolved on the maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment
 
 ## Cleanup on quit
 
@@ -268,6 +272,10 @@ where a later entry describes one of those decisions at more length, it repeats 
   against a broad umask; source: P0684.1, P0684.2
 - 2026-10-14 (R-4MRGE): confirmed that copyable commands trust the user's own host names, SSH destinations and state
   directory path, never remote-supplied text; source: P0699.1
+- 2026-12-08 (R-XJC7V): the maintainer decided that an explicit Tensorlake Add probe may create Farhelm's missing SSH
+  key, provided the UI signals that it does, settling the open question between P0560.2 (the key is generated only when
+  the user asks for it in Settings) and I0633.2 (an add probe ensures the key exists); the Add dialog does not signal
+  it, a gap the maintainer chose not to close proactively; source: maintainer decision 2026-12-08
 
 ## Destructive consent
 
@@ -280,6 +288,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   has to be current; source: P0666.1, P0666.2.
 - 2026-11-14 (R-1PRZX): the maintainer decided that the desktop app follows the helm when Skip session confirmations is
   turned off, rather than restoring confirmations before the helm has saved the choice; source: P0528.9.
+- 2026-12-08 (R-MSEN9, R-9BG71, R-T55JR, R-453WA): the maintainer decided that a terminal tab's Close is among the
+  destructive confirmations whose answer covers only what was shown: the tab its question named, or with the question
+  skipped the tab on screen; its question names the shell and everything it started rather than each program, and
+  carries no liveness precondition; the close chord's unseen-tab gap (R-M0DN7) is the one code change; source:
+  maintainer decision 2026-12-08
 
 ## Keyboard focus rulebook
 
@@ -321,6 +334,27 @@ retired: R-976QA
 - undated (R-K8WN2): the list of dialogs without the empty-space click rule names "the host update confirmation",
   although host Update starts without a confirmation; the entry is kept as stated and names no dialog today; Rename, tab
   close and the interrupted card's Replace question were checked and still lack the rule; source: P0391.2.
+- 2026-12-08 (R-8E0C9): the maintainer decided that the moved-on test also governs a refused answer's move of focus to
+  Cancel: any key press or click inside Farhelm since the answer was pressed counts, including presses on the question's
+  backdrop or empty space, an Escape or Close the busy question held, and macOS clicks that focus nothing, and the
+  refusal then does not move focus to Cancel; this settles the open question between P0379.1 and I0138.4, I0138.5, and
+  replaces the 2026-11-16 direction; the code still moves focus to Cancel while focus stayed on the answer pressed;
+  source: maintainer decision 2026-12-08
+- 2026-12-08 (R-2805S): the maintainer decided that an anchored question closes when its anchor goes, even while its
+  subject remains (a tab close question under the all-tabs button closes when that button hides), settling the open
+  question between P0394.1 and I0138.11; source: maintainer decision 2026-12-08
+- 2026-12-08 (R-2805S): decided that a reset of the connection to the helm closes every dialog and question, a centered
+  question waiting on its answer's request included, settling the open question between P0394.1 and I0138.12; source:
+  resolved on the maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment
+- 2026-12-08 (R-DK175, R-JAXZF, R-Z7T07, R-Y8HCE, R-B54V2, R-Q3A03, R-J7ZH8, R-B3WX3, R-TB8SP, R-CVYYR, R-6Z885,
+  R-R42A3): decided that closing something the user opened returns focus to where it was before it opened, even when the
+  button that opened it never held focus, settling the open question between P0392.1 and I0094.10; R-JAXZF and the other
+  surface rules listed, which returned focus to the control that opened their dialog, menu or list, defer to R-DK175 and
+  share its gap, which R-R42A3 lists; the code still returns focus to the opening button on macOS; source: resolved on
+  the maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment
+- 2026-12-08 (R-R9CNH): decided that with no terminal on screen and an empty fleet focus rests on Welcome's Start a
+  session, settling the open question between P0385.1 and I0095.3; source: resolved on the maintainer's behalf
+  2026-12-08, at their request, as a question needing no product judgment
 
 ## Input that arrives before the screen catches up
 
@@ -336,6 +370,11 @@ retired: R-976QA
 - 2026-11-26 (R-P2EH0, R-QH32R): the maintainer decided, as an exception to the 2026-10-10 out-of-view rule (R-G9KB0),
   that Enter acts on an arrow-key highlight even when it has scrolled out of view, with scrolling changing nothing else;
   source: P0668.1, P0668.2
+- 2026-12-08 (R-M0DN7): decided that the shell tab close chord ignores a press aimed at a tab drawn but not yet on
+  screen, or gone, even while its close button is enabled, settling the open question between P0239.4 and I0129.2,
+  I0129.3; the code still closes the tab set's current tab (queue item
+  trailing-close-tab-shortcut-acts-on-unshown-tab.md); source: resolved on the maintainer's behalf 2026-12-08, at their
+  request, as a question needing no product judgment
 
 ## Helm and topology
 
@@ -393,6 +432,24 @@ retired: R-976QA
 - 2026-10-10 (R-NE2D6, R-JY959): the maintainer confirmed two accepted effects of a hostile host: a terminal slowed or a
   viewer's memory exhausted through the bundled terminal library, and a supervisor filling the helm's log; source:
   P0677.1, P0677.2
+- 2026-12-08 (R-JPHQX, R-EQYJ5): decided that an environment host's failed resume, stopped or failed-to-delete
+  environment, undelivered credentials and failed tunnels are attention problem rows and its deletion a working Deleting
+  row, as the code shows, settling the open question between P0300.1 (resume and tunnel failures only) and I0786.4 (the
+  further conditions not classified yet); source: resolved on the maintainer's behalf 2026-12-08, at their request, as a
+  question needing no product judgment
+- 2026-12-08 (R-M8TK3, R-936S3): decided that an update-reminder dismissal does not track the helm's build, since a helm
+  on another build starts a new UI session anyway, settling the open question between P0303.2 (a helm build change ends
+  it) and I0787.3 (no helm-build condition); source: resolved on the maintainer's behalf 2026-12-08, at their request,
+  as a question needing no product judgment
+- 2026-12-08 (R-6HYTC, R-VE1SC): the maintainer decided that on macOS a shared SSH connection whose socket cannot fit
+  for the longest supported usernames (up to 20 characters) may run unshared, without interactive sign-in, choosing
+  minimum complexity for such rare names, settling the open question between P0694.1, P0695.3 (such usernames must work
+  wherever Farhelm places sockets) and I0283.4 (a connection whose socket cannot fit runs unshared); source: maintainer
+  decision 2026-12-08
+- 2026-12-08 (R-K0SBY): the maintainer decided that after a cancelled, expired or failed sign-in the host waits for an
+  explicit retry even across a helm restart, settling the open question between P0696.2 (the host waits for an explicit
+  retry) and I0294.3 (the attempt freezes until Retry or startup); a restarted helm still tries the host again, a known
+  gap for a later code change; source: maintainer decision 2026-12-08
 
 ## Host setup and provisioning
 
@@ -411,6 +468,11 @@ retired: R-976QA
   ownership and refusal guarantees for it; source: P0706.1
 - 2026-11-11 (R-YWC78): when uninstall's tmux step was removed, the maintainer accepted that an earlier release's
   private tmux server that outlived a supervisor stopped before uninstall keeps running; source: P0028.4, I0780.5
+- 2026-12-08 (R-88WM4, R-M56KF): decided that container bases offer no Build, Rebuild or Retry, since a snapshot build
+  runs on Tensorlake, settling the open question between I0650.19 (Build, Rebuild and Retry are available for every
+  base) and P0055.3, P0074.2 (container bases are Podman-only and the row promises nothing for a base Tensorlake cannot
+  run); source: resolved on the maintainer's behalf 2026-12-08, at their request, as a question needing no product
+  judgment
 
 ## Local install and uninstall
 
@@ -422,6 +484,20 @@ retired: R-976QA
   that rerunning the same command repairs, and that this is an accepted stopped-partway state; source: P0116.1
 - 2026-11-15 (R-8QWNH): the maintainer decided to defer Linux installation and updates for the desktop app beyond the
   GPUI migration; source: P0085.3
+- 2026-12-08 (R-PWT2K): decided that the docs website's uninstall pages, linked from its Install page, satisfy the rule
+  and that the rule stops naming `docs/install_uninstall.md`, settling the open question between P0084.4 (installation
+  instructions must link that file) and the website's Install page, which links its own uninstall pages; source:
+  resolved on the maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment
+- 2026-12-08 (R-V7BFG, R-YMYVG): decided that a custom agent's conversation reporter stays silent and exits 0 through
+  the Mac forwarder even when the forwarder itself fails, as an exception to passing streams and exit status through,
+  settling the open question between I0837.3 and I0741.6 (pass everything through, no exception) and the forwarder's
+  quieting, which serves P0434.2's silent reporter; source: resolved on the maintainer's behalf 2026-12-08, at their
+  request, as a question needing no product judgment
+- 2026-12-08 (R-1FC7C, R-ZATXP, R-ZM85R): the maintainer accepted, with no code change, that another local account that
+  can open `~/Applications` can hold the installation lock and block the user's installs, updates and uninstall, on the
+  principle that the desktop installer primarily targets single-user systems: that never allows leaving a
+  security-critical property out, but an edge case like this one is acceptable; preferred over a notice for a lock busy
+  for long, or a second lock only the user can take; source: maintainer decision 2026-12-08
 
 ## Managed checkouts
 
@@ -444,6 +520,16 @@ retired: R-976QA
 
 retired: R-ZP6WB
 
+- 2026-12-08 (R-HHXP7, R-63DS4): decided that a failed trash read does not end the rechecks of a removing host, which go
+  on every few seconds until a listing reports completion, settling the open question between P0197.2 (rechecks until
+  completion) and I0423.2 (a failed read pauses them); the code still pauses after a failed read; source: resolved on
+  the maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment
+- 2026-12-08 (R-Z7E2H, R-MM3BQ): decided that the row outline flying into the trash before the wiggle stays the intended
+  archive cue, with the wiggle alone an unfinished step, settling the open question between P0198.1 (the outline flies,
+  then the can wiggles) and I0424.15 (the flight not built yet); the code plays only the wiggle until an overlay above
+  the sidebar exists, and no code change is asked for now; source: resolved on the maintainer's behalf 2026-12-08, at
+  their request, as a question needing no product judgment
+
 ## Sessions list and session view
 
 - 2026-11-15 (R-269TH): decided that the helm keeps the open session in every list reply while it exists and marks a
@@ -454,6 +540,19 @@ retired: R-ZP6WB
   sessions stay excluded because the helm refuses to mark them; source: P0317.2, P0317.3
 - undated (R-FK99M): recorded as a maintainer-confirmed upgrade-compatibility decision that a retained legacy last
   selection counts as one visit until visit history exists; source: P0712.2
+- 2026-12-08 (R-H5R6G, R-WA74T, R-FPE95): decided that holding the session list whole does not mean drawing every row:
+  the client builds only the rows in view and a few beyond, every row stays reachable by scrolling, and assistive
+  technology and the test bridge see only the built rows, settling the open question between P0285.1 (the client renders
+  the whole list) and I0086.1, I0086.3 (virtualized rows); source: resolved on the maintainer's behalf 2026-12-08, at
+  their request, as a question needing no product judgment
+- 2026-12-08 (R-7X9TB, R-5T2HF): decided that a session from a helm that sends no activity stamp shows its age from its
+  creation time, settling the open question within P0319.1 (which states both "show nothing rather than a guess" and the
+  creation-time stand-in), on the side of its second reading and I0306.2; source: resolved on the maintainer's behalf
+  2026-12-08, at their request, as a question needing no product judgment
+- 2026-12-08 (R-G2CDR): decided that while a notice offering a failed or questioned launch is unopened, New and Clone
+  stay available and bring back that waiting launcher with its draft and error, settling the question P0139 left
+  unsettled (whether such a notice keeps New and other launches refused until opened); source: resolved on the
+  maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment
 
 ## Deleting sessions
 
@@ -498,6 +597,20 @@ retired: R-VJTJ3
 
 retired: R-M5WZD
 
+- 2026-12-08 (R-S249S): the maintainer decided that after a fresh Claude start whose new run never reports, "no report,
+  no Restart" is the preferred behavior but not mandated, and keeping the old capture (each Restart starts fresh again)
+  is permitted, settling the open question between P0433.10 and P0213.2 (no report, no Restart) and I0446.6 (keep the
+  old capture); the supervisor keeps the old capture, which stays allowed; source: maintainer decision 2026-12-08
+- 2026-12-08 (R-THAT6, R-8885F): decided that in Restart with and Replace with, search results and recent setups that
+  set a held field show disabled even when they name the current value, and a pick that still reaches one is refused
+  with the reason, settling the open question between P0214.4 (shown disabled) and P0217.2 (refused) as one behavior
+  worded twice; source: resolved on the maintainer's behalf 2026-12-08, at their request, as a question needing no
+  product judgment
+- 2026-12-08 (R-NWSAY, R-KFY26): confirmed the reading of P0442.10 the migration left pending (ledger conflict C35):
+  "Resume is never silently turned into fresh" covers a conversation that still exists, and the maintainer's 2026-11-26
+  missing-Claude-transcript fresh start, which tells the user nothing, is the one case in which Restart starts fresh;
+  source: resolved on the maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment
+
 ## Launch templates
 
 - 2026-10-10 (R-MHSFN, R-GAE06): the maintainer confirmed that a template's session name, launch command and resume
@@ -510,6 +623,19 @@ retired: R-M5WZD
   overwrites that causes accepted; source: P0663.1, I0148.3
 - undated (R-MVFNJ): the template list's missing-name error for a chosen template deleted while the list is open was
   described as matching the retired webview app; source: P0420.6
+- 2026-12-08 (R-ESBSE): decided that when a template applied by shortcut removes the launcher's focused control, focus
+  returns to the launcher's search, settling the open question between P0130.4 and I0860.5; the code still moves focus
+  to the closest remaining launcher control; source: resolved on the maintainer's behalf 2026-12-08, at their request,
+  as a question needing no product judgment
+- 2026-12-08 (R-CST41): decided that the sequence pill keeps its place, centered on the main area and 9 pixels lower in
+  the Mac window while a session is open, settling the open question between P0132.12 and I0861.7; source: resolved on
+  the maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment
+- 2026-12-08 (R-CST41): decided that the sequence pill fades in over 200 ms at full size without scaling, settling the
+  open question between P0132.12 (fade and scale) and I0172.2, I0861.9; source: resolved on the maintainer's behalf
+  2026-12-08, at their request, as a question needing no product judgment
+- 2026-12-08 (R-RJXBB): decided that the sequence pill's candidates follow the app's current template list live,
+  settling the open question between P0132.13 (a catalog read when the prefix starts) and I0861.8; source: resolved on
+  the maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment
 
 ## Settings and shared preferences
 
@@ -554,6 +680,9 @@ retired: R-M5WZD
 - 2026-11-21 (R-PT2FR, R-GC548): decided that terminal fidelity targets what common agent CLIs and shells use, with the
   listed rare xterm divergences accepted, and that the cursor keeps the theme's color when a program sets its own;
   source: P0343.1, P0343.2
+- 2026-12-08 (R-W9PAV): the maintainer decided that a user's tab Close that fails while the shell still runs is reported
+  and left to the user to retry, with no automatic retry, writing down the behavior the code already had; source:
+  maintainer decision 2026-12-08
 
 ## Attachments, file links and downloads
 
@@ -570,11 +699,29 @@ retired: R-M5WZD
   .avif (amending the 2026-10-18 decision), and those default image types were exempted from the prominent warning
   beside the file types field, which until then warned for every listed type outside md, txt, json and log; source:
   P0638.3, P0638.6, P0638.7
+- 2026-12-08 (R-S05N7, R-6WGM2): decided that a contents copy puts on the macOS clipboard only images of the fixed
+  built-in raster list (.png, .jpg, .jpeg, .webp, .gif, .bmp, .tif, .tiff, .ico, signature-checked), independent of the
+  user's list of file types to open, so AVIF is refused, settling the open question between P0638.4 (an image "of a
+  listed raster format", read as the user's list) and P0365.20 (the fixed list); source: resolved on the maintainer's
+  behalf 2026-12-08, at their request, as a question needing no product judgment
+- 2026-12-08 (R-1JGRX, R-NY7J3): the maintainer decided that the newer copy wins: any later clipboard write inside
+  Farhelm (a selection, a copy shortcut or button, a terminal program's clipboard write) cancels a pending file contents
+  copy, whose status says it was skipped, while copies in other apps stay out of scope; the desktop app cancels one only
+  for a later contents copy, a known gap for a code change; source: maintainer decision 2026-12-08
 
 ## Notifications and alerts
 
 - 2026-11-27 (R-VVY0N): confirmed that turning ntfy alerts on is deliberately not expected to affect agents already
   waiting: the first observation after waiting alerts are saved on is a quiet baseline; source: P0325.3
+- 2026-12-08 (R-0880Z, R-645Y8, R-TJ3KT): the maintainer decided that a blocked alert keeps carrying the agent's reason
+  as written (bounded by R-7CNC8, not the 200-character title cap) and that the disclosures of what alerts send say
+  blocked alerts carry agent-written text, settling the open question between P0326.1 (a blocked alert carries the
+  agent's reason) and P0328.1, P0554.1 (alerts add no screen contents, prompts, command lines or paths; the connection
+  sends titles and host names); the Settings Notifications intro and the website's security page still describe titles
+  and host names only, a known gap for a later wording change; source: maintainer decision 2026-12-08
+- 2026-12-08 (R-5M4P1): the maintainer accepted, as a known limitation with no code change, that on a host whose
+  connection a busy terminal keeps full the helm can see a wait up to about 30 seconds late, so its alert is late by as
+  much (the supervisor's R-B18YY and the helm's R-9HWHF hold the mechanism); source: maintainer decision 2026-12-08
 
 ## Harnesses and agent integration
 
@@ -584,6 +731,20 @@ retired: R-M5WZD
   and security consequences; source: P0687.1, P0687.2
 - 2026-11-27 (R-ZWYMS): confirmed that turning on Ask agents to notify when blocked affects only sessions started or
   restarted afterwards, not existing sessions, whether waiting or not; source: P0451.5
+- 2026-12-08 (R-SRHNS): the maintainer decided that the environment may switch Goose's saved reporter on resume, as a
+  named Goose exception and not a preferred mechanism, because a Goose resume takes no arguments, settling the open
+  question between P0128.11 (integration is never switched through the environment) and I0855.10 (Goose is the one kind
+  the environment switches); source: maintainer decision 2026-12-08
+- 2026-12-08 (R-AHMF8, R-BEPWX, R-DJAXT, R-3TB7V, R-XM628): the maintainer decided that the four automatic edits of
+  Claude's and Codex's configuration (the recipe-host first-run setting, the disposable-host home trust entry, and the
+  one-time Claude and Codex cleanups) are allowed beside the opt-in edits, and that where Farhelm owns the agent's setup
+  (a host it bootstraps with an agent configuration for the user) the no-configuration-edits limit does not apply,
+  settling the open question between P0433.12 (only the opt-in Claude trust edit and Grok and Antigravity hook files)
+  and P0059.5, P0059.6, P0059.7 and P0060.4 (the four automatic edits); source: maintainer decision 2026-12-08
+- 2026-12-08 (R-WB6GW, R-Q6EV7): the maintainer accepted, as a known limitation with no code change, that Codex
+  conversations recorded as started through MCP or from an unknown source are not followed for Restart, an exception to
+  never learning a conversation being a defect; preferred over also admitting MCP, or every top-level source; source:
+  maintainer decision 2026-12-08
 
 ## Agent CLI
 
@@ -610,6 +771,12 @@ retired: R-Y90Y9
 retired: R-EWDZA
 
 retired: R-A39DB
+
+- 2026-12-08 (R-PQX7A, R-06X43): decided that `farhelm agent clone` of a sandbox or container session starts in the new
+  environment's home or its own checkout of the source's repository, and that clone's existing-directory behavior covers
+  ordinary hosts only, settling the open question between P0525.5, I0627.3 (the clone targets the source's recipe and
+  place with its launch and repository intent) and P0168.9 (clone keeps its existing-directory behavior, unqualified);
+  source: resolved on the maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment
 
 ## Old terminals (tmux)
 

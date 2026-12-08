@@ -92,8 +92,8 @@ terminal is in the terminal-links part.
   keeps failures with their reasons; it works while the host is disconnected.
 - R-14Z7Z: Tunnel read and close failures show in a dismissible notice below the top row, even with no pill; refreshing
   the list does not dismiss a close failure.
-- R-Z7T07: Escape closes the tunnel list and returns focus to the pill; Tab moves through its controls, and leaving the
-  list closes it without reclaiming focus.
+- R-Z7T07: Escape closes the tunnel list and returns focus as R-DK175 says (the pill if it held focus; known gap); Tab
+  moves through its controls, and leaving the list closes it without reclaiming focus.
 
 **Login callbacks**
 
@@ -355,6 +355,9 @@ test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_failed_read_after_
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_failed_tunnel_read_shows_why_and_is_tried_again_on_the_next_hover
 
 ### R-Z7T07: The list's keyboard
+
+Escape returns focus to where it was before the list opened (R-DK175): to the pill only if the pill held focus then.
+R-DK175's known gap applies.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::the_pill_opens_its_list_and_escape_returns_focus_to_the_pill,

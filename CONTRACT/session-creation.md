@@ -103,7 +103,7 @@ The spec also calls an agent type a harness, after the vendor program behind it.
 - R-4Y697: A declared agent type requires `{farhelm_args}` exactly once as a whole argument; `{farhelm_args}` without a
   declared type is refused.
 - R-SRHNS: Farhelm turns its agent integration on with launch arguments and sets reporter settings on the process, never
-  in the command; whether the environment may switch Goose's reporter on resume is undecided (open question).
+  in the command; Goose's reporter on resume, switched by the environment, is the one named exception.
 - R-FZ2CQ: A declared agent type gives the session that type's status reading and conversation reporting, and allows
   opting into Resume.
 - R-2XND9: Resume needs a resume command with `{conversation}` and `{farhelm_args}` each exactly once as whole
@@ -443,20 +443,17 @@ review
 
 ### R-SRHNS: Integration is not switched through the environment
 
-Common ground: Farhelm passes what turns its agent integration on at launch as arguments. The environment carries the
-settings that Farhelm's own reporter reads once an argument has turned it on; they are set on the launched process
-directly and never written into the command.
+Farhelm passes what turns its agent integration on at launch as arguments. The environment carries the settings that
+Farhelm's own reporter reads once an argument has turned it on; they are set on the launched process directly and never
+written into the command.
+
+Exception: Goose's reporter on resume. Goose persists the reporter a fresh launch declared in the conversation, and a
+Goose resume takes no arguments that could carry it, so the environment switches that saved reporter on or off
+(R-Y307A). This is a named exception for that one case, not a mechanism open to other agent types or phases; its cost, a
+nested Goose run inheriting the reporter, is accepted (R-F0MC1).
 
 Why: every process the agent starts inherits the environment, including another agent of the same type it shells out to,
 so a hook carried there would reach runs that are not the session's.
-
-open-question: P0128.11 says "Farhelm passes whatever turns its integration on as arguments, never through the
-environment" and names no exception. I0855.10 says "Goose is the one kind whose integration the environment still
-switches: its reporter is persisted in the resumed session, so a resume carries no argument and only
-`FARHELM_GOOSE_REPORTER_ENABLED` turns it on or off." Today the code does what I0855.10 says, and its Goose module calls
-it the one accepted use of the environment to control integration. May the environment switch Goose's reporter on
-resume? The other side is R-Y307A. Old precedence, not a resolution: under I0001.2 (now R-STXSN) the product spec
-governs observable behavior, which favours P0128.11's side (integration is never switched through the environment).
 
 enforced_by: review
 

@@ -46,8 +46,8 @@ release's `farhelm internal install`.
 - R-AHHJP: After its own locked install work returns, `install.sh` touches the bundle and re-registers it with
   `lsregister -f`.
 - R-9VYV9: Only one installer run changes the bundle at a time: a run that finds `~/Applications/.farhelm-app.lock`
-  held, or left unmarked by an older tool, refuses; whether a marked one left by an interrupted run refuses is undecided
-  (open question).
+  held, or left unmarked by an older tool, refuses; a marked one left by an interrupted run is removed and the run goes
+  on.
 - R-DZRB6: Older installers accept the extended ownership record by its first two fields and rewrite it in two-field
   form, so a downgrade leaves the record they expect.
 
@@ -89,18 +89,10 @@ enforced_by: review
 
 ### R-9VYV9: One installer run at a time
 
-Common ground: only one run changes the bundle at a time, and a run that finds `~/Applications/.farhelm-app.lock` held,
-or left behind unmarked by an older tool, refuses.
-
-open-question: I0717.6 says "a run that finds `~/Applications/.farhelm-app.lock` held, or left by an interrupted run,
-refuses"; I0735.5 says "A marked leftover is removed (the kernel lock proves no newer tool holds it); an unmarked one is
-an older tool's and refuses as before". Today the code follows I0735.5: the locked install refuses a busy kernel lock;
-once it holds the kernel lock, it removes a marked leftover lock folder and refuses an unmarked one
-(`crates/farhelm-supervisor/src/installation/mod.rs`, `CompatLockFolder`). Does a marked lock folder left by an
-interrupted run make the next installer run refuse? I0736.11 also says clearing a killed run's "marked lock folder at
-the next run" is a start-up sweep that "was approved as part of the race-free installer design" (R-1172X). The other
-side is R-3WG6J. Old precedence, not a resolution: the dated maintainer approval recorded in I0736.11 (R-1172X) covers
-clearing a killed run's marked lock folder at the next run, which favours I0735.5's side.
+Only one run changes the bundle at a time, and a run that finds `~/Applications/.farhelm-app.lock` held, or left behind
+unmarked by an older tool, refuses. A lock folder marked by a current installer and left by an interrupted run does not
+refuse: once the run holds the kernel lock, which proves no other such run is alive, it removes the folder and goes on
+(R-3WG6J).
 
 enforced_by: check:scripts/test-install-sh.sh, review
 

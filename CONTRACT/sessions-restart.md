@@ -67,7 +67,8 @@ part.
   so a later Restart uses the recorded conversation.
 - R-BPTZ2: After a session or its conversation is replaced, Restart may resume the previous conversation within a brief
   window, and Farhelm may then keep following it (accepted).
-- R-Q6EV7: A new conversation Farhelm never learns of, leaving it undiscoverable long term, is a defect.
+- R-Q6EV7: A new conversation Farhelm never learns of, leaving it undiscoverable long term, is a defect, except where an
+  accepted gap names it (R-WB6GW).
 - R-J0AV3: When tracking silently stops updating under a recorded conversation, resuming that conversation is an
   accepted consequence of the underlying bug, not a separate defect.
 - R-GC9N8: A conversation learned just before an OS crash or power loss may be forgotten; Restart may then have nothing
@@ -95,17 +96,17 @@ part.
 - R-JY2D3: Unreliable heuristics such as correlating vendor files with a launch are not supported; checking the exact
   file a report names is verification, not identification.
 - R-S249S: A launch with no accepted report has no captured identity and cannot be restarted: Restart says why, and
-  Replace starts the session over; whether a capture kept from the run before a fresh Claude start (R-XV9Y4) makes an
-  unreported new run restartable is undecided (open question).
+  Replace starts the session over; after a fresh Claude start whose new run never reports, offering no Restart is
+  preferred, and keeping the old capture so each Restart starts fresh again (R-XV9Y4) is permitted.
 - R-SMPC8: Identities stored by earlier versions remain usable under the same per-type Resume rules, whatever their
   source.
 
 **Vendor-owned state**
 
 - R-5JTFV: Conversation capture uses the agent's record directories read-only.
-- R-AHMF8: Farhelm changes an agent's configuration only for the opt-in Claude trust edit and the opt-in Grok and
-  Antigravity hook files; whether the recipe-host and upgrade edits of Claude's and Codex's settings (R-BEPWX, R-DJAXT,
-  R-3TB7V, R-XM628) are exceptions is undecided (open question).
+- R-AHMF8: Farhelm changes an agent's configuration only for the opt-in Claude trust edit, the opt-in Grok and
+  Antigravity hook files and four automatic edits (R-BEPWX, R-DJAXT, R-3TB7V, R-XM628); where Farhelm owns the agent's
+  setup, such as a host it bootstraps with an agent configuration for the user, the limit does not apply.
 - R-TMZS8: A hook passed on the command line for one launch is allowed because it writes nothing the vendor owns and
   cannot outlive its launch; vendor-owned state is the boundary.
 
@@ -155,7 +156,9 @@ test:crates/farhelm/tests/e2e/restart_with_resume.rs::an_interrupted_hook_report
 Restart is offered for an agent launch of an agent type with conversation reporting, or a command launch that declared
 such an agent type and opted into Resume. When Farhelm knows it cannot resume, Restart is unavailable rather than
 starting fresh or running some other command; Replace or Replace with is how such a session starts over. A Restart that
-silently loses the conversation is a bug, not a fallback. The only case in which Restart starts fresh is R-KFY26's.
+silently loses the conversation is a bug, not a fallback, apart from the accepted cases R-BPTZ2, R-J0AV3, R-GC9N8 and
+R-WB6GW name and R-S249S's permitted kept capture after a fresh Claude start whose new run never reports. The only case
+in which Restart starts fresh is R-KFY26's.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::only_a_resume_offer_relaunches,
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::the_restart_offer_reflects_exactly_what_could_honestly_be_run
@@ -316,7 +319,8 @@ enforced_by: review
 ### R-Q6EV7: Never learning a conversation is a defect
 
 This is separate from the brief window of R-BPTZ2. The session-tracking notifications (the session-status-row part)
-mitigate failures to learn a conversation.
+mitigate failures to learn a conversation. The one accepted exception is Codex conversations started through MCP or
+recorded with an unknown source (R-WB6GW).
 
 enforced_by: review
 
@@ -431,19 +435,11 @@ substitute identity. For Grok and Antigravity the Restart explanation follows th
 it directs a session without setup to the agent's Settings page and a new start, gives the reason for a failed setup, or
 says that an installed hook normally reports after the first prompt while the agent is still running.
 
-open-question: P0433.10 says a launch "whose harness cannot report, or whose report never arrived, has no captured
-identity and cannot be restarted", and P0213.2 (R-3XDE5) offers Restart only when Farhelm "has captured its
-conversation" and calls a Restart that silently loses the conversation a bug. I0446.6 (R-XV9Y4) keeps the old Claude
-capture after a fresh start, so "the next Restart checks the same missing file and starts fresh again", because clearing
-it "would leave Restart unavailable whenever the new run cannot report". They disagree when the run a fresh Restart
-started never reports (its conversation hooks are off, say) but saves turns: the kept capture names the preceding run's
-missing file, not the new run's conversation, so I0446.6 offers a Restart that starts fresh again and leaves those turns
-behind, while P0433.10 offers none. P0213.3 (R-KFY26) starts fresh when "the transcript file its report named does not
-exist" and does not say whether a report from the preceding run counts. Does a capture kept from the preceding run make
-the new, unreported run restartable? This is not conflict C35 in `spec-lore/ledger/conflicts.jsonl`, which set the first
-missing-transcript Restart against a valid Resume offer. The other side is R-XV9Y4 (see also R-3XDE5). Old precedence,
-not a resolution: under I0001.2 (now R-STXSN) the product spec governs observable behavior, which favours P0433.10 and
-P0213.2 over I0446.6 unless P0213.3's fresh start is read to cover the new run.
+The run a fresh Claude Restart started (R-KFY26) may never report (its conversation hooks are off, say) and still save
+turns. The preferred behavior is that such a run, like any launch without an accepted report, offers no Restart. Keeping
+the preceding run's capture instead is permitted: each later Restart then checks the same missing file and starts fresh
+again (R-XV9Y4), leaving the new run's turns behind. Neither behavior violates this rule or R-3XDE5; the supervisor
+keeps the old capture.
 
 enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::an_unhooked_claude_session_cannot_be_restarted_after_input,
 test:crates/gui/farhelm-gui/src/session_list/restart.rs::restart_hover_explains_grok_hook_setup_from_the_launch, review
@@ -462,21 +458,17 @@ enforced_by: review
 
 ### R-AHMF8: The agent configuration Farhelm changes
 
-Common ground: the opt-in Claude trust edit and the opt-in Grok and Antigravity hook files are changes Farhelm may make
-to an agent's configuration. The Claude trust edit is independent of capture.
+Farhelm may change an agent's configuration for the opt-in Claude trust edit and the opt-in Grok and Antigravity hook
+files. The Claude trust edit is independent of capture. Four automatic edits are allowed too, none of them opt-in: on
+each host made from a recipe, Claude's missing first-run setting (R-BEPWX); on disposable session hosts, Claude's
+missing home-directory trust entry (R-DJAXT); on upgrade, one cleanup each of the legacy keys an earlier Farhelm
+delivery left in Claude's settings (R-3TB7V) and of Farhelm's old endpoint entries in Codex's (R-XM628). Each only adds
+a missing entry or removes what Farhelm itself left behind, and choices already in the file win.
 
-open-question: P0433.12 says "Farhelm may change an agent's configuration only for the opt-in Claude trust edit and the
-opt-in Grok and Antigravity hook files", in a paragraph about conversation capture that does not limit the sentence to
-capture. P0059.5 (R-3TB7V) has the upgrade make "a one-time cleanup of the three legacy keys in
-`~/.claude/settings.json`" when a previous Farhelm delivery stamped that file; P0059.6 (R-BEPWX) has Farhelm add "Claude
-Code's missing first-run setting to its default `~/.claude.json` once on each host made from a recipe, in all three
-credential modes"; P0059.7 (R-DJAXT) has setup seed "the missing home workspace trust entry" on disposable session
-hosts; and P0060.4 (R-XM628) lets a stamp for an earlier Farhelm endpoint authorize "one cleanup of `model_provider`"
-and `experimental_bearer_token` in Codex's settings. None of these is opt-in or on P0433.12's list, and today's code
-makes all four (the tests those rules cite). Does P0433.12's "only" cover these delivery edits too, or only the capture
-and launch paths its paragraph describes? The other side is R-3TB7V, R-BEPWX, R-DJAXT and R-XM628 (see also R-9MA1H,
-which names the one-time cleanups). Under I0001.2 (now R-STXSN) the product spec governs observable behavior, but every
-passage here is product spec, so the old precedence picks neither.
+Where Farhelm owns the agent's setup, such as a host it bootstraps with an agent configuration for the user, this limit
+does not apply: the configuration there is Farhelm's to write.
+
+Why: outside a setup Farhelm owns, the agent's configuration is vendor-owned state, the boundary R-TMZS8 names.
 
 enforced_by: review
 
@@ -559,7 +551,9 @@ enforced_by: review
 
 ### R-NWSAY: Resume is never faked, and history never looks proven
 
-A historical capture's ownership version is never upgraded to look proven.
+A historical capture's ownership version is never upgraded to look proven. R-KFY26's missing Claude transcript is
+outside this rule: with the reported file gone there is no Resume to turn into anything, so Restart starts fresh,
+without telling the user, and that is the only case in which it does.
 
 enforced_by: test:crates/farhelm-supervisor/src/store.rs::codex_pin_migration_preserves_old_capture_without_backfill,
 test:crates/farhelm-supervisor/src/service/core.rs::a_historical_codex_row_without_provenance_offers_no_resume_after_reload,

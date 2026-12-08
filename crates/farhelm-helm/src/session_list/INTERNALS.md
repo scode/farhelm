@@ -95,8 +95,8 @@ Rules for changing the session cache, the list builder (`crates/farhelm-helm/src
 - R-WS4A4: The store's in-memory set of blocked keys is always a superset of the table, so clearing paths answer "not
   blocked" without SQLite; a failed seed read makes it answer "may be blocked".
 - R-QFDQ8: The terminal clearing path reads only frame tag and mouse fields and clears on its own per-session task (one
-  at a time, retry no sooner than 5 s after failure), so typing never waits on the database; whether the relay may read
-  those fields (R-4DZA6) is undecided (open question).
+  at a time, retry no sooner than 5 s after failure), so typing never waits on the database; the relay forwards the
+  frame unchanged (R-4DZA6).
 - R-7GK73: Every blocked-mark removal ends in `attention::cleared_marks` (revision bump, blocked-alert withdrawal);
   host-entry removal cascades instead, so per-session state hung there must also drop with the host.
 - R-1CJ8X: Both attention kinds and each counted terminal input frame go to `Alerts::note_attention`, which withdraws
@@ -447,14 +447,11 @@ test:crates/farhelm-helm/src/store/session_blocked.rs::an_unreadable_seed_leaves
 
 ### R-QFDQ8: The terminal clearing path
 
-open-question: I0563.7 makes each input frame the terminal WebSocket forwards that the user's hand produced clear the
-session's blocked mark, and says "the terminal path reads only a frame's tag and mouse fields"; I0563.11 (R-1CJ8X) sends
-each such counted frame to the ntfy sender's attention hook, which withdraws the session's held waiting and blocked
-alerts during their grace period. I0301.1 (R-4DZA6) says the helm relays an attachment's messages "without reading
-them". Today the relay reads those fields and forwards the frame unchanged. May the relay read an input frame's tag and
-mouse fields? Neither passage has the relay change or withhold the bytes it forwards. R-4DZA6's test
-`a_grid_stream_is_relayed_unread_in_both_directions` checks that the bytes are forwarded whole and unchanged, not that
-input goes unread. The other side is R-4DZA6.
+Each input frame the terminal WebSocket forwards that the user's hand produced clears the session's blocked mark: keys,
+text, paste parts and mouse button reports count, while focus reports, wheel reports and mouse motion with no button
+held do not. To tell them apart the path reads only the frame's tag and mouse fields, never its text, and the relay
+forwards the frame whole and unchanged whatever the verdict (R-4DZA6). Each counted frame also goes to the ntfy sender's
+attention hook, which withdraws the session's held waiting and blocked alerts during their grace period (R-1CJ8X).
 
 enforced_by: test:crates/farhelm-helm/src/attention.rs::terminal_clears_run_one_at_a_time_and_space_out_retries
 

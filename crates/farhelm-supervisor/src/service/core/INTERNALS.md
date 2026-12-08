@@ -56,8 +56,7 @@ are the child module `crates/farhelm-supervisor/src/service/core/host_handover`.
 - R-WEHG3: The relaunch carries which command it runs (`LaunchPhase`), so the start text and `{farhelm_args}` start
   expansion go with the start argv; no initial prompt is re-sent.
 - R-XV9Y4: A fresh Claude start keeps the old capture; the next Restart checks the same missing file and starts fresh
-  again until the new run reports; whether that Restart may be offered when the new run never reports (R-S249S) is
-  undecided (open question).
+  again until the new run reports, a permitted behavior beside R-S249S's preferred "no report, no Restart".
 - R-D91AD: Named restarts and bare-ID Claude captures skip the saved-transcript check.
 
 **Shared report admission**
@@ -302,23 +301,12 @@ enforced_by: review
 
 ### R-XV9Y4: The old capture stays after a fresh start
 
-The stale ID is harmless. The new Claude reports its own conversation through the ordinary path.
+The new Claude reports its own conversation through the ordinary path, which replaces the stale ID. Until it does, the
+kept capture names the preceding run's missing file. If the new run never reports but saves turns, the next Restart
+starts fresh again and leaves those turns behind. R-S249S permits this; its preferred behavior, which clears the capture
+so that such a run offers no Restart, is an improvement this rule does not require.
 
-Why: clearing it would leave Restart unavailable whenever the new run cannot report.
-
-open-question: I0446.6 keeps the old Claude capture after a fresh start, so "the next Restart checks the same missing
-file and starts fresh again", because clearing it "would leave Restart unavailable whenever the new run cannot report".
-P0433.10 (R-S249S) says a launch "whose harness cannot report, or whose report never arrived, has no captured identity
-and cannot be restarted", and P0213.2 (R-3XDE5) offers Restart only when Farhelm "has captured its conversation" and
-calls a Restart that silently loses the conversation a bug. They disagree when the run a fresh Restart started never
-reports (its conversation hooks are off, say) but saves turns: the kept capture names the preceding run's missing file,
-not the new run's conversation, so I0446.6 offers a Restart that starts fresh again and leaves those turns behind, while
-P0433.10 offers none. P0213.3 (R-KFY26) starts fresh when "the transcript file its report named does not exist" and does
-not say whether a report from the preceding run counts. Does a capture kept from the preceding run make the new,
-unreported run restartable? This is not conflict C35 in `spec-lore/ledger/conflicts.jsonl`, which set the first
-missing-transcript Restart against a valid Resume offer. The other side is R-S249S (see also R-3XDE5). Old precedence,
-not a resolution: under I0001.2 (now R-STXSN) the product spec governs observable behavior, which favours P0433.10 and
-P0213.2 over I0446.6 unless P0213.3's fresh start is read to cover the new run.
+Why: the case is obscure, and the preferred behavior is not required before its cost is known.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::a_claude_restart_starts_fresh_until_claude_saves_then_resumes

@@ -12,6 +12,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   new terminal starts empty; source: I0260.9, I0260.8.
 - 2026-11-02 (R-SC37A): superseding an earlier generation's agent host at reload, once a later launch is confirmed, was
   decided during the terminal host's design; source: I0260.23.
+- 2026-12-08 (R-P4JPM, R-KBE93): the maintainer decided that a user's close of a live tab whose sweep before the end
+  fails stays unmarked, so the reap never retries it and only the shell's own exit lets the reap close it, writing down
+  the behavior the code already had; source: maintainer decision 2026-12-08
 
 ## Earlier behavior
 

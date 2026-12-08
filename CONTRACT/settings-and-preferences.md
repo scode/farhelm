@@ -58,7 +58,8 @@ error rule and its full list of best-effort exceptions are in the global part.
   shows the section or the list, with **‹ Settings** back.
 - R-7GS15: The gear always opens the Sessions section and focuses its first switch, even at phone width; trust hints
   open the agent's page at its trust switch.
-- R-JAXZF: When Settings closes, focus returns to the control that opened it if that is still available.
+- R-JAXZF: When Settings closes, focus returns to where it was before Settings opened (R-DK175), if that is still
+  available (known gap).
 
 **Search**
 
@@ -286,7 +287,11 @@ review
 
 ### R-JAXZF: Focus after Settings closes
 
-The opener is, for example, the gear or the Settings button in a hook hint.
+Settings opens, for example, from the gear or the Settings button in a hook hint; focus returns to that button only when
+it held focus before the opening (R-DK175).
+
+Known gap: R-DK175's gap applies here too. `escape_and_both_close_controls_return_focus_to_the_gear` pins the return to
+a gear a macOS click left unfocused, and changes with the fix.
 
 enforced_by: test:crates/gui/farhelm-gui/src/settings/tests.rs::escape_and_both_close_controls_return_focus_to_the_gear,
 review

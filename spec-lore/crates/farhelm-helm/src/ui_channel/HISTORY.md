@@ -8,6 +8,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   and code adds no handling for several UIs or several viewers of one session; the product's one-UI seat is dated
   2026-11-12 under "One GUI at a time", and helm-client code comments attribute the 2026-11-15 decisions to the
   migration's orchestrator, so these may be two separate decisions; source: I0075.1, I0075.3.
+- 2026-12-08 (R-898GY): decided that the terminal text size is a second value the GUI holds ahead of the store, beside
+  the sidebar width, settling the open question between I0054.2 and I0085.3, I0085.4; source: resolved on the
+  maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment
 
 ## Rejected designs
 

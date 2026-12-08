@@ -23,8 +23,8 @@ the test in R-8E0C9.
 - R-1AA63: Only the user moves focus: results that finish later and things the user did not start wait to be reached,
   except a result the user sat and waited for (R-DJG9G) and the SSH question exceptions in R-2A0B1 and R-AMC9A.
 - R-8E0C9: Something the user started that finishes later first asks whether the user has moved on since starting it:
-  any key press or click inside Farhelm (exclusions in detail); what counts for a refusal's move to Cancel is undecided
-  (open question).
+  any key press or click inside Farhelm (exclusions in detail), for a refusal's move to Cancel too (known gap: the UI is
+  behind, R-R42A3).
 - R-6V6DF: After the user dismisses, answers or submits something, a fresh press or click is ordinary input, subject to
   R-9K1CK and R-REG31.
 - R-V4P1S: Once the user has moved on, a later result moves no focus, opens no dialog and switches no session, except
@@ -51,8 +51,8 @@ the test in R-8E0C9.
 - R-S0XCJ: On the main screen with no dialog, menu or popup list open, whenever nothing holds focus it goes to the
   selected session's terminal, whatever the cause (shell-tab exit and accepted gap in detail).
 - R-QTNR6: The terminal never takes focus from a control that holds it, such as the session filter or a header button.
-- R-R9CNH: With no terminal on screen and an empty fleet, which control is home is undecided: Welcome's Start a session
-  in the main pane, or the sidebar's New (open question).
+- R-R9CNH: With no terminal on screen and an empty fleet, focus rests on Welcome's Start a session in the main pane;
+  while it is disabled the window has no home control.
 - R-7MQW1: When the first session appears, a terminal can take focus only once the focused Welcome control has left the
   pane.
 - R-KE5VJ: When the selected session has stopped, focus rests on its card; Enter there does nothing, and Tab reaches
@@ -85,13 +85,13 @@ the test in R-8E0C9.
   close, the interrupted card's Replace question and the host update confirmation do not have this rule yet.
 - R-JM7S7: Enter on a focused dialog container presses its enabled main action, even a destructive confirmation; a
   dialog without one main action does nothing.
-- R-DK175: Closing something the user opened returns focus on every platform; when a button opened it and that button
-  did not hold focus before, whether focus returns to the button or to where focus was is undecided (open question).
+- R-DK175: Closing something the user opened returns focus to where it was before it opened, on every platform, also
+  when the button that opened it never held focus (known gap: the UI is behind, R-R42A3).
 - R-KR9GC: Inside a dialog or menu focus stays inside; when the focused control goes, focus moves to the closest
   remaining control there, never out.
 - R-2805S: Nothing closes a dialog, menu, popup list or confirmation it did not open, except when the thing it is about
-  is gone (one Settings Save exception in detail); whether an anchored question may close when only its anchor goes, or
-  a centered question when a connection reset leaves its subject and opener in place, is undecided (open question).
+  is gone, an anchored question's anchor goes, or the connection to the helm resets (one Settings Save exception in
+  detail).
 
 **Things changing underneath**
 
@@ -153,6 +153,13 @@ The known differences, each a known gap until fixed:
 - The dialogs R-K8WN2 names as not having the empty-space click rule yet.
 - Approval cards under a layer opened over the raised tunnel warning (R-1Q5TH, R-PB8A8): while such a layer is up, its
   veil covers the cards, so they are not usable.
+- A refused answer's move to Cancel (R-8E0C9, R-HJR7J, R-53Q3V): the UI counts the user as moved on only when focus is
+  somewhere else when the refusal arrives, so after a press on the question's backdrop or empty space, an Escape or
+  Close the busy question held, or a macOS click that focused nothing, the refusal still moves focus to Cancel.
+- Closing a dialog or menu opened from a button (R-DK175, R-60DWB, and the surface rules that defer to R-DK175: R-JAXZF,
+  R-Z7T07, R-Y8HCE, R-B54V2, R-Q3A03, R-J7ZH8, R-B3WX3, R-TB8SP, R-CVYYR, R-6Z885): the UI returns focus to that button
+  even when it never held focus (on macOS a click leaves a button unfocused), rather than to where focus was before the
+  opening.
 
 enforced_by: review
 
@@ -179,18 +186,12 @@ enforced_by: review
 Something the user started that finishes later (a launch's reply, a terminal that finishes loading, a question that
 arrives after a reply) first asks whether the user has moved on since starting it. Moving on means any key press or any
 click inside Farhelm. Auto-repeat, a lone modifier, scrolling, pointer movement, and switching to another app and back
-do not count. Both sides agree on this test for every result except a refused answer's move of focus to Cancel.
+do not count.
 
-open-question: P0379 says "Moving on means any key press or any click inside Farhelm", with only the exclusions above
-and none for a refusal. I0138.4 and I0138.5 say that for a centered question whose answer is refused, the move to Cancel
-happens only while focus is still on the answer the attempt started from: "here the user counts as moved on only when
-focus is somewhere else when the refusal arrives", and a press on the veil or the question's empty space, or an Escape
-or Close the question held, does not count. The code follows I0138 today
-(`a_refusal_moves_focus_to_cancel_only_while_focus_stayed_on_the_answer`). The other side is R-53Q3V and R-HJR7J (prompt
-module). Old precedence, not a resolution: P0376.1 (now R-ZQNZD) makes the focus rulebook the maintainer confirmed the
-intended behavior and I0001.2 (now R-STXSN) lets the product spec govern observable behavior, which favours P0379.1's
-definition, while I0138.4 records a dated maintainer direction for exactly this case, given after the rulebook's
-confirmation, which favours I0138.4 and I0138.5.
+The same test governs a refused answer's move of focus to Cancel (R-HJR7J): any key press or click inside Farhelm since
+the answer was pressed counts, including a press on the question's backdrop or empty space, an Escape or Close the busy
+question held, and on macOS a click that focuses nothing (R-53Q3V). After such a press the refusal does not move focus
+to Cancel. Known gap: the UI is behind here (R-R42A3).
 
 enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::what_counts_as_the_user_moving_on,
 test:crates/gui/farhelm-gui/src/operations_tests.rs::a_completion_says_whether_the_user_moved_on_since_the_work_started,
@@ -324,17 +325,9 @@ test:crates/gui/farhelm-gui/src/focus_tests.rs::a_chosen_terminal_that_arrives_a
 
 ### R-R9CNH: Home over an empty fleet
 
-Common ground: both descriptions address where focus rests with no terminal on screen and an empty fleet. When focus is
-on Welcome's **Start a session**, Enter opens the launcher and Tab reaches the three links below it. P0385 adds: while
-Start a session is disabled, the window has no home control.
-
-open-question: P0385 says "With no terminal on screen and an empty fleet, focus rests on **Start a session** in the main
-pane." I0095.3 lists the resting places as "the selected session's terminal, New, a stopped session's card". The code
-rests on Welcome's Start a session today (`session_pane.rs`: "With nothing mounted, Welcome's Start a session is home
-over a proven empty fleet"), while the focus module's docs still say New. The other side is R-C6Q1P (focus module). Old
-precedence, not a resolution: P0376.1 (now R-ZQNZD) makes the focus rulebook the maintainer confirmed the intended
-behavior where the UI differs, and under I0001.2 (now R-STXSN) the product spec governs observable behavior; both favour
-P0385.1's side (Start a session).
+With no terminal on screen and an empty fleet, focus rests on **Start a session** in the main pane. Enter there opens
+the launcher and Tab reaches the three links below it. While Start a session is disabled, the window has no home
+control.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::with_no_sessions_enter_opens_the_launcher_from_welcome,
@@ -460,19 +453,14 @@ enforced_by: test:crates/gui/farhelm-gui/src/layers_tests.rs::enter_on_the_dialo
 
 ### R-DK175: Closing returns focus
 
-Common ground: closing something the user opened returns focus, on every platform, including those where clicking the
-button that opened it did not move focus to the button. Where focus was before it opened and the button that opened it
-are the same control, focus returns there.
+Closing something the user opened returns focus to where it was before it opened, on every platform, including those
+where clicking the button that opened it did not move focus to the button. On macOS, closing a session row's menu opened
+with a click while typing in a terminal returns focus to that terminal. Where focus was before it opened and the button
+that opened it are the same control, focus returns there.
 
-open-question: P0392.1 says "Closing something the user opened returns focus to where it was before it opened, on every
-platform, including those where clicking the button that opened it did not move focus to the button." I0094.10 says "A
-dialog or menu opened from a button (a session row's menu toggle) names that button as where closing returns focus",
-because "on macOS a click leaves a button unfocused, so what held focus before the click would get it back". Today a
-dialog returns focus to the button its opener names even when that button never held focus
-(`a_dialog_returns_focus_to_the_control_its_opener_names`). The other side is R-60DWB (focus module). Old precedence,
-not a resolution: P0376.1 (now R-ZQNZD) makes the focus rulebook the maintainer confirmed the intended behavior where
-the UI differs, and under I0001.2 (now R-STXSN) the product spec governs observable behavior; both favour P0392.1's side
-(focus returns to where it was before the opening).
+Known gap: the UI returns focus to the opening button even when that button never held focus (R-R42A3), and the surface
+rules that defer to this one share the gap. `a_dialog_returns_focus_to_the_control_its_opener_names` pins that behavior
+and changes with the fix.
 
 enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::escape_closes_the_dialog_and_focus_returns_to_its_opener,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_dialog_returns_focus_to_the_control_its_opener_names
@@ -486,31 +474,20 @@ test:crates/gui/farhelm-gui/src/focus_tests.rs::a_control_vanishing_inside_a_dia
 
 ### R-2805S: Nothing closes what it did not open
 
-Common ground: each dialog, menu, popup list or confirmation goes away when the user closes it, when whatever opened it
-closes it, or when the thing it is about is gone (a deleted session's open menu, say). A bulk Stop that finishes, for
-example, leaves a Delete confirmation open on another row alone.
+Each dialog, menu, popup list or confirmation goes away when the user closes it, when whatever opened it closes it, or
+when the thing it is about is gone (a deleted session's open menu, say). A bulk Stop that finishes, for example, leaves
+a Delete confirmation open on another row alone.
 
-The one exception is a Settings form's own Delete confirmation in its pinned footer (a custom agent's or a recipe's):
-choosing **Save** for that form in an unsaved-changes question (Settings' question on closing, or the recipe editor's on
-leaving) takes the unanswered confirmation away when the save starts. **Keep editing** leaves it open.
+Two more things close a question the user has not answered. An anchored question closes when its anchor (the control it
+hangs from) goes, even while its subject is still there: a tab close question asked under the all-tabs button closes
+when that button hides. And a reset of the connection to the helm closes every dialog and question, a centered one
+waiting on its answer's request included, since everything open starts over on a reset (R-KD04V).
 
-Why: for the exception, the newer answer wins.
+The Settings exception: choosing **Save** for a Settings form (a custom agent's or a recipe's) in an unsaved-changes
+question (Settings' question on closing, or the recipe editor's on leaving) takes that form's own unanswered Delete
+confirmation, in its pinned footer, away when the save starts. **Keep editing** leaves it open.
 
-open-question: P0394 says each goes away only "when the user closes it, when whatever opened it closes it, or when the
-thing it is about is gone". I0138.11 says "An anchored question closes on a press outside it or its anchor going, which
-nothing can veto", which also closes a question whose subject still exists when only its anchor (the control it hangs
-from) goes. The code follows I0138.11 today: a tab-close question asked from the all-tabs list vanishes when the list's
-button goes. The other side is R-GQ2XD (prompt module). Old precedence, not a resolution: P0376.1 (now R-ZQNZD) makes
-the focus rulebook the maintainer confirmed the intended behavior where the UI differs, and under I0001.2 (now R-STXSN)
-the product spec governs observable behavior; both favour P0394's side (losing only its anchor does not close it).
-
-open-question: P0394 gives no connection-reset reason for closing. I0138.12 says "A centered question still closes when
-its subject goes or the connection resets, mid-attempt too". The code follows I0138.12 today: a centered question closes
-on a connection reset even while an attempt is unsettled (the docs of `Question::fallible_alternative` in
-`crates/gui/farhelm-gui/src/prompt.rs`). The other side is R-PT006 (prompt module). Old precedence, not a resolution:
-P0376.1 (now R-ZQNZD) makes the focus rulebook the maintainer confirmed the intended behavior where the UI differs, and
-under I0001.2 (now R-STXSN) the product spec governs observable behavior; both favour P0394's side (no connection-reset
-reason for closing).
+Why: for the Settings exception, the newer answer wins.
 
 enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_question_closes_when_its_subject_is_gone,
 test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::the_leave_questions_save_takes_an_unanswered_delete_question_away,

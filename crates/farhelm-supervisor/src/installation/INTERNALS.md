@@ -30,7 +30,7 @@ and durability, the leftovers of a killed run, and the rebuild of a fresh app.
 
 - R-R02EY: An interrupted run's trash or staging folder is deleted only after the folders its moves touched are flushed.
 - R-1172X: At the next run the installer clears a killed run's staging and trash folders, told apart from a live run's
-  by the installation lock: an approved start-up sweep (the marked lock folder is R-3WG6J's open question).
+  by the installation lock, and removes a marked leftover lock folder (R-3WG6J): an approved start-up sweep.
 
 **The rebuild**
 
@@ -128,8 +128,7 @@ enforced_by: review
 
 Clearing a killed run's staging, trash and marked lock folder at the next run, told apart from a live run's by the
 installation lock, is the kind of start-up sweep R-7NVTN says needs the maintainer's approval for the specific case; it
-was approved as part of the race-free installer design. Whether a marked lock folder is removed or refuses is R-3WG6J's
-open question.
+was approved as part of the race-free installer design. A marked lock folder is removed and the run goes on (R-3WG6J).
 
 Why: an install that is killed or loses power has no quit path to clean up on.
 

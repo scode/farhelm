@@ -34,7 +34,7 @@ The crate map, one line each (`scripts/spec-for --map` prints the full module tr
 - R-PYF94: The desktop binary (helm embedding, bootstrap, menus, quit) stays outside `crates/gui/`; it and the helm
   client deny `unwrap_used` and `expect_used` like the GUI crates.
 - R-8F135: The helm and the supervisor talk to each other only over the wire, through the proto crate's types, even
-  in-process; whether the helm crate may also link the supervisor crate as a library is undecided (open question).
+  in-process, and neither crate links the other as a library outside tests (known gap in detail).
 - R-3P6FJ: The terminal host crate depends on no other Farhelm crate.
 - R-K4WGF: Which build is newer is always decided by the helm's SemVer precedence, `farhelm_helm::build_is_newer`.
 - R-M19G2: No dependency comes from a git source.
@@ -99,12 +99,14 @@ test:scripts/test-check-crate-layering.py::test_a_named_crate_outside_gui_withou
 
 ### R-8F135: The helm and the supervisor meet over the wire
 
-The proto crate is their seam: it keeps the helm and the supervisor honestly decoupled.
+The proto crate is their seam: it keeps the helm and the supervisor honestly decoupled. The rule covers the build as
+well as the running programs: neither crate depends on the other, and code both sides need lives in a crate both build
+on (the proto crate, or a shared crate of its own), not inside the supervisor. The one allowed link is a test-only one:
+the helm may list the supervisor as a dev-dependency for tests that run the supervisor's own runtime in-process (a real
+supervisor serving a connection, real terminal hosts), since those tests have nothing to share but the runtime itself.
 
-open-question: I0032.1 says the helm and the supervisor "meet only over the wire, even in-process". The code links them
-as libraries: `crates/farhelm-helm/Cargo.toml` depends on `farhelm-supervisor` for shared helpers (database durability
-settings, agent-kind constants, the local socket connector, the store's schema version). Whether the rule forbids such
-library edges or governs only how a running helm and supervisor talk is unsettled; no other rule states the code side.
+Known gap: `crates/farhelm-helm/Cargo.toml` depends on `farhelm-supervisor` for shared helpers (database durability
+settings, agent-kind constants, the local socket connector, the store's schema version).
 
 enforced_by: review
 

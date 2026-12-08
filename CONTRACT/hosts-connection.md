@@ -141,9 +141,9 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
   version ships.
 - R-S63TE: Farhelm uses two shared connections per SSH host, one for sessions and one for setup and updates, and reuses
   an existing shared connection, even one the user started by hand.
-- R-VE1SC: Farhelm never uses a shared-connection socket path longer than the operating system allows; whether a
-  supported username whose shared socket cannot fit may have that connection run unshared, without interactive sign-in,
-  is undecided (open question).
+- R-VE1SC: Farhelm never uses a shared-connection socket path longer than the operating system allows; where a
+  connection's socket cannot fit, as for the longest supported macOS usernames, that connection runs unshared, without
+  interactive sign-in.
 - R-GX5EV: Two host aliases reaching the same host, user and port through different `ProxyCommand` routes are
   unsupported and may share one connection; Farhelm does not look for this (accepted).
 
@@ -152,8 +152,8 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
 - R-REZPK: Session sign-in can ask for a verification code, password, key passphrase or unknown host key's confirmation
   through OpenSSH's askpass, and show a security-key notice; Tensorlake never prompts.
 - R-K0SBY: After a sign-in question is cancelled, expires after two minutes, or sign-in fails, the host waits for an
-  explicit retry in the running helm, while a failure before any question still retries automatically; whether helm
-  startup also retries it is undecided (open question).
+  explicit retry, even across a helm restart (known gap in detail), while a failure before any question still retries
+  automatically.
 - R-9AFPY: Answers to sign-in questions are sent to SSH without being stored or logged.
 - R-1DB87: A sign-in question can open beside a visible **Answer** or **Sign in** control in the attention row, Hosts or
   the unavailable session card; pressing one opens the pending question there.
@@ -607,20 +607,14 @@ review
 
 ### R-VE1SC: The shared connection's socket
 
-Common ground: Farhelm never uses a shared-connection socket whose path exceeds the operating system's limit.
+Farhelm never uses a shared-connection socket whose path exceeds the operating system's limit. Where a connection's
+socket cannot fit, that connection runs unshared instead of failing (R-G3SZD). With the default state directory this
+happens only for the longest macOS usernames R-6HYTC supports, and R-6HYTC accepts it: hosts that sign in with a key
+still work, and a host that needs an answer typed at sign-in fails to connect with an error that names the cause
+(R-Q7XMP).
 
-open-question: P0695.3 says "The shared socket's path must fit the operating system limit", and P0694.1 (R-6HYTC) that
-usernames of up to 20 characters "must work on Linux and macOS ... including wherever Farhelm places sockets". I0283.4
-(R-G3SZD) says "The supervisor socket fits the Unix socket limit for the usernames [P0694.1] supports on Linux and most
-of them on macOS; provisioning's is one character longer, and each connection decides its own fit", and that where a
-socket cannot fit, "that connection runs with connection sharing explicitly off (`ControlMaster=no`, `ControlPath=none`)
-instead of failing". The code does the latter (`crates/farhelm-helm/src/ssh.rs`): the supervisor connection's socket
-fits usernames up to 22 characters on Linux and 17 on macOS with the default state directory, one fewer for
-provisioning's, and an unshared connection runs in batch mode, so it cannot show sign-in questions. Must every supported
-username's socket fit, or is the unshared fallback acceptable? The other side is R-G3SZD; R-6HYTC holds the same
-question. Old precedence, not a resolution: P0694.1 and P0695.3 are in the old maintainer-confirmed decisions section,
-and under I0001.2 (now R-STXSN) the product spec governs observable behavior; both favour P0694.1's side, that usernames
-of up to 20 characters work wherever Farhelm places sockets.
+Why: fitting the shared sockets for the longest macOS usernames would cost complexity out of proportion to how rare such
+names are.
 
 enforced_by: test:crates/farhelm-helm/src/ssh.rs::sharing_is_used_where_the_socket_fits_and_turned_off_where_it_cannot,
 review
@@ -642,14 +636,13 @@ enforced_by: review
 ### R-K0SBY: After a failed sign-in
 
 Beyond R-9ZQ3Y (the attention row's **Sign-in needed** with **Sign in**): after a cancelled, expired or failed sign-in
-the host shows **Sign-in needed** and waits for an explicit retry. A connection that drops after a successful sign-in
-can ask again on reconnect.
+the host shows **Sign-in needed** and waits for an explicit retry. A restarted helm keeps waiting too: it does not try
+the host, or ask again, until the user presses **Sign in** or edits the host's connection settings. A connection that
+drops after a successful sign-in can ask again on reconnect.
 
-open-question: P0696.2 says the host "waits for an explicit retry"; I0294.3 says the attempt freezes "until Retry or
-startup". Today a restarted helm starts each host's actor active and tries the host again without a separate Retry.
-Should helm startup retry such a host? The other side is R-MX1T3. Old precedence, not a resolution: P0696.2 is in the
-old maintainer-confirmed decisions section, and under I0001.2 (now R-STXSN) the product spec governs observable
-behavior; both favour waiting for an explicit retry.
+Why: a host whose sign-in the user cancelled must not ask again at every launch.
+
+Known gap: a restarted helm tries such a host again without a retry, and can ask again (R-MX1T3).
 
 enforced_by:
 test:crates/farhelm-helm/src/ssh_sign_in/tests.rs::cancellation_kills_the_owned_process_and_revokes_the_question, review

@@ -1,37 +1,32 @@
-# SPEC's network disclosure and v1 non-goals were not updated for blocked-agent ntfy alerts
+# Settings and the website describe ntfy alerts as carrying only titles and host names
 
 Reviewed commit: 721dd96fe7315659b661faa0ede8656d5f4192a1
 
 ## TLDR
 
-A user reading what Farhelm sends over the network is told the ntfy connection carries waiting alerts and test alerts
-with session titles and host names. With the new Agent is blocked switch on, it also carries whatever reason the agent
-wrote (up to 500 characters of agent-composed text, which can name files, commands, error output or anything else the
-agent saw). The non-goals list and the Notifications paragraph also still say the only OS-reaching notifications are
-ntfy waiting alerts.
+A user reading what Farhelm sends to their ntfy server is told, in Settings and on the website, that an alert carries
+only the session's title and host. With the Agent is blocked switch on, a blocked alert also carries whatever reason the
+agent wrote (up to 500 characters of agent-composed text, which can name files, commands, error output or anything else
+the agent saw), so a user choosing a public ntfy.sh topic is told less than is sent.
 
 ## Details
 
-R-TJ3KT (in the old spec's words, "When ntfy alerts are configured, the helm also posts waiting alerts and explicit test
-alerts to the saved server and topic ... This connection sends session titles and host display names") is the
-outbound-connections disclosure. 721dd96fe7 added a second alert kind (crates/farhelm-helm/src/ntfy.rs:318-344,
-AlertKind::Blocked, body "<title> on <host> is blocked: <reason>"; queued from
-crates/farhelm-helm/src/agent_requests.rs:1356) that posts the agent's reason to the same server, and changed the spec
-elsewhere (the blocked-alert and `farhelm agent notify` text, now R-0880Z and R-RJET0) but not this disclosure. The
-reason is only cleaned of presentation-unsafe characters and refused above 500 characters (agent_requests.rs:1298-1318);
-it is not limited to titles/host names, and the waiting paragraph's promise, now R-645Y8 ("no screen contents, prompts,
-command lines or other paths are added") does not hold for it, since the agent decides the text. R-7GGBZ ("Other than
-ntfy waiting alerts, desktop or operating-system notifications are not part of v1") and R-B9WN9 (non-goal: "Desktop or
-operating-system notifications other than configured ntfy waiting alerts") are likewise stale. R-0880Z also says the
-blocked alert follows the waiting alert's "character rules", whose stated cap is 200 characters per field, while the
-reason's limit is a 500-character refusal. Verify by reading those lines against ntfy.rs AlertKind::body. Fix: extend
-the network disclosure to say blocked alerts send the agent's reason (agent-written text that may include anything the
-agent chose to say), and update the two 'waiting alerts only' statements and the character-rules sentence.
+Narrowed: the spec side of this item is settled. The maintainer decided that blocked alerts keep carrying the agent's
+reason and that every disclosure says so. R-TJ3KT (`CONTRACT/security.md`) states that and lists the three disclosures
+below as its known gap; R-0880Z, R-B9WN9 and R-7GGBZ already name blocked alerts. What remains is wording only, no
+behavior change:
 
-R-TJ3KT (`CONTRACT/security.md`) now carries an `open-question:` on exactly this point, naming this item: whether the
-disclosure must name blocked alerts and their reason, and whether the reason may carry the kinds of data R-645Y8
-excludes. R-TJ3KT is in a root product part, so the fix above is a product rule change that needs the maintainer's
-answer to that question (`.agents/spec-compliance-review.md`, "Rules that need the maintainer").
+- The Notifications section of Settings: `INTRO` in `crates/gui/farhelm-gui/src/settings/ntfy.rs` ("Send a session's
+  title and host when it waits for you").
+- The website's security page: `website/src/content/docs/docs/how-it-works/security-model.md`, the ntfy sentence ("your
+  helm sends a waiting session's name and its host's name to the ntfy server you chose").
+- The website's session-list page: `website/src/content/docs/docs/using/session-list.mdx`, "ntfy alerts" ("An alert
+  contains the session's title and host, so avoid sensitive text in titles").
+
+Fix: have each say that a blocked alert also carries the reason the agent wrote, which Farhelm does not filter. The
+reason's path, for verification: `AlertKind::Blocked` in `crates/farhelm-helm/src/ntfy.rs` builds "<title> on <host> is
+blocked: <reason>", queued from `crates/farhelm-helm/src/agent_requests.rs`, which only cleans presentation-unsafe
+characters and refuses a reason above 500 characters. Then remove R-TJ3KT's known gap.
 
 ### Triage notes
 

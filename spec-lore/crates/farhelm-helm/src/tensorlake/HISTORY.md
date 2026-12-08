@@ -14,3 +14,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   and every sandbox name presented the gateway's one host key; the keepalive and the single host key alias rest on these
   measurements; source: I0652.2 (the date is the one the code comments in `crates/farhelm-helm/src/tensorlake/ssh.rs`
   give).
+
+## Decisions
+
+- 2026-12-08 (R-E9DEE): the maintainer decided that an explicit Tensorlake Add probe may create Farhelm's missing SSH
+  key, provided the UI signals that it does, settling the open question between P0560.2 (the key is generated only when
+  the user asks for it in Settings) and I0633.2 (an add probe ensures the key exists); the Add dialog does not signal
+  it, a gap the maintainer chose not to close proactively; source: maintainer decision 2026-12-08

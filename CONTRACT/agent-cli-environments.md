@@ -71,8 +71,8 @@ new-environment card.
 - R-9BKGJ: A new-environment agent launch follows the launcher's destination rules: a folder is the environment's home,
   and `--gh` clones the repository inside it.
 - R-PQX7A: `farhelm agent clone` of a sandbox or container session takes no `--host` or `--cwd` and targets the source's
-  recipe at the source's place, never copying its disk; whether it keeps clone's existing-directory behavior is
-  undecided (open question).
+  recipe at the source's place, never copying its disk; the copy starts in the new environment's home, or in its own
+  checkout of the source's repository, not in the source's directory.
 - R-Q83K2: `--conversation` is refused when the final placement creates a new environment, whether `--recipe` or a
   template selected it.
 - R-KEW1Q: A new-environment agent launch with an idempotency key is refused, before anything else.
@@ -272,17 +272,13 @@ enforced_by: review
 
 ### R-PQX7A: Cloning an environment session
 
-Common ground: `farhelm agent clone` of a sandbox or container session accepts no `--host` or `--cwd`. It targets the
-source's recipe at the source's place (the same Tensorlake or container host), carrying the source's launch, and never a
-copy of the source's disk.
+`farhelm agent clone` of a sandbox or container session accepts no `--host` or `--cwd`. It targets the source's recipe
+at the source's place (the same Tensorlake or container host), carrying the source's launch and repository intent, and
+never a copy of the source's disk. The copy starts in the new environment's home, or in its own checkout of the source's
+repository when the source has one. Clone's existing-directory behavior (R-06X43) covers sessions on ordinary hosts
+only.
 
-open-question: P0525 says such a clone "targets the source's recipe at the source's place, with the source's launch and
-repository intent, never a copy of its disk"; P0168 says, without qualification, "`farhelm agent clone` keeps its
-existing-directory behavior". This is probably a difference of scope (ordinary hosts against environment sessions), but
-P0168 does not say so. Today the code refuses `--host` and `--cwd` for such a clone and starts the copy in the new
-environment's home, or in its own checkout of the source's repository when the source has one, so it does not keep an
-existing directory. Does the existing-directory behavior apply to clones of environment sessions? The other side is
-R-06X43 (see also R-4M20R).
+Why: the new environment does not hold the source's disk, so the source's directory need not exist there.
 
 enforced_by:
 test:crates/farhelm-helm/src/agent_requests.rs::environment_launches_refuse_what_they_cannot_honor_without_a_card,

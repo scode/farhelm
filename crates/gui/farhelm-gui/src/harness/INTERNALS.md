@@ -5,19 +5,17 @@ the root INTERNALS; `docs/harness-marks.md` holds the procedure for mark geometr
 
 ## Summary
 
-- R-1BHCK: OMP's session row mark cannot read as Pi's "P" at sidebar size; whether it is the Greek capital omega or
-  OMP's block-style pi is undecided (open question).
+- R-1BHCK: OMP's session row mark is OMP's own block-style pi, which cannot read as Pi's "P" at sidebar size.
 
 ## Rules
 
 ### R-1BHCK: OMP's mark is not Pi's
 
-Common ground: OMP's session row mark is chosen so it cannot read as Pi's "P" at sidebar size.
+OMP's session row mark is OMP's official block-style pi, drawn by `crates/gui/farhelm-gui/src/marks.rs` (`OMP_PI`: the π
+path from OMP's favicon with its background tile dropped, three axis-aligned rectangles that stay sharp at 12 pixels;
+source and license in `THIRD_PARTY_NOTICES.md`, "OMP sidebar mark"). It sits beside Pi's pixel-grid "P" with a detached
+dot, and the two marks must stay distinct at sidebar size; a change to either mark keeps that.
 
-open-question: I0512.19 says "the row glyph is the Greek capital omega, chosen so it cannot read as Pi's "P" at sidebar
-size". Today `crates/gui/farhelm-gui/src/marks.rs` draws OMP's official block-style pi instead (`OMP_PI`: the π path
-from OMP's favicon with its background tile dropped, three axis-aligned rectangles that stay sharp at 12 pixels; source
-and license in `THIRD_PARTY_NOTICES.md`, "OMP sidebar mark"), beside Pi's pixel-grid "P" with a detached dot. Which mark
-should OMP's session row use?
+Why: OMP's own mark identifies the harness, and its shape already cannot be mistaken for Pi's "P".
 
 enforced_by: review

@@ -2,6 +2,16 @@
 
 Read before changing or removing a cited rule; nothing here is a current rule.
 
+## Decisions
+
+- 2026-12-08 (R-Y307A): the maintainer decided that `FARHELM_GOOSE_REPORTER_ENABLED` may switch Goose's saved reporter
+  on resume, as a named exception for Goose and not a preferred mechanism, because a Goose resume takes no arguments,
+  settling the open question between P0128.11 (integration is never switched through the environment) and I0855.10
+  (Goose is the one kind the environment switches); source: maintainer decision 2026-12-08
+- 2026-12-08 (R-B30XK): the maintainer accepted that the `mcp` and `unknown` Codex sources stay refused, as R-WB6GW's
+  known limitation; they were not examined when `vscode` was admitted on 2026-11-26, and are not known to be unsafe;
+  source: maintainer decision 2026-12-08
+
 ## Vendor observations
 
 - undated (R-7DXMB): the configuration-file precedence the Claude trust edit follows was observed for Claude 2.1.300;

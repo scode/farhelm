@@ -50,12 +50,12 @@ in the root parts `templates` and `templates-quick-launch`.
   cancel and are consumed, anything else cancels and passes on (list in detail).
 - R-VWH4W: A press in the window, the window going inactive, a reset, or a dialog opened since the prefix (at the next
   key) also cancel a sequence; commits without a key-down are dropped while armed.
-- R-SG8P5: The sequence pill is the layer manager's display-only amber pill with a halo, over the main area when no
-  session is open; where it sits while a session is open is undecided (open question).
-- R-NX9XK: The sequence pill's candidates and Tab offer template names and never decide what Enter launches; where they
-  read those names is undecided (open question).
-- R-NHPWW: Under reduced motion the sequence pill never animates its entrance; otherwise whether it fades, fades and
-  scales, or does not animate is undecided (open question).
+- R-SG8P5: The sequence pill is the layer manager's display-only amber pill with a halo, anchored to the main pane in
+  every connected state and 9 pixels lower in the Mac window while a session is open.
+- R-NX9XK: The sequence pill's candidates and Tab read the store's template names on every draw, have none while the
+  templates collection is unavailable, and never decide what Enter launches.
+- R-NHPWW: The sequence pill fades in once per armed sequence at full size, without scaling, and never animates its
+  entrance under reduced motion.
 - R-S4VRW: Enter queues the word and resolves: an empty sequence opens nothing, an unbound key opens Templates and other
   refusals open New outside the launcher, and inside the launcher every refusal shows there.
 
@@ -82,8 +82,8 @@ in the root parts `templates` and `templates-quick-launch`.
 - R-TZDNA: Each press or sequence in the launcher is its own batch against the catalog it read; a batch arriving during
   the catalog read waits in order, or is dropped if Launch sends first.
 - R-QWG1W: A taken `tl:` row in the composer search is one batch, keeping the launch kind unless the template sets one.
-- R-VYHXV: Applying a batch by shortcut leaves focus where it is; where focus goes when the batch's edits remove the
-  focused control is undecided (open question).
+- R-VYHXV: Applying a batch by shortcut leaves focus where it is; when the batch's edits remove the focused control,
+  focus goes to the launcher's search (known gap).
 - R-MC5FK: While the launcher's YOLO question's host write is out, a template press changes nothing.
 - R-B589R: While Save as template is open, shortcuts and template picks change nothing, waiting presses are dropped and
   the prefix arms nothing; during a launch a press is taken without effect (details in detail).
@@ -300,42 +300,24 @@ test:armed_tests.rs::a_composed_commit_during_quick_launch_stays_out_of_the_term
 
 ### R-SG8P5: Where the sequence pill sits
 
-The component layer's sequence pill draws it with the amber tokens and halo.
-
-open-question: P0132.12 (R-CST41): "A non-modal amber status pill is centered over the terminal area, or the main area
-with no session open". I0861.7: "anchored to the main pane in every connected state ... 9 pixels lower in the Mac window
-while a session is open." The code today anchors the pill to the main pane, 9 pixels lower in the Mac window while a
-session is open (armed_tests.rs::the_prefix_with_no_session_open_centers_the_pill_on_the_main_area). The two may be
-compatible (the offset approximating the terminal area); the maintainer decides. Other side: R-CST41. Old precedence,
-not a resolution: under I0001.2 (now R-STXSN) the product spec governs observable behavior, which favours P0132.12's
-side (centered over the terminal area while a session is open, with a short fade and scale entrance).
+The component layer's sequence pill draws it with the amber tokens and halo. It is anchored to the main pane in every
+connected state and centered over it, 9 pixels lower in the Mac window while a session is open, which in the usual
+layout is the terminal area's center (R-CST41).
 
 enforced_by: test:armed_tests.rs::the_prefix_with_no_session_open_centers_the_pill_on_the_main_area, review
 
 ### R-NX9XK: Where the pill's candidates come from
 
-Enter resolves against the bindings and names R-H3AH3 and R-S4VRW describe.
-
-open-question: P0132.13 (R-RJXBB): "Candidates and Tab use an independent catalog read when the prefix starts, which
-never gates Enter or decides what Enter launches." I0861.8: "Its candidates read the store's template names on every
-draw; Tab and the candidates have none while the templates collection is unavailable". The code today reads the store's
-names on every draw (`armed.rs`). Other side: R-RJXBB. Old precedence, not a resolution: under I0001.2 (now R-STXSN) the
-product spec governs observable behavior, which favours P0132.13's side (an independent catalog read when the prefix
-starts).
+The candidates read the store's template names on every draw (`armed.rs`), so they follow template changes live; Tab and
+the candidates have none while the templates collection is unavailable. Enter resolves against the bindings and names
+R-H3AH3 and R-S4VRW describe.
 
 enforced_by: test:armed_tests.rs::the_pill_shows_chips_the_word_and_its_candidates, review
 
 ### R-NHPWW: The pill's entrance
 
-open-question: P0132.12 (R-CST41): "It is larger, with a soft amber halo and a short fade/scale entrance that is
-disabled for reduced motion". I0861.9: "The old 200 ms entrance is not drawn, because GPUI's one-shot animations are
-banned in the GUI crates without a lint exception." The code today fades the pill in once per armed sequence through the
-component layer's one-shot entrance, at full size, with no scale, and not under reduced motion
-(`crates/gui/farhelm-gui/src/components/sequence_pill.rs`, armed_tests.rs::the_pill_fades_in_once_per_sequence); so
-I0861.9 does not match the code either. The fade-only question for the component itself is R-20AN9's. Other side:
-R-CST41. Old precedence, not a resolution: under I0001.2 (now R-STXSN) the product spec governs observable behavior,
-which favours P0132.12's side (centered over the terminal area while a session is open, with a short fade and scale
-entrance).
+The pill fades in once per armed sequence through the component layer's one-shot entrance (R-20AN9,
+`crates/gui/farhelm-gui/src/components/sequence_pill.rs`), at full size with no scale, and not under reduced motion.
 
 enforced_by: test:armed_tests.rs::the_pill_fades_in_once_per_sequence, review
 
@@ -428,12 +410,11 @@ enforced_by: review
 
 ### R-VYHXV: Applying a batch leaves focus where it is
 
-open-question: P0130.4 (R-ESBSE): "Applying by shortcut leaves focus and search text alone, unless its edits remove the
-focused control, when focus returns to the launcher's search." I0860.5: "a control the edits remove hands focus on
-through the focus coordinator, not yet to the search." The code today leaves a removed control's focus to the focus
-coordinator's recovery, which does not return it to the launcher's search. Other side: R-ESBSE. Old precedence, not a
-resolution: under I0001.2 (now R-STXSN) the product spec governs observable behavior, which favours P0130.4's side
-(focus returns to the launcher's search).
+Beyond R-ESBSE: a batch applied by shortcut leaves focus where it is. When the batch's edits remove the focused control,
+focus goes to the launcher's search.
+
+Known gap: a removed control's focus goes to the focus coordinator's recovery, the closest remaining launcher control,
+and not to the search.
 
 enforced_by: test:dispatch_tests.rs::a_shortcut_clearing_the_yolo_question_keeps_focus_and_selection, review
 

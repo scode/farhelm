@@ -262,7 +262,8 @@ enforced_by: review
 The directories are provisioning's lib, state and binary directories on a host, a shared directory it writes into, and
 the standalone installer's install directory (~/.local/bin). Keeping them writable only by the user is the user's
 responsibility. A group-writable or sticky shared directory is outside what the installer's lock, journal and backup
-safeguards defend against.
+safeguards defend against. An account that can only read the desktop app's install folder can still hold its
+installation lock; R-1FC7C accepts that.
 
 enforced_by: review
 

@@ -84,7 +84,8 @@ Beyond R-SKPW1 (a concurrent install or uninstall is not a failure; automatic ch
 silently, and a user's check says why it did nothing): a busy lock ends the check as "busy". Nothing is installed; an
 automatic check shows no failure notice and runs again at the next one-minute tick instead of the next day; a user's
 check shows the reason. An installer that finds the lock busy past its own wait exits 74 (`BUSY`) and is treated the
-same.
+same. Automatic checks keep retrying quietly for as long as the lock stays busy, including while another local account
+holds it (R-1FC7C).
 
 enforced_by: test:crates/farhelm-desktop/src/updater.rs::a_busy_or_changed_installation_is_retried_quietly,
 test:crates/farhelm-desktop/src/updater.rs::installer_statuses_keep_floor_refusal_distinct_from_retry_and_failure

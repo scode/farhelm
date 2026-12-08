@@ -45,11 +45,10 @@ never on what is current when the answer arrives.
 - R-DT3YT: A control that asks a question or sends a request acts on what was shown: its handlers carry the drawn
   session key, row, skip preference and command-determining state.
 - R-TS3VJ: `prompt::when_shown` admits an action snapshot only once its frame is shown, not merely drawn; a handler for
-  a drawn but not yet shown frame may have to refuse the press; whether this lets the tab close chord refuse an enabled
-  close button (R-M0DN7) is undecided (open question).
-- R-2TZ5M: Live state may refuse a missing or unavailable target; question and request use the snapshot that admitted
-  the press; whether this lets the tab close chord refuse an enabled close button (R-M0DN7) is undecided (open
-  question).
+  a drawn but not yet shown frame may have to refuse the press, the tab close chord included while its close button is
+  enabled (R-M0DN7).
+- R-2TZ5M: Live state may refuse a missing or unavailable target, the tab close chord's included while its close button
+  is enabled; question and request use the snapshot that admitted the press.
 
 **Answers**
 
@@ -69,8 +68,8 @@ never on what is current when the answer arrives.
 - R-4F46F: An inline question is not a layer; it takes focus unless the user moved on, and returns it inside its owner.
 - R-KB8RG: Escape on an inline question is Cancel and does not reach the owner's dialog.
 - R-66F7N: An anchored question's text stops at about twelve lines; a host-value line scrolls instead.
-- R-GQ2XD: An anchored question closes on a press outside it, which nothing vetoes, and when its subject is gone;
-  whether losing only its anchor closes it is undecided (open question).
+- R-GQ2XD: An anchored question closes on a press outside it, which nothing vetoes, when its subject is gone, and when
+  its anchor goes.
 
 **Rewording in place**
 
@@ -87,14 +86,13 @@ never on what is current when the answer arrives.
 - R-GYPW2: An answer that can fail keeps its question open, answers frozen, until it reports.
 - R-TRBNN: The host remove confirmation stays up through its request and shows the helm's refusal.
 - R-VMEW7: Focus stays on the pressed answer during the attempt; a retry is a fresh press.
-- R-HJR7J: After a refusal a centered question moves focus to Cancel, inside the question, unless the user has moved on;
-  what counts as moving on here is undecided (open question).
-- R-53Q3V: Whether presses on the question itself, and on macOS any click, count as moving on before a refusal is
-  undecided (open question).
+- R-HJR7J: After a refusal a centered question moves focus to Cancel, inside the question, unless the user has moved on
+  by the product's test: any key press or click inside Farhelm since the answer was pressed (known gap).
+- R-53Q3V: Presses on the question itself, and on macOS a click that focuses nothing, count as moving on before a
+  refusal, so the refusal leaves focus where it is (known gap).
 - R-X70QV: Fallible answers exist only on inline questions and centered ones with the empty-click rule.
 - R-JGR7C: An inline question's owner stays open while an attempt is unsettled.
-- R-PT006: A centered question still closes when its subject goes, mid-attempt too; whether a connection reset may close
-  it while its subject and opener remain is undecided (open question).
+- R-PT006: A centered question still closes when its subject goes or the connection to the helm resets, mid-attempt too.
 
 ## Rules
 
@@ -166,26 +164,17 @@ The prompt's `when_shown` signal admits an action snapshot after presentation. G
 dispatching a key, so a handler for a newly drawn, not yet shown, frame may have to refuse the press. It is the one
 frame callback the prompt holds an exception for, and the focus coordinator uses it for menu highlights too.
 
-open-question: I0129.2 says "a handler for a newly drawn frame may have to refuse the press", for every control that
-asks a question or sends a request. P0239.4 (R-M0DN7) says the shell tab close chord "is refused only where the tab's
-close button is disabled (an inert strip or a close already in flight)", and also has it close "the shown shell tab".
-They give different answers when the close button is enabled but the tab was drawn and not yet shown. May the close
-chord refuse an enabled close button in that case? The open queue item
-`review_feedback_queue/trailing-close-tab-shortcut-acts-on-unshown-tab.md` depends on the answer. The other side is
-R-M0DN7 (see also R-2TZ5M). Old precedence, not a resolution: under I0001.2 (now R-STXSN) the product spec governs
-observable behavior, which favours P0239.4's side.
+The shell tab close chord is such a handler: a press aimed at a tab drawn but not yet shown is refused even while that
+tab's close button is enabled (R-M0DN7).
 
 enforced_by: test:crates/gui/farhelm-gui/src/test_support.rs::show_next_frame_lets_a_reworded_question_answer, review
 
 ### R-2TZ5M: Live state may still refuse
 
-open-question: I0129.3 says "live state may also refuse a missing or unavailable target", for every control that asks a
-question or sends a request. P0239.4 (R-M0DN7) says the shell tab close chord "is refused only where the tab's close
-button is disabled (an inert strip or a close already in flight)". They give different answers when the close button is
-enabled but the chord's target is missing when the press is handled. May the close chord refuse an enabled close button
-in that case? The open queue item `review_feedback_queue/trailing-close-tab-shortcut-acts-on-unshown-tab.md` depends on
-the same question for an unshown tab (see R-TS3VJ). The other side is R-M0DN7. Old precedence, not a resolution: under
-I0001.2 (now R-STXSN) the product spec governs observable behavior, which favours P0239.4's side.
+Beyond the shown-frame check (R-TS3VJ), live state may also refuse a missing or unavailable target, for every control
+that asks a question or sends a request. That includes the shell tab close chord while its close button is enabled: a
+press whose tab is gone when the press is handled is refused (R-M0DN7). A question or request that goes ahead uses the
+snapshot that admitted the press.
 
 enforced_by: review
 
@@ -302,18 +291,10 @@ test:crates/gui/farhelm-gui/src/prompt_tests.rs::an_anchored_question_quoting_a_
 
 ### R-GQ2XD: How long an anchored question lives
 
-An anchored question closes when the user presses outside it, which nothing can veto, and when its subject is gone.
-Whether it also closes when only its anchor goes, while its subject is still there, is undecided.
-
-open-question: I0138.11 says "An anchored question closes on a press outside it or its anchor going, which nothing can
-veto"; R-2805S (P0394.1) says a confirmation goes away only "when the user closes it, when whatever opened it closes it,
-or when the thing it is about is gone". Today the code closes an anchored question whenever its anchor goes (the layer
-manager drops a popover whose anchor element is no longer drawn), so a question asked under the terminal's all-tabs
-button closes when that button hides although its tab still exists. Does an anchored question whose anchor goes close,
-or move to the middle of the window? The other side is R-2805S. Old precedence, not a resolution: P0376.1 (now R-ZQNZD)
-makes the focus rulebook the maintainer confirmed the intended behavior where the UI differs, and under I0001.2 (now
-R-STXSN) the product spec governs observable behavior; both favour P0394's side (losing only its anchor does not close
-it).
+An anchored question closes when the user presses outside it, which nothing can veto, when its subject is gone, and when
+its anchor (the control it hangs from) goes, even while its subject is still there: a question asked under the
+terminal's all-tabs button closes when that button hides, although its tab still exists (R-2805S). It does not move to
+the middle of the window.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::an_anchored_question_sits_below_its_anchor_and_closes_like_a_menu,
@@ -390,7 +371,7 @@ test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_failing_confirming_answer_kee
 ### R-VMEW7: Focus during an attempt
 
 Focus stays on the pressed answer while the attempt runs. After a failure an inline question leaves it there, while a
-centered one moves it to Cancel (R-HJR7J). A retry is a press on the answer again.
+centered one moves it to Cancel unless the user has moved on (R-HJR7J). A retry is a press on the answer again.
 
 Why: so the refusal can be dismissed with Enter or Escape rather than Enter sending the refused action again.
 
@@ -399,36 +380,27 @@ enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::an_inline_fallible
 ### R-HJR7J: The move to Cancel respects a user who moved on
 
 A centered question's move to Cancel after a refusal does not take focus back from a user who moved on, and the move
-stays inside the question. What counts as moving on here is the open question.
+stays inside the question. Moving on here is the product's test (R-8E0C9): any key press or click inside Farhelm since
+the answer was pressed, auto-repeat, lone modifiers, scrolling and pointer movement aside. Presses on the question
+itself count too (R-53Q3V).
 
-open-question: P0379.1 (R-8E0C9) says "Moving on means any key press or any click inside Farhelm"; I0138.4 says "This
-departs, narrowly, from [P0379's] 'Who may move focus', which counts any press as moving on: here the user counts as
-moved on only when focus is somewhere else when the refusal arrives", and records the departure as the maintainer's
-direction; the product rule does not record it. Today the code follows I0138.4: it moves focus to Cancel only while
-focus is still on the answer the attempt started from, comparing where focus is when the refusal arrives rather than
-taking the press's mark, so a user who tabbed or clicked to another control keeps their place. Which definition holds
-here? (R-53Q3V rests on the same question.) The other side is R-8E0C9. Old precedence, not a resolution: P0376.1 (now
-R-ZQNZD) makes the focus rulebook the maintainer confirmed the intended behavior and I0001.2 (now R-STXSN) lets the
-product spec govern observable behavior, which favours P0379.1's definition, while I0138.4 records a dated maintainer
-direction for exactly this case, given after the rulebook's confirmation, which favours I0138.4 and I0138.5.
+Known gap: the code moves focus to Cancel whenever focus is still on the answer the attempt started from when the
+refusal arrives, so only a press that moved focus elsewhere counts (R-R42A3).
+`a_refusal_moves_focus_to_cancel_only_while_focus_stayed_on_the_answer` pins that behavior and changes with the fix.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_refusal_moves_focus_to_cancel_only_while_focus_stayed_on_the_answer
 
-### R-53Q3V: Presses on the question do not count as moving on
+### R-53Q3V: Presses on the question count as moving on
 
 A press on the veil or the question's empty space, or an Escape or Close the question held, acts on the question itself
 and leaves focus on the answer pressed, which the refusal re-arms; under the macOS click rule a click on another control
-during the attempt also leaves focus on the answer pressed. Whether these count as moving on is undecided.
+during the attempt also leaves focus on the answer pressed. Each of these counts as moving on (R-8E0C9), so the refusal
+does not move focus to Cancel and focus stays on the re-armed answer.
 
-open-question: I0138.5 says these presses "do not count as moving on, and the refusal still moves focus to Cancel",
-because leaving focus on the re-armed answer would let Enter send the refused action again; P0379.1 (R-8E0C9) counts any
-key press or click inside Farhelm as moving on. Today the code follows I0138.5: the refusal still moves focus to Cancel
-after such presses. Do presses on the question itself, and macOS clicks that focus nothing, count as moving on? (The
-same question as R-HJR7J's.) The other side is R-8E0C9. Old precedence, not a resolution: P0376.1 (now R-ZQNZD) makes
-the focus rulebook the maintainer confirmed the intended behavior and I0001.2 (now R-STXSN) lets the product spec govern
-observable behavior, which favours P0379.1's definition, while I0138.4 records a dated maintainer direction for exactly
-this case, given after the rulebook's confirmation, which favours I0138.4 and I0138.5.
+Known gap: the code still moves focus to Cancel after these presses (R-R42A3).
+`under_the_macos_click_rule_a_click_elsewhere_keeps_the_move_to_cancel`, and the veil, empty-space and Escape cases of
+`a_refusal_moves_focus_to_cancel_only_while_focus_stayed_on_the_answer`, pin that behavior and change with the fix.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::under_the_macos_click_rule_a_click_elsewhere_keeps_the_move_to_cancel
@@ -451,18 +423,12 @@ enforced_by: review
 
 ### R-PT006: Some closes cannot wait
 
-A centered question still closes when its subject goes, mid-attempt too. For the host remove confirmation the subject
-going is the success. Whether a connection reset also closes it while its subject and opener remain is undecided.
+A centered question still closes when its subject goes or the connection to the helm resets, mid-attempt too, and the
+attempt's settling then does nothing. For the host remove confirmation the subject going is the success. A reset closes
+it even while its subject and opener remain, as every open dialog starts over on a reset (R-2805S, R-KD04V); the user
+redoes the action after reconnecting if it did not happen.
 
-open-question: I0138.12 says "A centered question still closes when its subject goes or the connection resets,
-mid-attempt too"; R-2805S (P0394.1) says each confirmation goes away "when the user closes it, when whatever opened it
-closes it, or when the thing it is about is gone", and gives no connection-reset reason for closing. Today the code
-follows I0138.12: a connection reset closes every layer, so a centered question closes on it even while an attempt is
-unsettled, and the attempt's settling then does nothing (the docs of `Question::fallible_alternative` in
-`crates/gui/farhelm-gui/src/prompt.rs`). Does a connection reset close a centered question whose subject and opener
-remain? (The other side is R-2805S.) Old precedence, not a resolution: P0376.1 (now R-ZQNZD) makes the focus rulebook
-the maintainer confirmed the intended behavior where the UI differs, and under I0001.2 (now R-STXSN) the product spec
-governs observable behavior; both favour P0394's side (no connection-reset reason for closing).
+Why: no action tracks its own fate across a reset (R-2N7QS), so a question waiting on its request would never settle.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_centered_extra_answer_refusal_and_its_subject_going_mid_attempt

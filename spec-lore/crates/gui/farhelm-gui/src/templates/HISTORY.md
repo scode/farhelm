@@ -25,3 +25,19 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - undated (R-GZH60): the pilot dropped I0857.18 as mechanism stated in dispatch.rs; the pilot review reinstated the
   save-before-launch ordering as a rule because a queue refactor could keep the no-snapshot mechanism and still break
   the ordering; source: I0857.18
+
+## Decisions
+
+- 2026-12-08 (R-SG8P5): decided that the sequence pill keeps its place centered on the main pane, 9 pixels lower in the
+  Mac window while a session is open, settling the open question between P0132.12 and I0861.7; source: resolved on the
+  maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment
+- 2026-12-08 (R-NHPWW): decided that the sequence pill fades in at full size without scaling, settling the open question
+  between P0132.12 (fade and scale) and I0172.2, I0861.9; source: resolved on the maintainer's behalf 2026-12-08, at
+  their request, as a question needing no product judgment
+- 2026-12-08 (R-NX9XK): decided that the sequence pill's candidates follow the live template list in the store, settling
+  the open question between P0132.13 (a catalog read when the prefix starts) and I0861.8; source: resolved on the
+  maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment
+- 2026-12-08 (R-VYHXV): decided that focus goes to the launcher's search when a batch's edits remove the focused
+  control, settling the open question between P0130.4 and I0860.5; the code still hands it to the closest remaining
+  launcher control; source: resolved on the maintainer's behalf 2026-12-08, at their request, as a question needing no
+  product judgment

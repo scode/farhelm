@@ -50,9 +50,9 @@ own local configuration (shell setup, custom command flags, agent settings files
 
 - R-6DKB4: Provisioning rides the user's existing SSH access (keys, agent, config), with the Tensorlake identity policy
   as the exception.
-- R-XJC7V: Farhelm stores no SSH credentials except one ed25519 key pair for Tensorlake, never replaced while it exists
-  and never offered to other hosts; whether an explicit Tensorlake Add probe may generate it, or only a request in
-  Settings, is undecided (open question).
+- R-XJC7V: Farhelm stores no SSH credentials except one ed25519 key pair for Tensorlake, generated when the user asks
+  for it in Settings, or by an explicit Tensorlake Add probe provided the UI says so, never replaced while it exists and
+  never offered to other hosts (accepted gap in detail).
 - R-R70J7: SSH config governs reaching and authenticating to a host only; Farhelm's ssh connections always disable
   agent, X11 and port forwarding and override remote and local commands.
 - R-X13TX: Right after an upgrade, a helm started within a minute of the old one stopping can reuse its shared ssh
@@ -83,9 +83,9 @@ own local configuration (shell setup, custom command flags, agent settings files
   before parsing the body.
 - R-QTSYK: Announcement targeting is evaluated locally, with local information only.
 - R-BGQ6A: An announcement link opens only if it is HTTPS on `farhelm.io` without user information or a custom port.
-- R-TJ3KT: With ntfy configured, the helm posts waiting and test alerts, carrying session titles and host names, to the
-  saved server and topic, following no redirects; whether this must also name blocked alerts and their reason (R-0880Z)
-  is undecided (open question).
+- R-TJ3KT: With ntfy configured, the helm posts waiting, blocked and test alerts to the saved server and topic,
+  following no redirects; they carry session titles and host names, and a blocked alert also the agent-written reason,
+  which Farhelm's disclosures name (known gap in detail).
 - R-NBT3T: Settings allow HTTP for a private ntfy server, which then receives titles, host names and any token without
   TLS (known gap).
 - R-QC2AG: With a Tensorlake API key saved, the helm calls Tensorlake's REST API with it as bearer token, only for the
@@ -218,21 +218,21 @@ enforced_by: review
 
 ### R-XJC7V: Farhelm's one SSH key
 
-Common ground: Farhelm stores no SSH credentials of its own, with one exception for Tensorlake sandboxes. For those
-hosts alone the helm keeps an ed25519 key pair of its own in its state directory (private key mode 0600, no passphrase),
-generated with `ssh-keygen` and never replaced while it exists; Settings then shows the command that registers it.
-Farhelm never offers this key to any other host.
+Farhelm stores no SSH credentials of its own, with one exception for Tensorlake sandboxes. For those hosts alone the
+helm keeps an ed25519 key pair of its own in its state directory (private key mode 0600, no passphrase), generated with
+`ssh-keygen` and never replaced while it exists; Settings then shows the command that registers it. Farhelm never offers
+this key to any other host.
+
+The key is generated only when the user asks for it. Settings' **Create SSH key** asks for it. An explicit Tensorlake
+setup probe (pressing **Continue** in **Add host**, or running setup again on a sandbox host; R-E9DEE) may also create a
+missing key, provided the UI tells the user that it does. Nothing else generates it: starting a sandbox session without
+the key is refused.
 
 Why: Tensorlake's SSH gateway admits only keys registered with the user's Tensorlake account, and only a user login, not
 an API key, can register one.
 
-open-question: P0560.2 says the key is "generated with `ssh-keygen` only when the user asks for it in Settings"; I0633.2
-says a Tensorlake add probe "checks the saved key, recipe and alias locally, ensures Farhelm's SSH key exists". The code
-generates the key during an explicit add probe (`Tensorlake::ensure_host_key` in
-`crates/farhelm-helm/src/tensorlake/mod.rs`, "Generate the helm's key during an explicit add probe, before billing"),
-and sandbox session preparation calls the same function. Does an explicit Add probe count as asking for the key? The
-other side is R-E9DEE. Old precedence, not a resolution: under I0001.2 (now R-STXSN) the product spec governs observable
-behavior, which favours P0560.2's side (the key is generated only when the user asks for it in Settings).
+Accepted gap: the **Add host** dialog creates a missing key without saying so; no change to the dialog is planned for
+this alone.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/tests.rs::the_ssh_key_is_created_only_on_request_with_private_permissions,
@@ -331,16 +331,14 @@ test:crates/farhelm-helm/src/network_announcements.rs::an_active_feed_filters_lo
 
 ### R-TJ3KT: ntfy alerts
 
-The post carries the optional access token (the notifications part).
+The post carries the optional access token (the notifications part). This connection sends session titles and host
+display names. With **Agent is blocked** on, it also sends each blocked alert's reason (R-0880Z): text the agent wrote,
+which may include file paths, commands, error output or anything else the agent chose to say. Every description Farhelm
+gives of what alerts contain (this rule, the Notifications section of Settings, the website's security page and its
+session-list page) says that blocked alerts carry agent-written text.
 
-open-question: P0554.1 says the helm posts "waiting alerts and explicit test alerts" and "this connection sends session
-titles and host display names", without saying "only". P0326.1 (R-0880Z) also sends a blocked alert over the same
-connection, "<title> on <host> is blocked: <reason>", with the reason the agent wrote, and P0328.1 (R-645Y8) says no
-screen contents, prompts, command lines or other paths are added to an alert without saying whether that covers the
-reason. Whether this disclosure must name blocked alerts and their reason is unsettled, as is whether the reason may
-carry the kinds of data P0328.1 excludes. The open queue item
-`review_feedback_queue/trailing-ntfy-disclosure-omits-blocked-reason.md` raises the disclosure side. The other side is
-R-0880Z (see also R-645Y8).
+Known gap: the Notifications section of Settings, the website's security page and the website's session-list page
+describe alerts as carrying only session titles and host names.
 
 enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::refusal_and_redirect_do_not_leak_or_retry, review
 

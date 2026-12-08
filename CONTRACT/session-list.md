@@ -254,8 +254,7 @@ sessions-lifecycle, and the main pane in session-view.
 **Scale**
 
 - R-H5R6G: The session list is served and held whole at every layer, for a fleet of tens of sessions across a few hosts;
-  whether the client must also build and draw every row, so assistive technology and the test bridge see rows off
-  screen, is undecided (open question).
+  the client builds only the rows near the view, and every row is reachable by scrolling.
 - R-39S32: Each listing reply is cut at a fixed cap of a few hundred rows; a cut list says "could not read to the end",
   which means only that the cap was hit.
 - R-BC26T: No pagination, cursors, streaming, incremental listing or per-order server-side indexing at any layer;
@@ -1111,22 +1110,13 @@ test:crates/gui/farhelm-gui/src/session_list/pins_tests.rs::a_pin_made_during_th
 
 ### R-H5R6G: The whole list at every layer
 
-Common ground: every supervisor answers a listing with its entire list in one reply; the helm holds every host's list in
-memory and sorts and filters the whole fleet there; a client receives one array and holds all of it, and every row is
-reachable.
+Every supervisor answers a listing with its entire list in one reply; the helm holds every host's list in memory and
+sorts and filters the whole fleet there; a client receives one array and holds all of it, and every row is reachable by
+scrolling. Holding the whole list does not mean drawing it: the desktop app builds only the rows in view and a few
+beyond its edges, so assistive technology and the test bridge see only those (R-WA74T, R-FPE95).
 
 Why: the fleet this product is for is tens of sessions across a few hosts, not thousands, and the design assumes that
 scale outright.
-
-open-question: P0285.1 says "The list is served and rendered WHOLE ... a client receives one array and renders all of
-it." I0086.1 says "The session list builds only the rows in view and a few beyond its edges (GPUI's variable-height
-`list`)", and I0086.3 says "What does change is that assistive technology and the test bridge see only the rows drawn."
-The code today builds and draws only the rows in view and a few beyond
-(`only_the_rows_in_view_are_drawn_and_scrolling_reaches_every_row`), so off-screen rows are absent from the
-accessibility tree and the test bridge. I0086.2 argues that the product promise (no paging, whole fleet held, every row
-reachable) is unchanged (R-SH1ET); whether "rendered" means drawn is for the maintainer. Other side: R-WA74T and
-R-FPE95. Old precedence, not a resolution: under I0001.2 (now R-STXSN) the product spec governs observable behavior,
-which favours P0285.1's side (the list is rendered whole), unless "rendered" does not mean drawn, as I0086.2 argues.
 
 enforced_by: test:crates/farhelm-helm/src/manager.rs::a_refresh_replaces_the_cache_with_the_whole_list,
 test:crates/gui/farhelm-gui/src/session_list/list_tests.rs::only_the_rows_in_view_are_drawn_and_scrolling_reaches_every_row,

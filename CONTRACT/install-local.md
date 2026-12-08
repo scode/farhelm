@@ -184,6 +184,8 @@ uninstall command's own contract (`crates/farhelm/src/uninstall/CONTRACT.md`) an
   changed plan refuses with nothing removed (lock list in detail).
 - R-GNVT1: Uninstall waits a few seconds only for the installation lock; the other locks are taken without waiting.
 - R-0J7PF: An install or update that starts while uninstall holds the locks refuses in its own way.
+- R-1FC7C: Another local account that can open `~/Applications` can hold the installation lock and so block the user's
+  installs, updates and uninstall until it lets go (accepted).
 
 **The install and uninstall document**
 
@@ -193,8 +195,8 @@ uninstall command's own contract (`crates/farhelm/src/uninstall/CONTRACT.md`) an
   and covers a fixed list of topics (list in detail).
 - R-8VVRD: The document names each installation ownership record by exact path and contents before using "ownership
   checks", and separates operator prerequisites from enforced checks.
-- R-PWT2K: Installation instructions link to documentation of the removal procedure and its safety guarantees; whether
-  that must be `docs/install_uninstall.md` is undecided (open question).
+- R-PWT2K: Installation instructions link to documentation of the removal procedure and its safety guarantees; the docs
+  website's uninstall pages serve.
 
 **Acceptance coverage**
 
@@ -755,6 +757,23 @@ test:crates/farhelm/src/uninstall/locks.rs::install_lock_matches_the_installers_
 
 enforced_by: test:scripts/test-uninstall.py::test_app_lock_interplay
 
+### R-1FC7C: Another account can hold the installation lock
+
+The installation lock is taken on `~/Applications` itself (R-B7QRR), and any process that can open that folder for
+reading can take the same lock, as can one that can open a fallback lock file an older release created there. While a
+program of another local account holds it, the installer waits its few seconds and then says another install or
+uninstall is running, `farhelm uninstall` refuses the same way, and the app's automatic update check finds the lock busy
+and retries every minute without a notice for as long as it is held (R-ZM85R); a user's check says why it did nothing.
+Nothing is lost or exposed: the worst case is a blocked or stalled update. Keeping `~/Applications` closed to other
+accounts is the user's responsibility, as keeping install directories unwritable by them is (R-ZATXP).
+
+The desktop installer is built primarily for single-user machines. That never excuses leaving out a security-critical
+property, but an edge case like this one, which costs availability only, is accepted.
+
+Why: the desktop installer primarily targets single-user machines, and this edge case costs availability only.
+
+enforced_by: review
+
 ### R-GD5AH: The document stays current
 
 `docs/install_uninstall.md` must document the current installation, update and uninstall process in user-facing terms
@@ -781,14 +800,10 @@ enforced_by: review
 
 ### R-PWT2K: Installation instructions lead to removal
 
-Common ground: installation instructions link to documentation that lets users find both the removal procedure and its
-safety guarantees.
-
-open-question: P0084.4 says "Installation instructions must link to docs/install_uninstall.md so users can find both the
-removal procedure and its safety guarantees." The user-facing installation instructions are now the docs website's
-Install page (`website/src/content/docs/docs/get-started/install.md`), which links the website's Uninstall and Update or
-uninstall pages, not `docs/install_uninstall.md`; nothing in the website docs or the README links that file today. Do
-the website pages satisfy this rule, or must the instructions link `docs/install_uninstall.md`?
+Installation instructions link to documentation that lets users find both the removal procedure and its safety
+guarantees. The user-facing installation instructions are the docs website's Install page
+(`website/src/content/docs/docs/get-started/install.md`), and its links to the website's Uninstall and Update or
+uninstall pages satisfy this rule; it need not link the repository's install/uninstall document.
 
 enforced_by: review
 

@@ -36,7 +36,8 @@ binds any change to the host or to code that starts or talks to one.
 - R-V7BFG: Anything between a session and the binary it reaches `exec`s the binary rather than running it as a child and
   passes arguments and environment through unchanged (apart from the shell and version-lock additions R-YMYVG names);
   for every invocation but a custom agent's conversation reporter it also passes standard streams and exit status
-  through unchanged and prints nothing on success; whether that reporter may be quieted is undecided (open question).
+  through unchanged and prints nothing on success; that reporter it keeps silent and successful, even when the launcher
+  itself fails.
 - R-6TQQR: Reviewers check every change touching the session surface against this file.
 
 **Decided exceptions**
@@ -149,16 +150,12 @@ arguments and environment through unchanged (apart from what R-YMYVG lists: the 
 `FARHELM_VERSION_LOCK_FD` on a claimed start). For every invocation other than a custom agent's conversation reporter it
 also passes stdin, stdout, stderr and exit status through unchanged and prints nothing of its own when it succeeds.
 
+Exception: a custom agent's conversation reporter promises to stay silent and exit successfully even when it cannot
+write a report (R-6GZAH), and a launcher in front of it keeps that promise for its own failures too. The Mac forwarder
+(R-YMYVG) discards the reporter's output and exits 0 even when the forwarder itself fails before reaching the binary.
+
 Why: hook attribution walks the reporter's process ancestry to the session's agent terminal's root process, and an extra
 process in that chain is an unclassified intermediary that gets the report refused.
-
-open-question: I0837.3 says such a launcher passes all of these through unchanged, with no exception. The Mac forwarder
-that `scripts/install.sh` writes sends a custom agent's `report-conversation` output to /dev/null and exits 0 even when
-the forwarder itself fails, which is what the code does today. Is that quiet reporter an accepted exception? R-YMYVG
-holds the same question for the forwarder. The forwarder's comment ties the quieting to R-6GZAH (P0434.2: the reporter
-"stays silent and exits successfully even if it cannot write a report"). Old precedence, not a resolution: under I0001.2
-(now R-STXSN) the product spec governs observable behavior, which favours P0434.2's silent reporter, which the
-forwarder's quieting serves.
 
 enforced_by: check:scripts/test-install-sh.sh, review
 

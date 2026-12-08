@@ -31,7 +31,8 @@ CONTRACT.
 **Tab close retries and the reap**
 
 - R-P4JPM: A tab close that cannot confirm the end or whose sweep after the end fails keeps the tab and its record,
-  marked in memory; the reap retries after 1 s, doubling to 1 min.
+  marked in memory; the reap retries after 1 s, doubling to 1 min. A user's close of a live tab whose sweep before the
+  end fails stays unmarked, so the reap never retries it (R-W9PAV).
 - R-KBE93: The automatic tab reap is driven by the host's exit event through the liveness notifier, with no poll; the
   ordinary tick also runs it for closes a busy session put off.
 - R-7FHN1: Automatic tab cleanup is checked under the lifecycle claim before signalling; an old exit observation alone
@@ -189,6 +190,11 @@ second after the failure, then doubling to at most a minute between tries, so a 
 session's lifecycle claim and a reap slot only that often. A retry whose own sweep fails moves the next try on too. The
 mark is in memory only.
 
+A user's close of a tab whose shell still runs, whose sweep before the end fails, keeps the tab unmarked: the mark lets
+the reap close a tab whatever its shell is doing, and a later close of a live tab must still root its sweep at the live
+child. Two closes whose first sweep fails are marked, because they lose nothing by it: the reap's retry of an earlier
+failed close, and the reap's first close of a tab whose shell already exited.
+
 enforced_by: test:crates/farhelm-supervisor/src/service/core/host_tabs.rs::a_failed_ends_retry_backs_off_to_a_minute,
 test:crates/farhelm/tests/e2e/host_tabs.rs::a_failed_tab_end_is_retried_by_the_reap_after_its_backoff,
 test:crates/farhelm/tests/e2e/host_tabs.rs::a_failed_retry_sweep_advances_the_tab_reaps_backoff, review
@@ -196,7 +202,7 @@ test:crates/farhelm/tests/e2e/host_tabs.rs::a_failed_retry_sweep_advances_the_ta
 ### R-KBE93: The reap follows the exit event
 
 The runtime announces its processed exit record on the supervisor's liveness notifier, which wakes the ticker's reap
-pass at once.
+pass at once. This is also what closes a tab left unmarked by a user's failed close (R-P4JPM), once its shell exits.
 
 enforced_by: test:crates/farhelm/tests/e2e/host_tabs.rs::an_exited_host_tab_is_reaped_on_its_hosts_exit
 

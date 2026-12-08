@@ -33,3 +33,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   during the migration review; source: I0369.1
 
 retired: R-0P8MA
+
+## Decisions
+
+- 2026-12-08 (R-KG94Z): decided that a text size step shows at once and is held ahead of the store until the helm
+  replies to the latest write, settling the open question between I0054.2 and I0085.3, I0085.4; source: resolved on the
+  maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment

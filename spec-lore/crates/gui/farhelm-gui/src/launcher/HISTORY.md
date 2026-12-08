@@ -15,3 +15,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   ported that behavior to `CheckKey`, `CHECK_AFTER` and its `latest` state; source: I0492.1, I0492.2, I0492.3
 - undated (R-V6FWR): unlike the old app's timer, the escalation banner's eight seconds keep running while the window is
   inactive; the code records this as a deliberate deviation in its module docs; source: I0501.8
+
+## Decisions
+
+- 2026-12-08 (R-NGHY8, R-SK9D8): decided that a loading checkout preview refuses the hook-setup answer while the YOLO
+  answer waits for it, settling the open question between the hook-setup reading of I0131.2 and the YOLO reading I0131.1
+  suggested; source: resolved on the maintainer's behalf 2026-12-08, at their request, as a question needing no product
+  judgment
