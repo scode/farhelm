@@ -107,7 +107,7 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
 - R-MM3BQ: The archive cue's row outline flies into the trash can before the wiggle (R-TC7V5); the desktop app does not
   draw the flight yet (known gap).
 - R-63DS4: A host whose last good listing says `removing` is reread every 3 s until it says otherwise, a failed read
-  included, only that host and never while a read is out (known gap).
+  included, only that host and never while a read is out.
 - R-61PDF: Unknown host counts stay unknown; the global cleanup needs settled listings from every reachable host and
   refuses a host above the 10,000-ID batch limit.
 - R-TJJMT: An immediate single-entry delete freezes only that ID and host incarnation, needs an eligible full host
@@ -269,12 +269,9 @@ successful listing says otherwise. Only that host is rechecked, and not while a 
 keeps the last removal report (R-P4KQX) and the three-second rechecks go on. A settled delete reads its host again, with
 the exceptions in R-RN38S.
 
-Known gap: the code ends the rechecks after a failed read until the host's trash epoch moves (R-BYVTG), the host
-reconnects or the dialog opens, and `a_failed_recheck_ends_the_rechecks_until_the_trash_epoch_moves` pins that.
-
 enforced_by:
 test:crates/gui/farhelm-gui/src/trash/tests.rs::only_a_host_freeing_space_is_rechecked_until_it_reports_completion,
-test:crates/gui/farhelm-gui/src/trash/tests.rs::a_failed_recheck_ends_the_rechecks_until_the_trash_epoch_moves, review
+test:crates/gui/farhelm-gui/src/trash/tests.rs::a_failed_recheck_keeps_the_removal_report_and_the_rechecks_going, review
 
 ### R-61PDF: Global cleanup needs every reachable host settled
 

@@ -220,7 +220,8 @@ button's, `trash/listing/tests.rs` the rules'):
 - "stuck trash retries in place until its host confirms the files are gone":
   `a_failed_removal_offers_retry_through_the_same_delete`,
   `an_entrys_delete_runs_at_once_and_keeps_its_row_until_a_listing_confirms_it_gone`, and in `trash/tests.rs`
-  `only_a_host_freeing_space_is_rechecked_until_it_reports_completion` (a failed read keeps the last removal report);
+  `only_a_host_freeing_space_is_rechecked_until_it_reports_completion` and
+  `a_failed_recheck_keeps_the_removal_report_and_the_rechecks_going` (a failed read keeps the last removal report);
   `an_accepted_delete_keeps_a_capable_hosts_row_removing_until_a_later_listing` in `trash/listing/tests.rs`.
 - "one trash entry deletes immediately and preserves neighbours after ${success | failure}":
   `an_entrys_delete_runs_at_once_and_keeps_its_row_until_a_listing_confirms_it_gone`,
@@ -533,17 +534,15 @@ Where the port does not match the old app, and why. Each stays until the work na
   it reports removal, at each three-second recheck.
 - **A delete that times out on its host reads nothing at once.** The old page read every host again once its deletes
   settled. The helm now stops waiting on a host after 20 seconds and answers a delete with a timeout while the cleanup
-  goes on, holding the host's trash gate; a read sent then would wait the same 20 seconds, and since the helm answers
-  the window's commands one at a time, every later command would wait behind it. So after a timed-out delete the host is
-  read once its trash epoch moves, which the helm does when the late cleanup lands (decided by the other-dialogs area's
-  coordinator, 2026-11-15). The old app had no such bound on the host.
-- **A failed read ends the rechecks.** The old page kept a host that last reported removal on its three-second poll
-  after a failed read, and its reader also retried the failure after half a second. Here a failed read keeps the host's
-  last removal report (the can stays over) but schedules no further recheck; the host is read again when its trash epoch
-  moves, when it reconnects, or when the dialog opens. A read fails only when the host or its connection is in trouble,
-  and one that timed out held the window's commands for the helm's 20-second host-wait bound, which the old app did not
-  have; the window cannot tell a timeout from a quick failure (decided by the other-dialogs area's coordinator,
-  2026-11-15).
+  goes on, holding the host's trash gate; a read sent then would wait the same 20 seconds for that gate, and for that
+  time the dialog would show the host as pending and its rechecks would wait behind the read. So after a timed-out
+  delete the host is read once its trash epoch moves, which the helm does when the late cleanup lands (decided by the
+  other-dialogs area's coordinator, 2026-11-15). The old app had no such bound on the host.
+- **A failed read is not retried after half a second.** The old page kept a host that last reported removal on its
+  three-second poll after a failed read, and its reader also retried the failure after half a second. Here a failed read
+  keeps the host's last removal report (the can stays over) and the three-second rechecks go on, as R-HHXP7 asks; the
+  extra half-second retry is not ported, since the next recheck is the retry. (From 2026-11-15 until the spec tree's
+  decisions of 2026-12-08, a failed read paused the rechecks until the host's trash epoch moved instead.)
 - **The question's band is the old band with the prompt's plain text.** The band is the old strip, red-tinted under a
   red rule with 10 by 12 pixels of padding, drawn only while the question is open. The words inside are the prompt's
   plain look, 13-pixel text at a line height of 19.5, where the old band had the dialog's 12-pixel text at 1.6: the

@@ -85,7 +85,7 @@ consent for permanent deletion is in the destructive-consent part.
 - R-G5X23: While an accepted trash delete runs or a host reports freeing space, only the trash button's can turns upside
   down and bobs (static, still upside down, under Reduce Motion).
 - R-HHXP7: The window rechecks only hosts that last reported active removal, every few seconds until they report
-  completion, a failed read included, and idle hosts are not polled (known gap).
+  completion, a failed read included, and idle hosts are not polled.
 - R-P4KQX: A failed trash read keeps the last removal report instead of implying removal finished.
 
 **The archive cue**
@@ -358,18 +358,16 @@ completion; no poll runs for idle hosts. A failed read keeps the last removal re
 rechecks: the window keeps asking every few seconds, so one failed read never leaves the can bobbing after the host has
 finished.
 
-Known gap: the desktop app pauses the rechecks after a failed read until the host's trash epoch moves, the host
-reconnects or the Trash dialog opens (`crates/gui/farhelm-gui/src/trash.rs`).
-
 Why: a brief network blip during one recheck must not leave a finished host shown as freeing space.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/trash/tests.rs::only_a_host_freeing_space_is_rechecked_until_it_reports_completion
+test:crates/gui/farhelm-gui/src/trash/tests.rs::only_a_host_freeing_space_is_rechecked_until_it_reports_completion,
+test:crates/gui/farhelm-gui/src/trash/tests.rs::a_failed_recheck_keeps_the_removal_report_and_the_rechecks_going
 
 ### R-P4KQX: A failed read keeps the removal report
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/trash/tests.rs::a_failed_recheck_ends_the_rechecks_until_the_trash_epoch_moves, review
+test:crates/gui/farhelm-gui/src/trash/tests.rs::a_failed_recheck_keeps_the_removal_report_and_the_rechecks_going, review
 
 ### R-Z7E2H: The archive cue
 

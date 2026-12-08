@@ -341,47 +341,100 @@ fn only_a_host_freeing_space_is_rechecked_until_it_reports_completion(cx: &mut T
     assert!(take(&mut helm).is_empty(), "no recheck for an idle host");
 }
 
-/// Why this matters: R-P4KQX: "A failed trash read keeps the last removal report instead of implying removal finished".
-/// A timeout spends the full host-wait bound, so the app waits for fresh evidence before asking again (the
-/// other-dialogs area's coordinator's decision of 2026-11-15). Specified, with the local host freeing space: its
-/// recheck read answered with a failure keeps the can over, and well past the recheck interval nothing more is read;
-/// once the helm pushes the host's moved trash epoch, the host is read again.
+/// Why this matters: R-P4KQX: "A failed trash read keeps the last removal report instead of implying removal
+/// finished", and R-HHXP7 has the rechecks go on after it ("a failed read included"), so that one network blip during
+/// a recheck never leaves a host that has since finished shown as freeing space. Until 2026-12-08 the window paused
+/// the rechecks after a failed read until the host's trash epoch moved; this test replaced the one that pinned that
+/// pause. The idle host's failure guards the other half of R-HHXP7: a host with no removal report is not polled, even
+/// once a read of it failed.
+///
+/// Specified, with the local host freeing space and `build-box`'s first read failing: a recheck answered with a host
+/// timeout (504) keeps the can over, nothing is read before the next recheck is due, and at [`RECHECK`] after the
+/// failure the local host alone is read again; a second, quick failure (500) does the same; a successful listing that
+/// no longer reports removal then rights the can, and nine more seconds read nothing, `build-box` included.
 #[gpui::test]
-fn a_failed_recheck_ends_the_rechecks_until_the_trash_epoch_moves(cx: &mut TestAppContext) {
+fn a_failed_recheck_keeps_the_removal_report_and_the_rechecks_going(cx: &mut TestAppContext) {
     let (mut helm, button, cx) = open_button(cx, vec![hosts(&[local(), remote()])]);
-    answer_reads(&mut helm, |host| {
-        listing(&[checkout("a", Some(4096))], host == 1)
-    });
+    let first = take(&mut helm);
+    answer(
+        &mut helm,
+        &first,
+        |host| {
+            if host == 1 {
+                (200, listing(&[checkout("a", Some(4096))], true))
+            } else {
+                (502, json!("build-box is unreachable"))
+            }
+        },
+        |command| panic!("only trash reads were expected: {command:?}"),
+    );
+    test_support::settle(cx);
+    let shown = snapshot(&button, cx);
+    assert!(
+        shown.emptying(),
+        "the premise: the local host reported removal"
+    );
+    let idle = shown.hosts.iter().find(|host| host.id == 2);
+    assert!(
+        idle.is_some_and(|host| matches!(host.listing, Some(Err(_))) && !host.removing),
+        "the premise: build-box's read failed and it reports no removal: {idle:?}"
+    );
+
+    // Each round: the recheck goes out for the local host alone, at exactly RECHECK after the previous answer, and its
+    // failure keeps the can over.
+    let failures = [
+        (504, "the host did not answer in time"),
+        (500, "the helm could not read the trash"),
+    ];
+    for (status, words) in failures {
+        test_support::advance(cx, RECHECK - std::time::Duration::from_millis(100));
+        assert!(
+            take(&mut helm).is_empty(),
+            "nothing before the recheck is due ({status})"
+        );
+        test_support::advance(cx, std::time::Duration::from_millis(100));
+        let due = take(&mut helm);
+        assert_eq!(
+            reads(&due).iter().map(|read| read.1).collect::<Vec<_>>(),
+            [1],
+            "the recheck goes out after a failed read too, for the removing host only ({status})"
+        );
+        answer(
+            &mut helm,
+            &due,
+            |_| (status, json!(words)),
+            |command| panic!("only trash reads were expected: {command:?}"),
+        );
+        test_support::settle(cx);
+        assert!(
+            snapshot(&button, cx).emptying(),
+            "a failed read keeps the last removal report ({status})"
+        );
+    }
+
     test_support::advance(cx, RECHECK);
-    let due = take(&mut helm);
+    let last = take(&mut helm);
     assert_eq!(
-        reads(&due).iter().map(|read| read.1).collect::<Vec<_>>(),
+        reads(&last).iter().map(|read| read.1).collect::<Vec<_>>(),
         [1],
-        "the premise: the recheck went out"
+        "still rechecked after two failures in a row"
     );
     answer(
         &mut helm,
-        &due,
-        |_| (504, json!("the host did not answer in time")),
-        |_| (500, Value::Null),
+        &last,
+        |_| (200, listing(&[], false)),
+        |command| panic!("only trash reads were expected: {command:?}"),
     );
     test_support::settle(cx);
     assert!(
-        snapshot(&button, cx).emptying(),
-        "a failed read keeps the last removal report"
+        !snapshot(&button, cx).emptying(),
+        "a successful listing reporting completion rights the can"
     );
 
-    test_support::advance(cx, RECHECK * 4);
-    assert!(take(&mut helm).is_empty(), "no recheck after a failed read");
-    assert!(snapshot(&button, cx).emptying(), "and the can stays over");
-
-    push_hosts(&mut helm, &[epoch(local(), 1), remote()]);
-    test_support::settle(cx);
-    let read = take(&mut helm);
-    assert_eq!(
-        reads(&read).iter().map(|read| read.1).collect::<Vec<_>>(),
-        [1],
-        "the moved epoch reads the host"
+    test_support::advance(cx, RECHECK * 3);
+    assert!(
+        take(&mut helm).is_empty(),
+        "completion ends the rechecks, and the idle host whose read failed is never polled"
     );
 }
 
