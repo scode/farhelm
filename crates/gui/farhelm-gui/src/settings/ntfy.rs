@@ -87,7 +87,17 @@ const ROUTE: &str = "/api/ntfy-alerts";
 pub(super) const PRIORITY_HELP: &str =
     "Priority used for session alerts; Save applies the selected priority";
 pub(super) const PRIORITY_LABEL: &str = "Priority";
-pub(super) const INTRO: &str = "Send a session's title and host when it waits for you. In the desktop app, keep the window open.";
+/// The ntfy alerts card's note, under its heading: the app's disclosure of what an alert sends to the ntfy server,
+/// where anyone who knows an ntfy.sh topic can read it.
+///
+/// It names the blocked alert's agent-written text as well as the title and host: the agent's reason goes out as the
+/// agent wrote it, so it can carry paths, commands or error output, and a user choosing a topic has to be told
+/// (R-0880Z, R-645Y8, and the security part's rule on ntfy alerts, which requires every such disclosure). Settings
+/// search indexes this note under each switch of the ntfy alerts card, so a word added here makes all of them match
+/// it; "ntfy" in particular would stop a search for "send ntfy" from landing on the master switch alone.
+pub(super) const INTRO: &str = "Send a session's title and host when it waits for you. A blocked alert also sends \
+     the agent's own reason for being blocked, which may include paths, commands or anything else it wrote. In the \
+     desktop app, keep the window open.";
 pub(super) const TOPIC_HELP: &str =
     "Anyone who knows an ntfy.sh topic can read its alerts. Choose a hard-to-guess topic.";
 pub(super) const TOKEN_HELP: &str =
