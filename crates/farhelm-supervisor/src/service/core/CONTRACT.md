@@ -21,8 +21,8 @@ reason = "about 35 consumer rules across create admission, the seal, restart off
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "many one-line wire and refusal rules whose details are only their fields and tests"
+kind = "summary"
+reason = "35 rule summaries come to 5.7 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 
 [[allowance]]
 file = "INTERNALS.md"
@@ -31,8 +31,8 @@ reason = "about 75 report-admission and restart rules, most of them per-harness 
 
 [[allowance]]
 file = "INTERNALS.md"
-kind = "share"
-reason = "many atomic admission rules whose details are short; the summary runs well over 28%"
+kind = "summary"
+reason = "59 rule summaries come to 9.2 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # Supervisor lifecycle verbs

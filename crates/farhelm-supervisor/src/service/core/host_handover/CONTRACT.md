@@ -29,19 +29,19 @@ tag = "permanent"
 reason = "process-level test of this module through the real farhelm binary; stays in the CLI crate's tests"
 
 [[allowance]]
-file = "CONTRACT.md"
-kind = "share"
-reason = "short consumer rules whose details are mostly their conditions and tests; the summary runs a few points over 23%"
-
-[[allowance]]
 file = "INTERNALS.md"
 kind = "size"
 reason = "about 40 rules across three mechanisms (orderly stop and reload, re-adoption, startup reclaim, old tmux server) that move into this module later; splitting needs a module redesign"
 
 [[allowance]]
 file = "INTERNALS.md"
-kind = "share"
-reason = "many atomic reload and reclaim rules whose details are short; the summary runs well over 28%"
+kind = "summary"
+reason = "40 rule summaries come to 7.5 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "summary"
+reason = "16 rule summaries come to 3.1 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # Terminals across supervisor restarts

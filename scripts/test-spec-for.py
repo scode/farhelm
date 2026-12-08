@@ -631,26 +631,21 @@ class OwnershipTest(unittest.TestCase):
             "crates/gui/src/stray.rs: file in mixed directory crates/gui/src", "\n".join(sf.run_checks(mapping).errors)
         )
 
-    def test_claims_name_exact_files_only(self):
-        """Claims are exact on purpose: a directory or pattern would claim files nobody has looked at yet.
+    def test_claims_name_exact_files_not_patterns(self):
+        """Claims are exact on purpose: a pattern would claim files nobody has looked at yet.
 
-        Spec: an `[[owns]]` path ending in `/` or holding a glob is a check error, of either
-        tag, and claims nothing: a file under it keeps its directory owner. A Rust `X.rs` beside a module directory
-        `X/` gets no special treatment; in a mixed directory it needs an exact claim like any other file.
+        Spec: an `[[owns]]` path holding a glob is a check error, of either tag, and claims nothing: a file it would
+        match keeps its directory owner. A Rust `X.rs` beside a module directory `X/` gets no special treatment; in a
+        mixed directory it needs an exact claim like any other file.
         """
         files = base_files()
-        files["crates/helm/tests/fixtures/a.json"] = "{}\n"
         files["crates/proto/CONTRACT.md"] = files["crates/proto/CONTRACT.md"].replace(
             'summary = "Wire."',
-            'summary = "Wire."\n\n[[owns]]\npath = "crates/helm/tests/fixtures/"\ntag = "permanent"\n'
-            'reason = "golden frames"\n\n[[owns]]\npath = "crates/helm/src/*.rs"\ntag = "move"\nreason = "x"\n',
+            'summary = "Wire."\n\n[[owns]]\npath = "crates/helm/src/*.rs"\ntag = "move"\nreason = "x"\n',
         )
         mapping = mapping_of(files)
         errors = "\n".join(sf.run_checks(mapping).errors)
-        self.assertIn("[[owns]] path crates/helm/tests/fixtures/ is a pattern or directory; claims name exact files",
-                      errors)
-        self.assertIn("[[owns]] path crates/helm/src/*.rs is a pattern or directory", errors)
-        self.assertEqual(sf.owners_of(mapping, "crates/helm/tests/fixtures/a.json").owners, ["crates/helm"])
+        self.assertIn("[[owns]] path crates/helm/src/*.rs is a pattern; claims name exact files", errors)
         self.assertEqual(sf.owners_of(mapping, "crates/helm/src/lib.rs").owners, ["crates/helm"])
 
         sibling = base_files()
@@ -677,6 +672,226 @@ class OwnershipTest(unittest.TestCase):
         mutual = mapping_of(files)
         self.assertIsNone(sf.owners_of(mutual, "crates/helm/src/ntfy.rs").error)
         self.assertEqual(sf.run_checks(mutual).errors, [])
+
+
+def owns(path: str, reason: str, extra: str = "") -> str:
+    """An `[[owns]]` table to append to a manifest, with tag `permanent` and optional extra key lines."""
+    return f'\n\n[[owns]]\npath = "{path}"\ntag = "permanent"\nreason = "{reason}"{extra}'
+
+
+def directory_claim_files() -> dict[str, str]:
+    """`base_files` plus a fixture set claimed as a directory, the shape of the real grid fixtures.
+
+    The fixtures sit in the helm's `tests/` (two files, one in a subdirectory) and proto claims the whole directory,
+    so without the claim every file there would fall to the helm.
+    `DirectoryClaimTest.test_the_fixture_passes_every_check` keeps it check-clean.
+    """
+    files = base_files()
+    files.update({
+        "crates/helm/tests/fixtures/a.json": "{}\n",
+        "crates/helm/tests/fixtures/sub/b.json": "{}\n",
+    })
+    files["crates/proto/CONTRACT.md"] = files["crates/proto/CONTRACT.md"].replace(
+        'summary = "Wire."', 'summary = "Wire."' + owns("crates/helm/tests/fixtures/", "golden frames proto replays"))
+    return files
+
+
+class DirectoryClaimTest(unittest.TestCase):
+    """Directory claims: one `[[owns]]` for a fixture or asset set that changes as a whole.
+
+    Without them a set like the grid's 200 golden frames needs a claim per file, and a new fixture falls to whichever
+    module holds the directory (or fails a `mixed` directory) until someone adds its claim. They are the one place a
+    claim reaches files nobody has looked at, so how they combine with other claims and the refusals that keep them
+    off code and specs are pinned.
+    """
+
+    FIXTURES = "crates/helm/tests/fixtures/"
+
+    def test_the_fixture_passes_every_check(self):
+        """Fixture premise: the directory claim alone is check-clean, so each fault injected below is the one seen."""
+        self.assertEqual(check_errors(directory_claim_files()), "")
+
+    def test_a_directory_claim_covers_every_file_under_it_including_new_ones(self):
+        """Spec: every file under the claimed directory, at any depth and planned or tracked, belongs to the claimer
+        as a claimed path; a sibling, or a directory that merely shares the name as a prefix, keeps its own owner."""
+        mapping = mapping_of(directory_claim_files())
+        for path in ("a.json", "sub/b.json", "sub/planned.json"):
+            ownership = sf.owners_of(mapping, self.FIXTURES + path)
+            self.assertEqual(ownership.owners, ["crates/proto"], path)
+            self.assertTrue(ownership.claimed, path)
+            self.assertIsNone(ownership.error, path)
+        self.assertEqual(sf.owners_of(mapping, "crates/helm/tests/basic.rs").owners, ["crates/helm"])
+        self.assertEqual(sf.owners_of(mapping, "crates/helm/tests/fixtures-old/x.json").owners, ["crates/helm"])
+
+    def test_a_claim_inside_another_modules_claimed_directory_is_a_second_claimer(self):
+        """A claim that silently overrode a directory claim would take files out of the set with nothing in the
+        directory claimer's manifest saying so; counting it as a second claimer makes both manifests say it.
+
+        Spec: an exact claim, or a deeper directory claim, by another module inside a claimed directory makes the
+        files it covers claimed by both, valid only when each lists the other in `shared_with`; the error names the
+        file or directory and, when the claim lacking `shared_with` is the outer directory's, that directory. Shared
+        mutually, both own those files and the rest of the set keeps its one owner. A module's own exact claim inside
+        its own directory claim is no second claimer.
+        """
+        def claim_inside(files, proto_shares: str, others_share: str) -> None:
+            files["crates/ntfy/CONTRACT.md"] = files["crates/ntfy/CONTRACT.md"].replace(
+                'reason = "moves to crates/ntfy later"',
+                'reason = "moves to crates/ntfy later"'
+                + owns(self.FIXTURES + "a.json", "one alert frame", others_share))
+            files["crates/gui/CONTRACT.md"] = files["crates/gui/CONTRACT.md"].replace(
+                'reason = "stays in crates/gui/src"',
+                'reason = "stays in crates/gui/src"' + owns(self.FIXTURES + "sub/", "window frames", others_share))
+            files["crates/proto/CONTRACT.md"] = files["crates/proto/CONTRACT.md"].replace(
+                'reason = "golden frames proto replays"', 'reason = "golden frames proto replays"' + proto_shares)
+
+        unshared = directory_claim_files()
+        claim_inside(unshared, "", "")
+        errors = check_errors(unshared)
+        self.assertIn("crates/helm/tests/fixtures/a.json is claimed by crates/ntfy, crates/proto, but crates/ntfy does "
+                      "not list crates/proto in shared_with", errors)
+        self.assertIn("crates/helm/tests/fixtures/sub/ is claimed by crates/gui, crates/proto, but crates/gui does not "
+                      "list crates/proto in shared_with", errors)
+
+        one_sided = directory_claim_files()
+        claim_inside(one_sided, "", '\nshared_with = ["crates/proto"]')
+        self.assertIn("crates/helm/tests/fixtures/a.json is claimed by crates/ntfy, crates/proto, but crates/proto "
+                      "does not list crates/ntfy in shared_with (its claim on crates/helm/tests/fixtures/)",
+                      check_errors(one_sided))
+
+        mutual = directory_claim_files()
+        claim_inside(mutual, '\nshared_with = ["crates/ntfy", "crates/gui"]', '\nshared_with = ["crates/proto"]')
+        mapping = mapping_of(mutual)
+        self.assertEqual(sf.run_checks(mapping).errors, [])
+        self.assertEqual(sf.owners_of(mapping, self.FIXTURES + "a.json").owners, ["crates/ntfy", "crates/proto"])
+        self.assertEqual(sf.owners_of(mapping, self.FIXTURES + "sub/b.json").owners, ["crates/gui", "crates/proto"])
+        self.assertEqual(sf.owners_of(mapping, self.FIXTURES + "other.json").owners, ["crates/proto"])
+
+        own = directory_claim_files()
+        own["crates/proto/CONTRACT.md"] = own["crates/proto/CONTRACT.md"].replace(
+            'reason = "golden frames proto replays"',
+            'reason = "golden frames proto replays"' + owns(self.FIXTURES + "a.json", "the same set"))
+        self.assertEqual(check_errors(own), "")
+        self.assertEqual(sf.owners_of(mapping_of(own), self.FIXTURES + "a.json").owners, ["crates/proto"])
+
+    def test_a_directory_claim_claims_the_files_of_a_mixed_directory(self):
+        """Spec: a file in a `mixed` directory is claimed when a directory claim covers it, so a new fixture there is
+        no error; the same file without the directory claim is one (premise)."""
+        mixed = 'summary = "The helm."\nmixed = ["crates/helm/tests/fixtures/sub"]'
+        without = base_files()
+        without["crates/helm/tests/fixtures/sub/b.json"] = "{}\n"
+        without["crates/helm/CONTRACT.md"] = without["crates/helm/CONTRACT.md"].replace('summary = "The helm."', mixed)
+        self.assertIn("crates/helm/tests/fixtures/sub/b.json: file in mixed directory", check_errors(without))
+        files = directory_claim_files()
+        files["crates/helm/CONTRACT.md"] = files["crates/helm/CONTRACT.md"].replace('summary = "The helm."', mixed)
+        files[self.FIXTURES + "sub/new.json"] = "{}\n"
+        self.assertEqual(check_errors(files), "")
+        self.assertEqual(sf.owners_of(mapping_of(files), self.FIXTURES + "sub/new.json").owners, ["crates/proto"])
+
+    def test_a_directory_claim_is_refused_where_it_would_take_a_module_or_names_nothing(self):
+        """Ordinary code stays claimed file by file; a module's own directory is the code a claim can tell apart.
+
+        Spec: a directory claim on a directory holding a module (its own or one below it), on the repository root, or
+        on a directory with no tracked file is a check error.
+        """
+        cases = [
+            ("crates/helm/", "[[owns]] directory crates/helm/ holds module crates/helm; a directory claim is for a "
+                             "fixture or asset set"),
+            ("crates/", "[[owns]] directory crates/ holds module crates/gui"),
+            ("/", "[[owns]] path / claims the repository root"),
+            ("crates/helm/gone/", "[[owns]] path crates/helm/gone/ is not an existing directory"),
+        ]
+        for path, expected in cases:
+            with self.subTest(path):
+                files = base_files()
+                files["crates/proto/CONTRACT.md"] = files["crates/proto/CONTRACT.md"].replace(
+                    'summary = "Wire."', 'summary = "Wire."' + owns(path, "x"))
+                self.assertIn(expected, check_errors(files))
+
+    def test_a_directory_claim_is_refused_over_code_or_specs(self):
+        """Whether a directory is a fixture or asset set rests on review, but the files a claim must never swallow
+        unseen can be told apart: code is claimed file by file, and spec files route by their module.
+
+        Spec: a directory claim covering, at any depth, a Rust source file, a file named CONTRACT.md, INTERNALS.md or
+        HISTORY.md, or a file inside a CONTRACT or INTERNALS parts directory is a check error naming that file; the
+        root's product parts are refused although the root module is no module the module refusal counts.
+        """
+        cases = [
+            ({"sub/gen.rs": "// generated\n"}, self.FIXTURES,
+             "[[owns]] directory crates/helm/tests/fixtures/ holds Rust source crates/helm/tests/fixtures/sub/gen.rs; "
+             "a directory claim is for a fixture or asset set, never code or specs"),
+            ({"HISTORY.md": "# History\n"}, self.FIXTURES,
+             "holds spec file crates/helm/tests/fixtures/HISTORY.md"),
+            ({"sub/INTERNALS/a.md": "# Part\n"}, self.FIXTURES,
+             "holds spec file crates/helm/tests/fixtures/sub/INTERNALS/a.md"),
+            ({}, "CONTRACT/", "[[owns]] directory CONTRACT/ holds spec file CONTRACT/alerts.md"),
+            ({}, "spec-lore/", "[[owns]] directory spec-lore/ holds spec file spec-lore/HISTORY.md"),
+        ]
+        for extra, path, expected in cases:
+            with self.subTest(path=path, extra=list(extra)):
+                files = directory_claim_files()
+                files.update({self.FIXTURES + name: text for name, text in extra.items()})
+                if path != self.FIXTURES:
+                    files["crates/gui/CONTRACT.md"] = files["crates/gui/CONTRACT.md"].replace(
+                        'reason = "stays in crates/gui/src"', 'reason = "stays in crates/gui/src"' + owns(path, "x"))
+                self.assertIn(expected, check_errors(files))
+
+    def test_one_directory_claimed_by_two_modules_must_be_shared_mutually(self):
+        """Spec: like an exact claim, a directory two modules claim is valid only when each lists the other in
+        `shared_with`. `check` reports it once, on the directory; a file under it carries the same error naming the
+        file and the directory claim it came through, since the file is not what the manifest to fix names."""
+        files = directory_claim_files()
+        files["crates/gui/CONTRACT.md"] = files["crates/gui/CONTRACT.md"].replace(
+            'reason = "stays in crates/gui/src"',
+            'reason = "stays in crates/gui/src"' + owns(self.FIXTURES, "y", '\nshared_with = ["crates/proto"]'))
+        one_sided = mapping_of(files)
+        self.assertIn("crates/helm/tests/fixtures/ is claimed by crates/gui, crates/proto, but crates/proto does not "
+                      "list crates/gui in shared_with", check_errors(files))
+        self.assertEqual(
+            sf.owners_of(one_sided, self.FIXTURES + "a.json").error,
+            "crates/helm/tests/fixtures/a.json is claimed by crates/gui, crates/proto, but crates/proto does not list "
+            "crates/gui in shared_with (its claim on crates/helm/tests/fixtures/)")
+        files["crates/proto/CONTRACT.md"] = files["crates/proto/CONTRACT.md"].replace(
+            'reason = "golden frames proto replays"',
+            'reason = "golden frames proto replays"\nshared_with = ["crates/gui"]')
+        self.assertEqual(check_errors(files), "")
+        self.assertEqual(
+            sorted(sf.owners_of(mapping_of(files), self.FIXTURES + "a.json").owners), ["crates/gui", "crates/proto"])
+
+    def test_a_directory_claim_matches_whatever_trailing_slashes_it_was_written_with(self):
+        """Spec: `dir//` is the same claim as `dir/`, so a stray slash neither drops the claim nor fails a check."""
+        files = directory_claim_files()
+        files["crates/proto/CONTRACT.md"] = files["crates/proto/CONTRACT.md"].replace(
+            f'path = "{self.FIXTURES}"', f'path = "{self.FIXTURES}/"')
+        self.assertEqual(check_errors(files), "")
+        self.assertEqual(sf.owners_of(mapping_of(files), self.FIXTURES + "a.json").owners, ["crates/proto"])
+
+    def test_a_bookkeeping_mark_under_a_claimed_directory_belongs_to_the_claimer(self):
+        """A mark lightens routing only for its own module's paths, and a directory claim decides whose those are.
+
+        Spec: a directory bookkeeping mark inside a claimed directory is valid in the claimer's manifest and an error,
+        naming the claim, in the manifest of the module whose directory holds it.
+        """
+        mark = '\n\n[[bookkeeping]]\npath = "crates/helm/tests/fixtures/sub/"\nreason = "a list a script writes"'
+        files = directory_claim_files()
+        claimer = dict(files)
+        claimer["crates/proto/CONTRACT.md"] = files["crates/proto/CONTRACT.md"].replace(
+            'reason = "golden frames proto replays"', 'reason = "golden frames proto replays"' + mark)
+        self.assertEqual(check_errors(claimer), "")
+        holder = dict(files)
+        holder["crates/helm/CONTRACT.md"] = files["crates/helm/CONTRACT.md"].replace(
+            'exports = ["crates/helm/store"]', 'exports = ["crates/helm/store"]' + mark)
+        self.assertIn(
+            "[[bookkeeping]] path crates/helm/tests/fixtures/sub/ falls to the directory claim of crates/proto, "
+            "not crates/helm", check_errors(holder))
+
+    def test_a_file_under_a_directory_claim_routes_like_a_claimed_file(self):
+        """Spec: the claimer is the owner and the path is listed as claimed, so the INTERNALS of the module whose
+        directory physically holds it is listed too (step 10)."""
+        path = self.FIXTURES + "sub/b.json"
+        resolution = sf.resolve(mapping_of(directory_claim_files()), [path])
+        self.assertEqual(resolution.owners, ["crates/proto"])
+        self.assertEqual(resolution.claimed, [path])
+        self.assertIn("physical location of claimed", entry(resolution, "crates/helm/INTERNALS.md").reason)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -1676,7 +1891,14 @@ class ManifestFaultTest(unittest.TestCase):
             ("allowance without a kind", self.edit(
                 "crates/helm/CONTRACT.md", 'exports = ["crates/helm/store"]',
                 'exports = ["crates/helm/store"]\n\n[[allowance]]\nfile = "INTERNALS.md"\nreason = "x"'),
-             "[[allowance]] INTERNALS.md needs kind \"size\" or \"share\", has None"),
+             "[[allowance]] INTERNALS.md needs kind \"size\" or \"summary\", has None"),
+            # The 15% summary share and its `share` allowances were replaced by the summary caps; a leftover one must
+            # fail rather than sit in a manifest looking like it waived something.
+            ("allowance of the retired share kind", self.edit(
+                "crates/helm/CONTRACT.md", 'exports = ["crates/helm/store"]',
+                'exports = ["crates/helm/store"]\n\n[[allowance]]\nfile = "INTERNALS.md"\nkind = "share"\n'
+                'reason = "x"'),
+             "[[allowance]] INTERNALS.md needs kind \"size\" or \"summary\", has 'share'"),
             ("bookkeeping mark on a missing file", self.edit(
                 "crates/helm/CONTRACT.md", helm_tail, helm_tail + bookkeeping("crates/helm/src/gone.txt")),
              "[[bookkeeping]] path crates/helm/src/gone.txt is not a tracked file"),
@@ -1793,29 +2015,98 @@ class BudgetTest(unittest.TestCase):
             'reason = "split pending"')
         self.assertEqual(check_errors(files), "")
 
-    def test_summary_share(self):
-        """A summary over 15% of a file over 4 KB is no longer a summary; small files are exempt."""
+    @staticmethod
+    def with_summary(rule_id: str, size: int, manifest: str | None = None) -> str:
+        """A spec file with the one rule `rule_id` whose `## Summary` section measures exactly `size` bytes.
+
+        The cap counts the section's bytes, not the rule text's, so the filler is sized against a measurement of the
+        same file rather than computed from the grammar. Callers pass the rule ID the replaced fixture file had, so
+        the fixture's IDs stay unique.
+        """
+        def render(filler: int) -> str:
+            return spec("T", {rule_id: "z" * filler}, manifest)
+
+        measured = sf.parse_spec("x.md", render(100), "internals").summary_bytes
+        text = render(100 + size - measured)
+        assert sf.parse_spec("x.md", text, "internals").summary_bytes == size
+        return text
+
+    def test_a_summary_over_its_cap_fails_and_one_at_it_passes(self):
+        """The caps bound what every listing asks to be read in full, so each kind's boundary is pinned to the byte.
+
+        Spec: a module CONTRACT's summary may hold 2.5 KB, a module INTERNALS's 3 KB and a product part's 5 KB; one
+        byte more fails with the unit, its size and the bytes over, however small the rest of the file is.
+        """
+        cases = [
+            ("crates/proto/CONTRACT.md", "R-5PR0T", sf.CONTRACT_SUMMARY_CAP, 'summary = "Wire."',
+             "CONTRACT summary is", "2.5 KB"),
+            ("crates/proto/INTERNALS.md", "R-6PR0T", sf.INTERNALS_SUMMARY_CAP, None, "INTERNALS summary is", "3.0 KB"),
+            ("CONTRACT/sessions.md", "R-1SE55", sf.PART_SUMMARY_CAP, None, "product part sessions summary is",
+             "5.0 KB"),
+        ]
+        for path, rule_id, cap, manifest, what, cap_text in cases:
+            with self.subTest(path):
+                files = base_files()
+                files[path] = self.with_summary(rule_id, cap, manifest)
+                self.assertEqual(check_errors(files), "")
+                files[path] = self.with_summary(rule_id, cap + 1, manifest)
+                self.assertIn(
+                    f"{path}: {what} {sf.kb(cap + 1)}, 1 bytes over its {cap_text} summary cap; shorten summary "
+                    f"lines or record a [[allowance]] with kind = \"summary\"", check_errors(files))
+
+    def test_files_everyone_reads_in_full_and_shared_contracts_have_no_summary_cap(self):
+        """Capping what everyone reads whole anyway would only collect allowances.
+
+        Spec: root INTERNALS and the global part have no summary cap (only their byte budgets), and neither has a
+        SHARED contract.
+        """
         files = base_files()
-        files["crates/helm/INTERNALS.md"] = spec("Helm internals", {"R-8HE1M": "z" * 1000},
-                                                 details={"R-8HE1M": "d" * 4000})
-        self.assertIn("crates/helm/INTERNALS.md: summary is", check_errors(files))
-        files["crates/helm/INTERNALS.md"] = spec("Helm internals", {"R-8HE1M": "z" * 1000})
-        self.assertNotIn("summary is", check_errors(files))
+        files["INTERNALS.md"] = self.with_summary("R-3PR1N", 20 * sf.KB)
+        files["CONTRACT/global.md"] = self.with_summary("R-0G10B", 15 * sf.KB, 'kind = "global"\nscope = "all"')
+        files["SHARED/bundle.md"] = self.with_summary(
+            "R-4BND1", 10 * sf.KB, 'participants = ["crates/helm", "crates/gui"]')
+        self.assertEqual(check_errors(files), "")
+
+    def test_a_module_split_into_parts_is_capped_as_a_whole(self):
+        """A listing that names a module asks for every part of its CONTRACT, so the cap counts them together.
+
+        Spec: the summaries of a module's CONTRACT parts and its index's intro add up against one 2.5 KB cap, reported
+        and waived under the unit name `CONTRACT`.
+        """
+        files = base_files()
+        manifest = 'summary = "Parts."'
+        files.update({
+            "crates/parts/CONTRACT/index.md": spec("Parts", None, manifest).split("## Summary")[0],
+            "crates/parts/CONTRACT/a.md": spec("A", {"R-AAAA1": "a" * 1300}),
+            "crates/parts/CONTRACT/b.md": spec("B", {"R-BBBB1": "b" * 1300}),
+            "crates/parts/INTERNALS.md": spec("Parts internals"),
+        })
+        mapping = mapping_of(files)
+        each = [mapping.specs[f"crates/parts/CONTRACT/{n}.md"].summary_bytes for n in ("index", "a", "b")]
+        self.assertTrue(all(size < sf.CONTRACT_SUMMARY_CAP for size in each), "premise: every file is under the cap")
+        self.assertGreater(sum(each), sf.CONTRACT_SUMMARY_CAP, "premise: together they are over it")
+        self.assertIn("crates/parts/CONTRACT: CONTRACT summary is", check_errors(files))
+        files["crates/parts/CONTRACT/index.md"] = spec(
+            "Parts", None, manifest + '\n\n[[allowance]]\nfile = "CONTRACT/"\nkind = "summary"\nreason = "x"',
+        ).split("## Summary")[0]
+        self.assertEqual(check_errors(files), "")
 
     def test_each_allowance_kind_waives_only_its_own_dimension(self):
         """An oversized file and a bloated summary have different fixes, so one allowance must not hide the other.
 
-        Spec: `kind = "size"` waives only the byte budget, `kind = "share"` only the summary-share limit;
-        each message says which dimension is over and by how much (bytes, percentage points).
+        Spec: `kind = "size"` waives only the byte budget, `kind = "summary"` only the summary cap; each message says
+        which limit is over and by how many bytes.
         """
         files = base_files()
         files["crates/helm/INTERNALS.md"] = spec(
             "Helm internals", {"R-8HE1M": "z" * 4000}, details={"R-8HE1M": "d" * (sf.INTERNALS_BUDGET)})
         size = len(files["crates/helm/INTERNALS.md"].encode())
+        summary = mapping_of(files).specs["crates/helm/INTERNALS.md"].summary_bytes
         errors = check_errors(files)
         self.assertIn(f"INTERNALS is {sf.kb(size)}, {size - sf.INTERNALS_BUDGET} bytes over its 20.0 KB size budget",
                       errors)
-        self.assertRegex(errors, r"summary is \d+\.\d% of the file, \d+\.\d percentage points over the 15% share limit")
+        self.assertIn(f"INTERNALS summary is {sf.kb(summary)}, {summary - sf.INTERNALS_SUMMARY_CAP} bytes over its "
+                      "3.0 KB summary cap", errors)
 
         def allow(kind):
             changed = dict(files)
@@ -1827,23 +2118,86 @@ class BudgetTest(unittest.TestCase):
 
         size_only = allow("size")
         self.assertNotIn("size budget", size_only)
-        self.assertIn("share limit", size_only)
-        share_only = allow("share")
-        self.assertIn("size budget", share_only)
-        self.assertNotIn("share limit", share_only)
+        self.assertIn("summary cap", size_only)
+        summary_only = allow("summary")
+        self.assertIn("size budget", summary_only)
+        self.assertNotIn("summary cap", summary_only)
         both = dict(files)
         both["crates/helm/CONTRACT.md"] = files["crates/helm/CONTRACT.md"].replace(
             'exports = ["crates/helm/store"]',
             'exports = ["crates/helm/store"]\n\n[[allowance]]\nfile = "INTERNALS.md"\nkind = "size"\nreason = "a"'
-            '\n\n[[allowance]]\nfile = "INTERNALS.md"\nkind = "share"\nreason = "b"')
+            '\n\n[[allowance]]\nfile = "INTERNALS.md"\nkind = "summary"\nreason = "b"')
         self.assertEqual(check_errors(both), "", "one allowance of each kind for one file is not a duplicate")
+
+    def test_an_allowance_that_waives_nothing_fails(self):
+        """A `summary` allowance records no ceiling, so one left behind after its summary shrank would waive the next
+        overflow of any size; a stale `size` allowance would hide a regrowth the same way.
+
+        Spec: an allowance fails `check`, saying why and to remove it, when its unit is within that limit (to the
+        byte: at the limit is within), when the unit has no such limit (a summary cap on root INTERNALS or the global
+        part), or when `file` names no unit check 8 measures (one part of a module split into parts). The same
+        allowances on units over their limits pass.
+        """
+        def allow(files, manifest: str, anchor: str, file: str, kind: str) -> None:
+            files[manifest] = files[manifest].replace(
+                anchor, f'{anchor}\n\n[[allowance]]\nfile = "{file}"\nkind = "{kind}"\nreason = "x"', 1)
+
+        helm, helm_tail = "crates/helm/CONTRACT.md", 'exports = ["crates/helm/store"]'
+        root, root_tail = "CONTRACT/index.md", 'open = ["crates/proto", "sessions"]'
+        parts_manifest = 'summary = "Parts."'
+
+        def with_parts(files) -> None:
+            files.update({
+                "crates/parts/CONTRACT/index.md": spec("Parts", None, parts_manifest).split("## Summary")[0],
+                "crates/parts/CONTRACT/a.md": spec("A", {"R-AAAA1": "a"}),
+                "crates/parts/INTERNALS.md": spec("Parts internals"),
+            })
+
+        def at_cap(files) -> None:
+            files["crates/helm/INTERNALS.md"] = self.with_summary("R-8HE1M", sf.INTERNALS_SUMMARY_CAP)
+
+        def at_budget(files) -> None:
+            text = spec("Helm internals", {"R-8HE1M": "One actor per host."}, details={"R-8HE1M": "d"})
+            files["crates/helm/INTERNALS.md"] = text.replace("\nd\n", "\n" + "d" * (sf.INTERNALS_BUDGET - len(text) + 1)
+                                                             + "\n")
+
+        cases = [
+            ("summary within its cap", at_cap, (helm, helm_tail, "INTERNALS.md", "summary"),
+             f"{helm}: [[allowance]] INTERNALS.md kind 'summary' waives nothing: INTERNALS summary is 3.0 KB, within "
+             "its 3.0 KB summary cap; remove the allowance"),
+            ("size within its budget", at_budget, (helm, helm_tail, "INTERNALS.md", "size"),
+             f"{helm}: [[allowance]] INTERNALS.md kind 'size' waives nothing: INTERNALS is 20.0 KB, within its 20.0 KB "
+             "size budget; remove the allowance"),
+            ("summary on root INTERNALS", None, (root, root_tail, "INTERNALS.md", "summary"),
+             f"{root}: [[allowance]] INTERNALS.md kind 'summary' waives nothing: root INTERNALS has no summary cap; "
+             "remove the allowance"),
+            ("summary on the global part", None, (root, root_tail, "CONTRACT/global.md", "summary"),
+             "waives nothing: product part global has no summary cap"),
+            ("one part of a split module", with_parts,
+             ("crates/parts/CONTRACT/index.md", parts_manifest, "CONTRACT/a.md", "summary"),
+             "crates/parts/CONTRACT/index.md: [[allowance]] CONTRACT/a.md kind 'summary' waives nothing: it names no "
+             "unit check 8 measures"),
+        ]
+        for name, prepare, (manifest, anchor, file, kind), expected in cases:
+            with self.subTest(name):
+                files = base_files()
+                if prepare:
+                    prepare(files)
+                self.assertEqual(check_errors(files), "", "premise: the unit itself needs no allowance")
+                allow(files, manifest, anchor, file, kind)
+                self.assertIn(expected, check_errors(files))
+
+        over = base_files()
+        over["crates/helm/INTERNALS.md"] = self.with_summary("R-8HE1M", sf.INTERNALS_SUMMARY_CAP + 1)
+        allow(over, helm, helm_tail, "INTERNALS.md", "summary")
+        self.assertEqual(check_errors(over), "", "an allowance that waives an overflow is no error")
 
     def test_budgets_and_listing_sizes_exclude_front_matter(self):
         """Exact claims make manifests long; the manifest is routing data, so it must not count as spec text.
 
-        Spec: byte budgets, the summary share, must-read and DETAILS measure a spec file without its
-        TOML front matter. A CONTRACT whose front matter alone is over budget passes; one whose body is over fails;
-        the share is computed against the body.
+        Spec: byte budgets, summary caps, must-read and DETAILS measure a spec file without its TOML front matter. A
+        CONTRACT whose front matter alone is over its byte budget and its summary cap passes; one whose body is over
+        fails.
         """
         files = base_files()
         claims = "".join(
@@ -1867,12 +2221,6 @@ class BudgetTest(unittest.TestCase):
             "Proto", {"R-5PR0T": "Frames are length prefixed."}, 'summary = "Wire."\n' + claims,
             details={"R-5PR0T": "d" * sf.CONTRACT_BUDGET})
         self.assertIn("crates/proto/CONTRACT.md: CONTRACT is", check_errors(files))
-
-        # The share is measured against the body: a 1 KB summary in a 5 KB body is 20%, though it is well under 15%
-        # of the whole file once the 20 KB manifest is counted.
-        files["crates/proto/CONTRACT.md"] = spec(
-            "Proto", {"R-5PR0T": "s" * 1000}, 'summary = "Wire."\n' + claims, details={"R-5PR0T": "d" * 4000})
-        self.assertIn("crates/proto/CONTRACT.md: summary is", check_errors(files))
 
     def test_root_part_budget(self):
         """Root parts have their own budgets; the global part's is tighter because everyone reads it whole."""
@@ -2752,6 +3100,69 @@ class BaseHeadTest(unittest.TestCase):
         self.assertEqual((code, data["errors"]), (0, []), err)
         self.assertIn("crates/gui/src/extra.rs", data["paths"])
         self.assertIn("crates/gui/extra.rs", data["paths"])
+
+    def test_deleting_fixtures_under_a_directory_claim_resolves(self):
+        """A deleted fixture is no longer in the tree, so its claim comes only from the directory above it; losing
+        that, or failing on it, would drop the claimer's obligations from the very change that retires fixtures.
+
+        Spec: a vanished file under a directory claim that still stands is claimed by the claimer under both
+        mappings, without error. When the whole set goes with its claim, head gives the vanished files to the module
+        holding the directory, and the base mapping still lists the claimer.
+        """
+        repo = GitRepo(self)
+        files = directory_claim_files()
+        repo.write(files)
+        base = repo.commit("fixtures")
+        fixture = DirectoryClaimTest.FIXTURES + "sub/b.json"
+        repo.remove(fixture)
+        head = repo.commit("drop one fixture")
+        self.assertEqual(sf.run_checks(sf.load_mapping(sf.worktree(repo.root))).errors, [], "premise")
+        code, out, err = repo.cli("--json", "--diff", f"{base}..{head}")
+        data = json.loads(out)
+        self.assertEqual((code, data["errors"]), (0, []), err)
+        self.assertEqual((data["paths"], data["modules"], data["claimed"]), ([fixture], ["crates/proto"], [fixture]))
+
+        repo.remove(DirectoryClaimTest.FIXTURES + "a.json")
+        repo.write({"crates/proto/CONTRACT.md": base_files()["crates/proto/CONTRACT.md"]})
+        gone = repo.commit("drop the set and its claim")
+        self.assertEqual(sf.run_checks(sf.load_mapping(sf.worktree(repo.root))).errors, [], "premise")
+        code, out, err = repo.cli("--json", "--diff", f"{base}..{gone}")
+        data = json.loads(out)
+        self.assertEqual((code, data["errors"]), (0, []), err)
+        self.assertEqual(sorted(data["modules"]), ["crates/helm", "crates/proto"])
+
+    def test_replacing_per_file_claims_by_a_directory_claim_resolves(self):
+        """Converting a fixture set's per-file claims to one directory claim is this tool's own transition, and a
+        fixture added in the same change has no claim at all under the base mapping, in a directory declared mixed.
+
+        Spec: with the set's directory declared mixed, base claiming each fixture by exact path and head claiming the
+        directory instead, a diff that edits one fixture and adds another resolves without error. Head gives both
+        fixtures to the claimer, as claimed paths. Base agrees on the edited one; the added one is not in the base
+        tree, so base gives it to the module holding its directory, listed as a base-only module, rather than failing
+        it as an unclaimed new file.
+        """
+        repo = GitRepo(self)
+        fixtures = DirectoryClaimTest.FIXTURES
+        mixed = 'summary = "The helm."\nmixed = ["crates/helm/tests/fixtures/sub"]'
+        files = directory_claim_files()
+        files["crates/helm/CONTRACT.md"] = files["crates/helm/CONTRACT.md"].replace('summary = "The helm."', mixed)
+        per_file = dict(files)
+        per_file["crates/proto/CONTRACT.md"] = base_files()["crates/proto/CONTRACT.md"].replace(
+            'summary = "Wire."', 'summary = "Wire."' + owns(fixtures + "a.json", "golden frames proto replays")
+            + owns(fixtures + "sub/b.json", "golden frames proto replays"))
+        repo.write(per_file)
+        self.assertEqual(sf.run_checks(sf.load_mapping(sf.worktree(repo.root))).errors, [], "premise")
+        base = repo.commit("per-file claims")
+        edited, new = fixtures + "sub/b.json", fixtures + "sub/c.json"
+        repo.write({"crates/proto/CONTRACT.md": files["crates/proto/CONTRACT.md"], edited: "[]\n", new: "{}\n"})
+        head = repo.commit("one directory claim")
+        self.assertEqual(sf.run_checks(sf.load_mapping(sf.worktree(repo.root))).errors, [], "premise")
+        code, out, err = repo.cli("--json", "--diff", f"{base}..{head}")
+        data = json.loads(out)
+        self.assertEqual((code, data["errors"]), (0, []), err)
+        self.assertEqual(sorted(data["paths"]), [edited, new, "crates/proto/CONTRACT.md"])
+        self.assertEqual((data["modules"], data["base_only_modules"]), (["crates/proto"], ["crates/helm"]))
+        self.assertEqual(sorted(data["claimed"]), [edited, new])
 
     def test_a_base_legacy_binding_outranks_a_head_process_listing(self):
         """If only the base mapping binds the terminal-host spec, the merge keeps the binding listing.

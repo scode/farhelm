@@ -22,11 +22,6 @@ reason = "the shipped installer; product code, not tooling"
 path = "scripts/test-install-sh.sh"
 tag = "move"
 reason = "integration harness for install.sh"
-
-[[allowance]]
-file = "CONTRACT.md"
-kind = "share"
-reason = "6 one-line rule summaries put the summary at 26% of the file, over the 15% share"
 +++
 
 # The installer: what `install.sh` promises

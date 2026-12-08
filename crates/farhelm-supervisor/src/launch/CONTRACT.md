@@ -20,13 +20,8 @@ reason = "about 32 consumer rules (launch command, preparation, error classifica
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "many one-line consumer rules whose details are short or only their enforcers; the summary runs above 26%"
-
-[[allowance]]
-file = "INTERNALS.md"
-kind = "share"
-reason = "many one-line rules (command-text filling, spec file lifetime) whose details are short; the summary runs above 28%"
+kind = "summary"
+reason = "32 rule summaries come to 5.1 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # Starting a session's program

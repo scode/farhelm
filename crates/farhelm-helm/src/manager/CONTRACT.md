@@ -26,18 +26,18 @@ reason = "about 35 consumer rules (registry rows and names, appearance, manageme
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "many one-line registry rules whose detail is only their tests; the summary runs over 24%"
-
-[[allowance]]
-file = "INTERNALS.md"
-kind = "share"
-reason = "many short timing and storage rules whose detail is a line or two; the summary runs over 29%"
+kind = "summary"
+reason = "35 rule summaries come to 5.2 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 
 [[allowance]]
 file = "INTERNALS.md"
 kind = "size"
 reason = "44 rules, one per reviewable promise; 23.5 KB, over the 20.0 KB budget; not folded to fit"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "summary"
+reason = "44 rule summaries come to 6.7 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # Hosts: the registry and the connection manager

@@ -51,13 +51,13 @@ reason = "about 51 consumer rules across host-access routes, ssh, sign-in, Tails
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "many one-line consumer rules whose details add little beyond the summary"
+kind = "summary"
+reason = "51 rule summaries come to 8.6 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 
 [[allowance]]
 file = "INTERNALS.md"
-kind = "share"
-reason = "many short internal rules (sign-in, Tailscale masters, writer queues) whose details are a sentence or two"
+kind = "summary"
+reason = "21 rule summaries come to 3.5 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # Reaching supervisors: the client

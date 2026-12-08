@@ -36,13 +36,8 @@ reason = "about 48 consumer rules for the catalog routes, recipe references, rep
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "many one-line delivery rules whose details add little beyond the summary"
-
-[[allowance]]
-file = "INTERNALS.md"
-kind = "share"
-reason = "many short internal rules whose details are a sentence or two"
+kind = "summary"
+reason = "48 rule summaries come to 8.0 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # Credentials: the catalog and delivery

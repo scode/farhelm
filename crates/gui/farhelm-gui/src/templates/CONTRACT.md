@@ -16,13 +16,13 @@ reason = "one rule per ledger obligation (about 55 rules from the launch-templat
 
 [[allowance]]
 file = "INTERNALS.md"
-kind = "share"
-reason = "one rule per ledger obligation, many with one-sentence details; the summary share runs over 27%"
+kind = "summary"
+reason = "55 rule summaries come to 9.5 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "one rule per ledger obligation with short details; the summary share runs over 30%"
+kind = "summary"
+reason = "21 rule summaries come to 3.8 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # Templates in the GUI: contract

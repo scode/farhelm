@@ -25,13 +25,13 @@ reason = "about 33 consumer rules (status readings, YOLO and trust flags, activi
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "many one-line consumer rules whose details are short; the summary runs a few points over 23%"
+kind = "summary"
+reason = "33 rule summaries come to 5.2 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 
 [[allowance]]
 file = "INTERNALS.md"
-kind = "share"
-reason = "one rule per notification kind with short details; the summary runs a few points over 21%"
+kind = "summary"
+reason = "23 rule summaries come to 4.1 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # Session status

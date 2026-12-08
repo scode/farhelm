@@ -40,13 +40,8 @@ reason = "the installation's consumers (install.sh, uninstall, updater, desktop,
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "many one-line consumer rules whose details are short; the summary runs a few points over 24%"
-
-[[allowance]]
-file = "INTERNALS.md"
-kind = "share"
-reason = "short step-order and mechanism rules whose details are mostly their fields; the summary runs a few points over 26%"
+kind = "summary"
+reason = "43 rule summaries come to 6.9 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # The local installation

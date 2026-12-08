@@ -110,19 +110,19 @@ kind = "size"
 reason = "about 56 consumer rules across six route surfaces (account, SSH key, Add, Suspend/Resume, recipe builds, leftover sandboxes); splitting needs a module redesign"
 
 [[allowance]]
+file = "CONTRACT.md"
+kind = "summary"
+reason = "56 rule summaries come to 8.7 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+
+[[allowance]]
 file = "INTERNALS.md"
 kind = "size"
 reason = "about 95 billed-resource, build and admission rules for one provider; the natural split (builds vs hosts) is a module redesign"
 
 [[allowance]]
-file = "CONTRACT.md"
-kind = "share"
-reason = "many one-line route and refusal rules whose details are short or only their enforcement; the summary runs well over 27%"
-
-[[allowance]]
 file = "INTERNALS.md"
-kind = "share"
-reason = "many one-line bookkeeping and ordering rules whose details are short; the summary runs well over 31%"
+kind = "summary"
+reason = "103 rule summaries come to 15.7 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # The Tensorlake provider

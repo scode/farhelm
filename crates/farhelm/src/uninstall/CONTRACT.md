@@ -16,8 +16,8 @@ reason = "end-to-end test of install.sh followed by the installed farhelm uninst
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "about thirty short consumer rules (ownership, order, locks, the supervisor stop) whose summaries carry most of each promise"
+kind = "summary"
+reason = "24 rule summaries come to 3.9 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # farhelm uninstall

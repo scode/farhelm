@@ -25,14 +25,9 @@ tag = "move"
 reason = "sign-in tests; move with sign_in.rs"
 
 [[allowance]]
-file = "CONTRACT.md"
-kind = "share"
-reason = "one rule per reviewable promise with short details, so honest summary lines exceed 30% of the file"
-
-[[allowance]]
 file = "INTERNALS.md"
-kind = "share"
-reason = "one rule per reviewable promise with short details, so honest summary lines exceed 34% of the file"
+kind = "summary"
+reason = "21 rule summaries come to 3.3 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # Hosts in the GUI: contract

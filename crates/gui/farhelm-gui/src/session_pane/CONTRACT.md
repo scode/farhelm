@@ -8,11 +8,6 @@ implements = ["session-view","launch-agent-options","agent-integration","session
 path = "crates/gui/farhelm-gui/src/session_pane.rs"
 tag = "permanent"
 reason = "module file beside its directory"
-
-[[allowance]]
-file = "CONTRACT.md"
-kind = "share"
-reason = "four rules with short details; the summary share runs over 23% in a 5 KB file"
 +++
 
 # Session pane: contract

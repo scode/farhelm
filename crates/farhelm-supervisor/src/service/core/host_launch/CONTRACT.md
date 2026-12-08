@@ -35,8 +35,8 @@ reason = "about 36 consumer rules across creates, the child environment, launch 
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "many short consumer rules whose details are only their enforcers; the summary carries most of the content"
+kind = "summary"
+reason = "36 rule summaries come to 6.3 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 
 [[allowance]]
 file = "INTERNALS.md"
@@ -45,8 +45,8 @@ reason = "about 33 crash-recovery and Restart-sequencing rules, each a separate 
 
 [[allowance]]
 file = "INTERNALS.md"
-kind = "share"
-reason = "many short ordering and fencing rules; the summary runs several points over 24%"
+kind = "summary"
+reason = "32 rule summaries come to 6.4 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # Terminal hosts: launching into a host

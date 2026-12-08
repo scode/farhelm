@@ -41,13 +41,8 @@ reason = "the helm's session HTTP surface (lifecycle, Replace, files, terminal r
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "many one-line route rules whose details are short; the summary carries most of each rule"
-
-[[allowance]]
-file = "INTERNALS.md"
-kind = "share"
-reason = "a small file of one-line rules with short details"
+kind = "summary"
+reason = "54 rule summaries come to 8.2 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # The helm's session routes

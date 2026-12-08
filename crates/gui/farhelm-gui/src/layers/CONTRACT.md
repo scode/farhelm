@@ -71,13 +71,8 @@ reason = "two foundations (layer manager, notice center) with about 70 atomic co
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "many one-line consumer rules whose details are short; the summary runs a few points over 20%"
-
-[[allowance]]
-file = "INTERNALS.md"
-kind = "share"
-reason = "the beside-placement rules are one-line pixel rules whose detail cannot be much longer than the summary"
+kind = "summary"
+reason = "84 rule summaries come to 9.0 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # Layers and notices

@@ -96,13 +96,13 @@ reason = "golden release served to the updater: signed SHA256SUMS and install.sh
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "one rule per reviewable promise with short details, so honest summary lines run a few points over 28%"
+kind = "summary"
+reason = "17 rule summaries come to 2.6 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 
 [[allowance]]
 file = "INTERNALS.md"
-kind = "share"
-reason = "about 26 one-line rules (schedule, probe, advisories, streak) whose details are mostly a product-rule citation and tests; the summary runs well over 29%"
+kind = "summary"
+reason = "26 rule summaries come to 4.3 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # The desktop updater: contract

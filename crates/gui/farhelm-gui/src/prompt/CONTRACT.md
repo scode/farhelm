@@ -20,8 +20,8 @@ reason = "the prompt's consumer contract is about 38 atomic rules (freezing, pre
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "many one-line consumer rules whose details are short; the summary runs a few points over 18%"
+kind = "summary"
+reason = "38 rule summaries come to 4.4 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # Questions: the prompt

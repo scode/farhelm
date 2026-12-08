@@ -88,11 +88,6 @@ reason = "UI channel wire types; belongs at src/gui_api/ui_channel.rs"
 path = "crates/farhelm-proto/src/ui_channel/path.rs"
 tag = "move"
 reason = "ApiPath trust boundary; belongs at src/gui_api/ui_channel/path.rs"
-
-[[allowance]]
-file = "CONTRACT.md"
-kind = "share"
-reason = "one-line consumer rules whose details are mostly their enforcers; the summary runs a few points over 29%"
 +++
 
 # The helm-GUI API surface

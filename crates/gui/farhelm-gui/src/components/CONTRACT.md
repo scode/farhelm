@@ -40,13 +40,8 @@ reason = "three merged owners (component layer, host text, ticker and local time
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "many one-line consumer rules whose details are short; the summary runs a few points over 18%"
-
-[[allowance]]
-file = "INTERNALS.md"
-kind = "share"
-reason = "ten one-line Kit and table traps whose detail is barely longer than the summary line"
+kind = "summary"
+reason = "58 rule summaries come to 6.1 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # Components, host text and time

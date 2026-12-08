@@ -5,8 +5,8 @@ implements = ["terminal-core","terminal-links","durability-and-upgrades"]
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "one rule per ledger obligation, many stated whole in their summary line with short details; the summary runs over 28% although the file is under its size budget"
+kind = "summary"
+reason = "23 rule summaries come to 4.2 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # Terminal emulator: contract

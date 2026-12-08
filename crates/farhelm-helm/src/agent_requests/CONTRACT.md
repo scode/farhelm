@@ -21,13 +21,13 @@ reason = "about seventy wire-facing rules for every agent verb (keys, digests, l
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "many one-line wire rules whose details are short; the summary runs over 29% of the file"
+kind = "summary"
+reason = "67 rule summaries come to 11.0 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 
 [[allowance]]
 file = "INTERNALS.md"
-kind = "share"
-reason = "about forty handler rules whose details are short (often just the product rule they extend); the summary runs over 35%"
+kind = "summary"
+reason = "35 rule summaries come to 5.7 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # Agent requests

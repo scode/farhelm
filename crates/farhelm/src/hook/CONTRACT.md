@@ -18,11 +18,6 @@ path = "crates/farhelm/src/main.rs"
 tag = "move"
 reason = "hook dispatch (InternalCmd::Hook, GooseHook) belongs in src/hook once main.rs is split"
 shared_with = ["crates/farhelm","crates/farhelm/src/agent"]
-
-[[allowance]]
-file = "CONTRACT.md"
-kind = "share"
-reason = "six reporter rules whose summaries carry most of each promise; the summary runs a few points over 29% of a small file"
 +++
 
 # The in-session reporters

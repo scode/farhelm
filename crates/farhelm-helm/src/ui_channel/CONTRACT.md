@@ -15,18 +15,8 @@ reason = "module file beside its directory"
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "about 26 one-line rules whose details are mostly enforcement"
-
-[[allowance]]
-file = "CONTRACT.md"
-kind = "size"
-reason = "the per-collection routes and wire keys (R-ZE775) moved here from INTERNALS because the GUI applies changes by those keys"
-
-[[allowance]]
-file = "INTERNALS.md"
-kind = "share"
-reason = "six short rules in a small file"
+kind = "summary"
+reason = "26 rule summaries come to 4.3 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # The UI channel, helm side

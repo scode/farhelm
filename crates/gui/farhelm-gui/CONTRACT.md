@@ -66,14 +66,14 @@ path = "docs/gui-agent.md"
 tag = "permanent"
 reason = "how agents drive the GPUI app to verify GUI changes; stays in docs/"
 
-[[allowance]]
-file = "INTERNALS.md"
-kind = "share"
-reason = "the GPUI cookbook is twenty one-line traps whose detail is barely longer than the summary line"
-
 [[bookkeeping]]
 path = "crates/gui/farhelm-gui/tests/goldens.txt"
 reason = "generated list of golden pictures (scripts/gui-goldens.py publish writes it): the golden check compares against what it names, but no rule governs its lines; the drawing change that re-rendered them routes on its own"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "summary"
+reason = "32 rule summaries come to 3.4 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # The GPUI app

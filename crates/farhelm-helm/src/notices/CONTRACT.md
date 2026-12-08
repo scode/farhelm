@@ -45,13 +45,13 @@ reason = "three consumer surfaces in one module (condition notices, the announce
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "many one-line consumer rules whose details are only a Beyond clause or an enforced_by line; the summary runs over 26%"
+kind = "summary"
+reason = "28 rule summaries come to 4.8 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 
 [[allowance]]
 file = "INTERNALS.md"
-kind = "share"
-reason = "about 40 short mechanism rules for the notice store, feed fetcher, waiting policy and sender; most details are one or two lines, so the summary runs over 33%"
+kind = "summary"
+reason = "38 rule summaries come to 6.5 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # Notices, announcements and ntfy alerts

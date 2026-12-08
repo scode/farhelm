@@ -7,11 +7,6 @@ implements = ["install-local","app-updates"]
 path = "scripts/build-desktop-binary.sh"
 tag = "move"
 reason = "build-command of the desktop generic package (dist.toml); belongs beside packaging/farhelm-desktop/"
-
-[[allowance]]
-file = "INTERNALS.md"
-kind = "share"
-reason = "nine short packaging rules whose details are mostly their fields; the one-line summaries come to about 29% of a small file"
 +++
 
 # Packaging: what the shipped artifacts promise

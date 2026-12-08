@@ -67,13 +67,13 @@ reason = "stays in crates/farhelm-desktop/src"
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "one rule per reviewable promise, most with a short detail or only enforced_by, so honest summary lines exceed 31% of the file"
+kind = "summary"
+reason = "16 rule summaries come to 2.9 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 
 [[allowance]]
 file = "INTERNALS.md"
-kind = "share"
-reason = "about 36 one-line rules (startup, supervisor replacement, window frame) whose details are short; the summary runs well over 32%"
+kind = "summary"
+reason = "36 rule summaries come to 5.9 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # The desktop app process: contract

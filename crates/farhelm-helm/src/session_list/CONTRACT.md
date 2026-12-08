@@ -55,8 +55,8 @@ reason = "the served list's REST surface plus every viewer-mark route and row fi
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "many one-line route and field rules whose details are short; the summary carries most of each rule"
+kind = "summary"
+reason = "46 rule summaries come to 7.2 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 
 [[allowance]]
 file = "INTERNALS.md"
@@ -65,8 +65,8 @@ reason = "the cache, list builder, viewer-state tables, mute timer, blocked-mark
 
 [[allowance]]
 file = "INTERNALS.md"
-kind = "share"
-reason = "many one-line storage and transaction rules whose details are short"
+kind = "summary"
+reason = "56 rule summaries come to 8.6 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # The helm's session list and viewer marks

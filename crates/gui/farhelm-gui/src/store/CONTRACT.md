@@ -61,8 +61,8 @@ reason = "merges three old owners (UI session, store, operation store with draft
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "one rule per reviewable promise with short details, so honest summary lines exceed 27% of the file"
+kind = "summary"
+reason = "41 rule summaries come to 5.9 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # GUI store and UI session: contract

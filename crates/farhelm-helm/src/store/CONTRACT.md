@@ -22,16 +22,6 @@ reason = "frozen schema dump used by the checkout-config CLI schema-refusal test
 path = "crates/farhelm/tests/fixtures/helm-v26.db"
 tag = "permanent"
 reason = "frozen helm.db at schema 26 for the checkout-config CLI test; a test fixture of the helm store's schema"
-
-[[allowance]]
-file = "CONTRACT.md"
-kind = "share"
-reason = "a small file of one-line durability rules whose details are short"
-
-[[allowance]]
-file = "INTERNALS.md"
-kind = "share"
-reason = "11 one-line rule summaries put the summary at 31% of the file, over the 15% share"
 +++
 
 # The helm store
