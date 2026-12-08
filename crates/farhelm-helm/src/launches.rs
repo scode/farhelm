@@ -913,11 +913,11 @@ fn workspace_trust_arguments(
         LaunchHarness::Codex => match trust {
             Some(true) => &[
                 "-c",
-                farhelm_supervisor::agent_kind::CODEX_TRUSTED_CWD_PLACEHOLDER,
+                farhelm_proto::session_launch::CODEX_TRUSTED_CWD_PLACEHOLDER,
             ],
             Some(false) => &[
                 "-c",
-                farhelm_supervisor::agent_kind::CODEX_UNTRUSTED_CWD_PLACEHOLDER,
+                farhelm_proto::session_launch::CODEX_UNTRUSTED_CWD_PLACEHOLDER,
             ],
             None => &[],
         },
@@ -933,7 +933,7 @@ fn workspace_trust_arguments(
         LaunchHarness::Antigravity => match trust {
             Some(true) => &[
                 "--settings",
-                farhelm_supervisor::agent_kind::ANTIGRAVITY_TRUSTED_CWD_PLACEHOLDER,
+                farhelm_proto::session_launch::ANTIGRAVITY_TRUSTED_CWD_PLACEHOLDER,
             ],
             Some(false) | None => &[],
         },
@@ -1071,9 +1071,11 @@ pub(crate) fn named_start(
         return Err("this agent does not offer a named conversation start".into());
     }
     farhelm_proto::conversation::validate_launch_conversation(selection.harness, &value)?;
-    let integration = farhelm_supervisor::agent_kind::IntegrationSnapshot::of(launch);
-    let argv = if integration.resume_template.is_some() {
-        integration.filled_named_resume_argv(&value)?
+    // The resume command exactly as the supervisor's integration snapshot
+    // derives it (`IntegrationSnapshot::of`), so the helm offers the same
+    // named start the supervisor would fill.
+    let argv = if let Some(template) = launch.resume_argv().ok().flatten() {
+        farhelm_proto::session_launch::fill_named_resume_argv(Some(&template), &value)?
     } else {
         let suffix: &[&str] = match selection.harness {
             // Existing launches are not migrated when Muse gains capture.
@@ -1178,7 +1180,7 @@ fn validate_selection(selection: &LaunchSelection) -> Result<(), String> {
     )?;
     if let Some(words) = &selection.permission_flags {
         for word in words {
-            if farhelm_supervisor::agent_kind::is_reserved_placeholder(word) {
+            if farhelm_proto::session_launch::is_reserved_placeholder(word) {
                 return Err("custom permission flags cannot contain Farhelm placeholders".into());
             }
         }
@@ -1270,7 +1272,7 @@ fn validate_model_id(model: &str) -> Result<(), String> {
     {
         return Err("model id must be one literal non-option argument without whitespace or control characters".to_string());
     }
-    if farhelm_supervisor::agent_kind::is_reserved_placeholder(model) {
+    if farhelm_proto::session_launch::is_reserved_placeholder(model) {
         return Err("model id cannot be a reserved launch placeholder".to_string());
     }
     Ok(())
@@ -1357,7 +1359,10 @@ mod tests {
 
     /// Stored Muse launches gain the derived kind without gaining a saved
     /// resume command. Their one-time named start must still work, preserve
-    /// wrapper and permission choices, and leave ordinary Restart unavailable.
+    /// wrapper and permission choices, and leave ordinary Restart unavailable:
+    /// the launch keeps no resume command, which the supervisor's Restart offer
+    /// turns into "no resume command" (its
+    /// `helm_shaped_launches_get_the_restart_the_helm_composed_for`).
     #[test]
     fn older_muse_launches_keep_named_start_without_backfilling_resume() {
         let mut input = selection(LaunchHarness::Muse);
@@ -1369,11 +1374,6 @@ mod tests {
         *resume = None;
         let original = launch.clone();
         assert_eq!(launch.agent_kind(), AgentKind::Muse);
-        let snapshot = farhelm_supervisor::agent_kind::IntegrationSnapshot::of(&launch);
-        assert_eq!(
-            snapshot.restart_offer(Some("captured-id"), 0),
-            farhelm_proto::RestartOffer::NoResumeCommand
-        );
         let named = super::named_start(&launch, "saved-id".into()).expect("old named start works");
         assert_eq!(
             named.argv,
@@ -1390,6 +1390,9 @@ mod tests {
         );
         assert_eq!(launch, original);
         assert_eq!(launch.resume_argv().expect("valid launch"), None);
+        // The supervisor test that pins this launch's Restart offer builds it
+        // with no custom reporting choice; this holds the helm's half to that.
+        assert_eq!(launch.custom_reporting(), None);
     }
 
     /// User text must not become an option or a second placeholder pass.
@@ -2131,15 +2134,13 @@ mod tests {
                         ..input
                     }
                 );
+                // The generic kind and no resume command are what the
+                // supervisor turns into "no conversation reporting" and no
+                // Restart (its
+                // `helm_shaped_launches_get_the_restart_the_helm_composed_for`).
                 assert_eq!(launch.agent_kind, AgentKind::Generic);
-                let snapshot =
-                    farhelm_supervisor::agent_kind::IntegrationSnapshot::of(&launch.launch);
-                assert!(snapshot.integration().is_none());
-                assert!(snapshot.resume_template.is_none());
-                assert_eq!(
-                    snapshot.restart_offer(Some("saved-id"), 0),
-                    farhelm_proto::RestartOffer::NoConversationReporting
-                );
+                assert_eq!(launch.launch.resume_argv(), Ok(None));
+                assert_eq!(launch.launch.custom_reporting(), None);
             }
         }
         let mut input = selection(LaunchHarness::Cursor);
@@ -2579,7 +2580,7 @@ mod tests {
         for model in ["", "--model", "two words", "line\nbreak"]
             .into_iter()
             .chain(
-                farhelm_supervisor::agent_kind::RESERVED_PLACEHOLDERS
+                farhelm_proto::session_launch::RESERVED_PLACEHOLDERS
                     .iter()
                     .copied(),
             )
@@ -3154,10 +3155,17 @@ mod tests {
             "literal operand",
             FARHELM_ARGS_PLACEHOLDER,
         ];
-        let integration = farhelm_supervisor::agent_kind::IntegrationSnapshot::of(&launch);
+        // Restart fills this resume command with the captured conversation
+        // (the supervisor's
+        // `helm_shaped_launches_get_the_restart_the_helm_composed_for` pins that
+        // it lands where `expected` has it).
         assert_eq!(
-            integration.filled_resume_argv("saved-thread").unwrap(),
-            expected
+            launch.resume_argv().unwrap().unwrap(),
+            expected.map(|word| if word == "saved-thread" {
+                CONVERSATION_PLACEHOLDER
+            } else {
+                word
+            })
         );
         assert_eq!(
             super::named_start(&launch, "saved-thread".into())
@@ -3260,9 +3268,9 @@ mod tests {
                 assert_eq!(
                     argv[6],
                     if trust == Some(true) {
-                        farhelm_supervisor::agent_kind::CODEX_TRUSTED_CWD_PLACEHOLDER
+                        farhelm_proto::session_launch::CODEX_TRUSTED_CWD_PLACEHOLDER
                     } else {
-                        farhelm_supervisor::agent_kind::CODEX_UNTRUSTED_CWD_PLACEHOLDER
+                        farhelm_proto::session_launch::CODEX_UNTRUSTED_CWD_PLACEHOLDER
                     }
                 );
             }

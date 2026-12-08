@@ -175,5 +175,7 @@ test:crates/farhelm-supervisor/src/agent_kind/mod.rs::muse_reporting_keeps_plain
 Restart explains that there is no resume command until the session is recreated; no backfill or migration synthesizes
 one. This is a feature-level compatibility choice (R-7J8AC), not a change to the supported installation update path.
 
-enforced_by: test:crates/farhelm-helm/src/launches.rs::older_muse_launches_keep_named_start_without_backfilling_resume,
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::helm_shaped_launches_get_the_restart_the_helm_composed_for,
+test:crates/farhelm-helm/src/launches.rs::older_muse_launches_keep_named_start_without_backfilling_resume,
 test:crates/farhelm-proto/src/session_launch.rs::muse_launches_derive_their_kind_without_backfilling_resume

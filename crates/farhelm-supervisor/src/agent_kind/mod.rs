@@ -331,6 +331,10 @@ pub use farhelm_proto::session_launch::{
     FARHELM_ARGS_PLACEHOLDER, RESERVED_PLACEHOLDERS, is_reserved_placeholder,
 };
 
+/// The one whole-element substitution loop, beside the placeholders in the
+/// proto crate because the helm's named starts fill with it too.
+use farhelm_proto::session_launch::fill_slots;
+
 /// The short model-visible pointer delivered through every supported vendor's
 /// additive instruction channel.
 pub const INSTRUCTIONS_POINTER: &str = "farhelm: when the user writes \"$farhelm ...\", run `farhelm agent instructions` and follow its output.";
@@ -2273,14 +2277,17 @@ impl IntegrationSnapshot {
     /// an entered id or file path is only a launch argument. The same token
     /// checks still prevent it becoming an option or a later cwd substitution.
     /// No existence or ownership check belongs on this path.
+    ///
+    /// The fill itself is [`farhelm_proto::session_launch::fill_named_resume_argv`].
+    /// The production caller is the helm, which calls that function directly
+    /// when it composes a named start; this wrapper serves this crate's tests
+    /// and the end-to-end tests, which check the snapshot's view of a launch
+    /// against the same fill.
     pub fn filled_named_resume_argv(&self, value: &str) -> Result<Vec<String>, String> {
-        validate_named_conversation(value)?;
-        let mut argv = self
-            .resume_template
-            .clone()
-            .ok_or_else(|| "this agent launch has no resume command".to_string())?;
-        fill_slots(&mut argv, CONVERSATION_PLACEHOLDER, value);
-        Ok(argv)
+        farhelm_proto::session_launch::fill_named_resume_argv(
+            self.resume_template.as_deref(),
+            value,
+        )
     }
 }
 
@@ -2586,29 +2593,6 @@ pub fn accepts_reported_conversation(kind: AgentKind, value: &str) -> bool {
             !is_reserved_locator_token(value) && is_plausible_conversation_id(value)
         }
         AgentKind::Generic => false,
-    }
-}
-
-/// Replace every argv element equal to `placeholder` with `value`, in
-/// place, leaving `argv[0]` alone. The shared body of both placeholder
-/// substitutions ([`CONVERSATION_PLACEHOLDER`], [`CWD_PLACEHOLDER`]), so
-/// the whole-element rule has exactly one implementation for either to
-/// drift away from.
-///
-/// Skipping slot 0 here is a backstop, not the rule: every boundary that
-/// accepts an unfilled vector already refuses a placeholder in the
-/// program slot ([`ensure_no_cwd_program`], and the `{conversation}` check
-/// in [`ensure_resume_template`]), so this function should never actually
-/// see one there in practice. If a vector somehow arrives with one anyway
-/// — a build with looser validation wrote the row and a decode check was
-/// bypassed — skipping it means the eventual exec fails loudly on a
-/// program literally named `{cwd}` or `{conversation}`, rather than
-/// quietly running a directory or a UUID.
-fn fill_slots(argv: &mut [String], placeholder: &str, value: &str) {
-    for element in argv.iter_mut().skip(1) {
-        if element == placeholder {
-            *element = value.to_string();
-        }
     }
 }
 
@@ -4755,6 +4739,132 @@ mod tests {
         assert_eq!(
             test_snapshot(AgentKind::Muse, None).restart_offer(Some("saved-id"), 0),
             RestartOffer::NoResumeCommand
+        );
+    }
+
+    /// Spec: launches shaped exactly as the helm's launch compiler composes
+    /// them get the Restart that compiler intends. A Cursor launch (the
+    /// generic kind, no resume command) has no integration, no resume
+    /// template and offers "no conversation reporting"; an older stored Muse
+    /// launch (no resume command) offers "no resume command" even with a
+    /// captured conversation; and an Antigravity launch behind a custom
+    /// permission set's `--` delimiter fills the captured conversation into
+    /// its `--conversation` option, before the delimiter.
+    ///
+    /// Why: the helm's launch tests pin the composed start and resume
+    /// commands (`crates/farhelm-helm/src/launches.rs`), but the Restart those
+    /// commands lead to is decided here, and the helm no longer links this
+    /// crate to ask (R-8F135). What is copied from those tests is the harness,
+    /// the wrapper prefix, the start and resume argv and the absent custom
+    /// reporting choice, which is all the snapshot reads; the rest of each
+    /// selection is left empty here and differs from the helm's (Cursor's
+    /// YOLO, Antigravity's custom permission set), since the snapshot never
+    /// looks at it. Nothing but comments on both sides keeps the copies
+    /// paired, so a change to either side's argv must update the other. The
+    /// two halves together say that a Cursor session cannot be restarted, an
+    /// older Muse session says why not, and Antigravity's Restart selects the
+    /// conversation rather than passing it as a positional word after the
+    /// delimiter.
+    #[test]
+    fn helm_shaped_launches_get_the_restart_the_helm_composed_for() {
+        fn agent_launch(
+            harness: LaunchHarness,
+            wrapper_prefix: Option<Vec<String>>,
+            start: &[&str],
+            resume: Option<&[&str]>,
+        ) -> SessionLaunch {
+            let words = |argv: &[&str]| argv.iter().map(|word| word.to_string()).collect();
+            SessionLaunch::Agent {
+                custom_reporting: None,
+                selection: farhelm_proto::LaunchSelection {
+                    custom_agent: None,
+                    harness,
+                    model: None,
+                    effort: None,
+                    permissions: None,
+                    permission_flags: None,
+                    wrapper_prefix,
+                    container: None,
+                    workspace_trust: None,
+                },
+                start: words(start),
+                resume: resume.map(words),
+            }
+        }
+
+        let cursor = IntegrationSnapshot::of(&agent_launch(
+            LaunchHarness::Cursor,
+            None,
+            &["cursor-agent", "--force", FARHELM_ARGS_PLACEHOLDER],
+            None,
+        ));
+        assert_eq!(cursor.kind, AgentKind::Generic);
+        assert!(cursor.integration().is_none());
+        assert!(cursor.resume_template.is_none());
+        assert_eq!(
+            cursor.restart_offer(Some("saved-id"), 0),
+            RestartOffer::NoConversationReporting
+        );
+
+        let older_muse = IntegrationSnapshot::of(&agent_launch(
+            LaunchHarness::Muse,
+            Some(vec!["env".into(), "WRAPPED=yes".into()]),
+            &[
+                "env",
+                "WRAPPED=yes",
+                "muse",
+                "--permission-profile",
+                ":auto-review",
+                FARHELM_ARGS_PLACEHOLDER,
+            ],
+            None,
+        ));
+        assert_eq!(older_muse.kind, AgentKind::Muse);
+        assert_eq!(
+            older_muse.restart_offer(Some("captured-id"), 0),
+            RestartOffer::NoResumeCommand
+        );
+
+        let antigravity = IntegrationSnapshot::of(&agent_launch(
+            LaunchHarness::Antigravity,
+            None,
+            &[
+                "agy",
+                "--mode",
+                "auto",
+                "--settings",
+                "{}",
+                "--",
+                "literal operand",
+                FARHELM_ARGS_PLACEHOLDER,
+            ],
+            Some(&[
+                "agy",
+                "--mode",
+                "auto",
+                "--settings",
+                "{}",
+                "--conversation",
+                CONVERSATION_PLACEHOLDER,
+                "--",
+                "literal operand",
+                FARHELM_ARGS_PLACEHOLDER,
+            ]),
+        ));
+        assert_eq!(
+            antigravity.filled_resume_argv("saved-thread").unwrap(),
+            [
+                "agy",
+                "--mode",
+                "auto",
+                "--settings",
+                "{}",
+                "--conversation",
+                "saved-thread",
+                "--",
+                "literal operand",
+                FARHELM_ARGS_PLACEHOLDER,
+            ]
         );
     }
 

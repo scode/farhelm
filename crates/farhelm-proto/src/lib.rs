@@ -271,6 +271,21 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// need; this comment states only the rules in force.
 pub const PROTOCOL_VERSION: u32 = 95;
 
+/// The supervisor database's current schema version: the one this build's
+/// supervisor creates, migrates older databases up to, and refuses to open
+/// past.
+///
+/// The supervisor's store owns the schema and its migration ladder
+/// (`crates/farhelm-supervisor/src/store.rs`, where it reads this as
+/// `SCHEMA_VERSION`); the number lives here because two other places need it
+/// and neither may link the supervisor (R-8F135). The supervisor's hello
+/// reports it as `database_schema`, and the helm's Update compares a host's
+/// reported value against it to refuse installing a supervisor that would
+/// refuse that host's database. Bumping it is a store change: it goes with
+/// the matching migration step and the fresh schema's `user_version` in the
+/// store, never on its own.
+pub const SUPERVISOR_SCHEMA_VERSION: i64 = 40;
+
 /// The most characters an [`AgentVerb::Notify`] reason may have once the helm has cleaned it; the helm refuses a longer
 /// one rather than cut it. One short sentence is what the instruction asks for; the cap keeps a runaway reason out of
 /// the bell and the ntfy alert.

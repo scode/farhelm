@@ -42,13 +42,15 @@ test:crates/farhelm-helm/src/launches.rs::a_saved_cursor_template_can_reset_to_e
 
 ### R-9BQA6: What Cursor does not integrate
 
-enforced_by: test:crates/farhelm-helm/src/launches.rs::cursor_launches_preserve_intent_without_conversation_integration,
-review
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::helm_shaped_launches_get_the_restart_the_helm_composed_for,
+test:crates/farhelm-helm/src/launches.rs::cursor_launches_preserve_intent_without_conversation_integration, review
 
 ### R-HPYP7: No Restart for Cursor
 
-enforced_by: test:crates/farhelm-helm/src/launches.rs::cursor_launches_preserve_intent_without_conversation_integration,
-review
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::helm_shaped_launches_get_the_restart_the_helm_composed_for,
+test:crates/farhelm-helm/src/launches.rs::cursor_launches_preserve_intent_without_conversation_integration, review
 
 ### R-K14V2: No stored resume command
 
@@ -57,5 +59,7 @@ Without a stored resume command these launches do not gain Restart with through 
 Accepted gap: Muse launches created before conversation tracking keep their missing resume command until recreated
 (R-SWTV0).
 
-enforced_by: test:crates/farhelm-helm/src/launches.rs::cursor_launches_preserve_intent_without_conversation_integration,
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::helm_shaped_launches_get_the_restart_the_helm_composed_for,
+test:crates/farhelm-helm/src/launches.rs::cursor_launches_preserve_intent_without_conversation_integration,
 test:crates/farhelm-helm/src/launches.rs::older_muse_launches_keep_named_start_without_backfilling_resume, review

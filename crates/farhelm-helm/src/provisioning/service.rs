@@ -495,7 +495,7 @@ fn downgrade_refusal(host_build: &str, helm_build: &str) -> Option<String> {
 /// supervisor this helm installs can open, and that one would refuse it and
 /// restart forever. A host that reports no schema keeps the old behavior.
 fn schema_refusal(host_schema: Option<i64>) -> Option<String> {
-    let ours = farhelm_supervisor::store::SCHEMA_VERSION;
+    let ours = farhelm_proto::SUPERVISOR_SCHEMA_VERSION;
     host_schema.filter(|&theirs| theirs > ours).map(|theirs| {
         format!(
             "the host's supervisor database is at schema {theirs}, but the supervisor this \

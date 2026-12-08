@@ -611,6 +611,58 @@ impl SessionLaunch {
     }
 }
 
+/// A resume command with a user-entered conversation selector in its
+/// [`CONVERSATION_PLACEHOLDER`] slots: the argv a named conversation start
+/// runs.
+///
+/// `template` is the launch's resume command as [`SessionLaunch::resume_argv`]
+/// gives it, or `None` when the launch has none. The selector is checked first
+/// ([`validate_named_conversation`](crate::conversation::validate_named_conversation)),
+/// so a selector that could read as an option or a placeholder is refused
+/// whatever the launch; a missing resume command is refused after that.
+///
+/// An entered id or session file is only a launch argument: unlike a captured
+/// conversation, it carries no reporting provenance, so nothing here parses it
+/// as a vendor locator or checks that it exists. The helm composes a named
+/// start with it; the supervisor's `IntegrationSnapshot::filled_named_resume_argv`
+/// wraps it, so both name the same argv for the same launch.
+pub fn fill_named_resume_argv(
+    template: Option<&[String]>,
+    value: &str,
+) -> Result<Vec<String>, String> {
+    crate::conversation::validate_named_conversation(value)?;
+    let mut argv = template
+        .ok_or_else(|| "this agent launch has no resume command".to_string())?
+        .to_vec();
+    fill_slots(&mut argv, CONVERSATION_PLACEHOLDER, value);
+    Ok(argv)
+}
+
+/// Replace every argv element equal to `placeholder` with `value`, in
+/// place, leaving `argv[0]` alone. The shared body of every whole-element
+/// placeholder substitution ([`CONVERSATION_PLACEHOLDER`] for a resume,
+/// [`CWD_PLACEHOLDER`] at spawn), so the whole-element rule has exactly one
+/// implementation for any of them to drift away from. It lives beside the
+/// placeholders because the helm fills named starts with it and the
+/// supervisor fills everything else.
+///
+/// Skipping slot 0 here is a backstop, not the rule: every boundary that
+/// accepts an unfilled vector already refuses a placeholder in the program
+/// slot (the supervisor's `ensure_no_cwd_program`, and the `{conversation}`
+/// check in its `ensure_resume_template`), so this function should never
+/// actually see one there in practice. If a vector somehow arrives with one
+/// anyway — a build with looser validation wrote the row and a decode check
+/// was bypassed — skipping it means the eventual exec fails loudly on a
+/// program literally named `{cwd}` or `{conversation}`, rather than quietly
+/// running a directory or a UUID.
+pub fn fill_slots(argv: &mut [String], placeholder: &str, value: &str) {
+    for element in argv.iter_mut().skip(1) {
+        if element == placeholder {
+            *element = value.to_string();
+        }
+    }
+}
+
 /// One stored argv as a shell command line: the first `prefix_words` words are a wrapper prefix already in its own
 /// shell spelling (quotes and escapes kept), joined as written; the rest are literal argv, quoted, with Farhelm's
 /// internal [`FARHELM_ARGS_PLACEHOLDER`] left out. The literal suffix quotes braces, `!` and `^` because the plain
@@ -1052,6 +1104,52 @@ mod tests {
             }
         );
         assert_eq!(converted.agent_kind(), AgentKind::Muse);
+    }
+
+    /// Spec: a named start fills every whole-element `{conversation}` slot of
+    /// the resume command with the entered selector, leaves the program slot
+    /// and embedded text alone, refuses a selector that could act as an option
+    /// or a placeholder before it looks at the template, and refuses a launch
+    /// with no resume command.
+    ///
+    /// Why: the helm composes named starts with this function and the
+    /// supervisor's integration snapshot wraps it, so the two crates fill a
+    /// selector identically only while this one implementation holds; the
+    /// refusal order is what a caller sees for a bad selector on a launch
+    /// that also lacks a resume command.
+    #[test]
+    fn a_named_selector_fills_whole_conversation_slots_only() {
+        let template: Vec<String> = [
+            CONVERSATION_PLACEHOLDER,
+            "--resume",
+            CONVERSATION_PLACEHOLDER,
+            "x{conversation}",
+            FARHELM_ARGS_PLACEHOLDER,
+        ]
+        .map(String::from)
+        .into();
+        assert_eq!(
+            fill_named_resume_argv(Some(&template), "saved-id"),
+            Ok([
+                CONVERSATION_PLACEHOLDER,
+                "--resume",
+                "saved-id",
+                "x{conversation}",
+                FARHELM_ARGS_PLACEHOLDER,
+            ]
+            .map(String::from)
+            .into())
+        );
+        for refused in ["--flag", CWD_PLACEHOLDER, "two words"] {
+            let reason = fill_named_resume_argv(Some(&template), refused).unwrap_err();
+            assert!(reason.starts_with("conversation id"), "{refused}: {reason}");
+            let reason = fill_named_resume_argv(None, refused).unwrap_err();
+            assert!(reason.starts_with("conversation id"), "{refused}: {reason}");
+        }
+        assert_eq!(
+            fill_named_resume_argv(None, "saved-id"),
+            Err("this agent launch has no resume command".to_string())
+        );
     }
 
     /// Muse's integration identity comes from the stored harness or declared
