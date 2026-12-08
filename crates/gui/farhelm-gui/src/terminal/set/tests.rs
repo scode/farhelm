@@ -4176,7 +4176,10 @@ fn the_delete_shortcut_closes_the_shown_tab_on_a_mac_and_deletes_elsewhere(
         "the premise: t1 is shown"
     );
     tab_requests(&mut window.helm);
+    // Each press is against the frame on screen, as a real key is once the user has seen it: the Mac's close acts
+    // only on a tab its frame showed (R-M0DN7).
     let delete = |window: &mut Window, platform: Platform| {
+        test_support::show_next_frame(window.cx);
         let main = window.main.clone();
         window
             .cx
@@ -4254,7 +4257,10 @@ fn a_second_cmd_w_while_the_tabs_close_is_in_flight_does_nothing(cx: &mut TestAp
         "the premise: t1 is shown"
     );
     window.helm.commands();
+    // Each press is against the frame on screen, so the second one is refused for its close in flight, not for a
+    // frame the user has not seen (R-M0DN7).
     let press = |window: &mut Window| {
+        test_support::show_next_frame(window.cx);
         let main = window.main.clone();
         window.cx.update(|w, cx| {
             main.update(cx, |main, cx| {
@@ -4281,6 +4287,301 @@ fn a_second_cmd_w_while_the_tabs_close_is_in_flight_does_nothing(cx: &mut TestAp
         window.helm.commands().is_empty(),
         "the second press sends nothing"
     );
+}
+
+/// Press the Mac's Cmd+W through the main view's own entry point (`MainView::delete_or_close_tab`), whatever the build,
+/// against whatever frame the window last drew, shown or not, and settle.
+fn press_mac_cmd_w(window: &mut Window) {
+    let main = window.main.clone();
+    window.cx.update(|w, cx| {
+        main.update(cx, |main, cx| {
+            main.delete_or_close_tab(farhelm_input_mapping::Platform::Mac, w, cx)
+        })
+    });
+    settle(window.cx);
+}
+
+/// Apply a push of session a's row listing `tabs` to the store and let `set` follow it, inside the caller's update, so
+/// that a press in the same update is handled before anything is drawn. [`Window::push_tabs`] cannot model that: the
+/// test app draws every dirty window when an update ends, so a pushed change is always drawn before the next press.
+fn push_tabs_undrawn(set: &Entity<TerminalSet>, tabs: &[&str], cx: &mut gpui::App) {
+    use farhelm_helm_client::collections::decode_changes;
+    let store = crate::session::current_store(cx).expect("connected");
+    let changes = decode_changes(CollectionChanges {
+        collection: Collection::Sessions,
+        meta: listing_meta(&["a", "b"], 2, false),
+        upsert: vec![row("a", tabs)],
+        remove: Vec::new(),
+    })
+    .expect("a valid row");
+    store.update(cx, |store, cx| store.apply(&changes, cx));
+    set.update(cx, |set, cx| set.follow_tabs(cx));
+}
+
+impl Window<'_> {
+    /// What the strip's record of its shown terminal, which the close chord reads (`TerminalSet::close_shown`), says
+    /// is on screen: `None` while the strip's latest frame is drawn but not on screen yet (or before its first draw),
+    /// else the shown shell tab with whether its × was enabled, or `Some(None)` for the main terminal.
+    fn strip_on_screen(&mut self) -> Option<Option<(String, bool)>> {
+        let set = self.set();
+        self.cx.update(|_, cx| {
+            let frame = set.read(cx).shown_choice.borrow().current()?;
+            frame
+                .shown()
+                .map(|drawn| drawn.as_ref().map(|tab| (tab.id.clone(), tab.closable)))
+        })
+    }
+}
+
+/// R-M0DN7, R-TS3VJ, R-2TZ5M: the shown tab can change with no press of the user's (here another window closes it and
+/// the strip falls back to the tab on its left), and GPUI can draw that change just to dispatch a key pressed against
+/// the frame before. With session confirmations skipped, a chord that acted on the tab chosen when it is handled would
+/// end a shell, and every process it started, that the user never saw on screen, which is why the trailing review
+/// recorded it as process loss. Specified: with the switch on, t1 and t2 listed and t2 shown on screen, a push that
+/// drops t2 makes t1 the chosen tab, drawn but not on screen (the premise); then Close terminal tab and the Mac's Cmd+W
+/// each send nothing and draw no question; showing that frame replays neither press; a fresh Close terminal tab then
+/// sends one `DELETE /api/sessions/a/tabs/t1`.
+#[gpui::test]
+fn the_close_chord_refuses_a_tab_shown_on_its_own_until_it_is_on_screen(cx: &mut TestAppContext) {
+    let mut window = open(cx, skipping(&["t1", "t2"]));
+    click(window.cx, T2_TAB);
+    test_support::show_next_frame(window.cx);
+    assert_eq!(
+        window.chosen().as_deref(),
+        Some("t2"),
+        "the premise: t2 is shown"
+    );
+    window.push_tabs(&["t1"]);
+    assert_eq!(
+        window.chosen().as_deref(),
+        Some("t1"),
+        "the premise: t2's close fell back to t1"
+    );
+    assert_eq!(
+        window.strip_on_screen(),
+        None,
+        "the premise: the frame showing t1 is drawn, not on screen"
+    );
+    window.helm.commands();
+
+    window.cx.dispatch_action(crate::actions::CloseTerminalTab);
+    settle(window.cx);
+    press_mac_cmd_w(&mut window);
+    assert!(window.cx.debug_bounds("prompt").is_none(), "no question");
+    assert!(
+        window.helm.commands().is_empty(),
+        "neither chord sends anything before t1 is on screen"
+    );
+
+    test_support::show_next_frame(window.cx);
+    assert_eq!(
+        window.strip_on_screen(),
+        Some(Some(("t1".to_owned(), true)))
+    );
+    assert!(
+        window.helm.commands().is_empty(),
+        "a refused press is not replayed once the frame shows"
+    );
+    window.cx.dispatch_action(crate::actions::CloseTerminalTab);
+    settle(window.cx);
+    assert_eq!(deleted(&mut window.helm), ["t1"], "the press once t1 shows");
+}
+
+/// R-M0DN7, R-2TZ5M: a press aimed at a shell tab that is gone when the press is handled does nothing. On a Mac that
+/// matters twice over, since Cmd+W deletes the session from the main terminal: a tab reaped or closed elsewhere just
+/// before the press would otherwise turn a press meant to close that shell into the session's Delete, on a main
+/// terminal the user had not seen. The push and the press share one update, so the press meets the new choice while
+/// the frame on screen still shows t1 (as an action dispatched before the window redraws would): this is the "gone"
+/// case, not the "drawn but not yet shown" one. Specified: with t1 shown on screen, in one update a push that drops t1
+/// makes the main terminal the chosen one (the premise) and the Mac's Cmd+W then sends nothing and draws no question;
+/// once a frame showing the main terminal is on screen, Cmd+W asks the Delete question.
+#[gpui::test]
+fn cmd_w_aimed_at_a_tab_that_has_gone_does_not_delete_the_session(cx: &mut TestAppContext) {
+    let mut window = open(cx, snapshot(&["t1"]));
+    click(window.cx, T1_TAB);
+    test_support::show_next_frame(window.cx);
+    assert_eq!(
+        window.strip_on_screen(),
+        Some(Some(("t1".to_owned(), true))),
+        "the premise: t1 is on screen"
+    );
+    window.helm.commands();
+    let (set, main) = (window.set(), window.main.clone());
+    let (chosen, on_screen) = window.cx.update(|w, cx| {
+        push_tabs_undrawn(&set, &[], cx);
+        let chosen = set.read(cx).chosen().map(str::to_owned);
+        // What the strip's record says is on screen, before anything is drawn: still t1, which is what makes this the
+        // "gone" case rather than "not on screen yet".
+        let on_screen = set
+            .read(cx)
+            .shown_choice
+            .borrow()
+            .current()
+            .and_then(|frame| {
+                frame
+                    .shown()
+                    .map(|drawn| drawn.as_ref().map(|tab| tab.id.clone()))
+            });
+        main.update(cx, |main, cx| {
+            main.delete_or_close_tab(farhelm_input_mapping::Platform::Mac, w, cx)
+        });
+        (chosen, on_screen)
+    });
+    settle(window.cx);
+    assert_eq!(
+        chosen, None,
+        "the premise: t1 went and the main terminal is chosen"
+    );
+    assert_eq!(
+        on_screen,
+        Some(Some("t1".to_owned())),
+        "the premise: the frame on screen at the press still shows t1"
+    );
+    assert!(window.cx.debug_bounds("prompt").is_none(), "no question");
+    assert!(window.helm.commands().is_empty(), "nothing sent");
+
+    test_support::show_next_frame(window.cx);
+    assert_eq!(window.strip_on_screen(), Some(None), "the premise");
+    press_mac_cmd_w(&mut window);
+    let asked = window.questions().0;
+    assert!(
+        asked
+            .as_deref()
+            .is_some_and(|title| title.starts_with("Delete")),
+        "once the main terminal shows, Cmd+W deletes from it: {asked:?}"
+    );
+}
+
+/// R-M0DN7: on a Mac a double tap of Cmd+W whose first press closed the tab must not turn the second, also meant for
+/// that tab, into the session's Delete on a main terminal the user has not seen yet. The window drops a closed tab from
+/// its choice as soon as the helm confirms the close, before the session's row stops listing it, so the session's own
+/// Delete has nothing new to refuse in that moment; the tab's chord has to. This is the "drawn but not yet shown" case
+/// with the main terminal chosen. Specified: with Skip session confirmations on and t1 shown on screen, Cmd+W sends
+/// `DELETE /api/sessions/a/tabs/t1`; its success makes the main terminal the chosen one, drawn but not on screen, while
+/// the row still lists t1 (the premise); a second Cmd+W then sends nothing and draws no question; once that frame is on
+/// screen, Cmd+W asks the Delete question.
+#[gpui::test]
+fn a_cmd_w_after_its_tabs_close_lands_is_refused_until_the_main_terminal_shows(
+    cx: &mut TestAppContext,
+) {
+    let mut window = open(cx, skipping(&["t1"]));
+    click(window.cx, T1_TAB);
+    test_support::show_next_frame(window.cx);
+    assert_eq!(
+        window.chosen().as_deref(),
+        Some("t1"),
+        "the premise: t1 is shown"
+    );
+    tab_requests(&mut window.helm);
+    press_mac_cmd_w(&mut window);
+    let sent = tab_requests(&mut window.helm);
+    assert_eq!(
+        sent.iter()
+            .map(|(_, method, path)| (*method, path.as_str()))
+            .collect::<Vec<_>>(),
+        [(
+            farhelm_helm_client::Method::Delete,
+            "/api/sessions/a/tabs/t1"
+        )],
+        "the premise: the first press closes t1"
+    );
+    window.helm.reply(sent[0].0, 200, None);
+    settle(window.cx);
+    assert_eq!(
+        window.chosen(),
+        None,
+        "the premise: t1's close fell back to the main terminal"
+    );
+    assert_eq!(
+        window.strip_on_screen(),
+        None,
+        "the premise: drawn, not on screen"
+    );
+    let set = window.set();
+    assert!(
+        window
+            .cx
+            .update(|_, cx| set.read(cx).tabs.iter().any(|tab| tab.id == "t1")),
+        "the premise: the row still lists t1"
+    );
+
+    press_mac_cmd_w(&mut window);
+    assert!(window.cx.debug_bounds("prompt").is_none(), "no question");
+    assert!(window.helm.commands().is_empty(), "nothing sent");
+
+    test_support::show_next_frame(window.cx);
+    press_mac_cmd_w(&mut window);
+    let asked = window.questions().0;
+    assert!(
+        asked
+            .as_deref()
+            .is_some_and(|title| title.starts_with("Delete")),
+        "once the main terminal shows, Cmd+W deletes from it: {asked:?}"
+    );
+}
+
+/// R-XEHXG, R-TS3VJ: with a shell tab's close in flight the close chord does nothing, and the user saw that close's
+/// busy × when they pressed. If the helm then refuses the close, the × is enabled again in a redraw; a press handled
+/// before that redraw is on screen was aimed at the busy tab, and acting on it would retry a close the user did not ask
+/// to retry (with session confirmations skipped, at once). Specified: with the switch on and t1 shown on screen, Cmd+W
+/// sends `DELETE /api/sessions/a/tabs/t1` and the frame showing its busy × goes on screen (the premise); the helm
+/// refuses it with a 500, and the frame re-enabling the × is drawn, not on screen (the premise); then neither the
+/// Mac's Cmd+W nor Close terminal tab sends anything or draws a question; once that frame is on screen, Cmd+W sends the
+/// DELETE again.
+#[gpui::test]
+fn a_press_against_a_busy_close_is_not_retried_after_a_refusal_the_user_has_not_seen(
+    cx: &mut TestAppContext,
+) {
+    let mut window = open(cx, skipping(&["t1"]));
+    click(window.cx, T1_TAB);
+    test_support::show_next_frame(window.cx);
+    tab_requests(&mut window.helm);
+    press_mac_cmd_w(&mut window);
+    let sent = tab_requests(&mut window.helm);
+    assert_eq!(
+        sent.iter()
+            .map(|(_, method, path)| (*method, path.as_str()))
+            .collect::<Vec<_>>(),
+        [(
+            farhelm_helm_client::Method::Delete,
+            "/api/sessions/a/tabs/t1"
+        )],
+        "the premise: the press closes t1"
+    );
+    test_support::show_next_frame(window.cx);
+    assert_eq!(
+        window.strip_on_screen(),
+        Some(Some(("t1".to_owned(), false))),
+        "the premise: t1's busy × is on screen"
+    );
+    window.helm.reply(
+        sent[0].0,
+        500,
+        Some(json!({ "error": "injected close failure" })),
+    );
+    settle(window.cx);
+    assert!(
+        window
+            .cx
+            .debug_bounds("session-terminal-close-refusal-t1")
+            .is_some(),
+        "the premise: the refusal landed and is drawn"
+    );
+    assert_eq!(
+        window.strip_on_screen(),
+        None,
+        "the premise: the frame re-enabling t1's × is drawn, not on screen"
+    );
+
+    press_mac_cmd_w(&mut window);
+    window.cx.dispatch_action(crate::actions::CloseTerminalTab);
+    settle(window.cx);
+    assert!(window.cx.debug_bounds("prompt").is_none(), "no question");
+    assert_eq!(tab_requests(&mut window.helm), [], "nothing sent");
+
+    test_support::show_next_frame(window.cx);
+    press_mac_cmd_w(&mut window);
+    assert_eq!(deleted(&mut window.helm), ["t1"], "the press once it shows");
 }
 
 /// A held chord auto-repeats, and New terminal tab is a once-per-press shortcut (`actions.rs`, `ONCE_PER_PRESS`): a

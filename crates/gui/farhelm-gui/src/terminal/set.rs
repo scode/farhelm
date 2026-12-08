@@ -43,6 +43,14 @@
 //!   switch skips "terminal-tab Close"). A refused close shows under the strip on that tab alone ("Close tab: " and the
 //!   helm's words) until its next close.
 //!
+//! - **The close chord closes only the tab on screen.** The shown tab can change with no press of the user's (its
+//!   shell exits or another window closes it and the strip falls back to the tab on its left, or a remembered tab is
+//!   restored as the tab list arrives), and GPUI can draw that change just to dispatch a key that was pressed against
+//!   the frame before. So the strip records which tab it drew as shown, and the chord acts only once that record is on
+//!   screen and still names the tab chosen when the key is handled. Otherwise the press does nothing, and on a Mac it
+//!   does not fall back to deleting the session either; the user presses again once the new tab shows (R-M0DN7,
+//!   R-TS3VJ, R-2TZ5M). A × carries its own drawn tab, so it needs no such record.
+//!
 //! - **A tab's × sits at its left, and shows only when asked for.** It used to sit at the right of its tab, always
 //!   shown, so the last tab's × sat right beside New terminal and a press meant for New terminal kept closing a shell
 //!   (the maintainer's TODO entry, "Stop accidental terminal tab closes when creating a new terminal"). Now each shell
@@ -125,7 +133,7 @@ use crate::focus::{self, Mark};
 use crate::host_text;
 use crate::layers::{self, Anchor, LayerId, Popover, Subject};
 use crate::operations::{Command, OpKey, Outcome, Work};
-use crate::prompt::{self, Answer, Question};
+use crate::prompt::{self, ActionFrame, Answer, Question, ShownAction};
 use crate::session::{self, UiSession};
 use crate::theme;
 
@@ -805,6 +813,18 @@ enum Restore {
     Attaching(String),
 }
 
+/// The shell tab the strip drew as the shown one, with what the close chord needs the user to have seen of it: its
+/// place-based name in that draw ([`tab_label`]), which the chord's question names and which a tab before it closing
+/// changes, and whether its × was enabled then. The last is what keeps a press made while the × showed a close in
+/// flight from acting on a later draw that re-enabled it (the helm refused that close, say) before that draw is on
+/// screen (R-XEHXG, R-TS3VJ).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DrawnTab {
+    id: String,
+    label: String,
+    closable: bool,
+}
+
 /// The direction a shortcut moves through the session's tab strip.
 #[derive(Clone, Copy)]
 pub(crate) enum TabStep {
@@ -892,6 +912,13 @@ pub struct TerminalSet {
     /// shared reference while the header draws, as `revealed` is. Replaced whole at every draw, so a tab no longer listed
     /// drops out.
     close_anchors: RefCell<HashMap<String, Anchor>>,
+    /// Which terminal the strip last drew as shown: a shell tab, or `None` for the main terminal. The close chord has
+    /// no element of its own to carry what it was pressed against, as a × does, so it reads this instead
+    /// ([`TerminalSet::close_shown`]), and [`ShownAction::shown`] admits it only once that frame is on screen, not
+    /// merely drawn (R-TS3VJ). The same choice drawn again keeps its snapshot, so an unrelated redraw (a hover, a
+    /// terminal's output) never makes the chord wait a frame; a new choice, the shown tab's new name, or its × turning
+    /// busy or available again starts a new one ([`DrawnTab`]). A `RefCell` for the same reason as `close_anchors`.
+    shown_choice: RefCell<ActionFrame<Option<DrawnTab>>>,
     /// A tab New terminal opened that the pushed row does not list yet, with the press that asked and its window: it is
     /// chosen once it is listed if the user waited.
     opened: Option<(String, Mark, AnyWindowHandle)>,
@@ -953,6 +980,7 @@ impl TerminalSet {
             inert: false,
             asking: None,
             close_anchors: RefCell::new(HashMap::new()),
+            shown_choice: RefCell::new(ActionFrame::default()),
             opened: None,
             _tabs_follow: tabs_follow,
             _carried: carried,
@@ -1603,6 +1631,19 @@ impl TerminalSet {
             );
         }
         set.read(cx).close_anchors.replace(close_anchors);
+        // What this frame shows, for the close chord ([`Self::close_shown`]).
+        let this = set.read(cx);
+        let drawn_choice = chosen.as_ref().and_then(|id| {
+            let index = this.tabs.iter().position(|tab| &tab.id == id)?;
+            Some(DrawnTab {
+                id: id.clone(),
+                label: tab_label(index),
+                closable: !inert && !this.confirmed_closed.contains(id) && !closing(&key, id, cx),
+            })
+        });
+        this.shown_choice
+            .borrow_mut()
+            .capture(drawn_choice, (), window);
         // `.tab-add-divider`: a 1-pixel rule that keeps creating a tab apart from choosing one.
         let divider = div()
             .flex_none()
@@ -2264,11 +2305,20 @@ impl TerminalSet {
     }
 
     /// Close the shown shell tab from a shortcut (R-453WA: Ctrl+Shift+W on Linux, Cmd+W on a Mac), as
-    /// a press on its × does: asking under the ×, unless session confirmations are skipped. Returns whether a shell tab
-    /// is shown, which is what the Mac's Cmd+W needs to know: with a shell tab shown it closes that tab or does nothing,
-    /// and only on the main terminal (or an inert strip, where no tab can be pressed) does it fall back to deleting the
-    /// session. So a press while that tab's close is already in flight, or already confirmed, does nothing rather than
-    /// deleting the session behind it.
+    /// a press on its × does: asking under the ×, unless session confirmations are skipped. Returns whether the press
+    /// was aimed at a shell tab, which is what the Mac's Cmd+W needs to know: aimed at a shell tab it closes that tab or
+    /// does nothing, and only on the main terminal (or an inert strip, where no tab can be pressed) does it fall back to
+    /// deleting the session. So a press while that tab's close is already in flight, or already confirmed, does
+    /// nothing rather than deleting the session behind it.
+    ///
+    /// The press acts only on the tab the user was shown (R-M0DN7, R-TS3VJ, R-2TZ5M, R-XEHXG): the strip's record of
+    /// its shown tab (`shown_choice`) must be on screen, still name the tab chosen now, and have drawn that tab's ×
+    /// enabled. Otherwise what the user last saw differs from what the press would act on: another tab, no tab (the
+    /// shown one has gone, or the main terminal is chosen in a frame not yet on screen), or a busy × that the helm's
+    /// refusal has since re-enabled in a frame not yet on screen. The press then does nothing, also on a Mac, where it
+    /// must not fall back to deleting the session from a main terminal the user has not seen. A refused press is not
+    /// replayed when the frame shows; the user presses again. The question, or the close it skips, names the tab as
+    /// the shown frame named it.
     ///
     /// The tab is scrolled into view first ([`Self::reveal_close`]) so that its question hangs from a × on screen: the
     /// anchor is the one the strip last drew, and its bounds follow the strip once it is laid out at its new offset, so
@@ -2279,24 +2329,44 @@ impl TerminalSet {
         cx: &mut App,
     ) -> bool {
         let this = set.read(cx);
-        let Some(id) = this.chosen.clone().filter(|_| !this.inert) else {
+        if this.inert {
             return false;
+        }
+        let drawn = this.shown_choice.borrow().current();
+        let shown = drawn.as_ref().map(ShownAction::shown);
+        let Some(id) = this.chosen.clone() else {
+            // The main terminal is chosen.
+            return match shown {
+                // The strip has never been drawn, or the frame on screen shows the main terminal too.
+                None | Some(Some(None)) => false,
+                // The strip's last frame is not on screen yet, or it shows a shell tab that has since gone.
+                Some(None | Some(Some(_))) => true,
+            };
         };
         let Some(index) = this.tabs.iter().position(|tab| tab.id == id) else {
-            return false;
+            return true;
         };
         if this.confirmed_closed.contains(&id) || closing(&this.key, &id, cx) {
             return true;
         }
+        let Some(label) = shown
+            .flatten()
+            .and_then(Option::as_ref)
+            .filter(|drawn| drawn.id == id && drawn.closable)
+            .map(|drawn| drawn.label.clone())
+        else {
+            return true;
+        };
         let Some(anchor) = this.close_anchors.borrow().get(&id).cloned() else {
-            // Not drawn yet: there is nothing to hang a question from. The next press finds it.
+            // The frame that showed the tab drew its ×, so this is only a guard: with nothing to hang a question from,
+            // the next press finds it.
             return true;
         };
         // The scroll handle's bounds are the last drawn frame's, numbered in its layout; the next frame's layout, from
         // the widths that frame measured, can differ for one frame after the strip's width crosses a tier.
         let layout = this.layout();
         this.reveal_close(index, this.drawn_layout.get().unwrap_or(layout), layout);
-        ask_to_close(set, &id, &tab_label(index), &anchor, window, cx);
+        ask_to_close(set, &id, &label, &anchor, window, cx);
         true
     }
 
