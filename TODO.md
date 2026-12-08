@@ -68,6 +68,10 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Immediate
 
+- **Remove support for shipping OAuth credentials onto hosts.** Remove any support for shipping OAuth credentials onto
+  hosts. For TOS reasons. For now, the only kind of support for automatic authentication setup we provide is the port
+  forwarding when the user uses an API.
+
 ## Plan follow-ups
 
 - **Drift tests: isolate Codex's `--no-daemon` in the process-tree check.** The base drift case now checks that a shell
