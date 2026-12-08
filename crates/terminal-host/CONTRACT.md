@@ -1,5 +1,5 @@
 +++
-summary = "A tiny long-lived process that keeps one terminal and its program alive and journals output; its own SPEC.md is the contract. Root-spec rules routed here: permanent surfaces, no Farhelm dependencies, the higher test bar."
+summary = "A tiny long-lived process that keeps one terminal and its program alive and journals output; its own SPEC.md is its contract, binding on the host and on code that starts or talks to one, and this file holds what the rest of Farhelm promises about it. Root-spec rules routed here: permanent surfaces, no Farhelm dependencies, the higher test bar."
 implements = ["terminal-core","durability-and-upgrades","sessions-restart","hosts-provisioning"]
 
 [[allowance]]

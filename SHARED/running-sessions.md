@@ -8,7 +8,8 @@ parts = ["sessions-restart","durability-and-upgrades","agent-integration","agent
 Sessions outlive the binary that started them. This file is the umbrella promise that what a running or resumable
 session was handed keeps working under any newer `farhelm`, the practice that keeps it so, and the decided exceptions.
 The rules for each surface live with the module that owns it and are listed in R-A2BX8; the terminal host's permanent
-surfaces are its own, in `crates/terminal-host/SPEC.md`.
+surfaces are its own: its CONTRACT holds the rules that keep them permanent, and its `crates/terminal-host/SPEC.md`
+binds any change to the host or to code that starts or talks to one.
 
 ## Summary
 
@@ -79,8 +80,9 @@ state its part of the surface:
   contract.
 
 The terminal host is the exception that outlives every binary; its protocol, client tag and snapshots are permanent
-surfaces with rules of their own: R-66XZH, R-57NB0, R-MAH6H, R-X6EM7, R-AY60M and R-F9ZKP (`crates/terminal-host`), and
-`crates/terminal-host/SPEC.md`.
+surfaces with rules of their own in its CONTRACT: R-66XZH, R-57NB0, R-MAH6H, R-X6EM7, R-AY60M and R-F9ZKP
+(`crates/terminal-host`). Its `crates/terminal-host/SPEC.md` binds any change to the host or to code that starts or
+talks to one.
 
 Why: sessions outlive the binary that started them, nothing re-issues their values, and the protocol hello does not
 help, since no handshake stands between a session's command line and the program it ends up running.
