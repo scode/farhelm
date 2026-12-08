@@ -419,20 +419,31 @@ fn a_refused_removal_keeps_the_question_up_with_the_reason(cx: &mut TestAppConte
 /// A press a test makes while the removal is out: a key or a click.
 type Press = fn(&mut VisualTestContext);
 
-/// R-V4P1S: once the user has moved on, a result may not move focus. A user who tabbed or clicked
-/// to another answer while the removal was out has put focus where they want it, and the refusal arriving later must
-/// not take it back to Cancel; it still shows in the question. Specified: after Remove sends `DELETE /api/hosts/2`,
-/// Shift-Tab to "Remove, don't ask again", and in a second run a click on it, moves focus there while the removal is
-/// out; the helm's 409 then shows "Farhelm refused this action: " and the helm's words inside the still-open question,
-/// and focus stays on "Remove, don't ask again".
+/// R-HJR7J and R-53Q3V: any key press or click the user makes while the removal is out counts as moving on, and a
+/// refusal arriving after that leaves focus where it is rather than taking it to Cancel; the refusal still shows in the
+/// question. The Escape row is the one only that rule passes: Escape moves no focus while the answer is out, so focus
+/// is still on Remove, where a rule looking only at which control holds focus would move it to Cancel. Specified: after
+/// Remove sends `DELETE /api/hosts/2`, Shift-Tab to "Remove, don't ask again", in a second run a click on it, and in a
+/// third Escape (which leaves focus on Remove) is pressed while the removal is out; the helm's 409 then shows "Farhelm
+/// refused this action: " and the helm's words inside the still-open question, and focus stays where the press left
+/// it.
 #[gpui::test]
 fn a_refusal_after_the_user_moved_on_leaves_focus_where_they_put_it(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_hosts(cx, vec![preferences(false)]);
-    let moves: [(&str, Press); 2] = [
-        ("Shift-Tab", |cx| keys(cx, "shift-tab")),
-        ("a click", |cx| click(cx, "prompt-alternative-0")),
+    let moves: [(&str, Press, &str); 3] = [
+        (
+            "Shift-Tab",
+            |cx| keys(cx, "shift-tab"),
+            "prompt-alternative-0",
+        ),
+        (
+            "a click",
+            |cx| click(cx, "prompt-alternative-0"),
+            "prompt-alternative-0",
+        ),
+        ("Escape", |cx| keys(cx, "escape"), "prompt-confirm"),
     ];
-    for (how, move_on) in moves {
+    for (how, move_on, put) in moves {
         press_remove(cx);
         click(cx, "prompt-confirm");
         let commands = helm.commands();
@@ -447,8 +458,8 @@ fn a_refusal_after_the_user_moved_on_leaves_focus_where_they_put_it(cx: &mut Tes
         move_on(cx);
         assert_eq!(
             focused_id(cx).as_deref(),
-            Some("prompt-alternative-0"),
-            "{how}, the premise: the user put focus on the other answer"
+            Some(put),
+            "{how}, the premise: where the press left focus"
         );
         helm.reply(commands[0].id, 409, Some(json!(BUSY)));
         settle(cx);
@@ -460,7 +471,7 @@ fn a_refusal_after_the_user_moved_on_leaves_focus_where_they_put_it(cx: &mut Tes
         );
         assert_eq!(
             focused_id(cx).as_deref(),
-            Some("prompt-alternative-0"),
+            Some(put),
             "{how}: focus stays where the user put it"
         );
         click(cx, "prompt-cancel");

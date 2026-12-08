@@ -23,8 +23,7 @@ the test in R-8E0C9.
 - R-1AA63: Only the user moves focus: results that finish later and things the user did not start wait to be reached,
   except a result the user sat and waited for (R-DJG9G) and the SSH question exceptions in R-2A0B1 and R-AMC9A.
 - R-8E0C9: Something the user started that finishes later first asks whether the user has moved on since starting it:
-  any key press or click inside Farhelm (exclusions in detail), for a refusal's move to Cancel too (known gap: the UI is
-  behind, R-R42A3).
+  any key press or click inside Farhelm (exclusions in detail), for a refusal's move to Cancel too.
 - R-6V6DF: After the user dismisses, answers or submits something, a fresh press or click is ordinary input, subject to
   R-9K1CK and R-REG31.
 - R-V4P1S: Once the user has moved on, a later result moves no focus, opens no dialog and switches no session, except
@@ -153,9 +152,6 @@ The known differences, each a known gap until fixed:
 - The dialogs R-K8WN2 names as not having the empty-space click rule yet.
 - Approval cards under a layer opened over the raised tunnel warning (R-1Q5TH, R-PB8A8): while such a layer is up, its
   veil covers the cards, so they are not usable.
-- A refused answer's move to Cancel (R-8E0C9, R-HJR7J, R-53Q3V): the UI counts the user as moved on only when focus is
-  somewhere else when the refusal arrives, so after a press on the question's backdrop or empty space, an Escape or
-  Close the busy question held, or a macOS click that focused nothing, the refusal still moves focus to Cancel.
 - Closing a dialog or menu opened from a button (R-DK175, R-60DWB, and the surface rules that defer to R-DK175: R-JAXZF,
   R-Z7T07, R-Y8HCE, R-B54V2, R-Q3A03, R-J7ZH8, R-B3WX3, R-TB8SP, R-CVYYR, R-6Z885): the UI returns focus to that button
   even when it never held focus (on macOS a click leaves a button unfocused), rather than to where focus was before the
@@ -191,11 +187,12 @@ do not count.
 The same test governs a refused answer's move of focus to Cancel (R-HJR7J): any key press or click inside Farhelm since
 the answer was pressed counts, including a press on the question's backdrop or empty space, an Escape or Close the busy
 question held, and on macOS a click that focuses nothing (R-53Q3V). After such a press the refusal does not move focus
-to Cancel. Known gap: the UI is behind here (R-R42A3).
+to Cancel.
 
 enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::what_counts_as_the_user_moving_on,
 test:crates/gui/farhelm-gui/src/operations_tests.rs::a_completion_says_whether_the_user_moved_on_since_the_work_started,
-test:crates/gui/farhelm-gui/src/focus_tests.rs::a_chosen_terminal_that_arrives_after_the_user_moved_on_only_becomes_home
+test:crates/gui/farhelm-gui/src/focus_tests.rs::a_chosen_terminal_that_arrives_after_the_user_moved_on_only_becomes_home,
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_refusal_moves_focus_to_cancel_only_while_the_user_has_not_moved_on
 
 ### R-6V6DF: Input after a dismissal is ordinary
 

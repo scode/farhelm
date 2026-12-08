@@ -45,9 +45,10 @@
 //! user pressed while the attempt runs, since a busy button keeps it, and the question never closes and reopens. After
 //! a failure an inline question leaves focus there. A centered one moves it to Cancel (every question has one), as the
 //! old host remove dialog did after a refusal: Enter or Escape then dismisses the question instead of Enter sending the
-//! refused action again, and a retry is a press on the answer again. It moves focus only while focus is still on the
-//! answer the attempt started from, so a user who tabbed or clicked elsewhere meanwhile keeps their place
-//! (R-HJR7J records this narrow departure from R-V4P1S). An extra
+//! refused action again, and a retry is a press on the answer again. It moves focus only while the user has not moved
+//! on since pressing the answer (R-HJR7J, R-8E0C9's test): any key press or click inside Farhelm after that press
+//! counts, presses on the busy question itself included (R-53Q3V), so a user who did anything meanwhile keeps focus
+//! where it is, even on the re-armed answer. An extra
 //! answer that can fail may sit on an inline question or on a centered one built with
 //! [`Question::keeps_focus_on_empty_click`]. Both presentations can also have a fallible confirmation, through
 //! [`ask_inline_fallible`] or [`ask_fallible`]. [`Question::fallible_alternative`] describes what keeps each
@@ -412,9 +413,9 @@ impl<T: Clone + 'static> Question<T> {
     /// changes the host's setting before it starts anything. Picking it does not close the question. `on_choose` runs
     /// with the frozen value and an [`Attempt`], and the question stays open with every answer frozen until the action
     /// settles that attempt: [`Attempt::succeeded`] closes the question as any answer does, and [`Attempt::failed`]
-    /// shows the reason inside the question and arms the answers again (centered, it also moves focus to Cancel while
-    /// focus is still on the answer pressed; see the module docs). A retry runs `on_choose` again, with a new attempt,
-    /// which is why it is `Fn`.
+    /// shows the reason inside the question and arms the answers again (centered, it also moves focus to Cancel unless
+    /// the user has moved on since pressing the answer; see the module docs). A retry runs `on_choose` again, with a new
+    /// attempt, which is why it is `Fn`.
     ///
     /// While an inline question's attempt is unsettled ([`Inline::in_flight`]), its owner must not go away under it:
     /// the owner's dismissal hook answers [`Dismissal::Stay`](crate::layers::Dismissal::Stay), as an editor whose save
@@ -730,9 +731,9 @@ impl Attempt {
     }
 
     /// The action failed: the question stays up showing `reason` and arms its answers again, with focus moved to Cancel
-    /// on a centered question while focus is still on the answer pressed (see the module docs). `reason` may quote a
-    /// host (the helm's refusal): pass it as a [`HostSentence`](crate::host_text::HostSentence), never as a string made
-    /// from the raw value.
+    /// on a centered question unless the user has moved on since pressing the answer (see the module docs). `reason`
+    /// may quote a host (the helm's refusal): pass it as a [`HostSentence`](crate::host_text::HostSentence), never as a
+    /// string made from the raw value.
     pub fn failed(self, reason: impl Into<Line>, cx: &mut App) {
         (self.settle)(Some(reason.into()), cx);
     }
@@ -762,12 +763,12 @@ pub struct Prompt<T: 'static> {
     /// key or the test handle ran it. An inline question returns focus after a click it has not moved on from, as
     /// after an answer that holds focus: on macOS the click leaves focus off the answer ([`Prompt::close`]).
     clicked: Option<Mark>,
-    /// What held focus when the attempt in flight started (usually the answer the user pressed, for a key or a click
-    /// on Linux; a body control, for Enter reaching the main action from it): a refusal moves focus to Cancel only
-    /// while focus is still there ([`Prompt::settle`]). Remembered, not owned, as `opener` is. `None` while no
-    /// attempt runs, or when nothing held focus then, in which case the refusal leaves focus alone; a centered
-    /// question's focus trap keeps focus inside it, so that case does not arise there today.
-    focus_at_attempt: Option<WeakFocusHandle>,
+    /// The user's input as of the press that started the attempt in flight: a centered question's refusal moves focus
+    /// to Cancel only while the user has not moved on since (R-HJR7J, [`Prompt::settle`]). Any key press or click
+    /// inside Farhelm after it counts, including the presses the busy question itself takes (its veil, its empty
+    /// space, an Escape or Close it holds) and a macOS click that focuses nothing (R-53Q3V), so where focus happens to
+    /// be when the refusal arrives decides nothing. `None` while no attempt runs.
+    attempt_mark: Option<Mark>,
     /// The current wording's revision and the revision of the last wording shown on screen. A question that waits
     /// for presentation starts at revision 1. A reword increments the revision. Only Cancel answers while the
     /// revisions differ, since the user has yet to see the words the other answers would act on.
@@ -858,7 +859,9 @@ impl<T: Clone + 'static> Prompt<T> {
             let action = action.clone();
             self.in_flight = true;
             self.reason = None;
-            self.focus_at_attempt = window.focused(cx).map(|focused| focused.downgrade());
+            // Taken here, inside the press's own handling: the press itself is already counted (a key before any
+            // binding, a click at its mouse-down), so only input after it reads as moving on.
+            self.attempt_mark = Some(Mark::take(cx));
             cx.notify();
             let attempt = Attempt::new(cx.weak_entity(), window.window_handle());
             action(self.question.frozen.clone(), attempt, window, cx);
@@ -877,31 +880,30 @@ impl<T: Clone + 'static> Prompt<T> {
     }
 
     /// The in-flight attempt settled: closed on success (`reason` is `None`), or open again with the reason shown, and,
-    /// centered, focus on Cancel if it is still on the answer the attempt started from.
+    /// centered, focus on Cancel unless the user has moved on since the press that started the attempt.
     fn settle(&mut self, reason: Option<Line>, window: &mut Window, cx: &mut Context<Self>) {
         // Only an attempt settles, and only while it is the one in flight: each settles once, and the next can start
         // only after the last has settled.
         self.in_flight = false;
-        let focus_at_attempt = self.focus_at_attempt.take();
+        let attempt_mark = self.attempt_mark.take();
         match reason {
             Some(reason) => {
                 self.reason = Some(reason);
                 // The old host remove dialog sent focus to its Cancel after a refusal (`focus_remove_refusal` at
                 // reference commit `24bc0580`), "so the refusal can be dismissed with Enter or Escape" rather than
-                // Enter sending the refused action again; the same for either of its answers. Only while focus is still
-                // on the answer the attempt started from (R-HJR7J): a user who tabbed or clicked
-                // elsewhere meanwhile keeps their place, while a press that acted on the question alone (its veil, its
-                // empty space, an Escape it held) left focus on the re-armed answer, where Enter would resend. The
-                // focus coordinator makes the move and keeps it inside the question's layer. The mark is taken now on
-                // purpose: the focus check stands in for the press's mark, and the coordinator still drops the move on
-                // any press after this. An inline refusal leaves focus where the user put it.
-                let stayed = focus_at_attempt
-                    .as_ref()
-                    .and_then(WeakFocusHandle::upgrade)
-                    .is_some_and(|answer| answer.is_focused(window));
-                if self.shown == Shown::Centered && stayed {
+                // Enter sending the refused action again; the same for either of its answers. Only for a user who has
+                // not moved on since the press that started the attempt (R-HJR7J, R-53Q3V): the refusal is a result
+                // that arrives later, and R-8E0C9's test applies to it as to any other. A press on the question itself
+                // (its veil, its empty space, an Escape it held) counts too, although it leaves focus on the re-armed
+                // answer, where Enter would resend: the maintainer chose the general rule over that special case
+                // (2026-12-08). The focus coordinator judges the mark and keeps the move inside the question's layer,
+                // so a question whose layer focus has left moves nothing either. An inline refusal leaves focus where
+                // the user put it.
+                if self.shown == Shown::Centered
+                    && let Some(mark) = attempt_mark
+                {
                     let cancel = self.cancel_focus.clone();
-                    focus::focus_in_layer(&cancel, &Mark::take(cx), window, cx);
+                    focus::focus_in_layer(&cancel, &mark, window, cx);
                 }
             }
             None => {
@@ -1828,7 +1830,7 @@ fn build<T: Clone + 'static>(
         reason: None,
         opener: None,
         clicked: None,
-        focus_at_attempt: None,
+        attempt_mark: None,
         wording,
         drawn_wording: 0,
         confirm_focus,
