@@ -172,6 +172,10 @@ parts = ["session-view","terminal-core","terminal-tabs","terminal-links","file-l
 file = "CONTRACT.md"
 kind = "share"
 reason = "ten one-line feedback-endpoint promises whose details are short; the summary runs about ten points over 26%"
+
+[[bookkeeping]]
+path = "website/src/release-notes/"
+reason = "per-release lists of which highlighted entry shows which screenshot on the Release notes page and in the app's What's new dialog: an editorial choice the release-notes procedure (website/.agents/release-notes.md) governs and R-T9XA9 freezes once published; no dependency, product part or shared contract limits which entries get one, and the generator that reads them routes on its own"
 +++
 
 # Website: the feedback endpoint and the highlights feed

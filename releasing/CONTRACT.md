@@ -46,6 +46,10 @@ reason = "ten short target and metadata rules, several with only an enforced_by 
 [[bookkeeping]]
 path = "releasing/changelog.d/"
 reason = "changelog fragments and the README describing them: draft notes the stable release curates and deletes; their content is no rule, and the code change they describe routes on its own"
+
+[[bookkeeping]]
+path = "CHANGELOG.md"
+reason = "curated release notes: the release procedure (releasing/AGENTS.md) governs the file's wording and format and R-T9XA9 keeps published sections as published, both still listed for it; no dependency, product part or shared contract governs its lines, and the changes it describes route on their own"
 +++
 
 # Releasing: what a release is and carries
