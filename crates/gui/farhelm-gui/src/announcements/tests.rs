@@ -88,8 +88,8 @@ pub(crate) fn queue(pending: Vec<Announcement>, history: Vec<Announcement>) -> C
 }
 
 /// The app over the fake helm with `snapshot`, in a window big enough for the dialog, with the `?` button's focus
-/// handle. Nothing is open yet, and clicks focus no control (macOS's rule), so closing must name the button to put focus
-/// back on it.
+/// handle. Nothing is open yet, and clicks focus no control (macOS's rule), so the button holds focus only where a test
+/// puts it there or switches to Linux's rule, and closing returns focus to it only then (R-DK175).
 fn open_help_bar(
     cx: &mut TestAppContext,
     snapshot: Vec<CollectionState>,
@@ -147,12 +147,14 @@ fn bodies_split_into_paragraphs_at_blank_lines() {
 }
 
 /// R-V6067, R-Q3A03: the history opens "the same dialog with all shown announcements, newest shown first, and
-/// reopening writes nothing", and "closing this history view returns focus to Help"; the old dialog's look is the
-/// title over "Updates and information from Farhelm.", each announcement's title, detail and paragraphs, and Got it.
-/// Specified: with three shown announcements whose ids are in neither ascending nor descending order (the helm sends
-/// history newest shown first, so only keeping its order passes, not sorting by id either way), the history shows the
-/// title, the summary, all three in the helm's order with the first's detail line and both its paragraphs, and starts
-/// on Got it; Got it closes it with focus back on the `?` button, and the helm received no command.
+/// reopening writes nothing", and closing it returns focus to where it was before it opened (R-DK175), which after a
+/// macOS click on `?` is not the button; the old dialog's look is the title over "Updates and information from
+/// Farhelm.", each announcement's title, detail and paragraphs, and Got it. Specified, under macOS's click rule: with
+/// three shown announcements whose ids are in neither ascending nor descending order (the helm sends history newest
+/// shown first, so only keeping its order passes, not sorting by id either way), the history shows the title, the
+/// summary, all three in the helm's order with the first's detail line and both its paragraphs, and starts on Got it;
+/// Got it closes it with focus back where it was before the click, not on the `?` button, and the helm received no
+/// command.
 #[gpui::test]
 fn the_history_shows_shown_announcements_newest_first_and_writes_nothing(cx: &mut TestAppContext) {
     let mut newest = announcement("2", "Newer news", "First paragraph.\n\nSecond paragraph.");
@@ -165,6 +167,7 @@ fn the_history_shows_shown_announcements_newest_first_and_writes_nothing(cx: &mu
         !focused(cx, &toggle),
         "premise: focus is away from the ? button"
     );
+    let before = focused_id(cx);
 
     click(cx, "help-toggle");
     assert!(any_open(cx), "the history opened");
@@ -184,45 +187,64 @@ fn the_history_shows_shown_announcements_newest_first_and_writes_nothing(cx: &mu
 
     click(cx, "announcements-got-it");
     assert!(!any_open(cx), "Got it closed the history");
-    assert!(focused(cx, &toggle), "focus is back on the ? button");
+    assert!(
+        !focused(cx, &toggle) && focused_id(cx) == before,
+        "focus is back where it was before the click"
+    );
     assert!(
         helm.commands().is_empty(),
         "reopening the history writes nothing"
     );
 }
 
-/// R-2TR71: "Got it, × and Escape all close it", and closing the history returns focus to Help either way.
-/// Specified: from focus away from the `?` button, Escape closes the history with focus on the button; with focus moved
-/// away again and the history reopened, the header's Close does the same.
+/// R-2TR71: "Got it, × and Escape all close it", and closing the history returns focus to where it was before it opened
+/// either way (R-Q3A03, R-DK175): Help only when the click focused it. Specified: from focus away from the `?` button,
+/// under macOS's click rule, Escape closes the history with focus back where it was, not on the button; with the
+/// history reopened, the header's Close does the same. Under Linux's click rule, where the click focuses the button,
+/// both close the history with focus on the button.
 #[gpui::test]
 fn escape_and_the_header_close_close_the_history(cx: &mut TestAppContext) {
     let (_helm, cx, toggle) = open_help_bar(
         cx,
         vec![queue(vec![], vec![announcement("1", "News", "Body.")])],
     );
-    for (close, how) in [
-        (None, "Escape"),
-        (Some("announcements-close"), "the header's Close"),
-    ] {
-        focus_elsewhere(cx, &toggle);
-        assert!(
-            !focused(cx, &toggle),
-            "premise: focus is away from the ? button"
-        );
-        click(cx, "help-toggle");
-        assert!(any_open(cx), "premise: the history opened");
-        match close {
-            None => keys(cx, "escape"),
-            Some(id) => click(cx, id),
+    for click_focuses in [false, true] {
+        cx.update(|_, cx| focus::set_click_focuses_controls(click_focuses, cx));
+        for (close, how) in [
+            (None, "Escape"),
+            (Some("announcements-close"), "the header's Close"),
+        ] {
+            focus_elsewhere(cx, &toggle);
+            assert!(
+                !focused(cx, &toggle),
+                "premise: focus is away from the ? button"
+            );
+            let before = focused_id(cx);
+            click(cx, "help-toggle");
+            assert!(any_open(cx), "premise: the history opened");
+            match close {
+                None => keys(cx, "escape"),
+                Some(id) => click(cx, id),
+            }
+            assert!(!any_open(cx), "{how} closed it");
+            if click_focuses {
+                assert!(
+                    focused(cx, &toggle),
+                    "{how} returned focus to the ? button the click focused"
+                );
+            } else {
+                assert!(
+                    !focused(cx, &toggle) && focused_id(cx) == before,
+                    "{how} returned focus where it was before the click"
+                );
+            }
         }
-        assert!(!any_open(cx), "{how} closed it");
-        assert!(focused(cx, &toggle), "{how} returned focus to the ? button");
     }
 }
 
 /// R-JM7S7: "Enter on a focused dialog container presses its enabled main action", and the old dialog's main action was
-/// Got it. Specified: after a click on the dialog's empty space puts focus on the dialog itself, Enter closes the
-/// history with focus back on the `?` button.
+/// Got it. Specified, under macOS's click rule: after a click on the dialog's empty space puts focus on the dialog
+/// itself, Enter closes the history with focus back where it was before the history opened, not on the `?` button.
 #[gpui::test]
 fn enter_on_the_dialog_itself_presses_got_it(cx: &mut TestAppContext) {
     // With a link, so the body has no stop of its own: a click on a linkless body puts focus on its stop instead.
@@ -232,6 +254,7 @@ fn enter_on_the_dialog_itself_presses_got_it(cx: &mut TestAppContext) {
         url: "https://farhelm.io/docs/release-notes/".to_owned(),
     });
     let (_helm, cx, toggle) = open_help_bar(cx, vec![queue(vec![], vec![news])]);
+    let before = focused_id(cx);
     click(cx, "help-toggle");
     // Inside the body's padding: empty space.
     let corner = test_support::bounds(cx, "announcements-body").origin;
@@ -247,7 +270,10 @@ fn enter_on_the_dialog_itself_presses_got_it(cx: &mut TestAppContext) {
 
     keys(cx, "enter");
     assert!(!any_open(cx), "Enter pressed Got it");
-    assert!(focused(cx, &toggle), "focus is back on the ? button");
+    assert!(
+        !focused(cx, &toggle) && focused_id(cx) == before,
+        "focus is back where it was before the history opened"
+    );
 }
 
 /// R-NVX5W: an announcement's text "is never interpreted as markup". Its labelled link opens in the browser through

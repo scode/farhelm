@@ -151,9 +151,9 @@ enforced_by: test:set/tests.rs::a_scroll_button_reaching_its_end_hands_focus_to_
 ### R-CVYYR: The all-tabs list is a group of buttons in a menu layer
 
 The all-tabs list is a menu layer (`layers::panel`: Tab and the arrows stay inside, and focus returns to where it was
-before the list opened, the button only if it held focus then; R-DK175, whose known gap applies). Each row is drawn as a
-menu item but is a button reporting itself pressed when its tab is shown, with its close button beside it, never a
-control inside a control: the list is a group, since a menu could not hold the close buttons.
+before the list opened, the button only if it held focus then; R-DK175). Each row is drawn as a menu item but is a
+button reporting itself pressed when its tab is shown, with its close button beside it, never a control inside a
+control: the list is a group, since a menu could not hold the close buttons.
 
 enforced_by: test:set/tests.rs::the_all_tabs_list_lists_every_tab_and_shows_the_one_chosen,
 test:set/tests.rs::escape_closes_the_all_tabs_list_with_focus_back_on_its_button, review

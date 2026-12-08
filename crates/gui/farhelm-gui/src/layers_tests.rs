@@ -2382,25 +2382,61 @@ fn tab_and_shift_tab_walk_a_list_that_lets_tab_through_in_page_order(cx: &mut Te
     assert!(!is_open(cx, list), "and focus leaving the list closed it");
 }
 
-/// Why this matters: R-Z7T07, "Escape closes the tunnel list and returns focus to the pill", and on macOS the click
-/// that opened the list left the pill unfocused, so only the name the opener gave brings focus back there. A guard
-/// rather than a test of the Tab-through change: Escape's return to a named control predates it, and this keeps the
-/// close that returns no focus (focus leaving the list) from taking Escape's return with it.
+/// Why this matters: R-Z7T07, Escape closes the tunnel list and returns focus as R-DK175 says, to where it was before
+/// the list opened: the pill only if it held focus then. On macOS a click on the pill leaves it unfocused, so the pill
+/// the list names (its place in Tab order) must not take focus by that name alone. Focus can also rest on the pill
+/// itself while the list is open (Shift+Tab from the list's first control), and Escape there must leave it on the
+/// pill rather than send it back to whatever held focus before. This also keeps the close that returns no focus (focus
+/// leaving the list) from taking Escape's return with it.
 ///
-/// Specified: from any control of a list that lets Tab through, Escape closes it and focus goes to the pill its opener
-/// named.
+/// Specified: with the pill holding focus as the list opens, Escape from a control of the list closes it with focus on
+/// the pill. With the control before the pill holding focus as the list opens (as after a macOS click on the pill),
+/// Escape returns focus to that control. With focus moved from the list to the pill by Shift+Tab, Escape closes the
+/// list and focus stays on the pill.
 #[gpui::test]
-fn escape_closes_a_list_that_lets_tab_through_and_returns_focus_to_the_pill(
+fn escape_closes_a_list_that_lets_tab_through_and_returns_focus_where_it_was(
     cx: &mut TestAppContext,
 ) {
     let (cx, page) = PillPage::open(cx);
     let (one, two) = (handle(cx), handle(cx));
-    let (list, _) = page.open_list(cx, vec![("one", one.clone()), ("two", two.clone())]);
+    let items = vec![("one", one.clone()), ("two", two.clone())];
+    keys(cx, "tab tab");
+    assert!(
+        focused(cx, &page.pill),
+        "the premise: Tab put focus on the pill"
+    );
+    let (list, _) = page.open_list(cx, items.clone());
     keys(cx, "tab");
     assert!(focused(cx, &two), "the premise: focus is inside the list");
     keys(cx, "escape");
     assert!(!is_open(cx, list), "Escape closed the list");
-    assert!(focused(cx, &page.pill), "and returned focus to the pill");
+    assert!(
+        focused(cx, &page.pill),
+        "and returned focus to the pill, which held it as the list opened"
+    );
+
+    keys(cx, "shift-tab");
+    assert!(
+        focused(cx, &page.before),
+        "the premise: focus is on the control before the pill"
+    );
+    let (list, _) = page.open_list(cx, items.clone());
+    keys(cx, "escape");
+    assert!(!is_open(cx, list), "Escape closed the list");
+    assert!(
+        focused(cx, &page.before),
+        "and returned focus to the control that held it as the list opened, not to the pill"
+    );
+
+    let (list, _) = page.open_list(cx, items);
+    keys(cx, "shift-tab");
+    assert!(
+        focused(cx, &page.pill) && is_open(cx, list),
+        "the premise: Shift+Tab from the list's first control reached the pill with the list still open"
+    );
+    keys(cx, "escape");
+    assert!(!is_open(cx, list), "Escape on the pill closed the list");
+    assert!(focused(cx, &page.pill), "and focus stayed on the pill");
 }
 
 /// Why this matters: R-Z7T07's "leaving the list closes it without reclaiming focus" covers the pointer too. A menu

@@ -775,12 +775,19 @@ fn a_refused_setup_reopens_still_asking(cx: &mut TestAppContext) {
 
 /// R-DJJX6, R-GAN9M: Cancel, the header's close and Escape answer Deny through the ordinary approval route; Cancel
 /// after acceptance is ordinary add cancellation and sends no second answer. The dialog waits for the helm to take the
-/// Deny, so the agent is told before the dialog is gone. Specified: Cancel sends Deny and the dialog stays until its
-/// 204, then closes with focus back on the card's control; Escape does the same in a second opening; a refused Deny
-/// keeps the dialog with the helm's words; after an accepted Allow, Cancel closes at once and sends nothing.
+/// Deny, so the agent is told before the dialog is gone. The fixture opens the dialog with nothing focused, so closing
+/// returns focus to where it was rather than to the card's control it names (R-DK175: that control never held focus).
+/// Specified: Cancel sends Deny and the dialog stays until its 204, then closes with focus back where it was before the
+/// dialog opened, not on the card's control; Escape does the same in a second opening; a refused Deny keeps the dialog
+/// with the helm's words; after an accepted Allow, Cancel closes at once and sends nothing.
 #[gpui::test]
 fn cancel_and_escape_answer_deny_until_the_allow_was_accepted(cx: &mut TestAppContext) {
     let mut f = fixture(cx, Vec::new());
+    let before = focused_id(f.cx);
+    assert!(
+        !focused(f.cx, &f.opener),
+        "the premise: the card's control is unfocused"
+    );
     for close in ["add-host-cancel", "escape"] {
         f.open().expect("opened");
         if close == "escape" {
@@ -794,9 +801,10 @@ fn cancel_and_escape_answer_deny_until_the_allow_was_accepted(cx: &mut TestAppCo
         f.helm.reply(id, 204, None);
         settle(f.cx);
         assert!(!any_open(f.cx), "{close}: closed once the helm took it");
-        assert!(
-            focused(f.cx, &f.opener),
-            "{close}: focus back on the card's control"
+        assert_eq!(
+            focused_id(f.cx),
+            before,
+            "{close}: focus went back where it was, not to the card's control, which held none as the dialog opened"
         );
     }
 

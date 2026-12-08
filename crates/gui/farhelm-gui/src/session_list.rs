@@ -353,8 +353,8 @@ pub struct SessionList {
     /// row is not drawn and stays the same across rebuilds; dropped once the session is no longer listed.
     row_focus: HashMap<String, FocusHandle>,
     /// The heading's Templates button's focus handle, owned here so it outlives a frame: the Templates dialog names it
-    /// as where closing returns focus (on macOS a click leaves the button unfocused, so what held focus before the
-    /// click is not where R-DK175 returns it).
+    /// as its opening button, which gets focus back when the dialog closes only if it held focus as the dialog opened
+    /// (R-DK175).
     templates_focus: FocusHandle,
     /// The heading's New button's focus handle, kept across redraws for keyboard tabbing.
     new_focus: FocusHandle,
@@ -369,8 +369,8 @@ pub struct SessionList {
     /// that removing a filter from the chip or the empty sentence's links can move focus to All ([`filters`]).
     all_focus: FocusHandle,
     /// The Settings gear's focus handle, on the host rail's foot ([`host_rail::foot`]), a tab stop: kept here for the
-    /// window's life so that Settings, which the gear opens with itself as the opener, returns focus to the same
-    /// control when it closes.
+    /// window's life so that Settings, which the gear opens with itself as the opener, can return focus to the same
+    /// control when it closes (when the gear held focus as Settings opened, R-JAXZF).
     settings_focus: FocusHandle,
     /// The Hosts control's focus handle, on the rail's foot, a tab stop: kept here so that Hosts keeps focus when it
     /// toggles the panel ([`host_rail`]).

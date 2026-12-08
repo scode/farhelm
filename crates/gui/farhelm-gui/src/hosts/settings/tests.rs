@@ -215,33 +215,57 @@ fn focus_starts_on_the_first_edit(cx: &mut TestAppContext) {
     );
 }
 
-/// Why this matters: closing the dialog must put focus back on the row's toggle it was opened from, as the old dialog
-/// did, also on macOS, where a click leaves a button unfocused and focus would otherwise go back to whatever held it
-/// before (a terminal). Run under macOS's click rule for that reason. Specified: Escape, the header's "Close host
-/// settings" and the footer's Close each close the dialog, and leave focus on `build-box`'s toggle.
+/// Why this matters: R-DK175 has closing the dialog return focus to where it was before it opened, which is the row's
+/// toggle only where the click that opened its menu focused the toggle. On macOS a click leaves a button unfocused, and
+/// handing focus to the toggle anyway would put it where the user never had it. Specified: under macOS's click rule,
+/// Escape, the header's "Close host settings" and the footer's Close each close the dialog and leave focus where it
+/// was before the click on `build-box`'s toggle; under Linux's rule each leaves focus on the toggle. Every pass starts
+/// with focus off the toggle (Shift-Tab takes it back after a Linux pass), so the toggle's focus is the click's doing.
 #[gpui::test]
-fn escape_and_both_close_controls_return_focus_to_the_toggle(cx: &mut TestAppContext) {
+fn escape_and_both_close_controls_return_focus_where_it_was(cx: &mut TestAppContext) {
     let (mut helm, _, cx) = open_panel(cx, vec![hosts(&reference_hosts())]);
     cx.simulate_resize(size(px(TALL.0), px(TALL.1)));
     cx.update(|_, cx| focus::set_click_focuses_controls(false, cx));
     settle(cx);
-    for close in [
-        "escape",
-        "host-settings-close",
-        "host-settings-footer-close",
+    let before = focused_id(cx);
+    assert_ne!(
+        before.as_deref(),
+        Some("host-menu-toggle-2"),
+        "the premise: the toggle is unfocused before the click"
+    );
+    for (click_focuses, expected) in [
+        (false, before),
+        (true, Some("host-menu-toggle-2".to_string())),
     ] {
-        open_from_menu(&mut helm, cx, "host-menu-toggle-2");
-        if close == "escape" {
-            keys(cx, "escape");
-        } else {
-            click(cx, close);
+        cx.update(|_, cx| focus::set_click_focuses_controls(click_focuses, cx));
+        for close in [
+            "escape",
+            "host-settings-close",
+            "host-settings-footer-close",
+        ] {
+            // A pass that ended on the toggle would make the next one's return to it trivial, so take focus back off
+            // it first and check that the pass starts elsewhere.
+            if focused_id(cx).as_deref() == Some("host-menu-toggle-2") {
+                keys(cx, "shift-tab");
+            }
+            assert_ne!(
+                focused_id(cx).as_deref(),
+                Some("host-menu-toggle-2"),
+                "{close}: the premise: the pass starts with focus off the toggle"
+            );
+            open_from_menu(&mut helm, cx, "host-menu-toggle-2");
+            if close == "escape" {
+                keys(cx, "escape");
+            } else {
+                click(cx, close);
+            }
+            assert!(!any_open(cx), "{close} closed the dialog");
+            assert_eq!(
+                focused_id(cx),
+                expected,
+                "{close} returned focus where it was (click focuses: {click_focuses})"
+            );
         }
-        assert!(!any_open(cx), "{close} closed the dialog");
-        assert_eq!(
-            focused_id(cx).as_deref(),
-            Some("host-menu-toggle-2"),
-            "{close} returned focus to the toggle"
-        );
     }
     drop(helm);
 }

@@ -265,12 +265,11 @@ impl Write {
     }
 }
 
-/// Open the Templates dialog, with `hint`'s line when a shortcut opened it rather than the Templates button. `returns_to`
-/// is where closing returns focus: the Templates button's [`ReturnTo::Control`], since on macOS a click leaves a button
-/// unfocused, and what held focus before the click is not where the old app returned it (the Templates button, by
-/// name); [`ReturnTo::Opener`] for a shortcut, a key press that moved no focus. `mark` is the [`Mark`] the opener took
-/// when the user acted; nothing opens when the user has moved on since, or while the window is inert (it has no store to
-/// draw templates from).
+/// Open the Templates dialog, with `hint`'s line when a shortcut opened it rather than the Templates button.
+/// `returns_to` is where closing returns focus: the Templates button's [`ReturnTo::Control`], which returns there only
+/// if the button held focus as the dialog opened (R-DK175); [`ReturnTo::Opener`] for a shortcut, a key press that moved
+/// no focus. `mark` is the [`Mark`] the opener took when the user acted; nothing opens when the user has moved on
+/// since, or while the window is inert (it has no store to draw templates from).
 ///
 /// Focus starts on "+ New template", as the old dialog started it (`DialogFocus::remembered(".templates-new", ..)`).
 ///
@@ -1147,8 +1146,8 @@ impl TemplatesDialog {
         });
         let opened = layers::open_popover(
             Popover::menu(view, cx.focus_handle(), anchor, focus[start].clone())
-                // The key button, not what held focus before: on macOS the click that opened the menu left the button
-                // unfocused, and the old menu returned focus to its button when it closed.
+                // Named as the menu's opening button: closing returns focus to it only if it held focus as the menu
+                // opened (R-DK175), and otherwise to what did, as after a macOS click.
                 .returns_to(ReturnTo::Control(button)),
             &mark,
             window,

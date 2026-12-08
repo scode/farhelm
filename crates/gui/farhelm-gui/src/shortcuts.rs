@@ -311,8 +311,9 @@ pub(crate) fn open_from_chord(window: &mut Window, cx: &mut App) {
     let _ = open(ReturnTo::Opener, &mark, window, cx);
 }
 
-/// Open the overview from the `?` menu. `opener` is the `?` button, where closing returns focus (R-N66ZJ: "restores the
-/// opener's focus (such as the terminal or ? button)"); `mark` is the [`Mark`] taken in the menu item's click
+/// Open the overview from the `?` menu. `opener` is the `?` button, which closing returns focus to when it held focus
+/// before the menu opened, and otherwise focus goes back to what did (R-N66ZJ: "restores the opener's focus (such as
+/// the terminal or ? button)"; R-DK175); `mark` is the [`Mark`] taken in the menu item's click
 /// handler. Opens nothing when the user has moved on since `mark`. Returns the dialog's layer.
 pub(crate) fn open_from_menu(
     opener: &FocusHandle,

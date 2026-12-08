@@ -21,8 +21,9 @@
 //!   (R-7GS15: "The gear always opens the Sessions section and focuses its first switch"). [`open_at_agent_trust`] is
 //!   a trust hint's. It opens the agent's own page and puts focus on its trust switch once the switch can take it.
 //!   Escape, the header's close control and the footer's Close check the same drafts. The close question names changes
-//!   even on hidden pages. Saving from it waits for acknowledged writes before closing. Closing returns focus to the
-//!   gear and sets [`Closings`], so the trust hint band can read the current trust setting.
+//!   even on hidden pages. Saving from it waits for acknowledged writes before closing. Closing returns focus to where
+//!   it was before Settings opened (R-JAXZF: the gear only if it held focus then) and sets [`Closings`], so the trust
+//!   hint band can read the current trust setting.
 //! - **Saving a choice.** Every switch here, Appearance's choice and Terminal's link choice save one field of the
 //!   helm's preference row at once, with [`crate::drafts::save`] under [`OpKey::preferences`]. The workspace trust
 //!   switches and Checkouts' spare switch save the same way through their own routes ([`configured`]). While the save
@@ -201,11 +202,11 @@ const SOUNDS_HELP: &str = "The session open in an active window stays quiet.";
 /// Open Settings at Sessions with focus on its first switch, on top of everything else in `window`: the gear's entry
 /// point (R-7GS15: "The gear always opens the Sessions section and focuses its first switch").
 ///
-/// `opener` is the gear's focus handle and `mark` the [`Mark`] taken in its click handler. Settings names the gear as
-/// where closing returns focus ([`ReturnTo::Control`]), so it goes back there on every platform, also where a click
-/// leaves a button unfocused (macOS): the old app returned focus to the gear explicitly (`RETURN_FOCUS`), and R-JAXZF
-/// returns focus to the control that opened Settings. Nothing opens when the user has moved on since
-/// `mark` or the window is inert.
+/// `opener` is the gear's focus handle and `mark` the [`Mark`] taken in its click handler. Settings names the gear
+/// ([`ReturnTo::Control`]), and closing returns focus to where it was before Settings opened (R-JAXZF, R-DK175): to the
+/// gear when the gear held focus then (reached with Tab, or clicked on Linux), and otherwise to what did, as after a
+/// macOS click, which leaves the gear unfocused. Nothing opens when the user has moved on since `mark` or the window is
+/// inert.
 ///
 /// Returns the dialog's layer, or `None` when nothing opened.
 pub fn open(

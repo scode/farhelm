@@ -607,7 +607,7 @@ test:crates/gui/farhelm-gui/src/shortcuts/tests.rs::the_chord_does_nothing_befor
 ### R-XAED1: The ? menu item
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/shortcuts/tests.rs::the_menu_item_opens_the_overview_and_every_close_returns_to_the_help_button
+test:crates/gui/farhelm-gui/src/shortcuts/tests.rs::the_menu_item_opens_the_overview_and_every_close_returns_focus_where_it_was
 
 ### R-8SP9C: What the dialog lists
 
@@ -646,7 +646,7 @@ review
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/shortcuts/tests.rs::the_chord_from_a_terminal_opens_the_overview_and_escape_returns_home,
-test:crates/gui/farhelm-gui/src/shortcuts/tests.rs::the_menu_item_opens_the_overview_and_every_close_returns_to_the_help_button
+test:crates/gui/farhelm-gui/src/shortcuts/tests.rs::the_menu_item_opens_the_overview_and_every_close_returns_focus_where_it_was
 
 ### R-E5T6H: The documentation page
 

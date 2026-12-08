@@ -393,28 +393,35 @@ fn escape_closes_the_dialog(cx: &mut TestAppContext) {
     assert!(!any_open(cx));
 }
 
-/// The Templates button names itself as where closing returns focus, so focus comes back to it on every platform. On
-/// macOS a click leaves a button unfocused, and returning focus to what held it before the click would leave the user
-/// somewhere other than the button they used (the old app returned focus to the Templates button by name). Specified:
-/// with clicks not focusing controls, as on macOS, the button opens the dialog without holding focus, and Escape puts
-/// focus on it.
+/// The Templates button names itself as where closing returns focus, but R-DK175 returns focus to where it was before
+/// the dialog opened, so the button gets it back only if it held focus then. On macOS a click leaves a button
+/// unfocused, and handing focus to the button anyway would put it where the user never had it. Specified: with clicks
+/// not focusing controls, as on macOS, the button opens the dialog without holding focus, and Escape puts focus back
+/// where it was before the click; with clicks focusing controls, as on Linux, Escape puts focus on the button.
 #[gpui::test]
-fn closing_returns_focus_to_the_templates_button(cx: &mut TestAppContext) {
+fn closing_returns_focus_where_it_was_before_the_templates_button(cx: &mut TestAppContext) {
     let (_helm, cx) = open_header(cx, &templates(), None);
-    cx.update(|_, cx| focus::set_click_focuses_controls(false, cx));
+    let before = test_support::focused_id(cx);
     assert_ne!(
-        test_support::focused_id(cx).as_deref(),
+        before.as_deref(),
         Some("templates-button"),
         "the premise: the button does not hold focus before the click"
     );
-    click(cx, "templates-button");
-    assert!(any_open(cx), "the premise: the dialog opened");
-    keys(cx, "escape");
-    assert!(!any_open(cx));
-    assert_eq!(
-        test_support::focused_id(cx).as_deref(),
-        Some("templates-button")
-    );
+    for (click_focuses, expected) in [
+        (false, before),
+        (true, Some("templates-button".to_string())),
+    ] {
+        cx.update(|_, cx| focus::set_click_focuses_controls(click_focuses, cx));
+        click(cx, "templates-button");
+        assert!(any_open(cx), "the premise: the dialog opened");
+        keys(cx, "escape");
+        assert!(!any_open(cx));
+        assert_eq!(
+            test_support::focused_id(cx),
+            expected,
+            "click focuses: {click_focuses}"
+        );
+    }
 }
 
 /// A shortcut that opens Templates with a hint is a key press, which moved no focus, so closing returns focus to
@@ -1323,12 +1330,14 @@ fn the_key_menu_follows_its_button_through_what_the_helm_pushes(cx: &mut TestApp
     }
 }
 
-/// The key menu closes back onto its key button (the old menu returned focus there), also on macOS, where the click
-/// that opened it left the button unfocused and returning focus to what held it before would put the user back
-/// elsewhere. Specified: with clicks not focusing controls, the key button opens the menu without holding focus, and
+/// The key menu names its key button, but R-60DWB closes a menu back to where focus was before it opened, which is the
+/// button only where the click that opened it focused it. Under macOS's click rule a press inside the dialog leaves
+/// focus with the dialog rather than on the button, so that is where Escape puts it. Specified: with clicks not
+/// focusing controls, as on macOS, the key button opens the menu without holding focus, and Escape closes only the menu
+/// and puts focus on the dialog's own container, where the press left it; with clicks focusing controls, as on Linux,
 /// Escape closes only the menu and puts focus on the button.
 #[gpui::test]
-fn escape_from_the_key_menu_returns_focus_to_its_button(cx: &mut TestAppContext) {
+fn escape_from_the_key_menu_returns_focus_where_it_was(cx: &mut TestAppContext) {
     let (_helm, cx) = open_header(cx, &templates(), None);
     cx.update(|_, cx| focus::set_click_focuses_controls(false, cx));
     click(cx, "templates-button");
@@ -1337,15 +1346,28 @@ fn escape_from_the_key_menu_returns_focus_to_its_button(cx: &mut TestAppContext)
         Some("template-key-my-codex"),
         "the premise: the key button does not hold focus before the click"
     );
-    click(cx, "template-key-my-codex");
-    assert!(any_open_menu(cx), "the premise: the menu is open");
-    keys(cx, "escape");
-    assert!(!any_open_menu(cx), "Escape closed the menu");
-    assert!(any_open(cx), "and only the menu");
-    assert_eq!(
-        test_support::focused_id(cx).as_deref(),
-        Some("template-key-my-codex")
-    );
+    for click_focuses in [false, true] {
+        cx.update(|_, cx| focus::set_click_focuses_controls(click_focuses, cx));
+        click(cx, "template-key-my-codex");
+        assert!(any_open_menu(cx), "the premise: the menu is open");
+        keys(cx, "escape");
+        assert!(!any_open_menu(cx), "Escape closed the menu");
+        assert!(any_open(cx), "and only the menu");
+        if click_focuses {
+            assert_eq!(
+                test_support::focused_id(cx).as_deref(),
+                Some("template-key-my-codex")
+            );
+        } else {
+            let dialog = cx
+                .update(|window, cx| crate::layers::top_container(window, cx))
+                .expect("the dialog is the top layer");
+            assert!(
+                test_support::focused(cx, &dialog),
+                "back on the dialog's container, where the press that opened the menu left focus"
+            );
+        }
+    }
 }
 
 // ---- The number keys' digits, with the real text system -------------------------------------------------------------

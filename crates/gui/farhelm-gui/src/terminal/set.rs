@@ -889,8 +889,8 @@ pub struct TerminalSet {
     /// The overflow controls' bounds as last laid out, through their box ([`OVERFLOW_CONTROLS_ID`]): their width is
     /// what the strip gives back while they show ([`Overflow`]). Its scroll position is never used.
     controls_bounds: ScrollHandle,
-    /// The all-tabs button's focus handle, held here so its list can return focus to it when it closes, as a menu's
-    /// toggle does (on macOS the click that opened the list left the button unfocused).
+    /// The all-tabs button's focus handle, held here so its list can name it as its toggle, as a menu's toggle is
+    /// named: closing the list returns focus to the button only if it held focus as the list opened (R-CVYYR, R-DK175).
     all_tabs_focus: FocusHandle,
     /// The back and forward scroll buttons' focus handles, held here so a step that reaches one end can hand focus
     /// from the button it disables to the other ([`TerminalSet::scroll_step`]).
@@ -2050,9 +2050,10 @@ impl TerminalSet {
         ends.unwrap_or_else(|| self.scroll.bounds().size.width + self.scroll.max_offset().x)
     }
 
-    /// The all-tabs button was pressed: close its list if it is open (which returns focus to the button), else open it
-    /// below the button, `anchor`, with focus on the shown tab's row, which it scrolls into view. The list keeps Tab
-    /// inside it and returns focus to the button when it closes, as a menu a toggle opens does: it is a chooser the user
+    /// The all-tabs button was pressed: close its list if it is open (which returns focus where it was before the list
+    /// opened), else open it below the button, `anchor`, with focus on the shown tab's row, which it scrolls into view.
+    /// The list keeps Tab inside it and returns focus as a menu a toggle opens does (to the button if it held focus as
+    /// the list opened, R-DK175): it is a chooser the user
     /// opens, picks from and leaves, not a group of controls in the page's order like the tunnel list.
     fn toggle_all_tabs(
         set: &Entity<TerminalSet>,
@@ -2489,7 +2490,8 @@ const ALL_TABS_MENU_WIDTH: f32 = 240.;
 /// ([`MenuItem::reported_pressed`]); the selected state a select's option reports is not announced on a button, which
 /// would leave the tick unspoken.
 ///
-/// Choosing a row closes the list, which returns focus to the all-tabs button, and then shows that tab as a press on
+/// Choosing a row closes the list, which returns focus where it was before the list opened (the all-tabs button, if it
+/// held focus then), and then shows that tab as a press on
 /// its tab would, so the strip scrolls it into view ([`TerminalSet::choose`]). A × closes the list first and then asks
 /// whether to close the tab as the strip's × does ([`ask_to_close`]), hung under the all-tabs button, since the row it
 /// was pressed on is gone with the list and the tab itself may be scrolled out of view. It reads the set as it draws, so
@@ -2556,7 +2558,8 @@ impl AllTabsMenu {
             .map_or_else(|| self.agent.clone(), |(row, _)| row.clone())
     }
 
-    /// Close the list if it is still open, which returns focus to the all-tabs button, and hand back the set: what every
+    /// Close the list if it is still open, which returns focus where it was before the list opened, and hand back the
+    /// set: what every
     /// row does before it acts.
     fn close(
         menu: &WeakEntity<AllTabsMenu>,

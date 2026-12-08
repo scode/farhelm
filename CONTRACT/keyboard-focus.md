@@ -85,7 +85,7 @@ the test in R-8E0C9.
 - R-JM7S7: Enter on a focused dialog container presses its enabled main action, even a destructive confirmation; a
   dialog without one main action does nothing.
 - R-DK175: Closing something the user opened returns focus to where it was before it opened, on every platform, also
-  when the button that opened it never held focus (known gap: the UI is behind, R-R42A3).
+  when the button that opened it never held focus.
 - R-KR9GC: Inside a dialog or menu focus stays inside; when the focused control goes, focus moves to the closest
   remaining control there, never out.
 - R-2805S: Nothing closes a dialog, menu, popup list or confirmation it did not open, except when the thing it is about
@@ -152,10 +152,6 @@ The known differences, each a known gap until fixed:
 - The dialogs R-K8WN2 names as not having the empty-space click rule yet.
 - Approval cards under a layer opened over the raised tunnel warning (R-1Q5TH, R-PB8A8): while such a layer is up, its
   veil covers the cards, so they are not usable.
-- Closing a dialog or menu opened from a button (R-DK175, R-60DWB, and the surface rules that defer to R-DK175: R-JAXZF,
-  R-Z7T07, R-Y8HCE, R-B54V2, R-Q3A03, R-J7ZH8, R-B3WX3, R-TB8SP, R-CVYYR, R-6Z885): the UI returns focus to that button
-  even when it never held focus (on macOS a click leaves a button unfocused), rather than to where focus was before the
-  opening.
 
 enforced_by: review
 
@@ -455,12 +451,11 @@ where clicking the button that opened it did not move focus to the button. On ma
 with a click while typing in a terminal returns focus to that terminal. Where focus was before it opened and the button
 that opened it are the same control, focus returns there.
 
-Known gap: the UI returns focus to the opening button even when that button never held focus (R-R42A3), and the surface
-rules that defer to this one share the gap. `a_dialog_returns_focus_to_the_control_its_opener_names` pins that behavior
-and changes with the fix.
-
 enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::escape_closes_the_dialog_and_focus_returns_to_its_opener,
-test:crates/gui/farhelm-gui/src/focus_tests.rs::a_dialog_returns_focus_to_the_control_its_opener_names
+test:crates/gui/farhelm-gui/src/focus_tests.rs::a_dialog_returns_focus_to_its_named_button_only_if_the_button_held_focus,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::a_layer_opened_while_nothing_held_focus_does_not_return_to_its_named_button,
+test:crates/gui/farhelm-gui/src/help_menu/tests.rs::send_feedback_returns_focus_to_the_button_only_if_it_held_focus,
+test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::closing_settings_opened_from_add_host_returns_focus_where_it_was_in_add_host
 
 ### R-KR9GC: Focus stays inside a dialog or menu
 

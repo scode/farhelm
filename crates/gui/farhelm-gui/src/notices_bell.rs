@@ -24,7 +24,8 @@
 //!   rather than being clipped by it), in the row menu's surface and header look, 288 pixels wide. Focus starts on the
 //!   list itself, not on Clear all, so a stray Enter clears nothing; Tab walks its links and Clear all as if they stood
 //!   right after the bell and goes on out of it, which closes it, as the old list closed when focus left it. Escape and
-//!   the bell again close it with focus back on the bell.
+//!   the bell again close it, returning focus to where it was before the list opened (R-DK175, R-B3WX3): the bell only
+//!   if it held focus then.
 //! - **Every close ends in one read mark.** However the list closes (Escape, a press outside it, the bell again, focus
 //!   leaving it, the bell going away with its row, a reset), the layer manager drops its view, and the view's own
 //!   release sends `PUT /api/sessions/{id}/notifications/read` through the newest entry it showed, when that is above
@@ -365,8 +366,8 @@ pub(crate) fn bell(
 }
 
 /// The bell of `key`'s row was activated: close its list if it is open, otherwise open the list beside the bell with
-/// the mark this press took. Closing returns focus to the bell, which the list names, also on macOS, where the click
-/// that opened it left the bell unfocused.
+/// the mark this press took. The list names the bell as its toggle, which gives it its place in Tab order; closing
+/// returns focus to the bell only if the bell held focus as the list opened (R-DK175), so not after a macOS click.
 fn toggle(
     key: &str,
     state: &Entity<BellState>,

@@ -168,9 +168,9 @@ progress, failure and rerun (below, "Setup progress, failure and rerun"). Update
 Update all (below, "Update"). Uninstall, its refusals, run and removal notice (below, "Uninstall"). The rail's entry
 points: crates/gui/farhelm-gui/src/session_list/host_rail/avatar_menu_tests.rs
 `a_secondary_click_on_an_avatar_opens_its_hosts_menu_beside_it` (the avatar opens its host's menu as the opener every
-dialog from it returns to). Every command of the old menu is ported (Retry, Suspend and Resume, Adopt, Re-run, Update,
-Settings, Uninstall, and Remove or its Delete sandbox and Delete container) except the local row's "Set up
-automatically" (Deviations, "The Hosts panel").
+dialog from it names; focus goes back to the avatar only if it held focus, R-DK175). Every command of the old menu is
+ported (Retry, Suspend and Resume, Adopt, Re-run, Update, Settings, Uninstall, and Remove or its Delete sandbox and
+Delete container) except the local row's "Set up automatically" (Deviations, "The Hosts panel").
 
 - "two provisioning-busy rows reconcile independently": crates/gui/farhelm-gui/src/hosts/offers/tests.rs
   `a_running_run_holds_the_host_until_it_ends` (a run holds its own host's Settings until it ends) and
@@ -180,10 +180,12 @@ automatically" (Deviations, "The Hosts panel").
 - "agent host add asks before setup despite preference and after refusal reopen" is the approvals area's, recorded in
   [Approvals and agent-spawned sessions](approvals-and-agent-spawned-sessions.md).
 - "rail ${action} modal stays visible over Sessions and returns to its avatar" (setup, uninstall and a refused update):
-  crates/gui/farhelm-gui/src/hosts/menu/tests.rs `dialogs_from_an_avatars_menu_keep_sessions_and_return_to_the_avatar`,
-  in the real main view with Sessions shown: the setup rerun's question, the uninstall confirmation and the Update's
-  refusal dialog, each opened from an avatar's menu, leave Sessions shown while open and after, and Cancel or Close
-  returns focus to the avatar.
+  crates/gui/farhelm-gui/src/hosts/menu/tests.rs
+  `dialogs_from_an_avatars_menu_keep_sessions_and_return_focus_where_it_was`, in the real main view with Sessions shown:
+  the setup rerun's question, the uninstall confirmation and the Update's refusal dialog, each opened from an avatar's
+  menu, leave Sessions shown while open and after, and Cancel or Close returns focus to where it was before the right
+  press that opened the menu, not to the avatar the old rail returned to: a right press moves no focus, so the avatar
+  never held it (R-DK175, R-WRNKE).
 
 ### `tests/ssh-help.spec.ts`
 
@@ -242,7 +244,7 @@ Replacing tests, in `crates/gui/farhelm-gui/src/settings/tests.rs` unless named 
 - Opening and focus ("settings keeps both close controls pinned around its grouped scrolling body", the opening half of
   "settings navigation keeps mounted panes and follows the narrow list path"):
   `the_gear_opens_settings_at_sessions_with_focus_on_its_first_switch`,
-  `escape_and_both_close_controls_return_focus_to_the_gear`,
+  `escape_and_both_close_controls_return_focus_to_where_it_was_before_settings_opened`,
   `the_frame_keeps_one_size_across_sections_capped_by_the_window`, and for the scrolling body under the pinned footer,
   `the_tallest_sections_last_line_clears_the_footer_scrolled_to_the_end`.
 - Navigation ("settings navigation keeps mounted panes ...", its wide half):
@@ -638,7 +640,8 @@ The app opens the dialog from the host rail's Add host, which calls `hosts::add:
 button's own tests, and the end-to-end smoke step that opens the dialog and closes it with Escape, are in the sidebar's
 parity file (`docs/gpui/parity/sidebar-and-session-view.md`, the `tests/filters.spec.ts` row). The Hosts heading's add
 button (`+`), the dialog's other entry point, opens it the same way, with itself as the opener:
-`crates/gui/farhelm-gui/src/hosts/tests.rs` `the_headings_add_button_opens_add_host_and_gets_focus_back`.
+`crates/gui/farhelm-gui/src/hosts/tests.rs`
+`the_headings_add_button_opens_add_host_and_escape_returns_focus_where_it_was`.
 
 Replacing tests, in `crates/gui/farhelm-gui/src/hosts/add/tests.rs`:
 
@@ -801,14 +804,14 @@ in the provider's words, with a question that always asks and offers no permanen
 Replacing tests, in `crates/gui/farhelm-gui/src/hosts/remove/tests.rs` unless named otherwise:
 
 - "rail removal returns to its avatar on cancel and Hosts on success", its row half:
-  `cancel_sends_nothing_and_returns_focus_to_the_rows_toggle` (under macOS's click rule) and
-  `remove_sends_the_delete_under_the_hosts_key` (the question stays up until the helm forgets the host; focus after the
-  removal recovers, see Deviations). The avatar opening the menu as its opener is
-  `crates/gui/farhelm-gui/src/session_list/host_rail/avatar_menu_tests.rs`
+  `cancel_sends_nothing_and_returns_focus_where_it_was` (under both click rules; the toggle gets focus back only under
+  Linux's, where the click focused it) and `remove_sends_the_delete_under_the_hosts_key` (the question stays up until
+  the helm forgets the host; focus after the removal recovers, see Deviations). The avatar opening the menu as its
+  opener is `crates/gui/farhelm-gui/src/session_list/host_rail/avatar_menu_tests.rs`
   `a_secondary_click_on_an_avatar_opens_its_hosts_menu_beside_it`; the avatar half, Cancel on a removal question asked
-  from the avatar's menu sending nothing, keeping Sessions shown and returning focus to the avatar, is
-  `crates/gui/farhelm-gui/src/hosts/menu/tests.rs`
-  `dialogs_from_an_avatars_menu_keep_sessions_and_return_to_the_avatar`. Its success half differs on purpose: focus
+  from the avatar's menu sending nothing, keeping Sessions shown and returning focus to where it was before the right
+  press, is `crates/gui/farhelm-gui/src/hosts/menu/tests.rs`
+  `dialogs_from_an_avatars_menu_keep_sessions_and_return_focus_where_it_was`. Its success half differs on purpose: focus
   after a removal is a recorded deviation (Deviations, "Remove host").
 - "host retirement releases before removal and preserves approval focus: Remove success", the removal's half:
   `remove_asks_naming_the_host_its_destination_and_what_removal_keeps` (focus on Remove) and
@@ -1157,7 +1160,7 @@ Replacing tests, in `crates/gui/farhelm-gui/src/hosts/menu/tests.rs` and
 - The menu: `a_remote_hosts_toggle_opens_a_menu_starting_on_retry` (its name, header and first command, and Escape back
   to the toggle), `the_local_hosts_greyed_update_says_why_and_sends_nothing`,
   `settings_waits_for_the_hosts_own_work_in_flight`, `a_second_press_on_the_toggle_closes_its_menu`,
-  `escape_on_the_menu_returns_focus_to_its_toggle_under_the_macos_click_rule`, and in the installed desktop app
+  `escape_on_the_menu_returns_focus_where_it_was_under_the_macos_click_rule`, and in the installed desktop app
   `in_the_desktop_app_the_local_hosts_update_asks_the_updater_to_check` (the local row's Update asks the app's updater
   for a check and sends the helm nothing). What it offers is `offers::menu_offers`, whose tests are listed in the
   `tests/provisioning.spec.ts` row, with `in_the_desktop_app_the_local_hosts_update_checks_for_a_release` in
@@ -1166,9 +1169,9 @@ Replacing tests, in `crates/gui/farhelm-gui/src/hosts/menu/tests.rs` and
 - Beside the rest of the window, in the real main view: Add host and the rail's Settings gear each closing an open menu
   and opening in one press, `add_host_takes_an_open_host_or_session_menu_away` and
   `the_gear_closes_an_open_host_menu_and_opens_settings_at_its_first_switch`; the dialogs an avatar's menu opens,
-  `dialogs_from_an_avatars_menu_keep_sessions_and_return_to_the_avatar`.
+  `dialogs_from_an_avatars_menu_keep_sessions_and_return_focus_where_it_was`.
 - Opening and closing (`terminal-multihost.spec.ts`, "host-settings-dialog-lifecycle", in that spec's section below):
-  `focus_starts_on_the_first_edit`, `escape_and_both_close_controls_return_focus_to_the_toggle`,
+  `focus_starts_on_the_first_edit`, `escape_and_both_close_controls_return_focus_where_it_was`,
   `the_dialog_closes_when_the_registry_no_longer_lists_its_host`,
   `a_click_on_edit_focuses_its_field_under_the_macos_click_rule`.
 - Saving (`terminal-multihost.spec.ts`'s host-appearance and host-settings cases and `ui-plan-regressions.spec.ts`'s
@@ -1348,19 +1351,19 @@ replaced: every case is replaced, superseded or dropped, as its entry says.
   (the setup progress section's "Not ported", the menu geometry cases), and a press outside an open menu closes it and
   reaches the control pressed, `menu/tests.rs`
   `the_gear_closes_an_open_host_menu_and_opens_settings_at_its_first_switch`; Add host opening and giving focus back to
-  its opener when it closes, `tests.rs` `the_headings_add_button_opens_add_host_and_gets_focus_back` and the rail's
-  `session_list/host_rail/tests.rs` `add_host_opens_the_dialog_and_escape_returns_focus_to_it`; Add host opened in one
-  press while a host's or a session's menu is open, taking the menu away, `menu/tests.rs`
+  its opener when it closes, `tests.rs` `the_headings_add_button_opens_add_host_and_escape_returns_focus_where_it_was`
+  and the rail's `session_list/host_rail/tests.rs` `add_host_opens_the_dialog_and_escape_returns_focus_where_it_was`;
+  Add host opened in one press while a host's or a session's menu is open, taking the menu away, `menu/tests.rs`
   `add_host_takes_an_open_host_or_session_menu_away`.
 - "host-menu-keyboard-contract: role=menu, every item reachable, wraps, Escape/Tab restore focus": the items' menu-item
   role and the first item's focus, `menu/tests.rs` `a_remote_hosts_toggle_opens_a_menu_starting_on_retry`; the arrows
   walking every item and wrapping, `layers_tests.rs`
-  `arrows_walk_every_menu_item_and_wrap_and_the_pointer_moves_the_same_highlight`; Escape back to the toggle,
-  `menu/tests.rs` `escape_on_the_menu_returns_focus_to_its_toggle_under_the_macos_click_rule`. Tab differs: it stays
-  inside an open menu here (`layers_tests.rs` `tab_stays_inside_an_open_menu`). Down and Up on the closed toggle open
-  the menu on its first or last command, `menu/tests.rs`
-  `down_and_up_on_a_closed_toggle_open_the_menu_on_its_first_or_last_command`. The old flyout's pointer notch is not
-  drawn (Deviations, "The host menu and host settings").
+  `arrows_walk_every_menu_item_and_wrap_and_the_pointer_moves_the_same_highlight`; Escape back to where focus was before
+  the click (the toggle where the click focused it), `menu/tests.rs`
+  `escape_on_the_menu_returns_focus_where_it_was_under_the_macos_click_rule`. Tab differs: it stays inside an open menu
+  here (`layers_tests.rs` `tab_stays_inside_an_open_menu`). Down and Up on the closed toggle open the menu on its first
+  or last command, `menu/tests.rs` `down_and_up_on_a_closed_toggle_open_the_menu_on_its_first_or_last_command`. The old
+  flyout's pointer notch is not drawn (Deviations, "The host menu and host settings").
 - "automatic-setup-menu-order: keyboard navigation includes the conditional setup command" and "automatic setup refuses
   forced activation while another host operation is busy": dropped, along with the local row's "Set up automatically"
   (decided by the migration's orchestrator on 2026-11-16; Deviations, "The Hosts panel").
@@ -1383,7 +1386,7 @@ replaced: every case is replaced, superseded or dropped, as its entry says.
   the own-sessions switch's note on whether the fleet-wide switch already covers it), `settings/tests.rs`
   `each_permissions_help_follows_its_switch`.
 - "host-settings-dialog-lifecycle: opens modal, edits in place, closes back to the toggle": `settings/tests.rs`
-  `focus_starts_on_the_first_edit` and `escape_and_both_close_controls_return_focus_to_the_toggle`; the page behind
+  `focus_starts_on_the_first_edit` and `escape_and_both_close_controls_return_focus_where_it_was`; the page behind
   taking no input is the layer manager's invariant, checked after every step; the header and the whole destination, the
   golden `host-settings-dialog`.
 - "host-settings-pinned-controls: ${longDestination ? "unbounded destination" : "ordinary heading"} keeps controls
@@ -1438,7 +1441,7 @@ replaced: every case is replaced, superseded or dropped, as its entry says.
   unchanged).
 - "remove-cancel: backing out of the prompt forgets nothing": `remove/tests.rs`
   `remove_asks_naming_the_host_its_destination_and_what_removal_keeps` (focus on Remove) and
-  `cancel_sends_nothing_and_returns_focus_to_the_rows_toggle`; there is no header close (Deviations, "Remove host").
+  `cancel_sends_nothing_and_returns_focus_where_it_was`; there is no header close (Deviations, "Remove host").
 - "Remove keeps its dialog open through a refused request: ${dismissal}": `remove/tests.rs`
   `a_refused_removal_keeps_the_question_up_with_the_reason`, with Escape and Cancel pressed while the removal's request
   is out leaving the question open and sending nothing; there is no header close (Deviations, "Remove host").

@@ -2,13 +2,14 @@
 //! contact it remembers or clears afterwards, what it refuses before sending, the rule that nothing closes it while
 //! a send is out, and where Tab goes then and after a refusal.
 //!
-//! The dialog is opened the way the Help menu opens it, with the `?` button as the opener that closing returns focus
-//! to: one button in a root view of the test's own stands in for both the `?` button and its menu's item, and its click
-//! takes a mark and calls [`super::open`] with its own focus handle (the Help menu's own tests open it from the real
-//! menu). The helm is the helm client's fake, which replies to `POST /api/feedback` as each test says, so nothing
-//! reaches a network; the helm's own forwarding is covered by its tests against a stand-in endpoint. The tests reach
-//! the open dialog through [`layers::last_opened`] (test builds only). Every step ends in one of the
-//! shared harness's step helpers, so the focus and layer invariants are checked after each.
+//! The dialog is opened the way the Help menu opens it, with the `?` button as the opener it names (closing returns
+//! focus there only when the button held focus, R-DK175): one button in a root view of the test's own stands in for
+//! both the `?` button and its menu's item, and its click takes a mark and calls [`super::open`] with its own focus
+//! handle (the Help menu's own tests open it from the real menu). The helm is the helm client's fake, which replies to
+//! `POST /api/feedback` as each test says, so nothing reaches a network; the helm's own forwarding is covered by its
+//! tests against a stand-in endpoint. The tests reach the open dialog through [`layers::last_opened`] (test builds
+//! only). Every step ends in one of the shared harness's step helpers, so the focus and layer invariants are checked
+//! after each.
 
 use farhelm_helm_client::Method;
 use farhelm_helm_client::fake::FakeHelm;
@@ -81,8 +82,8 @@ impl Render for HelpBar {
 }
 
 /// The app over the fake helm, whose preferences remember `contact`, in a window big enough for the dialog, under
-/// macOS's click rule (a click leaves a button unfocused, so focus returning to the `?` button is the dialog's doing),
-/// with the `?` button's focus handle. Nothing is open yet.
+/// macOS's click rule (a click leaves a button unfocused, so closing must not send focus to the `?` button, which never
+/// held it), with the `?` button's focus handle. Nothing is open yet.
 fn open_bar<'a>(
     cx: &'a mut TestAppContext,
     contact: Option<&str>,
@@ -333,10 +334,16 @@ fn chat_on_discord_opens_the_invite_and_keeps_the_draft(cx: &mut TestAppContext)
 /// "remembers exactly the contact sent" in a separate write after it. Specified: a two-line message and a typed contact
 /// go out as one `POST /api/feedback` whose body is exactly those and the displayed values; Re-use appeared once the
 /// contact was not blank; the helm's 204 shows the thanks, moves focus to the footer's Close and writes the contact as
-/// sent with `PUT /api/preferences`; after the thanks' time the dialog closes with focus on the `?` button.
+/// sent with `PUT /api/preferences`; after the thanks' time the dialog closes with focus back where it was before the
+/// click on the `?` button, which the click left unfocused (R-DK175).
 #[gpui::test]
 fn send_sends_exactly_what_is_shown_then_thanks_and_closes(cx: &mut TestAppContext) {
     let (mut helm, cx, toggle) = open_bar(cx, None);
+    let before = focused_id(cx);
+    assert!(
+        !focused(cx, &toggle),
+        "the premise: the ? button is unfocused"
+    );
     open_dialog(cx);
     keys(cx, "o n e enter t w o");
     assert_eq!(reuse(cx), None, "the premise: no contact, no Re-use");
@@ -353,7 +360,11 @@ fn send_sends_exactly_what_is_shown_then_thanks_and_closes(cx: &mut TestAppConte
 
     test_support::advance(cx, THANKS_SHOWN);
     assert!(!any_open(cx), "the dialog closed itself");
-    assert!(focused(cx, &toggle), "focus went back to the ? button");
+    assert_eq!(
+        focused_id(cx),
+        before,
+        "focus went back where it was, not to the ? button the click left unfocused"
+    );
 }
 
 /// R-5X29S, R-8B8DK: an unchecked Re-use, or a prefilled contact the user emptied, clears the remembered contact after
@@ -540,10 +551,16 @@ fn a_failed_send_and_cancel_leave_an_edited_contact_unremembered(cx: &mut TestAp
 /// "Sending…"; Escape, and a dismissal standing in for a Cancel or Close that beat the redraw, leave the dialog open;
 /// typed keys do not change the message; a press on the busy Send, and a second send standing in for one that beat
 /// the redraw (Send, or Enter on the dialog itself, which runs the same send), send nothing more. Once the helm
-/// refuses, the text is still there and Escape closes the dialog with focus on the `?` button.
+/// refuses, the text is still there and Escape closes the dialog with focus back where it was before the first click
+/// on the `?` button, which no click focused (R-DK175).
 #[gpui::test]
 fn nothing_closes_the_dialog_or_sends_again_while_a_send_is_out(cx: &mut TestAppContext) {
     let (mut helm, cx, toggle) = open_bar(cx, None);
+    let before = focused_id(cx);
+    assert!(
+        !focused(cx, &toggle),
+        "the premise: the ? button is unfocused"
+    );
     open_dialog(cx);
     let started = cx.update(|_, cx| {
         let operations = session::current_operations(cx).expect("the premise: a live UI session");
@@ -611,7 +628,11 @@ fn nothing_closes_the_dialog_or_sends_again_while_a_send_is_out(cx: &mut TestApp
     assert_eq!(message(cx), "wait", "the failed send keeps the text");
     keys(cx, "escape");
     assert!(!any_open(cx), "with no send out, Escape closes it");
-    assert!(focused(cx, &toggle), "focus went back to the ? button");
+    assert_eq!(
+        focused_id(cx),
+        before,
+        "focus went back where it was, not to the ? button the click left unfocused"
+    );
 }
 
 /// R-XB4S7, R-12DR7: the caps are shared, so the dialog refuses what the helm would refuse before

@@ -925,7 +925,8 @@ impl SessionList {
         let Some(anchor) = self.marking.anchor.clone() else {
             return;
         };
-        // The toggle, not what held focus before: on macOS the click that opened the menu left it unfocused.
+        // Named as the menu's opening toggle: closing returns focus to it only if it held focus as the menu opened
+        // (R-DK175), and otherwise to what did, as after a macOS click.
         let returns_to = focus::ReturnTo::Control(self.marking.menu_focus.clone());
         self.open_marked_menu_on(anchor, returns_to, start, false, window, cx);
     }
@@ -1067,11 +1068,11 @@ impl SessionList {
             });
             let naming = groups::move_marked(keys, destination, None, cx);
             if matches!(destination, Destination::New) {
-                // Backing out returns focus where the menu that offered New group… sends it. A right press's menu
-                // (or Shift+F10's) has just put it back where it was before the menu opened, so the editor returns to
-                // its opener. The bar's menu sends it to the bar's ⋯, named rather than left to the opener: a save
-                // clears the marks and the ⋯ goes with the bar, and a named control the frame no longer draws falls
-                // straight to recovery, where an opener that went is only noticed a frame later.
+                // Backing out returns focus where the menu that offered New group… sent it, which is where it was
+                // before that menu opened, so the editor returns to its opener. From the bar's menu it also names the
+                // bar's ⋯, which is that opener when the ⋯ held focus as the menu opened: a save clears the marks and
+                // the ⋯ goes with the bar, and a named control the frame no longer draws falls straight to recovery,
+                // where an opener that went is only noticed a frame later.
                 let returns_to = if self.marking.menu_lifecycle {
                     focus::ReturnTo::Opener
                 } else {

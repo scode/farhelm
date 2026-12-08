@@ -28,7 +28,7 @@ parts.
 
 - R-F9QM7: Welcome opens as a dialog only when the user asks for it from Help.
 - R-Y8HCE: Welcome opens a "Welcome to Farhelm" modal mirroring the empty main pane; focus starts on Start a session (or
-  Add a remote host); Escape and × return focus as R-DK175 says (? if it held focus; known gap).
+  Add a remote host); Escape and × return focus as R-DK175 says (? if it held focus).
 - R-B54V2: Welcome's actions: Start a session opens the launcher; Add a remote host and Send feedback open their
   dialogs; Read Get started opens the guide and keeps Welcome open.
 
@@ -76,8 +76,8 @@ parts.
   write still closes and leaves them queued.
 - R-V6067: After one successful showing, Help keeps an Announcements item that reopens all shown announcements, newest
   first, writing nothing.
-- R-Q3A03: Closing the history view returns focus as R-DK175 says (Help if it held focus; known gap); closing an
-  automatic batch restores initial focus and lets the upgrade highlights check proceed on eligible apps.
+- R-Q3A03: Closing the history view returns focus as R-DK175 says (Help if it held focus); closing an automatic batch
+  restores initial focus and lets the upgrade highlights check proceed on eligible apps.
 
 **Sending feedback**
 
@@ -151,7 +151,7 @@ test:crates/gui/farhelm-gui/src/help_menu/tests.rs::check_for_updates_is_offered
 
 ### R-9F8FY: Welcome from Help
 
-enforced_by: test:crates/gui/farhelm-gui/src/help_menu/tests.rs::welcome_closes_to_help_without_writing
+enforced_by: test:crates/gui/farhelm-gui/src/help_menu/tests.rs::welcome_closes_to_where_focus_was_without_writing
 
 ### R-7HEVW: Release notes leaves What's new alone
 
@@ -168,18 +168,16 @@ enforced_by: test:crates/gui/farhelm-gui/src/welcome/tests.rs::an_unseen_helm_op
 **Welcome** opens **Welcome to Farhelm**, a modal in the session launcher's style with the same introduction, marks and
 actions as the empty main pane. Focus starts inside the dialog, on **Start a session** when that action is available and
 on **Add a remote host** otherwise. Global chords stay inactive while it is open. Escape and × close it and return focus
-to where it was before Help opened (R-DK175): to the **?** button only if it held focus then. R-DK175's known gap
-applies.
+to where it was before Help opened (R-DK175): to the **?** button only if it held focus then.
 
-enforced_by: test:crates/gui/farhelm-gui/src/help_menu/tests.rs::welcome_closes_to_help_without_writing,
+enforced_by: test:crates/gui/farhelm-gui/src/help_menu/tests.rs::welcome_closes_to_where_focus_was_without_writing,
 test:crates/gui/farhelm-gui/src/help_menu/tests.rs::welcome_dialog_focuses_add_host_while_start_is_unavailable, review
 
 ### R-B54V2: Welcome's actions
 
 **Start a session** closes Welcome and opens the session launcher. **Add a remote host** and **Send feedback** close
 Welcome and open their dialogs, which return focus as R-DK175 says when closed, to the **?** button only if it held
-focus before Help opened (R-DK175's known gap applies). **Read Get started** opens the first-session guide in the
-browser and leaves Welcome open.
+focus before Help opened. **Read Get started** opens the first-session guide in the browser and leaves Welcome open.
 
 enforced_by: test:crates/gui/farhelm-gui/src/help_menu/tests.rs::welcome_dialog_start_hands_off_to_the_session_launcher,
 test:crates/gui/farhelm-gui/src/help_menu/tests.rs::welcome_dialog_and_pane_can_coexist_and_the_links_return_to_help
@@ -338,8 +336,8 @@ test:crates/gui/farhelm-gui/src/announcements/tests.rs::with_nothing_shown_the_h
 ### R-Q3A03: Where closing returns focus
 
 Closing the history view returns focus to where it was before Help opened (R-DK175): to the **?** button only if it held
-focus then, and R-DK175's known gap applies. Closing an automatically shown batch restores ordinary initial focus and
-lets the upgrade highlights check (the app-updates part) proceed on eligible apps.
+focus then. Closing an automatically shown batch restores ordinary initial focus and lets the upgrade highlights check
+(the app-updates part) proceed on eligible apps.
 
 enforced_by: test:crates/gui/farhelm-gui/src/announcements/tests.rs::escape_and_the_header_close_close_the_history,
 test:crates/gui/farhelm-gui/src/whats_new/tests.rs::announcements_precede_upgrade_highlights, review

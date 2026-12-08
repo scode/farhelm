@@ -187,24 +187,25 @@ fn the_help_button_sits_below_the_gear_with_its_name_and_help(cx: &mut TestAppCo
 
 // ---- Opening and closing -------------------------------------------------------------------------------------------
 
-/// R-DK175: closing something the user opened returns focus to where it was, "including those
-/// where clicking the button that opened it did not move focus to the button", which is macOS, so this runs under that
-/// click rule. The menu is the user's way to every help surface, so its header, its items and their order are its
-/// interface. GPUI's driver record has no expanded field, so the button's expanded state is not read back here; the
-/// button's `aria-expanded` wiring is the one every expanded button shares. Specified: with focus away from the `?`
-/// button, a click on it opens the menu beside it (its left edge right of the button's right edge), headed "Help" over
-/// "Farhelm guides and feedback", its items the ones [`items`] gives for this platform without an updater, in that
-/// order, and focus starts on the first, Send feedback; Down moves focus to the second; Escape closes the menu with
-/// focus on the `?` button.
+/// R-DK175: closing something the user opened returns focus to where it was before it opened, "including those where
+/// clicking the button that opened it did not move focus to the button", which is macOS, so this runs under that click
+/// rule: the `?` button the menu names never held focus, so it must not get it. The menu is the user's way to every
+/// help surface, so its header, its items and their order are its interface. GPUI's driver record has no expanded
+/// field, so the button's expanded state is not read back here; the button's `aria-expanded` wiring is the one every
+/// expanded button shares. Specified: with focus away from the `?` button, a click on it opens the menu beside it (its
+/// left edge right of the button's right edge), headed "Help" over "Farhelm guides and feedback", its items the ones
+/// [`items`] gives for this platform without an updater, in that order, and focus starts on the first, Send feedback;
+/// Down moves focus to the second; Escape closes the menu with focus back where it was before the click.
 #[gpui::test]
-fn the_menu_opens_beside_the_button_and_escape_returns_focus_to_it(cx: &mut TestAppContext) {
+fn the_menu_opens_beside_the_button_and_escape_returns_focus_where_it_was(cx: &mut TestAppContext) {
     let (_fake, cx) = open_main(cx, snapshot());
     cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
     test_support::check(cx);
+    let before = focused_id(cx);
     assert_ne!(
-        focused_id(cx).as_deref(),
+        before.as_deref(),
         Some(BUTTON_ID),
-        "premise: focus is away from the ? button, so returning to it is the menu's doing"
+        "premise: focus is away from the ? button"
     );
     open_menu(cx);
     assert!(
@@ -227,7 +228,11 @@ fn the_menu_opens_beside_the_button_and_escape_returns_focus_to_it(cx: &mut Test
     assert_eq!(focused_id(cx).as_deref(), Some("help-menu-discord"));
     test_support::keys(cx, "escape");
     assert!(!any_open(cx), "Escape closed the menu");
-    assert_eq!(focused_id(cx).as_deref(), Some(BUTTON_ID));
+    assert_eq!(
+        focused_id(cx),
+        before,
+        "focus went back where it was before the click, not to the ? button"
+    );
 }
 
 /// The old toggle closed its menu when pressed again, and a press that both closed and reopened it would leave the
@@ -246,19 +251,21 @@ fn a_second_press_on_the_button_closes_the_menu(cx: &mut TestAppContext) {
 // ---- What the items do ---------------------------------------------------------------------------------------------
 
 /// R-5RMR8 names each link's address and says they open in the system browser through the app's one opener, whether or
-/// not an update waits; a wrong address sends users somewhere else. Each item also closes the menu, leaving focus on
-/// the `?` button. Specified: Chat on Discord opens `https://discord.gg/G3bukxTjXR`, Documentation
-/// `https://farhelm.io/docs/`, Release notes `https://farhelm.io/docs/release-notes/`; with focus away from the `?`
-/// button to begin with, after each, no layer is open and focus is on the `?` button.
+/// not an update waits; a wrong address sends users somewhere else. Each item also closes the menu, returning focus to
+/// where it was before the menu opened (R-DK175), which after a macOS click on `?` is not the button. Specified: Chat
+/// on Discord opens `https://discord.gg/G3bukxTjXR`, Documentation `https://farhelm.io/docs/`, Release notes
+/// `https://farhelm.io/docs/release-notes/`; under macOS's click rule, with focus away from the `?` button to begin
+/// with, after each, no layer is open and focus is back where it began.
 #[gpui::test]
 fn the_link_items_open_their_pages_and_close_the_menu(cx: &mut TestAppContext) {
     let (_fake, cx) = open_main(cx, snapshot());
     cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
     test_support::check(cx);
+    let before = focused_id(cx);
     assert_ne!(
-        focused_id(cx).as_deref(),
+        before.as_deref(),
         Some(BUTTON_ID),
-        "premise: focus is away from the ? button, so returning to it is the menu's doing"
+        "premise: focus is away from the ? button"
     );
     for (item, url) in [
         ("help-menu-discord", "https://discord.gg/G3bukxTjXR"),
@@ -272,37 +279,55 @@ fn the_link_items_open_their_pages_and_close_the_menu(cx: &mut TestAppContext) {
         test_support::click(cx, item);
         assert_eq!(cx.opened_url().as_deref(), Some(url), "{item}");
         assert!(!any_open(cx), "{item} closed the menu");
-        assert_eq!(focused_id(cx).as_deref(), Some(BUTTON_ID), "{item}");
+        assert_eq!(focused_id(cx), before, "{item}");
     }
 }
 
-/// R-6M9NX's Send feedback opens the feedback dialog, and the old app returned focus to its Help toggle when it closed,
-/// whether it was dismissed or closed itself after a send. (Closing the menu has already put focus on the button when
-/// the dialog opens, so this pins where focus ends up; the dialog's own tests open it with focus elsewhere.) Specified:
-/// choosing Send feedback, the menu's first item, from the keyboard closes the menu and opens the dialog with focus
-/// inside it (in its message field, which the dialog's own tests pin); Escape closes the dialog and leaves focus on the
-/// `?` button.
+/// R-6M9NX's Send feedback opens the feedback dialog, which names the `?` button; it is the case of a dialog opened
+/// from a menu that has just closed, so the dialog's "where focus was before it opened" is wherever the menu's close
+/// put it. R-DK175 makes that the `?` button only when the button held focus before Help opened: under Linux's click
+/// rule the click focused it, under macOS's it did not. Specified, under each rule: from focus away from the `?`
+/// button, a click on it opens the menu, and choosing Send feedback, the menu's first item, from the keyboard closes
+/// the menu and opens the dialog with focus inside it (in its message field, which the dialog's own tests pin); Escape
+/// closes the dialog with focus on the `?` button under Linux's rule, and back where it began under macOS's.
 #[gpui::test]
-fn send_feedback_opens_the_dialog_and_returns_focus_to_the_button(cx: &mut TestAppContext) {
+fn send_feedback_returns_focus_to_the_button_only_if_it_held_focus(cx: &mut TestAppContext) {
     let (_fake, cx) = open_main(cx, snapshot());
-    cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
     test_support::check(cx);
-    open_menu(cx);
-    assert_eq!(focused_id(cx).as_deref(), Some("help-menu-send-feedback"));
-    test_support::keys(cx, "enter");
-    assert!(node(&frame(cx), MENU).is_none(), "the menu closed");
-    assert!(
-        node(&frame(cx), "feedback").is_some(),
-        "the feedback dialog opened"
-    );
+    let before = focused_id(cx);
     assert_ne!(
-        focused_id(cx).as_deref(),
+        before.as_deref(),
         Some(BUTTON_ID),
-        "focus is inside the dialog"
+        "premise: focus is away from the ? button"
     );
-    test_support::keys(cx, "escape");
-    assert!(!any_open(cx), "Escape closed the dialog");
-    assert_eq!(focused_id(cx).as_deref(), Some(BUTTON_ID));
+    for click_focuses in [false, true] {
+        cx.update(|_, cx| crate::focus::set_click_focuses_controls(click_focuses, cx));
+        open_menu(cx);
+        assert_eq!(focused_id(cx).as_deref(), Some("help-menu-send-feedback"));
+        test_support::keys(cx, "enter");
+        assert!(node(&frame(cx), MENU).is_none(), "the menu closed");
+        assert!(
+            node(&frame(cx), "feedback").is_some(),
+            "the feedback dialog opened"
+        );
+        assert_ne!(
+            focused_id(cx).as_deref(),
+            Some(BUTTON_ID),
+            "focus is inside the dialog"
+        );
+        test_support::keys(cx, "escape");
+        assert!(!any_open(cx), "Escape closed the dialog");
+        let expected = if click_focuses {
+            Some(BUTTON_ID.to_owned())
+        } else {
+            before.clone()
+        };
+        assert_eq!(
+            focused_id(cx),
+            expected,
+            "click rule focusing controls: {click_focuses}"
+        );
+    }
 }
 
 /// R-CZ05J: "The installed desktop app's ? menu adds Check for updates as the last item", and every update surface
@@ -362,7 +387,8 @@ fn open_source_notices_dispatches_the_app_menus_action_on_linux(cx: &mut TestApp
 /// draws, so it appears as soon as the helm pushes a history. Specified: with nothing shown, the menu has no
 /// Announcements item; once the helm pushes a queue whose history holds one announcement, the menu draws Announcements
 /// directly after Release notes. Hover and Up place each item's help outside the menu so its neighbors stay visible.
-/// Choosing Announcements opens the history; Escape closes it with focus back on the `?` button.
+/// Choosing Announcements opens the history; Escape closes it with focus back where it was before Help opened (R-Q3A03,
+/// R-DK175), which under the macOS click rule used here is not the `?` button.
 #[gpui::test]
 fn announcements_appear_after_a_showing_and_open_the_history(cx: &mut TestAppContext) {
     use farhelm_proto::announcements::{Announcement, AnnouncementQueue};
@@ -384,6 +410,7 @@ fn announcements_appear_after_a_showing_and_open_the_history(cx: &mut TestAppCon
     let (mut fake, cx) = open_main(cx, nothing_shown);
     cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
     test_support::check(cx);
+    let before = focused_id(cx);
     open_menu(cx);
     assert!(
         !drawn_items(cx).contains(&"help-menu-announcements".to_owned()),
@@ -460,17 +487,24 @@ fn announcements_appear_after_a_showing_and_open_the_history(cx: &mut TestAppCon
     );
     test_support::keys(cx, "escape");
     assert!(!any_open(cx));
-    assert_eq!(focused_id(cx).as_deref(), Some(BUTTON_ID));
+    assert_eq!(focused_id(cx), before);
 }
 
-/// Help opens Welcome on request. Both close routes return to Help even under the Mac click rule, where clicking the
-/// menu button leaves focus elsewhere. Opening and closing Welcome sends the helm nothing.
+/// Help opens Welcome on request (R-Y8HCE). Both close routes return focus to where it was before Help opened
+/// (R-DK175): under the Mac click rule, where clicking the menu button leaves focus elsewhere, that is not Help.
+/// Opening and closing Welcome sends the helm nothing.
 #[gpui::test]
-fn welcome_closes_to_help_without_writing(cx: &mut TestAppContext) {
+fn welcome_closes_to_where_focus_was_without_writing(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, snapshot());
     cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
     test_support::check(cx);
     assert!(!any_open(cx), "premise: no dialog at startup");
+    let before = focused_id(cx);
+    assert_ne!(
+        before.as_deref(),
+        Some(BUTTON_ID),
+        "premise: focus is away from the ? button"
+    );
     let _ = fake.commands();
     open_menu(cx);
     test_support::click(cx, "help-menu-welcome");
@@ -479,18 +513,19 @@ fn welcome_closes_to_help_without_writing(cx: &mut TestAppContext) {
     assert_eq!(focused_id(cx).as_deref(), Some("welcome-dialog-start"));
     test_support::keys(cx, "escape");
     assert!(!any_open(cx), "Escape closed the dialog");
-    assert_eq!(focused_id(cx).as_deref(), Some(BUTTON_ID));
+    assert_eq!(focused_id(cx), before);
 
     open_menu(cx);
     test_support::click(cx, "help-menu-welcome");
     test_support::click(cx, "welcome-close");
     assert!(!any_open(cx), "Close closed the dialog");
-    assert_eq!(focused_id(cx).as_deref(), Some(BUTTON_ID));
+    assert_eq!(focused_id(cx), before);
     assert!(fake.commands().is_empty(), "Welcome writes nothing");
 }
 
 /// The dialog and the pane have distinct controls even over an empty fleet. The guide leaves the dialog up, and
-/// opening either form replaces Welcome and returns focus to Help when the form closes.
+/// opening either form replaces Welcome and, under Linux's click rule (the click on Help focused it), returns focus to
+/// Help when the form closes (R-B54V2).
 #[gpui::test]
 fn welcome_dialog_and_pane_can_coexist_and_the_links_return_to_help(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, vec![listing(&[], &[]), preferences(&[], None)]);

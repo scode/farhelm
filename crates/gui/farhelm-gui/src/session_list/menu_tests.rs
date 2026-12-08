@@ -176,23 +176,24 @@ pub(crate) fn lit(cx: &mut VisualTestContext, menu: &'static str) -> Vec<String>
 // ---- The menu ------------------------------------------------------------------------------------------------------
 
 /// R-DK175 and R-KR9GC: a menu the user opened starts on its first command, keeps Tab inside, and Escape gives focus
-/// back to the button that opened it, on every platform. Opening a row's menu is not opening its session, which would
-/// switch what the user is looking at. Run under macOS's click rule, where the click leaves the button unfocused, so
-/// only the menu naming its button as the return target brings focus back there. Specified: clicking b's menu button
+/// back to where it was before the menu opened, on every platform. Opening a row's menu is not opening its session,
+/// which would switch what the user is looking at. Run under macOS's click rule, where the click leaves the button
+/// unfocused, so the menu must not hand focus to the button it names. Specified: clicking b's menu button
 /// opens the menu beside the button, the layer manager's beside placement (its left edge the button's right edge plus
 /// 10 and its top the button's top less 4, each rounded to a whole pixel; `layers_tests.rs` pins that placement and its
 /// clamp for any anchor), with focus on its first command, Rename; its header names b and says "Codex · Running", a is
 /// still the open session and nothing is sent; Tab moves through Mark unread (b reads seen), Pin to top, Clone, Replace
 /// with…, Replace, Stop and Delete, in the old menu's order (the separators between their groups take no focus), and
-/// then wraps to Rename, staying in the menu; Escape closes the menu and focus is on b's button.
+/// then wraps to Rename, staying in the menu; Escape closes the menu and focus is back where it was before the click.
 #[gpui::test]
 fn the_menu_opens_beside_its_button_holds_focus_and_leaves_the_selection(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 0), (session("b"), 0)], false));
     assert_eq!(selected(cx).as_deref(), Some("a"), "the premise: a is open");
     deletes(&mut fake);
     cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
+    let before = focused_id(cx);
     assert_ne!(
-        focused_id(cx).as_deref(),
+        before.as_deref(),
         Some("session-menu-b"),
         "the premise: b's button is unfocused before the click"
     );
@@ -234,7 +235,7 @@ fn the_menu_opens_beside_its_button_holds_focus_and_leaves_the_selection(cx: &mu
     }
     test_support::keys(cx, "escape");
     assert!(!any_layer(cx));
-    assert_eq!(focused_id(cx).as_deref(), Some("session-menu-b"));
+    assert_eq!(focused_id(cx), before);
 }
 
 /// The row menu sends a one-hour deadline from the click, and a pushed
@@ -777,19 +778,19 @@ fn an_open_menu_follows_its_button_through_what_the_helm_pushes(cx: &mut TestApp
 /// R-W4PPP has menus scroll "with their own arrow keys", and the old row menu's closed toggle opened on Down at its
 /// first command and on Up at its last (`closed_toggle_key_intent` in `menu_panel.rs` at reference commit `24bc0580`),
 /// so a keyboard user never opens the menu and then walks to its far end. Home and End are the old menu's too, and the
-/// layer manager's menu context does not bind them. Run under macOS's click rule, so focus is on the button only
-/// because the closing menu returned it there. Specified: with a open and b's button focused (its menu opened by a
-/// click and closed by Escape), Down opens b's menu with focus on Rename; End moves to Delete and Home back to Rename;
-/// Escape closes it with focus on b's button; Up opens it with focus on Delete; Escape again returns focus to the
-/// button; a is still the open session and nothing is sent. (A modified or held arrow opening nothing is pinned once,
-/// for every toggle, by `components/tests/menu_keys.rs`.)
+/// layer manager's menu context does not bind them. Run under Linux's click rule, where the click that sets up the
+/// premise focuses b's button and its menu's Escape returns focus there (R-DK175). Specified: with a open and b's
+/// button focused (its menu opened by a click and closed by Escape), Down opens b's menu with focus on Rename; End
+/// moves to Delete and Home back to Rename; Escape closes it with focus on b's button; Up opens it with focus on
+/// Delete; Escape again returns focus to the button; a is still the open session and nothing is sent. (A modified or
+/// held arrow opening nothing is pinned once, for every toggle, by `components/tests/menu_keys.rs`.)
 #[gpui::test]
 fn down_and_up_on_the_closed_button_open_the_menu_on_its_first_and_last_command(
     cx: &mut TestAppContext,
 ) {
     let (mut fake, cx) = open_main(cx, snapshot(&[(session("a"), 0), (session("b"), 0)], false));
     deletes(&mut fake);
-    cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(true, cx));
     test_support::click(cx, "session-menu-b");
     test_support::keys(cx, "escape");
     assert!(!any_layer(cx), "the premise: the menu is closed");

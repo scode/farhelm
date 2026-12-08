@@ -12,8 +12,9 @@
 //!   the expansion in its own render from the entity the session list owns and hands it ([`Expansion`]), keeping no copy
 //!   of it.
 //! - **The menu is a popover beside the button.** It is drawn as the session row's menu is (the same panel, header and
-//!   items, 246 pixels wide, `Anchor::beside`), and names the `?` button as where closing returns focus, so Escape and
-//!   every item leave focus there, also on macOS, where the click that opened the menu left the button unfocused.
+//!   items, 246 pixels wide, `Anchor::beside`), and names the `?` button. Escape and every item return focus to where
+//!   it was before the menu opened (R-DK175): the button when it held focus then, and after a macOS click, which leaves
+//!   the button unfocused, whatever held focus before the click.
 //! - **It never outgrows the window.** The panel is capped at the height of the window's content area less 16 pixels
 //!   ([`crate::notices_bell::window_cap`]) and scrolls inside that, header and all, as the old panel did
 //!   (`.host-row-menu-flyout > .host-row-menu-panel`'s `overflow-y: auto`). With every item offered, the menu is taller
@@ -22,10 +23,11 @@
 //!   view.
 //! - **An item closes the menu first, then acts.** A link item opens its page in the system browser through
 //!   `cx.open_url`, the opener the app's other docs links use. Send feedback opens its dialog with the `?` button as
-//!   its opener, so closing returns focus to Help. Check for updates asks the updater
+//!   its opener, so closing returns focus to Help if Help held focus before the menu opened (R-DK175). Check for
+//!   updates asks the updater
 //!   ([`crate::desktop::updates::check_now`]).
 //! - **Keyboard shortcuts** opens the overview ([`crate::shortcuts::open_from_menu`]) with the `?` button as its
-//!   opener, so closing it returns focus there, as R-N66ZJ asks.
+//!   opener, so closing it returns focus there when the button held focus before the menu opened (R-N66ZJ, R-DK175).
 //! - **Conditional items.** Check for updates is drawn only while an updater runs ([`crate::desktop::updates::runs`]),
 //!   last, as R-CZ05J says. On Linux, which has no menu bar, the menu also offers Open-Source Notices, which dispatches
 //!   the same action as the Mac app menu's item (the maintainer decided on 2026-11-13 that the notices live in that
@@ -290,8 +292,8 @@ impl HelpButton {
         self.menu = layers::open_popover(
             // Tab stays inside the open menu, as the old bar menus kept it (`handle_menu_key`), like the row menus.
             Popover::menu(view, cx.focus_handle(), anchor.beside(), start)
-                // The button, not what held focus before: on macOS the click that opened the menu left the button
-                // unfocused, and the old menu returned focus to its toggle.
+                // Named as the menu's opening button: closing returns focus to it only if it held focus as the menu
+                // opened (R-DK175), and otherwise to what did, as after a macOS click.
                 .returns_to(focus::ReturnTo::Control(self.focus.clone())),
             &mark,
             window,
@@ -300,7 +302,8 @@ impl HelpButton {
         cx.notify();
     }
 
-    /// Close the menu if it is still open, which returns focus to the button: what every item does before it acts.
+    /// Close the menu if it is still open, which returns focus where it was before the menu opened (the button, if it
+    /// held focus then): what every item does before it acts.
     fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(menu) = self.open_menu(window, cx) {
             layers::close(menu, window, cx);
@@ -364,7 +367,8 @@ struct HelpMenu {
 }
 
 impl HelpMenu {
-    /// `item` was chosen at `mark`: close the menu, which returns focus to the `?` button, then do what the item does.
+    /// `item` was chosen at `mark`: close the menu, which returns focus where it was before the menu opened, then do
+    /// what the item does.
     fn choose(
         button: &WeakEntity<HelpButton>,
         opener: &FocusHandle,

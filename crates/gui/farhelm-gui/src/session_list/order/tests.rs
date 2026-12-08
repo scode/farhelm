@@ -195,21 +195,23 @@ fn the_title_names_the_stored_order_and_follows_a_pushed_change(cx: &mut TestApp
 
 // ---- The menu ------------------------------------------------------------------------------------------------------
 
-/// A click is how most users reach the orders, and on macOS that click leaves the title unfocused, so the title must be
-/// named as where closing returns focus or Escape would leave focus wherever it was. The menu's words are the old
-/// menu's. Specified, under the macOS click rule: a click on the title opens the menu with focus on its first order,
-/// Recently active, the title reporting it open; the menu paints the header "Session list" over "Order and density,
-/// shared by every client", and its items sit in a menu named "Sort" as radio items named Recently active, Newest
-/// created and Title A–Z, only Recently active (the stored default) checked, each with its old description as its
-/// hover help; Escape closes it with focus on the title, which reports it closed.
+/// A click is how most users reach the orders, and on macOS that click leaves the title unfocused, so closing returns
+/// focus to where it was before the click rather than to the title the menu names (R-DK175). The menu's words are the
+/// old menu's. Specified, under the macOS click rule: a click on the title opens the menu with focus on its first
+/// order, Recently active, the title reporting it open; the menu paints the header "Session list" over "Order and
+/// density, shared by every client", and its items sit in a menu named "Sort" as radio items named Recently active,
+/// Newest created and Title A–Z, only Recently active (the stored default) checked, each with its old description as
+/// its hover help; Escape closes it with focus back where it was before the click, and the title reports it closed.
 #[gpui::test]
-fn a_click_opens_the_menu_on_its_first_order_and_escape_returns_to_the_title(
+fn a_click_opens_the_menu_on_its_first_order_and_escape_returns_focus_where_it_was(
     cx: &mut TestAppContext,
 ) {
     let (_fake, main, cx) = open(cx);
     cx.update(|_, cx| focus::set_click_focuses_controls(false, cx));
     test_support::check(cx);
     assert!(!menu_open(&main, cx), "the premise: the menu is closed");
+    let before = focused_id(cx);
+    assert_ne!(before.as_deref(), Some(TITLE_ID), "the premise");
 
     click(cx, "session-order");
     assert!(menu_open(&main, cx));
@@ -252,7 +254,7 @@ fn a_click_opens_the_menu_on_its_first_order_and_escape_returns_to_the_title(
 
     keys(cx, "escape");
     assert!(!menu_open(&main, cx));
-    assert_eq!(focused_id(cx).as_deref(), Some(TITLE_ID));
+    assert_eq!(focused_id(cx), before);
 }
 
 /// The old title opened its menu from the keyboard as a menu button does, and the old menu took Home and End; a

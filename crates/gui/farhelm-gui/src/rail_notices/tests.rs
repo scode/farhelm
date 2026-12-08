@@ -535,6 +535,63 @@ fn network_announcements_open_from_the_bell_and_record_only_the_displayed_batch(
     assert!(node(&frame(cx), "rail-notice-open-announcements-2").is_none());
 }
 
+/// R-CNFDP: closing the dialog Open Announcements opened returns focus to where it was before the bell's popover
+/// opened (R-DK175), not to the bell, which a macOS click never focuses. The test above runs under Linux's click rule,
+/// where that place is the bell itself, so this pins the Mac's case. Specified, under macOS's click rule: with one
+/// unread announcement notice, a click on the bell and on Open Announcements, and the pending read answered, the
+/// dialog opens on Got it; Escape closes it (its shown record answered) with focus back where it was before the click
+/// on the bell.
+#[gpui::test]
+fn closing_announcements_opened_from_the_bell_returns_focus_where_it_was_on_macos(
+    cx: &mut TestAppContext,
+) {
+    use crate::announcements::tests::{announcement, queue};
+
+    let (mut fake, cx) = open(cx, &[]);
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
+    let first = announcement("first", "First message", "An urgent note.");
+    let state = notices(&[json!({
+        "id": 1, "host": null, "raised_at": 1, "read": false, "resolved": false,
+        "content": { "kind": "new_announcement" }
+    })]);
+    fake.push(CollectionChanges {
+        collection: state.collection,
+        meta: state.meta,
+        upsert: state.entries,
+        remove: vec![],
+    });
+    test_support::settle(cx);
+    let before = focused_id(cx);
+    assert_ne!(
+        before.as_deref(),
+        Some(BELL_ID),
+        "premise: the bell is unfocused"
+    );
+
+    open_panel(cx);
+    test_support::click(cx, "rail-notice-open-announcements-1");
+    let (read, _) = test_support::one_command(&mut fake, Method::Get, "/api/announcements");
+    fake.reply(
+        read,
+        200,
+        Some(queue(vec![first], vec![]).entries.remove(0).value),
+    );
+    test_support::settle(cx);
+    assert_eq!(focused_id(cx).as_deref(), Some("announcements-got-it"));
+    marks(&mut fake, cx, 200);
+
+    test_support::keys(cx, "escape");
+    let (id, _) = test_support::one_command(&mut fake, Method::Post, "/api/announcements/shown");
+    fake.reply(id, 204, None);
+    test_support::settle(cx);
+    assert!(!any_open(cx), "Escape closed the dialog");
+    assert_eq!(
+        focused_id(cx),
+        before,
+        "back where focus was, not on the bell"
+    );
+}
+
 // ---- Closing marks what the panel showed read ------------------------------------------------------------------------
 
 /// R-K4XZ4: "Escape, clicking outside, clicking the bell again, or leaving the panel with keyboard focus closes the
@@ -543,8 +600,11 @@ fn network_announcements_open_from_the_bell_and_record_only_the_displayed_batch(
 /// unread and 2 resolved, each of Escape, the bell again, Close, a press elsewhere in the window, and Tab out past the
 /// panel's last control closes the panel and sends one `POST /api/notices/marks` with
 /// `{"action": "read", "ids": [3, 1]}`, never the resolved one (the helm's answer is left without a push, so each close
-/// sends again); Escape, the bell and Close leave focus on the bell, and Tab out of the panel leaves it on Hosts, the
-/// control after the bell.
+/// sends again). Under Linux's click rule, where the click that opens the panel focuses the bell, Escape, the bell and
+/// Close leave focus on the bell (R-DK175 returns it there because the bell held focus), and Tab out of the panel
+/// leaves it on Hosts, the control after the bell. Then, under macOS's click rule, where the click that opens the panel
+/// leaves the bell unfocused, Escape, the bell and Close each send the same mark and leave focus on Hosts, where it was
+/// before that click.
 #[gpui::test]
 fn every_close_path_marks_only_the_unread_notices_shown(cx: &mut TestAppContext) {
     let held = [
@@ -553,7 +613,7 @@ fn every_close_path_marks_only_the_unread_notices_shown(cx: &mut TestAppContext)
         notice(3, 2, "c3", 30, false, false),
     ];
     let (mut fake, cx) = open(cx, &held);
-    cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(true, cx));
     cx.simulate_resize(size(px(1200.), px(800.)));
     test_support::settle(cx);
     let read = json!({ "action": "read", "ids": [3, 1] });
@@ -614,6 +674,31 @@ fn every_close_path_marks_only_the_unread_notices_shown(cx: &mut TestAppContext)
         if let Some(focus) = focus {
             assert_eq!(focused_id(cx).as_deref(), Some(focus), "{path}");
         }
+    }
+
+    // The macOS leg, for the paths whose focus R-DK175 decides (a press elsewhere and Tab out move focus themselves).
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
+    let before = focused_id(cx);
+    assert_eq!(
+        before.as_deref(),
+        Some("hosts-panel-toggle"),
+        "the premise: the Tab out left focus on Hosts, off the bell"
+    );
+    for (path, close, _) in &paths[..3] {
+        open_panel(cx);
+        assert!(
+            marks(&mut fake, cx, 200).is_empty(),
+            "{path} (macOS): opening sends nothing"
+        );
+        close(cx);
+        test_support::settle(cx);
+        assert!(!any_open(cx), "{path} (macOS) closed the panel");
+        assert_eq!(
+            marks(&mut fake, cx, 200),
+            std::slice::from_ref(&read),
+            "{path} (macOS)"
+        );
+        assert_eq!(focused_id(cx), before, "{path} (macOS)");
     }
 }
 
@@ -751,12 +836,14 @@ fn retry_now_follows_the_trashs_guards(cx: &mut TestAppContext) {
     assert!(disabled(cx, retry), "the listing no longer shows c1 stuck");
 }
 
-/// R-J7ZH8: "**Open Trash** opens the existing Trash dialog, even while host management is visible ...; closing it
-/// returns focus to the rail bell." Specified: with the Hosts panel shown, Open Trash closes the notices panel (sending
-/// its read mark) and opens the Trash dialog with focus on its footer Close; Escape closes the dialog with focus on the
-/// bell.
+/// R-J7ZH8: "**Open Trash** opens the existing Trash dialog, even while host management is visible or sessions are
+/// marked; closing it returns focus as R-DK175 says (the rail bell if it held focus)." Both click rules run because
+/// only Linux's has the click that opens the panel focus the bell. Specified: with the Hosts panel shown, Open Trash
+/// closes the notices panel (sending its read mark) and opens the Trash dialog with focus on its footer Close; Escape
+/// closes the dialog with focus where it was before the click on the bell under macOS's click rule, and on the bell
+/// under Linux's.
 #[gpui::test]
-fn open_trash_opens_the_dialog_and_closing_it_returns_to_the_bell(cx: &mut TestAppContext) {
+fn open_trash_opens_the_dialog_and_closing_it_returns_focus_where_it_was(cx: &mut TestAppContext) {
     let (mut fake, cx) = open(cx, &[notice(1, 2, "c1", 10, false, false)]);
     cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
     test_support::click(cx, "hosts-panel-toggle");
@@ -764,42 +851,51 @@ fn open_trash_opens_the_dialog_and_closing_it_returns_to_the_bell(cx: &mut TestA
         node(&frame(cx), "hosts-panel").is_some(),
         "premise: host management shows"
     );
-    open_panel(cx);
-    let open_trash = "rail-notice-open-trash-1";
-    assert_eq!(open_trash, format!("{OPEN_TRASH_ID_PREFIX}1"));
-    test_support::click(cx, open_trash);
-    assert!(
-        node(&frame(cx), PANEL_ID).is_none(),
-        "the notices panel closed"
-    );
-    assert!(
-        node(&frame(cx), "checkout-trash-dialog").is_some(),
-        "the Trash dialog opened"
-    );
-    assert_eq!(
-        focused_id(cx).as_deref(),
-        Some("trash-close"),
-        "on its footer Close"
-    );
-    assert_eq!(
-        marks(&mut fake, cx, 200),
-        [json!({ "action": "read", "ids": [1] })]
-    );
-    test_support::keys(cx, "escape");
-    assert!(!any_open(cx), "Escape closed the Trash dialog");
-    assert_eq!(focused_id(cx).as_deref(), Some(BELL_ID));
+    for click_focuses in [false, true] {
+        cx.update(|_, cx| crate::focus::set_click_focuses_controls(click_focuses, cx));
+        let expected = if click_focuses {
+            Some(BELL_ID.to_string())
+        } else {
+            focused_id(cx)
+        };
+        open_panel(cx);
+        let open_trash = "rail-notice-open-trash-1";
+        assert_eq!(open_trash, format!("{OPEN_TRASH_ID_PREFIX}1"));
+        test_support::click(cx, open_trash);
+        assert!(
+            node(&frame(cx), PANEL_ID).is_none(),
+            "the notices panel closed"
+        );
+        assert!(
+            node(&frame(cx), "checkout-trash-dialog").is_some(),
+            "the Trash dialog opened"
+        );
+        assert_eq!(
+            focused_id(cx).as_deref(),
+            Some("trash-close"),
+            "on its footer Close"
+        );
+        assert_eq!(
+            marks(&mut fake, cx, 200),
+            [json!({ "action": "read", "ids": [1] })]
+        );
+        test_support::keys(cx, "escape");
+        assert!(!any_open(cx), "Escape closed the Trash dialog");
+        assert_eq!(focused_id(cx), expected, "click focuses: {click_focuses}");
+    }
 }
 
 /// The old case's marking half ("rail Retry and Open Trash share the permanent guarded cleanup owner"): a marked
 /// session puts the marked bar in the list heading's place, which hides the Trash button while the panel's actions
 /// stay on screen. Both actions call into the button's owner, so neither may depend on the button being drawn, as the
 /// archive cue does. Specified: with `a` marked and the Trash button not drawn, Open Trash opens the Trash dialog with
-/// focus on its footer Close, and Escape closes it with focus on the bell; Retry now on the reopened panel is available
-/// and sends one trash delete of `["c1"]` on host 2's connection; `a` stays marked.
+/// focus on its footer Close, and Escape closes it with focus where it was before the click on the bell (R-DK175, under
+/// macOS's click rule); Retry now on the reopened panel is available and sends one trash delete of `["c1"]` on host 2's
+/// connection; `a` stays marked.
 #[gpui::test]
 fn open_trash_and_retry_work_while_marks_hide_the_trash_button(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_over(cx, &[session("a")], &[notice(1, 2, "c1", 10, false, false)]);
-    // Under macOS's click rule no click leaves focus behind, so focus on the bell after Escape is the dialog's doing.
+    // Under macOS's click rule no click leaves focus behind, so where focus lands after Escape is the dialog's doing.
     cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
     let row = test_support::center(cx, "session-row-a");
     // Ctrl and Cmd both toggle a mark on every OS (`Gesture::from_modifiers`), so this Ctrl-click marks on a Mac too.
@@ -820,6 +916,7 @@ fn open_trash_and_retry_work_while_marks_hide_the_trash_button(cx: &mut TestAppC
         "the premise: the bar hides the Trash button"
     );
 
+    let before = focused_id(cx);
     open_panel(cx);
     test_support::click(cx, "rail-notice-open-trash-1");
     assert!(node(&frame(cx), "checkout-trash-dialog").is_some());
@@ -828,7 +925,7 @@ fn open_trash_and_retry_work_while_marks_hide_the_trash_button(cx: &mut TestAppC
     marks(&mut fake, cx, 200);
     test_support::keys(cx, "escape");
     assert!(!any_open(cx), "Escape closed the Trash dialog");
-    assert_eq!(focused_id(cx).as_deref(), Some(BELL_ID));
+    assert_eq!(focused_id(cx), before);
 
     open_panel(cx);
     let retry = "rail-notice-retry-1";

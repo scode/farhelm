@@ -172,10 +172,10 @@ impl Body {
 /// the Hosts panel heading's add button.
 ///
 /// `opener` is the clicked control's focus handle and `mark` the [`Mark`] taken in its click handler. The dialog names
-/// the opener as where closing returns focus ([`ReturnTo::Control`]), so it goes back there on every platform, also
-/// where a click leaves a button unfocused (macOS), as [`crate::settings::open`] does for the gear (R-DK175: "closing
-/// something the user opened returns focus, on every platform"). Nothing opens when the user has moved on since `mark`
-/// or the window is inert.
+/// it ([`ReturnTo::Control`]), as [`crate::settings::open`] names the gear, and closing returns focus to where it was
+/// before the dialog opened (R-DK175): to the control when it held focus then, and after a macOS click, which leaves
+/// the control unfocused, to whatever held focus before it. Nothing opens when the user has moved on since `mark` or
+/// the window is inert.
 ///
 /// Returns the dialog's layer, or `None` when nothing opened.
 pub fn open(
@@ -245,7 +245,7 @@ impl NotOpened {
 
 /// Open the Add host dialog for an agent's host add request, from its card's action: prefilled with the destination
 /// and alias the agent asked for and labelled with who asked, Add answering the request's Allow and Cancel its Deny
-/// (the module docs). Focus returns to `opener`, the card's control, as [`open`] returns it to its button. The dialog
+/// (the module docs). It names `opener`, the card's control, as [`open`] names its button. The dialog
 /// belongs to the card, not to any layer ([`open_with`] says why).
 ///
 /// Refused while another dialog is open, keeping that dialog and its draft (R-G4PW5: "an existing draft or another
@@ -291,8 +291,9 @@ enum Start {
 /// opens the dialog again, as the old app did ("a refused ADD attempt reopens the form"), with the destination and
 /// alias as they were sent and the helm's reason in the error line, but not the plan, which the helm consumed; Add
 /// probes again. The setup's completion calls it only while the user has not moved on since the action that sent the
-/// plan, through that action's mark ([`setup::Offer::mark`]). Focus returns to `opener`, the control that opened the
-/// first dialog. Unlike [`open`], it leaves the Hosts panel's line alone: a reopen continues the same add.
+/// plan, through that action's mark ([`setup::Offer::mark`]). It names `opener`, the control that opened the first
+/// dialog, which gets focus back on close when it holds focus as this one opens. Unlike [`open`], it leaves the Hosts
+/// panel's line alone: a reopen continues the same add.
 pub(crate) fn reopen(
     opener: &FocusHandle,
     mark: &Mark,
@@ -309,8 +310,8 @@ pub(crate) fn reopen(
 
 /// [`reopen`] on the Tensorlake sandbox kind: how the sandbox's creation confirmation goes back to Add host, for its
 /// Back or a refusal of the creation (`setup`'s module docs), with the name and recipe as they were, `seed`'s problem
-/// in the error line, and focus in Name. Focus returns to `opener`, the control that opened the first dialog. Nothing
-/// opens once the user has moved on since `mark`.
+/// in the error line, and focus in Name. It names `opener`, the control that opened the first dialog, as [`reopen`]
+/// does. Nothing opens once the user has moved on since `mark`.
 pub(crate) fn reopen_sandbox(
     opener: &FocusHandle,
     mark: &Mark,

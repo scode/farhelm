@@ -1035,9 +1035,11 @@ fn pointer_to(cx: &mut VisualTestContext, id: &str) {
 /// must keep its button with the pointer gone, since the pointer leaves the row to reach the menu's commands. Run under
 /// macOS's click rule, so a click focuses no control. Specified, over rows a (open) and b: at rest b's button is
 /// hidden; with the pointer over b's row it shows, and still shows after a key that moves no focus (F12) is pressed
-/// with the pointer resting there; with the pointer on the list's title again it is hidden; a click on it opens its
-/// menu, and with the pointer on the title it still shows; Escape closes the menu and focus returns to the button,
-/// which shows; Shift+Tab moves focus to b's open control, and the button still shows (focus anywhere in the row);
+/// with the pointer resting there; with the pointer on the list's title again it is hidden; a click on it, under
+/// Linux's click rule so that the click focuses the button and closing the menu returns focus there (R-DK175), opens
+/// its menu, and with the pointer on the title it still shows; Escape closes the menu and focus returns to the button,
+/// which shows; back under macOS's rule, Shift+Tab moves focus to b's open control, and the button still shows (focus
+/// anywhere in the row);
 /// Shift+Tab again moves focus to a's menu button, out of b's row, and b's button is hidden; a click on b's row opens
 /// b, and with the pointer on the title and focus outside b's row its button shows.
 #[gpui::test]
@@ -1082,7 +1084,9 @@ fn the_menu_button_shows_for_hover_focus_its_open_menu_and_selection_and_none_la
     pointer_to(cx, "session-order");
     assert!(!b_button_shown(cx), "hover does not latch");
 
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(true, cx));
     test_support::click(cx, "session-menu-b");
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
     assert_eq!(
         test_support::focused_id(cx).as_deref(),
         Some("session-menu-rename"),

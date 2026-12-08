@@ -406,8 +406,9 @@ fn a_compact_row_keeps_its_bell_before_its_age(cx: &mut TestAppContext) {
 /// user away from the session they were in. Specified: with `b` open, a click on `a`'s bell opens the list, named
 /// "Notifications for a" and headed "Notifications", beside the bell (its left edge past the bell's right) and reaching
 /// past the row's right edge, which is the sidebar's; `b` stays open and nothing is sent; focus is in the list but not
-/// on Clear all; Escape closes it with focus back on the bell, also under the macOS click rule, and Enter on the bell
-/// opens it again, still without opening `a`.
+/// on Clear all; Escape closes it with focus back where it was before the click under the macOS click rule (R-DK175:
+/// the click never focused the bell). Under Linux's rule the click focuses the bell and Escape returns there, and Enter
+/// on the bell opens it again, still without opening `a`.
 #[gpui::test]
 fn the_bell_opens_its_list_beside_it_without_opening_the_session(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, snapshot(belled(json!([note(1, 60, "one")]), 1)));
@@ -416,6 +417,7 @@ fn the_bell_opens_its_list_beside_it_without_opening_the_session(cx: &mut TestAp
     test_support::settle(cx);
     assert_eq!(selected(cx).as_deref(), Some("b"), "premise: b is open");
     notification_commands(&mut fake);
+    let before = focused_id(cx);
     open_list(cx);
     let nodes = frame(cx);
     let list = node(&nodes, LIST_ID).expect("the list is drawn");
@@ -443,7 +445,21 @@ fn the_bell_opens_its_list_beside_it_without_opening_the_session(cx: &mut TestAp
     );
     test_support::keys(cx, "escape");
     assert!(!any_open(cx), "Escape closed the list");
-    assert_eq!(focused_id(cx).as_deref(), Some(BELL_A));
+    assert_eq!(
+        focused_id(cx),
+        before,
+        "back where focus was before the click"
+    );
+
+    cx.update(|_, cx| crate::focus::set_click_focuses_controls(true, cx));
+    open_list(cx);
+    test_support::keys(cx, "escape");
+    assert!(!any_open(cx));
+    assert_eq!(
+        focused_id(cx).as_deref(),
+        Some(BELL_A),
+        "under Linux's rule the click focused the bell"
+    );
     test_support::keys(cx, "enter");
     assert!(
         node(&frame(cx), LIST_ID).is_some(),
