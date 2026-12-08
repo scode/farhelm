@@ -152,8 +152,7 @@ panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules i
 - R-REZPK: Session sign-in can ask for a verification code, password, key passphrase or unknown host key's confirmation
   through OpenSSH's askpass, and show a security-key notice; Tensorlake never prompts.
 - R-K0SBY: After a sign-in question is cancelled, expires after two minutes, or sign-in fails, the host waits for an
-  explicit retry, even across a helm restart (known gap in detail), while a failure before any question still retries
-  automatically.
+  explicit retry, even across a helm restart, while a failure before any question still retries automatically.
 - R-9AFPY: Answers to sign-in questions are sent to SSH without being stored or logged.
 - R-1DB87: A sign-in question can open beside a visible **Answer** or **Sign in** control in the attention row, Hosts or
   the unavailable session card; pressing one opens the pending question there.
@@ -638,14 +637,15 @@ enforced_by: review
 Beyond R-9ZQ3Y (the attention row's **Sign-in needed** with **Sign in**): after a cancelled, expired or failed sign-in
 the host shows **Sign-in needed** and waits for an explicit retry. A restarted helm keeps waiting too: it does not try
 the host, or ask again, until the user presses **Sign in** or edits the host's connection settings. A connection that
-drops after a successful sign-in can ask again on reconnect.
+drops after a successful sign-in can ask again on reconnect. A host already waiting when the helm is first upgraded to a
+release that keeps the wait is tried once more after that upgrade.
 
 Why: a host whose sign-in the user cancelled must not ask again at every launch.
 
-Known gap: a restarted helm tries such a host again without a retry, and can ask again (R-MX1T3).
-
 enforced_by:
-test:crates/farhelm-helm/src/ssh_sign_in/tests.rs::cancellation_kills_the_owned_process_and_revokes_the_question, review
+test:crates/farhelm-helm/src/ssh_sign_in/tests.rs::cancellation_kills_the_owned_process_and_revokes_the_question,
+test:crates/farhelm-helm/src/manager.rs::a_restarted_helm_keeps_a_frozen_sign_in_waiting_for_retry,
+test:crates/farhelm-helm/src/manager.rs::an_edit_lifts_a_restored_sign_in_freeze, review
 
 ### R-9AFPY: Sign-in answers are never kept
 

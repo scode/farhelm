@@ -338,8 +338,7 @@ The states are:
 - **connecting**: active retries in progress;
 - **unreachable-reprobing**: the active window is spent, background probes continue forever, with no give-up;
 - **sign-in needed**: SSH asked a question and did not connect; an explicit retry or an edit of the host's connection
-  settings starts another attempt; a restarted helm does not, and keeps the host waiting (R-MX1T3, which names the known
-  gap);
+  settings starts another attempt; a restarted helm does not, and keeps the host waiting (R-MX1T3);
 - **connected**;
 - **version-skew**: the hello was answered and refused;
 - **identity-mismatch**: frozen, carrying both identities, connecting nothing until the user adopts or fixes the
@@ -357,7 +356,8 @@ Why: folding the refusal states into "unreachable" would throw away the only inf
 fixable.
 
 enforced_by: test:crates/farhelm-helm/src/hosts.rs::phase_matches_the_serialized_tag,
-test:crates/farhelm-helm/src/manager.rs::the_environment_gate_decides_every_status, review
+test:crates/farhelm-helm/src/manager.rs::the_environment_gate_decides_every_status,
+test:crates/farhelm-helm/src/manager.rs::an_edit_lifts_a_restored_sign_in_freeze, review
 
 ### R-SRMYE: Version skew is actionable
 

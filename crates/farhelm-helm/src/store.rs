@@ -372,7 +372,7 @@ pub struct FolderHistoryEntry {
 /// history and the ladder future migrations extend. Crate-visible so tests
 /// that migrate an older database can assert it lands on the current version
 /// without pinning a number every later schema change would break.
-pub(crate) const SCHEMA_VERSION: i64 = 105;
+pub(crate) const SCHEMA_VERSION: i64 = 106;
 
 /// The host row owns its pending destruction record, so forgetting the host also clears the seal.
 const ADD_ENVIRONMENT_SEAL: &str = "ALTER TABLE hosts ADD COLUMN environment_sealed_at INTEGER;";
@@ -380,6 +380,14 @@ const ADD_ENVIRONMENT_SEAL: &str = "ALTER TABLE hosts ADD COLUMN environment_sea
 const TAILSCALE_MODE_COLUMN: (&str, &str) = (
     "tailscale",
     "tailscale INTEGER NOT NULL DEFAULT 0 CHECK (tailscale IN (0, 1))",
+);
+/// Schema 106: the host is frozen in "Sign-in needed" (R-MX1T3), kept here so
+/// a restarted helm starts it frozen rather than dialing and asking again.
+/// Existing rows upgrade unfrozen: a helm older than this column kept the
+/// freeze only in memory, so no persisted freeze exists to carry forward.
+const SIGN_IN_NEEDED_COLUMN: (&str, &str) = (
+    "sign_in_needed",
+    "sign_in_needed INTEGER NOT NULL DEFAULT 0 CHECK (sign_in_needed IN (0, 1))",
 );
 
 /// Some historical fixtures start with newer columns already present.
@@ -1207,6 +1215,17 @@ pub struct HostRow {
     /// [`HelmStore::replace_host_sessions`] and nothing else; a failed
     /// refresh leaves it as it was, exactly as it leaves the rows.
     pub cache_truncated: bool,
+    /// Whether the host is frozen in "Sign-in needed" (R-MX1T3): an attempt
+    /// ended on an SSH question and nothing has lifted the freeze since. The
+    /// host actor reads it once, when it starts, to start the host frozen
+    /// without dialing; while it runs, its own in-memory freeze is the
+    /// authority and this column only mirrors it for the next helm. On
+    /// every later pass the actor reads it once more, and clears a set
+    /// column it is not frozen in: that repairs a lift that failed to reach
+    /// the store. Set by [`HelmStore::set_sign_in_needed`], cleared by
+    /// [`HelmStore::clear_sign_in_needed`] and by the connection-settings
+    /// writes that change how the host is reached.
+    pub sign_in_needed: bool,
     /// Whether the host starts YOLO sessions without asking. `false` (asks first) for every
     /// host until [`HelmStore::set_yolo_without_asking`] says otherwise.
     pub yolo_without_asking: bool,
@@ -1326,6 +1345,8 @@ type RawHostRow = (
     // The execution endpoint recorded with a new container's first create.
     Option<String>,
     Option<u32>,
+    bool,
+    // Schema 106: the persisted sign-in freeze.
     bool,
 );
 
@@ -2942,6 +2963,8 @@ pub struct HelmStore {
 /// - 102: bounded repository history shared by all hosts, seeded from retained launch intent.
 /// - 105: `session_blocked`, the mark `farhelm agent notify` leaves on its session, replacing the `agent_blocked`
 ///   notices schema 104 admitted, which the step deletes.
+/// - 106: `hosts.sign_in_needed`, the "Sign-in needed" freeze (R-MX1T3) that used to live only in the running host
+///   actor, so a restarted helm keeps the host waiting for Sign in. Existing hosts upgrade unfrozen.
 fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<()> {
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -3295,7 +3318,7 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
               -- Must equal SCHEMA_VERSION exactly — see the Rust comment
               -- above this whole `execute_batch` call for what goes wrong
               -- when the two drift.
-              PRAGMA user_version = 105;",
+              PRAGMA user_version = 106;",
             announcement_schema = crate::announcements::SCHEMA,
             notice_schema = crate::notices::SCHEMA,
             custom_agents_schema = crate::custom_agents::SCHEMA,
@@ -3310,6 +3333,9 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
         podman::migrate_container_place_identity(&tx)?;
         add_missing_host_columns(&tx, &[TAILSCALE_MODE_COLUMN])
             .context("adding the Tailscale SSH mode")?;
+        // After the Tailscale mode, matching schema 106's migration order.
+        add_missing_host_columns(&tx, &[SIGN_IN_NEEDED_COLUMN])
+            .context("adding the persisted sign-in freeze")?;
         tx.execute_batch(repository_history::SCHEMA)
             .context("creating global repository history")?;
         tx.execute(
@@ -5367,6 +5393,15 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
             .context("migrating helm.db to schema version 105")?;
         version = 105;
     }
+    if version == 105 {
+        // Tolerates the column already being present: version-only rewinds
+        // in historical fixtures replay this step over a fresh table.
+        add_missing_host_columns(&tx, &[SIGN_IN_NEEDED_COLUMN])
+            .context("adding the persisted sign-in freeze")?;
+        tx.execute_batch("PRAGMA user_version = 106;")
+            .context("migrating helm.db to schema version 106")?;
+        version = 106;
+    }
     if version == SCHEMA_VERSION {
         // Nothing to change; commit the otherwise-empty transaction to
         // release the write lock cleanly rather than leaving it to an
@@ -7222,7 +7257,7 @@ impl HelmStore {
                      tensorlake_sandbox, tensorlake_sandbox_id, tensorlake_recipe, \
                      tensorlake_resources, tensorlake_suspended_at, tensorlake_pending_create_at, own_sessions_without_asking, session_owned \
                      , environment_provider, place_host, podman_container_id, podman_user, podman_home, podman_uid,
-                     podman_pending_create_at, podman_place_machine_id, podman_place_uid, tailscale FROM hosts ORDER BY id ASC",
+                     podman_pending_create_at, podman_place_machine_id, podman_place_uid, tailscale, sign_in_needed FROM hosts ORDER BY id ASC",
                 )
                 .context("preparing host list query")?;
                     let raw: Vec<RawHostRow> = stmt
@@ -7261,6 +7296,7 @@ impl HelmStore {
                                 r.get(30)?,
                                 r.get(31)?,
                                 r.get(32)?,
+                                r.get(33)?,
                             ))
                         })
                         .context("querying hosts")?
@@ -7302,6 +7338,7 @@ impl HelmStore {
                                 podman_place_machine_id,
                                 podman_place_uid,
                                 tailscale,
+                                sign_in_needed,
                             )| {
                                 let host_kind =
                                     HostKind::from_columns(&kind, tensorlake_sandbox.as_deref(), environment_provider.as_deref())?;
@@ -7333,6 +7370,7 @@ impl HelmStore {
                                     remote_state_dir,
                                     host_identity,
                                     cache_truncated,
+                                    sign_in_needed,
                                     yolo_without_asking,
                                     commands_without_asking,
                                     own_sessions_without_asking,
@@ -7940,9 +7978,15 @@ impl HelmStore {
                                 owner,
                             }));
                         }
+                        // Changed remote paths select another supervisor, a
+                        // connection-settings change like a retarget, so they
+                        // lift a persisted sign-in freeze in the same write
+                        // (R-SKZ9H). Unchanged paths leave it alone.
                         tx.execute(
                             "UPDATE hosts SET remote_farhelm = ?2, remote_state_dir = ?3, \
-                     host_identity = COALESCE(host_identity, ?4) WHERE id = ?1",
+                     host_identity = COALESCE(host_identity, ?4), \
+                     sign_in_needed = CASE WHEN remote_farhelm IS NOT ?2 OR remote_state_dir IS NOT ?3 \
+                     THEN 0 ELSE sign_in_needed END WHERE id = ?1",
                             rusqlite::params![
                                 host,
                                 remote_farhelm,
@@ -8182,7 +8226,10 @@ impl HelmStore {
     /// The learned supervisor identity and the session cache are facts about
     /// an install, and the next handshake
     /// against the new endpoint decides what happens to them (a mismatch
-    /// freezes, and adoption is what purges).
+    /// freezes, and adoption is what purges). A persisted "Sign-in needed"
+    /// freeze ([`HostRow::sign_in_needed`]) is not left alone: it is about
+    /// an attempt, not an install, and an edit of the connection settings
+    /// is one of the two things that lift it (R-SKZ9H).
     pub async fn update_ssh_destination(
         &self,
         host: HostId,
@@ -8322,6 +8369,18 @@ impl HelmStore {
                             destination,
                         )));
                     }
+                    // A retarget lifts a persisted sign-in freeze in the same
+                    // write (R-SKZ9H: an edit of the connection settings starts
+                    // another attempt). The actor lifts its own freeze when the
+                    // registry sync nudges it; clearing here as well means the
+                    // edit still wins if the helm stops before that happens.
+                    if retargeted {
+                        tx.execute(
+                            "UPDATE hosts SET sign_in_needed = 0 WHERE id = ?1",
+                            [host],
+                        )
+                        .context("lifting the sign-in freeze on retarget")?;
+                    }
                     // A check rolls the update back by dropping the transaction.
                     if commit {
                         tx.commit().context("committing destination update")?;
@@ -8367,8 +8426,10 @@ impl HelmStore {
                 }
                 podman::refuse_referenced_place(&tx, host)?;
                 tx.execute("DELETE FROM podman_place_claims WHERE host_id = ?1", [host])?;
+                // The route mode is a connection setting, so changing it lifts
+                // a persisted sign-in freeze, as a retarget does.
                 tx.execute(
-                    "UPDATE hosts SET tailscale = ?2 WHERE id = ?1",
+                    "UPDATE hosts SET tailscale = ?2, sign_in_needed = 0 WHERE id = ?1",
                     rusqlite::params![host, tailscale],
                 )?;
                 tx.commit().context("committing Tailscale SSH mode")?;
@@ -8972,6 +9033,63 @@ impl HelmStore {
                     Ok(outcome)
                 },
             )
+            .await
+    }
+
+    /// Persist the host's "Sign-in needed" freeze (R-MX1T3) so a restarted
+    /// helm starts the host frozen instead of dialing it and asking again.
+    ///
+    /// Guarded by `dialed`, the configuration the frozen attempt dialed
+    /// under, in the same transaction as the write: an attempt that ends
+    /// after the user edited the host's connection settings describes the
+    /// old endpoint, and freezing the new one on its account would make an
+    /// edit that should have started a fresh attempt (R-SKZ9H) look ignored
+    /// after the next restart. Returns whether the freeze was written;
+    /// `false` covers both a reconfigured row and a removed one, and the
+    /// caller treats both as nothing to persist.
+    pub(crate) async fn set_sign_in_needed(
+        &self,
+        host: HostId,
+        dialed: &DialedAs,
+    ) -> anyhow::Result<bool> {
+        let dialed = dialed.clone();
+        self.conn
+            .call(
+                "persist sign-in freeze task panicked",
+                move |conn: &mut Connection| -> anyhow::Result<bool> {
+                    let tx = conn
+                        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                        .context("beginning sign-in freeze transaction")?;
+                    let current = read_identity_and_config(&tx, host)?;
+                    let written = match current {
+                        Some((_, configured)) if configured == dialed => {
+                            tx.execute("UPDATE hosts SET sign_in_needed = 1 WHERE id = ?1", [host])
+                                .context("persisting the sign-in freeze")?;
+                            true
+                        }
+                        _ => false,
+                    };
+                    tx.commit().context("committing the sign-in freeze")?;
+                    Ok(written)
+                },
+            )
+            .await
+    }
+
+    /// Lift the persisted "Sign-in needed" freeze: the user retried, or
+    /// something else woke the host actor out of the freeze. Unconditional,
+    /// unlike [`Self::set_sign_in_needed`]: lifting a freeze is never wrong
+    /// for any configuration, since the worst case is one more attempt.
+    pub(crate) async fn clear_sign_in_needed(&self, host: HostId) -> anyhow::Result<()> {
+        self.conn
+            .call("lift sign-in freeze task panicked", move |conn| {
+                conn.execute(
+                    "UPDATE hosts SET sign_in_needed = 0 WHERE id = ?1 AND sign_in_needed",
+                    [host],
+                )
+                .context("lifting the persisted sign-in freeze")?;
+                Ok(())
+            })
             .await
     }
 
@@ -17881,7 +17999,8 @@ mod tests {
 
     /// Drop the latest host columns, newest first, before rewinding older migrations that append host columns.
     /// Schema comparisons pin column ordering as well as the set of columns, so these must be added back by migration.
-    const REWIND_CONTAINER_PLACE_IDENTITY: &str = "ALTER TABLE hosts DROP COLUMN tailscale;
+    const REWIND_CONTAINER_PLACE_IDENTITY: &str = "ALTER TABLE hosts DROP COLUMN sign_in_needed;
+             ALTER TABLE hosts DROP COLUMN tailscale;
              ALTER TABLE hosts DROP COLUMN podman_place_uid;
              ALTER TABLE hosts DROP COLUMN podman_place_machine_id;
              DROP TABLE podman_place_claims;";
@@ -17900,7 +18019,10 @@ mod tests {
         store
             .conn
             .lock()
-            .execute_batch("ALTER TABLE hosts DROP COLUMN tailscale; PRAGMA user_version = 98;")
+            .execute_batch(
+                "ALTER TABLE hosts DROP COLUMN sign_in_needed;
+                 ALTER TABLE hosts DROP COLUMN tailscale; PRAGMA user_version = 98;",
+            )
             .unwrap();
         assert!(
             store
@@ -17933,6 +18055,177 @@ mod tests {
             .find(|row| row.id == host)
             .unwrap();
         assert_eq!(row.ssh_access(), Some(crate::ssh::SshAccessKind::Tailscale));
+    }
+
+    /// Schema 106 is what lets the "Sign-in needed" freeze outlive the helm (R-MX1T3), so the
+    /// upgrade must not freeze hosts that were never frozen on disk, and a migrated table must
+    /// match a fresh one. Specified: a database at 105 without the column opens at the current
+    /// version with every row unchanged and unfrozen and the schema equal to a fresh one; a
+    /// version-only rewind (column already present, set) replays the step without touching the
+    /// stored freeze.
+    #[farhelm_testtrace::test]
+    async fn schema_106_adds_an_unfrozen_sign_in_freeze_column() {
+        let (dir, store) = fresh_store().await;
+        let host = store
+            .add_ssh_host("build@node.example", None, None)
+            .await
+            .unwrap();
+        let before = store.list_hosts().await.unwrap();
+        let fresh_schema = schema_objects(&store.conn.lock());
+        store
+            .conn
+            .lock()
+            .execute_batch(
+                "ALTER TABLE hosts DROP COLUMN sign_in_needed; PRAGMA user_version = 105;",
+            )
+            .unwrap();
+        assert!(
+            store
+                .conn
+                .lock()
+                .prepare("SELECT sign_in_needed FROM hosts")
+                .is_err(),
+            "premise: the rewound table has no sign-in freeze column"
+        );
+        drop(store);
+
+        let path = dir.path().join("helm.db");
+        let store = HelmStore::open(&path).await.unwrap();
+        assert_eq!(store.schema_version, SCHEMA_VERSION);
+        let after = store.list_hosts().await.unwrap();
+        assert_eq!(after, before);
+        assert!(after.iter().all(|row| !row.sign_in_needed));
+        assert_eq!(schema_objects(&store.conn.lock()), fresh_schema);
+
+        let row = after.iter().find(|row| row.id == host).unwrap();
+        assert!(
+            store
+                .set_sign_in_needed(host, &DialedAs::of(row))
+                .await
+                .unwrap()
+        );
+        store
+            .conn
+            .lock()
+            .execute_batch("PRAGMA user_version = 105;")
+            .unwrap();
+        drop(store);
+        let store = HelmStore::open(&path).await.unwrap();
+        assert_eq!(store.schema_version, SCHEMA_VERSION);
+        assert!(
+            store
+                .list_hosts()
+                .await
+                .unwrap()
+                .iter()
+                .any(|row| row.id == host && row.sign_in_needed),
+            "replaying the step keeps a stored freeze"
+        );
+        assert_eq!(schema_objects(&store.conn.lock()), fresh_schema);
+    }
+
+    /// The persisted freeze is what a restarted helm reads to keep a host waiting (R-K0SBY), so
+    /// it must survive a reopen, and must lift on exactly the events that lift the running
+    /// actor's freeze: a retry (the actor's clear) or an edit of the connection settings
+    /// (R-SKZ9H). Specified: a set freeze survives reopening the store; a clear lifts it; a
+    /// destination retarget, discovery converging the row to other remote paths, and a
+    /// Tailscale mode change each lift it in their own write; a dry-run destination check,
+    /// re-saving the same destination or converging to the same paths does not; and a freeze
+    /// whose attempt dialed the old destination is refused after a retarget.
+    #[farhelm_testtrace::test]
+    async fn a_persisted_sign_in_freeze_survives_reopen_and_lifts_on_retry_or_edit() {
+        async fn frozen(store: &HelmStore, host: HostId) -> bool {
+            let rows = store.list_hosts().await.unwrap();
+            rows.iter()
+                .find(|row| row.id == host)
+                .unwrap()
+                .sign_in_needed
+        }
+        async fn current(store: &HelmStore, host: HostId) -> HostRow {
+            let rows = store.list_hosts().await.unwrap();
+            rows.into_iter().find(|row| row.id == host).unwrap()
+        }
+        let (dir, store) = fresh_store().await;
+        let host = store
+            .add_ssh_host("build@node.example", None, None)
+            .await
+            .unwrap();
+        assert!(!frozen(&store, host).await, "a new host starts unfrozen");
+        let dialed = DialedAs::of(&current(&store, host).await);
+        assert!(store.set_sign_in_needed(host, &dialed).await.unwrap());
+        drop(store);
+        let store = HelmStore::open(&dir.path().join("helm.db")).await.unwrap();
+        assert!(frozen(&store, host).await, "the freeze outlives the store");
+
+        store.clear_sign_in_needed(host).await.unwrap();
+        assert!(!frozen(&store, host).await, "a retry's clear lifts it");
+
+        assert!(store.set_sign_in_needed(host, &dialed).await.unwrap());
+        store
+            .check_ssh_destination(host, "build@elsewhere.example")
+            .await
+            .unwrap();
+        assert!(frozen(&store, host).await, "a dry-run check writes nothing");
+        store
+            .update_ssh_destination(host, "build@node.example")
+            .await
+            .unwrap();
+        assert!(
+            frozen(&store, host).await,
+            "re-saving the same destination is no edit"
+        );
+        store
+            .update_ssh_destination(host, "build@elsewhere.example")
+            .await
+            .unwrap();
+        assert!(!frozen(&store, host).await, "a retarget lifts it");
+        assert!(
+            !store.set_sign_in_needed(host, &dialed).await.unwrap(),
+            "an attempt against the old destination cannot freeze the new one"
+        );
+        assert!(!frozen(&store, host).await);
+
+        // Discovery converging the row's remote paths: the same paths are no
+        // edit, other paths select another supervisor and lift it.
+        let row = current(&store, host).await;
+        assert!(
+            store
+                .set_sign_in_needed(host, &DialedAs::of(&row))
+                .await
+                .unwrap()
+        );
+        store
+            .register_probed_ssh_host("build@elsewhere.example", None, None, None, None)
+            .await
+            .unwrap();
+        assert!(
+            frozen(&store, host).await,
+            "converging to the same remote paths is no edit"
+        );
+        store
+            .register_probed_ssh_host(
+                "build@elsewhere.example",
+                Some("/opt/farhelm/bin/farhelm"),
+                Some("/var/lib/farhelm"),
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(
+            !frozen(&store, host).await,
+            "converging to other remote paths lifts it"
+        );
+
+        let row = current(&store, host).await;
+        assert!(
+            store
+                .set_sign_in_needed(host, &DialedAs::of(&row))
+                .await
+                .unwrap()
+        );
+        assert!(store.set_ssh_tailscale(&row, true).await.unwrap());
+        assert!(!frozen(&store, host).await, "a route mode change lifts it");
     }
 
     /// Historical fixtures rewind the environment and SSH policy columns before removing older

@@ -440,7 +440,10 @@ fn stage_failure_context(stage: ConnectionStage) -> &'static str {
 /// [`HostActor::run`] is the one place that performs them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostState {
-    /// SSH asked a question and the attempt ended. Only a retry, a registry change or helm startup dials again.
+    /// SSH asked a question and the attempt ended. Only a retry or a registry change (such as an edit of the
+    /// host's connection settings) dials again (R-MX1T3). Helm startup does not: the freeze is persisted on the
+    /// host's row ([`HostRow::sign_in_needed`]), so a restarted helm starts the host here without dialing rather
+    /// than asking again at every launch.
     SignInNeeded,
     /// Inside the active-retry window: attempts are being made right now,
     /// on the [`Cadence::connect_backoff`] ladder.
@@ -3598,7 +3601,12 @@ impl ConnectionManager {
             true
         };
         debug_assert!(needs_revival);
-        Ok(self.revive(host).await?.then_some(ticket))
+        // A user retry or retarget lifts the persisted sign-in freeze, as it
+        // lifts a live actor's; provisioning's preserving nudge does not
+        // (R-MX1T3). The revived actor would otherwise read the freeze back
+        // and wait for the very retry that revived it.
+        let retry = preserved_attempt.is_none().then_some(fresh_window);
+        Ok(self.revive(host, retry).await?.then_some(ticket))
     }
 
     /// Replace a dead entry's actor with a fresh one, from the registry row
@@ -3619,7 +3627,18 @@ impl ConnectionManager {
     /// [`ActorHandle::start`]). Spawning-then-inserting would let two
     /// concurrent revivals both dial the same host and publish over each
     /// other.
-    async fn revive(&self, host: HostId) -> anyhow::Result<bool> {
+    ///
+    /// `retry` is `Some(fresh_window)` when an explicit retry asked for the
+    /// revival. It clears the row's persisted "Sign-in needed" freeze first;
+    /// a failed clear is logged and the replacement still starts unfrozen,
+    /// since the row it is handed is marked unfrozen, and the actor's own
+    /// stale-freeze repair retries the store write. If another caller's
+    /// actor wins the slot (a registry sync that respawned the dead actor
+    /// from the still-frozen row, between the caller's liveness check and
+    /// this call), the retry is forwarded to it as a nudge: otherwise the
+    /// retry would be dropped, and the winner would sit in a freeze the
+    /// store no longer records.
+    async fn revive(&self, host: HostId, retry: Option<bool>) -> anyhow::Result<bool> {
         let _reconcile = self.reconcile.lock().await;
         let row = self
             .store
@@ -3628,12 +3647,18 @@ impl ConnectionManager {
             .context("reading the registry to respawn a host's connection actor")?
             .into_iter()
             .find(|row| row.id == host);
-        let Some(row) = row else {
+        let Some(mut row) = row else {
             // Removed while this call was reading, or never there. Either
             // way the entry genuinely does not exist, which is the same
             // answer a caller would have got a moment earlier.
             return Ok(false);
         };
+        if retry.is_some() && row.sign_in_needed {
+            if let Err(error) = self.store.clear_sign_in_needed(host).await {
+                warn!(host, error = %error, "could not lift the persisted sign-in freeze on retry");
+            }
+            row.sign_in_needed = false;
+        }
         let mut replacement = self.spawn_actor(row, false);
         let mut map = self.actors.lock().expect("actor map mutex poisoned");
         if map.shut_down {
@@ -3650,7 +3675,11 @@ impl ConnectionManager {
             if alive {
                 // Someone else already revived it (a concurrent retry, a
                 // reconcile). Theirs wins; ours is dropped before it can
-                // dial anything.
+                // dial anything. An explicit retry still reaches the winner,
+                // which may be waiting in a freeze it restored (see above).
+                if let Some(fresh_window) = retry {
+                    existing.nudge(fresh_window, None);
+                }
                 return Ok(true);
             }
             Self::carry_host_status(existing, &replacement);
@@ -4280,6 +4309,50 @@ impl HostActor {
         hold_at_gate(&self.refusal_gate, &self.destination()).await;
     }
 
+    /// Wait out a "Sign-in needed" freeze (R-MX1T3) with the store's copy
+    /// in step, so a helm restarted mid-freeze starts the host frozen too.
+    ///
+    /// `dialed` is the configuration the asking dial used: the freeze is
+    /// persisted before the wait, guarded by it (see
+    /// [`HelmStore::set_sign_in_needed`]). `None` means the freeze was
+    /// restored from the store and is already there. Persisting before the
+    /// wait, not concurrently with it, keeps the order "set, then lift" even
+    /// when a retry lands at once.
+    ///
+    /// Whatever ends the wait lifts the in-memory freeze, so the persisted
+    /// one is lifted with it. A store failure on either side is logged and
+    /// not retried here: the in-memory freeze stays the authority while
+    /// this actor runs, a set that failed only costs the restart promise,
+    /// and a lift that failed is repaired by [`Self::lift_stale_sign_in_freeze`].
+    async fn wait_out_sign_in_freeze(&self, dialed: Option<DialedAs>, nudge: &mut NudgeReceiver) {
+        if let Some(dialed) = dialed {
+            match self.store.set_sign_in_needed(self.id, &dialed).await {
+                Ok(true) => {}
+                Ok(false) => debug!(
+                    "the host's connection settings changed after the asking dial; not persisting its sign-in freeze"
+                ),
+                Err(error) => warn!(
+                    error = %error,
+                    "could not persist the sign-in freeze; a helm restart would try the host again"
+                ),
+            }
+        }
+        wait_after_sign_in_stopped(nudge).await;
+        if let Err(error) = self.store.clear_sign_in_needed(self.id).await {
+            warn!(error = %error, "could not lift the persisted sign-in freeze; the next pass will try again");
+        }
+    }
+
+    /// Lift a persisted freeze this actor is not in: a row that still says
+    /// "Sign-in needed" on any pass but the first one describes a lift that
+    /// failed to reach the store, and would otherwise freeze the host at
+    /// the next helm start although the user already retried.
+    async fn lift_stale_sign_in_freeze(&self) {
+        if let Err(error) = self.store.clear_sign_in_needed(self.id).await {
+            warn!(error = %error, "could not lift a stale persisted sign-in freeze");
+        }
+    }
+
     /// Publish a refusal state together with the number of the dial it
     /// answers. See [`ActorStatus::refusal_attempt`].
     fn set_refusal(&self, state: HostState, attempt: u64) {
@@ -4355,6 +4428,9 @@ impl HostActor {
         let mut active = true;
         let mut stopped = StoppedEpisode::default();
         let mut last_settled_interrupt = 0;
+        // Taken on the first pass that reaches the dial, so only an actor's
+        // start honors the persisted freeze. See the check below.
+        let mut restore_sign_in_freeze = row.sign_in_needed;
         loop {
             // Read BEFORE the reload: see `PublishGuard::WhileIncarnation`.
             let incarnation = self.status.borrow().incarnation;
@@ -4381,6 +4457,26 @@ impl HostActor {
                 // tried in earnest again (a teardown that failed, a resume).
                 active |= request.fresh_window;
                 continue;
+            }
+
+            // R-MX1T3: a freeze the previous helm left on the row holds
+            // without dialing, exactly as if this actor's own dial had just
+            // asked, until a retry or an edit lifts it. Both halves of the
+            // condition matter: the spawn-time row is what an explicit retry
+            // that revives the actor clears (`ConnectionManager::nudge_now`),
+            // and the reloaded row is what a connection-settings edit
+            // clears. Attempt 0 says no dial of this helm is being answered,
+            // so no retry's ticket mistakes this for its own refusal. The
+            // dial after the lift is no longer the startup dial.
+            if std::mem::take(&mut restore_sign_in_freeze) && row.sign_in_needed {
+                startup = false;
+                self.set_refusal(HostState::SignInNeeded, 0);
+                self.wait_out_sign_in_freeze(None, &mut nudge).await;
+                active = true;
+                continue;
+            }
+            if row.sign_in_needed {
+                self.lift_stale_sign_in_freeze().await;
             }
 
             // An empty ladder is one attempt and no retries — exactly what
@@ -4442,7 +4538,11 @@ impl HostActor {
                 // while the attempt is in flight above.
                 self.set_refusal(refusal, attempt);
                 if matches!(outcome, AttemptOutcome::SignInNeeded) {
-                    wait_after_sign_in_stopped(&mut nudge).await;
+                    // Persisted like the plain freeze below: a restarted
+                    // helm has no ownership evidence to show, so it shows
+                    // Sign-in needed and still dials nothing.
+                    self.wait_out_sign_in_freeze(Some(DialedAs::of(&row)), &mut nudge)
+                        .await;
                 } else {
                     next_nudge(&mut nudge).await;
                 }
@@ -4560,7 +4660,8 @@ impl HostActor {
                 }
                 AttemptOutcome::SignInNeeded => {
                     self.set_refusal(HostState::SignInNeeded, attempt);
-                    wait_after_sign_in_stopped(&mut nudge).await;
+                    self.wait_out_sign_in_freeze(Some(DialedAs::of(&row)), &mut nudge)
+                        .await;
                     active = true;
                 }
                 AttemptOutcome::Unverified { recorded } => {
@@ -6863,6 +6964,7 @@ mod tests {
             remote_state_dir: Some("/state/fixture's data".into()),
             host_identity: None,
             cache_truncated: false,
+            sign_in_needed: false,
             yolo_without_asking: false,
             commands_without_asking: false,
             own_sessions_without_asking: false,
@@ -7719,6 +7821,7 @@ mod tests {
             remote_state_dir: None,
             host_identity: None,
             cache_truncated: false,
+            sign_in_needed: false,
             yolo_without_asking: false,
             commands_without_asking: false,
             own_sessions_without_asking: false,
@@ -9665,6 +9768,380 @@ mod tests {
         assert!(skewed.client.is_none());
         assert!(skewed.incarnation > stopped.incarnation);
         assert!(fixture.manager.events().revision() > revision);
+    }
+
+    // ---- The sign-in freeze across a helm restart (R-K0SBY, R-MX1T3) ----
+
+    /// A transport for the restart tests below, which must tell a restored freeze from a fresh
+    /// dial that asked again: both end in `SignInNeeded`, so the scripted transport's dial log
+    /// (which sees only batch dials after a sign-in) cannot separate them. Counts every
+    /// sign-in of `host` with the destination it went to, and asks (stops the attempt) while
+    /// `asks` is set. Every batch dial fails, since nothing here needs a connected host: a
+    /// sign-in that ran is the evidence.
+    struct SignInCounter {
+        host: HostId,
+        asks: std::sync::atomic::AtomicBool,
+        sign_ins: watch::Sender<Vec<Option<String>>>,
+    }
+
+    impl SignInCounter {
+        fn new(host: HostId, asks: bool) -> Arc<SignInCounter> {
+            Arc::new(SignInCounter {
+                host,
+                asks: std::sync::atomic::AtomicBool::new(asks),
+                sign_ins: watch::Sender::new(Vec::new()),
+            })
+        }
+
+        fn sign_ins(&self) -> usize {
+            self.sign_ins.borrow().len()
+        }
+
+        /// The destination of the latest sign-in, if any happened.
+        fn last_destination(&self) -> Option<String> {
+            self.sign_ins.borrow().last().cloned().flatten()
+        }
+
+        /// Wait for the `n`th sign-in, bounded so a regression fails instead of hanging.
+        async fn wait_for_sign_ins(&self, n: usize) {
+            let mut rx = self.sign_ins.subscribe();
+            tokio::time::timeout(Duration::from_secs(600), rx.wait_for(|log| log.len() >= n))
+                .await
+                .expect("the host is signed in to")
+                .expect("the counter is alive");
+        }
+    }
+
+    impl HostTransport for SignInCounter {
+        fn sign_in<'a>(
+            &'a self,
+            row: &'a HostRow,
+            _timeout: Duration,
+            _startup: bool,
+            _question: &'a mut (dyn FnMut(bool) + Send),
+        ) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send + 'a>> {
+            let result = if row.id != self.host {
+                Ok(())
+            } else {
+                self.sign_ins
+                    .send_modify(|log| log.push(row.destination.clone()));
+                if self.asks.load(Ordering::SeqCst) {
+                    Err(crate::ssh_sign_in::SignInNeeded.into())
+                } else {
+                    Ok(())
+                }
+            };
+            Box::pin(std::future::ready(result))
+        }
+
+        fn connect<'a>(
+            &'a self,
+            _row: &'a HostRow,
+        ) -> Pin<Box<dyn Future<Output = anyhow::Result<TransportConnection>> + Send + 'a>>
+        {
+            Box::pin(std::future::ready(Err(anyhow::anyhow!(
+                "the fixture serves no supervisor"
+            ))))
+        }
+    }
+
+    /// Wait until the store's copy of `host`'s sign-in freeze reads `frozen`. The actor writes
+    /// it right after publishing the state, with nothing observable in between, so this polls
+    /// the row on a bounded budget.
+    async fn wait_for_persisted_freeze(store: &HelmStore, host: HostId, frozen: bool) {
+        tokio::time::timeout(Duration::from_secs(600), async {
+            loop {
+                let rows = store.list_hosts().await.expect("read the registry");
+                if rows
+                    .iter()
+                    .any(|row| row.id == host && row.sign_in_needed == frozen)
+                {
+                    return;
+                }
+                // sleep-ok: polling pace behind the store's row, which alone decides readiness
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("the persisted freeze never read {frozen}"));
+    }
+
+    /// Wait for `host` to reach `state`, bounded so a regression fails instead of hanging.
+    async fn wait_for_exact_state(manager: &ConnectionManager, host: HostId, state: HostState) {
+        tokio::time::timeout(
+            Duration::from_secs(600),
+            manager.wait_for_state(host, |current| *current == state),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("{host} never reached {state:?}"))
+        .expect("the actor is running");
+    }
+
+    /// Start a manager over `store` and `transport`, the way a helm start does.
+    async fn start_manager(
+        store: &HelmStore,
+        transport: &Arc<SignInCounter>,
+    ) -> Arc<ConnectionManager> {
+        ConnectionManager::start(
+            store.clone(),
+            Arc::clone(transport) as Arc<dyn HostTransport>,
+            Cadence::default(),
+        )
+        .await
+        .expect("start the manager")
+    }
+
+    /// The bug this pins: the freeze lived only in the running actor, so every helm start tried
+    /// a host whose sign-in the user had cancelled, and asked again (R-K0SBY: a cancelled
+    /// sign-in must not ask again at every launch). Specified: a host whose attempt stopped on a
+    /// question has its freeze persisted; a new manager over the same store shows it as
+    /// Sign-in needed without signing in, and stays that way past several re-probe intervals
+    /// (R-Y54PP: no timer re-probes it); Retry then signs in and lifts the persisted freeze.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn a_restarted_helm_keeps_a_frozen_sign_in_waiting_for_retry() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = HelmStore::open(&dir.path().join("helm.db")).await.unwrap();
+        let host = store
+            .add_ssh_host("asks.example", None, None)
+            .await
+            .unwrap();
+
+        let before = SignInCounter::new(host, true);
+        let first = start_manager(&store, &before).await;
+        wait_for_exact_state(&first, host, HostState::SignInNeeded).await;
+        assert_eq!(before.sign_ins(), 1, "premise: exactly one sign-in asked");
+        wait_for_persisted_freeze(&store, host, true).await;
+        first.shutdown_and_wait().await;
+
+        // The question would still be asked if the restarted helm signed in at all.
+        let after = SignInCounter::new(host, true);
+        let restarted = start_manager(&store, &after).await;
+        wait_for_exact_state(&restarted, host, HostState::SignInNeeded).await;
+        assert_eq!(
+            after.sign_ins(),
+            0,
+            "the freeze was restored, not asked again"
+        );
+        // sleep-ok: an observation window, several re-probe intervals long, in which no sign-in may happen
+        tokio::time::sleep(REPROBE_INTERVAL * 4).await;
+        assert_eq!(after.sign_ins(), 0, "no timer lifts the restored freeze");
+        assert_eq!(restarted.state(host), Some(HostState::SignInNeeded));
+
+        after.asks.store(false, Ordering::SeqCst);
+        assert!(restarted.retry_now(host).await.unwrap());
+        after.wait_for_sign_ins(1).await;
+        wait_for_persisted_freeze(&store, host, false).await;
+        restarted.shutdown_and_wait().await;
+    }
+
+    /// The other way out of the freeze (R-SKZ9H): editing the host's connection settings starts
+    /// another attempt, and that must hold for a freeze a restarted helm restored as much as for
+    /// one the running actor holds. Specified: with a persisted freeze restored at start, a
+    /// destination edit applied through the registry sync signs in to the new destination and
+    /// leaves the row unfrozen. That the edit's own write clears the column, even with no actor
+    /// to lift it, is pinned by the store's
+    /// `a_persisted_sign_in_freeze_survives_reopen_and_lifts_on_retry_or_edit`.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn an_edit_lifts_a_restored_sign_in_freeze() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = HelmStore::open(&dir.path().join("helm.db")).await.unwrap();
+        let host = store
+            .add_ssh_host("asks.example", None, None)
+            .await
+            .unwrap();
+        let row = store
+            .list_hosts()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|row| row.id == host)
+            .unwrap();
+        assert!(
+            store
+                .set_sign_in_needed(host, &DialedAs::of(&row))
+                .await
+                .unwrap()
+        );
+
+        let transport = SignInCounter::new(host, false);
+        let manager = start_manager(&store, &transport).await;
+        wait_for_exact_state(&manager, host, HostState::SignInNeeded).await;
+        assert_eq!(transport.sign_ins(), 0, "premise: the freeze was restored");
+
+        store
+            .update_ssh_destination(host, "fixed.example")
+            .await
+            .unwrap();
+        manager.sync_registry().await.unwrap();
+        transport.wait_for_sign_ins(1).await;
+        assert_eq!(
+            transport.last_destination().as_deref(),
+            Some("fixed.example"),
+            "the attempt the edit started went to the edited destination"
+        );
+        wait_for_persisted_freeze(&store, host, false).await;
+        manager.shutdown_and_wait().await;
+    }
+
+    /// Retry is how a retired entry comes back, and it is also the explicit retry the freeze
+    /// waits for, so reviving an actor must not hand the replacement a freeze it then waits on
+    /// for the very retry that revived it. Specified: with the host's actor retired and a
+    /// persisted freeze on its row, Retry revives the actor, which dials again, and the row is
+    /// left unfrozen.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn retry_reviving_a_retired_actor_lifts_the_persisted_freeze() {
+        let fixture = fixture(Cadence::default(), |store, transport| async move {
+            let host = store
+                .add_ssh_host("revive.example", None, None)
+                .await
+                .unwrap();
+            transport.set_script(
+                host,
+                Script {
+                    panic_on_dial: true,
+                    ..Script::default()
+                },
+            );
+        })
+        .await;
+        let host = fixture.store.list_hosts().await.unwrap()[1].id;
+        wait_until_retired(&fixture.manager, host).await;
+        let row = fixture.store.list_hosts().await.unwrap()[1].clone();
+        assert!(
+            fixture
+                .store
+                .set_sign_in_needed(host, &DialedAs::of(&row))
+                .await
+                .unwrap()
+        );
+        let dials = fixture.transport.attempts(host).len();
+
+        fixture
+            .transport
+            .edit(host, |script| script.panic_on_dial = false);
+        assert!(fixture.manager.retry_now(host).await.unwrap());
+        tokio::time::timeout(
+            Duration::from_secs(600),
+            fixture.transport.wait_for_attempts(host, dials + 1),
+        )
+        .await
+        .expect("the revived actor dials instead of restoring the freeze");
+        assert!(
+            !fixture.store.list_hosts().await.unwrap()[1].sign_in_needed,
+            "the retry lifted the persisted freeze"
+        );
+    }
+
+    /// Wait for `host`'s actor to be published as retired, bounded.
+    async fn wait_until_retired(manager: &ConnectionManager, host: HostId) {
+        tokio::time::timeout(
+            Duration::from_secs(600),
+            manager.wait_for_state(host, |state| matches!(state, HostState::Retired { .. })),
+        )
+        .await
+        .expect("the actor's supervisor must publish for it")
+        .expect("the entry is registered");
+    }
+
+    /// A retry decides to revive a dead actor before it takes the reconcile lock, so a registry
+    /// sync can respawn that actor first, from the row that still records the freeze. The
+    /// respawned actor then waits in the freeze while the retry clears it from the store; if
+    /// the retry were simply dropped there, nothing would dial and the store and actor would
+    /// disagree. Specified: with a persisted freeze and a retired actor, a registry sync
+    /// respawns an actor that restores the freeze without dialing; the revival the retry
+    /// already decided on then finds that live actor, and the retry reaches it: it dials, and
+    /// the row is unfrozen. The race is replayed in order by calling the revival directly.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn a_retry_reaches_an_actor_a_registry_sync_respawned_frozen() {
+        let fixture = fixture(Cadence::default(), |store, transport| async move {
+            let host = store
+                .add_ssh_host("respawn.example", None, None)
+                .await
+                .unwrap();
+            transport.set_script(
+                host,
+                Script {
+                    panic_on_dial: true,
+                    ..Script::default()
+                },
+            );
+        })
+        .await;
+        let host = fixture.store.list_hosts().await.unwrap()[1].id;
+        wait_until_retired(&fixture.manager, host).await;
+        let row = fixture.store.list_hosts().await.unwrap()[1].clone();
+        assert!(
+            fixture
+                .store
+                .set_sign_in_needed(host, &DialedAs::of(&row))
+                .await
+                .unwrap()
+        );
+        fixture
+            .transport
+            .edit(host, |script| script.panic_on_dial = false);
+        let dials = fixture.transport.attempts(host).len();
+
+        fixture.manager.sync_registry().await.unwrap();
+        wait_for_exact_state(&fixture.manager, host, HostState::SignInNeeded).await;
+        assert_eq!(
+            fixture.transport.attempts(host).len(),
+            dials,
+            "premise: the respawned actor restored the freeze without dialing"
+        );
+
+        assert!(fixture.manager.revive(host, Some(false)).await.unwrap());
+        tokio::time::timeout(
+            Duration::from_secs(600),
+            fixture.transport.wait_for_attempts(host, dials + 1),
+        )
+        .await
+        .expect("the forwarded retry ends the respawned actor's freeze");
+        wait_for_persisted_freeze(&fixture.store, host, false).await;
+    }
+
+    /// The column is only a mirror of the running actor's freeze, so a set column the actor is
+    /// not frozen in means a lift that never reached the store, and would freeze the host at the
+    /// next helm start although the user already retried. Specified: a connected host whose row
+    /// is marked frozen behind the actor's back has the mark cleared on the actor's next pass
+    /// (here, the one a retry starts), and that pass dials as usual.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn a_stale_persisted_freeze_is_cleared_on_the_next_pass() {
+        let fixture = fixture(Cadence::default(), |store, _transport| async move {
+            store
+                .add_ssh_host("stale.example", None, None)
+                .await
+                .unwrap();
+        })
+        .await;
+        let host = fixture.store.list_hosts().await.unwrap()[1].id;
+        tokio::time::timeout(
+            Duration::from_secs(600),
+            fixture
+                .manager
+                .wait_for_state(host, HostState::is_connected),
+        )
+        .await
+        .expect("the host connects")
+        .expect("the actor is running");
+        let row = fixture.store.list_hosts().await.unwrap()[1].clone();
+        assert!(
+            fixture
+                .store
+                .set_sign_in_needed(host, &DialedAs::of(&row))
+                .await
+                .unwrap()
+        );
+        let dials = fixture.transport.attempts(host).len();
+
+        assert!(fixture.manager.retry_now(host).await.unwrap());
+        tokio::time::timeout(
+            Duration::from_secs(600),
+            fixture.transport.wait_for_attempts(host, dials + 1),
+        )
+        .await
+        .expect("the retry's pass dials rather than freezing");
+        wait_for_persisted_freeze(&fixture.store, host, false).await;
     }
 
     /// A supervisor speaking another protocol version must land in its own
@@ -13848,7 +14325,7 @@ mod tests {
         );
 
         stage_dead(revived);
-        assert!(fixture.manager.revive(revived).await.unwrap());
+        assert!(fixture.manager.revive(revived, Some(false)).await.unwrap());
         let _ = &retained_revived;
         assert!(
             tokio::time::timeout(
@@ -14658,6 +15135,7 @@ mod tests {
             remote_state_dir: None,
             host_identity: None,
             cache_truncated: false,
+            sign_in_needed: false,
             yolo_without_asking: false,
             commands_without_asking: false,
             own_sessions_without_asking: false,
@@ -14722,6 +15200,7 @@ mod tests {
             remote_state_dir: None,
             host_identity: None,
             cache_truncated: false,
+            sign_in_needed: false,
             yolo_without_asking: false,
             commands_without_asking: false,
             own_sessions_without_asking: false,

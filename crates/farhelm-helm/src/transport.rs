@@ -1169,6 +1169,7 @@ mod tests {
             remote_state_dir: None,
             host_identity: None,
             cache_truncated: false,
+            sign_in_needed: false,
             yolo_without_asking: false,
             commands_without_asking: false,
             own_sessions_without_asking: false,

@@ -3632,8 +3632,9 @@ mod tests {
                  ALTER TABLE hosts DROP COLUMN yolo_without_asking;
                  ALTER TABLE hosts DROP COLUMN links_without_asking;
                  ALTER TABLE hosts DROP COLUMN local_links_without_asking;
-                 -- Schema 99 added each SSH host's Tailscale mode, the newest host
-                 -- column, so it comes off first.
+                 -- Schema 106 added the persisted sign-in freeze, the newest host
+                 -- column, so it comes off first; schema 99's Tailscale mode next.
+                 ALTER TABLE hosts DROP COLUMN sign_in_needed;
                  ALTER TABLE hosts DROP COLUMN tailscale;
                  -- Schemas 97 and 98 added container place claims and each
                  -- container's recorded machine and account, newer than the seal.

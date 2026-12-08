@@ -118,8 +118,7 @@ starts "Beyond R-..." adds only what the client does past that product rule.
 - R-Q7XMP: Container routes leave sign-in to the host owning the connection; an over-long or `${` socket path takes the
   unshared batch path with no sign-in, and a failure before reaching the host names the state-directory constraint.
 - R-MX1T3: The sessions actor shows the waiting stage while a sign-in question is open; cancellation, expiry or failure
-  after a question ends the attempt and freezes it until an explicit retry, and a helm restart does not lift the freeze
-  (known gap in detail).
+  after a question ends the attempt and freezes it until an explicit retry, and a helm restart does not lift the freeze.
 
 **Tailscale**
 
@@ -380,12 +379,14 @@ retry): the actor publishes the waiting stage while a question is open. Cancella
 ends the attempt and freezes it until an explicit retry or an edit of the host's connection settings (R-SKZ9H). The
 freeze outlives the running helm: a restarted helm starts such a host frozen, not trying it.
 
-Known gap: the freeze lives only in the running host actor. A restarted helm starts each host's actor active, so it
-tries the host again, and can ask again, without a retry.
-
 enforced_by:
 test:/crates/farhelm-helm/src/ssh_sign_in/tests.rs::cancellation_kills_the_owned_process_and_revokes_the_question,
-review
+test:/crates/farhelm-helm/src/manager.rs::a_restarted_helm_keeps_a_frozen_sign_in_waiting_for_retry,
+test:/crates/farhelm-helm/src/manager.rs::retry_reviving_a_retired_actor_lifts_the_persisted_freeze,
+test:/crates/farhelm-helm/src/manager.rs::a_retry_reaches_an_actor_a_registry_sync_respawned_frozen,
+test:/crates/farhelm-helm/src/manager.rs::a_stale_persisted_freeze_is_cleared_on_the_next_pass,
+test:/crates/farhelm-helm/src/store.rs::a_persisted_sign_in_freeze_survives_reopen_and_lifts_on_retry_or_edit,
+test:/crates/farhelm-helm/src/store.rs::schema_106_adds_an_unfrozen_sign_in_freeze_column, review
 
 ### R-DZNEH: The Tailscale bit travels with the destination
 

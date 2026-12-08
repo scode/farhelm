@@ -24,7 +24,8 @@ const QUESTION_LIFETIME: Duration = Duration::from_secs(120);
 /// A stopped client can leave a proxy holding stderr. Settle an immediate diagnostic without waiting on that proxy.
 const DIAGNOSTIC_SETTLE: Duration = Duration::from_millis(100);
 
-/// Failure after the user has been asked ends the retry ladder. A new sign-in starts on explicit Retry or app startup.
+/// Failure after the user has been asked ends the retry ladder. A new sign-in starts on explicit Retry or an edit of
+/// the host's connection settings; the wait survives a helm restart (R-MX1T3).
 #[derive(Debug, thiserror::Error)]
 #[error("SSH sign-in needed")]
 pub(crate) struct SignInNeeded;
