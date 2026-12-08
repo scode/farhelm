@@ -1215,11 +1215,12 @@ class ResolutionTest(unittest.TestCase):
         self.assertIn("crates/gui/src/new.rs", result.errors[0])
         self.assertIn("crates/helm/CONTRACT.md", paths_of(result))
 
-    def test_tiers_count_summaries_and_the_threshold_names_the_culprit(self):
-        """The must-read total is what an agent must read; past the threshold the tool must say who is too big.
+    def test_tiers_count_summaries_and_over_the_target_the_warning_names_the_culprit(self):
+        """The must-read total is what a reviewer must read; past one reviewer's target the tool must say who is too
+        big, and must not offer to read less: a search fallback in this warning is what made reviewers skim.
 
-        Spec: the full tier counts whole files, other spec files count only their Summary section; the warning names
-        the module contributing most and the fixed fallback.
+        Spec: the full tier counts whole files, other spec files count only their Summary section; over the target the
+        listing is sharded and a warning names the module contributing most and the largest files, with no fallback.
         """
         result = self.resolve("crates/helm/src/lib.rs")
         helm = entry(result, "crates/helm/CONTRACT.md")
@@ -1230,19 +1231,22 @@ class ResolutionTest(unittest.TestCase):
         self.assertEqual(result.warnings, [])
 
         files = base_files()
-        huge = "x" * (sf.MUST_READ_THRESHOLD_KB * sf.KB)
+        huge = "x" * (sf.SHARD_TARGET_TOKENS * sf.BYTES_PER_TOKEN)
         files["crates/proto/CONTRACT.md"] = spec("Proto", {"R-5PR0T": huge}, 'summary = "Wire."')
         mapping = mapping_of(files)
         result = sf.finish(mapping, sf.resolve(mapping, ["crates/helm/src/lib.rs"]))
-        self.assertEqual(len(result.warnings), 1)
-        self.assertIn("largest contributors: crates/helm (", result.warnings[0])
+        self.assertGreater(len(result.shards), 1, "premise: over the target, the listing is sharded")
+        size = [w for w in result.warnings if w.startswith("must-read total")]
+        self.assertEqual(len(size), 1, result.warnings)
+        self.assertIn(f"over one reviewer's target of {sf.kb(result.shard_target_bytes)}", size[0])
+        self.assertIn(f"split into {len(result.shards)} shards", size[0])
+        self.assertIn("largest contributors: crates/helm (", size[0])
         # The dependency is the oversized module; naming only its dependent would point at the wrong fix.
-        self.assertIn("largest files: crates/proto/CONTRACT.md (", result.warnings[0])
-        self.assertIn("module crates/proto)", result.warnings[0])
-        self.assertIn("1 dependencies", result.warnings[0])
-        self.assertIn("read the root files and the touched modules' own files in full, and the summaries of the "
-                      "product parts whose rules the touched files cite; search the rest by rule ID and by the "
-                      "change's concepts", result.warnings[0])
+        self.assertIn("largest files: crates/proto/CONTRACT.md (", size[0])
+        self.assertIn("module crates/proto)", size[0])
+        self.assertIn("1 dependencies", size[0])
+        for word in ("fallback", "search", "grep"):
+            self.assertNotIn(word, size[0].lower())
 
     def test_an_index_file_is_not_listed_under_details(self):
         """DETAILS lists rule sections to read on demand; a CONTRACT/index.md has none, so it must not appear there."""
@@ -1260,15 +1264,25 @@ class ResolutionTest(unittest.TestCase):
         self.assertNotIn("index.md", details)
 
     def test_human_output_shape(self):
-        """The listing agents read: tier headings, sizes, details, history and the total line."""
+        """The listing agents read: tier headings, sizes, details, history and the total line.
+
+        Spec: every must-read heading says "in full" (summaries included: the whole `## Summary` section), DETAILS asks
+        for the detail of every rule the change plausibly touches, and nothing invites a search instead of reading
+        (a listing that did, with "grep the rule ID", is what reviewers skimmed by); the total names one reviewer's
+        target; a listing within it has no SHARDS block.
+        """
         out = io.StringIO()
         sf.render(self.resolve("crates/helm/src/lib.rs"), out)
         text = out.getvalue()
         self.assertTrue(text.startswith("spec-for: 1 path -> modules crates/helm\n"), text)
-        for heading in ("MUST READ IN FULL", "MUST READ: SUMMARIES", "DETAILS:", "HISTORY:", "TOTAL MUST-READ SPECS",
-                        "applies to this total only", "TOTAL NESTED LEGACY SPECS", "TOTAL PROCESS", "TOTAL ALL-IN"):
+        for heading in ("\nMUST READ IN FULL ", "MUST READ IN FULL: SUMMARIES (the whole `## Summary` section of each)",
+                        "DETAILS: read the detail section of every rule your change plausibly touches", "HISTORY:",
+                        "TOTAL MUST-READ SPECS", "(one reviewer's target, 390.6 KB (about 100,000 tokens), applies to "
+                        "this total only)", "TOTAL NESTED LEGACY SPECS", "TOTAL PROCESS", "TOTAL ALL-IN"):
             self.assertIn(heading, text)
         self.assertRegex(text, r"crates/helm/CONTRACT.md +owner +\d+\.\d KB of \d+\.\d KB")
+        self.assertNotIn("grep", text)
+        self.assertNotIn("SHARDS", text)
 
     def test_the_listing_shows_every_reason_for_a_file(self):
         """A file listed as an owner and as a trigger target binds the change both ways; showing only the first
@@ -1389,14 +1403,15 @@ class ResolutionTest(unittest.TestCase):
         self.assertRegex(text, r"\.agents/validation\.md +process instructions for scripts/")
         self.assertIn(f"TOTAL PROCESS {sf.kb(result.tier_bytes(sf.PROCESS))}", text)
 
-    def test_totals_are_split_and_the_threshold_counts_specs_only(self):
+    def test_totals_are_split_and_the_shard_target_counts_specs_only(self):
         """Legacy specs and instruction files are read whole but are not the module tree's to shrink.
 
         Spec: the spec must-read total (root files in full plus summaries), the legacy total and the
-        PROCESS total are separate, the all-in total is their sum, and only the spec total meets the threshold.
+        PROCESS total are separate, the all-in total is their sum, and only the spec total meets the shard target.
         """
         files = base_files()
-        files["crates/terminal-host/SPEC.md"] = "# Terminal host\n\n" + "t" * (sf.MUST_READ_THRESHOLD_KB * sf.KB)
+        target = sf.SHARD_TARGET_TOKENS * sf.BYTES_PER_TOKEN
+        files["crates/terminal-host/SPEC.md"] = "# Terminal host\n\n" + "t" * target
         mapping = mapping_of(files)
         result = sf.finish(mapping, sf.resolve(mapping, ["crates/terminal-host/src/lib.rs", "scripts/x.py"]))
         legacy = entry(result, "crates/terminal-host/SPEC.md")
@@ -1404,12 +1419,13 @@ class ResolutionTest(unittest.TestCase):
         self.assertEqual((legacy.tier, process.tier), (sf.LEGACY, sf.PROCESS))
         self.assertEqual(result.tier_bytes(sf.LEGACY), legacy.bytes)
         self.assertEqual(result.tier_bytes(sf.PROCESS), process.bytes)
-        self.assertLess(result.must_read_bytes(), sf.MUST_READ_THRESHOLD_KB * sf.KB)
+        self.assertLess(result.must_read_bytes(), target)
         self.assertEqual(result.all_in_bytes(), result.must_read_bytes() + legacy.bytes + process.bytes)
-        self.assertEqual(result.warnings, [], "a huge legacy spec alone must not trip the spec threshold")
+        self.assertEqual(result.warnings, [], "a huge legacy spec alone must not trip the shard target")
+        self.assertEqual(len(result.shards), 1, "nor split the listing")
         data = sf.resolution_json(result)
         self.assertEqual(
-            (data["legacy_bytes"], data["process_bytes"], data["all_in_bytes"], data["threshold_applies_to"]),
+            (data["legacy_bytes"], data["process_bytes"], data["all_in_bytes"], data["shard_target_applies_to"]),
             (legacy.bytes, process.bytes, result.all_in_bytes(), "must_read_bytes"),
         )
         out = io.StringIO()
@@ -1733,8 +1749,485 @@ class PartAndMapTest(unittest.TestCase):
         self.assertEqual(set(first), {"path", "reason", "tier", "bytes", "summary_bytes", "mapping", "also_reasons"})
         self.assertEqual(first["tier"], "full")
         self.assertEqual(data["errors"], [])
+        self.assertEqual(data["every_shard"], ["INTERNALS.md", "CONTRACT/global.md"])
+        self.assertEqual(data["shard_target_tokens"], sf.SHARD_TARGET_TOKENS)
+        shard_keys = {"number", "bytes", "legacy_bytes", "over_target", "concerns", "paths"}
+        self.assertEqual(set(data["shards"][0]), shard_keys)
+        self.assertIsNone(data["shard"])
         code, out, _ = repo.cli("--json", "--part", "sessions")
         self.assertEqual(json.loads(out)["modules"], ["crates/helm"])
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Sharding
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+def sharding_files() -> dict[str, str]:
+    """`base_files` with summaries large enough to shard on a small target.
+
+    The helm area (the helm, its child module `crates/helm/store` and part `sessions`, which only the helm implements)
+    is the largest concern, and is split into its components when it does not fit one shard. Part `alerts` (gui and
+    ntfy) and the SHARED bundle (helm and gui) are tied between two areas, which the name that sorts first breaks.
+    """
+    files = base_files()
+    files["crates/helm/CONTRACT.md"] = files["crates/helm/CONTRACT.md"].replace("The helm owns sessions.", "h" * 3000)
+    files["crates/helm/store/CONTRACT.md"] = spec("Store", {"R-B5T0R": "s" * 3000}, 'summary = "Store."')
+    files["crates/gui/CONTRACT.md"] = files["crates/gui/CONTRACT.md"].replace("One window per helm.", "g" * 2000)
+    files["CONTRACT/alerts.md"] = spec("Alerts", {"R-2A1RT": "a" * 1500})
+    files["CONTRACT/sessions.md"] = spec("Sessions", {"R-1SE55": "r" * 1000})
+    return files
+
+
+SHARDING_PATHS = ["crates/helm/src/lib.rs", "crates/helm/store/db.rs", "crates/gui/src/main.rs"]
+
+
+class ShardingTest(unittest.TestCase):
+    """Splitting a must-read set too large for one reviewer ("Sharding" in the module docstring).
+
+    Past a size threshold the old listing told reviewers to fall back to searching the rest, and in a 2026-12-08
+    experiment reviewers under that fallback read only a third to two thirds of the listed text. The maintainer replaced
+    the fallback with sharding: several reviewers of about 100,000 tokens each, each reading the root files and one
+    coherent share in full. These tests pin that the shares cover everything exactly once, never cut a concern, and keep
+    related rules together.
+    """
+
+    def setUp(self):
+        self.mapping = mapping_of(sharding_files())
+        listing = sf.resolve(self.mapping, SHARDING_PATHS)
+        self.root_bytes = sum(e.bytes for e in listing.entries if e.tier == sf.FULL)
+
+    def shard(self, capacity: int | None = None, paths=SHARDING_PATHS):
+        """Resolve and shard with room for `capacity` bytes besides the root files (the default target if None)."""
+        tokens = sf.SHARD_TARGET_TOKENS if capacity is None else (self.root_bytes + capacity) // sf.BYTES_PER_TOKEN
+        return sf.finish(self.mapping, sf.resolve(self.mapping, list(paths)), tokens)
+
+    @staticmethod
+    def shard_of(result, path):
+        return next(s.number for s in result.shards if path in s.paths)
+
+    def test_within_the_target_everything_is_one_shard(self):
+        """A listing one reviewer can read is not split, and nothing is said about size.
+
+        Spec: one shard holding every summary, never over the target; no size warning; the human listing has no SHARDS
+        block; JSON still carries the one shard and the root files read with it.
+        """
+        result = self.shard()
+        self.assertEqual(len(result.shards), 1)
+        self.assertEqual(result.shards[0].paths, sorted(paths_of(result, sf.SUMMARY)))
+        self.assertEqual(result.shards[0].bytes, result.must_read_bytes())
+        self.assertFalse(result.shards[0].over_target)
+        self.assertEqual(result.warnings, [])
+        out = io.StringIO()
+        sf.render(result, out)
+        self.assertNotIn("SHARDS", out.getvalue())
+        data = sf.resolution_json(result)
+        self.assertEqual(len(data["shards"]), 1)
+        self.assertEqual(data["every_shard"], ["INTERNALS.md", "CONTRACT/global.md"])
+        self.assertEqual(data["shard_target_bytes"], sf.SHARD_TARGET_TOKENS * sf.BYTES_PER_TOKEN)
+        self.assertEqual(data["shard_target_tokens"], sf.SHARD_TARGET_TOKENS)
+        self.assertIsNone(data["shard"])
+
+    def test_shards_cover_every_summary_once_and_stay_within_the_target(self):
+        """A file in no shard is a rule nobody reads; a file in two is read twice and judged twice.
+
+        Spec: over the target, every summary and nested legacy spec is in exactly one shard; root files, process
+        instructions and history are in none (the root files go with every shard); no shard of several concerns
+        exceeds the target, and each shard's size counts the root files. The terminal host's path routes its nested
+        legacy spec, so the legacy half of this is exercised, not vacuous.
+        """
+        result = self.shard(capacity=4500, paths=[*SHARDING_PATHS, "crates/terminal-host/src/lib.rs"])
+        self.assertGreater(len(result.shards), 1, "premise: the listing does not fit one shard")
+        self.assertEqual(paths_of(result, sf.LEGACY), ["crates/terminal-host/SPEC.md"], "premise: a legacy spec")
+        listed = [p for s in result.shards for p in s.paths]
+        self.assertEqual(sorted(listed), sorted(paths_of(result, sf.SUMMARY) + paths_of(result, sf.LEGACY)))
+        self.assertEqual(len(listed), len(set(listed)))
+        for path in paths_of(result, sf.FULL) + paths_of(result, sf.HISTORY):
+            self.assertNotIn(path, listed)
+        for shard in result.shards:
+            self.assertFalse(shard.over_target)
+            self.assertLessEqual(shard.bytes, result.shard_target_bytes)
+            sizes = sum(entry(result, p).must_read_bytes() for p in shard.paths)
+            self.assertEqual(shard.bytes, self.root_bytes + sizes)
+
+    def test_a_concern_is_never_cut_and_related_rules_stay_together(self):
+        """Cutting at the byte limit would hand a reviewer an arbitrary slice; the maintainer asked for coherent
+        buckets in which one functional concern always lands in a single shard.
+
+        Spec: a module's CONTRACT and INTERNALS share a shard; a part goes with the area that implements most of it
+        (`sessions`, implemented only by the helm, with the helm), and a tie goes to the area that sorts first (part
+        `alerts`, gui and ntfy, and the SHARED bundle, helm and gui, both to `crates/gui`); an area too large for one
+        shard splits into its components (`crates/helm/store` apart from `crates/helm`), each still whole.
+        """
+        implementers = sorted(m.path for m in self.mapping.modules.values() if "alerts" in m.implements)
+        self.assertEqual(implementers, ["crates/gui", "crates/ntfy"], "premise: part alerts is a tie of two areas")
+        result = self.shard(capacity=4500)
+        concerns = {name for s in result.shards for name, _ in s.concerns}
+        self.assertIn("crates/helm", concerns)
+        self.assertIn("crates/helm/store", concerns, "the helm area was split into its components")
+
+        def shard_of(path: str) -> int:
+            return self.shard_of(result, path)
+
+        self.assertEqual(shard_of("crates/helm/CONTRACT.md"), shard_of("crates/helm/INTERNALS.md"))
+        self.assertEqual(shard_of("crates/helm/store/CONTRACT.md"), shard_of("crates/helm/store/INTERNALS.md"))
+        self.assertEqual(shard_of("CONTRACT/sessions.md"), shard_of("crates/helm/CONTRACT.md"))
+        self.assertEqual(shard_of("CONTRACT/alerts.md"), shard_of("crates/gui/CONTRACT.md"))
+        self.assertEqual(shard_of("SHARED/bundle.md"), shard_of("crates/gui/CONTRACT.md"))
+        # With room for the whole area, it is not split.
+        whole = self.shard(capacity=8000)
+        self.assertNotIn("crates/helm/store", {name for s in whole.shards for name, _ in s.concerns})
+        self.assertEqual(self.shard_of(whole, "crates/helm/store/CONTRACT.md"),
+                         self.shard_of(whole, "crates/helm/CONTRACT.md"))
+
+    def test_a_files_area_depends_on_the_tree_not_on_the_listing(self):
+        """A rule that moved between areas depending on which change routed it would make shard reviews hard to
+        compare, and its placement would look arbitrary.
+
+        Spec: part `alerts` belongs to the area `crates/gui`, by its implementers across the whole tree, even when only
+        ntfy routed it; a file the head mapping does not know (a deleted module's CONTRACT, from a diff's base) belongs
+        with the nearest module the head mapping has. Only the area is fixed by the tree: which piece of a split area
+        a file lands in depends on how much of the area the listing holds.
+        """
+        result = self.shard(paths=["crates/ntfy/CONTRACT.md"])
+        self.assertEqual(paths_of(result, sf.SUMMARY),
+                         ["crates/ntfy/CONTRACT.md", "crates/ntfy/INTERNALS.md", "CONTRACT/alerts.md"],
+                         "premise: only ntfy and the part are routed, not the gui")
+        alerts = entry(result, "CONTRACT/alerts.md").must_read_bytes()
+        self.assertIn(("crates/gui", alerts), result.shards[0].concerns)
+        gone = sf.Entry("crates/helm/old/CONTRACT.md", "owner", sf.SUMMARY, 10, 5, mapping="base")
+        self.assertEqual(sf.file_anchors(self.mapping, sf.shard_anchors(self.mapping), gone), ["crates/helm"])
+
+    def test_a_concern_larger_than_the_target_is_a_shard_of_its_own_and_reported(self):
+        """One module whose summaries alone exceed a reviewer's budget cannot be split without cutting a concern;
+        the tool must still give it a reviewer and say that its size is the problem.
+
+        Spec: such a concern is a shard of its own, marked over the target, and a warning names the shard, its
+        concern and that it is read whole.
+        """
+        files = sharding_files()
+        files["crates/gui/CONTRACT.md"] = files["crates/gui/CONTRACT.md"].replace("g" * 2000, "g" * 20000)
+        self.mapping = mapping_of(files)
+        result = self.shard(capacity=4500)
+        over = [s for s in result.shards if s.over_target]
+        self.assertEqual([s.concerns[0][0] for s in over], ["crates/gui"])
+        self.assertEqual(len(over[0].concerns), 1, "nothing else is packed into an oversized shard")
+        warning = next(w for w in result.warnings if w.startswith(f"shard {over[0].number} "))
+        self.assertIn("its one concern, crates/gui (", warning)
+        self.assertIn("is never split, so its reviewer reads all of it", warning)
+
+    def test_the_human_listing_names_the_shards(self):
+        """The caller fans out from the listing, so it must say how many reviewers, what each covers and how to get
+        one reviewer's list.
+
+        Spec: a SHARDS block after the totals, one line per shard with its size, then its concerns with their sizes,
+        and the `--shard N` hint.
+        """
+        result = self.shard(capacity=4500)
+        out = io.StringIO()
+        sf.render(result, out)
+        text = out.getvalue()
+        self.assertIn(f"SHARDS: over one reviewer's target, so {len(result.shards)} reviewers each read the root "
+                      "files and one shard's files in full; add `--shard N` to this command", text)
+        self.assertGreater(text.index("SHARDS:"), text.index("TOTAL ALL-IN"))
+        for shard in result.shards:
+            self.assertIn(f"\n  shard {shard.number}: {sf.kb(shard.bytes)} with the root files", text)
+            for name, size in shard.concerns:
+                self.assertRegex(text, rf"\n    {re.escape(name)} +{re.escape(sf.kb(size))}\n")
+
+    def test_one_shards_reading_list_from_the_command_line(self):
+        """Each reviewer runs its own routing command, so one shard's list must come from the tool, not be pasted.
+
+        Spec: `--shard N` keeps the root files, shard N's files and the unsharded entries, drops the other shards'
+        files, and says which shard it is; JSON gives `shard` and the same entries; a shard number the listing does not
+        have, `--shard` with `--map`, and a target below one token are usage errors.
+        """
+        repo = GitRepo(self)
+        repo.write(sharding_files())
+        tokens = str((self.root_bytes + 4500) // sf.BYTES_PER_TOKEN)
+        code, out, err = repo.cli("--shard-target", tokens, *SHARDING_PATHS)
+        self.assertEqual(code, 0, err)
+        self.assertIn("SHARDS:", out)
+        code, out, err = repo.cli("--json", "--shard-target", tokens, *SHARDING_PATHS)
+        whole = json.loads(out)
+        self.assertGreater(len(whole["shards"]), 1, "premise")
+        second = whole["shards"][1]
+        code, out, err = repo.cli("--json", "--shard-target", tokens, "--shard", "2", *SHARDING_PATHS)
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertEqual(data["shard"], 2)
+        others = {p for s in whole["shards"] if s["number"] != 2 for p in s["paths"]}
+        expected = [e["path"] for e in whole["entries"] if e["path"] not in others]
+        self.assertEqual([e["path"] for e in data["entries"]], expected)
+        self.assertEqual(sorted(e["path"] for e in data["entries"] if e["tier"] == "summary"), second["paths"])
+        self.assertTrue({"INTERNALS.md", "CONTRACT/global.md", "spec-lore/HISTORY.md"} <= set(expected))
+        code, out, err = repo.cli("--shard-target", tokens, "--shard", "2", *SHARDING_PATHS)
+        self.assertEqual(code, 0, err)
+        names = ", ".join(c["name"] for c in second["concerns"])
+        self.assertIn(f"SHARD 2 of {len(whole['shards'])} (concerns: {names}): the root files and this shard's files",
+                      out)
+        self.assertNotIn("SHARDS:", out)
+        for path in others:
+            self.assertNotIn(path, out)
+        code, _, err = repo.cli("--shard-target", tokens, "--shard", "9", *SHARDING_PATHS)
+        self.assertEqual(code, 2)
+        self.assertIn(f"--shard 9: this listing has {len(whole['shards'])} shard(s)", err)
+        self.assertEqual(repo.cli("--map", "--shard", "1")[0], 2)
+        self.assertEqual(repo.cli("--shard-target", "0", *SHARDING_PATHS)[0], 2)
+
+    def test_the_same_paths_in_any_order_shard_the_same_way(self):
+        """Reviewers are told which shard they cover by number; if the shards changed with the order the paths were
+        given in, a rerun of the same review (or a caller and its reviewers running the command separately) could
+        hand two reviewers the same rules and nobody the rest.
+
+        Spec: the same set of paths, in any order, gives the same shards: the same concerns in the same order and the
+        same files in each shard, in the same order, so the JSON `shards` are byte for byte the same.
+        """
+        def layout(paths):
+            return json.dumps(sf.resolution_json(self.shard(capacity=4500, paths=paths))["shards"])
+
+        paths = [*SHARDING_PATHS, "crates/terminal-host/src/lib.rs", "crates/ntfy/CONTRACT.md"]
+        expected = layout(paths)
+        self.assertGreater(len(json.loads(expected)), 1, "premise: the listing is sharded")
+        self.assertEqual(layout(list(reversed(paths))), expected)
+        self.assertEqual(layout(paths[2:] + paths[:2]), expected)
+
+    def test_a_split_areas_pieces_are_packed_one_after_another(self):
+        """Sorting the pieces of a split area only by size scattered them among other areas' concerns, so the
+        helm's rules on the real tree reached three reviewers instead of two.
+
+        Spec: concerns are packed areas largest first (by everything of the area the listing holds), an area's pieces
+        one after another, largest first; so here the helm's two pieces fill shards 1 and 2, and the gui, a smaller
+        area whose single concern is larger than the helm's smaller piece, comes after them.
+        """
+        result = self.shard(capacity=4500)
+        sizes = {name: size for s in result.shards for name, size in s.concerns}
+        self.assertGreater(sizes["crates/gui"], sizes["crates/helm/store"], "premise: size alone would put gui first")
+        placed = ("crates/helm/CONTRACT.md", "crates/helm/store/CONTRACT.md", "crates/gui/CONTRACT.md")
+        self.assertEqual([self.shard_of(result, p) for p in placed], [1, 2, 3])
+
+    def test_a_split_areas_pieces_fill_consecutive_shards_and_whole_areas_fill_gaps(self):
+        """Plain first-fit let a split area's small pieces drop back into any earlier shard with a gap, so on the real
+        tree, at a small target, one GUI change's rules reached all four reviewers when two would do.
+
+        Spec: with two split areas (the helm: `crates/helm` and `crates/helm/store`; the gui: `crates/gui` and its
+        focus module), a piece goes only into a shard already holding its area or the newest shard, else a new one:
+        the focus piece opens shard 4 rather than joining the store's shard 2, which has room for it, so the gui's
+        pieces fill shards 3 and 4. A whole area (proto) still goes into the first shard with room.
+        """
+        files = sharding_files()
+        files["crates/gui/src/focus/CONTRACT.md"] = files["crates/gui/src/focus/CONTRACT.md"].replace(
+            "No rules yet.", "- R-F0CU5: " + "f" * 1300)
+        self.mapping = mapping_of(files)
+        result = self.shard(capacity=4500, paths=[*SHARDING_PATHS, "crates/gui/src/focus/ring.rs",
+                                                  "crates/proto/src/lib.rs"])
+        concerns = {name: size for s in result.shards for name, size in s.concerns}
+        self.assertTrue({"crates/helm/store", "crates/gui/src/focus"} <= set(concerns), "premise: both areas split")
+        self.assertEqual(paths_of(result, sf.LEGACY), [], "premise: spec bytes are the packing sizes here")
+        store = next(s for s in result.shards if "crates/helm/store/CONTRACT.md" in s.paths)
+        self.assertLessEqual(store.bytes - self.root_bytes + concerns["crates/gui/src/focus"],
+                             result.shard_target_bytes - self.root_bytes, "premise: first-fit would use the gap")
+        placed = ("crates/helm/CONTRACT.md", "crates/helm/store/CONTRACT.md", "crates/gui/CONTRACT.md",
+                  "crates/gui/src/focus/CONTRACT.md", "crates/proto/CONTRACT.md")
+        self.assertEqual([self.shard_of(result, p) for p in placed], [1, 2, 3, 4, 1])
+
+    def test_a_split_areas_piece_may_join_its_areas_shards_or_the_newest(self):
+        """The rule for placing a split area's piece has two allowances, and each keeps reviewers' shares compact: a
+        piece may go back into any shard its area already has, and a new area's first piece may join the previous
+        area's last shard instead of opening another.
+
+        Spec: the helm splits into `crates/helm` (shard 1), `crates/helm/store` (too large for shard 1's gap, so shard
+        2) and a small `crates/helm/cache`, which goes back into shard 1, the first of its area's shards with room,
+        though shard 2 is newer and has room too. The gui then splits; its first piece, `crates/gui`, joins shard 2,
+        the newest, which holds no gui yet, and its focus piece, too large for shard 2, opens shard 3.
+        """
+        files = sharding_files()
+        files["crates/helm/store/CONTRACT.md"] = spec("Store", {"R-B5T0R": "s" * 1000}, 'summary = "Store."')
+        files["crates/helm/cache/CONTRACT.md"] = spec("Cache", {"R-CAC4E": "c" * 250}, 'summary = "Cache."')
+        files["crates/helm/cache/INTERNALS.md"] = spec("Cache internals")
+        files["crates/helm/cache/lru.rs"] = "// lru\n"
+        files["crates/gui/CONTRACT.md"] = files["crates/gui/CONTRACT.md"].replace("g" * 2000, "g" * 1500)
+        files["crates/gui/src/focus/CONTRACT.md"] = files["crates/gui/src/focus/CONTRACT.md"].replace(
+            "No rules yet.", "- R-F0CU5: " + "f" * 1500)
+        self.mapping = mapping_of(files)
+        result = self.shard(capacity=4500, paths=[*SHARDING_PATHS, "crates/helm/cache/lru.rs",
+                                                  "crates/gui/src/focus/ring.rs"])
+        concerns = {name for s in result.shards for name, _ in s.concerns}
+        self.assertTrue({"crates/helm/cache", "crates/gui/src/focus"} <= concerns, "premise: both areas split")
+        self.assertEqual(paths_of(result, sf.LEGACY), [], "premise: spec bytes are the packing sizes here")
+        placed = ("crates/helm/CONTRACT.md", "crates/helm/store/CONTRACT.md", "crates/helm/cache/CONTRACT.md",
+                  "crates/gui/CONTRACT.md", "crates/gui/src/focus/CONTRACT.md")
+        self.assertEqual([self.shard_of(result, p) for p in placed], [1, 2, 1, 2, 3])
+
+    def test_packing_leaves_room_for_nested_legacy_specs(self):
+        """A shard's reviewer reads its nested legacy specs whole; packed as if they were free, the terminal host's
+        legacy spec (about 41 KB on the real tree) would ride on top of an already full shard.
+
+        Spec: once a listing shards, packing counts each concern's nested legacy specs, so no shard of several concerns
+        holds more than the target in summaries and legacy specs together; whether to shard still counts summaries
+        only (`test_totals_are_split_and_the_shard_target_counts_specs_only`).
+        """
+        files = sharding_files()
+        files["crates/terminal-host/SPEC.md"] = "# Terminal host spec\n\n" + "t" * 4000 + "\n"
+        self.mapping = mapping_of(files)
+        result = self.shard(capacity=4500, paths=[*SHARDING_PATHS, "crates/terminal-host/src/lib.rs"])
+        holding = [s for s in result.shards if "crates/terminal-host/SPEC.md" in s.paths]
+        self.assertEqual(len(holding), 1)
+        self.assertGreater(holding[0].legacy_bytes, 4000, "premise: the legacy spec is most of a shard's room")
+        for shard in result.shards:
+            if len(shard.concerns) > 1:
+                self.assertLessEqual(shard.bytes + shard.legacy_bytes, result.shard_target_bytes, shard)
+
+    def test_an_area_splits_recursively_until_its_pieces_fit(self):
+        """A component that is itself too large after one split must split again, or a reviewer gets more than its
+        budget when a smaller coherent piece was available.
+
+        Spec: when a piece of a split area still exceeds the capacity, it splits into the components below it in turn
+        (`crates/helm/store/blob` apart from `crates/helm/store`), and each final piece keeps its module's CONTRACT and
+        INTERNALS together.
+        """
+        files = sharding_files()
+        files["crates/helm/store/blob/CONTRACT.md"] = spec("Blob", {"R-B10B1": "b" * 3000}, 'summary = "Blob."')
+        files["crates/helm/store/blob/INTERNALS.md"] = spec("Blob internals", {"R-B10B2": "Blobs are immutable."})
+        files["crates/helm/store/blob/put.rs"] = "// put\n"
+        self.mapping = mapping_of(files)
+        result = self.shard(capacity=4500, paths=[*SHARDING_PATHS, "crates/helm/store/blob/put.rs"])
+        concerns = {name for s in result.shards for name, _ in s.concerns}
+        self.assertTrue({"crates/helm", "crates/helm/store", "crates/helm/store/blob"} <= concerns, concerns)
+        self.assertEqual(self.shard_of(result, "crates/helm/store/blob/CONTRACT.md"),
+                         self.shard_of(result, "crates/helm/store/blob/INTERNALS.md"))
+        self.assertFalse(any(s.over_target for s in result.shards))
+
+    def test_a_file_no_module_anchors_is_a_concern_named_by_its_path(self):
+        """A product part nobody implements (or a base-only root file) has no area to join; it must still reach
+        exactly one reviewer rather than none.
+
+        Spec: such a file is a concern of its own, named by its path, packed like any other concern into one shard.
+        """
+        files = sharding_files()
+        files["CONTRACT/orphan.md"] = spec("Orphan", {"R-0RPH1": "o" * 1200})
+        files["CONTRACT/index.md"] = files["CONTRACT/index.md"].replace(
+            'open = ["crates/proto", "sessions"]', 'open = ["crates/proto", "sessions", "orphan"]')
+        self.mapping = mapping_of(files)
+        self.assertFalse(any("orphan" in m.implements for m in self.mapping.modules.values()), "premise")
+        result = self.shard(capacity=4500, paths=[*SHARDING_PATHS, "crates/proto/src/lib.rs"])
+        self.assertIn("CONTRACT/orphan.md", paths_of(result, sf.SUMMARY), "premise: the trigger routes the part")
+        self.assertGreater(len(result.shards), 1, "premise: the listing is sharded")
+        holding = [s for s in result.shards if "CONTRACT/orphan.md" in s.paths]
+        self.assertEqual(len(holding), 1)
+        size = entry(result, "CONTRACT/orphan.md").must_read_bytes()
+        self.assertIn(("CONTRACT/orphan.md", size), holding[0].concerns)
+
+    def test_a_grouping_module_travels_with_its_main_child_area(self):
+        """A module that only groups others (like `crates/gui` over the GUI's crates) holds a few general rules about
+        them; as an area of its own it was packed into whichever shard had room, away from the code it describes.
+
+        Spec: a module that implements nothing and has no implementing module above it joins the child area holding
+        most of the modules below it (`apps/viewer`, with two child modules, over `apps/cli`), so its files share that
+        area's concern, and so its shard, when the area is not split; it is never a concern of its own.
+        """
+        files = sharding_files()
+        files.update({
+            "CONTRACT/viewing.md": spec("Viewing", {"R-V1EW0": "Views refresh."}),
+            "CONTRACT/commands.md": spec("Commands", {"R-C0MD0": "Commands are scriptable."}),
+            "apps/CONTRACT.md": spec("Apps", {"R-APPS1": "Apps share one config."}, 'summary = "Apps."'),
+            "apps/INTERNALS.md": spec("Apps internals"),
+            "apps/config.rs": "// config\n",
+            "apps/viewer/CONTRACT.md": spec(
+                "Viewer", {"R-V1EW1": "v" * 3000}, 'summary = "Viewer."\nimplements = ["viewing"]'),
+            "apps/viewer/INTERNALS.md": spec("Viewer internals"),
+            "apps/viewer/view.rs": "// view\n",
+            "apps/viewer/a/CONTRACT.md": spec("A", None, 'summary = "A."'),
+            "apps/viewer/a/INTERNALS.md": spec("A internals"),
+            "apps/viewer/b/CONTRACT.md": spec("B", None, 'summary = "B."'),
+            "apps/viewer/b/INTERNALS.md": spec("B internals"),
+            "apps/cli/CONTRACT.md": spec("Cli", {"R-C11A1": "c" * 3000}, 'summary = "Cli."\nimplements = ["commands"]'),
+            "apps/cli/INTERNALS.md": spec("Cli internals"),
+            "apps/cli/main.rs": "// cli\n",
+        })
+        self.mapping = mapping_of(files)
+        self.assertEqual(sf.module_area(self.mapping, "apps"), "apps", "premise: by area alone, apps stands apart")
+        result = self.shard(capacity=4500, paths=["apps/config.rs", "apps/viewer/view.rs", "apps/cli/main.rs"])
+        self.assertGreater(len(result.shards), 1, "premise: the listing is sharded")
+        concerns = {name for s in result.shards for name, _ in s.concerns}
+        self.assertNotIn("apps", concerns)
+        self.assertEqual(self.shard_of(result, "apps/CONTRACT.md"), self.shard_of(result, "apps/viewer/CONTRACT.md"))
+        self.assertNotEqual(self.shard_of(result, "apps/CONTRACT.md"), self.shard_of(result, "apps/cli/CONTRACT.md"))
+
+    def test_a_single_concern_over_the_target_is_one_shard_marked_over(self):
+        """A listing of one concern too large to split cannot be sharded, and the tool must still say that its one
+        reviewer reads more than the target, rather than reporting a split into one shard.
+
+        Spec: the listing is one shard, marked over the target; the size warning says it is a single concern read by
+        one reviewer, not a split; the shard's own warning names its concern.
+        """
+        files = sharding_files()
+        files["crates/gui/CONTRACT.md"] = files["crates/gui/CONTRACT.md"].replace("g" * 2000, "g" * 20000)
+        self.mapping = mapping_of(files)
+        result = self.shard(capacity=4500, paths=["crates/gui/src/main.rs"])
+        self.assertEqual([[name for name, _ in s.concerns] for s in result.shards], [["crates/gui"]], "premise")
+        self.assertTrue(result.shards[0].over_target)
+        size = next(w for w in result.warnings if w.startswith("must-read total"))
+        self.assertIn("but it is a single concern, which is never split, so one reviewer reads all of it", size)
+        self.assertNotIn("split into", size)
+        self.assertTrue(any(w.startswith("shard 1 ") and "its one concern, crates/gui (" in w for w in result.warnings))
+
+    def test_a_target_with_no_room_beside_the_root_files_is_a_usage_error(self):
+        """With a target below the root files, every shard is over before it holds a rule, and the old result (one
+        shard per concern, each marked over) hid the cause.
+
+        Spec: when a listing over the target leaves no room beside the root files, the run fails with exit status 2
+        and a message naming the root files' size and `--shard-target`.
+        """
+        repo = GitRepo(self)
+        repo.write(sharding_files())
+        tokens = str(self.root_bytes // sf.BYTES_PER_TOKEN)
+        code, _, err = repo.cli("--shard-target", tokens, *SHARDING_PATHS)
+        self.assertEqual(code, 2)
+        self.assertIn("leaves no room beside the root files every shard reads", err)
+        self.assertIn("give a larger --shard-target", err)
+
+    def test_shard_options_are_refused_without_a_reading_list_even_at_the_default(self):
+        """`--shard-target` means nothing for `--map` or `--old`; accepting it there only when it happened to equal
+        the default would make the refusal depend on the number.
+
+        Spec: `--shard-target` with `--map` is a usage error whatever its value, the default included.
+        """
+        repo = GitRepo(self)
+        repo.write(sharding_files())
+        code, _, err = repo.cli("--map", "--shard-target", str(sf.SHARD_TARGET_TOKENS))
+        self.assertEqual(code, 2)
+        self.assertIn("--shard and --shard-target apply to a reading list", err)
+
+    def test_a_diffs_listing_shards_and_gives_one_shards_list(self):
+        """The executor and the landing monitor route a diff, not paths, so `--shard` must work on `--diff` too, with
+        the shards computed after the base and head listings are merged.
+
+        Spec: `--diff BASE..HEAD` over the target is sharded; `--shard N` added keeps the root files and shard N's
+        files, drops every other shard's, and names the shard.
+        """
+        repo = GitRepo(self)
+        files = sharding_files()
+        repo.write(files)
+        base = repo.commit("base")
+        repo.write({path: files[path] + "// changed\n" for path in SHARDING_PATHS})
+        head = repo.commit("head")
+        tokens = str((self.root_bytes + 4500) // sf.BYTES_PER_TOKEN)
+        code, out, err = repo.cli("--json", "--shard-target", tokens, "--diff", f"{base}..{head}")
+        self.assertEqual(code, 0, err)
+        whole = json.loads(out)
+        self.assertEqual(sorted(whole["paths"]), sorted(SHARDING_PATHS), "premise: the diff routes the three paths")
+        self.assertGreater(len(whole["shards"]), 1, "premise: the diff's listing is sharded")
+        code, out, err = repo.cli("--json", "--shard-target", tokens, "--shard", "2", "--diff", f"{base}..{head}")
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertEqual(data["shard"], 2)
+        others = {p for s in whole["shards"] if s["number"] != 2 for p in s["paths"]}
+        self.assertEqual([e["path"] for e in data["entries"]],
+                         [e["path"] for e in whole["entries"] if e["path"] not in others])
+        code, out, err = repo.cli("--shard-target", tokens, "--shard", "2", "--diff", f"{base}..{head}")
+        self.assertEqual(code, 0, err)
+        self.assertIn(f"SHARD 2 of {len(whole['shards'])} (concerns: ", out)
 
 
 # ---------------------------------------------------------------------------------------------------------------------

@@ -138,7 +138,8 @@ that changes GitHub. A failed `path` or `push` stops the flow before that step, 
    limitation the entry does not mention), the fragment's context paragraphs say how, so the release agent can flag the
    entry (`releasing/.agents/changelog.md`, "Plans' release notes"). Never edit the section itself. Every PR that edits
    a spec file (a module's CONTRACT or INTERNALS, a product part, a `SHARED/` contract, a manifest) gets the
-   spec-compliance review (`.agents/spec-compliance-review.md`) before the push that first carries the edit, given the
+   spec-compliance review (`.agents/spec-compliance-review.md`, one per shard when the routing is split, each told
+   whether it is the lead, as its "Fan-out over shards" says) before the push that first carries the edit, given the
    diff inputs that file's "Inputs" section names: the PR's base and head as git commit ids, the goal file with its
    `## Decisions`, and its `## Spec compliance` section. That holds for every plan, including one whose goal file
    predates the review or does not mention it. An incomplete outcome is not a pass: supply or fix what it names and run
@@ -160,14 +161,15 @@ that changes GitHub. A failed `path` or `push` stops the flow before that step, 
     it.
 11. Finishing: when the done criterion holds, rebase the stack onto `main@origin` as a careful rebase if main has moved
     in a way that touches it, so the report describes what would actually land. Then have the spec-compliance review run
-    on the whole stack, from its base on `main@origin` to its tip, with the inputs step 8 names. Fix every finding
-    tagged "fix in this work" in the stack, restructuring rather than correcting on top, and run the review again; a
-    finding tagged as needing the maintainer is a block (step 10). An incomplete outcome is never delivered on: supply
-    or fix what it names and run the review again, or block (step 10) when that cannot be done within the plan. Then
-    write the report (`plans/.agents/maintainer-writing.md`, "Writing for the maintainer"), saying what the review
-    concluded and any record-only finding the maintainer should see, and have a sub-agent cold-read it, asking whether
-    the maintainer could approve or ask for a follow-up from it alone and whether it breaks public-repo hygiene. Revise
-    until it passes, write `delivering` to the executor log, push `plan/<slug>` and `executor`, and run
+    (one per shard when the routing is split, each told whether it is the lead, as its "Fan-out over shards" says) on
+    the whole stack, from its base on `main@origin` to its tip, with the inputs step 8 names. Fix every finding tagged
+    "fix in this work" in the stack, restructuring rather than correcting on top, and run the review again; a finding
+    tagged as needing the maintainer is a block (step 10). An incomplete outcome is never delivered on: supply or fix
+    what it names and run the review again, or block (step 10) when that cannot be done within the plan. Then write the
+    report (`plans/.agents/maintainer-writing.md`, "Writing for the maintainer"), saying what the review concluded and
+    any record-only finding the maintainer should see, and have a sub-agent cold-read it, asking whether the maintainer
+    could approve or ask for a follow-up from it alone and whether it breaks public-repo hygiene. Revise until it
+    passes, write `delivering` to the executor log, push `plan/<slug>` and `executor`, and run
     `queue deliver <slug> --claim <id> --report <file>`. The plan is now `[complete]`, and the monitor lands it from
     there.
 12. Close: return to clean `main` with the reset under `plans/.agents/close-reset.md`, "Clean-main boundary", prune

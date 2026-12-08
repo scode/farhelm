@@ -88,11 +88,12 @@ with these overrides on top of the skill's own rules:
 - The delegation paragraph names the sub-agents `plans/AGENTS.md`, "Sub-agents this file requires", lists as exempt from
   the no-delegation demand, the spec-compliance review among them.
 - The goal file has a `## Spec compliance` section, placed after the goal's own sections and before `## Release note`.
-  It records the review's must-honor and must-change lists, with each must-change rule's ID, current text and approved
-  new text, and the answers to the planning checklist of concerns. Each spec edit on the must-change list is an explicit
-  step in the plan, in the PR whose code makes the old rule false. The section demands the execution-time review
-  (`plans/.agents/executing.md`, "Executing one plan", steps 8 and 11) and says that a rule change it does not list, if
-  it needs the maintainer, is a block.
+  It records the review's must-honor and must-change lists (with shards, every reviewer's lists joined into one pair,
+  per `.agents/spec-compliance-review.md`, "Fan-out over shards"), with each must-change rule's ID, current text and
+  approved new text, and the answers to the planning checklist of concerns. Each spec edit on the must-change list is an
+  explicit step in the plan, in the PR whose code makes the old rule false. The section demands the execution-time
+  review (`plans/.agents/executing.md`, "Executing one plan", steps 8 and 11) and says that a rule change it does not
+  list, if it needs the maintainer, is a block.
 - Stack and PRs: the stack's base is `main@origin`, or the plan's own open PRs when it resumes, never another plan's
   PRs; set up per `plans/.agents/executing.md`, "Executing one plan". Bookmarks are `plan/<slug>/<nn>-<short-name>`. PRs
   stay drafts; the executor never marks one ready and never merges. Within a run, a PR that needs correcting is
@@ -169,8 +170,9 @@ For each plan:
 2. Answer the planning checklist of concerns: the trigger rules in the root INTERNALS, which are the authority, and the
    path-independent concerns in `.agents/spec-compliance-review.md`, "Checks beyond the verdicts". For each "yes", name
    the contract you opened.
-3. Draft the plan, then have a fresh-context sub-agent review the draft per `.agents/spec-compliance-review.md`, with
-   the planning inputs its "Inputs" section names: the TODO entry or triage outcome verbatim, the draft, and the
+3. Draft the plan, then have a fresh-context sub-agent review the draft per `.agents/spec-compliance-review.md` (one per
+   shard when the routing is split, each told whether it is the lead, as its "Fan-out over shards" says), with the
+   planning inputs its "Inputs" section names: the TODO entry or triage outcome verbatim, the draft, and the
    maintainer's answers so far, but not your own view of compliance; the exact `scripts/spec-for` commands of step 1;
    `scripts/spec-for --map`; and `scripts/spec-for check --warnings` and `scripts/spec-for check --list-open-questions`.
    It writes its findings to a file in your scratch directory.

@@ -158,13 +158,14 @@ Then, for each `[complete]` plan in queue order:
    wire protocol version, move this plan's bumps past main's latest number per the same file, judging from the plan's
    diff before the rebase. Main has moved since the review before step 1 if an earlier plan just landed; check what that
    plan changed against this one again. Then have the spec-compliance review run on the rebased stack
-   (`.agents/spec-compliance-review.md`), focused on what main gained since the stack's base and on the round's other
-   plans: give it the stack's pre-rebase base, the rebased range and the ranges of the round's other plans, as git
-   commit ids, with the plan's goal file and its `## Spec compliance` section. An incomplete outcome is never landed on:
-   supply or fix what it names and run the review again, or block the plan (the paragraph after this list) when that
-   cannot be done as part of the landing. Fix a "fix in this work" finding as part of the landing when the fix is
-   obvious. One that needs a design decision, and any finding tagged as needing the maintainer, blocks the plan (the
-   paragraph after this list); `plans/.agents/landing.md`, "Answering blocks", then handles that block like any other.
+   (`.agents/spec-compliance-review.md`, one per shard when the routing is split, each told whether it is the lead, as
+   its "Fan-out over shards" says), focused on what main gained since the stack's base and on the round's other plans:
+   give it the stack's pre-rebase base, the rebased range and the ranges of the round's other plans, as git commit ids,
+   with the plan's goal file and its `## Spec compliance` section. An incomplete outcome is never landed on: supply or
+   fix what it names and run the review again, or block the plan (the paragraph after this list) when that cannot be
+   done as part of the landing. Fix a "fix in this work" finding as part of the landing when the fix is obvious. One
+   that needs a design decision, and any finding tagged as needing the maintainer, blocks the plan (the paragraph after
+   this list); `plans/.agents/landing.md`, "Answering blocks", then handles that block like any other.
 3. Confirm no PR in the stack touches `plans/`.
 4. Run the checks the rebase calls for, per `AGENTS.md`, "Tests and validation", and `.agents/validation.md`. Whatever
    else they are, they include `python3 -B scripts/spec-for check` on the rebased stack's tip, as a gate: nothing merges
