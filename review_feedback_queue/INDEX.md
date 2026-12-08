@@ -45,10 +45,6 @@ consequences.
   session whose Custom permission words end in `-- <words>`, Restart and named starts place `--resume <id>` after the
   tail, so Grok reads it as prompt text and starts a fresh conversation instead of resuming.
 
-- [`trailing-copy-late-clipboard-overwrite.md`](trailing-copy-late-clipboard-overwrite.md) — A slow Shift-Cmd-click file
-  copy writes the clipboard when its read finishes, over anything the user copied meanwhile, so the next paste is the
-  file instead.
-
 - [`trailing-custom-agent-footer-press-across-pages.md`](trailing-custom-agent-footer-press-across-pages.md) — In
   Settings, a press on one custom agent's Save or Discard, released after the keyboard switched to another agent's page,
   saves or discards that other agent's draft.

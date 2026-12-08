@@ -99,6 +99,18 @@
 //! All are the terminal's actions, so that they reach a focused terminal, and [`TextInput`] turns those three back into
 //! Kit's own for its field on their way up from it. A field therefore answers the menu as it answers Cmd+C, Cmd+V and
 //! Cmd+A on the Mac.
+//!
+//! ## Copy and Cut are clipboard writes
+//!
+//! A file contents copy still reading must stand down for any later clipboard write in the app (R-1JGRX), and it learns
+//! of one from the app's count of its clipboard writes, which every app write must move (R-KB6F9; `copy_button.rs`,
+//! "Counting Farhelm's clipboard writes"). Kit writes the clipboard for a field's Copy and Cut inside its own handlers,
+//! where Farhelm has no call site, so [`TextInput`] catches both actions on their way down to the field, in the capture
+//! phase as it catches Cut for the sequence prefix, counts the write, and lets the action go on to Kit untouched. It
+//! counts only a write Kit is about to make: Kit copies only a non-empty selection of a field that is not masked (its
+//! `is_copyable`), so a Copy with nothing selected, or in a masked field, cancels nothing. The Cut listener exists only
+//! while the field is editable, as Kit's own Cut handler does: a listener over a read-only field would make the Mac
+//! Edit menu offer Cut there (R-C65ZF).
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -288,6 +300,16 @@ impl TextInputState {
             Field::Row(area) | Field::Area(area) => {
                 area.update(cx, |state, cx| state.set_readonly(read_only, cx))
             }
+        }
+    }
+
+    /// Whether Kit's Copy or Cut in this field would write the clipboard now: some text is selected and the field is
+    /// not masked (Kit's `is_copyable`, which its two handlers check before writing). For counting those writes (the
+    /// module docs, "Copy and Cut are clipboard writes").
+    fn copies(&self, cx: &App) -> bool {
+        match &self.0 {
+            Field::Line(input) => input.read(cx).is_copyable(),
+            Field::Row(area) | Field::Area(area) => area.read(cx).is_copyable(),
         }
     }
 
@@ -770,6 +792,23 @@ impl RenderOnce for TextInput {
             .when(!self.state.2.get(), |wrapper| {
                 wrapper.on_action(move |_: &actions::Paste, window, cx| {
                     hand_to_field(&paste, &input::Paste, window, cx)
+                })
+            });
+        // Kit's Copy and Cut write the clipboard with no Farhelm call site, so they are counted here, on their way down
+        // to the field, and go on to Kit (the module docs, "Copy and Cut are clipboard writes"). Cut is caught only while
+        // the field is editable, when Kit handles it, so that a read-only field gains no Cut for the Edit menu to offer.
+        let (copying, cutting) = (self.state.clone(), self.state.clone());
+        let wrapper = wrapper
+            .capture_action(move |_: &input::Copy, _, cx| {
+                if copying.copies(cx) {
+                    super::note_clipboard_write(cx);
+                }
+            })
+            .when(!self.state.2.get(), |wrapper| {
+                wrapper.capture_action(move |_: &Cut, _, cx| {
+                    if cutting.copies(cx) {
+                        super::note_clipboard_write(cx);
+                    }
                 })
             });
         // The sequence prefix with nothing selected (the module docs, "The sequence prefix"). On a Mac it is Kit's

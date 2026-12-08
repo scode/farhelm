@@ -15,6 +15,8 @@ layer absorbs so feature code never meets them.
 - R-ZABJ5: A disabled Kit Button still prevents default on press.
 - R-S1C4C: Kit follows the platform's motion setting; on macOS activation refreshes it before pending cues activate.
 - R-SF45Q: The ticker takes "active" through a test override, which agent builds pin on.
+- R-KB6F9: Every clipboard write the app makes is counted, through `write_clipboard` or by noting it, so a pending file
+  copy can tell a newer copy happened.
 
 ## Rules
 
@@ -86,3 +88,20 @@ The ticker takes its notion of "active" through a test override (`ticker::set_ac
 R-ARD2Y).
 
 enforced_by: test:crates/gui/farhelm-gui/src/ticker_tests.rs::the_active_override_makes_an_inactive_window_tick
+
+### R-KB6F9: Every app clipboard write is counted
+
+A file contents copy reads for seconds and must not land over anything copied inside Farhelm meanwhile (R-1JGRX). It
+learns of a newer copy only from the app's count of its own clipboard writes, so every clipboard write the app makes
+goes through `components::write_clipboard`, which counts and writes. A write the app does not make itself, but causes,
+is counted by `components::note_clipboard_write` instead: GPUI Kit's text fields write the clipboard for their own Copy
+and Cut, so the text input notes those from a capture listener, and only when Kit will write. A write that skips both
+silently lets a pending copy land over it.
+
+Known gap: nothing mechanical refuses a direct `write_to_clipboard`; review does.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/components/tests/copy_button.rs::a_copy_button_click_counts_as_a_clipboard_write,
+test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::a_fields_copy_and_cut_count_as_clipboard_writes_only_when_they_write,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_later_clipboard_write_in_the_app_cancels_a_pending_copy,
+review

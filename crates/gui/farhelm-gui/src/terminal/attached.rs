@@ -277,8 +277,8 @@ use super::{CellMetrics, CursorPhase, SelectionModifier, TerminalView, style};
 use crate::actions::{self, KeyOwner};
 use crate::assets::TERMINAL_FONT;
 use crate::components::{
-    Banner, Button, HoverHelp, Role, SCROLLBAR_WIDTH, Scrollbar, ScrollbarEvent, Spinner, Tier,
-    scroll_from_controls, status_card, status_heading,
+    self, Banner, Button, HoverHelp, Role, SCROLLBAR_WIDTH, Scrollbar, ScrollbarEvent, Spinner,
+    Tier, scroll_from_controls, status_card, status_heading,
 };
 use crate::focus::{self, Mark, OnPress};
 use crate::host_text::{HostSentence, HostText};
@@ -985,6 +985,14 @@ impl AttachedTerminal {
             .map(|placement| placement.lift)
     }
 
+    /// How many program clipboard writes (OSC 52, either target) this terminal has applied: the drag-copy notice's own
+    /// count. A primary-selection write leaves the clipboard alone, so this count is the one place it shows; the file
+    /// links' tests read it to prove such a write really was applied before they rely on it cancelling nothing.
+    #[cfg(test)]
+    pub(crate) fn program_clipboard_writes(&self) -> u64 {
+        self.drag_notice.writes
+    }
+
     /// The user's Reconnect on the status line: attach again after a detach that stopped the stream (a stall, say), a
     /// refusal, or protocol faults past the restarts' bound. Only the states that wait for it offer it, and it does
     /// nothing in any other. Unlike [`AttachedTerminal::reconnect_now`], which only shortens a recovery already under
@@ -1207,9 +1215,11 @@ impl AttachedTerminal {
             self.drag_notice.writes += 1;
         }
         // A program's own copy (OSC 52), as the old app applied it. The supervisor sends clipboard writes only once a
-        // replay is complete, so a replay never repeats an old one.
+        // replay is complete, so a replay never repeats an old one. Counted like every Farhelm write, so a file contents
+        // copy still reading stands down for it (R-1JGRX); a primary-selection write leaves the clipboard alone and so
+        // carries no text here, and cancels nothing.
         if let Some(text) = effects.clipboard_text {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            components::write_clipboard(ClipboardItem::new_string(text), cx);
         }
         if let Err(error) = applied {
             self.fail(error, cx);
@@ -4401,8 +4411,9 @@ impl AttachedTerminal {
             .committed
             .as_ref()
             .and_then(|view| view.read(cx).selected_text());
+        // Through the counted write, so a file contents copy still reading stands down for it (R-1JGRX).
         if let Some(text) = &text {
-            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            components::write_clipboard(ClipboardItem::new_string(text.clone()), cx);
         }
         if let Some(release) = release
             && release.modifiers.alt
@@ -4469,8 +4480,9 @@ impl AttachedTerminal {
             .committed
             .as_ref()
             .and_then(|view| view.read(cx).selected_text());
+        // Through the counted write, so a file contents copy still reading stands down for it (R-1JGRX).
         if let Some(text) = text {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            components::write_clipboard(ClipboardItem::new_string(text), cx);
         }
     }
 }

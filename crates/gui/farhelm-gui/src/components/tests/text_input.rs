@@ -1,7 +1,7 @@
 //! Tests of the text input: the events it reports to its owner, the growing box, the field that keeps line breaks,
 //! whether an Enter was a held repeat, the Up and Down keys it hands to the owner of the list beside it, the Edit menu's
-//! Copy, Paste and Select All reaching each kind of field, and the sequence prefix a launcher field takes with nothing
-//! selected, by each platform's rule.
+//! Copy, Paste and Select All reaching each kind of field, a field's Copy and Cut counted as the app's clipboard writes,
+//! and the sequence prefix a launcher field takes with nothing selected, by each platform's rule.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -893,6 +893,104 @@ fn a_read_only_field_offers_the_menus_copy_and_select_all_but_not_its_paste(
             "{selector}: Select All and Copy copied the whole text"
         );
     }
+}
+
+// ---- Copy and Cut count as clipboard writes -------------------------------------------------------------------------
+
+/// The app's count of its own clipboard writes.
+fn writes(cx: &mut VisualTestContext) -> u64 {
+    cx.update(|_, cx| crate::components::clipboard_writes(cx))
+}
+
+/// Send Kit's own Copy to the focused field, as Cmd+C does.
+fn kit_copy(cx: &mut VisualTestContext) {
+    cx.update(|window, cx| window.dispatch_action(Box::new(gpui_component::input::Copy), cx));
+    redraw(cx);
+}
+
+/// Why this matters: GPUI Kit writes the clipboard for a field's Copy and Cut inside its own handlers, so the field's
+/// wrapper is the only place Farhelm can count those writes, and a file contents copy still reading stands down only
+/// for a counted write (R-1JGRX). Uncounted, a slow copy would land over text the user had just copied from a field;
+/// counted when Kit writes nothing, it would cancel the copy for no newer copy at all.
+///
+/// Specification: in each kind of field, with another app's text on the clipboard, Copy with nothing selected writes
+/// nothing and leaves the count; Select All and then Copy, from Kit's own Copy (Cmd+C) and from the Edit menu, each
+/// copy the text and move the count by one; Cut with the text selected cuts it and moves the count by one. In a masked
+/// field, Select All (premise: the text is selected) and Copy leave the clipboard and the count alone. Over a read-only
+/// field the Edit menu's Cut stays disabled.
+#[gpui::test]
+fn a_fields_copy_and_cut_count_as_clipboard_writes_only_when_they_write(cx: &mut TestAppContext) {
+    let (cx, fields) = open_fields(
+        cx,
+        &[
+            ("line", TextInputState::new),
+            ("row", TextInputState::new_keeping_line_breaks),
+            ("area", growing_box),
+            ("masked", masked),
+        ],
+    );
+    for (selector, field) in ["line", "row", "area"].into_iter().zip(&fields) {
+        set_field_text(cx, field, "copy me");
+        focus_field(cx, selector, field);
+        set_clipboard(cx, "another program's");
+        let before = writes(cx);
+        kit_copy(cx);
+        assert_eq!(
+            clipboard_text(cx).as_deref(),
+            Some("another program's"),
+            "{selector}: the premise: Copy with nothing selected wrote nothing"
+        );
+        assert_eq!(writes(cx), before, "{selector}: and counted nothing");
+
+        from_menu(cx, EditCommand::SelectAll);
+        kit_copy(cx);
+        assert_eq!(clipboard_text(cx).as_deref(), Some("copy me"), "{selector}");
+        assert_eq!(writes(cx), before + 1, "{selector}: Cmd+C counted");
+        from_menu(cx, EditCommand::Copy);
+        assert_eq!(
+            writes(cx),
+            before + 2,
+            "{selector}: the menu's Copy counted"
+        );
+        set_clipboard(cx, "another program's");
+        cut(cx);
+        assert_eq!(clipboard_text(cx).as_deref(), Some("copy me"), "{selector}");
+        assert_eq!(take(cx, field).0, "", "{selector}: the premise: Cut cut");
+        assert_eq!(writes(cx), before + 3, "{selector}: Cut counted");
+    }
+
+    let masked_field = &fields[3];
+    set_field_text(cx, masked_field, "secret");
+    focus_field(cx, "masked", masked_field);
+    set_clipboard(cx, "another program's");
+    let before = writes(cx);
+    from_menu(cx, EditCommand::SelectAll);
+    // Without a selection Kit would copy nothing in any field, so only a real selection makes the mask the reason.
+    assert!(
+        !cx.update(|_, cx| masked_field.read(cx).state.selection_empty(cx)),
+        "the premise: Select All selected the masked text"
+    );
+    kit_copy(cx);
+    assert_eq!(
+        clipboard_text(cx).as_deref(),
+        Some("another program's"),
+        "the premise: a masked field copies nothing"
+    );
+    assert_eq!(writes(cx), before, "and counts nothing");
+
+    let field = &fields[0];
+    cx.update(|window, cx| {
+        let state = field.read(cx).state.clone();
+        state.set_text("kept as it is", window, cx);
+        state.set_read_only(true, cx);
+    });
+    redraw(cx);
+    focus_field(cx, "line", field);
+    from_menu(cx, EditCommand::SelectAll);
+    assert!(
+        !enabled(cx, EditCommand::Cut),
+        "Cut is disabled over a read-only field"
+    );
 }
 
 // ---- The sequence prefix --------------------------------------------------------------------------------------------
