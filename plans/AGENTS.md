@@ -184,11 +184,12 @@ monitor uses sub-agents the same way for its independent review of what is about
 Blocked question it writes.
 
 The spec-compliance review (`.agents/spec-compliance-review.md`) is required at all three stages and runs the same way,
-as a fresh-context, read-only sub-agent on the calling session's own model, exempt and not routed through galaxy-brain
-like the checks above: the planner runs it on every drafted plan (`plans/.agents/planning.md`, "The spec-compliance
-review at planning"), the executor on any PR that edits a spec file and on the whole stack before delivery
-(`plans/.agents/executing.md`, "Executing one plan", steps 8 and 11), and the monitor on each plan after its careful
-rebase (`plans/.agents/landing.md`, "A landing round", step 2). A plan's goal file cannot waive it.
+as a fresh-context, read-only sub-agent on the calling session's own model (one per shard when the routing splits the
+rules into shards, that file's "Fan-out over shards"), exempt and not routed through galaxy-brain like the checks above:
+the planner runs it on every drafted plan (`plans/.agents/planning.md`, "The spec-compliance review at planning"), the
+executor on any PR that edits a spec file and on the whole stack before delivery (`plans/.agents/executing.md`,
+"Executing one plan", steps 8 and 11), and the monitor on each plan after its careful rebase
+(`plans/.agents/landing.md`, "A landing round", step 2). A plan's goal file cannot waive it.
 
 ## Flows and reading lists
 
@@ -389,7 +390,9 @@ reading what it checks:
 
 - `AGENTS.md`, if its harness did not load it
 - `.agents/spec-compliance-review.md`
-- everything the `scripts/spec-for` command in the prompt lists as must-read
+- everything the `scripts/spec-for` command in the prompt lists as must-read, kept in full for the whole review (with
+  shards, the command carries this reviewer's `--shard N`; `.agents/spec-compliance-review.md`, "Reading the rules" and
+  "Fan-out over shards")
 
 Fence: read-only; findings go to the file the caller names; it asks the maintainer nothing, and a finding that needs the
 maintainer goes back to the calling flow (the planning questions page, or a block).

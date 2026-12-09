@@ -25,7 +25,8 @@ calling flow, which routes them (the planning questions page, the block path, or
   (an interactive PR, a triage outcome, a trailing-review fix).
 
 It runs as a fresh-context sub-agent at the calling session's own model, given this file in full, writing its findings
-to a file the caller names.
+to a file the caller names. When the routing splits the rules into shards, one such reviewer runs per shard ("Fan-out
+over shards").
 
 ## Inputs
 
@@ -42,23 +43,80 @@ The caller gives the reviewer a read-only checkout at the reviewed head (for a d
   planning, the planned paths, `--part <part>` for each affected product part, or both. At landing, also the stack's
   pre-rebase base and rebased base, and the ranges of the round's other plans.
 
-The reviewer runs the commands itself at the start, keeping their standard error and exit status, together with
-`scripts/spec-for --map` and `scripts/spec-for check --warnings --list-open-questions` at head (when the checkout is not
-at head, with `--root` pointing at a checkout of head). A routing error, an unowned path, a revision that does not
-resolve, a routing command (`scripts/spec-for <paths>`, `--diff`, `--part`, `--map`) that fails, or a `check` error in a
-manifest or spec file the routing reads is incomplete coverage: report it, say what the caller must supply or fix, and
-never report the outcome as clean. Any other `check` error is reported for the calling flow's gate and does not make the
-outcome incomplete.
+The reviewer (with shards, the lead) runs the commands itself at the start, keeping their standard error and exit
+status, together with `scripts/spec-for --map` and `scripts/spec-for check --warnings --list-open-questions` at head
+(when the checkout is not at head, with `--root` pointing at a checkout of head). A routing error, an unowned path, a
+revision that does not resolve, a routing command (`scripts/spec-for <paths>`, `--diff`, `--part`, `--map`) that fails,
+or a `check` error in a manifest or spec file the routing reads is incomplete coverage: report it, say what the caller
+must supply or fix, and never report the outcome as clean. Any other `check` error is reported for the calling flow's
+gate and does not make the outcome incomplete. With shards, "Fan-out over shards" says which reviewer runs which
+command.
 
-The reviewer reads everything the tool lists as must-read (the root INTERNALS, the global part, the summaries, and the
-nested legacy specs it names; process files only where the change is about the process they govern) and the detail
-sections of every rule it judges plausibly touched. Read at the base revision a file listed only for base-mapping
-reasons, and read both revisions of every spec file the change edits or moves, following rule IDs across moves
-(`git show <rev>:<path>`; the working tree may hold a later version of a file than the one under review). If the tool
-warns that the must-read set is over its threshold, follow its fallback (the root files and the touched modules' own
-files in full, and the summaries of the product parts whose rules the touched files cite; search the rest by rule ID and
-by the change's concepts, since a rule nothing cites is found only by what it is about), name the largest contributors
-and largest files it reported, and list any summaries left unread instead of counting them as untouched.
+## Reading the rules
+
+NOTE: The must-read set is read in full and kept in full for the whole review. The review exists to judge the change
+with every listed rule in view at once, so a condensed or summarized version of those files does not count as having
+them. If your context is compacted or summarized during the review, the summary must say that the must-read files have
+to be re-read in full; re-read all of them before judging anything further, and say in the findings that you did.
+
+The must-read set is everything the routing command lists under "MUST READ IN FULL": the root INTERNALS, the global part
+and the nested legacy specs whole, and the whole `## Summary` section of every other listed spec file (with `--shard N`,
+of that shard's files). Read every file on it in full before judging anything. Read each from its first line to the end
+of what is listed (the file's last line, or the end of its `## Summary` section), in the listed order, in sequential
+bounded chunks of at most 250 lines per read, each chunk starting at the line after the previous chunk ended. Keep going
+until a read returns that last line; a read that stops early is not the end of the file. Searching the files, by rule ID
+or by concept, never stands in for reading them: the searches under "Looking for what routing missed" come on top of the
+full read. Then judge each effect of the change against every rule that governs it, including rules whose wording does
+not match the change's words: for each effect, name the product behavior it changes and find every rule about that
+behavior, wherever it sits in the listed files.
+
+Beyond the must-read set, read the detail section of every rule the change plausibly touches, and process files only
+where the change is about the process they govern. Read at the base revision a file listed only for base-mapping
+reasons, and read both revisions of every spec file the change edits or moves (with shards, of the ones "Fan-out over
+shards" assigns you), following rule IDs across moves (`git show <rev>:<path>`; the working tree may hold a later
+version of a file than the one under review).
+
+## Fan-out over shards
+
+When a routing command's must-read set is over one reviewer's target (about 100,000 tokens), `scripts/spec-for` warns,
+splits it into shards of whole concerns, and prints a SHARDS block after the totals (JSON `shards`). A concern is a
+component and the product parts and shared contracts most of its code serves, so the rules about one piece of the
+product reach one reviewer; every shard also carries the root files. There is no fallback to reading less: the caller
+runs one reviewer per shard, at the same model, each given this file, every input above and its own routing command with
+`--shard N` added, so each reads its whole shard. Each routing command shards on its own. At planning, with several
+commands, every shard of every command gets a reviewer (an unsplit listing is one shard); listings that fit one reviewer
+together, the root files counted once, may share one.
+
+Every shard's reviewer judges the whole change against its own shard's rules: its verdicts, base and proposed meanings,
+rule defects, disagreements and untouched list cover those rules, and it names its shard and command at the top of its
+findings. Its share of "At planning, and checking against the plan later" is the same: at planning it derives the
+must-honor and must-change lists from its own verdicts, and later it checks the plan's entries for its shard's rules. A
+rule listed in another shard is that shard's to judge. A file is in a shard when it is in that shard's `paths` in the
+routing command's `--json` output without `--shard` (`shards[].paths`); that output shows where each file is. The root
+files and history files are in no shard. A rule that routing missed, in no shard, is judged and listed by whoever finds
+it. The spec files the change adds, edits, moves or deletes are divided the same way: a shard's reviewer reads both
+revisions (the one that exists, for an added or deleted file) of those in its shard, and does "Spec edits" and "Blast
+radius" (under "Checks beyond the verdicts") for them.
+
+One reviewer, the lead, also does the steps that belong to the change as a whole: the reviewer of the last shard of the
+first routing command the caller gives (packing fills shards in order, so the last usually has the most room). When that
+command's listing shares a reviewer with other listings, the shared reviewer is the lead. The caller tells each reviewer
+whether it is the lead. The lead runs the commands under Inputs beyond its own; does "Looking for what routing missed"
+and the rest of "Checks beyond the verdicts", with "Spec edits" and "Blast radius" for the added, edited, moved or
+deleted spec files that are in no shard; names the size warning's largest contributors and files; and does the parts of
+"At planning, and checking against the plan later" that no shard owns: reconciling the plan's entries whose rules are in
+no shard (rules the plan adds, removed rules, rules no command routes), and reassessing the concern answers.
+
+The caller keeps every reviewer's findings file and treats them together as the review. The outcome is the most
+demanding any of them reports, incomplete when any is incomplete or any shard went unreviewed. Findings about the same
+rule from two shards are one finding to act on. At planning, the caller joins every reviewer's must-honor and
+must-change lists into the one pair the goal file records, an entry two reviewers give being one entry. Where reviewers
+disagree about a rule, the more demanding entry wins: must change over must honor, among verdicts the one "Output" lists
+first, and among outcome tags the one "Outcome" ranks first. The caller reconciles different proposed texts or homes for
+one rule into one entry; for a product rule, both versions go on the planning questions page.
+
+Sharding leaves one gap no reviewer covers: two rules in different shards that contradict each other, neither naming the
+other, are seen by nobody. Keeping summaries small enough that most changes fit one reviewer is what keeps this rare.
 
 ## Looking for what routing missed
 
@@ -123,7 +181,8 @@ At planning, derive two lists from the verdicts (do not repeat their evidence):
   explicit step. A change that needs the maintainer (below) is a question on the planning questions page until the
   maintainer decides it.
 
-The goal file records both lists and the concern answers in its `## Spec compliance` section.
+The goal file records both lists and the concern answers in its `## Spec compliance` section. With shards, each reviewer
+derives the lists for its own rules and the caller joins them ("Fan-out over shards").
 
 During execution and at landing, check the work against that section and any later `## Decisions` that supersede it. On
 one PR, check the entries that belong to that PR, and require every rule edit the PR's behavior change needs; on the
@@ -143,9 +202,11 @@ behavior. An under-declared `implements` is invisible to every other check and q
 obligations, so report it even when the change itself complies. Every manifest or participant entry the change removes
 must be justified by the change. A new file must land in the module whose rules govern it (a file that falls to a
 directory's module by default may belong to a module that should claim it), and a file a change moves into its claiming
-module's directory retires that `move` claim. Of the tool's warnings, answer those about touched rules, modules or
-dependencies; the rest are leads, not findings. Structural errors are `spec-for check`'s job in the calling flow; this
-review checks meaning.
+module's directory retires that `move` claim. A new or changed directory claim (an `[[owns]]` path ending in `/`) names
+in its reason a test fixture or asset set that changes as a whole; check that the directory holds only such files:
+`spec-for check` refuses Rust source and spec files under it, but not other code-like content. Of the tool's warnings,
+answer those about touched rules, modules or dependencies; the rest are leads, not findings. Structural errors are
+`spec-for check`'s job in the calling flow; this review checks meaning.
 
 **Blast radius.** When the change edits a CONTRACT, a product part or a shared contract, identify the affected
 dependents, implementers, participants and mapped docs pages from the routed entries and from the base and head
@@ -273,7 +334,11 @@ the proposed home for a missing rule), the file it lives in, the quoted evidence
 if any, the originating range at landing, and the smallest fix; the rule changes the work makes, each with its ID, base
 and new text, whether it needs the maintainer, the approval that covers it (or none), and whether the plan lists it; at
 planning, the must-honor and must-change lists; the searches for unrouted rules and what they found; the
-manifest-honesty, blast-radius, co-change, spec-edit and comment-scope results; the concern answers; rule defects;
-disagreements; proposed tests or lints; summaries left unread under the threshold fallback; and the untouched list.
-Write a section with nothing to report as "None" rather than leaving it out. Apart from the findings file, change
-nothing and touch no version-control state.
+manifest-honesty, blast-radius, co-change, spec-edit and comment-scope results; the concern answers; the size warning's
+largest contributors and files, when the routing warned; rule defects; disagreements; proposed tests or lints; and the
+untouched list. A shard's reviewer opens with its shard number and command. Only the lead gives the searches for
+unrouted rules, the manifest-honesty, co-change and comment-scope results, the concern answers and the size warning's
+contributors. Every other section is per shard: each reviewer gives it for its own shard's rules and spec files (the
+rule changes the work makes among them), and the lead's also covers the spec files and plan entries in no shard. Write a
+section with nothing to report as "None" rather than leaving it out. Apart from the findings file, change nothing and
+touch no version-control state.

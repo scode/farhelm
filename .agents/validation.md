@@ -1116,9 +1116,10 @@ systemd or SSH substrate ran.
   file grammar, ownership by directory, claims and mixed directories, the resolution order and its two tiers,
   base-and-head resolution in throwaway git repositories (including a base with no module specs), routing the retired
   root specs, `--part`, `--map`, `--old` (citations, obligations split across rules, rules' current files, and the
-  reverse lookup by rule ID), `new-id`, every structural check `spec-for check` runs and its `--warnings PATH` filter.
-  Seconds, no network, nothing compiled. Run it when the script changes. The rule sets `scripts/spec-for` prints are the
-  input of the spec-compliance review, whose charter is `.agents/spec-compliance-review.md`.
+  reverse lookup by rule ID), sharding a must-read set too large for one reviewer (`--shard`, `--shard-target`),
+  `new-id`, every structural check `spec-for check` runs and its `--warnings PATH` filter. Seconds, no network, nothing
+  compiled. Run it when the script changes. The rule sets `scripts/spec-for` prints are the input of the spec-compliance
+  review, whose charter is `.agents/spec-compliance-review.md`.
 - `cd website && bun install --frozen-lockfile && bun run build` — the docs website (Astro + Starlight) must build; this
   is what catches a page with missing frontmatter, a sidebar slug that names no page, or a broken internal link or
   anchor. Bun is the package manager the Vercel project is configured with, so the lockfile is `bun.lock`; commit it

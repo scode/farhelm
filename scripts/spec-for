@@ -5,8 +5,9 @@ Farhelm's rules live in a tree of module specs rather than two monolithic docume
 whole: they grep a keyword, read a few dozen lines around the hit, and miss every rule whose wording they did not
 guess. This tool replaces the guessing with a deterministic answer to "which rules apply to these paths". Given changed
 or planned paths (or a diff), it prints the files to read, in order, each with the reason it is listed and its size,
-split into a must-read tier (two cross-cutting files in full plus the `## Summary` section of everything else) and a
-details tier (the `## Rules` sections, read as the change needs).
+split into a must-read tier (two cross-cutting files in full plus the whole `## Summary` section of everything else,
+read in full with no search standing in for reading) and a details tier (the `## Rules` sections: the detail of every
+rule the change plausibly touches). A must-read set too large for one reader is split into shards, one reader each.
 
 This docstring is the tool's description of record: what it lists, in what order, and what `check` enforces. The
 self-test (`scripts/test-spec-for.py`) pins that behavior, so a change to either goes with a change to the other.
@@ -107,8 +108,8 @@ first listing winning:
 Process instructions (step 8's AGENTS.md entries and the `process`-mode legacy specs) are not spec must-read: they
 are listed for the agent to read when the change is about that process (validation, releasing, docs media). Totals
 are printed separately for the spec must-read (root files in full plus summaries), the nested legacy specs, and the
-process instructions, plus an all-in line. The threshold applies to the spec must-read total only: legacy specs and
-instruction files are not something the module tree's budgets can shrink.
+process instructions, plus an all-in line. The shard target applies to the spec must-read total only: legacy specs
+and instruction files are not something the module tree's budgets can shrink.
 
 Bookkeeping paths. Some files sit inside a module's directory but carry no behavior any rule governs, such as a list a
 script writes or the changelog fragments. A manifest marks them with `[[bookkeeping]]` (`path` and a required
@@ -146,6 +147,42 @@ unit at all: nobody would otherwise notice when the overflow it recorded is gone
 silently waive the next overflow of any size. Summary allowances carry no recorded ceiling; summary size is kept in
 check by maintenance of the tree, not by bumping a number on every summary edit.
 
+Sharding
+--------
+
+One spec-compliance reviewer reads the whole must-read set and keeps it in context. The shard target is that reader's
+budget: SHARD_TARGET_TOKENS (100,000 tokens, the maintainer's default) at BYTES_PER_TOKEN, or `--shard-target
+TOKENS`. A must-read total within it is one shard. Above it, the set is split into shards, one reviewer each, by
+concern and never by cutting at the byte limit:
+
+- every summary and nested legacy spec belongs to one concern; the root files go to every shard; process
+  instructions, docs pages and history go to none (whoever the change makes them relevant to reads them);
+- a module's own CONTRACT and INTERNALS files belong to its area, the outermost module at or above it below the root
+  that implements a product part (a crate, or a top-level component such as `packaging`); a module with no such
+  module above it is an area of its own, except that a grouping module (one implementing nothing, with implementing
+  modules below it, such as `crates/gui`) joins the child area holding most of the modules below it;
+- a product part belongs to the concern most of its implementers fall in, and a shared contract to the one most of
+  its participants fall in; ties go to the concern name that sorts first;
+- an area larger than one shard's capacity (the target less the root files) splits into the components directly
+  below it in the module tree, recursively, each file going to the component holding most of its anchors there (a
+  module's files: the module; a part: its implementers; a shared contract: its participants);
+- concerns are packed in order: areas largest first, a split area's pieces one after another, largest first, names
+  breaking ties. Any concern but a piece of a split area goes into the first shard with room, while a piece of a
+  split area goes only into a shard already holding its area or the newest shard, and otherwise opens a new one. So
+  one concern always lands in a single shard, a split area's pieces fill a run of consecutive shards (other concerns
+  may share them), and the same paths shard the same way in any order. A concern that still does not fit is a shard
+  of its own, and over the target, with a warning, when its summaries alone exceed it (a listing of one such concern
+  is one shard, over the target);
+- whether a listing shards, and whether a shard is over the target, count the spec must-read total only, but packing
+  counts the nested legacy specs too, since a shard's reviewer reads them whole;
+- a target that leaves no room beside the root files is a usage error.
+
+Over the target, a warning also names the largest contributors (the owners that pulled in the most summary text, and
+the largest files): sharding makes the set reviewable, and the warning is the signal to keep summaries small. The
+listing ends with a SHARDS block naming each shard's concerns and size; `--shard N` prints shard N's own reading list
+(the root files, its files, and the unsharded process, docs and history entries), and JSON carries `shards` (always at
+least one), `every_shard` (the root files) and, with `--shard`, `shard`.
+
 The checks
 ----------
 
@@ -180,6 +217,8 @@ Subcommands
     spec-for <path>...               what to read for these paths
     spec-for --diff <base>[..<head>] what to read for a change (working tree when <head> is omitted)
     spec-for --part <name>           what to read before planning work on a product part
+    spec-for ... --shard N           with paths, --diff or --part: only shard N's reading list
+    spec-for ... --shard-target T    one reviewer's budget for that listing, in tokens (default SHARD_TARGET_TOKENS)
     spec-for --map                   a generated Markdown index of the tree
     spec-for --old <citation>        where a citation of the old root specs, or a ledger unit or obligation ID
                                      (`P0379`, `I0138.4`), went (needs the ledger index); an obligation lists every
@@ -230,9 +269,14 @@ from typing import Callable, Iterable
 # ---------------------------------------------------------------------------------------------------------------------
 
 KB = 1024
-# The must-read total above which the tool warns and names the fallback. A starting value, to be tuned by replaying
-# real changes through the tool.
-MUST_READ_THRESHOLD_KB = 120
+# One reviewer's reading budget for the spec must-read set (root files plus summaries), in tokens: the maintainer's
+# default for how much spec one spec-compliance reviewer holds in context. A must-read set above it is split into
+# shards, one reviewer each (see "Sharding" in the module docstring); `--shard-target` overrides it for one run.
+SHARD_TARGET_TOKENS = 100_000
+# Bytes per token of spec text, to turn the token budget into the byte sizes everything else here measures. Measured on
+# the spec tree on 2026-12-08: a 626 KB listing came to about 160,000 tokens. Approximate by design: shards are whole
+# concerns, so their sizes miss the target by far more than this conversion's error.
+BYTES_PER_TOKEN = 4
 
 # Size budgets, measured without front matter. A file over budget fails `check` unless its
 # module's manifest records an `[[allowance]]` for it. Below the root the CONTRACT and INTERNALS budgets apply to the
@@ -401,10 +445,10 @@ HISTORY_WORDS = (
     re.compile(r"\b(?:old (?:app|client|browser)|reference commit)\b", re.I),
 )
 
-# Tiers. FULL and SUMMARY make up the spec must-read total that the threshold applies to. LEGACY (nested legacy specs,
-# binding and read whole) is must-read but totalled separately, because its size is not something the module tree's
-# budgets control. PROCESS (process instructions from AGENTS.md "Instructions by path") is not spec must-read: it is
-# read when the change is about that process, and totalled separately too.
+# Tiers. FULL and SUMMARY make up the spec must-read total that the shard target applies to. LEGACY (nested legacy
+# specs, binding and read whole) is must-read but totalled separately, because its size is not something the module
+# tree's budgets control. PROCESS (process instructions from AGENTS.md "Instructions by path") is not spec must-read: it
+# is read when the change is about that process, and totalled separately too.
 FULL, SUMMARY, LEGACY, PROCESS, DOCS, HISTORY = "full", "summary", "legacy", "process", "docs", "history"
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 
@@ -1525,7 +1569,8 @@ def is_structural(path: str) -> bool:
 
 @dataclasses.dataclass
 class Entry:
-    """One listed file. `via` attributes it to the owner module (or concern) that pulled it in, for the threshold."""
+    """One listed file. `via` attributes it to the owner module (or concern) that pulled it in, so that a must-read set
+    over one reviewer's target can name who contributes most (`size_warning`)."""
 
     path: str
     reason: str
@@ -1551,7 +1596,7 @@ class Entry:
         return next((r for r in (self.reason, *self.also) if r not in self.nonbinding), None)
 
     def must_read_bytes(self) -> int:
-        """What the file costs in the spec must-read total (the one the threshold applies to): whole for the full
+        """What the file costs in the spec must-read total (the one the shard target applies to): whole for the full
         tier, the summary for spec files listed by summary, nothing for legacy specs and process files (totalled
         separately), docs pages and history."""
         if self.tier == FULL:
@@ -1574,9 +1619,15 @@ class Resolution:
     notes: list[str]
     base_owners: list[str] = dataclasses.field(default_factory=list)
     part: str | None = None  # set by --part, which starts from a part instead of paths
+    # Set by `finish` once the entry list is final: one reviewer's byte budget, and the shards the must-read set splits
+    # into under it (a single shard holding everything when it fits). `shard` is the one `--shard N` selected, after
+    # which `entries` hold only that shard's reading list.
+    shard_target_bytes: int = SHARD_TARGET_TOKENS * BYTES_PER_TOKEN
+    shards: list[Shard] = dataclasses.field(default_factory=list)
+    shard: int | None = None
 
     def must_read_bytes(self) -> int:
-        """The spec must-read total: root files in full plus the summaries. The threshold applies to this only."""
+        """The spec must-read total: root files in full plus the summaries. The shard target applies to this only."""
         return sum(e.must_read_bytes() for e in self.entries)
 
     def tier_bytes(self, tier: str) -> int:
@@ -1586,6 +1637,27 @@ class Resolution:
     def all_in_bytes(self) -> int:
         """Everything listed for reading: spec must-read, legacy specs and process instructions."""
         return self.must_read_bytes() + self.tier_bytes(LEGACY) + self.tier_bytes(PROCESS)
+
+
+@dataclasses.dataclass
+class Shard:
+    """One reviewer's share of a must-read set too large for one reviewer: whole concerns, never part of one.
+
+    `paths` are the shard's own spec files sorted by path, so the shards (and their JSON) are the same whatever order
+    the input paths came in, while the listing's own order follows the input. The root files are read with every shard
+    and are not in `paths`, but `bytes` counts them, since they are part of what its reviewer reads. `bytes` is the
+    spec must-read measure the target applies to; the shard's nested legacy specs are `legacy_bytes`, on top. A shard
+    is `over_target` when `bytes` exceeds the target, which packing allows only for a shard holding a single concern
+    that alone does not fit (see `shard_listing`), a listing of one such concern included.
+    """
+
+    number: int
+    # (concern, its spec must-read bytes) in packing order: areas largest first, a split area's pieces together.
+    concerns: list[tuple[str, int]]
+    paths: list[str]
+    bytes: int
+    legacy_bytes: int
+    over_target: bool
 
 
 class Listing:
@@ -2007,10 +2079,15 @@ def merge_base(head: Resolution, base: Resolution) -> Resolution:
     return dataclasses.replace(head, entries=entries, base_owners=base_owners)
 
 
-def threshold_warning(mapping_modules: dict[str, Module], resolution: Resolution) -> str | None:
-    """Name the culprits when the must-read set is too large to read, with the fixed fallback."""
+def size_warning(mapping_modules: dict[str, Module], resolution: Resolution) -> str | None:
+    """Name the culprits when the must-read set is over one reviewer's target and had to be split into shards.
+
+    Sharding makes such a set reviewable, so this is not a failure; it is the signal regular maintenance acts on to
+    keep summaries small enough that most changes fit one reviewer. There is no fallback to reading less: every shard
+    is read in full.
+    """
     total = resolution.must_read_bytes()
-    if total <= MUST_READ_THRESHOLD_KB * KB:
+    if total <= resolution.shard_target_bytes:
         return None
     by_source: dict[str, int] = {}
     for entry in resolution.entries:
@@ -2026,11 +2103,14 @@ def threshold_warning(mapping_modules: dict[str, Module], resolution: Resolution
     # dependency's oversized summary is charged to its dependent above, so both views are needed to name the culprit.
     files = sorted((e for e in resolution.entries if e.must_read_bytes()), key=lambda e: -e.must_read_bytes())[:3]
     largest = [f"{e.path} ({kb(e.must_read_bytes())}, module {owning_module(mapping_modules, e.path)})" for e in files]
+    # Over the target, a listing is one shard only when it holds a single concern too large to split.
+    if len(resolution.shards) > 1:
+        outcome = f"so it is split into {len(resolution.shards)} shards, one reviewer each"
+    else:
+        outcome = "but it is a single concern, which is never split, so one reviewer reads all of it"
     return (
-        f"must-read total {kb(total)} exceeds the threshold of {MUST_READ_THRESHOLD_KB} KB; largest contributors: "
-        f"{'; '.join(named) or 'the root files'}; largest files: {'; '.join(largest)}. Fallback: read the root files "
-        "and the touched modules' own files in full, and the summaries of the product parts whose rules the touched "
-        "files cite; search the rest by rule ID and by the change's concepts"
+        f"must-read total {kb(total)} is over one reviewer's target of {target_label(resolution.shard_target_bytes)}, "
+        f"{outcome}; largest contributors: {'; '.join(named) or 'the root files'}; largest files: {'; '.join(largest)}"
     )
 
 
@@ -2040,6 +2120,239 @@ def owning_module(modules: dict[str, Module], path: str) -> str:
     while current not in modules and current != ".":
         current = parent_dir(current)
     return current
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Sharding
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+def target_label(target_bytes: int) -> str:
+    """A byte budget as the listing states it: KB, and the tokens it stands for."""
+    return f"{kb(target_bytes)} (about {target_bytes // BYTES_PER_TOKEN:,} tokens)"
+
+
+def module_area(mapping: Mapping, module: str) -> str:
+    """The top-level concern of a module's own spec files: its area.
+
+    The area is the outermost module at or above it, below the root, that implements a product part: the crate or
+    top-level component that delivers product behavior (`crates/farhelm-helm` for every helm module). A module with no
+    such module above it, such as tooling or a grouping module (`crates/gui`), is an area of its own; a grouping
+    module's files still join a child area when sharding (`grouping_members`). Rules about one component's code read
+    together, so they stay with one reviewer.
+    """
+    for candidate in [*ancestors(mapping, module), module]:
+        if candidate != "." and candidate in mapping.modules and mapping.modules[candidate].implements:
+            return candidate
+    return module
+
+
+def step_toward(mapping: Mapping, scope: str, module: str) -> str:
+    """The module directly below `scope` in the module tree on the way down to `module`; `scope` for `module` itself."""
+    current = module
+    while current != scope:
+        parent = parent_module(mapping, current)
+        if parent is None or parent == scope:
+            return current
+        current = parent
+    return scope
+
+
+def majority(choices: Iterable[str]) -> str | None:
+    """The most frequent choice; ties go to the one that sorts first, so the answer never depends on input order."""
+    counts: dict[str, int] = {}
+    for choice in choices:
+        counts[choice] = counts.get(choice, 0) + 1
+    return min(counts, key=lambda choice: (-counts[choice], choice)) if counts else None
+
+
+def grouping_members(mapping: Mapping, module: str) -> list[str]:
+    """The modules a grouping module's own spec files travel with: every module below it in an area that implements a
+    product part. Empty for any module that is not a grouping module.
+
+    A grouping module implements nothing and has no implementing module above it (`crates/gui`, which holds the GUI's
+    crates, or `crates`), so by `module_area` alone it would be an area of its own: a concern of a few kilobytes of
+    general rules about the code it groups, packed into whichever shard had room, away from that code. Anchored to the
+    modules below it instead, its files join the child area holding most of them (`majority` counts modules), and so
+    share that area's shard whenever the area is not split.
+    """
+    if module == "." or module_area(mapping, module) != module or mapping.modules[module].implements:
+        return []
+    return sorted(
+        below for below in mapping.modules
+        if child_of(below, module) and mapping.modules[module_area(mapping, below)].implements
+    )
+
+
+def shard_anchors(mapping: Mapping) -> dict[str, list[str]]:
+    """The modules each shardable spec file of the tree belongs with: the module itself for its own CONTRACT and
+    INTERNALS files (a grouping module's files: the modules below it, see `grouping_members`), a product part's
+    implementers, a shared contract's participants.
+
+    A part or a shared contract joins the concern most of its anchors fall in, so that a part, the shared contracts
+    that serve it and most of the code that keeps its promises reach the same reviewer. The tree is densely linked (one
+    part has more than twenty implementers), so no assignment keeps every link inside one shard; every shard's reviewer
+    judges the whole change, which is what keeps coverage complete across the cuts. The anchors depend only on the
+    tree, never on which files a listing holds, so a file lands in the same area whatever change routed it. Which piece
+    of that area it lands in can differ: an area is split only when the listing holds too much of it.
+    """
+    anchors: dict[str, list[str]] = {}
+    for module in mapping.modules.values():
+        if module.path != ".":
+            for path in module.contract + module.internals:
+                anchors[path] = grouping_members(mapping, module.path) or [module.path]
+        for part in module.implements:
+            if part in mapping.parts:
+                anchors.setdefault(mapping.parts[part], []).append(module.path)
+    for path, participants in mapping.shared.items():
+        anchors[path] = [m for m in participants if m in mapping.modules]
+    return anchors
+
+
+def file_anchors(mapping: Mapping, anchors: dict[str, list[str]], entry: Entry) -> list[str]:
+    """A listed file's anchors; a file the tree's anchors do not cover (a nested legacy spec, or a file only a diff's
+    base mapping knows, such as a deleted module's CONTRACT) belongs with the nearest module the head mapping has, as
+    that module's own files do."""
+    found = anchors.get(entry.path)
+    if found:
+        return found
+    module = owning_module(mapping.modules, entry.path)
+    return (grouping_members(mapping, module) or [module]) if module != "." else []
+
+
+def split_concern(mapping: Mapping, scope: str, members: list[tuple[Entry, list[str]]]) -> dict[str, list]:
+    """Split a concern that is too large for one reviewer into the components directly below `scope`.
+
+    Each file goes to the component most of its anchors inside this area lie in: a module's files to the subtree
+    holding it, a part to the subtree holding most of its implementers here. What stays with `scope` itself (its own
+    files, and parts most of whose implementers here are `scope`) keeps the name `scope`.
+    """
+    area = module_area(mapping, scope) if scope in mapping.modules else None
+    out: dict[str, list] = {}
+    for entry, anchored in members:
+        inside = [
+            step_toward(mapping, scope, a) for a in anchored
+            if (a == scope or child_of(a, scope)) and module_area(mapping, a) == area
+        ]
+        out.setdefault(majority(inside) or scope, []).append((entry, anchored))
+    return out
+
+
+def shard_listing(mapping: Mapping, resolution: Resolution, target_bytes: int) -> list[Shard]:
+    """Split the must-read set into shards of whole concerns, each near one reviewer's target, never cutting a concern.
+
+    Within the target, everything is one shard. Above it, every summary and nested legacy spec goes to a concern (the
+    root files go to every shard; process instructions, docs pages and history to none, since whichever reviewer the
+    change makes them relevant to reads them). Concerns start as areas (`module_area`); an area too large for one
+    shard splits into its components (`split_concern`), recursively, so a concern is the largest coherent part of the
+    tree that fits. Concerns are then packed into shards whose capacity is the target less the root files, areas
+    largest first and a split area's pieces one after another, largest first. Any concern but a piece of a split area
+    goes into the first shard with room; a piece of a split area only into a shard already holding its area or the
+    newest shard, else a new one, so a split area's pieces fill a run of consecutive shards. Packing whole concerns
+    rather than cutting at the byte limit is the point: a reviewer gets a coherent set of related rules, not a slice
+    that happens to fit. A concern that still does not fit (a single module too large) becomes a shard of its own,
+    over the target when its summaries alone exceed it.
+
+    Two sizes are in play. Whether to shard at all, and whether a shard is over the target, measure the spec must-read
+    total (root files and summaries), as the listing's totals do, so a large nested legacy spec never makes a listing
+    shard. Once it does shard, splitting and packing count what each reviewer actually reads, nested legacy specs
+    whole included, so a large legacy spec takes up room in its shard rather than overfilling it. Every tie is broken
+    by name, never by listing position, so the same set of paths shards the same way whatever order it was given in.
+    """
+    root = [e for e in resolution.entries if e.tier == FULL]
+    root_bytes = sum(e.must_read_bytes() for e in root)
+    anchors = shard_anchors(mapping)
+    concerns: dict[str, list[tuple[Entry, list[str]]]] = {}
+    for entry in resolution.entries:
+        if entry.tier in (SUMMARY, LEGACY):
+            anchored = file_anchors(mapping, anchors, entry)
+            name = majority(module_area(mapping, a) for a in anchored) or entry.path
+            concerns.setdefault(name, []).append((entry, anchored))
+
+    def spec_size(name: str) -> int:
+        return sum(e.must_read_bytes() for e, _ in concerns[name])
+
+    def read_size(name: str) -> int:
+        return sum(e.must_read_bytes() + (e.bytes if e.tier == LEGACY else 0) for e, _ in concerns[name])
+
+    def area(name: str) -> str:
+        # A concern is an area, a piece of one (a module inside it), or a file no module anchors (named by its path).
+        return module_area(mapping, name) if name in mapping.modules else name
+
+    def packing_order(names: Iterable[str]) -> list[str]:
+        totals: dict[str, int] = {}
+        for name in names:
+            totals[area(name)] = totals.get(area(name), 0) + read_size(name)
+        return sorted(names, key=lambda n: (-totals[area(n)], area(n), -read_size(n), n))
+
+    if resolution.must_read_bytes() <= target_bytes:
+        bins = [packing_order(list(concerns))]
+    else:
+        capacity = target_bytes - root_bytes
+        if capacity <= 0:
+            # Every shard would be over the target before holding a single rule, so the result would be one shard
+            # per concern with nothing said about why; only an explicit, too small --shard-target gets here.
+            raise ToolError(
+                f"the shard target of {target_label(target_bytes)} leaves no room beside the root files every shard "
+                f"reads ({kb(root_bytes)}, about {root_bytes // BYTES_PER_TOKEN:,} tokens); give a larger "
+                "--shard-target",
+                2,
+            )
+        final: set[str] = set()
+        while True:
+            big = [n for n in concerns if n not in final and read_size(n) > capacity and n in mapping.modules]
+            if not big:
+                break
+            for name in big:
+                parts = split_concern(mapping, name, concerns.pop(name))
+                if len(parts) == 1:
+                    final.add(name)
+                concerns.update(parts)
+        # An area is split when one of its concerns is a piece below it. Its pieces may only join a shard that
+        # already holds the area, or the newest shard, before a new one opens: plain first-fit let the small pieces
+        # trickle back into whichever earlier shard had a gap, spreading one area over every shard. Any other concern
+        # (a whole area, or a file no module anchors) is one concern and cannot scatter, so it fills any gap first-fit.
+        split = {area(n) for n in concerns if n != area(n)}
+        bins, used, holds = [], [], []
+        for name in packing_order(list(concerns)):
+            size = read_size(name)
+            newest = len(bins) - 1
+            allowed = [
+                i for i in range(len(bins)) if area(name) not in split or area(name) in holds[i] or i == newest
+            ]
+            slot = next((i for i in allowed if used[i] + size <= capacity), None)
+            if slot is None:
+                bins.append([])
+                used.append(0)
+                holds.append(set())
+                slot = len(bins) - 1
+            bins[slot].append(name)
+            used[slot] += size
+            holds[slot].add(area(name))
+    shards = []
+    for number, names in enumerate(bins, start=1):
+        members = [e for name in names for e, _ in concerns[name]]
+        total = root_bytes + sum(spec_size(name) for name in names)
+        shards.append(Shard(
+            number, [(name, spec_size(name)) for name in names],
+            sorted(e.path for e in members), total,
+            sum(e.bytes for e in members if e.tier == LEGACY), total > target_bytes,
+        ))
+    return shards
+
+
+def select_shard(resolution: Resolution, number: int) -> Resolution:
+    """`--shard N`: the reading list of one shard's reviewer.
+
+    It keeps the root files, the shard's own files, and everything no shard owns (process instructions, docs pages,
+    history), so one shard's listing has the same shape as a whole one and its totals are what that reviewer reads.
+    """
+    if not 1 <= number <= len(resolution.shards):
+        raise ToolError(f"--shard {number}: this listing has {len(resolution.shards)} shard(s)", 2)
+    chosen = resolution.shards[number - 1]
+    others = {path for shard in resolution.shards if shard is not chosen for path in shard.paths}
+    entries = [e for e in resolution.entries if e.path not in others]
+    return dataclasses.replace(resolution, entries=entries, shard=number)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -2112,8 +2425,9 @@ def diff_inputs(
     return list(dict.fromkeys(paths + untracked)), lines
 
 
-def resolve_diff(root: Path, spec: str) -> Resolution:
-    """`--diff <base>[..<head>]`: resolve under both mappings and merge (see `merge_base`)."""
+def resolve_diff(root: Path, spec: str, target_tokens: int = SHARD_TARGET_TOKENS) -> Resolution:
+    """`--diff <base>[..<head>]`: resolve under both mappings and merge (see `merge_base`), sharded under the head
+    mapping."""
     if "..." in spec:
         raise ToolError("--diff takes <base> or <base>..<head>; the three-dot form is not supported", 2)
     base, _, head = spec.partition("..")
@@ -2139,18 +2453,28 @@ def resolve_diff(root: Path, spec: str) -> Resolution:
             )
         else:
             result = merge_base(result, resolve(load_mapping(base_tree), paths, lines, diff_mode=True))
-        return finish(head_mapping, result)
+        return finish(head_mapping, result, target_tokens)
     finally:
         # Every read of the revision trees happens above; the batch processes must not outlive the call.
         for reader in readers:
             reader.close()
 
 
-def finish(mapping: Mapping, resolution: Resolution) -> Resolution:
-    """Add the threshold warning once the final entry list (after any base merge) is known."""
-    warning = threshold_warning(mapping.modules, resolution)
+def finish(mapping: Mapping, resolution: Resolution, target_tokens: int = SHARD_TARGET_TOKENS) -> Resolution:
+    """Shard the listing and add the size warnings once the final entry list (after any base merge) is known."""
+    resolution.shard_target_bytes = target_tokens * BYTES_PER_TOKEN
+    resolution.shards = shard_listing(mapping, resolution, resolution.shard_target_bytes)
+    warning = size_warning(mapping.modules, resolution)
     if warning:
         resolution.warnings.append(warning)
+    for shard in resolution.shards:
+        if shard.over_target:
+            name, size = shard.concerns[0]
+            resolution.warnings.append(
+                f"shard {shard.number} is {kb(shard.bytes)}, over the target of "
+                f"{target_label(resolution.shard_target_bytes)}: its one concern, {name} ({kb(size)} of summaries), "
+                "is never split, so its reviewer reads all of it"
+            )
     return resolution
 
 
@@ -2160,17 +2484,19 @@ def finish(mapping: Mapping, resolution: Resolution) -> Resolution:
 
 
 def kb(size: int) -> str:
-    """Sizes in KB of 1024 bytes, one decimal, the unit every budget and the threshold use."""
+    """Sizes in KB of 1024 bytes, one decimal, the unit every budget and the shard target use."""
     return f"{size / KB:.1f} KB"
 
 
 def render(resolution: Resolution, out) -> None:
-    """The human listing: tiers in reading order, sizes, and the must-read total against the threshold.
+    """The human listing: tiers in reading order, sizes, the must-read total against the shard target, and the shards.
 
-    Each entry shows its first reason in the reason column and, on indented `also:` lines below it (one per reason),
-    every other reason it was listed for, so a file pulled in as an owner and as a trigger target says both. One line
-    per reason because a trigger's reason carries its whole question: joined on one line, a few of them made the
-    listing far wider than the capped reason column.
+    Every must-read tier says "in full": reviewers told only to read "summaries" next to a search fallback read a third
+    to two thirds of the bytes and grepped for the rest (an experiment, 2026-12-08), so the wording leaves no lighter
+    reading. Each entry shows its first reason in the reason column and, on indented `also:` lines below it (one per
+    reason), every other reason it was listed for, so a file pulled in as an owner and as a trigger target says both.
+    One line per reason because a trigger's reason carries its whole question: joined on one line, a few of them made
+    the listing far wider than the capped reason column.
     """
     for note in resolution.notes:
         print(f"note: {note}", file=out)
@@ -2184,6 +2510,14 @@ def render(resolution: Resolution, out) -> None:
     if resolution.claimed:
         header += f" (claims {', '.join(resolution.claimed)})"
     print(header, file=out)
+    if resolution.shard is not None:
+        chosen = resolution.shards[resolution.shard - 1]
+        names = ", ".join(name for name, _ in chosen.concerns) or "none"
+        print(
+            f"SHARD {chosen.number} of {len(resolution.shards)} (concerns: {names}): the root files and this shard's "
+            "files; the other shards' reviewers read the rest",
+            file=out,
+        )
     entries = resolution.entries
     width = max([len(e.path) for e in entries] + [36]) + 2
     labels = [len(label(e)) for e in entries if e.tier in (FULL, SUMMARY, LEGACY, PROCESS)]
@@ -2210,7 +2544,7 @@ def render(resolution: Resolution, out) -> None:
             alternates(e)
 
     block("MUST READ IN FULL", FULL, lambda e: e.bytes)
-    block("MUST READ: SUMMARIES", SUMMARY, lambda e: e.summary_bytes)
+    block("MUST READ IN FULL: SUMMARIES (the whole `## Summary` section of each)", SUMMARY, lambda e: e.summary_bytes)
     block("MUST READ IN FULL: NESTED LEGACY SPECS", LEGACY, lambda e: e.bytes)
     block('PROCESS INSTRUCTIONS (AGENTS.md "Instructions by path"): read when the change is about that process',
           PROCESS, lambda e: e.bytes)
@@ -2222,7 +2556,7 @@ def render(resolution: Resolution, out) -> None:
             alternates(e)
     details = [e for e in entries if e.detail_bytes > 0]
     if details:
-        print("DETAILS: read the rule sections your change touches (grep the rule ID)", file=out)
+        print("DETAILS: read the detail section of every rule your change plausibly touches", file=out)
         for e in details:
             print(f"  {e.path:<{width}}{kb(e.detail_bytes):>10}", file=out)
     history = [e for e in entries if e.tier == HISTORY]
@@ -2231,13 +2565,31 @@ def render(resolution: Resolution, out) -> None:
         for e in history:
             print(f"  {e.path}{' (base mapping)' if e.mapping == 'base' else ''}", file=out)
     print(
-        f"TOTAL MUST-READ SPECS {kb(resolution.must_read_bytes())} (threshold {MUST_READ_THRESHOLD_KB} KB applies "
-        "to this total only)",
+        f"TOTAL MUST-READ SPECS {kb(resolution.must_read_bytes())} (one reviewer's target, "
+        f"{target_label(resolution.shard_target_bytes)}, applies to this total only)",
         file=out,
     )
     print(f"TOTAL NESTED LEGACY SPECS {kb(resolution.tier_bytes(LEGACY))}", file=out)
     print(f"TOTAL PROCESS {kb(resolution.tier_bytes(PROCESS))}", file=out)
     print(f"TOTAL ALL-IN {kb(resolution.all_in_bytes())}", file=out)
+    if resolution.shard is None and len(resolution.shards) > 1:
+        render_shards(resolution, out)
+
+
+def render_shards(resolution: Resolution, out) -> None:
+    """The SHARDS block: each shard's size and concerns, and how to get one shard's own reading list."""
+    print(
+        f"SHARDS: over one reviewer's target, so {len(resolution.shards)} reviewers each read the root files and one "
+        "shard's files in full; add `--shard N` to this command for shard N's reading list",
+        file=out,
+    )
+    width = max(len(name) for shard in resolution.shards for name, _ in shard.concerns) + 2
+    for shard in resolution.shards:
+        legacy = f" + {kb(shard.legacy_bytes)} nested legacy" if shard.legacy_bytes else ""
+        over = ", over the target" if shard.over_target else ""
+        print(f"  shard {shard.number}: {kb(shard.bytes)} with the root files{legacy}{over}", file=out)
+        for name, size in shard.concerns:
+            print(f"    {name:<{width}}{kb(size):>10}", file=out)
 
 
 def label(entry: Entry) -> str:
@@ -2246,7 +2598,11 @@ def label(entry: Entry) -> str:
 
 
 def resolution_json(resolution: Resolution) -> dict:
-    """The JSON form for flows and delegates: the same entries, plus totals, warnings and errors."""
+    """The JSON form for flows and delegates: the same entries, plus totals, shards, warnings and errors.
+
+    `shards` always holds at least one shard; `every_shard` names the root files read with each. With `--shard N`,
+    `shard` is N and `entries` and the totals cover that shard's reading list, while `shards` still describes them all.
+    """
     return {
         "paths": resolution.paths,
         "modules": resolution.owners,
@@ -2264,8 +2620,18 @@ def resolution_json(resolution: Resolution) -> dict:
         "legacy_bytes": resolution.tier_bytes(LEGACY),
         "process_bytes": resolution.tier_bytes(PROCESS),
         "all_in_bytes": resolution.all_in_bytes(),
-        "threshold_bytes": MUST_READ_THRESHOLD_KB * KB,
-        "threshold_applies_to": "must_read_bytes",
+        "shard_target_bytes": resolution.shard_target_bytes,
+        "shard_target_tokens": resolution.shard_target_bytes // BYTES_PER_TOKEN,
+        "shard_target_applies_to": "must_read_bytes",
+        "every_shard": [e.path for e in resolution.entries if e.tier == FULL],
+        "shards": [
+            {
+                "number": s.number, "bytes": s.bytes, "legacy_bytes": s.legacy_bytes, "over_target": s.over_target,
+                "concerns": [{"name": name, "bytes": size} for name, size in s.concerns], "paths": s.paths,
+            }
+            for s in resolution.shards
+        ],
+        "shard": resolution.shard,
         "notes": resolution.notes,
         "warnings": resolution.warnings,
         "errors": resolution.errors,
@@ -3314,6 +3680,17 @@ def build_parsers() -> tuple[argparse.ArgumentParser, argparse.ArgumentParser, a
         help="where a citation of the old root specs (or a ledger unit or obligation ID) went, every rule of a split "
         "obligation included; given a rule ID, the old units that went to that rule",
     )
+    parser.add_argument(
+        "--shard", type=int, metavar="N",
+        help="with paths, --diff or --part: only shard N's reading list (the root files, its own files, and the "
+        "process, docs and history entries no shard owns)",
+    )
+    parser.add_argument(
+        # None rather than the default value, so that giving it with --map or --old is refused even at the default.
+        "--shard-target", type=int, metavar="TOKENS", default=None,
+        help=f"one reviewer's reading budget for the must-read set, in tokens (default {SHARD_TARGET_TOKENS}); a set "
+        "above it is split into shards",
+    )
     check = argparse.ArgumentParser(prog="spec-for check", parents=[common], description="structural checks")
     check.add_argument(
         "--warnings", nargs="*", metavar="PATH",
@@ -3328,7 +3705,7 @@ def build_parsers() -> tuple[argparse.ArgumentParser, argparse.ArgumentParser, a
     return parser, check, new_id
 
 
-VALUE_OPTIONS = ("--root", "--diff", "--part", "--old", "--count", "--also")
+VALUE_OPTIONS = ("--root", "--diff", "--part", "--old", "--count", "--also", "--shard", "--shard-target")
 
 
 def split_command(argv: list[str]) -> tuple[str | None, list[str]]:
@@ -3426,6 +3803,11 @@ def dispatch(
         parser.print_usage(sys.stderr)
         print("spec-for: error: give paths, or exactly one of --diff, --part, --map, --old", file=sys.stderr)
         return 2
+    if (args.map or args.old is not None) and (args.shard is not None or args.shard_target is not None):
+        raise ToolError("--shard and --shard-target apply to a reading list: paths, --diff or --part", 2)
+    target = SHARD_TARGET_TOKENS if args.shard_target is None else args.shard_target
+    if target < 1:
+        raise ToolError("--shard-target must be at least 1 token", 2)
     if args.old is not None:
         tree = worktree(root)
         units = load_ledger(tree)
@@ -3458,14 +3840,14 @@ def dispatch(
             out.write(text)
         return 0
     if args.diff is not None:
-        resolution = resolve_diff(root, args.diff)
+        resolution = resolve_diff(root, args.diff, target)
     else:
         mapping = load_mapping(worktree(root))
         if args.part is not None:
-            resolution = finish(mapping, resolve_part(mapping, args.part))
+            resolution = finish(mapping, resolve_part(mapping, args.part), target)
         else:
             paths = list(dict.fromkeys(input_path(root, p, cwd) for p in args.paths))
-            resolution = finish(mapping, resolve(mapping, paths))
+            resolution = finish(mapping, resolve(mapping, paths), target)
             for path in paths:
                 # A planned file in a new directory is legitimate, but a path whose directory does not exist either
                 # is more often a mistyped or wrongly relative one, which would route silently to an ancestor.
@@ -3474,6 +3856,8 @@ def dispatch(
                         f"{path} does not exist and neither does its directory; check the path (relative paths are "
                         "relative to the current directory inside the checkout)"
                     )
+    if args.shard is not None:
+        resolution = select_shard(resolution, args.shard)
     if args.json:
         json.dump(resolution_json(resolution), out, indent=2)
         print(file=out)
