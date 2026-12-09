@@ -53,6 +53,8 @@ blocked; while the box is empty, Farhelm's own description, shown below it, is u
 
 Choose a hard-to-guess topic and keep it private: anyone who knows an ntfy.sh topic can read its alerts. An alert
 contains the session's title and host, so avoid sensitive text in titles if you do not want it sent to that server.
+A blocked alert also contains the agent's own reason for being blocked, which may include file paths, commands or
+anything else it wrote; leave **Agent is blocked** off if that should not reach the server.
 Farhelm waits briefly to avoid alerting on a passing waiting reading and sends once while a session keeps waiting.
 Approval cards and finished turns do not send ntfy alerts.
 

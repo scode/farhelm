@@ -39,18 +39,19 @@ from the Farhelm project when it starts and every 12 hours, shows only ones sign
 version or machine details with the request; **Check for announcements** in
 [Settings → Notifications](/docs/using/settings/#notifications) turns that off. If you set up
 [ntfy alerts](/docs/using/session-list/#ntfy-alerts), your helm sends a waiting session's name and its host's name to
-the ntfy server you chose, where anyone who knows the topic can read them. And downloading a file from a session's
-terminal: the helm can read any file the session's account can read on that host. Cmd-click (Ctrl-click on Linux) also
-opens the saved copy in its default app for Markdown, text and JSON files and common image types by default.
-[**File types to open with Cmd-click**](/docs/using/session-list/#terminal-links) (Ctrl-click on Linux) in Settings →
-Terminal can allow any file type you add, including one that may run code in its default app, and warns beside each type
-Farhelm does not recognize as safe. An opened HTML-like page can run browser scripts and send requests to services on
-your computer, including localhost on other ports. Plain clicks only download; check the disclosed host and path first
-([Work in a session](/docs/using/work-in-a-session/#copy-paste-and-links)). And opening links: with your approval, or a
-host's link permission, an agent on that host can make your browser open a web address, and the local-network permission
-lets it reach addresses on your own machine and network without asking. The Mac app's optional localhost tunnels also
-let you open a remote development server as a local page, after accepting a separate warning about cookies,
-local-network access and other programs using the tunnel
+the ntfy server you chose, where anyone who knows the topic can read them. An alert that an agent is blocked also
+carries the reason the agent gave, in its own words, which may include file paths, commands or anything else it wrote.
+And downloading a file from a session's terminal: the helm can read any file the session's account can read on that
+host. Cmd-click (Ctrl-click on Linux) also opens the saved copy in its default app for Markdown, text and JSON files and
+common image types by default. [**File types to open with Cmd-click**](/docs/using/session-list/#terminal-links)
+(Ctrl-click on Linux) in Settings → Terminal can allow any file type you add, including one that may run code in its
+default app, and warns beside each type Farhelm does not recognize as safe. An opened HTML-like page can run browser
+scripts and send requests to services on your computer, including localhost on other ports. Plain clicks only download;
+check the disclosed host and path first ([Work in a session](/docs/using/work-in-a-session/#copy-paste-and-links)). And
+opening links: with your approval, or a host's link permission, an agent on that host can make your browser open a web
+address, and the local-network permission lets it reach addresses on your own machine and network without asking. The
+Mac app's optional localhost tunnels also let you open a remote development server as a local page, after accepting a
+separate warning about cookies, local-network access and other programs using the tunnel
 ([Open a remote localhost link](/docs/using/work-in-a-session/#open-a-remote-localhost-link)). It will also cover
 [container session containment](/docs/agents/containerized-sessions/#proxies-and-containment). The checkout and selected
 credentials live inside, with the host's home and checkout kept outside. Rootless Podman supplies containment. Farhelm

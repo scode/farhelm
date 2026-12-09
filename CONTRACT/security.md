@@ -85,9 +85,9 @@ own local configuration (shell setup, custom command flags, agent settings files
 - R-BGQ6A: An announcement link opens only if it is HTTPS on `farhelm.io` without user information or a custom port.
 - R-TJ3KT: With ntfy configured, the helm posts waiting, blocked and test alerts to the saved server and topic,
   following no redirects; they carry session titles and host names, and a blocked alert also the agent-written reason,
-  which Farhelm's disclosures name (known gap in detail).
-- R-NBT3T: Settings allow HTTP for a private ntfy server, which then receives titles, host names and any token without
-  TLS (known gap).
+  which Farhelm's disclosures name.
+- R-NBT3T: Settings allow HTTP for a private ntfy server, which then receives titles, host names, blocked alerts'
+  agent-written reasons and any token without TLS (known gap).
 - R-QC2AG: With a Tensorlake API key saved, the helm calls Tensorlake's REST API with it as bearer token, only for the
   Tensorlake actions the user takes (list in detail).
 - R-XYM7C: Tensorlake API requests follow no redirects and are not retried, and the key appears in no reply, error
@@ -336,9 +336,6 @@ display names. With **Agent is blocked** on, it also sends each blocked alert's 
 which may include file paths, commands, error output or anything else the agent chose to say. Every description Farhelm
 gives of what alerts contain (this rule, the Notifications section of Settings, the website's security page and its
 session-list page) says that blocked alerts carry agent-written text.
-
-Known gap: the Notifications section of Settings, the website's security page and the website's session-list page
-describe alerts as carrying only session titles and host names.
 
 enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::refusal_and_redirect_do_not_leak_or_retry, review
 
