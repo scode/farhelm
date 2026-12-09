@@ -1,0 +1,166 @@
++++
+summary = "The desktop app's connection to its helm: UI channel client (heartbeat, watchdog, one reset path, reconnect), terminal streams with their reconnect ladder, plain-HTTP transfers, in-process fakes for GUI tests; the GUI's only async-runtime exemption."
+depends = ["crates/farhelm-proto","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api"]
+wire_depends = ["crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel"]
+implements = ["helm-connection","terminal-core","attachments","file-links"]
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "share"
+reason = "one-line consumer rules whose details are mostly their enforcers; the summary runs over 26%"
++++
+
+# The helm client
+
+What the GUI may rely on from its connection to the helm: where network I/O lives, how the UI channel decides it is
+broken, and how terminal streams and file transfers stay apart from it. The wire types are the proto crate's; the helm's
+side of the UI channel is the helm's.
+
+## Summary
+
+**One home for network I/O**
+
+- R-APDH7: All GUI network I/O (the UI channel's socket, terminal streams, HTTP transfers) lives in the helm client, a
+  framework-free crate outside `crates/gui/` that owns the async runtime and its threads and hands results over through
+  GPUI's executor.
+- R-VJ8GN: The GUI's channel, terminal and HTTP clients never send an `Origin` header; a client library that adds one by
+  default is configured not to.
+
+**The UI channel's liveness**
+
+- R-5SWCC: One heartbeat plus one watchdog (any command unanswered for N seconds on its own clock breaks the channel; an
+  ordered command queued behind another starts its clock at the preceding ordered reply) replaces every per-request
+  deadline in the GUI.
+- R-GG4FM: The heartbeat is the GUI's; the helm sends no keepalive and closes a channel silent for about a minute, so a
+  vanished GUI gives up the seat.
+
+**Terminal streams and transfers stay apart**
+
+- R-GTBE3: Terminal streams stay one stream per terminal, with their own reconnect handling, separate from the UI
+  channel.
+- R-EKDXV: File uploads and downloads use plain HTTP; a failed transfer is its own visible outcome and the user retries
+  it.
+- R-NBRS5: Neither terminal streams nor file transfers use the UI channel's command path, so a large upload never delays
+  a click.
+- R-VBSZ0: A file copy reads into memory at most 10,000,000 bytes, refusing the chunk that would pass the cap; a body
+  that ends early is a lost connection, never a short file.
+
+**Terminal stream reconnects**
+
+- R-FCWQN: Terminal stream reconnects wait 0.5, 1, 2, 4, 8 and 15 s, then probe every 30 s forever; the UI channel keeps
+  its own 1-8 s doubling (exceptions in detail).
+- R-GRV1B: The terminal's card is told each wait and attempt: attempt number, the six retries it counts against, the
+  phase (retrying or probing) and the next delay.
+- R-MSPRF: A 5xx answer to a terminal attach's upgrade is retried on the ladder; any other refusal stops and waits for
+  the user.
+- R-NVPBC: The desktop app reattaches after a `replaced` or `taken_over` detach and stops on a stall or a closed tab.
+
+## Rules
+
+### R-APDH7: The helm client owns the GUI's network I/O
+
+Network I/O (the UI channel's socket, terminal streams, HTTP transfers) lives in the helm client, a framework-free crate
+outside `crates/gui/`. It is the one runtime owner, owning the async runtime and its threads, and it hands results to
+the GUI through GPUI's executor. The GUI's side of this boundary is R-S6WTM and R-MMSW3.
+
+enforced_by: lint:crates/gui/clippy.toml::tokio::task::spawn, review
+
+### R-VJ8GN: No Origin header
+
+Why: the helm refuses any request carrying `Origin`.
+
+enforced_by:
+test:crates/farhelm-helm-client/tests/real_helm.rs::a_command_s_changes_are_applied_before_its_reply_resolves,
+test:crates/farhelm-helm-client/tests/real_helm.rs::transfers_reach_the_helms_routes_with_the_device_credential, review
+
+### R-5SWCC: One heartbeat, one watchdog
+
+A heartbeat, plus one watchdog that treats any command left unanswered for N seconds as a broken channel, replaces every
+per-request deadline. Each command's clock is R-MGP5E's: an ordered command's starts when the preceding ordered reply
+arrives, or at send when that lane is empty.
+
+enforced_by: test:crates/farhelm-helm-client/src/channel/tests.rs::an_unanswered_ping_breaks_the_channel,
+test:crates/farhelm-helm-client/src/channel/tests.rs::the_watchdog_counts_a_queued_command_from_its_admission,
+test:crates/farhelm-helm-client/src/channel/tests.rs::an_idle_healthy_channel_stays_up, review
+
+### R-GG4FM: The heartbeat is the GUI's
+
+The helm sends no keepalive of its own, and closes a channel that has sent nothing for about a minute, so a GUI that
+vanished without closing gives up the seat.
+
+enforced_by:
+test:crates/farhelm-helm/src/ui_channel_tests.rs::a_silent_gui_is_closed_after_a_minute_and_a_heartbeat_keeps_it_open
+
+### R-GTBE3: One stream per terminal
+
+Beyond R-HTCR3 (terminal streams travel on their own connections and a dropped one alone does not reset the window):
+each terminal has its own stream with its own reconnect handling, independent of the UI channel.
+
+Why: the supervisor and host behind each terminal can fail independently of the helm.
+
+enforced_by: test:crates/farhelm-helm-client/src/terminal/tests.rs::an_unanswered_ping_reconnects_the_stream, review
+
+### R-EKDXV: Transfers are plain HTTP
+
+Beyond R-HTCR3 (a failed upload or download is that transfer's own visible outcome): file uploads and downloads go over
+plain HTTP, not the UI channel, and the user retries a failed transfer.
+
+enforced_by:
+test:crates/farhelm-helm-client/src/transfers/tests.rs::a_dead_connection_fails_visibly_and_says_whether_an_upload_may_have_landed,
+test:crates/farhelm-helm-client/src/transfers/tests.rs::a_refusal_carries_the_helms_status_and_words, review
+
+### R-NBRS5: Bulk data stays off the command path
+
+enforced_by: review
+
+### R-VBSZ0: A copy reads at most 10,000,000 bytes
+
+Beyond R-S05N7: The copy reads through the helm client (`Transfers::download_bytes`) into memory up to the caller's cap,
+10,000,000 bytes for a copy. The client refuses the first chunk that would pass the cap before copying it and drops the
+connection, so the host stops sending. A file over the cap is `TransferError::TooLarge`, and a body that ends early is a
+lost connection, never a short file.
+
+enforced_by:
+test:crates/farhelm-helm-client/src/transfers/tests.rs::download_bytes_reads_exactly_the_cap_and_refuses_one_byte_more,
+test:crates/farhelm-helm-client/src/transfers/tests.rs::download_bytes_stops_reading_at_the_cap,
+test:crates/farhelm-helm-client/src/transfers/tests.rs::download_bytes_reports_refusals_and_a_cut_short_body,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_file_the_hover_measured_over_the_cap_is_refused_before_reading
+
+### R-FCWQN: The terminal reconnect ladder
+
+Beyond R-QX3VH (bounded retries, then periodic re-probing): a terminal stream's reconnects climb their own ladder, waits
+of 0.5, 1, 2, 4, 8 and 15 s (six retries), then a probe every 30 s forever. The UI channel keeps its own doubling from 1
+to 8 s. As on the UI channel, only a link that answered a heartbeat reconnects at once, and an attachment starts the
+ladder over. Recovery stops instead of climbing the ladder for a non-5xx attach refusal (R-MSPRF) and for a stream that
+keeps sending unreadable messages (R-13JEK).
+
+enforced_by:
+test:crates/farhelm-helm-client/src/reconnect.rs::the_terminal_ladder_retries_six_times_then_probes_every_30_s,
+test:crates/farhelm-helm-client/src/terminal/tests/ladder.rs::an_unreachable_terminal_climbs_the_ladder_then_probes_every_30_s,
+test:crates/farhelm-helm-client/src/reconnect.rs::unproven_breaks_double_the_wait_up_to_the_cap,
+test:crates/farhelm-helm-client/src/terminal/tests.rs::only_an_attachment_that_answered_a_ping_reconnects_at_once,
+test:crates/farhelm-helm-client/src/terminal/tests.rs::a_successful_attachment_starts_the_ladder_over
+
+### R-GRV1B: The card sees every wait and attempt
+
+Beyond R-X2Z4P (the recovery phase is visible in the terminal with an immediate retry): the stream reports each wait and
+each attempt to the terminal's card as it goes, with the attempt number, the six retries it counts against, the phase
+(retrying or probing) and the next attempt's delay.
+
+enforced_by:
+test:crates/farhelm-helm-client/src/terminal/tests/ladder.rs::an_unreachable_terminal_climbs_the_ladder_then_probes_every_30_s,
+test:crates/farhelm-helm-client/src/fake/terminal.rs::the_fake_shows_each_wait_and_attempt_on_the_ladder
+
+### R-MSPRF: Which attach refusals are retried
+
+Why: a helm restarting usually gives a 5xx for a moment.
+
+enforced_by:
+test:crates/farhelm-helm-client/src/terminal/tests/ladder.rs::a_5xx_upgrade_answer_is_retried_and_any_other_refusal_waits_for_the_user
+
+### R-NVPBC: Detach codes decide reattach or stop
+
+The code is R-PSX9S's `DetachCode`.
+
+enforced_by:
+test:crates/farhelm-helm-client/src/terminal/tests.rs::each_detach_code_stops_or_reattaches_as_the_policy_says

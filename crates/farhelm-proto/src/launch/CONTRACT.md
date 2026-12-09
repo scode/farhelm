@@ -1,0 +1,402 @@
++++
+summary = "Launch vocabulary both sides must agree on exactly: LaunchSelection and LaunchHarness capability methods, SessionLaunch as one resolved value end to end, launcher template application and catalog families, command placeholder filling, conversation selectors, YOLO classification, custom-agent catalog entries."
+implements = ["launcher-composer","launch-agent-options","templates","session-creation","sessions-restart","agent-cli-launch","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","templates-quick-launch","durability-and-upgrades"]
+
+[[owns]]
+path = "crates/farhelm-proto/src/command_shell.rs"
+tag = "move"
+reason = "placeholder filling over Bash source"
+
+[[owns]]
+path = "crates/farhelm-proto/src/conversation.rs"
+tag = "move"
+reason = "conversation selector validation"
+
+[[owns]]
+path = "crates/farhelm-proto/src/custom_agents.rs"
+tag = "move"
+reason = "custom-agent catalog entry type"
+
+[[owns]]
+path = "crates/farhelm-proto/src/launch.rs"
+tag = "permanent"
+reason = "module file beside its directory"
+
+[[owns]]
+path = "crates/farhelm-proto/src/launcher.rs"
+tag = "move"
+reason = "template application, catalog row type, eligibility fold"
+
+[[owns]]
+path = "crates/farhelm-proto/src/session_launch.rs"
+tag = "move"
+reason = "SessionLaunch end-to-end type and legacy conversions"
+
+[[owns]]
+path = "crates/farhelm-proto/src/yolo.rs"
+tag = "move"
+reason = "YOLO admission classification"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "size"
+reason = "about 36 atomic rules about shared launch types and functions (resolved launch, permissions, custom words, template folds); splitting needs a module redesign"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "share"
+reason = "many one-line rules naming a shared type or function whose details are short; the summary runs over 31%"
++++
+
+# The launch vocabulary
+
+The launch types and pure functions the GUI, the helm, the CLI and the supervisor must agree on exactly: one resolved
+launch carried end to end, the per-harness permission facts, custom permission words, and template application. Each
+rule here names the shared type or function every side uses, so no side keeps its own copy of the decision.
+
+## Summary
+
+**One resolved launch**
+
+- R-89FMC: Launch kinds are one type end to end, `farhelm_proto::SessionLaunch`: an agent launch, a command launch, or a
+  legacy launch (list in detail).
+- R-Q543M: The helm resolves every create to a `SessionLaunch`; the supervisor validates it (refusing legacy), stores it
+  whole, and every later operation reads that stored value, never re-deriving it.
+- R-JQWJZ: An agent's create carries a `LaunchRequest`, which never holds composed argv.
+- R-CDEEH: The structured launch snapshot is declarative provenance, never a client-owned compiler input; old sessions
+  without one stay without one.
+- R-1JE66: A supervisor keeps the structured launch snapshot beside the resolved invocation, so an older peer that
+  cannot decode a new enum value in it refuses the connection rather than silently losing the selection.
+- R-5XAQR: Stored `ContainerConfig`, including legacy `image_file`, stays decodable so sessions, templates, recent
+  setups and history remain readable.
+- R-0HJQN: `LaunchSelection.workspace_trust` stays on the wire and in stored selections, and selection JSON without it
+  still decodes.
+- R-NQHRB: `LaunchSelection.wrapper_prefix` stores optional raw shell words before both composed commands; it is omitted
+  when absent, and the protocol bump refuses older peers rather than translating.
+
+**Permissions**
+
+- R-4W7XQ: `LaunchHarness::omitted_permission` is the only per-harness source of default permissions; no second default
+  table or preference provenance exists.
+- R-MH24P: The helm fills an omitted permission before validation and still refuses an explicit permission the harness
+  does not support.
+- R-Q190K: Stored launches classify a missing or unsupported agent mode as YOLO for the host guard and the shield, even
+  on older wire or cached rows.
+- R-50PZM: `LaunchHarness::guarded_flags` is the single source for both the compiled Guarded argv and the launcher's
+  help text.
+- R-EQTSB: A Guarded resume copies the Guarded flags before its conversation selector, including before Codex's resume
+  subcommand.
+- R-MWNX1: The helm's remembered permission discards a permission equal to the harness's omitted mode; explicit YOLO on
+  a non-YOLO-default harness is kept.
+- R-05AM3: Switching harnesses through a default-YOLO harness drops earlier explicit-YOLO provenance, so switching back
+  selects that harness's real default.
+- R-S9TBB: Remembered-permission words written before the omitted-mode discard (R-MWNX1) keep their value until the next
+  structured launch; the word does not record its source harness (accepted gap).
+- R-B94ZK: Bash and Zsh launches leave the remembered agent permission untouched; they still update recent setups and
+  per-shell wrapper memory.
+
+**Custom permission words**
+
+- R-2NW45: `permission_flags` is present exactly with Custom: Custom needs a nonempty word vector, and flags with any
+  other permission are refused.
+- R-XT5P6: Custom has no downgrade path: older peers refuse the protocol and older releases cannot read custom sessions
+  or templates (accepted gap).
+- R-KXF2K: Absent permission flags stay absent when serialized, so existing create fingerprints and `agent_create_v1`
+  digests are unchanged.
+- R-63DTB: Custom flag text is split by one shared `shell_words::split` in editors and the helm: quotes and backslashes
+  group, a `#` starting a word begins a comment, nothing expands.
+- R-EC7RJ: The compiler refuses the five reserved supervisor placeholders as whole custom words, and places custom words
+  where YOLO flags go, before trust flags and resume suffix.
+- R-XTVNJ: Templates store custom words explicitly paired with Custom; editing the permission to anything else clears
+  them.
+- R-JY8JV: Custom is never the remembered permission (read, write validation, create projection), while recent setups
+  keep the whole selection.
+
+**Templates and the catalog**
+
+- R-AZKKN: Template application is one pure function shared by UI and helm, giving a new launcher state or a refusal
+  naming the field, in launch kind, agent type, rest order.
+- R-53JY9: Choosing an agent type runs the shared `reconcile_harness_selection`, so a click, a search result and a
+  template reconcile alike.
+- R-TZYXB: Model changes drop unsupported efforts; on an agent-type change a matching catalog entry keeps the model,
+  else the old type's custom model clears (list in detail).
+- R-Q9RWS: The fold refuses inapplicable fields, ownerless agent choices, reserved IDs, unsupported effort/permission,
+  fixed or unknown hosts; any refusal leaves the launcher unchanged (list in detail).
+- R-1Z1R5: The helm's `farhelm spawn` keeps its strict host flag (no equal-value removal there).
+- R-M72RW: The eligibility fold lives in the protocol crate and also judges ⚡ marking, hints and agent writes; only the
+  active kind counts (Agent needs an agent, including a registration ID for Custom; Command a nonblank command; no kind
+  means Agent).
+- R-4AVYG: The eligibility fold keeps the Agent tab's custom registration choice across tab switches; an explicit null
+  ID or a switch to a built-in agent on that tab clears it.
+- R-JGKYE: Saving a template that chooses the custom agent type or names a custom registration checks its literal model
+  against custom syntax.
+- R-5EZHH: A model-only template's compatibility is decided when it is applied, not on save.
+- R-0MJYJ: Catalog family names are the shorthand words; the latest marker picks each harness's current model, and the
+  catalog sends family and marker with each row.
+- R-HX6HR: Before the catalog arrives the launcher waits on an exact family word in `CATALOG_FAMILIES` rather than
+  treating it as custom, except an unlabelled exact agent name with no agent selected; a helm test pins that list.
+- R-YMH1Y: Desktop and CLI take a launch's YOLO answer from `effective_command_yolo`; a custom declaration supplies YOLO
+  for its command without discarding the draft's explicit answer.
+
+## Rules
+
+### R-89FMC: One launch type
+
+The three kinds are an agent launch (the agent type's selection with the start and resume argv the helm composed from
+it), a command launch (`CommandLaunch`: the command, YOLO assertion, optional declared agent type and resume command, as
+written), and a legacy launch (a pre-existing session's stored invocation, agent kind and resume template, untouched).
+
+enforced_by: test:crates/farhelm-proto/src/session_launch.rs::launch_json_is_tagged_and_strict,
+test:crates/farhelm-proto/src/session_launch.rs::pre_launch_kind_rows_convert_by_shape
+
+### R-Q543M: Resolved once, read everywhere
+
+The helm resolves before contacting a supervisor. The supervisor validates with `SessionLaunch::validate_new`, which
+refuses a legacy launch, and stores the value whole in the `sessions.session_launch` JSON column. Every later operation
+reads that value: restart and Restart with, clone and replace, inheritance, the YOLO guard and mark, and the integration
+snapshot capture uses (`IntegrationSnapshot::of`, the kind and resume argv, derived and never re-guessed).
+
+enforced_by: test:crates/farhelm-proto/src/session_launch.rs::legacy_is_refused_and_agent_commands_are_checked,
+test:crates/farhelm-proto/src/session_launch.rs::yolo_and_kind_come_from_the_launch, review
+
+### R-JQWJZ: Agent creates carry a request
+
+The agent's create travels through the agent relay and carries a `LaunchRequest` instead of a `SessionLaunch`.
+
+enforced_by: review
+
+### R-CDEEH: The launch snapshot is provenance
+
+The durable optional structured launch snapshot travels with a create and with `SessionInfo`, beside the resolved
+invocation. Old sessions stay without one rather than being reconstructed from a command.
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::old_shape_session_info_rows_decode_with_defaulted_new_fields, review
+
+### R-1JE66: The snapshot is kept so old peers refuse
+
+A supervisor retains the structured launch snapshot alongside the resolved invocation (today the selection an agent
+launch stores beside its start and resume commands). A new enum value in it, such as a newly added structured harness,
+is then something an older peer cannot decode, so that peer refuses the connection rather than silently losing the
+selection.
+
+enforced_by: review
+
+### R-5XAQR: Stored container choices stay readable
+
+enforced_by: test:crates/farhelm-proto/src/launch.rs::container_archive_settings_decode_as_an_empty_local_image,
+test:crates/farhelm-proto/src/launcher.rs::container_archive_template_decodes_and_refuses_application,
+test:crates/farhelm-proto/src/session_launch.rs::only_a_stored_container_choice_marks_a_launch_retired
+
+### R-0HJQN: Workspace trust stays in selections
+
+Why: supervisors persist selections, and their strict decoding must still accept older fields.
+
+enforced_by: test:crates/farhelm-proto/src/launch.rs::older_selection_without_workspace_trust_decodes_as_unset,
+test:crates/farhelm-proto/src/launch.rs::explicit_workspace_trust_values_serialize
+
+### R-NQHRB: The wrapper prefix
+
+The words keep their quotes and escapes, and include Goose's leading `env` words.
+
+enforced_by: test:crates/farhelm-proto/src/launch.rs::wrapper_prefix_preserves_raw_spelling_and_join_roundtrips,
+test:crates/farhelm-helm/src/launches.rs::wrapper_prefix_surrounds_every_agent_start_and_resume
+
+### R-4W7XQ: One source of default permissions
+
+It decides the permission a new request gets when it names none. No preference provenance (which harness supplied a
+remembered word) is recorded.
+
+enforced_by: test:crates/farhelm-proto/src/launch.rs::stored_omissions_remain_distinct_from_request_defaults, review
+
+### R-MH24P: Omissions are filled, explicit choices checked
+
+Filling omissions never rewrites an explicit choice.
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::request_defaults_compile_to_guarded_flags,
+test:crates/farhelm-helm/src/launches.rs::custom_permissions_refuse_unsupported_modes_and_placeholder_words, review
+
+### R-Q190K: Stored omissions classify as YOLO
+
+Draft reconciliation uses `request_permission`; stored launches use `stored_permission`.
+
+enforced_by: test:crates/farhelm-proto/src/launch.rs::stored_omissions_remain_distinct_from_request_defaults,
+test:crates/farhelm-proto/src/yolo.rs::structured_selections_are_classified_by_permission_and_sole_mode
+
+### R-50PZM: Guarded flags have one source
+
+Why: so the compiled command and the help shown to the user cannot describe different flags.
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::guarded_modes_pin_fresh_and_resume_argv, review
+
+### R-EQTSB: Permission flags precede the resume selector
+
+Beyond R-ANTM3 (every supported resume keeps the Guarded flags): this is where a Guarded resume puts them.
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::guarded_modes_pin_fresh_and_resume_argv
+
+### R-MWNX1: Remembering a permission
+
+Beyond R-RMC2Y (a harness default or forced YOLO clears the memory instead of setting it): the helm compares the
+permission of a successful launch against the harness's omitted mode and discards an equal one. The desktop app keeps no
+local mirror and starts New from the helm's remembered word.
+
+Why: a harness's default or forced YOLO must not become another harness's preselection.
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::a_successful_structured_launch_remembers_its_permissions_choice, review
+
+### R-05AM3: Harness switching applies the same boundary
+
+Beyond R-RMC2Y: in the launcher, passing through a harness whose default is YOLO loses any earlier explicit YOLO
+provenance, so switching back to the earlier harness selects its real default rather than YOLO.
+
+enforced_by:
+test:crates/farhelm-proto/src/launcher.rs::custom_templates_and_harness_switches_preserve_the_permission_contract
+
+### R-S9TBB: Older remembered words
+
+Accepted gap: because the stored word does not say which harness supplied it, it cannot be reinterpreted retroactively.
+
+enforced_by: review
+
+### R-B94ZK: Shells have no permission to remember
+
+Bash and Zsh have no permission mode. Their omitted permissions have no admission (YOLO guard) or shield meaning.
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::shell_launches_compile_to_plain_programs_with_no_permission_mode,
+review
+
+### R-2NW45: Custom and its words go together
+
+`LaunchSelection::permission_flags` is an optional vector; the shared shape check enforces the pairing.
+
+enforced_by: test:crates/farhelm-proto/src/launch.rs::custom_flags_preserve_literal_words_and_require_a_complete_choice
+
+### R-XT5P6: No downgrade from Custom
+
+Accepted gap: the missing downgrade path is accepted.
+
+enforced_by: review
+
+### R-KXF2K: Absent flags keep old digests
+
+enforced_by: review
+
+### R-63DTB: One splitter for custom words
+
+Beyond R-QTED7 (the launcher splits quotes and escapes into literal words and evaluates no expansions): the splitter is
+`split_permission_flags`, shared between the editors and the helm's shape check; a `#` at the start of a word begins a
+comment.
+
+enforced_by: test:crates/farhelm-proto/src/launch.rs::custom_flags_preserve_literal_words_and_require_a_complete_choice
+
+### R-EC7RJ: Where custom words go
+
+enforced_by:
+test:crates/farhelm-helm/src/launches.rs::custom_permissions_refuse_unsupported_modes_and_placeholder_words,
+test:crates/farhelm-helm/src/launches.rs::custom_permission_words_replace_flags_on_every_supported_harness
+
+### R-XTVNJ: Templates keep custom words with Custom
+
+Beyond R-P2C21 (custom words persist in templates and recent setups): the template stores the pairing explicitly.
+
+enforced_by:
+test:crates/farhelm-proto/src/launcher.rs::custom_templates_and_harness_switches_preserve_the_permission_contract,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::custom_words_are_cleared_by_a_later_templates_permission
+
+### R-JY8JV: Custom is never remembered
+
+Beyond R-P2C21: the remembered-permission read, its write validation and the successful-create projection all exclude
+Custom; recent setups keep Custom and its words.
+
+enforced_by: review
+
+### R-AZKKN: One template application function
+
+Beyond R-94924 (a template that does not apply is refused naming the field and applies nothing): the function is
+`farhelm_proto::launcher::apply_template`, compiled into both the UI and the helm; a launcher state plus a template
+gives a new launcher state or a refusal naming the field.
+
+enforced_by: test:crates/farhelm-proto/src/launcher.rs::a_template_applies_kind_then_agent_type_then_the_rest,
+test:crates/farhelm-proto/src/launcher.rs::a_field_that_does_not_apply_refuses_the_template_naming_it
+
+### R-53JY9: One reconciliation
+
+`reconcile_harness_selection` lives in the same module as `apply_template`, together with the model-catalog row type.
+
+enforced_by: test:crates/farhelm-proto/src/launcher.rs::setting_a_model_reconciles_as_choosing_it_by_hand
+
+### R-TZYXB: Reconciling model and effort
+
+Beyond R-CYK8Y (a known model ID with a single owner supplies the agent type): setting a model drops an effort the new
+model does not offer. On a change of agent type, a matching destination catalog entry takes ownership of the model,
+including an older entry; otherwise a custom model owned by the old agent type is cleared. With no agent type chosen, a
+model only one agent type offers picks that type. Models are compared in the agent type's own catalog spelling, as the
+launcher and the helm's compiler compare them.
+
+enforced_by: test:crates/farhelm-proto/src/launcher.rs::setting_a_model_reconciles_as_choosing_it_by_hand,
+test:crates/farhelm-proto/src/launcher.rs::older_catalog_models_pick_their_agent_for_templates_and_flags
+
+### R-Q9RWS: What the fold refuses
+
+Beyond R-94924: `apply_template` refuses a field that does not apply to the launch kind then active; an agent-launch
+choice with no agent type (other than the single-owner model case); an ID reserved by the model catalog; an effort or
+permission the agent type does not offer; a host the caller holds fixed; and a host no known install has (a host row in
+the identity-mismatch phase does not count, exactly as for the create default).
+
+enforced_by: test:crates/farhelm-proto/src/launcher.rs::a_field_that_does_not_apply_refuses_the_template_naming_it,
+review
+
+### R-1Z1R5: Spawn's fixed host stays strict
+
+Beyond R-4FDET (spawn refuses a template that sets a host): the removal of template assignments equal to held values is
+the desktop launcher's, and `farhelm spawn` still treats any template host as a refusal of its fixed host.
+
+enforced_by: review
+
+### R-M72RW: The eligibility fold
+
+Beyond R-W7W3F (which templates may be marked or launched directly): the fold lives in the protocol crate and judges a
+single template for ⚡ marking, its hints and agent writes.
+
+enforced_by: test:crates/farhelm-proto/src/launcher.rs::quick_launch_requires_the_active_kinds_choice,
+test:crates/farhelm-proto/src/launcher.rs::a_shell_template_is_eligible_and_only_applies_on_the_agent_tab
+
+### R-4AVYG: The Agent tab keeps its registration
+
+enforced_by: test:crates/farhelm-proto/src/launcher.rs::stacked_quick_launch_tracks_order_and_dormant_choices
+
+### R-JGKYE: Custom models are checked on save
+
+Beyond R-HBESS (the save-time check against the custom agent grammar): the shared shape check applies it even when the
+template gets its agent type from a draft or another template.
+
+enforced_by: test:crates/farhelm-proto/src/launcher.rs::a_custom_agent_template_checks_its_model_at_save_time
+
+### R-5EZHH: Model-only templates are judged when applied
+
+Beyond R-HBESS: a model-only template sets a model without choosing an agent type.
+
+enforced_by: review
+
+### R-0MJYJ: Catalog families
+
+The catalog's versionless `family` names are the shorthand words. The `latest` marker selects the current model for each
+harness even when older rows share that family.
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::each_catalog_family_has_one_latest_per_harness,
+test:crates/farhelm-helm/src/launches.rs::grok_family_keeps_the_older_id_and_uses_its_successor
+
+### R-HX6HR: Family words wait for the catalog
+
+The list is `CATALOG_FAMILIES` in `crates/farhelm-proto/src/launcher.rs`, and the helm test pins it to the set the helm
+serves. An unlabelled exact agent name with no agent selected, such as `grok`, already has a meaning and need not wait.
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::catalog_families_match_the_launchers_reserved_words
+
+### R-YMH1Y: The effective YOLO answer
+
+Beyond R-3R2PJ (a custom agent declaration supplies the YOLO answer): the draft's explicit answer stays available to a
+later built-in command.
+
+enforced_by: review
