@@ -5,8 +5,9 @@ Rules for changing the supervisor crate as a whole: the state directory it keeps
 
 ## Summary
 
-- R-A9FF3: The state directory's entries are listed in detail, with `<state_dir>/hosts/` at mode 0700 and each
-  `<state_dir>/launch/` spec, `agent-credentials` and `github-token` at 0600; each entry's owner documents its contents.
+- R-A9FF3: The state directory's entries are listed in detail, with `<state_dir>/hosts/` and `<state_dir>/agents/` at
+  mode 0700 and each `<state_dir>/launch/` spec, `agent-credentials` and `github-token` at 0600; each entry's owner
+  documents its contents.
 - R-4RH4T: Accepted gap: the state directory has no symlink TOCTOU hardening (create, chmod, lock, socket and sweep
   follow symlinks); revisit only if it moves somewhere group- or world-writable.
 
@@ -19,6 +20,7 @@ Besides `supervisor.sock` (R-55NEN) and the store, the state directory holds:
 - `tmux.sock` and `tmux.conf`, only where an earlier release's private tmux server left them; they are removed at
   startup once that server is gone.
 - `<state_dir>/hosts/` (mode 0700), the terminal hosts' sockets.
+- `<state_dir>/agents/` (mode 0700), the agent hosts' sockets (the hosts module, R-9Q4QD).
 - `<state_dir>/repo-cache/`, the host-local repository objects and their permanent locks (the checkouts module).
 - `<state_dir>/hook-log/<session>.log`, each session's hook diagnostics.
 - `<state_dir>/hook-reports/<session>/`, each session's waiting report files.

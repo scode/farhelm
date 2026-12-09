@@ -22,13 +22,13 @@ use farhelm_supervisor::hosts::client::{ClientDeadlines, HostConnection};
 use farhelm_supervisor::hosts::process::socket_process;
 use farhelm_supervisor::hosts::{
     Gone, HostName, HostProcess, HostRegistry, HostRole, HostTag, ScanOptions, SocketRemoval,
-    SpawnedHost, UnreadableTag, WhyUnavailable, ensure_hosts_dir, spawn_host,
+    SpawnedHost, UnreadableTag, WhyUnavailable, ensure_agents_dir, ensure_hosts_dir, spawn_host,
 };
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use terminal_host::protocol::{Size, Spawn};
-use terminal_host_support::{eventually, farhelm, sleeper, start_raw_host};
+use terminal_host_support::{eventually, farhelm, sleeper, start_raw_agent_host, start_raw_host};
 
 const SESSION: &str = "0f8e2b9c-4c1d-4e7a-9a53-7d2f61c0b8e4";
 
@@ -253,4 +253,74 @@ async fn a_scan_of_real_hosts_finds_them_by_their_tags() {
         );
         assert!(socket.exists(), "{} lost its socket", socket.display());
     }
+}
+
+/// An agent host in the state directory's `agents` directory is invisible
+/// to the terminal host registry: never live, unavailable or gone, and
+/// left running.
+///
+/// Why: the registry speaks only the terminal host's protocol, which an
+/// agent host refuses after `Welcome` (its `Info` is another kind). An
+/// agent host's socket in `hosts/` would come back unavailable on every
+/// scan, which makes a supervisor's start-up reclaim leave it alone at best
+/// and keeps every scan incomplete; `agents/` exists so that never happens
+/// (R-QQJMH, R-SS40A). Spec: in one state directory, a terminal host from
+/// the supervisor's spawn and an agent host started directly at
+/// `<state>/agents/<a random name>`; a scan finds exactly the terminal host
+/// live, nothing unavailable or gone, and is complete; afterwards the agent
+/// host still runs, on its socket.
+#[farhelm_testtrace::test]
+async fn an_agent_host_is_never_seen_by_the_terminal_host_registry() {
+    let state = farhelm_teststate::tempdir().expect("state dir");
+    let terminal = start(
+        state.path(),
+        HostTag {
+            session_id: SESSION.into(),
+            created_ns: 1,
+            role: HostRole::Agent { generation: 1 },
+        },
+    )
+    .await;
+    let agent_socket = std::path::absolute(ensure_agents_dir(state.path()).unwrap())
+        .unwrap()
+        .join(HostName::random().unwrap().as_str());
+    start_raw_agent_host(
+        &agent_socket,
+        &agent_host::protocol::Spawn {
+            // `cat`, which ends when the state directory's cleanup ends
+            // its host and so closes its input.
+            argv: vec![b"/bin/cat".to_vec()],
+            cwd: b"/".to_vec(),
+            env: vec![b"PATH=/usr/bin:/bin".to_vec()],
+            journal_cap: 1024 * 1024,
+            tag: b"agent host tag".to_vec(),
+            initial_checkpoint: None,
+        },
+    )
+    .await;
+    let agent_process = host_process(&agent_socket);
+
+    let registry = HostRegistry::scan(state.path(), &ScanOptions::default())
+        .await
+        .expect("the scan runs");
+    let live: Vec<&Path> = registry
+        .live()
+        .iter()
+        .map(|host| host.socket.as_path())
+        .collect();
+    assert_eq!(live, [terminal.socket.as_path()]);
+    assert!(
+        registry.unavailable().is_empty(),
+        "{:?}",
+        registry.unavailable()
+    );
+    assert!(registry.gone().is_empty(), "{:?}", registry.gone());
+    assert!(registry.is_complete());
+    drop(registry);
+    assert_eq!(
+        HostProcess::current(agent_process.pid),
+        Some(agent_process),
+        "the agent host ended"
+    );
+    assert!(agent_socket.exists(), "the agent host lost its socket");
 }

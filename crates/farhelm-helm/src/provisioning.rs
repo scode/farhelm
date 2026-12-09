@@ -7851,7 +7851,7 @@ master.touch()
                     "- Remove the systemd user unit\n",
                     "  {}\n",
                     "- Reload systemd user units\n",
-                    "- Stop the supervisor and its terminal hosts\n",
+                    "- Stop the supervisor and its terminal and agent hosts\n",
                     "- Remove the install directory\n",
                     "  {}\n",
                     "  The Farhelm binary, and anything else in that directory, is removed.\n",
@@ -10772,9 +10772,82 @@ if gate.exists():
         }
     }
 
-    /// A stand-in `stat` for the stop script, whose only lookup with no
-    /// `hosts` present is the state directory's `hosts`. Every lookup fails
-    /// with `answer`.
+    /// A failed lookup of `agents` that is not its absence fails the step
+    /// before `stop-terminal-hosts` runs, even with `hosts` present.
+    ///
+    /// Why: the stop's exit status 0 is the only proof that every host
+    /// ended, and the step decides which directories the command covers from
+    /// these lookups. A lookup that failed for another reason (permission,
+    /// I/O) says nothing about whether agent hosts run there, so the step
+    /// must refuse rather than run the command on a partial picture and then
+    /// clean up as if it had covered everything (R-D5CQS). Spec, on the real
+    /// stop script with stand-in `systemctl`, `stat` and `farhelm`: with
+    /// `stat` answering "directory" for `hosts` and a permission error for
+    /// `agents`, the step fails with that diagnostic and the stand-in
+    /// `farhelm` never runs.
+    #[cfg(target_os = "linux")]
+    #[farhelm_testtrace::test]
+    async fn a_failed_agents_lookup_fails_before_the_host_stop_runs() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        let bin = root.path().join("bin");
+        let lib = root.path().join("lib");
+        for dir in [&home, &bin, &lib] {
+            tokio::fs::create_dir_all(dir).await.unwrap();
+        }
+        let log = root.path().join("calls.log");
+        write_fake_tool(&bin, "systemctl", "printf 'inactive\\n'").await;
+        let denied = "stat: cannot stat 'agents': Permission denied";
+        write_fake_tool(
+            &bin,
+            "stat",
+            &format!(
+                "case \"$*\" in */agents) printf '%s\\n' {denied} >&2; exit 1 ;; \
+                 *) printf 'directory\\n' ;; esac",
+                denied = shell_words::quote(denied),
+            ),
+        )
+        .await;
+        write_fake_tool(
+            &lib,
+            "farhelm",
+            &format!(
+                "printf 'farhelm %s\\n' \"$*\" >> {log}",
+                log = shell_words::quote(log.to_str().unwrap()),
+            ),
+        )
+        .await;
+        let system = SystemBackend {
+            control_dir: root.path().to_path_buf(),
+            linger: LingerBehavior::Simulated(Ok(())),
+            launcher: Arc::new(FixtureHomeLauncher { home, bin }),
+            runtime_units: false,
+            one_shot: false,
+            helm_store: None,
+            fail_before_rename: false,
+        };
+        let target = ProvisioningTarget::ssh("scripted.example");
+        let result = system
+            .stop(
+                &target,
+                "farhelm-supervisor.service",
+                &lib.join("farhelm"),
+                &root.path().join("state"),
+            )
+            .await;
+        let failure = result.expect_err("a denied agents lookup must refuse");
+        assert!(
+            failure.rendered().contains(denied),
+            "{}",
+            failure.rendered()
+        );
+        let calls = tokio::fs::read_to_string(&log).await.unwrap_or_default();
+        assert!(calls.is_empty(), "the host stop ran: {calls}");
+    }
+
+    /// A stand-in `stat` for the stop script, whose only lookups with no
+    /// socket directory present are the state directory's `hosts` and
+    /// `agents`. Every lookup fails with `answer`.
     #[cfg(target_os = "linux")]
     fn fake_stat(answer: &str) -> String {
         format!(
@@ -10784,16 +10857,17 @@ if gate.exists():
         )
     }
 
-    /// Why this matters: terminal hosts outlive their supervisor by design,
-    /// so a remote uninstall must end them itself. It must never pass over
-    /// hosts it could not confirm stopped, and a retry after the lib
-    /// removal, which deletes the `farhelm` that stops them, must still
-    /// finish. The step runs the
-    /// installed `farhelm`'s stop command, whose exit status 0 is the only
-    /// proof (R-MAH6H); an older `farhelm` that lacks
-    /// the command answers 2, which must not read as success. An empty
+    /// Why this matters: terminal and agent hosts outlive their supervisor
+    /// by design, so a remote uninstall must end them itself. It must never
+    /// pass over hosts it could not confirm stopped, and a retry after the
+    /// lib removal, which deletes the `farhelm` that stops them, must still
+    /// finish. The step runs the installed `farhelm`'s stop command, whose
+    /// exit status 0 is the only proof (R-MAH6H); an older `farhelm` that
+    /// lacks the command answers 2, which must not read as success. An empty
     /// `hosts` still runs the command: the command's contract has callers
-    /// decide by whether `hosts` exists and judges its contents itself.
+    /// decide by whether `hosts` or `agents` exists and judges their
+    /// contents itself. A state directory that only ever held agent hosts
+    /// has no `hosts`, which is why `agents` alone must trigger the stop.
     ///
     /// Spec, on the real stop script with stand-in `systemctl` and
     /// `farhelm`:
@@ -10812,9 +10886,14 @@ if gate.exists():
     /// - A `hosts` whose `farhelm` is gone fails with a way to end the hosts
     ///   by hand, and a `hosts` that is not a directory (a symlink) is left
     ///   to the command to judge.
+    /// - An `agents` directory alone (no `hosts`), which holds agent hosts,
+    ///   runs the same command, its failure names `agents` as where agent
+    ///   hosts may still run, after its 0 the step removes its leftover
+    ///   socket and `agents` itself, and with the `farhelm` gone it fails
+    ///   saying agent hosts may still be running there (R-D9RM5, R-8TA7N).
     #[cfg(target_os = "linux")]
     #[farhelm_testtrace::test]
-    async fn uninstall_stop_runs_the_host_stop_whenever_hosts_exists() {
+    async fn uninstall_stop_runs_the_host_stop_whenever_a_host_directory_exists() {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().join("home");
         let bin = root.path().join("bin");
@@ -11052,6 +11131,52 @@ if gate.exists():
             .await
             .expect_err("the command's refusal fails the step");
         assert_eq!(calls().await, host_stop);
+        tokio::fs::remove_file(&hosts).await.unwrap();
+
+        // An `agents` alone runs the command too: agent hosts with no
+        // terminal host beside them must not be left running.
+        let agents = state.join("agents");
+        tokio::fs::create_dir(&agents).await.unwrap();
+        drop(std::os::unix::net::UnixListener::bind(agents.join("e5f6g7h2")).unwrap());
+        answer_with(1, "").await;
+        let failure = stop(&farhelm)
+            .await
+            .expect_err("only exit status 0 confirms the agent hosts stopped");
+        let rendered = failure.rendered();
+        assert!(
+            rendered.contains(&format!(
+                "exited with status 1; agent hosts in {} may still be running",
+                agents.display()
+            )),
+            "{rendered}"
+        );
+        assert_eq!(calls().await, host_stop);
+        let failure = stop(&removed_farhelm)
+            .await
+            .expect_err("a missing farhelm cannot confirm an agent host stopped");
+        let rendered = failure.rendered();
+        assert!(
+            rendered.contains(&format!(
+                "agent hosts may still be running: {} exists",
+                agents.display()
+            )),
+            "{rendered}"
+        );
+        assert_eq!(calls().await, "", "the missing farhelm is not run");
+        answer_with(0, "").await;
+        assert!(matches!(
+            stop(&farhelm).await.unwrap(),
+            ActionOutcome::Completed
+        ));
+        assert_eq!(calls().await, host_stop);
+        assert!(
+            !agents.exists(),
+            "the leftover socket and agents are removed"
+        );
+        assert!(matches!(
+            stop(&removed_farhelm).await.unwrap(),
+            ActionOutcome::Skipped(_)
+        ));
     }
 
     /// Ends, on drop, every terminal host whose socket is in `hosts`, so a

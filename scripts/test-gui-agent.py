@@ -2383,5 +2383,35 @@ class CommandLineTest(unittest.TestCase):
         self.assertIsNone(gui_agent.command_line(2**22 + 12345))
 
 
+class StopTerminalHostsTest(unittest.TestCase):
+    """When the smoke's stop runs `farhelm internal stop-terminal-hosts` on a state directory (R-MCPW6)."""
+
+    def test_either_socket_directory_runs_the_stop(self):
+        """The stop runs when `hosts` or `agents` exists, and not when neither does.
+
+        A state directory that only ever ran agent hosts has no `hosts`; deciding on `hosts` alone would leave those
+        agent hosts running after the smoke ends, as an uninstall that did the same would. Spec: with a stand-in
+        `farhelm` that records its arguments and exits 0, a state directory with neither directory reports success
+        without running it; one with only `agents`, and one with only `hosts`, run it once with
+        `internal stop-terminal-hosts --state-dir <state>` and report success.
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            calls = root / "calls"
+            farhelm = root / "farhelm"
+            farhelm.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{calls}"\n')
+            farhelm.chmod(0o755)
+            for present in [None, "agents", "hosts"]:
+                state = root / f"state-{present}"
+                state.mkdir()
+                if present:
+                    (state / present).mkdir()
+                calls.unlink(missing_ok=True)
+                self.assertTrue(gui_agent.stop_terminal_hosts(str(farhelm), state), present)
+                ran = calls.read_text().splitlines() if calls.exists() else []
+                expected = [f"internal stop-terminal-hosts --state-dir {state}"] if present else []
+                self.assertEqual(ran, expected, present)
+
+
 if __name__ == "__main__":
     unittest.main()

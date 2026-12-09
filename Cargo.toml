@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+  "crates/agent-host",
   "crates/farhelm",
   "crates/farhelm-common",
   "crates/farhelm-desktop",
@@ -63,6 +64,7 @@ default-members = [
   "crates/gui/farhelm-grid-model",
   "crates/gui/farhelm-gui",
   "crates/gui/farhelm-input-mapping",
+  "crates/agent-host",
   "crates/terminal-host",
 ]
 
@@ -238,6 +240,7 @@ unicode-segmentation = "1.13"
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 
+agent-host = { path = "crates/agent-host" }
 farhelm-common = { path = "crates/farhelm-common" }
 farhelm-grid-model = { path = "crates/gui/farhelm-grid-model" }
 farhelm-gui = { path = "crates/gui/farhelm-gui" }

@@ -423,7 +423,7 @@ impl ProvisioningAction {
                 ("Remove the launchd job's plist", vec![destination], None)
             }
             Self::StopLaunchAgent { label, .. } => (
-                "Stop the supervisor and its terminal hosts",
+                "Stop the supervisor and its terminal and agent hosts",
                 vec![],
                 Some(format!("Job: {label}")),
             ),
@@ -461,9 +461,11 @@ impl ProvisioningAction {
             Self::RemoveUnit { destination, .. } => {
                 ("Remove the systemd user unit", vec![destination], None)
             }
-            Self::StopSupervisor { .. } => {
-                ("Stop the supervisor and its terminal hosts", vec![], None)
-            }
+            Self::StopSupervisor { .. } => (
+                "Stop the supervisor and its terminal and agent hosts",
+                vec![],
+                None,
+            ),
             Self::RemoveDirectory { path } => (
                 "Remove the install directory",
                 vec![path],

@@ -1,7 +1,8 @@
 +++
-summary = "Terminal host processes and each host's runtime: private socket dir, socket names, starting a host, the client tag, connecting (always takes over), discovery, verified signalling, stop-terminal-hosts; snapshot restore before adoption, replay by delivered_end, checkpoints, input epochs, the unacked-input bound, reconnect limit, kill-root pinning."
+summary = "Terminal host processes and each host's runtime: private socket dirs (hosts, and agents for agent hosts), socket names, starting a host, the client tag, connecting (always takes over), discovery, verified signalling, stop-terminal-hosts (which ends agent hosts too); snapshot restore before adoption, replay by delivered_end, checkpoints, input epochs, the unacked-input bound, reconnect limit, kill-root pinning."
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/grid","crates/farhelm-supervisor/src/grid","crates/farhelm-supervisor/src/procs","crates/farhelm-terminal-emulator","crates/terminal-host"]
-implements = ["terminal-core","terminal-tabs","session-status-row","durability-and-upgrades","install-local","session-creation","process-cleanup","host-operation-waits"]
+wire_depends = ["crates/agent-host"]
+implements = ["terminal-core","terminal-tabs","session-status-row","durability-and-upgrades","install-local","session-creation","process-cleanup","host-operation-waits","hosts-provisioning"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/terminal_process.rs"
@@ -80,7 +81,8 @@ What the rest of the supervisor, the CLI and uninstall may rely on from terminal
 starting a host, its client tag, connecting and judging liveness, ending a host, finding hosts again, the
 `stop-terminal-hosts` command, a host terminal's runtime, and how the supervisor's verbs read a host. The host process
 itself is `crates/terminal-host`'s (its `crates/terminal-host/SPEC.md`); the user-visible terminal is the terminal-core
-part.
+part. Agent hosts (`crates/agent-host`) keep their sockets in a directory of their own, `agents` beside `hosts`, and
+`stop-terminal-hosts` ends them as it ends terminal hosts.
 
 ## Summary
 
@@ -132,8 +134,8 @@ part.
 
 - R-QQJMH: Discovery finds a state directory's hosts only by scanning its socket directory (never a stored list),
   identifying each solely by its tag.
-- R-9Q4QD: Host sockets live in `<state dir>/hosts` (mode 0700); a directory there of any other shape, owner or mode, or
-  a symlink, is refused, never repaired.
+- R-9Q4QD: Host sockets live in `<state dir>/hosts`, agent host sockets in `<state dir>/agents` (each mode 0700); a
+  directory there of any other shape, owner or mode, or a symlink, is refused, never repaired.
 - R-9K9QQ: A missing socket directory means no hosts; one in a refused shape fails the scan before anything is
   contacted.
 - R-VAAC7: Live hosts answered with a tag this build reads, and the scan's connection becomes their owning connection;
@@ -153,13 +155,13 @@ part.
 
 **Stopping every host of a state directory**
 
-- R-YQ6Q2: `farhelm internal stop-terminal-hosts --state-dir <dir>` stops every host of a state directory, with no
-  supervisor involved, for uninstall and cleanup.
+- R-YQ6Q2: `farhelm internal stop-terminal-hosts --state-dir <dir>` stops every terminal host and agent host of a state
+  directory, with no supervisor involved, for uninstall and cleanup.
 - R-HEQHN: `<dir>` must be absolute; a relative or empty one is a usage error, refused before anything is looked at.
-- R-M3TA9: Hosts are found only as sockets directly in `<dir>/hosts`, through one no-follow handle; a symlinked,
-  non-directory or unopenable `hosts` is refused and nothing is contacted.
-- R-B2T5W: Each host is connected with take-over and sent `Shutdown`, falling back to the verified signal when it does
-  not answer, stays busy, speaks another version, or does not end.
+- R-M3TA9: Hosts are found only as sockets directly in `<dir>/hosts` and `<dir>/agents`, each through one no-follow
+  handle; a symlinked, non-directory or unopenable one is refused and nothing in it is contacted.
+- R-B2T5W: Each host is connected with take-over offering protocol version 1 and sent `Shutdown`, falling back to the
+  verified signal when it does not answer, stays busy, welcomes another version, or does not end.
 - R-MF7C8: A socket nothing serves counts as stopped, and a gone host's leftover socket file is removed.
 - R-SCC4F: A host counts as stopped only once its process is seen gone (or its socket file, where no process is named)
   or nothing serves its socket; `Goodbye` or a closed connection is not enough.
@@ -170,12 +172,12 @@ part.
   parse.
 - R-YMW5B: The command ends the hosts and nothing else, and takes no lock: a supervisor still running there loses its
   hosts.
-- R-ZRHFN: Exit 0 means exactly: every host found directly in `<dir>/hosts` was confirmed stopped and the directory was
-  listed whole (or is absent).
+- R-ZRHFN: Exit 0 means exactly: every host found directly in `<dir>/hosts` or `<dir>/agents` was confirmed stopped and
+  both directories were listed whole (or are absent).
 - R-QBMNZ: Exit codes: 1 = a host unconfirmed or the listing refused or incomplete; 2 = usage error (also from a
   `farhelm` without the command); anything else = a failure of the command.
-- R-R8SFF: A caller runs the command only when `<dir>/hosts` exists; every `farhelm` that can create that directory has
-  the command.
+- R-R8SFF: A caller runs the command only when `<dir>/hosts` or `<dir>/agents` exists; every `farhelm` that can create
+  either directory has the command, and stops what is in it.
 - R-Y439T: The command line and its exit-0 meaning are a stable cross-version surface: later releases keep them, may
   strengthen exit 0, never weaken it.
 - R-W4Y7P: Accepted: through another spelling of the state directory, a host that cannot take `Shutdown` stays
@@ -423,16 +425,17 @@ tag, and identifies hosts only by their tags.
 
 enforced_by: test:crates/farhelm/tests/terminal_host_registry.rs::a_scan_of_real_hosts_finds_them_by_their_tags
 
-### R-9Q4QD: The private socket directory
+### R-9Q4QD: The private socket directories
 
-Host sockets live in `<state dir>/hosts`, created with mode 0700. A directory there that is not exactly 0700, belongs to
-another user, or is not a directory (a symlink included) is refused, not repaired.
+Host sockets live in `<state dir>/hosts`, created with mode 0700, and agent host sockets in `<state dir>/agents`, held
+to the same rules. A directory there that is not exactly 0700, belongs to another user, or is not a directory (a symlink
+included) is refused, not repaired.
 
 Why: its permissions are the only boundary a host has, and a looser one may already have let someone in.
 
 enforced_by: test:dir.rs::a_missing_directory_is_created_private_and_an_existing_one_is_kept,
 test:dir.rs::a_directory_with_other_permissions_is_refused, test:dir.rs::a_file_or_symlink_at_the_name_is_refused,
-test:dir.rs::a_directory_owned_by_someone_else_is_refused
+test:dir.rs::a_directory_owned_by_someone_else_is_refused, test:dir.rs::the_agents_directory_is_held_to_the_same_rules
 
 ### R-9K9QQ: The socket directory's shape
 
@@ -516,8 +519,12 @@ test:registry/tests.rs::a_scan_restricted_to_some_names_contacts_only_those, rev
 
 Stopping every host of a state directory is `farhelm internal stop-terminal-hosts --state-dir <dir>`
 (`crates/farhelm-supervisor/src/hosts/stop.rs`), for removing an install or cleaning one up with no supervisor involved.
+It stops agent hosts too, with the same procedure: their connection frames are the terminal host's (R-6Z86Z). The name
+predates agent hosts and stays, as the stable surface it is (R-Y439T).
 
-enforced_by: test:crates/farhelm/tests/terminal_host_stop.rs::live_hosts_are_shut_down_and_their_programs_get_the_hangup
+enforced_by:
+test:crates/farhelm/tests/terminal_host_stop.rs::live_hosts_are_shut_down_and_their_programs_get_the_hangup,
+test:crates/farhelm/tests/terminal_host_stop.rs::agent_hosts_are_stopped_beside_terminal_hosts
 
 ### R-HEQHN: The state directory must be absolute
 
@@ -525,25 +532,36 @@ enforced_by: test:crates/farhelm/tests/terminal_host_stop.rs::a_relative_or_empt
 
 ### R-M3TA9: Hosts are found by place
 
-The command finds hosts by place: the sockets directly inside `<dir>/hosts`, listed through one handle opened without
-following a symlink, which is also the handle a leftover socket file is removed through. A `hosts` that is a symlink or
-not a directory, or that cannot be opened, is refused and nothing it leads to is contacted.
+The command finds hosts by place: the sockets directly inside `<dir>/hosts` and `<dir>/agents`, each listed through one
+handle opened without following a symlink, which is also the handle a leftover socket file is removed through. A
+directory that is a symlink or not a directory, or that cannot be opened, is refused and nothing it leads to is
+contacted; the other directory's hosts are still stopped, and the refusal fails the run.
 
 Why: following it could reach another state directory's hosts.
 
 enforced_by: test:stop.rs::only_sockets_directly_inside_are_hosts,
 test:stop.rs::a_symlinked_socket_directory_is_not_followed, test:stop.rs::an_unreadable_socket_directory_fails,
-test:crates/farhelm/tests/terminal_host_stop.rs::a_symlinked_socket_directory_leads_nowhere
+test:crates/farhelm/tests/terminal_host_stop.rs::a_symlinked_socket_directory_leads_nowhere,
+test:stop.rs::sockets_in_the_agents_directory_are_hosts_too,
+test:stop.rs::a_refused_agents_directory_fails_but_hosts_are_still_stopped
 
 ### R-B2T5W: Shutdown, then the verified signal
 
-For each socket it connects with take-over and sends `Shutdown`, and falls back to the verified signal (R-J8B55,
-R-BY6RJ) for a host that does not answer, stays busy, speaks another protocol version, or took `Shutdown` and did not
-end.
+For each socket it connects with take-over, offering protocol version 1 whatever version this build's terminal host
+speaks, and sends `Shutdown`; it falls back to the verified signal (R-J8B55, R-BY6RJ) for a host that does not answer,
+stays busy, welcomes any version other than 1, or took `Shutdown` and did not end. Version 1 because `Hello` offering it
+then `Shutdown` is the exchange every version of both hosts answers alike: the terminal host keeps the encodings of
+everything before `Welcome` fixed forever, answers with the lower of the two versions, and only grows its protocol
+(`crates/terminal-host/SPEC.md`, "Connections and version negotiation", "Change policy"), and the agent host pins the
+whole exchange in version-1 encodings (`crates/agent-host/CONTRACT.md`, R-6Z86Z). The exchange goes through a client of
+its own with a fixed version-1 codec, not the terminal client's connection, whose codec follows this build's protocol
+version: a stop path tied to that codec would stop reaching hosts once a later version changed it.
 
 enforced_by: test:crates/farhelm/tests/terminal_host_stop.rs::a_stopped_host_is_ended_by_the_verified_signal,
 test:stop.rs::a_listener_that_is_not_a_host_is_not_signalled,
-test:stop.rs::an_acknowledged_shutdown_without_an_end_is_unconfirmed
+test:stop.rs::an_acknowledged_shutdown_without_an_end_is_unconfirmed,
+test:stop.rs::the_stop_path_offers_lifecycle_version_one, test:stop.rs::a_welcome_for_another_version_gets_no_shutdown,
+test:lifecycle.rs::the_fixed_codec_is_the_hosts_lifecycle_exchange
 
 ### R-MF7C8: Unserved sockets
 
@@ -582,8 +600,10 @@ enforced_by: review
 
 ### R-YMW5B: It ends the hosts and nothing else
 
-The programs in the hosts get the terminal's hangup; descendants that ignore it are left to the session's scope or the
-supervisor's unit. The command takes no lock, so a supervisor still running there loses its hosts.
+The programs in terminal hosts get the terminal's hangup, and those in agent hosts what an ending agent host gives them,
+end of file on stdin, a broken pipe on output and SIGHUP (`crates/agent-host/CONTRACT.md`, R-QKWRB); descendants that
+outlive either are left to the session's scope or the supervisor's unit. The command takes no lock, so a supervisor
+still running there loses its hosts.
 
 enforced_by:
 test:crates/farhelm/tests/terminal_host_stop.rs::live_hosts_are_shut_down_and_their_programs_get_the_hangup, review
@@ -591,9 +611,9 @@ test:crates/farhelm/tests/terminal_host_stop.rs::live_hosts_are_shut_down_and_th
 ### R-ZRHFN: What exit 0 means
 
 Exit status 0 is the only success, and all it means is this: every host whose socket the listing found directly in
-`<dir>/hosts` was confirmed stopped, and `<dir>/hosts` was listed whole as a real directory (or does not exist). The
-directory is listed once, so a host that a supervisor still running there starts afterwards is not covered; callers stop
-the supervisor first.
+`<dir>/hosts` or `<dir>/agents` was confirmed stopped, and each of the two was listed whole as a real directory (or does
+not exist). Each directory is listed once, so a host that a supervisor still running there starts afterwards is not
+covered; callers stop the supervisor first.
 
 enforced_by: test:crates/farhelm/tests/terminal_host_stop.rs::a_missing_directory_succeeds_at_once,
 test:crates/farhelm/tests/terminal_host_stop.rs::an_unconfirmed_host_fails_the_run_and_others_still_stop
@@ -609,8 +629,9 @@ test:crates/farhelm/tests/terminal_host_stop.rs::a_relative_or_empty_state_direc
 
 ### R-R8SFF: When a caller runs the command
 
-A caller decides whether to run the command by whether `<dir>/hosts` exists: every `farhelm` that can create that
-directory has the command.
+A caller decides whether to run the command by whether `<dir>/hosts` or `<dir>/agents` exists: every `farhelm` that can
+create either directory has the command, and every one that can create `agents` stops the hosts in it. A state directory
+with agent hosts and no `hosts` therefore still runs the command.
 
 enforced_by: review
 
@@ -635,10 +656,10 @@ test:crates/farhelm/tests/terminal_host_stop.rs::a_state_directory_given_through
 
 ### R-70EK9: A socket deleted by hand
 
-Accepted gap: a host whose socket file was deleted by hand inside an intact `hosts` directory is not found. On Linux the
-remote uninstall's stop of the supervisor's unit ends such hosts with the unit's control group while the unit is still
-running; a host left behind by a unit that was already inactive or failed, with its socket deleted by hand, is not
-found.
+Accepted gap: a host whose socket file was deleted by hand inside an intact `hosts` or `agents` directory is not found.
+On Linux the remote uninstall's stop of the supervisor's unit ends such hosts with the unit's control group while the
+unit is still running; a host left behind by a unit that was already inactive or failed, with its socket deleted by
+hand, is not found.
 
 enforced_by: review
 

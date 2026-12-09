@@ -1,4 +1,18 @@
-//! Ending the terminal hosts a test run leaves in its state directories.
+//! Ending the terminal and agent hosts a test run leaves in its state
+//! directories.
+//!
+//! An agent host (`crates/agent-host`) is the terminal host's sibling for a
+//! program on plain pipes. The client below speaks only the lifecycle
+//! exchange the two share, `Hello` offering version 1 then `Shutdown`, which
+//! every version of either host answers alike: the terminal host keeps the
+//! encodings of everything before `Welcome` fixed forever and its protocol
+//! only grows (`crates/terminal-host/SPEC.md`,
+//! "Connections and version negotiation", "Change policy"), and the agent
+//! host freezes the whole exchange, in version-1 encodings for a client
+//! that offers version 1, in every version (`crates/agent-host/CONTRACT.md`,
+//! R-6Z86Z). So it
+//! ends both kinds the same way; everything said here of a terminal host
+//! holds for an agent host too.
 //!
 //! A terminal host is daemonized (its own session, re-parented away from
 //! whoever started it) and has no idle timeout, so a host started by a test
@@ -13,21 +27,26 @@
 //! and from the sweep, where there is no async runtime): connect, `Hello`
 //! with take-over, `Shutdown`, then wait for the end of the stream and for
 //! the host's socket file to go (a host removes it as it ends), all within
-//! [`HOST_STOP_DEADLINE`]. It speaks through the host crate's own codec, so
-//! its bytes are the protocol's. A socket that only refuses connections is
-//! judged stale (its host killed) after [`STALE_REFUSAL_WINDOW`] of nothing
-//! but refusals, never sooner: on macOS a live host whose listen backlog is
-//! full refuses too. And a socket is never judged gone, stale or missing,
-//! while a live process of this user still serves it by its command line
-//! (`... --socket <that path>`, the host's own): a stopped or wedged host
-//! whose backlog filled refuses for as long as it likes, and one whose
-//! socket file went missing cannot be reached at all.
+//! [`HOST_STOP_DEADLINE`]. Its request is version 1's lifecycle frames,
+//! written out here ([`SHUTDOWN_REQUEST`]) rather than taken from a host
+//! crate's codec, so that nothing a later protocol version does to that
+//! codec can change them; a test compares them with the terminal host's
+//! encoder. A socket that only refuses
+//! connections is judged stale (its host killed) after
+//! [`STALE_REFUSAL_WINDOW`] of nothing but refusals, never sooner: on macOS a
+//! live host whose listen backlog is full refuses too. And a socket is never
+//! judged gone, stale or missing, while a live process of this user still
+//! serves it by its command line (`... --socket <that path>`, both hosts'
+//! own; R-B3W16 in the agent host's contract): a stopped or wedged host whose
+//! backlog filled refuses for as long as it likes, and one whose socket file
+//! went missing cannot be reached at all.
 //!
 //! Anything short of that keeps the directory: a scan that could not read
 //! part of the tree, a host that did not answer, a socket that stayed.
 //!
 //! Hosts are found by place, not by process: any socket directly inside a
-//! directory named [`HOSTS_DIR_NAME`] within the walked tree. Nothing outside
+//! directory named [`HOSTS_DIR_NAME`] or [`AGENTS_DIR_NAME`] within the
+//! walked tree. Nothing outside
 //! a directory the run owns is ever contacted, and no process is ever
 //! signalled; other agents run tests with hosts of their own on the same
 //! machine.
@@ -37,13 +56,36 @@ use std::io::{self, Read as _, Write as _};
 use std::os::unix::fs::FileTypeExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use terminal_host::protocol::{ClientMessage, PROTOCOL_VERSION, encode_client};
+
+/// The protocol version the shutdown client offers in `Hello`: always 1,
+/// not the terminal host's current version, because `Hello` offering 1 then
+/// `Shutdown` is the exchange every version of both hosts answers alike (the
+/// terminal host's `crates/terminal-host/SPEC.md`,
+/// "Connections and version negotiation" and "Change policy"; the agent
+/// host's `crates/agent-host/CONTRACT.md`, R-6Z86Z).
+const LIFECYCLE_VERSION: u32 = 1;
+
+/// What the shutdown client sends: `Hello` offering [`LIFECYCLE_VERSION`]
+/// with take-over (length 6, kind 0x10, the version, 1), then `Shutdown`
+/// (length 1, kind 0x16). Version 1's lifecycle frames, which both hosts
+/// share byte for byte and keep in every version.
+const SHUTDOWN_REQUEST: [u8; 15] = {
+    let v = LIFECYCLE_VERSION.to_be_bytes();
+    [
+        0, 0, 0, 6, 0x10, v[0], v[1], v[2], v[3], 1, 0, 0, 0, 1, 0x16,
+    ]
+};
 
 /// The name of a supervisor's host socket directory inside its state
 /// directory. The supervisor's own constant (`farhelm_supervisor::hosts`) is
 /// pinned equal to this by a test there; this crate cannot depend on the
 /// supervisor.
 pub const HOSTS_DIR_NAME: &str = "hosts";
+
+/// The name of a supervisor's agent host socket directory inside its state
+/// directory, pinned equal to the supervisor's own constant like
+/// [`HOSTS_DIR_NAME`].
+pub const AGENTS_DIR_NAME: &str = "agents";
 
 /// How long one host gets to end before its cleanup counts as unconfirmed.
 /// A healthy host ends as soon as its `Goodbye` is written (the host's own
@@ -91,8 +133,8 @@ pub enum HostStop {
     Unconfirmed(String),
 }
 
-/// End every host whose socket lies directly inside a [`HOSTS_DIR_NAME`]
-/// directory within `depth` levels below `dir`, and say whether every one of
+/// End every host whose socket lies directly inside a [`HOSTS_DIR_NAME`] or
+/// [`AGENTS_DIR_NAME`] directory within `depth` levels below `dir`, and say whether every one of
 /// them was confirmed ended (or already gone).
 ///
 /// Each host gets [`HOST_STOP_DEADLINE`]. Once `budget` has passed, the
@@ -333,12 +375,7 @@ fn shut_down(stream: &mut std::os::unix::net::UnixStream, deadline: Instant) -> 
     // passed still gets a moment rather than an unbounded wait.
     let floor = |left: Duration| left.max(Duration::from_millis(1));
     set_timeout(stream, Direction::Write, floor(remaining()))?;
-    let mut request = encode_client(&ClientMessage::Hello {
-        version: PROTOCOL_VERSION,
-        take_over: true,
-    });
-    request.extend(encode_client(&ClientMessage::Shutdown));
-    match stream.write_all(&request) {
+    match stream.write_all(&SHUTDOWN_REQUEST) {
         Ok(()) => {}
         // The connection is already closed: the host is ending (or refused
         // it). What follows decides which.
@@ -431,7 +468,7 @@ fn remove_stale_socket(socket: &Path) {
 }
 
 /// Collect every socket directly inside a directory named
-/// [`HOSTS_DIR_NAME`] under `dir`, recursing into at most `depth` nested
+/// [`HOSTS_DIR_NAME`] or [`AGENTS_DIR_NAME`] under `dir`, recursing into at most `depth` nested
 /// directory levels (a socket directory at the recursion floor is still
 /// read) and never following symlinks: inside a directory about to be
 /// deleted, a symlink is the one thing that could point the cleanup at
@@ -450,7 +487,9 @@ fn collect_host_sockets(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) -> boo
         }
     };
     let mut complete = true;
-    let in_hosts_dir = dir.file_name() == Some(HOSTS_DIR_NAME.as_ref());
+    let in_hosts_dir = [HOSTS_DIR_NAME, AGENTS_DIR_NAME]
+        .iter()
+        .any(|name| dir.file_name() == Some(name.as_ref()));
     for entry in entries {
         let entry = match entry {
             Ok(entry) => entry,
@@ -490,8 +529,29 @@ mod tests {
     use super::*;
     use std::os::unix::net::UnixListener;
     use terminal_host::protocol::{
-        HostMessage, MAX_FRAME, decode_client, encode_host, split_frame,
+        ClientMessage, HostMessage, MAX_FRAME, decode_client, encode_client, encode_host,
+        split_frame,
     };
+
+    /// The shutdown client's hand-written request is the terminal host's own
+    /// encoding of `Hello` (version 1, take-over) then `Shutdown`.
+    ///
+    /// Why: the request is written out by hand so that no later protocol
+    /// version can change it, which leaves nothing but this test to keep it
+    /// right; both hosts share these frames byte for byte
+    /// (`crates/agent-host/CONTRACT.md`, R-6Z86Z), so matching one host's
+    /// encoder matches both. Spec: [`SHUTDOWN_REQUEST`] equals the terminal
+    /// host codec's `Hello { version: 1, take_over: true }` followed by its
+    /// `Shutdown`.
+    #[test]
+    fn the_shutdown_request_is_the_hosts_lifecycle_frames() {
+        let mut expected = encode_client(&ClientMessage::Hello {
+            version: 1,
+            take_over: true,
+        });
+        expected.extend(encode_client(&ClientMessage::Shutdown));
+        assert_eq!(SHUTDOWN_REQUEST.to_vec(), expected);
+    }
 
     /// A listener at `socket` that behaves as a host does on `Shutdown`: it
     /// answers `Welcome` and `Goodbye`, removes its socket file, and closes.
@@ -667,17 +727,18 @@ mod tests {
         assert!(socket.exists());
     }
 
-    /// The walk finds sockets directly inside every `hosts` directory within
-    /// its depth, and nothing else.
+    /// The walk finds sockets directly inside every `hosts` and `agents`
+    /// directory within its depth, and nothing else.
     ///
     /// Why: a socket the walk misses is a host that outlives its directory's
     /// removal, unreachable for good; one it wrongly includes is a stranger's
     /// socket sent a `Shutdown`. Spec: sockets in `hosts/`, `d/hosts/` and
-    /// `d/remote/hosts/` (the deepest the harnesses use, at the depth bound)
-    /// are found; a socket in `a/b/c/hosts/` (one level past the bound), a
-    /// socket outside any `hosts` directory, a regular file inside one, a
-    /// socket nested below a `hosts` directory, and a socket reached only
-    /// through a symlink are not.
+    /// `d/remote/hosts/` (the deepest the harnesses use, at the depth bound),
+    /// and in `agents/`, `d/agents/` and `d/remote/agents/`, are found; a
+    /// socket in `a/b/c/hosts/` or `a/b/c/agents/` (one level past the
+    /// bound), a socket outside any such directory, a regular file inside
+    /// one, a socket nested below a `hosts` or `agents` directory, and a
+    /// socket reached only through a symlink are not.
     #[test]
     fn the_walk_finds_sockets_in_hosts_directories_within_its_depth() {
         let root = tempfile::tempdir().unwrap();
@@ -692,10 +753,16 @@ mod tests {
             bind(r.join("hosts/aaaaaaaa")),
             bind(r.join("d/hosts/bbbbbbbb")),
             bind(r.join("d/remote/hosts/cccccccc")),
+            bind(r.join("agents/gggggggg")),
+            bind(r.join("d/agents/hhhhhhhh")),
+            bind(r.join("d/remote/agents/iiiiiiii")),
         ];
         bind(r.join("a/b/c/hosts/dddddddd"));
+        bind(r.join("a/b/c/agents/jjjjjjjj"));
         bind(r.join("d/tmux.sock"));
         bind(r.join("d/hosts/nested/eeeeeeee"));
+        bind(r.join("d/agents/nested/kkkkkkkk"));
+        fs::write(r.join("d/agents/not-a-socket"), b"").unwrap();
         fs::write(r.join("d/hosts/not-a-socket"), b"").unwrap();
         let outside = tempfile::tempdir().unwrap();
         bind(outside.path().join("hosts/ffffffff"));

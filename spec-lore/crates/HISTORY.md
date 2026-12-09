@@ -53,3 +53,15 @@ or removing a cited rule; nothing here is a current rule.
   markers the supervisor unit strips (`crates/farhelm-helm/src/units.rs`), which the planning survey for removing the
   non-test link listed under that decision, so the rule now names tests that pin names the supervisor owns; the
   maintainer has not confirmed that reading; source: D3 planning survey 2026-12-08
+- 2026-12-08 (R-M6VSZ, R-B7SE2): the agent host was added beside the terminal host as a second crate that depends on no
+  other workspace crate, with the layering check extended to both; its tests alone may depend on the terminal host, to
+  compare the connection frames the two share. The test state sweep began ending agent hosts in `agents` directories;
+  source: plan directly-integrated-harnesses-acp, PR 1.
+- 2026-12-09 (R-B7SE2): the test state sweep's shutdown request became version 1's lifecycle frames as fixed bytes
+  instead of the terminal host crate's codec, so no later protocol version can change what the sweep sends, and the
+  terminal host crate became a test-only dependency of `farhelm-teststate`. The rule's title now names agent hosts
+  beside terminal hosts, which it has covered since they were added; source: second review of PR 1 of plan
+  directly-integrated-harnesses-acp.
+- 2026-12-09 (R-B7SE2): the summary now says the sweep's request is version 1's lifecycle frames as fixed bytes, an
+  obligation only the detail had stated, so a reader of the summary alone does not build the request from a host crate's
+  codec; source: third review of PR 1 of plan directly-integrated-harnesses-acp.

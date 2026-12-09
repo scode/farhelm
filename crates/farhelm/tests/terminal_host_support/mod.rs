@@ -1,6 +1,7 @@
 //! Fixtures shared by the tests that start real terminal hosts from the
 //! built `farhelm`: the program, a child that just sleeps, bounded polls,
-//! and a host started with a raw child spec.
+//! and a host (a terminal host, or an agent host) started with a raw child
+//! spec.
 //!
 //! `terminal_host_registry.rs` uses most of it, and
 //! `terminal_host_runtime.rs` its async poll. Each test binary compiles
@@ -94,8 +95,30 @@ pub async fn poll_until<F: std::future::Future<Output = bool>>(
 /// must lie inside a `farhelm_teststate` state directory the test still
 /// owns: that directory's drop ends every host in it.
 pub async fn start_raw_host(socket: &Path, spawn: &Spawn) {
+    start_raw("terminal-host", socket, &encode_spawn(spawn)).await
+}
+
+/// Start an agent host at `socket` from `farhelm internal agent-host` with
+/// the child spec `spawn`, bounded and cleaned up exactly like
+/// [`start_raw_host`]: `socket` must lie inside a `farhelm_teststate` state
+/// directory the test owns (its `agents` directory), whose drop ends every
+/// host in it. The supervisor starts no agent host yet, so this is the only
+/// way a test gets one.
+pub async fn start_raw_agent_host(socket: &Path, spawn: &agent_host::protocol::Spawn) {
+    start_raw(
+        "agent-host",
+        socket,
+        &agent_host::protocol::encode_spawn(spawn),
+    )
+    .await
+}
+
+/// Run `farhelm internal <subcommand> --socket <socket>` with `spec` on its
+/// stdin and require that its first stage reports the host started; see
+/// [`start_raw_host`] for the bound and the cleanup.
+async fn start_raw(subcommand: &str, socket: &Path, spec: &[u8]) {
     let mut first = tokio::process::Command::new(farhelm())
-        .args(["internal", "terminal-host", "--socket"])
+        .args(["internal", subcommand, "--socket"])
         .arg(socket)
         .env_clear()
         .stdin(Stdio::piped())
@@ -103,14 +126,13 @@ pub async fn start_raw_host(socket: &Path, spawn: &Spawn) {
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .expect("running farhelm internal terminal-host");
+        .unwrap_or_else(|error| panic!("running farhelm internal {subcommand}: {error}"));
     let mut stdin = first.stdin.take().expect("stdin is piped");
     let mut stderr = first.stderr.take().expect("stderr is piped");
-    let spec = encode_spawn(spawn);
     let started = tokio::time::timeout(WAIT, async {
         // A write error means the first stage stopped reading; its exit
         // status says why.
-        let _ = stdin.write_all(&spec).await;
+        let _ = stdin.write_all(spec).await;
         drop(stdin);
         let mut message = Vec::new();
         // The first stage's stderr closes when it exits, unless a

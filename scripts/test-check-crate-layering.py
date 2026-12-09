@@ -1,10 +1,10 @@
 """Fixtures for check-crate-layering.py: synthetic `cargo metadata` graphs and manifests, no cargo run.
 
 The layering rules keep GUI code from calling helm internals, keep the helm and the supervisor from linking each other
-(R-8F135) and the crate they share from linking either (R-MVW53), and keep GPUI and GPUI Kit inside the app crate; the
-lint rule keeps every GUI crate from unwrapping. These cases make sure each forbidden shape fails with the rule that
-names it, that the shapes the rules allow (dev-dependencies, the app crate's own GPUI and Kit use) pass, and that a
-named crate leaving the workspace is reported.
+(R-8F135) and the crate they share from linking either (R-MVW53), keep the host crates standalone (R-3P6FJ and
+R-M6VSZ), and keep GPUI and GPUI Kit inside the app crate; the lint rule keeps every GUI crate from unwrapping. These
+cases make sure each forbidden shape fails with the rule that names it, that the shapes the rules allow
+(dev-dependencies, the app crate's own GPUI and Kit use) pass, and that a named crate leaving the workspace is reported.
 """
 import importlib.util
 import pathlib
@@ -96,6 +96,7 @@ class HelmSupervisorLayeringTest(unittest.TestCase):
         "farhelm-proto": ROOT / "crates/farhelm-proto",
         "farhelm-teststate": ROOT / "crates/farhelm-teststate",
         "terminal-host": ROOT / "crates/terminal-host",
+        "agent-host": ROOT / "crates/agent-host",
     }
 
     def test_the_helm_reaching_the_supervisor_fails_even_transitively(self):
@@ -161,6 +162,48 @@ class HelmSupervisorLayeringTest(unittest.TestCase):
             ["farhelm-common is not a workspace member; update the layering rules' crate names"],
         )
         self.assertEqual(checker.missing_named_crates(metadata(self.MEMBERS, {})), [])
+
+
+class StandaloneHostLayeringTest(unittest.TestCase):
+    """The host crates reach no other workspace member, outside their tests."""
+
+    MEMBERS = HelmSupervisorLayeringTest.MEMBERS
+
+    def test_a_host_crate_reaching_a_member_fails_even_transitively(self):
+        """A normal or build edge from either host crate to a workspace member, direct or through another crate, fails.
+
+        Why: a running host outlives every release that started it (R-3P6FJ, R-M6VSZ), so code
+        that changes with Farhelm must never be compiled into one; the check keeps a convenient import from doing it.
+        """
+        for host in ("terminal-host", "agent-host"):
+            for deps in (
+                {host: [("farhelm-common", None)]},
+                {host: [("shim", "build")], "shim": [("farhelm-proto", None)]},
+            ):
+                problems = checker.violations(metadata(self.MEMBERS, deps), ROOT / "crates/gui")
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn(f"{host} reaches", problems[0])
+                self.assertIn("a host crate depends on no other workspace crate", problems[0])
+
+    def test_the_real_shape_passes(self):
+        """Registry crates are fine, and so is the agent host's dev-dependency on the terminal host's codec.
+
+        The agent host's tests compare its shared connection frames with the terminal host's byte for byte, which needs
+        the terminal host crate in its tests only.
+        """
+        deps = {
+            "terminal-host": [("libc", None)],
+            "agent-host": [("libc", None), ("terminal-host", "dev"), ("proptest", "dev")],
+        }
+        self.assertEqual(checker.violations(metadata(self.MEMBERS, deps), ROOT / "crates/gui"), [])
+
+    def test_a_host_crate_leaving_the_workspace_is_reported(self):
+        """Renaming a host crate without updating STANDALONE would switch its rule off; the real check says so."""
+        members = {name: path for name, path in self.MEMBERS.items() if name != "agent-host"}
+        self.assertEqual(
+            checker.missing_named_crates(metadata(members, {})),
+            ["agent-host is not a workspace member; update the layering rules' crate names"],
+        )
 
 
 class GuiLintTableTest(unittest.TestCase):

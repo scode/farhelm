@@ -8,3 +8,6 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   the local supervisor did not stop, settling the open question between I0265.4 (run the command only once that
   directory's supervisor is seen gone) and the code, which waits for remote state directories only; source: resolved on
   the maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment
+- 2026-12-08 (R-MCPW6): the desktop smoke began running `stop-terminal-hosts` on a state directory with an `agents`
+  entry as well as one with a `hosts` entry, so agent hosts it leaves end like its terminal hosts; source: plan
+  directly-integrated-harnesses-acp, PR 1.

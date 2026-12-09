@@ -1483,6 +1483,17 @@ enum InternalCmd {
         #[arg(long)]
         socket: PathBuf,
     },
+    /// Run an agent host (the `agent-host` crate's entry point): the
+    /// terminal host's sibling for a program that talks over plain pipes
+    /// instead of a terminal. How it is started is
+    /// `crates/agent-host/CONTRACT.md`, R-7T27V, and its command line, which
+    /// takes `--socket` and the path only as two separate arguments, is
+    /// R-B3W16 there; that it holds no version of Farhelm is R-61X00 in the
+    /// supervisor's installation module.
+    AgentHost {
+        #[arg(long)]
+        socket: PathBuf,
+    },
     /// A development tool, with no compatibility promise: run one program in
     /// a real terminal host the way a supervisor runs an agent in a new
     /// terminal (the supervisor's emulator answering its queries, the
@@ -1508,19 +1519,28 @@ enum InternalCmd {
         argv: Vec<std::ffi::OsString>,
     },
     /// End every terminal host with a socket in a state directory's `hosts`
-    /// directory: `Shutdown` through the protocol, or the verified SIGTERM
-    /// for a host that cannot take it, removing the socket files of hosts
-    /// that are gone. See `farhelm_supervisor::hosts::stop`.
+    /// directory, and every agent host with one in its `agents` directory:
+    /// `Shutdown` through the protocol (the two kinds share its connection
+    /// frames), or the verified SIGTERM for a host that cannot take it,
+    /// removing the socket files of hosts that are gone. The name predates
+    /// agent hosts and stays, since it is a stable surface. See
+    /// `farhelm_supervisor::hosts::stop`.
+    ///
+    /// The paragraphs below restate rules of the hosts module's
+    /// contract (`crates/farhelm-supervisor/src/hosts/CONTRACT.md`): R-ZRHFN
+    /// (what exit 0 means), R-QBMNZ (the other statuses) and R-R8SFF (when a
+    /// caller runs the command). The contract is authoritative.
     ///
     /// Exit status 0 is the only success: every host whose socket the
-    /// listing found directly in `<state dir>/hosts` was confirmed stopped,
-    /// and that directory was listed whole as a real directory (or does not
-    /// exist). The directory is listed once, so a host a supervisor still
-    /// running there starts later is not covered. Any other status means a
-    /// host may still run: 1 when one could not be confirmed stopped or the
-    /// listing was refused or incomplete, 2 for a usage error (a relative or
-    /// empty `--state-dir` among them, and a `farhelm` from before this
-    /// command), anything else for a failure of the command itself. The
+    /// listing found directly in `<state dir>/hosts` or `<state dir>/agents`
+    /// was confirmed stopped, and each of those directories was listed whole
+    /// as a real directory (or does not exist). Each is listed once, so a
+    /// host a supervisor still running there starts later is not covered.
+    /// Any other status means a host may still run: 1 when one could not be
+    /// confirmed stopped or a listing was refused or incomplete, 2 for a
+    /// usage error (a relative or empty `--state-dir` among them, and a
+    /// `farhelm` from before this command), anything else for a failure of
+    /// the command itself. The
     /// whole command takes at most `COMMAND_BUDGET` (30 seconds). One line
     /// per host goes to stderr, for people and logs; stdout stays empty.
     ///
@@ -1528,7 +1548,8 @@ enum InternalCmd {
     /// contract with every helm from this release on, which runs it on remote
     /// hosts whose installed `farhelm` may be older than the helm (R-D5CQS).
     /// A caller decides whether to run it at all by whether
-    /// `<state dir>/hosts` exists.
+    /// `<state dir>/hosts` or `<state dir>/agents` exists: a state directory
+    /// that only ever held agent hosts has no `hosts`.
     StopTerminalHosts {
         /// The state directory, as an absolute path: the command has no
         /// default, and a relative one would depend on the caller's
@@ -1802,15 +1823,18 @@ fn hold_own_version(command: &Cmd) -> anyhow::Result<()> {
     if matches!(
         command,
         Cmd::Internal {
-            command: InternalCmd::VersionLock { .. } | InternalCmd::TerminalHost { .. }
+            command: InternalCmd::VersionLock { .. }
+                | InternalCmd::TerminalHost { .. }
+                | InternalCmd::AgentHost { .. }
         }
     ) {
         // The helper locks the forwarder's descriptor itself; it takes no
-        // second lock of its own. A terminal host holds none at all, like a
-        // running agent: it lives for weeks and must keep neither pruning
-        // nor uninstall's exclusive lock from proceeding (its second stage
-        // also closes any descriptor it inherited, a forwarder's lock
-        // included). The lock variable is already cleared above.
+        // second lock of its own. A terminal or agent host holds none at
+        // all, like a running agent: it lives for weeks and must keep
+        // neither pruning nor uninstall's exclusive lock from proceeding
+        // (its second stage also closes any descriptor it inherited, a
+        // forwarder's lock included). The lock variable is already cleared
+        // above.
         return Ok(());
     }
     let Ok(exe) = std::env::current_exe() else {
@@ -2231,6 +2255,25 @@ fn main() -> anyhow::Result<()> {
                     std::ffi::OsString::from("--socket"),
                     socket.into_os_string(),
                 ]))
+            }
+            InternalCmd::AgentHost { socket } => {
+                // As for the terminal host: first thing after argument
+                // parsing, with no thread or runtime started, since it forks.
+                //
+                // clap also takes `--socket=<path>`, which the agent host's
+                // contract does not (R-B3W16): stop clients recognize a host
+                // by argv ending in `--socket` and the path as two elements.
+                // So the host gets the command line's own last two
+                // arguments, and refuses anything else with its usage error.
+                let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+                let tail = match args.as_slice() {
+                    [.., flag, path] if flag == "--socket" && *path == socket => {
+                        vec![flag.clone(), path.clone()]
+                    }
+                    [.., last] => vec![last.clone()],
+                    [] => Vec::new(),
+                };
+                std::process::exit(agent_host::main_entry(tail))
             }
             InternalCmd::AgentScreen {
                 run_dir,

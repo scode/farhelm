@@ -1,5 +1,13 @@
-//! Ending every terminal host of a state directory, for
+//! Ending every terminal and agent host of a state directory, for
 //! `farhelm internal stop-terminal-hosts --state-dir <dir>`.
+//!
+//! The command's name predates agent hosts (`crates/agent-host`), and it is
+//! kept because older helms run it by that name. Each step below ends both
+//! kinds alike, and "host" means either: the protocol step speaks only the
+//! lifecycle exchange both share, with its own fixed codec
+//! ([`LifecycleConnection`], whose module docs cite both hosts' contracts),
+//! and the verified signal relies on both command lines ending in the same
+//! two arguments (`crates/agent-host/CONTRACT.md`, R-B3W16).
 //!
 //! A host outlives the supervisor that started it, so removing an install
 //! (or cleaning up after one) has to end its hosts on purpose: nothing else
@@ -16,22 +24,25 @@
 //! 1. **Finding the hosts** ([`discover`]), as blocking work the run stops
 //!    waiting for at the deadline (a stalled filesystem or process table
 //!    must not hold the caller): the sockets directly inside
-//!    `<state dir>/hosts`, listed through one handle opened without
-//!    following a symlink, which is also the handle a leftover socket file
-//!    is later removed through. A `hosts` that is a symlink or not a
-//!    directory, or that cannot be opened, is refused, and nothing it leads
-//!    to is contacted. Hosts are found by place: a host whose socket file was deleted inside an intact
-//!    directory is not found (in production the remote uninstall's stop of
+//!    `<state dir>/hosts` and `<state dir>/agents`, each listed through one
+//!    handle opened without following a symlink, which is also the handle a
+//!    leftover socket file is later removed through. A socket directory
+//!    that is a symlink or not a directory, or that cannot be opened, is
+//!    refused, and nothing it leads to is contacted; a missing one has no
+//!    hosts. Hosts are found by place: a host whose socket file was deleted
+//!    inside an intact directory is not found (in production the remote uninstall's stop of
 //!    the supervisor's unit ends such hosts with the unit's control group).
 //! 2. **Stopping them**, all at once:
-//!    - **Through the protocol first.** Connect with take-over (the client's
-//!      own rules, [`super::client`]), send `Shutdown`, and wait for the
-//!      host's process to go. A host that ends this way closes its pty, so
-//!      the program in it gets the terminal's hangup, and removes its own
+//!    - **Through the protocol first.** Connect with take-over offering
+//!      lifecycle version 1 (the client's own rules, [`super::client`]),
+//!      send `Shutdown`, and wait for the host's process to go. A host that
+//!      ends this way hangs up the program in it (a terminal host by closing
+//!      its pty, an agent host by closing its pipes and sending SIGHUP,
+//!      `crates/agent-host/CONTRACT.md`, R-QKWRB) and removes its own
 //!      socket file.
 //!    - **The verified signal otherwise.** A host that does not answer
-//!      (stopped, wedged), stays busy, speaks a protocol version this build
-//!      does not, or took `Shutdown` and did not end, is ended with
+//!      (stopped, wedged), stays busy, welcomes the version-1 `Hello` with
+//!      another version, or took `Shutdown` and did not end, is ended with
 //!      [`super::process::terminate_verified`], which signals only the pid
 //!      the connection (or the process table) named, and only while that
 //!      process still has the host's start identity and a command line
@@ -53,15 +64,15 @@
 //! socket. A `Goodbye` or a closed connection is not enough. Anything less
 //! is unconfirmed, and one unconfirmed host, or a search for hosts that was
 //! not complete, makes the whole run fail, so a caller knows to retry or to
-//! say so. A state directory with no `hosts` directory has no hosts and
+//! say so. A state directory with neither socket directory has no hosts and
 //! succeeds.
 //!
 //! Deliberately out of scope: the programs inside hosts get their hangup
 //! and nothing more (descendants that ignore it are the business of the
 //! session's scope or the supervisor's unit), nothing outside
-//! the one `hosts` directory is looked at, and no state lock is taken: a
-//! supervisor still running on the state directory loses its terminals'
-//! hosts, which is what a caller of this command asked for.
+//! the two socket directories is looked at, and no state lock is taken: a
+//! supervisor still running on the state directory loses its hosts, which
+//! is what a caller of this command asked for.
 
 use std::collections::{BTreeSet, HashMap};
 use std::ffi::{OsStr, OsString};
@@ -78,8 +89,11 @@ use rustix::fs::{AtFlags, FileType, Mode, OFlags};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
-use super::client::{ClientDeadlines, ConnectError, Gone, HostConnection};
-use super::dir::hosts_dir;
+use super::client::{
+    ClientDeadlines, ClientError, ConnectError, Gone, HostConnection, ShutdownOutcome,
+};
+use super::dir::SocketDir;
+use super::lifecycle::LifecycleConnection;
 use super::process::{HostProcess, Termination, terminate_verified};
 
 // ---- Limits --------------------------------------------------------------------
@@ -188,6 +202,9 @@ pub enum HostOutcome {
 pub struct HostReport {
     /// The host's socket, spelled from the given state directory.
     pub socket: PathBuf,
+    /// Which socket directory it was found in, so the report can say which
+    /// kind of host it was.
+    pub kind: SocketDir,
     pub outcome: HostOutcome,
     /// Why a socket file left by a stopped host could not be removed. Only a
     /// diagnostic: the file holds no process, and the host still counts as
@@ -222,14 +239,15 @@ impl StopReport {
         let mut lines: Vec<String> = self.scan_problems.clone();
         for host in &self.hosts {
             let socket = host.socket.display();
+            let what = host.kind.what();
             lines.push(match &host.outcome {
-                HostOutcome::Stopped(how) => format!("terminal host {socket}: {how}"),
+                HostOutcome::Stopped(how) => format!("{what} {socket}: {how}"),
                 HostOutcome::Unconfirmed(why) => {
-                    format!("terminal host {socket}: could not confirm it stopped: {why}")
+                    format!("{what} {socket}: could not confirm it stopped: {why}")
                 }
             });
             if let Some(leftover) = &host.leftover {
-                lines.push(format!("terminal host {socket}: {leftover}"));
+                lines.push(format!("{what} {socket}: {leftover}"));
             }
         }
         lines
@@ -238,7 +256,8 @@ impl StopReport {
 
 // ---- The run -------------------------------------------------------------------
 
-/// Find and end every terminal host of `state_dir` within [`STOP_BUDGET`].
+/// Find and end every terminal and agent host of `state_dir` within
+/// [`STOP_BUDGET`].
 pub async fn stop_terminal_hosts(state_dir: &Path) -> StopReport {
     stop_terminal_hosts_within(state_dir, StopLimits::default()).await
 }
@@ -253,7 +272,8 @@ pub async fn stop_terminal_hosts_within(state_dir: &Path, limits: StopLimits) ->
 /// The hosts a search found, and what kept it from being complete.
 #[derive(Default)]
 struct Discovery {
-    /// Hosts with a socket in the socket directory, in path order.
+    /// Hosts with a socket in either socket directory, `hosts` first, each
+    /// directory's in path order.
     sockets: Vec<Target>,
     problems: Vec<String>,
 }
@@ -267,6 +287,8 @@ struct Target {
     path: PathBuf,
     /// The socket's file name.
     name: OsString,
+    /// The socket directory it was found in.
+    kind: SocketDir,
     /// The socket directory as the search opened it (without following a
     /// symlink), through which a leftover socket file is removed.
     dir: Arc<File>,
@@ -289,22 +311,20 @@ where
     {
         Ok(Ok(found)) => found,
         Ok(Err(error)) => Discovery {
-            problems: vec![format!("finding the terminal hosts failed: {error}")],
+            problems: vec![format!("finding the hosts failed: {error}")],
             ..Discovery::default()
         },
         Err(_) => Discovery {
-            problems: vec![
-                "finding the terminal hosts did not finish within the time budget".into(),
-            ],
+            problems: vec!["finding the hosts did not finish within the time budget".into()],
             ..Discovery::default()
         },
     };
     let mut tasks = JoinSet::new();
     let mut pending = HashMap::new();
     for target in found.sockets {
-        let socket = target.path.clone();
+        let host = (target.path.clone(), target.kind);
         let task = tasks.spawn(stop_host(target, limits));
-        pending.insert(task.id(), socket);
+        pending.insert(task.id(), host);
     }
     StopReport {
         hosts: join_within(tasks, pending, deadline).await,
@@ -314,14 +334,15 @@ where
 
 /// Collect every host task's report until `deadline`, reporting a task
 /// that failed (panicked) as such and every task still running then as cut
-/// off by the budget; `pending` names each task's host.
+/// off by the budget; `pending` names each task's host and its kind.
 async fn join_within(
     mut tasks: JoinSet<HostReport>,
-    mut pending: HashMap<tokio::task::Id, PathBuf>,
+    mut pending: HashMap<tokio::task::Id, (PathBuf, SocketDir)>,
     deadline: Instant,
 ) -> Vec<HostReport> {
-    let unconfirmed = |socket: PathBuf, why: String| HostReport {
+    let unconfirmed = |(socket, kind): (PathBuf, SocketDir), why: String| HostReport {
         socket,
+        kind,
         outcome: HostOutcome::Unconfirmed(why),
         leftover: None,
     };
@@ -353,21 +374,25 @@ async fn join_within(
 
 // ---- Finding the hosts -----------------------------------------------------------
 
-/// Search `state_dir` for hosts: the sockets in its socket directory.
-/// Blocking.
+/// Search `state_dir` for hosts: the sockets in its two socket
+/// directories, `hosts` and `agents`. Blocking.
+///
+/// Each directory is listed on its own terms: one that is missing has no
+/// hosts, and one that is refused adds its problem without keeping the
+/// other's hosts from being found (and stopped).
 fn discover(state_dir: &Path) -> Discovery {
-    let dir = hosts_dir(state_dir);
     let mut found = Discovery::default();
-    if let Listing::Listed { handle, names } = list_sockets(&dir, &mut found.problems) {
-        let handle = Arc::new(handle);
-        found.sockets = names
-            .into_iter()
-            .map(|name| Target {
+    for kind in SocketDir::ALL {
+        let dir = kind.of(state_dir);
+        if let Listing::Listed { handle, names } = list_sockets(&dir, kind, &mut found.problems) {
+            let handle = Arc::new(handle);
+            found.sockets.extend(names.into_iter().map(|name| Target {
                 path: dir.join(&name),
                 name,
+                kind,
                 dir: handle.clone(),
-            })
-            .collect();
+            }));
+        }
     }
     found
 }
@@ -396,7 +421,7 @@ enum Listing {
 /// handle, so a symlink swapped in meanwhile is never followed. Entries
 /// that are not sockets (files, directories) are no hosts and are skipped;
 /// so is one that vanished while being read.
-fn list_sockets(dir: &Path, problems: &mut Vec<String>) -> Listing {
+fn list_sockets(dir: &Path, kind: SocketDir, problems: &mut Vec<String>) -> Listing {
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let handle = match rustix::fs::open(dir, flags, Mode::empty()) {
         Ok(handle) => File::from(handle),
@@ -410,8 +435,9 @@ fn list_sockets(dir: &Path, problems: &mut Vec<String>) -> Listing {
         }
         Err(error) => {
             problems.push(format!(
-                "cannot open {}, so no terminal host of it was looked at: {}",
+                "cannot open {}, so no {} of it was looked at: {}",
                 dir.display(),
+                kind.what(),
                 io::Error::from(error)
             ));
             return Listing::Refused;
@@ -478,14 +504,19 @@ async fn stop_host(target: Target, limits: StopLimits) -> HostReport {
 /// For a caller that knows which host it means rather than finding hosts
 /// by place: the supervisor ending a host it started for a launch that did
 /// not go through (a start that did not finish, a host it cannot use, a
-/// create that lost to Delete). `socket` is spelled as the host was started
-/// with it, which the verified signal compares byte for byte. Like the rest
+/// create that lost to Delete). It connects as a [`LifecycleConnection`],
+/// so it ends a host of any protocol version, terminal or agent. `socket`
+/// is spelled as the host was started with it, which the verified signal
+/// compares byte for byte. Like the rest
 /// of this module it takes no lock: a host owned by a running supervisor
 /// loses its connection, so a supervisor calls it only for a host no runtime
 /// of its own holds.
 pub async fn end_host_at(socket: &Path, limits: StopLimits) -> HostOutcome {
-    match HostConnection::connect_with(socket, limits.client).await {
-        Ok(connection) => shut_down(connection, socket, limits).await,
+    match LifecycleConnection::connect_with(socket, limits.client).await {
+        Ok(connection) => {
+            let peer = connection.peer();
+            after_shutdown(peer, connection.shutdown().await, socket, limits).await
+        }
         Err(ConnectError::Gone(gone)) => HostOutcome::Stopped(Stopped::Gone(gone)),
         Err(error @ (ConnectError::Busy { peer } | ConnectError::Unavailable { peer, .. })) => {
             match peer {
@@ -504,6 +535,7 @@ fn finish(target: Target, outcome: HostOutcome) -> HostReport {
     };
     HostReport {
         socket: target.path,
+        kind: target.kind,
         outcome,
         leftover,
     }
@@ -519,7 +551,20 @@ pub(crate) async fn shut_down(
     limits: StopLimits,
 ) -> HostOutcome {
     let peer = connection.peer();
-    let shutdown = connection.shutdown().await;
+    after_shutdown(peer, connection.shutdown().await, socket, limits).await
+}
+
+/// What a `Shutdown` sent to the host on `socket` (whose process the
+/// connection named as `peer`) comes to: stopped once the host is seen to
+/// end, the verified signal otherwise. Shared by [`shut_down`], over a
+/// connection a caller already holds, and [`end_host_at`], over a
+/// lifecycle-only one.
+async fn after_shutdown(
+    peer: Option<HostProcess>,
+    shutdown: Result<ShutdownOutcome, ClientError>,
+    socket: &Path,
+    limits: StopLimits,
+) -> HostOutcome {
     let why = match shutdown {
         // A `Goodbye`, or a connection that ended once `Shutdown` was
         // written whole: neither is a confirmation (see `ShutdownOutcome`);
@@ -586,19 +631,21 @@ pub(crate) async fn signal(
             "{why}; process {} survived SIGTERM and SIGKILL",
             peer.pid
         )),
-        Ok(Termination::AlreadyGone) => match HostConnection::connect_with(socket, client).await {
-            Err(ConnectError::Gone(_)) => {
-                HostOutcome::Stopped(Stopped::Signalled(Termination::AlreadyGone))
+        Ok(Termination::AlreadyGone) => {
+            match LifecycleConnection::connect_with(socket, client).await {
+                Err(ConnectError::Gone(_)) => {
+                    HostOutcome::Stopped(Stopped::Signalled(Termination::AlreadyGone))
+                }
+                Ok(_) => HostOutcome::Unconfirmed(format!(
+                    "{why}; process {} ended by itself, but something still answers at the socket",
+                    peer.pid
+                )),
+                Err(error) => HostOutcome::Unconfirmed(format!(
+                    "{why}; process {} ended by itself, but the socket is not gone: {error}",
+                    peer.pid
+                )),
             }
-            Ok(_) => HostOutcome::Unconfirmed(format!(
-                "{why}; process {} ended by itself, but something still answers at the socket",
-                peer.pid
-            )),
-            Err(error) => HostOutcome::Unconfirmed(format!(
-                "{why}; process {} ended by itself, but the socket is not gone: {error}",
-                peer.pid
-            )),
-        },
+        }
         Ok(termination) => HostOutcome::Stopped(Stopped::Signalled(termination)),
         Err(error) => HostOutcome::Unconfirmed(format!("{why}; {error}")),
     }
@@ -671,6 +718,7 @@ mod tests {
     //! is never started inside a test process.
 
     use super::*;
+    use crate::hosts::dir::{agents_dir, hosts_dir};
     use std::io::{Read as _, Write as _};
     use std::os::unix::fs::PermissionsExt as _;
     use std::os::unix::net::UnixListener;
@@ -702,15 +750,17 @@ mod tests {
     }
 
     /// A stand-in that speaks the protocol from this test process: on its
-    /// one connection it reads `Hello`, answers `Welcome`, reads `Shutdown`,
-    /// then answers `Goodbye` if `goodbye` is set, and closes the
+    /// one connection it reads `Hello`, answers `Welcome` for `welcome`,
+    /// then reads frames until `Shutdown` or the client closes. After
+    /// `Shutdown` it answers `Goodbye` if `goodbye` is set, and closes the
     /// connection. It keeps listening (its socket file stays) until the
     /// returned listener is dropped; the handle returns it, so the test
-    /// decides when.
+    /// decides when, with every message the client sent, `Hello` first.
     fn protocol_stand_in(
         listener: UnixListener,
+        welcome: u32,
         goodbye: bool,
-    ) -> std::thread::JoinHandle<UnixListener> {
+    ) -> std::thread::JoinHandle<(UnixListener, Vec<ClientMessage>)> {
         std::thread::spawn(move || {
             listener.set_nonblocking(true).unwrap();
             let deadline = std::time::Instant::now() + Duration::from_secs(10);
@@ -730,32 +780,43 @@ mod tests {
                 .unwrap();
             let mut conn_w = conn.try_clone().unwrap();
             let mut buf = Vec::new();
+            // The next message, or `None` once the client closed.
             let mut next = || loop {
                 if let Some(frame) = split_frame(&buf, MAX_FRAME).unwrap() {
                     let message = decode_client(frame, 1).unwrap();
                     let consumed = frame.consumed;
                     buf.drain(..consumed);
-                    return message;
+                    return Some(message);
                 }
                 let mut chunk = [0u8; 256];
                 let n = conn.read(&mut chunk).unwrap();
-                assert!(n > 0, "the client closed early");
+                if n == 0 {
+                    return None;
+                }
                 buf.extend_from_slice(&chunk[..n]);
             };
-            assert!(matches!(next(), ClientMessage::Hello { .. }));
+            let hello = next().expect("the client closed before Hello");
+            assert!(matches!(hello, ClientMessage::Hello { .. }), "{hello:?}");
+            let mut seen = vec![hello];
             conn_w
-                .write_all(&encode_host(&HostMessage::Welcome { version: 1 }))
+                .write_all(&encode_host(&HostMessage::Welcome { version: welcome }))
                 .unwrap();
-            assert_eq!(next(), ClientMessage::Shutdown);
-            if goodbye {
-                conn_w
-                    .write_all(&encode_host(&HostMessage::Goodbye))
-                    .unwrap();
+            while let Some(message) = next() {
+                let shutdown = message == ClientMessage::Shutdown;
+                seen.push(message);
+                if shutdown {
+                    if goodbye {
+                        conn_w
+                            .write_all(&encode_host(&HostMessage::Goodbye))
+                            .unwrap();
+                    }
+                    break;
+                }
             }
             // Both handles close the connection only together.
             drop(conn_w);
             drop(conn);
-            listener
+            (listener, seen)
         })
     }
 
@@ -799,6 +860,7 @@ mod tests {
             report.hosts,
             vec![HostReport {
                 socket: stale.clone(),
+                kind: SocketDir::Hosts,
                 outcome: HostOutcome::Stopped(Stopped::Gone(Gone::Refused)),
                 leftover: None,
             }]
@@ -806,6 +868,106 @@ mod tests {
         assert!(report.all_stopped(), "{report:?}");
         assert!(!stale.exists(), "the stale socket file was left");
         assert!(hosts.join("nested/aaaaaaaa").exists());
+    }
+
+    /// Sockets in `agents` are hosts too, found and reported as agent
+    /// hosts, whether or not `hosts` exists.
+    ///
+    /// Why: an agent host outlives its supervisor exactly as a terminal
+    /// host does, so an uninstall that stopped only `hosts/` would leave
+    /// every agent running with its state directory removed under it.
+    /// Spec: with only `agents/` holding one stale socket, the report names
+    /// that socket alone, of kind `Agents`, gone after its refusals, removes
+    /// its file and is `all_stopped`, and its line says "agent host"; with a
+    /// stale socket in each directory, both are reported, the `hosts` one as
+    /// a terminal host.
+    #[farhelm_testtrace::test]
+    async fn sockets_in_the_agents_directory_are_hosts_too() {
+        let state = tempfile::tempdir().unwrap();
+        let agents = crate::hosts::ensure_agents_dir(state.path()).unwrap();
+        assert_eq!(agents, agents_dir(state.path()));
+        let stale = agents.join("aaaaaaaa");
+        drop(UnixListener::bind(&stale).unwrap());
+
+        let report = stop_terminal_hosts_within(state.path(), short()).await;
+        assert_eq!(
+            report.hosts,
+            vec![HostReport {
+                socket: stale.clone(),
+                kind: SocketDir::Agents,
+                outcome: HostOutcome::Stopped(Stopped::Gone(Gone::Refused)),
+                leftover: None,
+            }]
+        );
+        assert!(report.all_stopped(), "{report:?}");
+        assert!(!stale.exists(), "the stale socket file was left");
+        assert!(
+            report.lines()[0].starts_with(&format!("agent host {}", stale.display())),
+            "{:?}",
+            report.lines()
+        );
+
+        let terminal = crate::hosts::ensure_hosts_dir(state.path())
+            .unwrap()
+            .join("bbbbbbbb");
+        drop(UnixListener::bind(&terminal).unwrap());
+        drop(UnixListener::bind(&stale).unwrap());
+        let report = stop_terminal_hosts_within(state.path(), short()).await;
+        let found: Vec<_> = report
+            .hosts
+            .iter()
+            .map(|host| (host.socket.clone(), host.kind))
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                (stale.clone(), SocketDir::Agents),
+                (terminal.clone(), SocketDir::Hosts)
+            ]
+        );
+        assert!(report.all_stopped(), "{report:?}");
+    }
+
+    /// A refused `agents` directory fails the run without keeping the
+    /// terminal hosts from being stopped.
+    ///
+    /// Why: the two directories are searched independently; one in a shape
+    /// Farhelm never leaves must make the run fail (a host behind it may
+    /// still run), but must not strand the hosts the other directory holds.
+    /// Spec: with `agents` a symlink to a directory holding a listening
+    /// socket and `hosts` holding one stale socket, the stale socket is
+    /// reported gone and removed, a problem names `agents` as not a
+    /// directory, the run is not `all_stopped`, and the listener behind the
+    /// symlink was never connected to.
+    #[farhelm_testtrace::test]
+    async fn a_refused_agents_directory_fails_but_hosts_are_still_stopped() {
+        let state = state_with_hosts_dir();
+        let stale = hosts_dir(state.path()).join("aaaaaaaa");
+        drop(UnixListener::bind(&stale).unwrap());
+        let elsewhere = state.path().join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        let listener = UnixListener::bind(elsewhere.join("bbbbbbbb")).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, agents_dir(state.path())).unwrap();
+
+        let report = stop_terminal_hosts_within(state.path(), short()).await;
+        assert_eq!(report.hosts.len(), 1, "{report:?}");
+        assert_eq!(report.hosts[0].socket, stale);
+        assert!(!stale.exists(), "the stale socket file was left");
+        let agents = agents_dir(state.path());
+        assert!(
+            report
+                .scan_problems
+                .iter()
+                .any(|p| p.contains(&format!("{} is not a directory", agents.display()))),
+            "{report:?}"
+        );
+        assert!(!report.all_stopped());
+        assert_eq!(
+            listener.accept().map_err(|error| error.kind()).err(),
+            Some(io::ErrorKind::WouldBlock),
+            "a socket behind the symlink was contacted"
+        );
     }
 
     /// A socket directory that is a symlink is not followed, and the run
@@ -923,12 +1085,15 @@ mod tests {
         for goodbye in [true, false] {
             let state = state_with_hosts_dir();
             let socket = hosts_dir(state.path()).join("aaaaaaaa");
-            let stand_in = protocol_stand_in(UnixListener::bind(&socket).unwrap(), goodbye);
+            let stand_in = protocol_stand_in(UnixListener::bind(&socket).unwrap(), 1, goodbye);
 
             let report = stop_terminal_hosts_within(state.path(), short()).await;
-            let _listener = stand_in
-                .join()
-                .expect("the stand-in saw Hello and Shutdown");
+            let (_listener, seen) = stand_in.join().expect("the stand-in ran");
+            assert_eq!(
+                seen.last(),
+                Some(&ClientMessage::Shutdown),
+                "goodbye {goodbye}: the stand-in saw no Shutdown: {seen:?}"
+            );
             let [host] = report.hosts.as_slice() else {
                 panic!("goodbye {goodbye}: expected one host: {report:?}");
             };
@@ -945,6 +1110,79 @@ mod tests {
                 "goodbye {goodbye}: the socket file was removed"
             );
         }
+    }
+
+    /// The stop path offers protocol version 1 in `Hello`, and sends
+    /// `Shutdown` to a host that welcomes it with version 1, in both socket
+    /// directories.
+    ///
+    /// Why: the stop command must end hosts of every version, terminal and
+    /// agent, including ones newer than this build. The agent host's
+    /// contract pins `Hello` offering version 1 then `Shutdown` as an
+    /// exchange every agent host version answers alike
+    /// (`crates/agent-host/CONTRACT.md`, R-6Z86Z), and the terminal host's
+    /// change policy keeps its version-1 messages for good
+    /// (`crates/terminal-host/SPEC.md`, "Change policy"), so a stop path that
+    /// offered the terminal client's own version would stop reaching newer
+    /// hosts the day that version moved on. Spec: for a stand-in in each of
+    /// `hosts` and `agents` answering `Welcome` 1, the messages it receives
+    /// are exactly `Hello { version: 1, take_over: true }` then `Shutdown`.
+    #[farhelm_testtrace::test]
+    async fn the_stop_path_offers_lifecycle_version_one() {
+        for dir in SocketDir::ALL {
+            let state = state_with_hosts_dir();
+            crate::hosts::ensure_agents_dir(state.path()).unwrap();
+            let socket = dir.of(state.path()).join("aaaaaaaa");
+            let stand_in = protocol_stand_in(UnixListener::bind(&socket).unwrap(), 1, true);
+
+            let _report = stop_terminal_hosts_within(state.path(), short()).await;
+            let (_listener, seen) = stand_in.join().expect("the stand-in ran");
+            assert_eq!(
+                seen,
+                [
+                    ClientMessage::Hello {
+                        version: 1,
+                        take_over: true
+                    },
+                    ClientMessage::Shutdown
+                ],
+                "{dir:?}"
+            );
+        }
+    }
+
+    /// A host that welcomes the stop path's version-1 `Hello` with any other
+    /// version is not sent `Shutdown`, and stays unconfirmed.
+    ///
+    /// Why: a `Welcome` for another version breaks the exchange the stop
+    /// path relies on (R-6Z86Z), so what follows it cannot be trusted to
+    /// mean what version 1 says; the host is left to the verified signal,
+    /// which here refuses because the peer is this test process. Spec: for
+    /// a stand-in answering `Welcome` 2, it receives only `Hello` before the
+    /// client closes, the host is unconfirmed with a reason naming protocol
+    /// version 2, and the run is not `all_stopped`.
+    #[farhelm_testtrace::test]
+    async fn a_welcome_for_another_version_gets_no_shutdown() {
+        let state = state_with_hosts_dir();
+        let socket = hosts_dir(state.path()).join("aaaaaaaa");
+        let stand_in = protocol_stand_in(UnixListener::bind(&socket).unwrap(), 2, true);
+
+        let report = stop_terminal_hosts_within(state.path(), short()).await;
+        let (_listener, seen) = stand_in.join().expect("the stand-in ran");
+        assert!(
+            matches!(seen.as_slice(), [ClientMessage::Hello { version: 1, .. }]),
+            "{seen:?}"
+        );
+        let [host] = report.hosts.as_slice() else {
+            panic!("expected one host: {report:?}");
+        };
+        match &host.outcome {
+            HostOutcome::Unconfirmed(why) => {
+                assert!(why.contains("protocol version 2"), "{why}");
+            }
+            other => panic!("expected unconfirmed, got {other:?}"),
+        }
+        assert!(!report.all_stopped());
     }
 
     /// A search for hosts that stalls is given up on at the budget, and the
@@ -1016,6 +1254,7 @@ mod tests {
             report.hosts,
             vec![HostReport {
                 socket,
+                kind: SocketDir::Hosts,
                 outcome: HostOutcome::Unconfirmed(
                     "its stop did not finish within the time budget".into()
                 ),
@@ -1039,7 +1278,7 @@ mod tests {
         let mut tasks = JoinSet::new();
         let task = tasks.spawn(async { panic!("deliberate test panic") });
         let socket = PathBuf::from("/nonexistent/hosts/aaaaaaaa");
-        let pending = HashMap::from([(task.id(), socket.clone())]);
+        let pending = HashMap::from([(task.id(), (socket.clone(), SocketDir::Hosts))]);
         let hosts = join_within(tasks, pending, Instant::now() + Duration::from_secs(10)).await;
         let [host] = hosts.as_slice() else {
             panic!("expected one report: {hosts:?}");
@@ -1197,6 +1436,7 @@ mod tests {
         Target {
             path: hosts.join(name),
             name: OsString::from(name),
+            kind: SocketDir::Hosts,
             dir: Arc::new(handle),
         }
     }

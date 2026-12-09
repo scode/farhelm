@@ -113,7 +113,7 @@ the mac-bundle-layout shared contract; the user-visible install is the install-l
   held 5 s, it refuses with one line (agent hooks: silently, with status 0).
 - R-9TVZN: Where the filesystem cannot lock, versioned programs run without a lock; programs outside the layout take no
   lock.
-- R-61X00: A terminal host takes no version lock: it clears `FARHELM_VERSION_LOCK_FD`, closes every inherited
+- R-61X00: A terminal or agent host takes no version lock: it clears `FARHELM_VERSION_LOCK_FD`, closes every inherited
   descriptor, and never runs its own program again.
 - R-XK559: `farhelm internal version-lock <fd>`, its exit statuses (0 held, 75 choose again, 69 no lock support, 2 a
   `farhelm` without version locks) and `FARHELM_VERSION_LOCK_FD` keep their meaning.
@@ -387,19 +387,21 @@ Where the filesystem cannot lock, versioned programs run without a lock. Program
 
 enforced_by: test:crates/farhelm-supervisor/src/version_lock.rs::programs_outside_the_layout_hold_nothing, review
 
-### R-61X00: Terminal hosts hold no version
+### R-61X00: Hosts hold no version
 
-One program in the layout takes no lock: a terminal host (`internal terminal-host`), started from the supervisor's own
-versioned program. It clears `FARHELM_VERSION_LOCK_FD` and closes every descriptor it inherited, a forwarder's lock
-included, and it never runs its own program again; like a running agent, it needs nothing from its version once it has
-started. The program it runs holds its version itself: an agent's through the hold step (R-AB3RT), a tab's through the
-forwarder (R-FQCFC).
+Two programs in the layout take no lock: a terminal host (`internal terminal-host`) and an agent host
+(`internal agent-host`), each started from the supervisor's own versioned program. What follows holds for both. It
+clears `FARHELM_VERSION_LOCK_FD` and closes every descriptor it inherited, a forwarder's lock included, and it never
+runs its own program again; like a running agent, it needs nothing from its version once it has started. The program it
+runs holds its version itself: an agent's through the hold step (R-AB3RT), a tab's through the forwarder (R-FQCFC).
 
-Why: a terminal host lives for weeks; holding its version would keep pruning and uninstall waiting on every terminal
-ever opened.
+Why: a host lives for weeks; holding its version would keep pruning and uninstall waiting on every terminal or agent
+ever started.
 
 enforced_by: test:crates/farhelm/tests/terminal_host_entry.rs::a_terminal_host_holds_no_version_of_farhelm,
-test:crates/farhelm/tests/terminal_host_entry.rs::a_terminal_host_starts_while_its_version_is_held_exclusively
+test:crates/farhelm/tests/terminal_host_entry.rs::a_terminal_host_starts_while_its_version_is_held_exclusively,
+test:crates/farhelm/tests/agent_host_entry.rs::an_agent_host_holds_no_version_of_farhelm,
+test:crates/farhelm/tests/agent_host_entry.rs::an_agent_host_starts_while_its_version_is_held_exclusively
 
 ### R-XK559: The version-lock helper is a cross-version surface
 

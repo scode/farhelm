@@ -68,7 +68,7 @@ pub(crate) fn reference_steps() -> PlanSteps {
             step("reload-units", "Reload systemd user units", &[]),
             step(
                 "stop-supervisor",
-                "Stop the supervisor and its terminal hosts",
+                "Stop the supervisor and its terminal and agent hosts",
                 &[],
             ),
             step(

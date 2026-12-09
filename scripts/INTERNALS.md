@@ -8,10 +8,10 @@ machine, one tooling run per checkout) are in the root `INTERNALS.md` (R-JZ3D1, 
 - R-Z9TZJ: The agent-screen capture tool skips author-name parts shorter than three characters, with a manual read of
   the diff as backstop.
 - R-ZF3K2: The README and docs media stacks run the bare `farhelm supervisor run`, so they test what ships.
-- R-MCPW6: The desktop smoke ends terminal hosts with `farhelm internal stop-terminal-hosts` on each state directory
-  with a `hosts` entry, and keeps its run directory if a supervisor does not stop within its bound or the command exits
-  nonzero; a remote directory's command waits until its supervisor is seen gone, while the local one runs even if the
-  local supervisor survived.
+- R-MCPW6: The desktop smoke ends terminal and agent hosts with `farhelm internal stop-terminal-hosts` on each state
+  directory with a `hosts` or `agents` entry, and keeps its run directory if a supervisor does not stop within its bound
+  or the command exits nonzero; a remote directory's command waits until its supervisor is seen gone, while the local
+  one runs even if the local supervisor survived.
 
 ## Rules
 
@@ -33,15 +33,15 @@ so they exercise what ships.
 
 enforced_by: review
 
-### R-MCPW6: How the desktop smoke ends its terminal hosts
+### R-MCPW6: How the desktop smoke ends its terminal and agent hosts
 
 Unlike the test harnesses' state directories (R-B7SE2), the desktop smoke (`scripts/gui-e2e-smoke.py`, which stops its
-stack through `scripts/gui-agent.py`'s `stop`) ends its terminal hosts by running `farhelm internal stop-terminal-hosts`
-on each state directory that has a `hosts` entry. The stack waits for its helm to stop, too. For a remote state
-directory it runs the command only once the supervisor that could start another host there is seen gone. For the local
-state directory it runs the command even when the local supervisor did not stop, after recording that failure, so most
-local leftovers end at once; a surviving supervisor could start another host afterwards. When any state directory's
-supervisor, local or remote, is not gone within its bound, or the command does not exit 0, the run's stop fails and its
-run directory stays for a person to retry.
+stack through `scripts/gui-agent.py`'s `stop`) ends its terminal and agent hosts by running
+`farhelm internal stop-terminal-hosts` on each state directory that has a `hosts` or an `agents` entry. The stack waits
+for its helm to stop, too. For a remote state directory it runs the command only once the supervisor that could start
+another host there is seen gone. For the local state directory it runs the command even when the local supervisor did
+not stop, after recording that failure, so most local leftovers end at once; a surviving supervisor could start another
+host afterwards. When any state directory's supervisor, local or remote, is not gone within its bound, or the command
+does not exit 0, the run's stop fails and its run directory stays for a person to retry.
 
 enforced_by: review

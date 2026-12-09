@@ -1,68 +1,142 @@
-//! The directory a supervisor's host sockets live in: `<state dir>/hosts`.
+//! The directories a supervisor's host sockets live in: `<state dir>/hosts`
+//! for terminal hosts and `<state dir>/agents` for agent hosts.
 //!
 //! A host trusts every process that can reach its socket
-//! (`crates/terminal-host/SPEC.md`, "Security"), and connecting means typing
-//! into a terminal, which is code execution as this user. So the directory's permissions are the whole
-//! boundary: it must be a real directory, owned by this user, and private
-//! (0700). One that exists in any other shape is refused rather than repaired:
-//! something other than Farhelm made it, or loosened it, and a supervisor that
-//! quietly fixed the mode would still hand its terminals to whoever was able to
-//! get in before.
+//! (`crates/terminal-host/SPEC.md`, "Security"; `crates/agent-host/CONTRACT.md`
+//! says the same of agent hosts), and connecting means typing into a
+//! terminal or writing to an agent's input, which is code execution as this
+//! user. So the directory's permissions are the whole boundary: it must be a
+//! real directory, owned by this user, and private (0700). One that exists in
+//! any other shape is refused rather than repaired: something other than
+//! Farhelm made it, or loosened it, and a supervisor that quietly fixed the
+//! mode would still hand its terminals to whoever was able to get in before.
+//!
+//! The two directories are held to exactly the same rules, by the same code
+//! ([`SocketDir`] says which one a call means). They are kept apart so that
+//! nothing that reads `hosts/` (the registry's scan, which speaks only the
+//! terminal host's protocol) ever meets an agent host's socket.
 
 use std::fs;
 use std::io;
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 
-/// The socket directory's name inside the state directory, defined in
-/// `farhelm-common` because the helm's uninstall step names it too.
-pub use farhelm_common::terminal_hosts::HOSTS_DIR_NAME;
+/// The socket directories' names inside the state directory, defined in
+/// `farhelm-common` because the helm's uninstall step names them too.
+pub use farhelm_common::terminal_hosts::{AGENTS_DIR_NAME, HOSTS_DIR_NAME};
 
-/// The socket directory of `state_dir`, whether or not it exists.
-pub fn hosts_dir(state_dir: &Path) -> PathBuf {
-    state_dir.join(HOSTS_DIR_NAME)
+/// Which of a state directory's two socket directories a call means.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SocketDir {
+    /// `<state dir>/hosts`: terminal hosts, the only ones the registry scans.
+    Hosts,
+    /// `<state dir>/agents`: agent hosts.
+    Agents,
 }
 
-/// Why the socket directory cannot be used.
+impl SocketDir {
+    /// Both directories, in the order a stop visits them.
+    pub const ALL: [SocketDir; 2] = [SocketDir::Hosts, SocketDir::Agents];
+
+    /// The directory's name inside the state directory.
+    pub fn name(self) -> &'static str {
+        match self {
+            SocketDir::Hosts => HOSTS_DIR_NAME,
+            SocketDir::Agents => AGENTS_DIR_NAME,
+        }
+    }
+
+    /// What lives in it, for messages: "terminal host" or "agent host".
+    pub fn what(self) -> &'static str {
+        match self {
+            SocketDir::Hosts => "terminal host",
+            SocketDir::Agents => "agent host",
+        }
+    }
+
+    /// This directory of `state_dir`, whether or not it exists.
+    pub fn of(self, state_dir: &Path) -> PathBuf {
+        state_dir.join(self.name())
+    }
+}
+
+/// The terminal hosts' socket directory of `state_dir`, whether or not it
+/// exists.
+pub fn hosts_dir(state_dir: &Path) -> PathBuf {
+    SocketDir::Hosts.of(state_dir)
+}
+
+/// The agent hosts' socket directory of `state_dir`, whether or not it
+/// exists.
+pub fn agents_dir(state_dir: &Path) -> PathBuf {
+    SocketDir::Agents.of(state_dir)
+}
+
+/// Why a socket directory cannot be used. `what` names the kind of host the
+/// directory is for ([`SocketDir::what`]), so a message says which of the
+/// two it was.
 #[derive(Debug, thiserror::Error)]
 pub enum HostsDirError {
     /// Creating it, or reading what is there, failed.
-    #[error("terminal host directory {path}: {source}")]
-    Io { path: PathBuf, source: io::Error },
+    #[error("{what} directory {path}: {source}")]
+    Io {
+        what: &'static str,
+        path: PathBuf,
+        source: io::Error,
+    },
     /// Something other than a directory (a file, a symlink) has its name.
-    #[error("terminal host directory {path} is not a directory")]
-    NotADirectory { path: PathBuf },
+    #[error("{what} directory {path} is not a directory")]
+    NotADirectory { what: &'static str, path: PathBuf },
     /// It belongs to another user.
-    #[error(
-        "terminal host directory {path} belongs to uid {owner}, not to this user (uid {expected})"
-    )]
+    #[error("{what} directory {path} belongs to uid {owner}, not to this user (uid {expected})")]
     WrongOwner {
+        what: &'static str,
         path: PathBuf,
         owner: u32,
         expected: u32,
     },
     /// Its permissions are not exactly 0700.
-    #[error("terminal host directory {path} has mode {mode:04o}; it must be 0700")]
-    WrongMode { path: PathBuf, mode: u32 },
+    #[error("{what} directory {path} has mode {mode:04o}; it must be 0700")]
+    WrongMode {
+        what: &'static str,
+        path: PathBuf,
+        mode: u32,
+    },
 }
 
-/// Create the socket directory if it is missing, and check it either way,
-/// returning its path.
+/// Create the terminal hosts' socket directory if it is missing, and check
+/// it either way, returning its path.
 ///
 /// The state directory itself must exist; it is not created here. A directory
 /// this call creates is made 0700 even under a umask that would narrow it
 /// (mkdir's mode is only ever masked down, never widened, so it is not briefly
 /// wider in between). One that already exists is only checked.
 pub fn ensure_hosts_dir(state_dir: &Path) -> Result<PathBuf, HostsDirError> {
-    // SAFETY: geteuid has no preconditions and cannot fail.
-    ensure_hosts_dir_as(state_dir, unsafe { libc::geteuid() })
+    ensure_socket_dir(SocketDir::Hosts, state_dir)
 }
 
-/// [`ensure_hosts_dir`] with the expected owner injected, so the ownership
+/// [`ensure_hosts_dir`] for the agent hosts' socket directory, under the
+/// same rules.
+pub fn ensure_agents_dir(state_dir: &Path) -> Result<PathBuf, HostsDirError> {
+    ensure_socket_dir(SocketDir::Agents, state_dir)
+}
+
+/// [`ensure_hosts_dir`] for either socket directory.
+pub fn ensure_socket_dir(which: SocketDir, state_dir: &Path) -> Result<PathBuf, HostsDirError> {
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    ensure_socket_dir_as(which, state_dir, unsafe { libc::geteuid() })
+}
+
+/// [`ensure_socket_dir`] with the expected owner injected, so the ownership
 /// check can be proved without a privileged `chown`.
-fn ensure_hosts_dir_as(state_dir: &Path, owner: libc::uid_t) -> Result<PathBuf, HostsDirError> {
-    let path = hosts_dir(state_dir);
+fn ensure_socket_dir_as(
+    which: SocketDir,
+    state_dir: &Path,
+    owner: libc::uid_t,
+) -> Result<PathBuf, HostsDirError> {
+    let path = which.of(state_dir);
     let io_error = |source| HostsDirError::Io {
+        what: which.what(),
         path: path.clone(),
         source,
     };
@@ -76,7 +150,7 @@ fn ensure_hosts_dir_as(state_dir: &Path, owner: libc::uid_t) -> Result<PathBuf, 
     // `symlink_metadata`, so a symlink planted at the name is refused as not
     // a directory instead of being followed to wherever it points.
     let meta = fs::symlink_metadata(&path).map_err(io_error)?;
-    check_hosts_dir(path, &meta, owner)
+    check_socket_dir(which, path, &meta, owner)
 }
 
 /// The socket directory of `state_dir` if it exists, checked the way
@@ -89,37 +163,59 @@ fn ensure_hosts_dir_as(state_dir: &Path, owner: libc::uid_t) -> Result<PathBuf, 
 /// [`ensure_hosts_dir`] would refuse is refused here too, since a socket in
 /// a directory others could reach may not be the supervisor's own host.
 pub fn existing_hosts_dir(state_dir: &Path) -> Result<Option<PathBuf>, HostsDirError> {
-    // SAFETY: geteuid has no preconditions and cannot fail.
-    existing_hosts_dir_as(state_dir, unsafe { libc::geteuid() })
+    existing_socket_dir(SocketDir::Hosts, state_dir)
 }
 
-/// [`existing_hosts_dir`] with the expected owner injected, like
-/// [`ensure_hosts_dir_as`].
-fn existing_hosts_dir_as(
+/// [`existing_hosts_dir`] for the agent hosts' socket directory, under the
+/// same rules.
+pub fn existing_agents_dir(state_dir: &Path) -> Result<Option<PathBuf>, HostsDirError> {
+    existing_socket_dir(SocketDir::Agents, state_dir)
+}
+
+/// [`existing_hosts_dir`] for either socket directory.
+pub fn existing_socket_dir(
+    which: SocketDir,
+    state_dir: &Path,
+) -> Result<Option<PathBuf>, HostsDirError> {
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    existing_socket_dir_as(which, state_dir, unsafe { libc::geteuid() })
+}
+
+/// [`existing_socket_dir`] with the expected owner injected, like
+/// [`ensure_socket_dir_as`].
+fn existing_socket_dir_as(
+    which: SocketDir,
     state_dir: &Path,
     owner: libc::uid_t,
 ) -> Result<Option<PathBuf>, HostsDirError> {
-    let path = hosts_dir(state_dir);
+    let path = which.of(state_dir);
     match fs::symlink_metadata(&path) {
-        Ok(meta) => check_hosts_dir(path, &meta, owner).map(Some),
+        Ok(meta) => check_socket_dir(which, path, &meta, owner).map(Some),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(source) => Err(HostsDirError::Io { path, source }),
+        Err(source) => Err(HostsDirError::Io {
+            what: which.what(),
+            path,
+            source,
+        }),
     }
 }
 
 /// Hold the socket directory at `path`, whose `symlink_metadata` is `meta`,
 /// to its required shape: a real directory owned by `owner` with mode
 /// exactly 0700. Returns the path when it passes.
-fn check_hosts_dir(
+fn check_socket_dir(
+    which: SocketDir,
     path: PathBuf,
     meta: &fs::Metadata,
     owner: libc::uid_t,
 ) -> Result<PathBuf, HostsDirError> {
+    let what = which.what();
     if !meta.is_dir() {
-        return Err(HostsDirError::NotADirectory { path });
+        return Err(HostsDirError::NotADirectory { what, path });
     }
     if meta.uid() != owner {
         return Err(HostsDirError::WrongOwner {
+            what,
             path,
             owner: meta.uid(),
             expected: owner,
@@ -127,7 +223,7 @@ fn check_hosts_dir(
     }
     let mode = meta.permissions().mode() & 0o7777;
     if mode != 0o700 {
-        return Err(HostsDirError::WrongMode { path, mode });
+        return Err(HostsDirError::WrongMode { what, path, mode });
     }
     Ok(path)
 }
@@ -224,10 +320,10 @@ mod tests {
         let state = tempfile::tempdir().unwrap();
         ensure_hosts_dir(state.path()).expect("premise: a valid directory");
         assert!(matches!(
-            ensure_hosts_dir_as(state.path(), euid().wrapping_add(1)),
+            ensure_socket_dir_as(SocketDir::Hosts, state.path(), euid().wrapping_add(1)),
             Err(HostsDirError::WrongOwner { .. })
         ));
-        assert!(ensure_hosts_dir_as(state.path(), euid()).is_ok());
+        assert!(ensure_socket_dir_as(SocketDir::Hosts, state.path(), euid()).is_ok());
     }
 
     /// Reading the socket directory without creating it: a missing one is no
@@ -256,7 +352,7 @@ mod tests {
             Some(path.clone())
         );
         assert!(matches!(
-            existing_hosts_dir_as(state.path(), euid().wrapping_add(1)),
+            existing_socket_dir_as(SocketDir::Hosts, state.path(), euid().wrapping_add(1)),
             Err(HostsDirError::WrongOwner { .. })
         ));
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
@@ -286,5 +382,65 @@ mod tests {
     #[test]
     fn the_test_state_sweep_looks_for_this_directory_name() {
         assert_eq!(HOSTS_DIR_NAME, farhelm_teststate::hosts::HOSTS_DIR_NAME);
+        assert_eq!(AGENTS_DIR_NAME, farhelm_teststate::hosts::AGENTS_DIR_NAME);
+    }
+
+    /// The agent hosts' directory is created and checked by exactly the
+    /// terminal hosts' rules, apart from them, and its refusals say which
+    /// directory they are about.
+    ///
+    /// Why: an agent host trusts whoever reaches its socket as a terminal
+    /// host does (writing to its input runs code as this user), so its
+    /// directory needs the same private shape; and it must be a directory
+    /// of its own, since the registry scans `hosts/` with the terminal
+    /// host's protocol only. Spec: `ensure_agents_dir` creates
+    /// `<state>/agents` at mode 0700 and leaves `hosts` absent;
+    /// `existing_agents_dir` returns it, and is `None` for a state directory
+    /// without one; at mode 0755 both refuse with `WrongMode`, whose message
+    /// names an agent host directory; a symlink there is `NotADirectory`;
+    /// judged against another owner it is `WrongOwner`.
+    #[test]
+    fn the_agents_directory_is_held_to_the_same_rules() {
+        let state = tempfile::tempdir().unwrap();
+        assert!(existing_agents_dir(state.path()).unwrap().is_none());
+        let path = ensure_agents_dir(state.path()).expect("created");
+        assert_eq!(path, state.path().join("agents"));
+        assert_eq!(path, agents_dir(state.path()));
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o7777;
+        assert_eq!(mode, 0o700);
+        assert!(!hosts_dir(state.path()).exists(), "only agents/ was made");
+        assert_eq!(
+            existing_agents_dir(state.path()).unwrap(),
+            Some(path.clone())
+        );
+        assert!(matches!(
+            existing_socket_dir_as(SocketDir::Agents, state.path(), euid().wrapping_add(1)),
+            Err(HostsDirError::WrongOwner { .. })
+        ));
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        for result in [
+            ensure_agents_dir(state.path()),
+            existing_agents_dir(state.path()).map(|path| path.unwrap()),
+        ] {
+            match result {
+                Err(error @ HostsDirError::WrongMode { mode: 0o755, .. }) => {
+                    assert!(
+                        error.to_string().starts_with("agent host directory"),
+                        "{error}"
+                    );
+                }
+                other => panic!("expected a refusal, got {other:?}"),
+            }
+        }
+
+        let state = tempfile::tempdir().unwrap();
+        let elsewhere = state.path().join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        fs::set_permissions(&elsewhere, fs::Permissions::from_mode(0o700)).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, state.path().join(AGENTS_DIR_NAME)).unwrap();
+        assert!(matches!(
+            ensure_agents_dir(state.path()),
+            Err(HostsDirError::NotADirectory { .. })
+        ));
     }
 }

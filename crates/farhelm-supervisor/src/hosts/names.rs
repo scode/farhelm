@@ -6,7 +6,9 @@
 //! name, one less than `supervisor.sock`. So a host socket path is always
 //! shorter than the supervisor's own socket path in the same state directory,
 //! and every state directory that works today works for hosts too. Two UUIDs
-//! (a session's and a tab's) would not fit.
+//! (a session's and a tab's) would not fit. An agent host's socket is
+//! `<state dir>/agents/<name>`, one byte longer: exactly as long as
+//! `supervisor.sock`, so it fits wherever that does, with nothing to spare.
 //!
 //! The name carries no meaning. What a host is for travels in its client tag
 //! ([`super::tag`]), which a later supervisor reads back from the host itself,
@@ -74,7 +76,7 @@ impl fmt::Display for HostName {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hosts::ensure_hosts_dir;
+    use crate::hosts::{ensure_agents_dir, ensure_hosts_dir};
     use crate::service::Supervisor;
 
     /// The longest path that binds as a unix socket on macOS: `sun_path` is
@@ -114,6 +116,57 @@ mod tests {
     /// is shorter and binds too.
     #[test]
     fn a_host_socket_path_fits_wherever_the_supervisor_socket_does() {
+        let (_base, state, supervisor_socket, _supervisor) = state_at_the_socket_limit();
+        let hosts = ensure_hosts_dir(&state).unwrap();
+        let host_socket = HostName::random().unwrap().socket_in(&hosts);
+        assert!(
+            host_socket.as_os_str().len() < supervisor_socket.as_os_str().len(),
+            "{} is not shorter than {}",
+            host_socket.display(),
+            supervisor_socket.display()
+        );
+        let _host = std::os::unix::net::UnixListener::bind(&host_socket)
+            .expect("the host socket binds at the limit");
+    }
+
+    /// An agent host socket path is no longer than the supervisor's socket
+    /// path in the same state directory, and binds even where that path is
+    /// at macOS's limit.
+    ///
+    /// Why: agent hosts must start wherever the supervisor does, so a
+    /// 20-character macOS username's default state directory fits them too
+    /// (R-6HYTC, R-R41GB). `agents/` is one byte longer than `hosts/`, which
+    /// makes an agent socket path exactly as long as `supervisor.sock`'s,
+    /// not shorter: the bound is "no longer", and a longer directory name
+    /// would break it. Spec: in a state directory padded so that
+    /// `supervisor.sock` is exactly 103 bytes long, an agent socket path
+    /// from a real `agents` directory there is at most as long, and binds.
+    #[test]
+    fn an_agent_socket_path_fits_wherever_the_supervisor_socket_does() {
+        let (_base, state, supervisor_socket, _supervisor) = state_at_the_socket_limit();
+        let agents = ensure_agents_dir(&state).unwrap();
+        let agent_socket = HostName::random().unwrap().socket_in(&agents);
+        assert!(
+            agent_socket.as_os_str().len() <= supervisor_socket.as_os_str().len(),
+            "{} is longer than {}",
+            agent_socket.display(),
+            supervisor_socket.display()
+        );
+        let _agent = std::os::unix::net::UnixListener::bind(&agent_socket)
+            .expect("the agent socket binds at the limit");
+    }
+
+    /// A state directory under `/tmp` padded so that its `supervisor.sock`
+    /// is exactly [`MACOS_MAX_SOCKET_PATH`] bytes long, with that socket
+    /// bound (the premise that a path of that length binds at all): the
+    /// temporary base that holds it, the state directory, the supervisor
+    /// socket's path and its listener, all kept alive by the caller.
+    fn state_at_the_socket_limit() -> (
+        tempfile::TempDir,
+        std::path::PathBuf,
+        std::path::PathBuf,
+        std::os::unix::net::UnixListener,
+    ) {
         // Under /tmp explicitly, not TMPDIR: the padding below needs room,
         // and a long TMPDIR would leave none.
         let base = tempfile::Builder::new()
@@ -135,18 +188,8 @@ mod tests {
             MACOS_MAX_SOCKET_PATH,
             "premise: the supervisor socket is at the limit"
         );
-        let _supervisor = std::os::unix::net::UnixListener::bind(&supervisor_socket)
+        let supervisor = std::os::unix::net::UnixListener::bind(&supervisor_socket)
             .expect("premise: the supervisor socket binds");
-
-        let hosts = ensure_hosts_dir(&state).unwrap();
-        let host_socket = HostName::random().unwrap().socket_in(&hosts);
-        assert!(
-            host_socket.as_os_str().len() < supervisor_socket.as_os_str().len(),
-            "{} is not shorter than {}",
-            host_socket.display(),
-            supervisor_socket.display()
-        );
-        let _host = std::os::unix::net::UnixListener::bind(&host_socket)
-            .expect("the host socket binds at the limit");
+        (base, state, supervisor_socket, supervisor)
     }
 }

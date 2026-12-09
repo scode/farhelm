@@ -378,11 +378,11 @@ rule here that starts "Beyond R-..." adds to that product rule.
 - R-SX9JE: Uninstall uses the plan machinery: `POST /api/hosts/{id}/uninstall` plans without a body and consumes the
   plan id from a body, and the user confirms a numbered plan.
 - R-69HF6: Linux uninstall disables the unit, removes its file, reloads the user manager, stops the unit with its
-  terminal hosts, removes the lib directory, then forgets the host, in that order.
-- R-KZKK4: Mac uninstall removes the plist, boots out the frozen job and confirms it unloaded, stops the terminal hosts,
-  then removes the lib directory and forgets the host.
-- R-WV2G8: On a Mac, a stop failure or an unconfirmed terminal host keeps the lib directory and the host listed; the
-  kept-data note and retries are as on Linux.
+  terminal and agent hosts, removes the lib directory, then forgets the host, in that order.
+- R-KZKK4: Mac uninstall removes the plist, boots out the frozen job and confirms it unloaded, stops the terminal and
+  agent hosts, then removes the lib directory and forgets the host.
+- R-WV2G8: On a Mac, a stop failure or an unconfirmed terminal or agent host keeps the lib directory and the host
+  listed; the kept-data note and retries are as on Linux.
 - R-HGJ51: Uninstall plans only the outstanding removals and treats finished work as a skip, so a failed run resumes
   where it stopped with no process-local memory.
 - R-7AFVB: On Linux, a retry without a connection also needs the systemd unit not running (inactive or failed); probe
@@ -950,16 +950,17 @@ enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::a_confirmed_uninstal
 ### R-KZKK4: Mac uninstall's order
 
 The job removed is the exact frozen job, with `launchctl bootout`. Bootout deliberately leaves the job's children alone,
-so explicit terminal-host termination with the same installed `stop-terminal-hosts` command is required.
+so explicit termination of the terminal and agent hosts with the same installed `stop-terminal-hosts` command is
+required.
 
 enforced_by: test:plan.rs::mac_uninstall_removes_plist_before_stopping_and_keeps_data,
 test:macos.rs::stop_waits_for_a_booted_out_job_to_disappear_before_stopping_hosts
 
 ### R-WV2G8: A failed Mac stop keeps the host
 
-Beyond R-8TA7N.
+Beyond R-8TA7N. The Mac stop script runs the host stop when either `hosts` or `agents` exists, as on Linux (R-D5CQS).
 
-enforced_by: review
+enforced_by: test:macos.rs::an_agents_directory_alone_runs_the_host_stop, review
 
 ### R-HGJ51: Uninstall resumes where it stopped
 

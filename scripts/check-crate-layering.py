@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep the crates' layering: GUI stays off the helm, helm and supervisor never link, GPUI stays in the app, no unwrap.
+"""Keep the crates' layering: GUI off the helm, helm and supervisor unlinked, hosts standalone, GPUI in the app, no unwrap.
 
 R-07KG1, R-9ET1B: everything the GUI knows about the helm arrives over the UI channel, a terminal stream or plain HTTP,
 even in the desktop app, which runs the helm in its own process. The desktop binary that embeds the helm is the only
@@ -15,6 +15,10 @@ following normal and build dependencies transitively (dev-dependencies do not co
   dev-dependency, which is allowed.
 - `farhelm-common` may not reach any other workspace member (R-MVW53): it is what the helm and the supervisor share, so
   an edge from it to either would bring back the link it exists to avoid.
+- The host crates in `STANDALONE` (`terminal-host`, `agent-host`) may not reach any other workspace member (R-3P6FJ and
+  R-M6VSZ): a running host outlives every release that started it, so it must not carry code that changes with Farhelm.
+  Their tests may use other members through dev-dependencies (the agent host's tests compare its bytes with the
+  terminal host's codec).
 - No crate under `crates/gui/` other than the GPUI app crates in `GPUI_CRATES` may reach GPUI (`gpui-pre`) or GPUI Kit
   (`gpui-component`, `gpui-base`). The framework-free crates (grid model, input mapping, escape table, store and draft
   logic) stay testable without a window, and Kit stays behind the app crate's component layer.
@@ -26,7 +30,7 @@ following normal and build dependencies transitively (dev-dependencies do not co
   Only manifests are read: a crate-level `#![allow(clippy::unwrap_used)]` in source would still switch the rule off,
   and the review gate covers that.
 
-The crates those rules name (`HELM`, `SUPERVISOR`, `COMMON`) must stay workspace members: a rename or removal is reported
+The crates those rules name (`HELM`, `SUPERVISOR`, `COMMON`, `STANDALONE`) must stay workspace members: a rename or removal is reported
 rather than letting the rules stop applying unnoticed.
 
 `scripts/test-check-crate-layering.py` covers the rules with fixture metadata and manifests. Runs from any directory.
@@ -56,6 +60,9 @@ ALSO_DENY_UNWRAP = ("farhelm-desktop", "farhelm-helm-client")
 HELM = "farhelm-helm"
 SUPERVISOR = "farhelm-supervisor"
 COMMON = "farhelm-common"
+# The host programs, which run for as long as the program in them does and so outlive every Farhelm release: each
+# depends on no other workspace crate (R-3P6FJ for the terminal host, R-M6VSZ for the agent host).
+STANDALONE = ("terminal-host", "agent-host")
 HELM_CRATES = {HELM, SUPERVISOR}
 FRAMEWORK_CRATES = {"gpui-pre", "gpui-component", "gpui-base"}
 DENIED_LINTS = ("unwrap_used", "expect_used")
@@ -103,6 +110,15 @@ def violations(metadata: dict, gui_dir: pathlib.Path) -> list[str]:
                 problems.append(
                     f"{COMMON} reaches {target} ({' -> '.join(chain)}); the shared crate depends on no other "
                     "workspace crate"
+                )
+    for host in STANDALONE:
+        if host not in members:
+            continue
+        for target, chain in reachable(members[host], edges, packages).items():
+            if target in members:
+                problems.append(
+                    f"{host} reaches {target} ({' -> '.join(chain)}); a host crate depends on no other workspace "
+                    "crate, since a running host outlives every release"
                 )
     return problems
 
@@ -155,7 +171,7 @@ def missing_named_crates(metadata: dict) -> list[str]:
     names = {packages[m]["name"] for m in metadata["workspace_members"]}
     return [
         f"{name} is not a workspace member; update the layering rules' crate names"
-        for name in (HELM, SUPERVISOR, COMMON)
+        for name in (HELM, SUPERVISOR, COMMON, *STANDALONE)
         if name not in names
     ]
 

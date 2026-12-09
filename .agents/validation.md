@@ -159,6 +159,24 @@ systemd or SSH substrate ran.
   process until it execs, and on macOS, which cannot open a pty or socket close-on-exec in one call, it can keep another
   test's for good; that test then waits for an end of output or a close that never comes
   (`crates/terminal-host/TESTING.md`).
+- `python3 scripts/record-test-run.py --runner nextest --kind development --selection 'agent host' --concurrency 'nextest default slots; retries 0' -- cargo nextest run -p agent-host`
+  — the agent host crate (`crates/agent-host/`, contract in `crates/agent-host/CONTRACT.md`), the terminal host's
+  sibling for a program on plain pipes: tests of the built `agent-host` binary (output on both pipes under one offset,
+  input acknowledged per `Input`, accepted input written after its connection ends, input to a closed stdin discarded,
+  busy and takeover, shutdown and SIGTERM closing the child's pipes and hanging up its process group, SIGKILL, the exit
+  reported while a descendant holds the pipes, stuck input not holding control messages back, malformed peers and a
+  terminal host's frames refused, checkpoints, rebuilds and trimming, the child's pipes, session, signals, environment
+  and descriptors, the host's command line, a program that is not an absolute path refused, descriptors and start
+  failures, the terminal host's own client stopping it), in-process tests of its event loop and start, golden fixtures
+  of every version-1 frame (`tests/golden/v1/`) with the shared connection frames compared byte for byte against the
+  terminal host's codec and every other kind checked inside the agent host's reserved ranges and refused by every
+  terminal host version's codec, and property tests of the codec and of the journal against a model. Seconds (the
+  journal model's property test is the longest, about 20 s in a debug build). Part of the workspace nextest run. As for
+  the terminal host, run it under nextest, or under libtest with one test thread. Its entry in the CLI,
+  `farhelm internal agent-host` (no version lock held, a start while the version is held exclusively, the joined
+  `--socket=<path>` refused, and the test-state sweep ending a real agent host), is
+  `cargo nextest run -p farhelm --test agent_host_entry`, through the recorder the same way; part of the workspace
+  nextest run.
 - `python3 scripts/record-test-run.py --runner nextest --kind development --selection 'terminal host spawning, client, discovery and cleanup' --concurrency '4 nextest slots; retries 0' -- cargo nextest run -p farhelm-supervisor -p farhelm-teststate -p farhelm --lib --test terminal_host_spawn --test terminal_host_client --test terminal_host_stop --test terminal_host_registry -E 'test(/^hosts::/) | binary(terminal_host_spawn) | binary(terminal_host_client) | binary(terminal_host_stop) | binary(terminal_host_registry)'`
   — the supervisor's side of terminal hosts and the harnesses' cleanup of them. The supervisor's `hosts::` unit tests
   cover the private socket directory, the socket path bound against macOS's 104-byte limit, the client tag's golden
@@ -176,8 +194,11 @@ systemd or SSH substrate ran.
   returns and a search waiting for a healthy walk), the stop of a state directory's hosts against stand-ins (a missing
   directory with nothing to stop, only sockets directly inside counted, a symlinked or unreadable socket directory
   failing, a listener that is not a host never signalled, a `Goodbye` or a closed connection without an end unconfirmed,
-  a signal candidate already gone confirming nothing while the socket is still served, a stalled search and slow hosts
-  cut off by the time budget, a failed host task reported as failed, a report nobody reads given up on), and discovery
+  the stop path offering protocol version 1 and sending no `Shutdown` after a `Welcome` for another version, a signal
+  candidate already gone confirming nothing while the socket is still served, a stalled search and slow hosts cut off by
+  the time budget, a failed host task reported as failed, a report nobody reads given up on, sockets in `agents` stopped
+  and reported as agent hosts, and a refused `agents` failing the run while `hosts` is still stopped; the `agents`
+  directory held to the same private shape and its socket path at most as long as the supervisor's), and discovery
   against stand-in hosts (a directory mixing hosts serving the golden tags, a newer release's and a foreign tag, another
   protocol version, silence, a missing `Info`, busy, a stale socket and entries that are not sockets, sorted into their
   classes and looked up by session, generation and tab order; a missing socket directory, a refused one, two hosts
@@ -186,29 +207,31 @@ systemd or SSH substrate ran.
   is still gone: never when a listener bound at its path has the inode number the scan recorded, set on purpose so that
   every filesystem checks it, nor when a live process names it on its command line); `farhelm-teststate`'s `hosts::`
   tests cover its blocking shutdown client against stand-in listeners (refusals believed only over its stale window, an
-  incomplete scan kept). `crates/farhelm/tests/terminal_host_spawn.rs` starts real hosts from the built `farhelm` (never
-  inside a test process, since a host forks): readiness and no zombie, a failed start leaving nothing, no `FARHELM_*`
-  marker or credential on the host while its child has them, and the test-state cleanup for a normal run, a dead run,
-  nested `remote/` state, and a stopped host that keeps its run (a sweep, a `TestDir` drop and `close`) for a retry,
-  plus, on Linux only, a stopped host with a full backlog. `crates/farhelm/tests/terminal_host_client.rs` drives the
-  supervisor's client against real hosts the same way: take-over and the peer process, a stopped host timing out and
-  then ended by the verified SIGTERM, a stopped host with a full backlog found by its process rather than judged gone, a
-  killed host's socket judged gone, a read decoding the snapshot record, a gap and the exit, resizes and snapshot
-  replies, input acknowledged in order, Shift+Enter's two bytes reaching a raw program in order, no resend after a
-  takeover mid-input, and `Shutdown`. `crates/farhelm/tests/terminal_host_stop.rs` runs
-  `farhelm internal stop-terminal-hosts` against real hosts, each success checked against the host processes when the
-  command returns: live hosts shut down with their programs hung up, a killed host's socket file removed, a stopped host
-  ended by the verified SIGTERM, a state directory given through a symlink stopping its live host and leaving a stopped
-  one unconfirmed and unsignalled, a `hosts` symlink whose target's host is left running, a missing directory succeeding
-  at once, a socket that cannot be confirmed failing the run while a host beside it still stops, a `Goodbye` without an
-  end failing it, a relative or empty state directory refused as a usage error, and a full, unread stderr not holding
-  the exit back. `crates/farhelm/tests/terminal_host_registry.rs` scans real hosts: the spawn's own found by their tags,
-  a host with a foreign tag kept as unavailable, a killed host's socket judged gone and removed, and every other host
-  still running after the scan. Under a minute, part of the workspace nextest run; the focused macOS CI job runs it too,
-  in the terminal host step. Portable to macOS except where it reads `/proc`. Outside that selection, Linux only and
-  part of the workspace nextest run: `cargo nextest run -p farhelm --test e2e -E 'test(terminal_host_cleanup::)'` shows
-  that dropping the e2e suite's in-process harness and its real supervisor process ends a host started in their state
-  directories.
+  incomplete scan kept) and its walk finding sockets in both `hosts` and `agents` directories.
+  `crates/farhelm/tests/terminal_host_spawn.rs` starts real hosts from the built `farhelm` (never inside a test process,
+  since a host forks): readiness and no zombie, a failed start leaving nothing, no `FARHELM_*` marker or credential on
+  the host while its child has them, and the test-state cleanup for a normal run, a dead run, nested `remote/` state,
+  and a stopped host that keeps its run (a sweep, a `TestDir` drop and `close`) for a retry, plus, on Linux only, a
+  stopped host with a full backlog. `crates/farhelm/tests/terminal_host_client.rs` drives the supervisor's client
+  against real hosts the same way: take-over and the peer process, a stopped host timing out and then ended by the
+  verified SIGTERM, a stopped host with a full backlog found by its process rather than judged gone, a killed host's
+  socket judged gone, a read decoding the snapshot record, a gap and the exit, resizes and snapshot replies, input
+  acknowledged in order, Shift+Enter's two bytes reaching a raw program in order, no resend after a takeover mid-input,
+  and `Shutdown`. `crates/farhelm/tests/terminal_host_stop.rs` runs `farhelm internal stop-terminal-hosts` against real
+  hosts, each success checked against the host processes when the command returns: live hosts shut down with their
+  programs hung up, a killed host's socket file removed, a stopped host ended by the verified SIGTERM, a state directory
+  given through a symlink stopping its live host and leaving a stopped one unconfirmed and unsignalled, a `hosts`
+  symlink whose target's host is left running, a missing directory succeeding at once, a socket that cannot be confirmed
+  failing the run while a host beside it still stops, a `Goodbye` without an end failing it, a relative or empty state
+  directory refused as a usage error, a full, unread stderr not holding the exit back, and real agent hosts
+  (`farhelm internal agent-host`) stopped beside a terminal host and in an `agents` directory alone.
+  `crates/farhelm/tests/terminal_host_registry.rs` scans real hosts: the spawn's own found by their tags, a host with a
+  foreign tag kept as unavailable, a killed host's socket judged gone and removed, every other host still running after
+  the scan, and an agent host in `agents` never seen by the scan. Under a minute, part of the workspace nextest run; the
+  focused macOS CI job runs it too, in the terminal host step. Portable to macOS except where it reads `/proc`. Outside
+  that selection, Linux only and part of the workspace nextest run:
+  `cargo nextest run -p farhelm --test e2e -E 'test(terminal_host_cleanup::)'` shows that dropping the e2e suite's
+  in-process harness and its real supervisor process ends a host started in their state directories.
 - `python3 scripts/record-test-run.py --runner nextest --kind development --selection 'host terminal runtime' --concurrency '4 nextest slots; retries 0' -- cargo nextest run -p farhelm-supervisor -p farhelm --lib --test terminal_host_runtime -E 'test(/^hosts::terminal::/) | binary(terminal_host_runtime)'`
   — the supervisor's runtime for a terminal in a terminal host (`crates/farhelm-supervisor/src/hosts/terminal.rs`). The
   `hosts::terminal::` unit tests (also part of the `hosts::` selection above) drive it against stand-in hosts in the
@@ -703,12 +726,13 @@ systemd or SSH substrate ran.
   `cargo metadata --all-features`, fails when a crate under `crates/gui/` reaches `farhelm-helm` or `farhelm-supervisor`
   through normal or build dependencies, when the helm reaches the supervisor or the supervisor the helm that way
   (R-8F135; the helm's dev-dependency on the supervisor does not count), when `farhelm-common` reaches any other
-  workspace crate (R-MVW53), when one of those three crates is no longer a workspace member, when a crate other than the
-  GPUI app crates the script names reaches GPUI or GPUI Kit, or when the manifest of a GUI crate, `farhelm-desktop` or
-  `farhelm-helm-client` does not deny clippy's `unwrap_used` and `expect_used`. Seconds, nothing compiled. Run it when a
-  manifest under `crates/gui/`, the manifest of `farhelm-desktop`, `farhelm-helm-client`, `farhelm-helm`,
-  `farhelm-supervisor` or `farhelm-common`, the workspace `Cargo.toml`, or `Cargo.lock` changes. CI's `deny` job runs
-  both.
+  workspace crate (R-MVW53), when `terminal-host` or `agent-host` reaches any other workspace crate (R-3P6FJ and
+  R-M6VSZ; the agent host's dev-dependency on the terminal host does not count), when one of those five crates is no
+  longer a workspace member, when a crate other than the GPUI app crates the script names reaches GPUI or GPUI Kit, or
+  when the manifest of a GUI crate, `farhelm-desktop` or `farhelm-helm-client` does not deny clippy's `unwrap_used` and
+  `expect_used`. Seconds, nothing compiled. Run it when a manifest under `crates/gui/`, the manifest of
+  `farhelm-desktop`, `farhelm-helm-client`, `farhelm-helm`, `farhelm-supervisor`, `farhelm-common`, `terminal-host` or
+  `agent-host`, the workspace `Cargo.toml`, or `Cargo.lock` changes. CI's `deny` job runs both.
 - `python3 scripts/record-test-run.py --kind development --selection 'GPUI app goldens' --concurrency 'up to four renderer processes' -- python3 scripts/check-gui-goldens.py`
   — the GPUI app's screenshot goldens (`crates/gui/farhelm-gui/src/goldens/`): every component, the dialog frame and the
   layer manager's overlays (a tooltip, a popover, the prompt over its veil), the keyboard focus ring, host-supplied text

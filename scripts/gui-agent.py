@@ -622,9 +622,12 @@ def remote_supervisor_to_stop(remote: dict) -> tuple[int, str] | None:
 
 
 def stop_terminal_hosts(farhelm: str | None, state: Path) -> bool:
-    """End every terminal host whose socket is in `state` with the command an uninstall runs; True when none may still
-    run (also when the state directory never had any)."""
-    if not farhelm or not (state / "hosts").exists():
+    """End every terminal and agent host whose socket is in `state` with the command an uninstall runs; True when none
+    may still run (also when the state directory never had any).
+
+    The command runs whenever `hosts` or `agents` exists, as an uninstall's does: a state directory that only ever ran
+    agent hosts has no `hosts`, and skipping it would leave them running."""
+    if not farhelm or not ((state / "hosts").exists() or (state / "agents").exists()):
         return True
     return subprocess.run([farhelm, "internal", "stop-terminal-hosts", "--state-dir", str(state)]).returncode == 0
 

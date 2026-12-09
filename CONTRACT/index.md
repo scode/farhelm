@@ -76,9 +76,15 @@ open = ["crates/farhelm-proto","crates/farhelm-proto/src/grid","crates/farhelm-p
 [[trigger]]
 name = "terminal-host-wire"
 question = "Does this change what a running terminal host, its client tag, the client's hello negotiation, adoption and replay, or a stored terminal snapshot means to a newer or older build? (spec-for lists crates/terminal-host/SPEC.md in full when this opens crates/terminal-host.)"
-paths = ["crates/terminal-host/**","crates/farhelm-supervisor/src/hosts/tag.rs","crates/farhelm-supervisor/src/hosts/client.rs","crates/farhelm-supervisor/src/hosts/terminal.rs","crates/farhelm-supervisor/src/hosts/terminal/checkpoint.rs","crates/farhelm-supervisor/src/service/core/host_handover.rs","crates/farhelm-supervisor/src/service/core/host_reclaim.rs","crates/farhelm/tests/e2e/host_reclaim.rs","crates/farhelm-supervisor/tests/fixtures/host-tag/**","crates/farhelm-terminal-emulator/src/snapshot/**","crates/farhelm-terminal-emulator/tests/fixtures/snapshots/**"]
-open = ["crates/terminal-host","crates/farhelm-supervisor/src/hosts","crates/farhelm-terminal-emulator","SHARED/running-sessions.md","durability-and-upgrades"]
+paths = ["crates/terminal-host/**","crates/farhelm-supervisor/src/hosts/tag.rs","crates/farhelm-supervisor/src/hosts/client.rs","crates/farhelm-supervisor/src/hosts/lifecycle.rs","crates/farhelm-supervisor/src/hosts/terminal.rs","crates/farhelm-supervisor/src/hosts/terminal/checkpoint.rs","crates/farhelm-supervisor/src/service/core/host_handover.rs","crates/farhelm-supervisor/src/service/core/host_reclaim.rs","crates/farhelm/tests/e2e/host_reclaim.rs","crates/farhelm-supervisor/tests/fixtures/host-tag/**","crates/farhelm-terminal-emulator/src/snapshot/**","crates/farhelm-terminal-emulator/tests/fixtures/snapshots/**"]
+open = ["crates/terminal-host","crates/agent-host","crates/farhelm-supervisor/src/hosts","crates/farhelm-terminal-emulator","SHARED/running-sessions.md","durability-and-upgrades"]
 content = ["TAG_VERSION","SPEC_VERSION"]
+
+[[trigger]]
+name = "agent-host-wire"
+question = "Does this change what a running agent host, its protocol, its child spec or its journal means to a newer or older build, or what it shares byte for byte with the terminal host? (A running agent host outlives every release, as a terminal host does.)"
+paths = ["crates/agent-host/**","crates/farhelm-supervisor/src/hosts/stop.rs","crates/farhelm-supervisor/src/hosts/client.rs","crates/farhelm-supervisor/src/hosts/lifecycle.rs","crates/farhelm-teststate/src/hosts.rs","crates/farhelm/tests/agent_host_entry.rs","crates/farhelm/tests/terminal_host_support/mod.rs"]
+open = ["crates/agent-host","crates/terminal-host","crates/farhelm-supervisor/src/hosts","SHARED/running-sessions.md","durability-and-upgrades"]
 
 [[trigger]]
 name = "release-site-and-web"
@@ -107,7 +113,7 @@ open = ["harness-codex"]
 
 [[trigger]]
 name = "shared-terminal-host-names"
-question = "Does this change where terminal hosts live under the state directory, or how long a stop waits for one, as the supervisor's host rules and the helm's provisioning both rely on?"
+question = "Does this change where terminal or agent hosts live under the state directory, or how long a stop waits for one, as the supervisor's host rules and the helm's provisioning both rely on?"
 paths = ["crates/farhelm-common/src/terminal_hosts.rs"]
 open = ["crates/farhelm-supervisor/src/hosts"]
 
@@ -121,9 +127,9 @@ content = ["CREATE TABLE","ALTER TABLE","DROP TABLE","PRAGMA","user_version","SC
 [[trigger]]
 name = "running-sessions"
 question = "Could a session started by an older farhelm, or a resumed conversation, hand this build something it no longer accepts, or reach a path this change moves or deletes?"
-paths = ["crates/farhelm/src/**","crates/farhelm-supervisor/src/launch.rs","crates/farhelm-supervisor/src/agent_kind/**","crates/farhelm-supervisor/src/procs.rs","crates/farhelm-supervisor/src/procs/**","crates/farhelm-supervisor/src/pi_extension.rs","crates/farhelm-supervisor/assets/**","crates/farhelm-supervisor/src/hook_report.rs","crates/farhelm-supervisor/src/version_lock.rs","crates/farhelm-supervisor/src/session_hold.rs","crates/farhelm-supervisor/src/app_bundle.rs","crates/farhelm-supervisor/src/service/core/host_restart.rs","crates/farhelm-supervisor/src/service/core/host_handover.rs","crates/farhelm-supervisor/src/service/core/host_reclaim.rs","crates/farhelm-supervisor/src/hosts/terminal.rs","crates/farhelm-helm/src/units.rs","crates/farhelm-helm/units/**","scripts/install.sh","crates/terminal-host/**"]
-open = ["SHARED/running-sessions.md","crates/terminal-host/CONTRACT.md","durability-and-upgrades"]
-content = ["FARHELM_(AGENT_ID|SESSION_ID|SESSION_TOKEN|SUPERVISOR_SOCK|TAB_ID|SESSION_START_PATH|GOOSE_[A-Z_]+|OMP_REPORTER_EXE|PI_REPORTER_EXE|LAUNCH_[A-Z_]+|WRAPPED_CHILD_[A-Z_]+)","internal (hook|goose-hook|version-lock|hold|keep-version|launch|stop-terminal-hosts|stdio|tab-shell|terminal-host)"]
+paths = ["crates/farhelm/src/**","crates/farhelm-supervisor/src/launch.rs","crates/farhelm-supervisor/src/agent_kind/**","crates/farhelm-supervisor/src/procs.rs","crates/farhelm-supervisor/src/procs/**","crates/farhelm-supervisor/src/pi_extension.rs","crates/farhelm-supervisor/assets/**","crates/farhelm-supervisor/src/hook_report.rs","crates/farhelm-supervisor/src/version_lock.rs","crates/farhelm-supervisor/src/session_hold.rs","crates/farhelm-supervisor/src/app_bundle.rs","crates/farhelm-supervisor/src/service/core/host_restart.rs","crates/farhelm-supervisor/src/service/core/host_handover.rs","crates/farhelm-supervisor/src/service/core/host_reclaim.rs","crates/farhelm-supervisor/src/hosts/terminal.rs","crates/farhelm-helm/src/units.rs","crates/farhelm-helm/units/**","scripts/install.sh","crates/terminal-host/**","crates/agent-host/**"]
+open = ["SHARED/running-sessions.md","crates/terminal-host/CONTRACT.md","crates/agent-host/CONTRACT.md","durability-and-upgrades"]
+content = ["FARHELM_(AGENT_ID|SESSION_ID|SESSION_TOKEN|SUPERVISOR_SOCK|TAB_ID|SESSION_START_PATH|GOOSE_[A-Z_]+|OMP_REPORTER_EXE|PI_REPORTER_EXE|LAUNCH_[A-Z_]+|WRAPPED_CHILD_[A-Z_]+)","internal (hook|goose-hook|version-lock|hold|keep-version|launch|stop-terminal-hosts|stdio|tab-shell|terminal-host|agent-host)"]
 
 [[trigger]]
 name = "installer-updater-layout"

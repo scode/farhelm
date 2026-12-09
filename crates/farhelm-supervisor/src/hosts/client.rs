@@ -69,6 +69,13 @@
 //!   unknown, and the unknown part is the caller's to report, not to retry
 //!   (some of it may have reached the program).
 //!
+//! Code that only ends a host, and may meet an agent host as well as a
+//! terminal host, uses [`super::lifecycle::LifecycleConnection`] instead: it
+//! connects by the rules here, but greets and stops the host with a fixed
+//! version-1 codec of its own ([`Greeting::Lifecycle`]), not with this
+//! connection's codec, which follows this build's terminal host protocol
+//! version. Its module docs say why.
+//!
 //! Every method is cancel-safe at the frame level: bytes read are kept in the
 //! connection's buffer, and a frame queued for sending stays queued until a
 //! later call writes the rest of it, so dropping a future (a `select!` arm
@@ -128,13 +135,14 @@ use std::time::Duration;
 
 use terminal_host::protocol::{
     ChildExit, ClientMessage, ErrorCode, HostMessage, INPUT_COST, Info, MAX_ERROR_MESSAGE,
-    MAX_FRAME, MAX_INPUT, MAX_PENDING_INPUT, OUTGOING_HIGH_WATER, PROTOCOL_VERSION, Position, Size,
-    SnapshotRejection, decode_host, encode_client, split_frame,
+    MAX_FRAME, MAX_INPUT, MAX_PENDING_INPUT, OUTGOING_HIGH_WATER, PROTOCOL_VERSION, Position,
+    RawFrame, Size, SnapshotRejection, decode_host, encode_client, split_frame,
 };
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::UnixStream;
 use tokio::time::Instant;
 
+use super::lifecycle;
 use super::process::{HostProcess, PROCESS_SEARCH_DEADLINE, find_socket_process, peer_process};
 
 // ---- Limits and deadlines ------------------------------------------------------
@@ -200,9 +208,11 @@ pub const EVENT_COST: usize = 64;
 /// How much room each read from the socket makes in the receive buffer.
 const READ_CHUNK: usize = 64 * 1024;
 
-/// The longest frame a host may send before `Welcome`: an `Error` with the
-/// longest message. Anything longer at that point is malformed, so a peer
-/// that is not a host cannot make a connect buffer much.
+/// The longest frame a terminal host may send the terminal client before
+/// `Welcome`: an `Error` with the longest message of this build's protocol
+/// version. Anything longer at that point is malformed, so a peer that is
+/// not a host cannot make a connect buffer much. The lifecycle client has a
+/// ceiling of its own ([`Greeting::max_answer`]).
 const MAX_BEFORE_WELCOME: usize = 1 + 2 + 4 + MAX_ERROR_MESSAGE;
 
 /// The time limits a connection works within. [`Default`] gives the
@@ -641,87 +651,25 @@ impl HostConnection {
         socket: &Path,
         deadlines: ClientDeadlines,
     ) -> Result<Self, ConnectError> {
-        match Self::connect_attempts(socket, deadlines).await {
-            Ok(connection) => Ok(connection),
-            Err(error) => Err(confirm_with_process(socket, error).await),
-        }
-    }
-
-    /// The retries behind [`Self::connect_with`], before a gone or
-    /// peer-less outcome is checked against the process table.
-    async fn connect_attempts(
-        socket: &Path,
-        deadlines: ClientDeadlines,
-    ) -> Result<Self, ConnectError> {
-        let deadline = Instant::now() + deadlines.connect;
-        let mut refusing_since: Option<Instant> = None;
-        // What the latest retried attempt found, reported if the deadline
-        // ends the retries.
-        let mut last = None;
-        loop {
-            let found = attempt(socket, deadline).await;
-            // A retry that the deadline cut short says nothing new about
-            // the host: a busy host whose last attempt timed out is still
-            // busy, not unresponsive. Only the pid it may have learned is
-            // worth keeping.
-            if let Attempt::Retry(error) | Attempt::Final(error) = &found
-                && matches!(
-                    error,
-                    ConnectError::Unavailable {
-                        reason: Unavailable::Timeout,
-                        ..
-                    }
-                )
-                && Instant::now() >= deadline
-                && let Some(earlier) = last.take()
-            {
-                return Err(with_peer(earlier, peer_of(error)));
-            }
-            match found {
-                Attempt::Welcomed(stream, peer, inbound) => {
-                    return Ok(Self {
-                        stream,
-                        socket: socket.to_path_buf(),
-                        peer,
-                        deadlines,
-                        inbound,
-                        outbound: Vec::new(),
-                        write_deadline: None,
-                        events: VecDeque::new(),
-                        queued: 0,
-                        reading: false,
-                        shutting_down: false,
-                        goodbye: false,
-                        info: Replies::default(),
-                        snapshots: Replies::default(),
-                        input: InputWindow::default(),
-                        ended: None,
-                    });
-                }
-                Attempt::Final(error) => return Err(error),
-                Attempt::Refused => {
-                    let since = *refusing_since.get_or_insert_with(Instant::now);
-                    if since.elapsed() >= deadlines.refusal_window {
-                        return Err(ConnectError::Gone(Gone::Refused));
-                    }
-                }
-                Attempt::Retry(error) => {
-                    refusing_since = None;
-                    last = Some(error);
-                }
-            }
-            // A run of refusals is always followed until it is judged, even
-            // past the deadline (by at most the refusal window), so that a
-            // socket that only refuses always comes out gone. Anything else
-            // stops at the deadline with the last thing it saw.
-            if refusing_since.is_none() && Instant::now() + deadlines.retry_interval > deadline {
-                return Err(last.unwrap_or(ConnectError::Unavailable {
-                    reason: Unavailable::Timeout,
-                    peer: None,
-                }));
-            }
-            tokio::time::sleep(deadlines.retry_interval).await;
-        }
+        let welcomed = connect(socket, deadlines, Greeting::Terminal).await?;
+        Ok(Self {
+            stream: welcomed.stream,
+            socket: socket.to_path_buf(),
+            peer: welcomed.peer,
+            deadlines,
+            inbound: welcomed.inbound,
+            outbound: Vec::new(),
+            write_deadline: None,
+            events: VecDeque::new(),
+            queued: 0,
+            reading: false,
+            shutting_down: false,
+            goodbye: false,
+            info: Replies::default(),
+            snapshots: Replies::default(),
+            input: InputWindow::default(),
+            ended: None,
+        })
     }
 
     /// The socket this connection was made to.
@@ -1177,7 +1125,7 @@ fn event_cost(event: &HostEvent) -> usize {
 
 /// The client error an I/O failure on the connection means: a peer that
 /// went away is [`ClientError::Closed`].
-fn io_failure(error: &io::Error) -> ClientError {
+pub(super) fn io_failure(error: &io::Error) -> ClientError {
     match error.kind() {
         io::ErrorKind::BrokenPipe
         | io::ErrorKind::ConnectionReset
@@ -1188,6 +1136,167 @@ fn io_failure(error: &io::Error) -> ClientError {
 }
 
 // ---- Connecting ----------------------------------------------------------------
+
+/// Which `Hello` a connect sends and which codec reads the answer. The
+/// outcome classes, retries and process checks are the same for both.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Greeting {
+    /// The terminal client's: offer [`PROTOCOL_VERSION`] and read the answer
+    /// with the terminal host's codec of that version.
+    Terminal,
+    /// The lifecycle client's: offer [`lifecycle::LIFECYCLE_VERSION`] and
+    /// read the answer with the fixed lifecycle codec
+    /// ([`super::lifecycle`]), whatever this build's protocol version is.
+    Lifecycle,
+}
+
+impl Greeting {
+    /// The version this greeting offers, and the only one whose `Welcome`
+    /// it accepts.
+    fn version(self) -> u32 {
+        match self {
+            Self::Terminal => PROTOCOL_VERSION,
+            Self::Lifecycle => lifecycle::LIFECYCLE_VERSION,
+        }
+    }
+
+    /// The `Hello` frame, always with take-over.
+    fn hello(self) -> Vec<u8> {
+        match self {
+            Self::Terminal => encode_client(&ClientMessage::Hello {
+                version: PROTOCOL_VERSION,
+                take_over: true,
+            }),
+            Self::Lifecycle => lifecycle::hello(),
+        }
+    }
+
+    /// The longest frame this greeting reads as the host's answer; anything
+    /// longer is malformed.
+    ///
+    /// Each greeting brings the ceiling of the codec that reads the answer.
+    /// The lifecycle client reads only version 1's answers, so its ceiling
+    /// is the fixed codec's own: a later terminal host release that lets
+    /// its newest version send longer `Error`s changes the terminal
+    /// client's ceiling and leaves the stop path alone.
+    pub(super) fn max_answer(self) -> usize {
+        match self {
+            Self::Terminal => MAX_BEFORE_WELCOME,
+            Self::Lifecycle => lifecycle::MAX_ANSWER,
+        }
+    }
+
+    /// Decode a frame the host sent before or right after `Welcome`.
+    fn answer(self, frame: RawFrame<'_>) -> Result<Answer, String> {
+        match self {
+            Self::Terminal => Ok(match decode_host(frame, PROTOCOL_VERSION) {
+                Ok(HostMessage::Welcome { version }) => Answer::Welcome(version),
+                Ok(HostMessage::Busy) => Answer::Busy,
+                Ok(HostMessage::Error { code, message }) => Answer::Error { code, message },
+                Ok(HostMessage::Goodbye) => Answer::Goodbye,
+                Ok(_) => return Err("a message other than Welcome first".into()),
+                Err(malformed) => return Err(malformed.0.into()),
+            }),
+            Self::Lifecycle => lifecycle::decode_answer(frame),
+        }
+    }
+}
+
+/// A frame of the connection lifecycle from the host, as either codec
+/// reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Answer {
+    Welcome(u32),
+    Busy,
+    Error { code: ErrorCode, message: String },
+    Goodbye,
+}
+
+/// A connection the host has welcomed: the socket, its peer process, and
+/// any bytes that followed `Welcome` in the read that brought it.
+pub(super) struct Welcomed {
+    pub(super) stream: UnixStream,
+    pub(super) peer: Option<HostProcess>,
+    pub(super) inbound: Vec<u8>,
+}
+
+/// Connect to the host at `socket` with `greeting`, taking over from any
+/// client it has, and return once it has said `Welcome` for the greeting's
+/// version.
+///
+/// Retries refusals (until they have lasted the refusal window, which may
+/// run past the connect deadline so that a socket that only ever refuses is
+/// always judged), `Busy`, a full listen backlog and a connection closed
+/// before any answer, until the connect deadline. See [`ConnectError`] for
+/// what each failure means.
+pub(super) async fn connect(
+    socket: &Path,
+    deadlines: ClientDeadlines,
+    greeting: Greeting,
+) -> Result<Welcomed, ConnectError> {
+    match connect_attempts(socket, deadlines, greeting).await {
+        Ok(welcomed) => Ok(welcomed),
+        Err(error) => Err(confirm_with_process(socket, error).await),
+    }
+}
+
+/// The retries behind [`connect`], before a gone or peer-less outcome is
+/// checked against the process table.
+async fn connect_attempts(
+    socket: &Path,
+    deadlines: ClientDeadlines,
+    greeting: Greeting,
+) -> Result<Welcomed, ConnectError> {
+    let deadline = Instant::now() + deadlines.connect;
+    let mut refusing_since: Option<Instant> = None;
+    // What the latest retried attempt found, reported if the deadline ends
+    // the retries.
+    let mut last = None;
+    loop {
+        let found = attempt(socket, deadline, greeting).await;
+        // A retry that the deadline cut short says nothing new about the
+        // host: a busy host whose last attempt timed out is still busy, not
+        // unresponsive. Only the pid it may have learned is worth keeping.
+        if let Attempt::Retry(error) | Attempt::Final(error) = &found
+            && matches!(
+                error,
+                ConnectError::Unavailable {
+                    reason: Unavailable::Timeout,
+                    ..
+                }
+            )
+            && Instant::now() >= deadline
+            && let Some(earlier) = last.take()
+        {
+            return Err(with_peer(earlier, peer_of(error)));
+        }
+        match found {
+            Attempt::Welcomed(welcomed) => return Ok(welcomed),
+            Attempt::Final(error) => return Err(error),
+            Attempt::Refused => {
+                let since = *refusing_since.get_or_insert_with(Instant::now);
+                if since.elapsed() >= deadlines.refusal_window {
+                    return Err(ConnectError::Gone(Gone::Refused));
+                }
+            }
+            Attempt::Retry(error) => {
+                refusing_since = None;
+                last = Some(error);
+            }
+        }
+        // A run of refusals is always followed until it is judged, even past
+        // the deadline (by at most the refusal window), so that a socket that
+        // only refuses always comes out gone. Anything else stops at the
+        // deadline with the last thing it saw.
+        if refusing_since.is_none() && Instant::now() + deadlines.retry_interval > deadline {
+            return Err(last.unwrap_or(ConnectError::Unavailable {
+                reason: Unavailable::Timeout,
+                peer: None,
+            }));
+        }
+        tokio::time::sleep(deadlines.retry_interval).await;
+    }
+}
 
 /// The peer an outcome names, if any.
 fn peer_of(error: &ConnectError) -> Option<HostProcess> {
@@ -1242,9 +1351,8 @@ async fn confirm_with_process(socket: &Path, error: ConnectError) -> ConnectErro
 
 /// What one connection attempt found.
 enum Attempt {
-    /// `Welcome` for the version this supervisor speaks, with any bytes
-    /// that followed it.
-    Welcomed(UnixStream, Option<HostProcess>, Vec<u8>),
+    /// `Welcome` for the version offered, with any bytes that followed it.
+    Welcomed(Welcomed),
     /// A refusal: nothing listens, or (macOS) the backlog is full.
     Refused,
     /// Something worth retrying until the deadline, and what to report if
@@ -1254,8 +1362,9 @@ enum Attempt {
     Final(ConnectError),
 }
 
-/// Connect once, say `Hello`, and read the answer, all by `deadline`.
-async fn attempt(socket: &Path, deadline: Instant) -> Attempt {
+/// Connect once, say `greeting`'s `Hello`, and read the answer, all by
+/// `deadline`.
+async fn attempt(socket: &Path, deadline: Instant, greeting: Greeting) -> Attempt {
     let unavailable = |reason, peer| ConnectError::Unavailable { reason, peer };
     // tokio's connect never blocks in the kernel: a full Linux backlog
     // answers `EAGAIN` at once rather than waiting.
@@ -1275,23 +1384,20 @@ async fn attempt(socket: &Path, deadline: Instant) -> Attempt {
     };
     // Before `Hello`: see `peer_process` for why the order matters.
     let peer = peer_process(&stream);
-    let hello = encode_client(&ClientMessage::Hello {
-        version: PROTOCOL_VERSION,
-        take_over: true,
-    });
+    let hello = greeting.hello();
     let answer = tokio::time::timeout_at(deadline, async {
         stream.write_all(&hello).await?;
         let mut buf = Vec::with_capacity(64);
         loop {
-            match split_frame(&buf, MAX_BEFORE_WELCOME) {
+            match split_frame(&buf, greeting.max_answer()) {
                 Ok(Some(frame)) => {
                     let consumed = frame.consumed;
-                    let message = decode_host(frame, PROTOCOL_VERSION);
+                    let message = greeting.answer(frame);
                     buf.drain(..consumed);
                     return Ok(Some((message, buf)));
                 }
                 Ok(None) => {}
-                Err(malformed) => return Ok(Some((Err(malformed), buf))),
+                Err(malformed) => return Ok(Some((Err(malformed.0.into()), buf))),
             }
             if stream.read_buf(&mut buf).await? == 0 {
                 return Ok(None);
@@ -1311,26 +1417,27 @@ async fn attempt(socket: &Path, deadline: Instant) -> Attempt {
         Ok(Ok(Some(answer))) => answer,
     };
     match message {
-        Ok(HostMessage::Welcome { version }) if version == PROTOCOL_VERSION => {
-            Attempt::Welcomed(stream, peer, rest)
+        Ok(Answer::Welcome(agreed)) if agreed == greeting.version() => {
+            Attempt::Welcomed(Welcomed {
+                stream,
+                peer,
+                inbound: rest,
+            })
         }
         // A host answers with the lower of the two versions, so any other
-        // is one this supervisor cannot speak.
-        Ok(HostMessage::Welcome { version }) => {
-            Attempt::Final(unavailable(Unavailable::UnsupportedVersion(version), peer))
+        // is one this connection cannot speak.
+        Ok(Answer::Welcome(agreed)) => {
+            Attempt::Final(unavailable(Unavailable::UnsupportedVersion(agreed), peer))
         }
-        Ok(HostMessage::Busy) => Attempt::Retry(ConnectError::Busy { peer }),
-        Ok(HostMessage::Error { code, message }) => {
+        Ok(Answer::Busy) => Attempt::Retry(ConnectError::Busy { peer }),
+        Ok(Answer::Error { code, message }) => {
             Attempt::Final(unavailable(Unavailable::Refused { code, message }, peer))
         }
-        Ok(_) => Attempt::Final(unavailable(
+        Ok(Answer::Goodbye) => Attempt::Final(unavailable(
             Unavailable::Malformed("a message other than Welcome first".into()),
             peer,
         )),
-        Err(malformed) => Attempt::Final(unavailable(
-            Unavailable::Malformed(malformed.0.into()),
-            peer,
-        )),
+        Err(malformed) => Attempt::Final(unavailable(Unavailable::Malformed(malformed), peer)),
     }
 }
 

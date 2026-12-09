@@ -57,6 +57,19 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - undated (R-WV8T7, R-2XVNQ, R-37XPM, R-EM0JJ, R-JYVAC, R-W7X1E): launchd records any `ExitTimeOut` larger than 60 as 60
   (observed on macOS 26 and 27); source: I0773.7.
 
+## Agent hosts
+
+- 2026-12-08 (R-D5CQS, R-9JSRZ, R-W9YGA, R-KZKK4, R-WV2G8): the Linux and macOS uninstall stop scripts began running
+  `stop-terminal-hosts` when either `hosts` or `agents` exists, and cleaning up each. Before that, a state directory
+  holding only agent hosts would have skipped the stop and lost the lib directory with the hosts still running; source:
+  plan directly-integrated-harnesses-acp, PR 1.
+- 2026-12-08 (R-69HF6): Linux uninstall's stop step, in its place in the order, ends the agent hosts beside the terminal
+  hosts, through the same `stop-terminal-hosts` run; source: plan directly-integrated-harnesses-acp, PR 1.
+- 2026-12-09 (R-D5CQS): the summary now says the step is skipped only when both `hosts` and `agents` are positively
+  missing, and that any other lookup failure fails it, an obligation only the detail had stated; a reader of the summary
+  alone could have read a denied lookup as absent and skipped the stop; source: third review of PR 1 of plan
+  directly-integrated-harnesses-acp.
+
 ## Testing
 
 - undated (R-NK9MM, R-SVF5R, R-V1DGV): provisioning used to be gated to `ID=ubuntu`; the retired gate existed to forbid

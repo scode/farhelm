@@ -23,6 +23,9 @@ description = "The multi-call farhelm binary: helm, supervisor, internal command
 dist = true
 
 [dependencies]
+# The agent host, run as `farhelm internal agent-host` so it ships inside this
+# binary like the terminal host.
+agent-host.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 farhelm-helm.workspace = true
