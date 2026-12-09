@@ -4,3 +4,6 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [in-flight fecfa1] `ssh-host-credentials.md` — Extend Settings → Credentials to ordinary SSH hosts over the supervisor protocol (after `remove-oauth-credential-shipping.md`)
 - [in-flight 5d0dc6] `directly-integrated-harnesses-acp.md` — Add experimental directly integrated harnesses via ACP starting with Antigravity (ACP) and `agent-host`
+- [pending] `claude-guarded-footer-spelling.md` — Update Claude Guarded permission-footer reader for new spelling and capture fresh fixtures
+- [pending] `oauth-credential-spec-wording.md` — Refine `R-RCF9H` and `R-VRQS8` product-spec wording, citations, and history
+- [pending] `schema-107-combined-host-test.md` — Test schema 107 migration on the combined upgraded Claude-login host delivery record
