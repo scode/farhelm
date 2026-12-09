@@ -90,7 +90,8 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
   We want to make this fit cleanly into the existing abstractions of how agent kinds are handled, and in the case of
   Antigravity, there will be two kinds: the ACP kind and the normal TUI kind that we already have. We want the user
-  interface to still feel like it's a terminal, even though under the hood it's not.
+  interface to still feel like it's a terminal, even though under the hood it's not. Plan:
+  `plans/queue/directly-integrated-harnesses-acp.md`.
 
 - **Make the main agent tab closeable like any other terminal tab.** Allow closing the main agent tab on its own while
   keeping the session and any open shell tabs alive, with Restart/Replace recreating the agent tab and its only special
@@ -147,7 +148,11 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   Mac uses one consistent mechanism. Related: "Let the Mac's supervisor outlive the desktop app" under Maybe later.
 
 - **Credentials for ordinary SSH hosts.** The Credentials section of Settings serves environments through their recipes.
-  Extend it so ordinary SSH hosts can use the same named credentials.
+  Extend it so ordinary SSH hosts can use the same named credentials. Plan: `plans/queue/ssh-host-credentials.md`.
+
+- **Outbound tunnels for ordinary SSH hosts.** Extend recipe outbound tunnels so ordinary SSH hosts can expose local
+  services into remote sessions too. Asked for by the maintainer while planning `ssh-host-credentials` (which scopes
+  ordinary SSH host settings to credentials only).
 
 - **Cut the new desktop app's idle CPU with a large running fleet.** The helm's part is done (#5111 to #5120): a running
   fleet used to make the embedded helm refresh a host and recompute everything the window shows about once a second, and
@@ -370,6 +375,10 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   that ownership problem. Ordinary Clone starts a fresh sandbox from the recipe instead.
 
 ## Mid term
+
+- **Configure `gh` Git credential helper on ordinary SSH hosts.** Support opting into configuring `gh` as the Git
+  credential helper on ordinary SSH hosts (beyond `ssh-host-credentials`'s `GH_TOKEN`-only delivery), taking care not to
+  clobber user-owned `~/.gitconfig` unexpectedly. Asked for by the maintainer while planning `ssh-host-credentials`.
 
 - **Select-all key for Linux text fields.** Since the emacs-text-field-keys plan, Ctrl+A in a Linux text field moves to
   the start of the line, as on macOS, so Linux text fields have no select-all key (no Edit menu, and fields have no
