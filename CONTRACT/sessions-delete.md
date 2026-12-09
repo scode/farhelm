@@ -90,7 +90,11 @@ review
 
 Stopping a live agent or shell during Delete can take a few seconds, since it gets its own chance to exit first.
 
-enforced_by: test:crates/farhelm/tests/e2e/session_lifecycle.rs::delete_kills_the_whole_process_tree, review
+A directly integrated agent gets the same chance: the supervisor ends its process tree with the same grace, and ends its
+agent host after that.
+
+enforced_by: test:crates/farhelm/tests/e2e/session_lifecycle.rs::delete_kills_the_whole_process_tree,
+test:crates/farhelm/tests/e2e/direct_agents.rs::delete_ends_the_agent_host_and_reaps_every_descendant, review
 
 ### R-GDF5Z: A committed Delete is shown as an expected wait
 

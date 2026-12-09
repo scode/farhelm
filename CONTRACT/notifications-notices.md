@@ -18,8 +18,8 @@ notifications-alerts part; Delete's own notices are in the sessions-delete part.
   notification on that session, not only in a log.
 - R-C7QWK: A silent-hook notification fires a minute after the user's first qualifying Enter if the conversation hook
   has not reported, for agents that report by their first prompt (qualifying Enter and accepted gap in detail).
-- R-FYSQJ: For Grok and Antigravity, the silent-hook timer starts only when Farhelm verified its own hook files for that
-  launch.
+- R-FYSQJ: For Grok and Antigravity (TUI), the silent-hook timer starts only when Farhelm verified its own hook files
+  for that launch.
 - R-AX2Y8: After a supervisor restart, a hooked launch restarts its silent-hook clock at the next qualifying Enter;
   launches stored before this behavior stay unchecked.
 - R-QCJFR: Only a launch with a resume command can receive the silent conversation hook warning.
@@ -157,6 +157,8 @@ test:crates/farhelm-supervisor/src/service/capture.rs::a_silent_hook_does_not_no
 
 ### R-FYSQJ: Grok and Antigravity start the timer only on verified hook files
 
+Antigravity here is the TUI harness. Antigravity (ACP) has no hook files (R-QCJFR).
+
 enforced_by: review
 
 ### R-AX2Y8: The silent-hook clock across a supervisor restart
@@ -169,6 +171,9 @@ enforced_by:
 test:crates/farhelm-supervisor/src/service/capture.rs::a_reloaded_hook_warns_after_new_input_and_keeps_one_notification
 
 ### R-QCJFR: Only a launch with a resume command gets the silent-hook warning
+
+A directly integrated agent's launch has no resume command and no hook: its conversation comes from its protocol
+(R-H4XZZ), so it never gets the silent-hook warning.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/capture.rs::a_silent_hook_notifies_once_unless_the_store_holds_an_identity

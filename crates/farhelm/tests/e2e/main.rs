@@ -123,6 +123,10 @@ mod host_connection;
 #[cfg(target_os = "linux")]
 mod merged_hosts;
 
+// Directly integrated agents (the fake ACP agent in a real agent host).
+#[cfg(target_os = "linux")]
+mod direct_agents;
+
 #[cfg(target_os = "linux")]
 mod agent_listing_real_stack;
 #[cfg(target_os = "linux")]

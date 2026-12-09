@@ -482,8 +482,36 @@ impl Supervisor {
     ///
     /// An `Err` from here on is a Delete that failed closed: the row and the
     /// map entry stay for a retry, even though some processes or files may
-    /// already be gone.
+    /// already be gone. A directly integrated agent's runtime, which the
+    /// teardown closes so it can end the agent's host, is then started
+    /// again on the same host, so the kept session can still be watched,
+    /// stopped and deleted again rather than read as a closed runtime until
+    /// the next supervisor start.
     pub(crate) async fn finish_teardown(
+        &self,
+        entry: &SessionEntry,
+        session_id: &str,
+        directory_admission: tokio::sync::OwnedMutexGuard<()>,
+        prepared: PreparedTeardown<'_>,
+        disposition: CheckoutDisposition,
+    ) -> Result<farhelm_proto::SessionDeleteOutcome, TeardownError> {
+        let finished = self
+            .finish_teardown_steps(
+                entry,
+                session_id,
+                directory_admission,
+                prepared,
+                disposition,
+            )
+            .await;
+        if finished.is_err() {
+            self.reopen_closed_direct_runtime(entry).await;
+        }
+        finished
+    }
+
+    /// [`Self::finish_teardown`]'s steps, in order.
+    async fn finish_teardown_steps(
         &self,
         entry: &SessionEntry,
         session_id: &str,
@@ -563,6 +591,31 @@ impl Supervisor {
             .end(self, agent_host)
             .await
             .map_err(TeardownError::HostShutdown)?;
+        // A direct agent's runtime lets go of its host first (a connection
+        // takes the host over), then every agent host the session's launch
+        // records name is ended the same way. They get a budget of their
+        // own, as long as the terminal hosts' (`delete_host_end`): a
+        // session has one or the other kind of agent host, so in practice
+        // only one of the two budgets is ever spent. A failure from here on
+        // starts the runtime again (`finish_teardown`).
+        if let Some(direct) = &entry.direct {
+            direct.close();
+        }
+        match tokio::time::timeout(
+            self.timeouts.delete_host_end,
+            self.end_recorded_agent_hosts(session_id),
+        )
+        .await
+        {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => return Err(TeardownError::HostShutdown(format!("{error:#}"))),
+            Err(_) => {
+                return Err(TeardownError::HostShutdown(format!(
+                    "this session's agent host could not be ended within {:?}",
+                    self.timeouts.delete_host_end
+                )));
+            }
+        }
 
         // Everything from here to the row's removal is fast (joining the
         // session's output tasks, a few fail-closed removals, one sqlite
@@ -1995,6 +2048,145 @@ mod tests {
                 crate::scope::ScopeOp::Kill { unit, .. } if unit == &previous
             )),
             "the previous launch scope returned by the glob must be killed: {observed:?}"
+        );
+    }
+
+    /// Why: a failed direct Restart of a session that still exists records
+    /// no pending scope cleanup (R-SQ6T4); it leaves its launch record, and
+    /// the session's Delete is one of the two things that settle that
+    /// launch. If Delete reached only the current generation's host and
+    /// scope, an agent host the failed Restart could not end, and the agent
+    /// in its scope, would outlive the session with nothing left to find
+    /// them.
+    ///
+    /// Specified: a session on generation 1 with a launch record for a
+    /// failed generation 2, whose agent host answers with that generation's
+    /// tag and whose scope the manager lists, deletes; the generation 2
+    /// host no longer answers, its scope was signalled, and its record is
+    /// gone.
+    #[cfg(target_os = "linux")]
+    #[farhelm_testtrace::test(flavor = "multi_thread")]
+    async fn deleting_ends_a_failed_direct_restarts_host_and_sweeps_its_scope() {
+        use crate::direct_agent::runtime::tests::{
+            agent_host_answers, agent_host_ended, tagged_agent_host,
+        };
+        use crate::service::core::AgentLaunchRecord;
+
+        let state = StateDir::new();
+        let id = uuid::Uuid::new_v4().to_string();
+        let failed_unit = crate::scope::unit_name(&id, 2).expect("a UUID names a launch scope");
+        let observed = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = {
+            let observed = Arc::clone(&observed);
+            Arc::new(move |op: &crate::scope::ScopeOp| {
+                observed.lock().unwrap().push(op.clone());
+            }) as crate::scope::ScopeOpSink
+        };
+        let seams = SupervisorSeams {
+            scopes: Arc::new(
+                crate::scope::ScopeManager::fake_with_matching_units_vanishing(
+                    true,
+                    vec![failed_unit.clone()],
+                    2,
+                    sink,
+                ),
+            ),
+            ..SupervisorSeams::default()
+        };
+        let sup = Supervisor::new_with_seams(
+            state.path(),
+            dummy_exe(),
+            SupervisorTimeouts::default(),
+            seams,
+        )
+        .await
+        .expect("supervisor");
+        sup.store
+            .insert_session(
+                StoredSession {
+                    persistent_hook_setup: Default::default(),
+                    setup_persistent_hooks_on_create: false,
+                    conversation_source: None,
+                    capture_ownership_version: 0,
+                    omp_reporter_asset: None,
+                    omp_launch_program: None,
+                    launch_hooked: false,
+                    handoff_marker_expected: false,
+                    launch_boot_ended: false,
+                    id: id.clone(),
+                    parent: None,
+                    title: "failed restart".to_string(),
+                    created_at: 1_700_000_000,
+                    last_activity_at: 1_700_000_000,
+                    last_work_started_at: 0,
+                    creation_seq: 0,
+                    cwd: "/tmp".to_string(),
+                    launch: farhelm_proto::SessionLaunch::Legacy {
+                        invocation: "agent".to_string(),
+                        agent_kind: farhelm_proto::AgentKind::Generic,
+                        resume_template: None,
+                    },
+                    terminal_address: String::new(),
+                    terminal_kind: crate::store::TerminalKind::Tmux,
+                    outcome: LastOutcome::Running,
+                    canonical_cwd: None,
+                    captured_conversation: None,
+                    generation: 1,
+                    launch_scoped: false,
+                },
+                None,
+            )
+            .await
+            .expect("seed the session being deleted");
+        let failed = tagged_agent_host(state.path(), &id, 2).await;
+        let record = crate::launch::LaunchArtifacts::for_launch(state.path(), &id, 2)
+            .host()
+            .to_path_buf();
+        std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+        let name = failed.file_name().and_then(|name| name.to_str()).unwrap();
+        std::fs::write(
+            &record,
+            AgentLaunchRecord {
+                socket: crate::hosts::HostName::parse(name).unwrap(),
+                // This process's pid with a start time it never had: a first
+                // stage the fence reads as ended.
+                starter: crate::hosts::HostProcess {
+                    pid: std::process::id(),
+                    start: 0,
+                },
+            }
+            .encode(),
+        )
+        .unwrap();
+        assert!(
+            agent_host_answers(&failed).await,
+            "premise: the failed restart's host answers"
+        );
+        let mut entry = entry_with(None, LastOutcome::Running);
+        entry.info.id = id.clone();
+
+        let Ok(_) = sup
+            .teardown_session(&entry, &id, test_admission(&sup).await)
+            .await
+        else {
+            panic!("a session whose failed restart's host answers for it deletes");
+        };
+
+        assert!(
+            agent_host_ended(&failed).await,
+            "Delete ended the failed restart's agent host"
+        );
+        assert!(
+            !record.exists(),
+            "Delete removed the failed launch's record"
+        );
+        let observed = observed.lock().expect("scope operation sink poisoned");
+        assert!(
+            observed.iter().any(|op| matches!(
+                op,
+                crate::scope::ScopeOp::Kill { unit, .. } if unit == &failed_unit
+            )),
+            "Delete signalled the failed launch's scope: {observed:?}"
         );
     }
 

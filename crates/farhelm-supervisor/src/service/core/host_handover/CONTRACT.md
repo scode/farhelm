@@ -1,6 +1,6 @@
 +++
 summary = "Terminals across supervisor restarts: orderly-stop checkpoints, reload matching by tag and socket, unavailable handles, tab recovery, startup reclaim that never costs a live terminal after a database rollback, ending the old private tmux server."
-depends = ["crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/store"]
+depends = ["crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/store"]
 implements = ["durability-and-upgrades","terminal-core","terminal-tabs"]
 
 [[owns]]
@@ -77,8 +77,9 @@ orphaned hosts may and may not end, and what happens to sessions that ran in the
 - R-ZS4XF: The startup reclaim of orphaned hosts is the maintainer-approved start-up cleanup and is built so that a
   database that went backwards never costs a running terminal.
 - R-3PDFZ: A host the reclaim cannot read is never signalled and keeps its socket and record.
-- R-QGMNC: A live host of a session only its launch records know is left running, with a warning at every start, until
-  stopped by hand (accepted gap; a failed Restart's replacement awaiting its startup retry is that retry's: R-SQ6T4).
+- R-QGMNC: A live host of a session only its launch records know is left running, with a warning at every start (an
+  agent host: no warning), until stopped by hand (accepted gap; a failed Restart's replacement awaiting its startup
+  retry is that retry's: R-SQ6T4).
 - R-S9BVK: The reclaim runs within 60 s, discovery included; unfinished or panicked work is dropped, logged and left for
   the next start, and it never keeps the supervisor from starting.
 - R-2BBXB: A first stage that never finishes behind a wedged host can exceed the reclaim budget, so reclaiming it may
@@ -181,6 +182,9 @@ identity-mismatch message tells people to do).
 
 Why: such a database is the likely cause of an unknown session, and its terminals must survive.
 
+The agent-host reclaim (R-45HRB) rests on the same premise and the same notion of a known session, so a database that
+went backwards costs no running directly integrated agent either.
+
 enforced_by:
 test:crates/farhelm/tests/e2e/host_reclaim.rs::a_recorded_host_of_a_session_missing_from_the_database_is_left,
 test:crates/farhelm/tests/e2e/host_reclaim.rs::a_missing_database_then_a_new_session_leaves_the_old_hosts
@@ -192,6 +196,9 @@ this build cannot read, or has a snapshot this build cannot restore. The reclaim
 it ends it, over the connection that read its tag and exactly as a reload adopts a recovered host (which answers the
 queries its program asked while no supervisor was attached).
 
+An agent host is unreadable to its reclaim when it gives no answer, is busy, speaks another protocol, or carries a tag
+this build cannot read. Its checkpoint is not read: the tag alone decides whose the host is (R-45HRB).
+
 enforced_by: test:crates/farhelm/tests/e2e/host_reclaim.rs::hosts_this_build_cannot_read_are_never_reclaimed
 
 ### R-QGMNC: A session only its records know
@@ -200,6 +207,7 @@ The warning names the session and the socket and says the database was likely re
 has no row, so nothing in Farhelm lists or deletes it: it runs until it is stopped by hand, with SIGTERM to the process
 serving that socket. The warning repeats at every start meanwhile, and the start after the host ends clears its record.
 A failed Restart's replacement whose scope cleanup is still pending is the startup retry's instead (R-SQ6T4, R-3QJK3).
+An agent host whose session only its launch records know is left running the same way, without the warning.
 
 Accepted gap: nothing in Farhelm lists or deletes such a session. The maintainer-approved reclaim leaves such a host
 running on purpose: its session is known by its launch records so that a database that was removed, replaced or restored
@@ -213,7 +221,8 @@ test:crates/farhelm/tests/e2e/host_reclaim.rs::a_recorded_host_of_a_session_miss
 Discovery is a task of its own, and one that does not finish in time ends the reclaim before anything is ended or
 removed. After discovery, records, the scan and the endings run at once; what is still running at the budget is dropped,
 logged and left for the next start, as is the work of any task that panics (discovery's included). Nothing is retried
-while the supervisor runs. The budget is `ORPHAN_RECLAIM_BUDGET`.
+while the supervisor runs. The budget is `ORPHAN_RECLAIM_BUDGET`. The agent-host reclaim (R-45HRB) runs beside it under
+the same deadline.
 
 enforced_by: test:crates/farhelm/tests/e2e/host_reclaim.rs::a_reclaim_whose_discovery_runs_out_of_time_ends_nothing,
 review

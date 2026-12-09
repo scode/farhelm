@@ -49,6 +49,11 @@ pub mod attachments;
 pub mod bounded_command;
 mod checkout_trash;
 pub mod container;
+/// Directly integrated agents: the runtime that speaks an agent's own
+/// protocol from an agent host, and serves its direct-agent stream. The
+/// session lifecycle that starts and ends runtimes is
+/// `service::core::direct_agents`.
+pub(crate) mod direct_agent;
 /// Turning a grid viewer's input messages into the bytes a program in a
 /// terminal host reads, from the program's modes.
 pub mod grid_input;

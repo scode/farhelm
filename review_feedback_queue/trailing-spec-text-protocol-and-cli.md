@@ -5,13 +5,12 @@ Reviewed commit: 0707b8918569d7e6cbfe7be26310413179fc1784
 ## TLDR
 
 Spec text only. These protocol, launch-vocabulary and CLI rules say something false: R-FTXSA says every `farhelm spawn`
-waits for the user, though the host's no-ask setting waives the card; R-7GRHV promises a permanent refusal for clients
-that cannot show grids, with no mechanism behind it; R-DT3KE says the release build mark does one thing, while it also
-drives an unspecified build-info check; and several counts and pointers are stale.
+waits for the user, though the host's no-ask setting waives the card; R-DT3KE says the release build mark does one
+thing, while it also drives an unspecified build-info check; and several counts and pointers are stale.
 
 ## Details
 
-Bucket: `other`. From the trailing review of `b2d540a8..0707b891` (run bfc60e63-3574-41fe-ad2f-3f5afa0bed46). The 7
+Bucket: `other`. From the trailing review of `b2d540a8..0707b891` (run bfc60e63-3574-41fe-ad2f-3f5afa0bed46). The 6
 sections below are the reviewers' records, copied from their findings logs; line numbers are against the reviewed commit
 each names (the tip above unless a section says otherwise).
 
@@ -49,41 +48,6 @@ Confidence: confirmed (text comparison).
 proposed_drop: none
 
 possible_cover: none known
-
-### Two migrated rules disagree on whether an attach can tell a non-grid client apart, and the refusal one of them promises has no mechanism
-
-Reviewer record `m13/f6` (finding); location: crates/farhelm-supervisor/src/hosts/CONTRACT.md:911.
-
-Reviewer's TLDR: No user-visible effect today. The supervisor's spec promises that a client that cannot show grids is
-refused for good with an invalid-request error, but the protocol spec says an attach says nothing about stream kind, and
-the supervisor has no such check. A developer adding a non-grid client (a CLI viewer, say) would rely on a refusal that
-does not happen; it would be handed a grid stream it cannot read.
-
-- crates/farhelm-proto/src/grid/CONTRACT.md, ### R-HJEGZ (line 64): "Since every attachment carries a grid stream,
-  `Attach`, `Attached` and the client's terminal socket say nothing about stream kind". So the attach request carries no
-  capability from which a supervisor could decide the client cannot show grids.
-- crates/farhelm-supervisor/src/hosts/CONTRACT.md, summary line 246 and ### R-7GRHV (line 911): "An attach is refused,
-  permanently (not as a retryable condition), with `InvalidRequest`, for a client that cannot show grids." enforced_by
-  names only the positive test (a_grid_client_attaches_a_host_agent_and_types_into_it) and review.
-- Code: the attach handler (crates/farhelm-supervisor/src/service/handlers.rs about 1640-1750) refuses with
-  InvalidRequest only for a zero size, a reserved or busy channel, and an over-cap lease; the only other refusal before
-  the stream is `host_attach_refusal`, which answers Unavailable for a host that cannot be read. Nothing inspects the
-  client. Every peer shares PROTOCOL_VERSION exactly, so every client today is the helm's grid client and the rule's
-  case cannot arise.
-- Origin: the old spec-lore/frozen/SPEC_impl.md sentence predates the window and was already without a mechanism once
-  raw streams were removed; the migration kept it as its own rule rather than dropping it, so the two rules now sit side
-  by side in the tree.
-- Fix: drop R-7GRHV (or reduce it to "every attachment is a grid stream, R-HJEGZ"), or, if a refusal is wanted, give the
-  attach a capability and say so in R-HJEGZ.
-
-Reviewer's suggested bucket: other (spec contradiction, no runtime harm).
-
-Confidence: confirmed from source.
-
-proposed_drop: none
-
-possible_cover: the group reviewing the supervisor hosts module specs may also record R-7GRHV; this record is from the
-R-HJEGZ side.
 
 ### The release build mark does more than R-DT3KE admits, and its second job has no rule
 

@@ -78,8 +78,8 @@ CONTRACT.
   nothing does it take the newest earlier recorded host, passing over only hosts found gone (rules in detail).
 - R-H2XE3: After a crash once the new host started, reload finds the new host by its tag and confirms it, and the old
   host is superseded.
-- R-SC37A: Every reload, after committing, ends each unclaimed live agent host whose host row has a confirmed launch at
-  a later generation on another socket, and removes its launch record (exclusions in detail).
+- R-SC37A: Every reload, after committing, ends each unclaimed live agent terminal host whose host row has a confirmed
+  launch at a later generation on another socket, and removes its launch record (exclusions in detail).
 
 **Startup retry of a deleted session's Restart cleanup**
 
@@ -88,8 +88,8 @@ CONTRACT.
 - R-W2DBV: If the launch record exists, the retry confirms the recorded starter cannot start another host before
   trusting the scope check, then looks at the recorded socket.
 - R-SQ6T4: When no terminal holds the recorded socket, a replacement host still answering there with exactly that
-  session's agent tag at the recorded generation is shut down after its scope is swept, even if the sweep fails; any
-  other host is left alone.
+  session's agent tag at the recorded generation is shut down after its scope is swept, even if the sweep fails (a
+  direct agent's replacement, through its own protocol, before the sweep); any other host is left alone.
 - R-7T76F: The retry derives the exact scope name from the recorded generation; if a row or reservation now owns the
   same session ID, it checks only that scope.
 - R-3QJK3: The obligation is retired only when the scope check passes and the host is confirmed gone or ended; host
@@ -239,7 +239,8 @@ test:crates/farhelm/tests/e2e/terminal_tabs.rs::restarting_the_agent_leaves_a_ta
 After Restart's usual stop of the agent, and still before the new generation is claimed, the old host's history is read
 once its runtime has caught up with the host's journal and processed the exit record: at once for a host that is gone,
 and after at most five seconds otherwise, when the history is what had been processed (which is logged). It is encoded
-on the blocking pool by the old runtime's own task, which keeps the emulator whatever becomes of the request.
+on the blocking pool by the old runtime's own task, which keeps the emulator whatever becomes of the request. A directly
+integrated agent's Restart instead copies its runtime's transcript before the stop and waits for nothing (R-KTME5).
 
 enforced_by:
 test:crates/farhelm/tests/e2e/host_relaunches.rs::the_seed_can_hold_what_the_old_program_printed_as_it_stopped,
@@ -251,7 +252,8 @@ Beyond R-TK73X (the old scrollback above a blank screen in default modes, oldest
 in a new host through the create's start (the launch record, `host_scan`, adoption), at the previous terminal's size. It
 is seeded with an initial snapshot of the old history above a blank screen in default modes with no title, fitted to
 `MAX_SNAPSHOT` (`crates/terminal-host/src/protocol.rs`) by leaving out the oldest history, marked trimmed. The previous
-run's visible frame is not painted back (R-YHMHC).
+run's visible frame is not painted back (R-YHMHC). A directly integrated agent's new agent host starts through the same
+create start, with an initial checkpoint that carries the old transcript and the conversation to continue (R-BQ832).
 
 enforced_by:
 test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_starts_a_new_host_that_keeps_the_history_on_a_blank_screen
@@ -348,6 +350,10 @@ directory that cannot be listed in full, leaves the row with no terminal, and th
 host with older history is never taken while the newer one is merely unreadable. The taken host's socket is recorded in
 `terminal_address` (the row lists the previous run's exit), so the next Restart seeds from it and ends it.
 
+An `agent_host` row gets no such convergence: a launching row with no address starts no runtime, and the agent hosts its
+launch records name are ended by the session's next Restart, which settles them first (R-BQ832), or by its Delete
+(R-BYFGV).
+
 enforced_by:
 test:crates/farhelm/tests/e2e/host_relaunches.rs::a_crash_right_after_the_generation_claim_keeps_the_old_terminal,
 test:crates/farhelm/tests/e2e/host_relaunches.rs::a_crash_after_a_failed_replacement_was_cleaned_up_keeps_the_old_terminal,
@@ -361,18 +367,20 @@ The old host is ended by R-SC37A.
 enforced_by:
 test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_interrupted_after_its_new_host_started_converges_at_the_next_start
 
-### R-SC37A: Superseded agent hosts
+### R-SC37A: Superseded agent terminal hosts
 
 An old host left running after a restart is no orphan, since its session exists. So every reload, after its
-reconciliation has committed (a restart whose new host it just confirmed by its tag counts), ends each live agent host
-that no row claimed and whose tag names a host row at a later generation whose launch is confirmed (a `terminal_address`
-naming another socket). They are ended all at once within one stop budget, over the scan's own connection (`Shutdown`,
-then the verified signal to its peer), and each one's launch record is removed. The old program was already stopped by
-the restart; a descendant that survives the host's hangup is left to the session's next marker sweep. Reload runs it
-(`crates/farhelm-supervisor/src/service/core/host_handover.rs`).
+reconciliation has committed (a restart whose new host it just confirmed by its tag counts), ends each live agent
+terminal host that no row claimed and whose tag names a host row at a later generation whose launch is confirmed (a
+`terminal_address` naming another socket). They are ended all at once within one stop budget, over the scan's own
+connection (`Shutdown`, then the verified signal to its peer), and each one's launch record is removed. The old program
+was already stopped by the restart; a descendant that survives the host's hangup is left to the session's next marker
+sweep. Reload runs it (`crates/farhelm-supervisor/src/service/core/host_handover.rs`).
 
 Never superseded: the current generation's host, a host the scan could not read, or a tab's host (its tag names a tab,
-not a launch generation).
+not a launch generation). A directly integrated agent's agent hosts are not in the scan: its Restart ends the old one
+itself, and one a crash left running is ended by the session's next Restart, which settles earlier launches' hosts first
+(R-BQ832), or by its Delete (R-BYFGV).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/host_handover.rs::an_earlier_agent_host_is_superseded_only_by_a_confirmed_later_launch,
@@ -405,10 +413,20 @@ the recorded generation, the retry sweeps the scope and shuts the host down over
 even when the sweep fails. A host whose tag names anything else or cannot be read is left alone, with the record and the
 obligation.
 
+A direct agent's failed Restart leaves the same obligation, with an agent host's launch record, only when its sweep of
+the new scope fails and its session was deleted meanwhile, as a terminal Restart does (R-9A5TQ). While the session
+exists it records none: the failed launch's record stays, and the session's next Restart or its Delete ends that host
+and sweeps that scope (R-BQ832, R-BYFGV). The retry settles a deleted session's record through the agent-host protocol:
+the start is fenced, a socket a runtime holds is never connected to, and a host tagged for exactly that launch is shut
+down before the sweep rather than after. The obligation is still retired only once both are confirmed.
+
 Why: no session's terminal holds it, so only this retry (or the Delete of a session that reuses the ID) would end it,
-and the next start then finds the host gone.
+and the next start then finds the host gone. A session that still exists has its own Restart and Delete to settle the
+failed launch, so it adds no case to the startup retry (R-TTSY5, R-7NVTN).
 
 enforced_by:
+test:crates/farhelm-supervisor/src/service/core/host_restart.rs::a_deleted_sessions_failed_direct_restart_scope_is_retried_at_startup,
+test:crates/farhelm-supervisor/src/service/core/host_restart.rs::a_kept_sessions_failed_direct_restart_records_no_pending_cleanup,
 test:crates/farhelm-supervisor/src/service/core/host_restart.rs::a_deleted_restarts_answering_replacement_is_ended_and_its_cleanup_retired_at_startup,
 test:crates/farhelm-supervisor/src/service/core/host_restart.rs::an_answering_replacement_is_ended_even_when_its_scope_sweep_fails,
 test:crates/farhelm-supervisor/src/service/core/host_restart.rs::pending_restart_cleanup_leaves_a_host_tagged_for_another_launch_alone,

@@ -287,7 +287,7 @@ pub const PROTOCOL_VERSION: u32 = 97;
 /// refuse that host's database. Bumping it is a store change: it goes with
 /// the matching migration step and the fresh schema's `user_version` in the
 /// store, never on its own.
-pub const SUPERVISOR_SCHEMA_VERSION: i64 = 40;
+pub const SUPERVISOR_SCHEMA_VERSION: i64 = 41;
 
 /// The most characters an [`AgentVerb::Notify`] reason may have once the helm has cleaned it; the helm refuses a longer
 /// one rather than cut it. One short sentence is what the instruction asks for; the cap keeps a runaway reason out of
@@ -937,9 +937,14 @@ pub enum SessionStatus {
     /// shim's exec-failure sentinel (PLAN_M3.md item 3), never inferred
     /// from an exit code: an invocation that execs successfully and then
     /// exits 126 or 127 is `Exited`, not `Error`, because it DID run.
-    /// `detail` is the sentinel's own errno-derived explanation, carried
-    /// as a plain required `String` rather than `Option` (unlike
-    /// `Exited::exit_code`) because a sentinel is only ever read when it
+    /// Or, for a directly integrated agent, its program started but its
+    /// protocol session could not be opened or kept (the supervisor's
+    /// R-N0Z5E): its process may still be running, idle, and the status
+    /// stays `Error` after it ends.
+    /// `detail` is the sentinel's own errno-derived explanation, or the
+    /// directly integrated agent's failure report, carried as a plain
+    /// required `String` rather than `Option` (unlike
+    /// `Exited::exit_code`) because either source is only ever read when it
     /// exists — there is no "error, but no detail" case the way there is
     /// an "exited, but its terminal could not reduce it to a code" case.
     Error { detail: String },
@@ -984,8 +989,12 @@ impl SessionStatus {
         }
     }
 
-    /// Whether the agent behind this session is definitively finished:
-    /// exited, lost to a reboot, or never started at all.
+    /// Whether this status is one of the ended ones: exited, lost to a
+    /// reboot, or failed to start. For every agent but a directly
+    /// integrated one that also means its process is finished; such an
+    /// agent's `Error` can leave its process running (see the variant), so
+    /// consent that promises nothing runs asks
+    /// [`SessionInfo::agent_known_ended`] instead.
     ///
     /// The complement of [`SessionStatus::is_live`] over the KNOWN states,
     /// not its logical negation: `Unknown` is neither, for the same
@@ -1458,6 +1467,38 @@ pub fn effective_activity(last_activity_at: i64, created_at: i64) -> i64 {
 }
 
 impl SessionInfo {
+    /// Whether this listing proves the session's agent has ended: the one
+    /// answer consent that promises nothing of the agent runs may rest on (a
+    /// Delete or Replace that stops nothing, Stop's ended-agent guard, the
+    /// running-sessions check before an uninstall).
+    ///
+    /// It is [`SessionStatus::has_ended`], except for a directly integrated
+    /// agent's `Error`: its program can start and its protocol session still
+    /// fail, and its process then stays, idle, until the user stops,
+    /// restarts, replaces or deletes the session (the supervisor's R-N0Z5E).
+    /// Treating that row as ended made the desktop app's and the agent CLI's
+    /// consent a guard the supervisor refuses for the very agent it showed,
+    /// and let uninstall go ahead while that agent ran. Decided by the agent
+    /// kind's stream kind, so no harness is named here.
+    ///
+    /// For such a row the answer stays `false` after the agent exits, even
+    /// after the user's Stop: the Error outlives the exit, and the listing
+    /// carries nothing that shows the exit. A Stop alone never clears it and
+    /// Delete always does; a Restart or Replace clears it only once its new
+    /// run is stopped, and only if that run does not fail into this Error
+    /// again. A caller that refuses on this answer must point to Delete as
+    /// the way out, not Stop, or the user stops, retries and is refused
+    /// again.
+    pub fn agent_known_ended(&self) -> bool {
+        match &self.status {
+            SessionStatus::Error { .. } => match self.agent_kind.stream_kind() {
+                StreamKind::Grid => true,
+                StreamKind::DirectAgent => false,
+            },
+            status => status.has_ended(),
+        }
+    }
+
     /// The activity stamp to DISPLAY by and to compare seen state against:
     /// [`Self::last_activity_at`] when the sender supplied one, and
     /// [`Self::created_at`] when it did not.
@@ -1619,6 +1660,21 @@ impl RestartOffer {
     /// still coming. It carries no invitation to send feedback: agents read
     /// it through the `farhelm` command, where the app's help menu means
     /// nothing.
+    ///
+    /// A directly integrated agent's [`RestartOffer::NotCaptured`] reason
+    /// names no timing and no capture either way: it says Farhelm has no
+    /// conversation it can resume for the session, and points to Restart with
+    /// ([`direct_not_captured_reason`], R-C34JG). That offer can also stand for
+    /// a run whose agent can continue no conversation at all, so "Restart
+    /// normally becomes available as soon as it starts" would be false, and
+    /// "never captured" would be false for a session that kept a capture from
+    /// an earlier run. A Restart of a run the supervisor knows continues no
+    /// conversation is refused before this reason is reached: the refusal
+    /// names the conversation the session kept when there is one, and
+    /// otherwise says the agent can neither resume nor load one (direct_agent
+    /// R-A6JEC). So this text speaks only for a run not known to continue no
+    /// conversation.
+    ///
     /// The launch kind distinguishes a missing stored command from an explicit choice on a command launch.
     pub fn unavailable_reason(
         self,
@@ -1632,6 +1688,12 @@ impl RestartOffer {
             RestartOffer::NotCaptured => {
                 if let Some(reason) = hook_setup.restart_blocker(kind, ReadinessWording::Neutral) {
                     return Some(format!("{reason}. Replace starts the session over"));
+                }
+                match kind.stream_kind() {
+                    StreamKind::DirectAgent => {
+                        return Some(direct_not_captured_reason(kind.display_name()));
+                    }
+                    StreamKind::Grid => {}
                 }
                 match (kind.display_name(), kind.restart_readiness(), ended) {
                     (Some(name), Some(readiness), false) => format!(
@@ -1667,6 +1729,28 @@ impl RestartOffer {
         };
         Some(reason)
     }
+}
+
+/// Why plain Restart is unavailable for a directly integrated agent's session whose offer is
+/// [`RestartOffer::NotCaptured`], in the supervisor's neutral words (R-C34JG), the same whether or not the agent ended.
+///
+/// The words must stay true in every state that offer stands for, which nothing on the session tells apart: a run
+/// that has not reported its conversation yet, a run whose agent can continue no conversation, and such a run in a
+/// session that kept an earlier run's capture. So they claim no timing and no capture: Farhelm has no conversation it
+/// can resume. The way back is Restart with, naming a conversation on a launch whose agent can continue it (the
+/// supervisor's `direct_agent` R-A6JEC refuses one whose agent cannot); Replace starts over. `name` is the agent's
+/// display name, left out when the kind has none.
+fn direct_not_captured_reason(name: Option<&str>) -> String {
+    let session = match name {
+        Some(name) => format!("this {name} session"),
+        None => "this session".to_string(),
+    };
+    format!(
+        "Restart needs this session's own conversation, and Farhelm has no conversation it can \
+         resume for {session}; Restart with, naming a conversation by ID on a launch whose agent \
+         can continue it, restarts the session on that conversation, and Replace starts the \
+         session over"
+    )
 }
 
 /// The moment an agent normally reports a conversation Restart can resume
@@ -1973,8 +2057,8 @@ impl AgentKind {
     ///
     /// The one place the split between the two surfaces is decided, so a new agent kind gets its surface by
     /// answering here (R-HJEGZ). An attach must ask for this stream ([`ControlMsg::Attach::stream`]), the helm
-    /// judges input by it, and a supervisor that cannot run a direct agent refuses every create, Restart and attach
-    /// that would need one. Shell tabs are always grids, whatever the session's kind.
+    /// judges input by it, and the supervisor runs a session whose kind streams as a direct agent in an agent host
+    /// rather than a terminal host. Shell tabs are always grids, whatever the session's kind.
     #[warn(clippy::wildcard_enum_match_arm)]
     pub const fn stream_kind(self) -> StreamKind {
         match self {
@@ -6387,6 +6471,21 @@ mod tests {
                 )
                 .unwrap();
             assert!(
+                reason.contains("Replace starts the session over"),
+                "{reason}"
+            );
+            assert!(!reason.contains("feedback"), "{reason}");
+            match kind.stream_kind() {
+                // A directly integrated kind still declares its readiness, for the agent instructions, but its
+                // refusal states none (`a_direct_agents_restart_refusal_names_no_timing`).
+                StreamKind::DirectAgent => {
+                    assert_eq!(reason, ended, "{kind:?}");
+                    assert!(!reason.contains("becomes available"), "{reason}");
+                    continue;
+                }
+                StreamKind::Grid => {}
+            }
+            assert!(
                 ended.contains(&format!(
                     "Farhelm never captured this {name} session's conversation"
                 )) && !ended.contains("becomes available"),
@@ -6398,11 +6497,6 @@ mod tests {
                 )),
                 "{reason}"
             );
-            assert!(
-                reason.contains("Replace starts the session over"),
-                "{reason}"
-            );
-            assert!(!reason.contains("feedback"), "{reason}");
         }
         assert_eq!(
             AgentKind::Codex.restart_readiness(),
@@ -6411,6 +6505,42 @@ mod tests {
         assert_eq!(
             RestartReadiness::FirstPrompt.clause(ReadinessWording::ToTheUser),
             "once you submit your first prompt"
+        );
+    }
+
+    /// R-C34JG: a directly integrated agent's `not_captured` refusal states no timing and no capture; it says
+    /// Farhelm has no conversation it can resume for the session, names the agent, points to Restart with on a
+    /// launch whose agent can continue the conversation, and names Replace, running or ended alike.
+    ///
+    /// Why: that offer can stand for a run whose agent can continue no conversation (the supervisor's `direct_agent`
+    /// R-A6JEC), where "Restart normally becomes available as soon as it starts" never comes true, and for a session
+    /// that kept an earlier run's capture, where "never captured" is false. Restart with is the way back to a
+    /// conversation; an agent sent only to Replace would start the session over and lose it.
+    #[farhelm_testtrace::test]
+    fn a_direct_agents_restart_refusal_names_no_timing() {
+        let expected = "Restart needs this session's own conversation, and Farhelm has no conversation it can \
+                        resume for this Antigravity (ACP) session; Restart with, naming a conversation by ID on a \
+                        launch whose agent can continue it, restarts the session on that conversation, and Replace \
+                        starts the session over";
+        for ended in [false, true] {
+            assert_eq!(
+                RestartOffer::NotCaptured
+                    .unavailable_reason(
+                        AgentKind::AntigravityAcp,
+                        LaunchKind::Agent,
+                        ended,
+                        &PersistentHookSetup::Installed,
+                    )
+                    .as_deref(),
+                Some(expected),
+                "ended: {ended}"
+            );
+        }
+        assert_eq!(
+            direct_not_captured_reason(None),
+            "Restart needs this session's own conversation, and Farhelm has no conversation it can resume for \
+             this session; Restart with, naming a conversation by ID on a launch whose agent can continue it, \
+             restarts the session on that conversation, and Replace starts the session over"
         );
     }
 
@@ -7919,6 +8049,68 @@ mod tests {
                 "{status:?} is resolved, so exactly one predicate must claim it"
             );
         }
+    }
+
+    /// Why this matters: the desktop app's Stop, Delete and Replace consent,
+    /// the agent CLI's Delete guard and the uninstall running-sessions check
+    /// all rest on [`SessionInfo::agent_known_ended`]. Each consumer's own
+    /// tests reach it only through one row kind; this pins the whole answer
+    /// in one place, so a change to it cannot pass by agreeing with whichever
+    /// consumer it was tested through.
+    ///
+    /// Specification: for every agent kind and every status, the answer is
+    /// [`SessionStatus::has_ended`], except that `Error` on an agent kind
+    /// whose stream is `DirectAgent` is not known to have ended (its process
+    /// can outlive a failed protocol session).
+    #[farhelm_testtrace::test]
+    fn an_agent_is_known_ended_by_status_except_a_direct_agents_error() {
+        let info = |agent_kind: crate::AgentKind, status: SessionStatus| SessionInfo {
+            persistent_hook_setup: Default::default(),
+            terminal_missing: false,
+            screen_yolo: false,
+            claude_trust_prompt: false,
+            workspace_trust_prompt: false,
+            agent_kind,
+            id: "s1".to_string(),
+            parent: None,
+            title: "demo".to_string(),
+            created_at: 0,
+            last_activity_at: 0,
+            last_work_started_at: 0,
+            creation_seq: None,
+            cwd: "/tmp".to_string(),
+            canonical_cwd: None,
+            invocation: "agent".to_string(),
+            launch: SessionLaunch::plain_command("agent"),
+            status,
+            annotation: None,
+            restart_offer: RestartOffer::default(),
+            tabs: Vec::new(),
+            github_repo: None,
+            working_copy: None,
+            notifications: Vec::new(),
+        };
+        let mut saw_direct_agent = false;
+        for &kind in crate::AgentKind::ALL {
+            let direct = kind.stream_kind() == crate::StreamKind::DirectAgent;
+            saw_direct_agent |= direct;
+            for (status, _, ended) in status_truth_table() {
+                let expected = if matches!(status, SessionStatus::Error { .. }) {
+                    !direct
+                } else {
+                    ended
+                };
+                assert_eq!(
+                    info(kind, status.clone()).agent_known_ended(),
+                    expected,
+                    "{kind:?} with {status:?}"
+                );
+            }
+        }
+        assert!(
+            saw_direct_agent,
+            "some agent kind must stream as a direct agent, or the exception goes untested"
+        );
     }
 
     /// `SessionList`'s shape at `PROTOCOL_VERSION` 14: the whole list plus

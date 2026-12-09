@@ -35,8 +35,12 @@ the environment a launch hands the agent, and checkout preparation in the sessio
 
 **The launch command**
 
-- R-ZBF29: Each launch runs `$SHELL -l -i -c 'exec farhelm internal launch ...'` inside the PTY, with the shim doing the
-  final exec of the session's invocation.
+- R-ZBF29: Each launch runs `$SHELL -l -i -c 'exec farhelm internal launch ...'` inside the PTY (a directly integrated
+  agent's with no PTY, as its agent host's child behind its protocol pre-step, R-HRGEV), with the shim doing the final
+  exec of the session's invocation.
+- R-HRGEV: A directly integrated agent's launch parks the agent host's stdout and stdin on descriptors 40 and 41 before
+  the window command runs, which then has stdout on stderr and stdin from `/dev/null`; the shim restores them for the
+  agent alone, and a launch missing either fails with an error (accepted gap in detail).
 - R-0FF8E: The `-i` flag is load-bearing: it makes the sourced rc files match an SSH-and-type session in zsh and bash.
 - R-HV366: When `$SHELL` is unset, the supervisor falls back to the passwd database's shell, then to /bin/sh.
 - R-6G6MQ: Command, resume and wrapper text run under non-login, non-interactive `bash -c` after the shim restores PATH,
@@ -62,7 +66,7 @@ the environment a launch hands the agent, and checkout preparation in the sessio
 **Checkout preparation**
 
 - R-74159: The shim runs clone, the frozen optional hook and the real agent invocation in the session's existing
-  terminal.
+  terminal, or, for a directly integrated agent, in its agent host's child with the output as notices.
 - R-R3VHH: Preparation state is durable; a directory durability barrier precedes launch publication, and ambiguous
   evidence afterwards refuses automatic repetition.
 - R-VX57K: Only the original pending create may recover an unstarted preparation.
@@ -96,8 +100,8 @@ the environment a launch hands the agent, and checkout preparation in the sessio
   session gets them as an `env NAME=value` argv prefix.
 - R-ZVWEX: The supervisor injects Farhelm-managed launch credentials (Claude and Codex API endpoints, chosen by a recipe
   or an ordinary SSH host) from its private state file on every spawn, terminal tabs and Restart included.
-- R-SQYV8: The supervisor reads one agent-credentials snapshot per host-terminal agent or tab spawn; Restart uses the
-  agent path.
+- R-SQYV8: The supervisor reads one agent-credentials snapshot per host-terminal agent, agent-host or tab spawn; Restart
+  uses the agent path.
 - R-FXQYA: A missing credentials snapshot leaves the composed environment unchanged; a malformed one refuses the spawn
   with fixed diagnostics.
 
@@ -116,10 +120,35 @@ the environment a launch hands the agent, and checkout preparation in the sessio
 
 Sessions launch through the user's shell as an interactive login shell inside the PTY: the window's command is
 `$SHELL -l -i -c 'exec farhelm internal launch ...'`, and the shim does the final exec of the session's invocation
-(R-HWJTJ). The shell is evaluated per launch.
+(R-HWJTJ). The shell is evaluated per launch. A directly integrated agent's launch runs the same window command, hold
+step included, with no PTY: its agent host's child runs it behind the protocol pre-step (R-HRGEV).
 
 enforced_by: test:crates/farhelm-supervisor/src/launch.rs::window_command_is_login_interactive_exec_shim,
 test:crates/farhelm-supervisor/src/launch.rs::window_command_script_runs_nothing_before_the_exec
+
+### R-HRGEV: The protocol pre-step
+
+The agent host's child is `farhelm internal agent-stdio -- <window command>`, run from the supervisor's own program. It
+copies its stdout and stdin to descriptors 40 and 41, points stdout at stderr and stdin at `/dev/null`, and execs the
+window command. Everything between the host and the agent (the hold step, the login shell's startup files, a managed
+checkout's preparation) then writes to stderr, which the runtime shows as notices while the protocol starts (R-8SQ2T),
+and reads an immediate end of input. The shim, told by the launch spec's `protocol_stdio`, takes descriptors 40 and 41
+at its entry, marked close-on-exec so nothing it runs first (a managed checkout's preparation and what that leaves
+running) holds the pipes, and makes them the agent's stdout and stdin at its final exec; when either is missing, the
+launch fails with an error saying so. A daemon the login shell's startup files leave running inherits them, an accepted
+gap, as it inherits a terminal agent's pty. Why: one stray line on the protocol's stdout is a frame the driver cannot
+parse, and one stray read of stdin would swallow the supervisor's first message. Why above 19: an interactive login bash
+marks every inherited descriptor from 3 through 19 close-on-exec before it reads a startup file, so pipes parked lower
+never reach the shim.
+
+Shell audit (zsh 5.9, bash 5.2): a command run by `zsh -l -i -c` (after `.zshenv`, `.zprofile`, `.zshrc` and `.zlogin`)
+or by `bash -l -i -c` (after `.bash_profile`) holds descriptors 40 and 41 open and not close-on-exec, so neither shell
+closes them before the shim. fish is not a supported login shell and was not audited.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/launch.rs::the_protocol_pre_step_parks_the_pipes_and_isolates_the_window_command,
+test:crates/farhelm/tests/e2e/direct_agents.rs::login_shell_noise_never_reaches_the_agent_protocol,
+test:crates/farhelm/tests/e2e/direct_agents.rs::the_protocol_survives_a_login_zsh
 
 ### R-0FF8E: Why `-i`
 
@@ -207,7 +236,11 @@ enforced_by: test:crates/farhelm/tests/e2e/terminal_tabs.rs::agent_restores_sess
 
 ### R-74159: Preparation runs in the session's terminal
 
-enforced_by: test:crates/farhelm-supervisor/src/launch.rs::d1_fake_git_hook_agent_run_in_order_with_exact_argv
+A directly integrated agent's session has no terminal: preparation runs in the same shim, behind the protocol pre-step
+(R-HRGEV), non-interactively (R-20EX4).
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::d1_fake_git_hook_agent_run_in_order_with_exact_argv,
+test:crates/farhelm/tests/e2e/direct_agents.rs::login_shell_noise_never_reaches_the_agent_protocol
 
 ### R-R3VHH: Durable preparation state
 

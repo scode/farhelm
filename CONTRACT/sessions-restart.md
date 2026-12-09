@@ -44,7 +44,8 @@ part.
 **The terminal across Restart**
 
 - R-TK73X: Restart's new terminal starts with the old one's scrollback above a blank screen in default modes, trimmed
-  oldest-first to the new terminal's limits (accepted gap in detail).
+  oldest-first to the new terminal's limits (accepted gap in detail); a directly integrated agent's Restart keeps the
+  old transcript above a separator, or replaces it with the agent's own replay of the conversation.
 - R-KZ016: If the new terminal does not start, a failed start Farhelm confirms has ended keeps the previous terminal for
   another Restart; an unconfirmed one leaves the session with no terminal.
 - R-8Y3CF: Restart starts with an empty terminal when the old scrollback cannot be read or copied, or when the old
@@ -78,12 +79,14 @@ part.
 
 - R-3VMY2: For agents with conversation-identity integration, Restart resumes exactly the conversation captured for that
   session, even when sessions share a working directory (Claude exception in R-KFY26).
-- R-4JAN2: Conversation-identity integration is required for Claude Code, Codex, Goose, Pi, Muse, Grok and Antigravity,
-  subject to the accepted gaps in this part and the harness parts.
-- R-H4XZZ: Farhelm identifies an agent's conversation only from the harness's own explicit, accepted report, never by
-  scanning vendor state or inference.
-- R-A01NM: Every identity report carries a closed vendor discriminator; a report for a session of another agent type is
-  refused before vendor state is read. The discriminator routes; it does not prove.
+- R-4JAN2: Conversation-identity integration is required for Claude Code, Codex, Goose, Pi, Muse, Grok, Antigravity
+  (TUI) and the directly integrated harnesses (Antigravity (ACP)), subject to the accepted gaps in this part and the
+  harness parts.
+- R-H4XZZ: Farhelm identifies an agent's conversation only from the harness's own explicit, accepted report (for a
+  directly integrated harness, the conversation its protocol reports), never by scanning vendor state or inference.
+- R-A01NM: Every identity report through an external hook or extension channel carries a closed vendor discriminator; a
+  report for a session of another agent type is refused before vendor state is read. The discriminator routes; it does
+  not prove.
 - R-EV9NR: Report senders that predate the vendor discriminator fail closed rather than reporting untagged.
 - R-8XGJP: A refused identity report changes nothing: no stored identity, no offer, no pending state.
 - R-C7SQB: A conversation selector entered in New, Clone, Replace with or Restart with is a one-time start argument,
@@ -114,7 +117,7 @@ part.
 
 - R-YM7VK: Agent files on an execution host are trusted host state, read only when a decision needs what the report does
   not give: admission, confirming a pending conversation, or Restart's exact-target check.
-- R-JCVYT: For Antigravity, report admission reads only the first record of the transcript the callback names.
+- R-JCVYT: For Antigravity (TUI), report admission reads only the first record of the transcript the callback names.
 - R-4D6R9: Capture passes, session lists and info, and replayed creates use an admitted Codex transcript's or Grok
   record pair's stored binding without reading the files; later file changes are noticed at Restart, not by polling.
 - R-816JY: At Restart's exact-target check a missing file or a different conversation withdraws Resume, and a read
@@ -245,8 +248,15 @@ earlier output could not be recovered.
 Accepted gap: the new terminal starts with its default palette, so a program's palette changes can leave its old lines
 looking different after Restart.
 
+A directly integrated agent has no terminal to replace. When its protocol can resume the conversation, the previous
+run's transcript stays and a subtle separator line marks where the new run begins. When it can only load the
+conversation, the agent replays the conversation itself, and that replay replaces the carried transcript, separator
+included, so nothing shows twice.
+
 enforced_by:
 test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_starts_a_new_host_that_keeps_the_history_on_a_blank_screen,
+test:crates/farhelm/tests/e2e/direct_agents.rs::restart_resumes_with_session_resume_keeping_the_carried_transcript,
+test:crates/farhelm/tests/e2e/direct_agents.rs::restart_falls_back_to_session_load_when_resume_is_not_advertised,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_restart_seed_holds_the_history_and_gives_the_emulator_back
 
 ### R-KZ016: A failed new terminal
@@ -350,7 +360,8 @@ review
 
 ### R-4JAN2: Which harnesses must integrate
 
-Integration means the level of R-3VMY2.
+Integration means the level of R-3VMY2. A directly integrated harness integrates through its protocol: the conversation
+it reports there is the captured identity (R-H4XZZ), and Restart resumes it through the protocol, not a command line.
 
 enforced_by: review
 
@@ -360,13 +371,18 @@ The report arrives through a hook, plugin, extension, or whatever reporting mech
 integrated agent type identifies conversations only through accepted reports: a new conversation identity is created
 only from an accepted report, and nothing else (no scan, no inference) produces one.
 
+A directly integrated harness reports its conversation natively, as the session identifier its protocol returns when a
+conversation is created, resumed or loaded. That identifier is the accepted report: Farhelm talks to the agent directly,
+so no hook or callback is involved, and hook reports for such a session are refused.
+
 enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::an_unhooked_claude_session_cannot_be_restarted_after_input,
+test:crates/farhelm/tests/e2e/direct_agents.rs::restart_resumes_with_session_resume_keeping_the_carried_transcript,
 review
 
 ### R-A01NM: The vendor discriminator
 
 The discriminator names the adapter that produced the report: the injected hook command, the Goose helper, or a shipped
-asset.
+asset. A directly integrated harness's protocol report needs none: it arrives on the session's own agent connection.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/handlers.rs::a_report_whose_vendor_disagrees_with_the_session_kind_is_rejected,
@@ -393,15 +409,17 @@ test:crates/farhelm/tests/e2e/restart_with_resume.rs::named_create_runs_once_and
 
 ### R-K9YVJ: A named Restart with keeps the old capture until reported
 
-The harnesses with an ordinary report path for a named start are Claude, Codex, Grok, Pi, Muse, OMP and Antigravity.
-Goose's named starts are in the harness-goose part.
+The harnesses with an ordinary report path for a named start are Claude, Codex, Grok, Pi, Muse, OMP and Antigravity
+(TUI). Goose's named starts are in the harness-goose part. A directly integrated agent (Antigravity (ACP)) keeps the old
+capture the same way: its named Restart with hands the named conversation to the new run's protocol, which resumes or
+loads it (R-RG0ME), and the new run reports it there as soon as it opens it (R-H4XZZ).
 
-Accepted gap: Codex, Muse and Antigravity report at the first prompt, so a plain Restart before then still enters the
-old conversation.
+Accepted gap: Codex, Muse and Antigravity (TUI) report at the first prompt, so a plain Restart before then still enters
+the old conversation.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::named_restart_with_uses_the_requested_target_and_only_reports_capture_it,
-review
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_named_restart_with_resumes_the_named_conversation, review
 
 ### R-7ST9B: A named Restart with that cannot report clears the capture
 
@@ -431,16 +449,20 @@ enforced_by: review
 ### R-S249S: No captured identity means no Restart
 
 That covers a launch whose harness cannot report, or whose report never arrived; no nearby record can supply a
-substitute identity. For Grok and Antigravity the Restart explanation follows the reported setup result for that launch:
-it directs a session without setup to the agent's Settings page and a new start, gives the reason for a failed setup, or
-says that an installed hook normally reports after the first prompt while the agent is still running.
+substitute identity. For Grok and Antigravity (TUI) the Restart explanation follows the reported setup result for that
+launch: it directs a session without setup to the agent's Settings page and a new start, gives the reason for a failed
+setup, or says that an installed hook normally reports after the first prompt while the agent is still running.
 
 The run a fresh Claude Restart started (R-KFY26) is such a launch until its own report arrives, because the fresh start
 clears the preceding run's capture (R-XV9Y4). A new run that never reports (its conversation hooks are off, say) but
 saves turns therefore offers no Restart. Were the old capture kept, each later Restart would check the same missing file
 and start fresh again, silently leaving the new run's turns behind.
 
+A directly integrated agent whose protocol never reported a conversation is such a launch too: its Restart is refused
+with that reason, and Replace starts it over.
+
 enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::an_unhooked_claude_session_cannot_be_restarted_after_input,
+test:crates/farhelm/tests/e2e/structured_launches.rs::a_stored_direct_agent_session_without_a_conversation_refuses_a_plain_restart,
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::a_claude_restart_starts_fresh_until_claude_saves_then_resumes,
 test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_restart_before_claude_saved_anything_runs_the_start_command,
 test:crates/gui/farhelm-gui/src/session_list/restart.rs::restart_hover_explains_grok_hook_setup_from_the_launch, review
@@ -487,6 +509,8 @@ enforced_by: review
 enforced_by: review
 
 ### R-JCVYT: Antigravity admission reads one record
+
+Antigravity (ACP) reports through its protocol (R-H4XZZ), so it has no callback and no transcript to read.
 
 enforced_by: review
 

@@ -1526,30 +1526,12 @@ enum InternalCmd {
     /// agent hosts and stays, since it is a stable surface. See
     /// `farhelm_supervisor::hosts::stop`.
     ///
-    /// The paragraphs below restate rules of the hosts module's
-    /// contract (`crates/farhelm-supervisor/src/hosts/CONTRACT.md`): R-ZRHFN
-    /// (what exit 0 means), R-QBMNZ (the other statuses) and R-R8SFF (when a
-    /// caller runs the command). The contract is authoritative.
-    ///
-    /// Exit status 0 is the only success: every host whose socket the
-    /// listing found directly in `<state dir>/hosts` or `<state dir>/agents`
-    /// was confirmed stopped, and each of those directories was listed whole
-    /// as a real directory (or does not exist). Each is listed once, so a
-    /// host a supervisor still running there starts later is not covered.
-    /// Any other status means a host may still run: 1 when one could not be
-    /// confirmed stopped or a listing was refused or incomplete, 2 for a
-    /// usage error (a relative or empty `--state-dir` among them, and a
-    /// `farhelm` from before this command), anything else for a failure of
-    /// the command itself. The
-    /// whole command takes at most `COMMAND_BUDGET` (30 seconds). One line
-    /// per host goes to stderr, for people and logs; stdout stays empty.
-    ///
-    /// The command line and the meaning of exit status 0 are part of the
-    /// contract with every helm from this release on, which runs it on remote
-    /// hosts whose installed `farhelm` may be older than the helm (R-D5CQS).
-    /// A caller decides whether to run it at all by whether
-    /// `<state dir>/hosts` or `<state dir>/agents` exists: a state directory
-    /// that only ever held agent hosts has no `hosts`.
+    /// Its behavior is the hosts module's contract
+    /// (`crates/farhelm-supervisor/src/hosts/CONTRACT.md`): R-ZRHFN (exit 0),
+    /// R-QBMNZ (the other statuses), R-R8SFF (when a caller runs it),
+    /// R-1P4FF (its time budget), R-0AP6W (its output), and R-Y439T (the
+    /// command line and exit 0 as a stable surface), which builds on the
+    /// terminal host's R-MAH6H (`crates/terminal-host/CONTRACT.md`).
     StopTerminalHosts {
         /// The state directory, as an absolute path: the command has no
         /// default, and a relative one would depend on the caller's
@@ -1579,6 +1561,14 @@ enum InternalCmd {
     /// this exists (zsh terminates on failed exec; a shell-side sentinel
     /// can never fire there).
     Launch { spec: PathBuf },
+    /// A directly integrated agent's protocol pre-step, its agent host's
+    /// child: it moves the agent's protocol pipes out of the window command's
+    /// way and becomes `command`. The descriptor contract is the launch
+    /// module's (R-HRGEV, `farhelm_supervisor::launch::protocol_stdio_command`).
+    AgentStdio {
+        #[arg(last = true, required = true)]
+        command: Vec<std::ffi::OsString>,
+    },
     /// Clone a spare after the user's login shell established its environment.
     BuildSpare { spec: PathBuf },
     /// Bound that shell and ordinary descendants to the supervisor's lifetime.
@@ -1826,6 +1816,7 @@ fn hold_own_version(command: &Cmd) -> anyhow::Result<()> {
             command: InternalCmd::VersionLock { .. }
                 | InternalCmd::TerminalHost { .. }
                 | InternalCmd::AgentHost { .. }
+                | InternalCmd::AgentStdio { .. }
         }
     ) {
         // The helper locks the forwarder's descriptor itself; it takes no
@@ -1833,8 +1824,11 @@ fn hold_own_version(command: &Cmd) -> anyhow::Result<()> {
         // all, like a running agent: it lives for weeks and must keep
         // neither pruning nor uninstall's exclusive lock from proceeding
         // (its second stage also closes any descriptor it inherited, a
-        // forwarder's lock included). The lock variable is already cleared
-        // above.
+        // forwarder's lock included). A direct agent's protocol pre-step
+        // holds none either: it only moves descriptors (R-HRGEV) and execs
+        // the hold step, which holds the version itself. Only that step can
+        // record a refusal, since the pre-step's arguments name no launch
+        // spec. The lock variable is already cleared above.
         return Ok(());
     }
     let Ok(exe) = std::env::current_exe() else {
@@ -2211,6 +2205,10 @@ fn main() -> anyhow::Result<()> {
                 }
                 // On success exec never returns; reaching here is failure.
                 Err(farhelm_supervisor::launch::exec_launch_spec(&spec))
+            }
+            // On success the pre-step becomes `command` and never returns.
+            InternalCmd::AgentStdio { command } => {
+                Err(farhelm_supervisor::launch::exec_protocol_stdio(&command))
             }
             InternalCmd::LaunchWrapped {
                 spec,

@@ -881,6 +881,11 @@ impl Supervisor {
             return LaunchEvidence::Present;
         }
         let artifacts = LaunchArtifacts::for_launch(&self.state_dir, session_id, 0);
+        // A direct agent's record names an agent host, which only its own
+        // evidence can settle (`direct_agents`).
+        if super::is_agent_launch_record(artifacts.host()).await {
+            return self.direct_launch_evidence(session_id).await;
+        }
         let record = match read_launch_record(artifacts.host()).await {
             Ok(Some(record)) => record,
             Ok(None) => return LaunchEvidence::Absent,
@@ -1033,7 +1038,7 @@ pub(crate) async fn settle_launch_record_with(
 /// Make sure a recorded first stage can fork nothing more: `Ok` once it is
 /// gone, by itself within [`STARTER_WAIT`] or by the verified signal after
 /// it; `Err` with why it may still run.
-async fn fence_starter(
+pub(super) async fn fence_starter(
     starter: HostProcess,
     socket: &Path,
     faults: &super::FaultHooks,

@@ -470,6 +470,13 @@ pub(crate) struct ActivitySample {
     /// Run-scoped on purpose: [`ActivitySample::replacement`] does not carry
     /// it, so an unverified observation of an old run dies with that run.
     deferred_work_start: bool,
+    /// A directly integrated agent's last informative status this run, as a
+    /// screen state, for [`direct_work_starts`]: the runtime's status plays
+    /// the part a sampled screen's reading plays for a terminal agent.
+    /// `None` until the first informative status, which is only a baseline
+    /// (R-89R2Z); run-scoped like [`Self::reading`], so a restart or a
+    /// supervisor restart starts from no baseline again.
+    direct_state: Option<ScreenState>,
 }
 
 impl ActivitySample {
@@ -1148,6 +1155,7 @@ async fn tick(
         .await
         .expect("sampling semaphore is never closed");
     sample_pass(sup, cursor, budget, stop).await;
+    direct_agents_pass(sup, stop).await;
     if stop_requested(stop) {
         // A capture pass already in flight is shielded (it runs to
         // completion once begun), but there is no reason to START one for
@@ -1155,6 +1163,97 @@ async fn tick(
         return;
     }
     sup.capture_now().await;
+}
+
+/// The direct agents' share of a tick: what a screen sample does for a
+/// terminal agent, from the runtime's own status instead of a screen.
+///
+/// A direct agent's activity time is the runtime's (`CoreStatus::
+/// last_activity_ms`, the last thing the agent did), held and published by
+/// the same quantum rule as a sampled screen's ([`activity_to_hold`]; the
+/// next pass's flush publishes it). A status moving into work or into a
+/// question advances the work-start key as a screen reading's does
+/// ([`direct_work_starts`]). The conversation its protocol reported
+/// is committed as the session's captured identity once it differs from
+/// the committed one (`Supervisor::record_direct_conversation`), which is
+/// what makes Restart available (R-H4XZZ). Exits are not here: the observer
+/// records them from the runtime's evidence (`status::direct_evidence`).
+/// Stops between sessions, like the sampling loop.
+async fn direct_agents_pass(sup: &Arc<Supervisor>, stop: &mut oneshot::Receiver<()>) {
+    let entries: Vec<Arc<SessionEntry>> = sup
+        .sessions
+        .lock()
+        .await
+        .values()
+        .filter(|entry| entry.direct.is_some())
+        .cloned()
+        .collect();
+    let Ok(quantum) = i64::try_from(sup.seams.activity_quantum.as_secs()) else {
+        return;
+    };
+    for entry in &entries {
+        if stop_requested(stop) {
+            return;
+        }
+        let Some(core) = entry
+            .direct
+            .as_ref()
+            .and_then(|direct| direct.status().core)
+        else {
+            continue;
+        };
+        let at = i64::try_from(core.last_activity_ms / 1000).unwrap_or(i64::MAX);
+        let published = entry.session.last_activity_at.load(Ordering::Relaxed);
+        let held = entry.session.held_activity_at.load(Ordering::Relaxed);
+        if let Some(hold) = activity_to_hold(published, held, at, quantum) {
+            entry
+                .session
+                .held_activity_at
+                .store(hold, Ordering::Relaxed);
+        }
+        let starts = direct_work_starts(
+            &mut entry.run.activity.lock().expect("activity mutex poisoned"),
+            &entry
+                .direct
+                .as_ref()
+                .map(|direct| direct.status().session_status()),
+        );
+        if starts {
+            persist_work_started(sup, entry, true).await;
+        }
+        sup.commit_direct_conversation(entry).await;
+    }
+}
+
+/// Fold a directly integrated agent's current `status` into its run's
+/// `sample` and say whether it begins a work burst (R-YV3H2): the same
+/// transitions [`Observation::starts_work`] counts for a screen, read from
+/// the runtime's status instead. Running is working, Waiting waiting and
+/// Idle idle; any other status says nothing and keeps the baseline.
+fn direct_work_starts(
+    sample: &mut ActivitySample,
+    status: &Option<farhelm_proto::SessionStatus>,
+) -> bool {
+    use farhelm_proto::SessionStatus;
+    let fresh = match status {
+        Some(SessionStatus::Running) => Some(ScreenState::Working),
+        Some(SessionStatus::Waiting) => Some(ScreenState::Waiting),
+        Some(SessionStatus::Idle) => Some(ScreenState::Idle),
+        _ => None,
+    };
+    let reading = |state| Reading {
+        state,
+        anchored: true,
+    };
+    let observation = Observation {
+        changed: false,
+        prior: sample.direct_state.map(reading),
+        fresh: fresh.map(reading),
+    };
+    if fresh.is_some() {
+        sample.direct_state = fresh;
+    }
+    observation.starts_work()
 }
 
 /// Observe and commit the caller's session snapshot without sampling screens.
@@ -1864,6 +1963,43 @@ fn reap_dead_host_tabs(
 
 #[cfg(test)]
 mod tests {
+    /// Spec (R-YV3H2, R-89R2Z): a directly integrated agent's runtime status
+    /// begins a work burst exactly where a screen reading would. The first
+    /// informative status is a baseline; idle or waiting to running, and
+    /// idle or running to waiting, start work; staying put, finishing, and a
+    /// status that says nothing (connecting, exited) do not, and the last
+    /// does not disturb the baseline.
+    ///
+    /// Why: the list's stable order rests on the work-start key, and a
+    /// direct agent has no screen for the sampler to read; without this its
+    /// sessions would never move up when they start working or ask.
+    #[farhelm_testtrace::test]
+    fn a_direct_agent_s_status_begins_work_bursts_like_a_reading() {
+        use farhelm_proto::SessionStatus::{Exited, Idle, Running, Unknown, Waiting};
+        let mut sample = ActivitySample::default();
+        let steps = [
+            (Some(Running), false, "the first status is only a baseline"),
+            (Some(Running), false, "continued work"),
+            (Some(Idle), false, "finishing"),
+            (None, false, "no runtime status"),
+            (Some(Unknown), false, "a status that says nothing"),
+            (
+                Some(Running),
+                true,
+                "idle to working, across a silent status",
+            ),
+            (Some(Waiting), true, "working to waiting"),
+            (Some(Waiting), false, "the same question"),
+            (Some(Running), true, "waiting to working"),
+            (Some(Idle), false, "done again"),
+            (Some(Waiting), true, "idle to waiting"),
+            (Some(Exited { exit_code: None }), false, "an exit"),
+        ];
+        for (status, starts, why) in steps {
+            assert_eq!(direct_work_starts(&mut sample, &status), starts, "{why}");
+        }
+    }
+
     /// Trust questions reach live replies, clear as soon as their screen is
     /// lost, and belong only to one run. Non-Claude dialogs must never set
     /// the compatibility flag consumed by older UIs without a harness check.
@@ -1911,6 +2047,7 @@ mod tests {
             assert_eq!(reply.claude_trust_prompt, legacy, "{harness:?}");
             let without_terminal = SessionEntry {
                 terminal: None,
+                direct: None,
                 info: entry.info.clone(),
                 run: entry.run.clone(),
                 session: entry.session.clone(),
@@ -2303,6 +2440,7 @@ mod tests {
         Arc::new(SessionEntry {
             info: entry.info.clone(),
             terminal: Some(terminal),
+            direct: None,
             run: entry.run.clone(),
             session: entry.session.clone(),
             snapshot: entry.snapshot.clone(),

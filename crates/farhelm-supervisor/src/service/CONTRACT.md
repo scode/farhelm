@@ -1,9 +1,9 @@
 +++
 summary = "The supervisor's protocol server: connections and the one owning helm, writer queues and flow control, the agent relay (upcalls, error classes, mutation fence; contract in crates/SHARED/agent-relay.md), change hints, the whole session list, file downloads, managed credential files, attachment uploads, TCP relays and tunnel listeners."
-depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/grid","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/store"]
+depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/grid","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/store"]
 wire_depends = ["crates/farhelm-helm/src/agent_requests"]
-exports = ["crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core"]
-implements = ["hosts-connection","security","agent-cli-core","agent-cli-approvals","attachments","file-links","open-url-and-tunnels","terminal-core","destructive-consent","host-operation-waits","sessions-delete","sessions-restart","session-list","durability-and-upgrades","environments-credentials"]
+exports = ["crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/sweep"]
+implements = ["hosts-connection","security","agent-cli-core","agent-cli-approvals","attachments","file-links","open-url-and-tunnels","terminal-core","destructive-consent","host-operation-waits","sessions-delete","sessions-restart","session-list","durability-and-upgrades","environments-credentials","direct-agents"]
 mixed = ["crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/grid_stream"]
 
 [[owns]]

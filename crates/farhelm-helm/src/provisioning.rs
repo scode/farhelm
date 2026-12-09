@@ -8264,18 +8264,38 @@ if gate.exists():
     /// may still be ended with the private server; this check is sufficient.
     ///
     /// Spec: planning refuses with a 409 naming, by title, every session
-    /// that has not ended (an unknown status counts) and every session with
-    /// a live terminal tab, even if its agent ended; an ended session with
-    /// no tabs is not named. The refusal comes before any host inspection.
+    /// that has not ended (an unknown status counts, and so does a directly
+    /// integrated agent's Error, whose agent may still run) and every
+    /// session with a live terminal tab, even if its agent ended; an ended
+    /// session with no tabs (a terminal agent's Error included) is not
+    /// named. The refusal comes before any host inspection. When a directly
+    /// integrated agent's Error is among the counted sessions, the refusal
+    /// also names those sessions again and tells the user to delete them,
+    /// since their Error outlives a Stop; without one (a running session, an
+    /// ended one with a tab open, or a terminal agent's Error with a tab
+    /// open), it says nothing of the kind.
     #[farhelm_testtrace::test]
     async fn uninstall_refuses_running_sessions_and_live_tabs_by_name() {
         use farhelm_proto::SessionStatus;
+        let failed = SessionStatus::Error {
+            detail: "the agent ended before its session opened".into(),
+        };
         let (_harness, host, _root, backend, service) = uninstall_fixture(
             vec![
                 uninstall_session("alpha", SessionStatus::Running, 0),
                 uninstall_session("beta", SessionStatus::Unknown, 0),
                 uninstall_session("gamma", SessionStatus::Exited { exit_code: Some(0) }, 1),
                 uninstall_session("delta", SessionStatus::Exited { exit_code: Some(0) }, 0),
+                {
+                    let mut failed = uninstall_session("epsilon", failed.clone(), 0);
+                    failed.agent_kind = farhelm_proto::AgentKind::AntigravityAcp;
+                    failed
+                },
+                {
+                    let mut failed = uninstall_session("zeta", failed.clone(), 0);
+                    failed.agent_kind = farhelm_proto::AgentKind::Claude;
+                    failed
+                },
             ],
             false,
         )
@@ -8283,15 +8303,47 @@ if gate.exists():
 
         let refusal = refusal_text(service.plan_uninstall(host).await.unwrap_err());
 
-        for running in ["\"alpha\"", "\"beta\"", "\"gamma\""] {
+        for running in ["\"alpha\"", "\"beta\"", "\"gamma\"", "\"epsilon\""] {
             assert!(refusal.contains(running), "{refusal}");
         }
         assert!(!refusal.contains("delta"), "{refusal}");
+        assert!(!refusal.contains("zeta"), "{refusal}");
         assert!(
             refusal.contains("Stop those sessions and close their tabs"),
             "{refusal}"
         );
+        // The note names only the failed direct agent, after the lead's list.
+        let (_, note) = refusal
+            .split_once("since Farhelm cannot tell whether that agent ended; delete such sessions instead: ")
+            .unwrap_or_else(|| panic!("no delete note: {refusal}"));
+        assert!(note.contains("epsilon"), "{refusal}");
+        for counted in ["alpha", "beta", "gamma"] {
+            assert!(!note.contains(counted), "{refusal}");
+        }
         assert!(backend.operations.lock().unwrap().is_empty());
+
+        // Sessions counted only for an open tab must not get the note either,
+        // a terminal agent's Error included, which a Stop does clear: the note
+        // is about an Error the listing cannot see past, not about any ended
+        // status or any Error.
+        let (_harness, host, _root, _backend, service) = uninstall_fixture(
+            vec![
+                uninstall_session("alpha", SessionStatus::Running, 0),
+                uninstall_session("eta", SessionStatus::Exited { exit_code: Some(0) }, 1),
+                {
+                    let mut failed = uninstall_session("theta", failed.clone(), 1);
+                    failed.agent_kind = farhelm_proto::AgentKind::Claude;
+                    failed
+                },
+            ],
+            false,
+        )
+        .await;
+        let refusal = refusal_text(service.plan_uninstall(host).await.unwrap_err());
+        for counted in ["\"alpha\"", "\"eta\"", "\"theta\""] {
+            assert!(refusal.contains(counted), "{refusal}");
+        }
+        assert!(!refusal.contains("delete such sessions"), "{refusal}");
     }
 
     /// Why this matters: a list the supervisor cut at its cap leaves

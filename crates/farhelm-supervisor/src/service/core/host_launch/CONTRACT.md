@@ -1,6 +1,6 @@
 +++
-summary = "Putting a terminal in a new host: terminal kind committed first, the launch record drawn before the first stage, child environment (TERM, no TMUX), each tab its own host, Restart never reuses a host and settles earlier records."
-depends = ["crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/terminal-host"]
+summary = "Putting a terminal in a new host (and the rules an agent host shares with it): terminal kind committed first, the launch record drawn before the first stage, child environment (TERM, no TMUX), each tab its own host, Restart never reuses a host and settles earlier records."
+depends = ["crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/terminal-host"]
 implements = ["terminal-core","terminal-tabs","session-creation","sessions-lifecycle","sessions-restart","process-cleanup"]
 
 [[owns]]
@@ -100,8 +100,8 @@ create is unwound, and how the next start converges after a crash are in this mo
 **Tabs**
 
 - R-MT8AT: Every terminal tab is a terminal host of its own, separate from the agent's host.
-- R-HHQBD: Opening a tab requires the agent's host to still run (its program or its final screen); an ended host is the
-  restart gap and an unreadable one refuses the open.
+- R-HHQBD: Opening a tab requires the agent's host (terminal host or agent host) to still run (its program or its final
+  screen or transcript); an ended host is the restart gap and an unreadable one refuses the open.
 - R-KM6WZ: A tab host's child is the tab chain (the forwarder, then `internal tab-shell`, in the tab's own scope when
   there is a user manager); the tab's markers and credential reach only that child.
 - R-S9BQ7: A tab host starts at the size of the agent's terminal, or 80x24 when that cannot be read.
@@ -156,13 +156,18 @@ A create commits the session's terminal kind together with the launching row, be
 
 Why: a crash between the start and its confirmation then leaves a row that says where to look for the terminal.
 
+A directly integrated agent's create commits `agent_host` (R-GYJQN) the same way, so the row says to look among the
+agent hosts.
+
 enforced_by: test:crates/farhelm-supervisor/src/store.rs::a_row_written_without_a_terminal_kind_is_refused, review
 
 ### R-SCDAF: The agent keeps its launch scope
 
 The launch is built up to its command as any launch is (the launch spec, the hooks, the login shell, and the shim's
 command line with its `systemd-run --user --scope` wrapper), and the host's child runs that command. The agent therefore
-keeps its per-launch scope, and the host gets no systemd scope of its own: it lives in the supervisor's control group.
+keeps its per-launch scope, and the host gets no systemd scope of its own: it lives in the supervisor's control group. A
+directly integrated agent's agent host is started the same way: its child runs the same launch command behind the
+protocol pre-step (R-HRGEV).
 
 enforced_by: test:crates/farhelm/tests/e2e/host_creates.rs::the_agent_in_a_host_keeps_its_launch_scope
 
@@ -180,10 +185,11 @@ test:crates/farhelm/tests/e2e/host_restarts.rs::an_unconfirmed_host_launch_is_fo
 ### R-C1KZ2: Layers of the child's environment
 
 Beyond R-D454N (the four terminal variables are always set and nothing names tmux): the child's environment
-(`host_child_env`, the same for agent and tab hosts) is built in layers. First the supervisor's own environment; the
-launch environment over it; then the terminal's own variables over both: `TERM=xterm-256color` (the terminal type the
-emulator implements), `COLORTERM=truecolor`, `TERM_PROGRAM=farhelm`, and `TERM_PROGRAM_VERSION` set to the launch
-build's version. The launch environment cannot override the four terminal variables.
+(`host_child_env`, the same for agent and tab hosts, and for a directly integrated agent's agent host) is built in
+layers. First the supervisor's own environment; the launch environment over it; then the terminal's own variables over
+both: `TERM=xterm-256color` (the terminal type the emulator implements), `COLORTERM=truecolor`, `TERM_PROGRAM=farhelm`,
+and `TERM_PROGRAM_VERSION` set to the launch build's version. The launch environment cannot override the four terminal
+variables.
 
 Why: a supervisor started from some other terminal then passes none of that terminal's claims on.
 
@@ -232,10 +238,13 @@ test:crates/farhelm-supervisor/src/service/core/host_launch.rs::a_desktop_superv
 The host's socket name is drawn before the host's first stage starts. The first stage starts nothing until it has read
 the launch spec whole; before it is given the spec, the launch's artifacts record the socket's name and the first
 stage's process, pinned to its start identity, in `<state>/launch/<id>.<generation>.host`. The record's first line names
-its format; R-M9NRD says what Delete does with one it cannot read.
+its format; R-M9NRD says what Delete does with one it cannot read. A directly integrated agent's start writes the same
+record under its own first line, `farhelm launch agent-host 1`, which is the only thing that says its socket is in the
+agent hosts' directory.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/host_launch.rs::the_launch_record_round_trips_and_refuses_anything_else,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_agent_launch_record_round_trips_and_refuses_other_formats,
 test:crates/farhelm/tests/e2e/host_creates.rs::a_retry_waits_for_an_interrupted_first_stage_and_finds_its_host, review
 
 ### R-4PGFK: The record outlives a launch error
@@ -286,11 +295,12 @@ test:crates/farhelm/tests/e2e/host_processes.rs::a_bare_supervisor_run_creates_a
 
 The gate asks the agent's host: it must still run, either with its program or showing its final screen. A host that has
 ended is the restart gap (the session needs Restart first, so the open is answered as the restart gap, not as a tab
-open). A host that cannot be read refuses the open.
+open). A host that cannot be read refuses the open. A directly integrated agent's session asks its agent host the same
+question through the agent's runtime: a host that still serves the agent or its final transcript takes tabs.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/tab_lifecycle_edges.rs::opening_a_tab_on_a_restart_gap_session_is_a_restart_first_conflict,
-review
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_shell_tab_runs_beside_a_direct_agent_and_survives_its_restart, review
 
 ### R-KM6WZ: A tab host's child
 
@@ -386,7 +396,8 @@ review
 
 ### R-VYRDE: Restart never reuses a host
 
-Why: a host runs one child for its whole life.
+Why: a host runs one child for its whole life. The same holds for an agent host: a directly integrated agent's Restart
+starts a new agent host (R-BQ832).
 
 enforced_by:
 test:crates/farhelm/tests/e2e/host_terminals.rs::restart_of_a_host_agent_stops_its_tree_before_a_new_host_starts,
@@ -424,6 +435,9 @@ Beyond R-8Y3CF (an unreadable scrollback starts the new terminal empty): the old
 while the seed is encoded, so an orderly supervisor stop cancels the encode and the Restart is refused, with the agent
 stopped. A seed missing for another reason, such as an encoder that failed, starts the new terminal empty.
 
+A directly integrated agent's Restart encodes no seed: it copies the transcript from its runtime's state before it stops
+the agent, so a supervisor stop cannot interrupt a read in progress.
+
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_stop_during_a_restarts_seed_refuses_it_promptly,
 review
@@ -437,9 +451,15 @@ runtime to read at all. A session with no old runtime to read restarts with an e
 Why: R-8Y3CF promises the scrollback only while the terminal still exists, and keeping it for a host that died would
 need a second encode path for a rare case.
 
+A directly integrated agent's Restart carries a transcript only from a runtime that has adopted its host: with the host
+gone or never adopted, the new agent host starts with an empty transcript and no separator.
+
 enforced_by: review
 
 ### R-J75PP: The viewer across Restart
+
+A viewer of a directly integrated agent is detached when Restart closes the old runtime, before the agent is stopped,
+and attaches again to the new runtime's direct-agent stream.
 
 enforced_by: test:crates/farhelm/tests/e2e/host_relaunches.rs::a_viewer_is_detached_and_reattaches_to_the_new_host
 

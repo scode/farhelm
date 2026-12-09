@@ -44,10 +44,10 @@ error classification, how command text is filled and turned into one Bash line, 
 
 **Secrets and tests**
 
-- R-1N0VC: Beyond R-4Z3DG, credential values reach the terminal host only through stdin for `ChildSpec.env`; the launch
-  spec, launch records, logs, host argv and host environment carry no bearer.
-- R-N26NZ: Host agent and tab spawns inject the GitHub token into `ChildSpec.env` after `host_child_env` and before the
-  login shell, managed clone and launch shim; Restart reuses the agent seam.
+- R-1N0VC: Beyond R-4Z3DG, credential values reach the terminal host only through stdin for `ChildSpec.env` (an agent
+  host: `AgentChildSpec.env`); the launch spec, launch records, logs, host argv and host environment carry no bearer.
+- R-N26NZ: Host agent, agent-host and tab spawns inject the GitHub token into the child spec's env after
+  `host_child_env` and before the login shell, managed clone and launch shim; Restart reuses the agent seam.
 - R-9T9EZ: Tests pass inherited browser state explicitly rather than editing or depending on their process environment.
 
 ## Rules
@@ -180,7 +180,8 @@ enforced_by: review
 ### R-1N0VC: Credentials only through stdin
 
 Beyond R-4Z3DG (Farhelm never logs credentials or passes them as command-line arguments): the terminal host receives
-credential values through stdin for `ChildSpec.env`, and `LaunchSpec` contains only the nonsecret provider arguments.
+credential values through stdin for `ChildSpec.env`, and an agent host likewise for `AgentChildSpec.env`; `LaunchSpec`
+contains only the nonsecret provider arguments.
 
 enforced_by: test:crates/farhelm/tests/e2e/host_creates.rs::the_host_holds_no_credential_or_marker, review
 
@@ -188,7 +189,8 @@ enforced_by: test:crates/farhelm/tests/e2e/host_creates.rs::the_host_holds_no_cr
 
 Beyond R-865TB (the token is read afresh at every host-terminal agent spawn, tab spawn and Restart, before the login
 shell): the injection follows `host_child_env` in `ChildSpec.env` and precedes the login shell, managed clone and launch
-shim. No protocol or terminal-host change is needed for it.
+shim. A directly integrated agent's agent-host spawn does the same in `AgentChildSpec.env`. No protocol or terminal-host
+change is needed for it.
 
 enforced_by:
 test:crates/farhelm-common/src/github_token.rs::each_injection_reads_the_current_file_and_preserves_unmanaged_environment,

@@ -141,7 +141,8 @@ R-..." adds only what this module promises on top of that product rule.
   carries its own, and a legacy session keeps its stored one.
 - R-DHX8N: The helm composes an agent start command with `{farhelm_args}` last and, for agent types with conversation
   reporting, a resume command of the start choices, the resume selector, then `{farhelm_args}`; Cursor and OpenCode get
-  no resume command, and a directly integrated agent gets neither (detail).
+  no resume command, and a directly integrated agent's start command has no `{farhelm_args}` and it gets no resume
+  command (detail).
 - R-KXBBT: `{farhelm_args}` sits where the previous release appended Farhelm's arguments, so an upgraded session and a
   new one spawn alike.
 - R-0BF8P: A named conversation start travels as a transient `NamedConversationStart { conversation, argv }`; the raw

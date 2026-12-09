@@ -1,8 +1,7 @@
 +++
 summary = "Terminal host processes and each host's runtime: private socket dirs (hosts, and agents for agent hosts), socket names, starting a host, the client tag, connecting (always takes over), discovery, verified signalling, stop-terminal-hosts (which ends agent hosts too); snapshot restore before adoption, replay by delivered_end, checkpoints, input epochs, the unacked-input bound, reconnect limit, kill-root pinning."
-depends = ["crates/farhelm-proto","crates/farhelm-proto/src/grid","crates/farhelm-supervisor/src/grid","crates/farhelm-supervisor/src/procs","crates/farhelm-terminal-emulator","crates/terminal-host"]
-wire_depends = ["crates/agent-host"]
-implements = ["terminal-core","terminal-tabs","session-status-row","durability-and-upgrades","install-local","session-creation","process-cleanup","host-operation-waits","hosts-provisioning"]
+depends = ["crates/agent-host","crates/farhelm-proto","crates/farhelm-proto/src/grid","crates/farhelm-supervisor/src/grid","crates/farhelm-supervisor/src/procs","crates/farhelm-terminal-emulator","crates/terminal-host"]
+implements = ["terminal-core","terminal-tabs","session-status-row","durability-and-upgrades","install-local","session-creation","process-cleanup","host-operation-waits","hosts-provisioning","direct-agents"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/terminal_process.rs"
@@ -88,11 +87,11 @@ part. Agent hosts (`crates/agent-host`) keep their sockets in a directory of the
 
 **Starting a host**
 
-- R-12JQZ: The supervisor creates every terminal (agent and tab) in a terminal host and never starts a tmux server; one
-  an earlier supervisor left is ended at startup.
+- R-12JQZ: The supervisor creates every terminal (agent and tab) in a terminal host, and a directly integrated agent in
+  an agent host, and never starts a tmux server; one an earlier supervisor left is ended at startup.
 - R-E26KG: A host is started from the supervisor's own executable (never the Mac forwarder) as
-  `internal terminal-host --socket <abs path>`, with an empty environment and the spec on stdin, ready by its first
-  stage's exit status alone.
+  `internal terminal-host --socket <abs path>` (an agent host: `internal agent-host`), with an empty environment and the
+  spec on stdin, ready by its first stage's exit status alone.
 - R-TSAJ6: The host's own environment is empty: session markers and credentials stay off it, and the child's environment
   travels only in the spec.
 - R-M7PMV: A caller may choose the socket name and start the first stage before handing it the spec, recording the
@@ -132,8 +131,8 @@ part. Agent hosts (`crates/agent-host`) keep their sockets in a directory of the
 
 **Discovery**
 
-- R-QQJMH: Discovery finds a state directory's hosts only by scanning its socket directory (never a stored list),
-  identifying each solely by its tag.
+- R-QQJMH: Discovery finds a state directory's terminal hosts only by scanning its socket directory (never a stored
+  list), identifying each solely by its tag; agent hosts live in a directory of their own that it never scans.
 - R-9Q4QD: Host sockets live in `<state dir>/hosts`, agent host sockets in `<state dir>/agents` (each mode 0700); a
   directory there of any other shape, owner or mode, or a symlink, is refused, never repaired.
 - R-9K9QQ: A missing socket directory means no hosts; one in a refused shape fails the scan before anything is
@@ -148,8 +147,8 @@ part. Agent hosts (`crates/agent-host`) keep their sockets in a directory of the
   its own spawns there.
 - R-3CPK9: When to remove gone sockets is the startup reclaim's policy, not discovery's.
 - R-35HDX: Discovery skips entries that are not sockets and never touches them.
-- R-SS40A: Lookups find an agent host by launch generation (duplicates are an error, never a guess) and tab hosts in
-  creation order; finding nothing proves no host only if nothing was unavailable.
+- R-SS40A: Lookups find an agent's terminal host by launch generation (duplicates are an error, never a guess) and tab
+  hosts in creation order; finding nothing proves no host only if nothing was unavailable.
 - R-0XRKW: A scan is only for the process holding the state directory's lock, and inside a running supervisor it skips
   the hosts the supervisor drives and every spawn in flight.
 
@@ -220,9 +219,10 @@ part. Agent hosts (`crates/agent-host`) keep their sockets in a directory of the
 
 **How the supervisor's verbs use a host**
 
-- R-T7E3N: Every create, tab open and Restart makes a host terminal, which a restarted supervisor finds again.
-- R-8570K: Restart replaces the agent's host with a new one, starts a terminal-less session in a new empty host, and
-  leaves tab hosts as they are.
+- R-T7E3N: Every create, tab open and Restart makes a host terminal (a directly integrated agent's create and Restart an
+  agent host), which a restarted supervisor finds again.
+- R-8570K: Restart replaces the agent's host with a new one (an agent host's with a new agent host), starts a
+  terminal-less session in a new empty host, and leaves tab hosts as they are.
 - R-JDZK3: Status reads a host as: running child = live, processed exit record = exit with its code, ended host = gone,
   unreadable host = unattributed.
 - R-NNGTQ: An unreadable host records nothing durable, lists an unsettled session as unknown, and makes Stop, Restart,
@@ -233,29 +233,30 @@ part. Agent hosts (`crates/agent-host`) keep their sockets in a directory of the
   table; Stop and Restart do too when only that pinned child still runs.
 - R-EXVER: The host carries no session marker and is outside the launch's scope, so Stop leaves the host running and
   showing the final screen.
-- R-2SM19: A launch that never started is classified, and quoted from the emulator's screen, only after the host's exit
-  record has been processed.
+- R-2SM19: A launch that never started is classified, and quoted from the emulator's screen (a directly integrated
+  agent's from its stderr), only after the host's exit record has been processed.
 - R-VH7R6: A Stop that finds the child gone waits two seconds for the exit record, else records a plain exit; the shim's
   own failure report is recorded at once without a screen quote.
 - R-TN3Y6: A hook report is anchored at the host's child; before the session's entry is published it waits for a later
   pass instead of being refused.
-- R-21907: Prompts read bracketed-paste mode from the emulator only after the runtime caught up with the journal; until
-  then, after a restart, a prompt is refused.
+- R-21907: Prompts to a terminal agent read bracketed-paste mode from the emulator only after the runtime caught up with
+  the journal; until then, after a restart, a prompt is refused.
 - R-9FAC1: A prompt is sent as one paste then a submit through the same input sequence; input written between the two
   lands in the prompt (accepted).
 - R-CXYPQ: The orderly stop's hold wait decides whether a host terminal is held by comparing the host's "held" mark with
-  the child's pid.
+  the child's pid; a directly integrated agent's agent host follows R-PZH2F instead.
 - R-7GRHV: An attach from a client that cannot show grids is refused permanently with `InvalidRequest`; a grid-capable
-  client gets a grid stream.
+  client gets a grid stream, and an attach to a directly integrated agent's surface a direct-agent stream.
 
 ## Rules
 
 ### R-12JQZ: Every terminal is in a host
 
 Beyond R-XSEK7: a supervisor creates every terminal (agent and tab) in a terminal host and never starts a tmux server.
-Every create starts its agent in a terminal host (`crates/farhelm-supervisor/src/service/core/host_launch.rs`), and a
-new tab opens in a terminal host of its own (R-MT8AT). A private tmux server an earlier supervisor left behind is ended
-at startup (R-X6Y2C).
+Every create starts its agent in a terminal host (`crates/farhelm-supervisor/src/service/core/host_launch.rs`), or, for
+a directly integrated agent, in an agent host (`crates/farhelm-supervisor/src/service/core/direct_agents.rs`), and a new
+tab opens in a terminal host of its own (R-MT8AT), in either kind of session. A private tmux server an earlier
+supervisor left behind is ended at startup (R-X6Y2C).
 
 enforced_by: test:crates/farhelm/tests/e2e/host_processes.rs::a_bare_supervisor_run_creates_agents_and_tabs_in_hosts,
 test:crates/farhelm/tests/e2e/host_processes.rs::a_supervisor_with_only_new_terminals_runs_no_tmux
@@ -264,8 +265,9 @@ test:crates/farhelm/tests/e2e/host_processes.rs::a_supervisor_with_only_new_term
 
 Starting a host runs the supervisor's own executable (`/proc/self/exe` on Linux, which stays the running build through
 an update's rename; its own program on the Mac, the versioned one when run by the desktop app, never the forwarder) as
-`internal terminal-host --socket <path>` (the path made absolute), with an empty environment, writes the child spec to
-its stdin, and takes readiness from its first stage's exit status alone.
+`internal terminal-host --socket <path>`, or `internal agent-host --socket <path>` for an agent host (the path made
+absolute), with an empty environment, writes the child spec to its stdin, and takes readiness from its first stage's
+exit status alone.
 
 enforced_by: test:spawn.rs::the_first_stage_gets_the_socket_alone_an_empty_environment_and_the_spec,
 test:spawn.rs::a_relative_state_directory_gives_an_absolute_socket,
@@ -421,7 +423,9 @@ test:crates/farhelm/tests/terminal_host_client.rs::a_stopped_host_times_out_and_
 
 Discovery (`crates/farhelm-supervisor/src/hosts/registry.rs`) finds a state directory's hosts again by scanning its
 socket directory, never by a stored list: it connects to every socket there, reads each host's `Info` and decodes its
-tag, and identifies hosts only by their tags.
+tag, and identifies hosts only by their tags. Agent hosts' sockets are in `<state>/agents/`, so discovery never connects
+to one: a connection would take an agent host over from its runtime. A runtime finds its agent host at the socket its
+session's row recorded (R-1PMHJ), and only the startup reclaim scans the agent directory (R-45HRB).
 
 enforced_by: test:crates/farhelm/tests/terminal_host_registry.rs::a_scan_of_real_hosts_finds_them_by_their_tags
 
@@ -498,9 +502,10 @@ enforced_by: test:registry/tests.rs::a_mixed_directory_is_sorted_into_its_classe
 
 ### R-SS40A: Lookups
 
-Lookups find a session's agent host by launch generation (two live hosts claiming the same launch are an error for the
-caller to resolve, never a guess) and its tab hosts in creation-stamp order, flagging a tab id that more than one host
-carries. They see live hosts only, so finding nothing proves a session has no host only when nothing was unavailable.
+Lookups find a session's agent terminal host by launch generation (two live hosts claiming the same launch are an error
+for the caller to resolve, never a guess) and its tab hosts in creation-stamp order, flagging a tab id that more than
+one host carries. A directly integrated agent's agent host is not a terminal host, and no lookup here finds it. Lookups
+see live hosts only, so finding nothing proves a session has no host only when nothing was unavailable.
 
 enforced_by: test:registry/tests.rs::two_hosts_claiming_one_agent_launch_are_an_error,
 test:registry/tests.rs::tabs_come_in_creation_order_and_duplicate_ids_are_flagged
@@ -802,20 +807,25 @@ test:terminal/tests.rs::an_orderly_checkpoint_keeps_its_deadline_while_the_encod
 ### R-T7E3N: Every terminal is found again
 
 Every create, tab open and Restart makes a host terminal, and a restarted supervisor finds each of them again (R-XSEK7).
+A directly integrated agent's create and Restart make an agent host instead, which a restarted supervisor finds again at
+the socket its session's row recorded (R-1PMHJ).
 
 enforced_by: test:crates/farhelm/tests/e2e/host_processes.rs::a_bare_supervisor_run_creates_agents_and_tabs_in_hosts,
 test:crates/farhelm/tests/e2e/host_processes.rs::a_host_agent_survives_an_orderly_supervisor_restart,
-test:crates/farhelm/tests/e2e/host_processes.rs::a_host_agent_survives_a_killed_supervisor
+test:crates/farhelm/tests/e2e/host_processes.rs::a_host_agent_survives_a_killed_supervisor,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_pending_permission_survives_a_supervisor_restart
 
 ### R-8570K: Restart and hosts
 
 A Restart replaces the agent's host with a new host (R-VYRDE), starts a session that has no terminal (including one
-whose old terminal was ended at startup) in a new, empty host, and leaves the session's tab hosts as they are.
+whose old terminal was ended at startup) in a new, empty host, and leaves the session's tab hosts as they are. A
+directly integrated agent's Restart replaces its agent host with a new agent host carrying the old transcript (R-BQ832).
 
 enforced_by:
 test:crates/farhelm/tests/e2e/host_terminals.rs::restart_of_a_host_agent_stops_its_tree_before_a_new_host_starts,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_terminal_less_host_row_restarts_in_a_host_never_in_tmux,
-test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_of_a_host_agent_keeps_its_host_tabs
+test:crates/farhelm/tests/e2e/host_relaunches.rs::a_restart_of_a_host_agent_keeps_its_host_tabs,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_shell_tab_runs_beside_a_direct_agent_and_survives_its_restart
 
 ### R-JDZK3: How status reads a host
 
@@ -875,6 +885,8 @@ record has been processed.
 Why: the child can be reaped before its last output arrives; quoting the screen is sound because a host runs one child,
 so the screen belongs to this launch.
 
+A directly integrated agent's host has no screen: its error quotes the last lines the agent's stderr carried (R-8SQ2T).
+
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_never_started_host_launch_quotes_the_emulators_screen,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_stop_classifies_a_host_launch_from_its_exit_record
@@ -905,6 +917,8 @@ refused.
 
 Why: before catch-up the modes the emulator holds are a past screen's.
 
+A directly integrated agent has no emulator: its runtime refuses a prompt until it has adopted its host (R-D4659).
+
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_prompt_to_a_host_agent_is_gated_on_its_paste_mode,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_prompt_waits_for_a_recovered_host_terminal_to_catch_up
@@ -924,7 +938,8 @@ enforced_by: review
 ### R-CXYPQ: The hold wait's test
 
 The orderly stop's pending-hold wait (R-PZH2F) decides whether a host terminal is held by comparing the "held" mark
-(R-W3WFM) with the child's pid.
+(R-W3WFM) with the host child's pid. A directly integrated agent's agent host is not judged by a pid: its runtime holds
+the host's only connection, so R-PZH2F counts any mark at its launch's path.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::the_hold_wait_waits_for_a_host_agents_child
@@ -932,8 +947,11 @@ test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::the_hol
 ### R-7GRHV: Only grid clients attach
 
 An attach is refused, permanently (not as a retryable condition), with `InvalidRequest`, for a client that cannot show
-grids. A client that can show grids gets a grid stream (R-M37BD).
+grids. A client that can show grids gets a grid stream (R-M37BD). The attach names the stream it wants: a grid attach to
+a directly integrated agent's session is refused, a direct-agent attach to a terminal is refused without detaching
+whoever holds it, and a direct-agent attach is served by the agent's runtime (R-ZE9PQ).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_grid_client_attaches_a_host_agent_and_types_into_it,
+test:crates/farhelm/tests/e2e/session_lifecycle.rs::a_direct_agent_attach_to_a_terminal_session_is_refused_without_detaching_the_holder,
 review

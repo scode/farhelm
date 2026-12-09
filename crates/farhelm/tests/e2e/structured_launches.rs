@@ -1193,26 +1193,25 @@ async fn restricted_raw_data_is_refused() {
 
 /// Spec: a stored session whose launch is a directly integrated agent's
 /// (Antigravity (ACP)) loads through an ordinary supervisor restart, and a
-/// plain Restart of it through the client is refused with the supervisor's
-/// "cannot run directly integrated agents yet" message; the session stays
-/// listed with its launch unchanged. An `Attach` of its agent terminal that
-/// asks for the grid stream is refused as an invalid request naming the
-/// terminal's own stream, `direct_agent` (R-HJEGZ).
+/// plain Restart of it, with no conversation ever reported, is refused as a
+/// conflict saying the session cannot be restarted (R-H4XZZ); the session
+/// stays listed with its launch unchanged and can be deleted. An `Attach` of
+/// its agent terminal that asks for the grid stream is refused as an invalid
+/// request naming the terminal's own stream, `direct_agent` (R-HJEGZ).
 ///
-/// Why: create refuses these launches, but plain Restart reads the launch
-/// from the stored row rather than from the request, so only a check on the
-/// stored launch keeps a row from another build (or a later rollback) from
-/// starting `agy acp` with nobody reading its standard streams. Restart with
-/// is covered by the unit test beside `validate_restart_with`; this proves
-/// the plain path over the real wire and the real store. The row is seeded
-/// by rewriting a created session's stored launch, because no create on this
-/// build can make one. The same row is the only way to reach the attach
-/// handler's stream-mismatch branch on this build: every other terminal
-/// streams as the grid, and an attach asking for `direct_agent` is refused
-/// earlier, as unsupported, so this branch would otherwise go unexercised
-/// until the supervisor can run such a session.
+/// Why: a direct agent resumes over its protocol, so its Restart is offered
+/// exactly when its protocol reported a conversation. Plain Restart reads
+/// the launch from the stored row rather than from the request, so the
+/// refusal must come from the stored launch's own offer, before anything is
+/// stopped or a generation is opened. The row is seeded by rewriting a
+/// created session's stored launch, which also gives it a terminal agent's
+/// host row: the offer is decided by the launch, not by the host the row
+/// records. The same row reaches the attach handler's stream-mismatch
+/// branch, which a client never reaches on its own because it only asks
+/// for the stream its session's kind has. The fake-ACP suite
+/// (`direct_agents.rs`) covers the Restarts that succeed.
 #[farhelm_testtrace::test]
-async fn a_stored_direct_agent_session_refuses_a_plain_restart() {
+async fn a_stored_direct_agent_session_without_a_conversation_refuses_a_plain_restart() {
     let h = harness_with_seams(SupervisorTimeouts::default(), scopeless_seams()).await;
     let cwd = farhelm_teststate::tempdir().expect("workdir");
     let session = h
@@ -1286,9 +1285,7 @@ async fn a_stored_direct_agent_session_refuses_a_plain_restart() {
         .await
         .expect_err("a plain Restart of a direct agent session must be refused");
     assert!(
-        error
-            .to_string()
-            .contains("cannot run directly integrated agents yet"),
+        error.to_string().contains("cannot be restarted"),
         "{error:#}"
     );
     assert_eq!(
@@ -1296,7 +1293,7 @@ async fn a_stored_direct_agent_session_refuses_a_plain_restart() {
             .downcast_ref::<SupervisorError>()
             .expect("a refusal carries a SupervisorError")
             .kind(),
-        farhelm_proto::ErrorKind::InvalidRequest
+        farhelm_proto::ErrorKind::Conflict
     );
     assert_eq!(
         stored_launch(h.client.list_sessions().await.expect("list")),

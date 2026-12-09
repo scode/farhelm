@@ -517,11 +517,11 @@ impl std::fmt::Debug for HostConnection {
 /// Replies to one kind of request, matched by order: the host answers each
 /// request once, in the order they were sent.
 #[derive(Debug)]
-struct Replies<T> {
+pub(super) struct Replies<T> {
     sent: u64,
     received: u64,
     /// The latest reply and its request's number.
-    last: Option<(u64, T)>,
+    pub(super) last: Option<(u64, T)>,
 }
 
 impl<T> Default for Replies<T> {
@@ -536,12 +536,12 @@ impl<T> Default for Replies<T> {
 
 impl<T> Replies<T> {
     /// Number a request about to be sent.
-    fn next(&mut self) -> u64 {
+    pub(super) fn next(&mut self) -> u64 {
         self.sent += 1;
         self.sent - 1
     }
 
-    fn receive(&mut self, reply: T) -> Result<(), ClientError> {
+    pub(super) fn receive(&mut self, reply: T) -> Result<(), ClientError> {
         if self.received >= self.sent {
             return Err(ClientError::Malformed("a reply to no request".into()));
         }
@@ -550,7 +550,7 @@ impl<T> Replies<T> {
         Ok(())
     }
 
-    fn has(&self, request: u64) -> bool {
+    pub(super) fn has(&self, request: u64) -> bool {
         matches!(self.last, Some((number, _)) if number == request)
     }
 }
@@ -1138,7 +1138,8 @@ pub(super) fn io_failure(error: &io::Error) -> ClientError {
 // ---- Connecting ----------------------------------------------------------------
 
 /// Which `Hello` a connect sends and which codec reads the answer. The
-/// outcome classes, retries and process checks are the same for both.
+/// outcome classes, retries and process checks are the same for all of
+/// them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Greeting {
     /// The terminal client's: offer [`PROTOCOL_VERSION`] and read the answer
@@ -1148,7 +1149,23 @@ pub(super) enum Greeting {
     /// read the answer with the fixed lifecycle codec
     /// ([`super::lifecycle`]), whatever this build's protocol version is.
     Lifecycle,
+    /// The agent host client's ([`super::agent_client`]): offer the agent
+    /// host protocol version this build speaks and read the answer with the
+    /// fixed lifecycle codec.
+    ///
+    /// That codec is the right reader because this build speaks agent host
+    /// version 1, and every agent host answers a `Hello` offering version 1
+    /// in version 1's lifecycle encodings, the ones the terminal host shares
+    /// (`crates/agent-host/CONTRACT.md`, R-6Z86Z and R-P9XSW). A build that
+    /// speaks a later agent host version reads that version's answers with
+    /// its own codec; the assertion below stops it compiling until it does.
+    Agent,
 }
+
+const _: () = assert!(
+    agent_host::protocol::PROTOCOL_VERSION == lifecycle::LIFECYCLE_VERSION,
+    "Greeting::Agent reads the agent host's answer with the version-1 lifecycle codec"
+);
 
 impl Greeting {
     /// The version this greeting offers, and the only one whose `Welcome`
@@ -1157,6 +1174,7 @@ impl Greeting {
         match self {
             Self::Terminal => PROTOCOL_VERSION,
             Self::Lifecycle => lifecycle::LIFECYCLE_VERSION,
+            Self::Agent => agent_host::protocol::PROTOCOL_VERSION,
         }
     }
 
@@ -1167,7 +1185,9 @@ impl Greeting {
                 version: PROTOCOL_VERSION,
                 take_over: true,
             }),
-            Self::Lifecycle => lifecycle::hello(),
+            // The fixed `Hello` offering version 1, which the assertion above
+            // makes the agent host version this build speaks.
+            Self::Lifecycle | Self::Agent => lifecycle::hello(),
         }
     }
 
@@ -1182,7 +1202,7 @@ impl Greeting {
     pub(super) fn max_answer(self) -> usize {
         match self {
             Self::Terminal => MAX_BEFORE_WELCOME,
-            Self::Lifecycle => lifecycle::MAX_ANSWER,
+            Self::Lifecycle | Self::Agent => lifecycle::MAX_ANSWER,
         }
     }
 
@@ -1197,7 +1217,7 @@ impl Greeting {
                 Ok(_) => return Err("a message other than Welcome first".into()),
                 Err(malformed) => return Err(malformed.0.into()),
             }),
-            Self::Lifecycle => lifecycle::decode_answer(frame),
+            Self::Lifecycle | Self::Agent => lifecycle::decode_answer(frame),
         }
     }
 }

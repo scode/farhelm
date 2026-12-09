@@ -257,6 +257,12 @@ impl Supervisor {
             .collect();
         let mut records = Vec::new();
         for path in self.launch_records_of(session_id).await? {
+            // A direct agent's record names an agent host, which Delete ends
+            // after the sweep by its own client
+            // (`Supervisor::end_recorded_agent_hosts`).
+            if super::core::is_agent_launch_record(&path).await {
+                continue;
+            }
             let record = read_launch_record(&path)
                 .await?
                 .with_context(|| format!("the launch host record {} went away", path.display()))?;

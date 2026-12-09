@@ -239,6 +239,183 @@ pub struct LaunchSpec {
     /// `env` prefix, and for any spec written before this field existed.
     #[serde(default)]
     pub env: Vec<(String, String)>,
+    /// A directly integrated agent's launch (`crate::direct_agent`): its
+    /// protocol pipes wait on descriptors [`PROTOCOL_STDOUT_FD`] and
+    /// [`PROTOCOL_STDIN_FD`], where the protocol pre-step parked them
+    /// ([`protocol_stdio_command`]). The shim marks them close-on-exec as
+    /// it starts, so no child it runs first inherits them, and makes them
+    /// the agent's standard output and input right before `exec`
+    /// ([`take_protocol_stdio`]). Everything before that (the login shell's
+    /// startup files, a managed checkout's clone and post-clone hook, the
+    /// shim's own messages) wrote to stderr and read nothing, so none of it
+    /// can corrupt or consume the protocol stream. What the login shell's
+    /// startup files leave running in the background still holds them, as
+    /// it would hold a terminal.
+    /// `false` (the serde default, and every older spec) is an ordinary
+    /// terminal launch, whose descriptors the shim leaves alone.
+    #[serde(default)]
+    pub protocol_stdio: bool,
+}
+
+/// The descriptor the protocol pre-step parks a directly integrated agent's
+/// protocol stdout on, until the shim takes it back ([`LaunchSpec::protocol_stdio`]).
+///
+/// Deliberately above 19: an interactive login bash marks every inherited
+/// descriptor from 3 through 19 close-on-exec before it reads a single
+/// startup file (observed with bash 5.2, whatever the startup files hold),
+/// so a pipe parked on 3 or 4 is gone by the time the shell execs the shim.
+/// Higher descriptors pass through it untouched. Still well under the 256
+/// descriptors macOS allows a process by default.
+pub const PROTOCOL_STDOUT_FD: i32 = 40;
+
+/// The descriptor the protocol pre-step parks a directly integrated agent's
+/// protocol stdin on, until the shim takes it back ([`LaunchSpec::protocol_stdio`]).
+/// Above 19 for the reason [`PROTOCOL_STDOUT_FD`] gives.
+pub const PROTOCOL_STDIN_FD: i32 = 41;
+
+/// A directly integrated agent's host child: `farhelm internal agent-stdio`
+/// parking the protocol pipes ([`exec_protocol_stdio`]), then `window`, the
+/// same command a terminal agent's host runs (the hold step, the login
+/// shell, the scope wrapper and the shim).
+///
+/// Why a pre-step: an agent host hands its child the agent's protocol pipes
+/// as stdin and stdout, but the login shell's startup files and a managed
+/// checkout's preparation run first and may print (a banner, clone
+/// progress) or read. Moving the pipes aside BEFORE the login shell starts
+/// is the only point early enough. The shim puts the pipes back right
+/// before it execs the agent ([`LaunchSpec::protocol_stdio`]), so the agent,
+/// or its wrapper prefix, gets them and nothing else does.
+///
+/// Why `farhelm` and not `/bin/sh`: the pipes must sit on descriptors above
+/// 19 ([`PROTOCOL_STDOUT_FD`]), and the `/bin/sh` of many hosts (dash) only
+/// takes single-digit descriptors in a redirection. `farhelm_exe` is the
+/// supervisor's own program, an absolute path, as an agent host (which does
+/// no `PATH` lookup) needs; it is the same program the hold step and the
+/// shim run.
+pub fn protocol_stdio_command(farhelm_exe: &Path, window: Vec<String>) -> Vec<String> {
+    // The path is valid UTF-8 for the reason `window_command` gives
+    // (supervisor startup refuses anything else).
+    let mut argv = vec![
+        farhelm_exe.to_string_lossy().into_owned(),
+        "internal".to_string(),
+        "agent-stdio".to_string(),
+        "--".to_string(),
+    ];
+    argv.extend(window);
+    argv
+}
+
+/// The protocol pre-step (`farhelm internal agent-stdio`): park this
+/// process's stdout and stdin on [`PROTOCOL_STDOUT_FD`] and
+/// [`PROTOCOL_STDIN_FD`], point stdout at stderr and stdin at `/dev/null`,
+/// then become `command`. Returns only on failure.
+///
+/// The parked descriptors are inherited (`dup2` never sets close-on-exec),
+/// so they reach the shim through the hold step and the login shell; the
+/// shim takes them back ([`take_protocol_stdio`]). A failure here is
+/// reported on stderr by the caller, which the agent host keeps and the
+/// runtime shows when the protocol stream closes (R-8SQ2T); there is no
+/// launch spec in this argv to record it in.
+pub fn exec_protocol_stdio(command: &[std::ffi::OsString]) -> anyhow::Error {
+    use std::os::unix::process::CommandExt;
+    let Some((program, args)) = command.split_first() else {
+        return anyhow::anyhow!("the agent's protocol pre-step got no command");
+    };
+    let moves = [
+        (
+            libc::STDOUT_FILENO,
+            PROTOCOL_STDOUT_FD,
+            "parking the agent's protocol stdout",
+        ),
+        (
+            libc::STDIN_FILENO,
+            PROTOCOL_STDIN_FD,
+            "parking the agent's protocol stdin",
+        ),
+        (
+            libc::STDERR_FILENO,
+            libc::STDOUT_FILENO,
+            "pointing stdout at stderr",
+        ),
+    ];
+    for (from, to, what) in moves {
+        // SAFETY: `dup2` only rearranges this process's descriptor table;
+        // it touches no memory. Nothing in this single-purpose process owns
+        // `to` (it is above every descriptor `main` opens, or it is stdout,
+        // whose old pipe was parked first).
+        if unsafe { libc::dup2(from, to) } < 0 {
+            return anyhow::Error::from(std::io::Error::last_os_error()).context(what);
+        }
+    }
+    let null = match std::fs::File::open("/dev/null") {
+        Ok(null) => null,
+        Err(error) => {
+            return anyhow::Error::from(error).context("opening /dev/null for stdin");
+        }
+    };
+    // The descriptor `File::open` returned is close-on-exec; only its copy
+    // on 0 survives the exec below.
+    // SAFETY: as above.
+    if unsafe { libc::dup2(std::os::fd::AsRawFd::as_raw_fd(&null), libc::STDIN_FILENO) } < 0 {
+        return anyhow::Error::from(std::io::Error::last_os_error())
+            .context("pointing stdin at /dev/null");
+    }
+    drop(null);
+    let error = std::process::Command::new(program).args(args).exec();
+    anyhow::Error::from(error).context(format!(
+        "starting {} behind the agent's protocol pre-step",
+        program.to_string_lossy()
+    ))
+}
+
+/// Take the parked protocol pipes ([`PROTOCOL_STDOUT_FD`],
+/// [`PROTOCOL_STDIN_FD`]) as (stdout, stdin), marked close-on-exec.
+///
+/// Taken at the shim's entry, before anything else the launch runs:
+/// close-on-exec keeps them from every child the shim starts first (the
+/// checkout preparation's `git clone` and post-clone hook, and whatever
+/// those leave running), which would otherwise hold the protocol stdout
+/// open after the agent ends (no end of file) and its stdin's read end
+/// after the agent exits. The shim makes them the agent's stdout and stdin
+/// only at its exec, so the agent holds each pipe once, at 1 and 0.
+///
+/// Called only in the shim, a single-purpose process that execs the agent
+/// or exits; an error means the pre-step's descriptors are not there
+/// (something between the pre-step and the shim, most likely a login
+/// shell's startup, closed them), which leaves the agent without its
+/// protocol, so the launch fails instead.
+fn take_protocol_stdio() -> anyhow::Result<(std::os::fd::OwnedFd, std::os::fd::OwnedFd)> {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    for fd in [PROTOCOL_STDOUT_FD, PROTOCOL_STDIN_FD] {
+        // SAFETY: `fcntl` with F_GETFD and F_SETFD reads and sets one
+        // descriptor's flags; it touches no memory and is sound for any
+        // descriptor number, open or not.
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+        if flags < 0 {
+            anyhow::bail!(
+                "the agent's protocol pipe on descriptor {fd} is not open: something in the \
+                 login shell's startup closed it, so the agent could not be given its protocol \
+                 stream"
+            );
+        }
+        // SAFETY: as above.
+        if unsafe { libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC) } < 0 {
+            anyhow::bail!(
+                "marking the agent's protocol pipe on descriptor {fd} close-on-exec: {}",
+                std::io::Error::last_os_error()
+            );
+        }
+    }
+    // SAFETY: both descriptors are open (checked above) and owned by nothing
+    // else in this process: the shim never opens them itself, and its own
+    // files are opened close-on-exec at the lowest free numbers, far below
+    // these (the pre-step made them before this process started).
+    Ok(unsafe {
+        (
+            OwnedFd::from_raw_fd(PROTOCOL_STDOUT_FD),
+            OwnedFd::from_raw_fd(PROTOCOL_STDIN_FD),
+        )
+    })
 }
 
 /// One session-terminal checkout preparation: clone a repository into the
@@ -1193,6 +1370,20 @@ pub fn exec_launch_spec_with_seam(
          from its own path — service.rs's create_session and this derivation must never \
          disagree, or the exec-failure path below would write to the wrong place"
     );
+    // A directly integrated agent's protocol pipes are taken before
+    // anything else runs, so nothing but the agent inherits them
+    // (`take_protocol_stdio`).
+    let protocol_stdio = if spec.protocol_stdio {
+        match take_protocol_stdio() {
+            Ok(pipes) => Some(pipes),
+            Err(error) => {
+                let report = record_launch_failure(status_path, format!("{error:#}"), seam);
+                return error.context(report);
+            }
+        }
+    } else {
+        None
+    };
     // Checkout preparation (session-terminal clone + post-clone hook),
     // when this launch carries one. Every abort path inside has already
     // written the durable sentinel and printed the actionable error to
@@ -1254,6 +1445,11 @@ pub fn exec_launch_spec_with_seam(
     // environment. The exec scrubs it so the agent's descendants carry
     // only this launch's ownership markers.
     let mut command = agent_command(&spec);
+    // A directly integrated agent's protocol pipes go back to it only now,
+    // after everything else the launch ran (`LaunchSpec::protocol_stdio`).
+    if let Some((stdout, stdin)) = protocol_stdio {
+        command.stdout(stdout).stdin(stdin);
+    }
     // Interactive preparation is over, so every later line in this terminal
     // is for the agent. Publish only after the directory and trust work.
     let handoff = artifacts.handoff();
@@ -1991,10 +2187,8 @@ fn run_checkout_preparation(
                 false,
             );
         }
-        let mut hook_command = launch_child_command(std::ffi::OsStr::new(&preparation.shell), spec);
-        hook_command
-            .args(["-c".to_string(), hook.clone()])
-            .current_dir(cwd);
+        let mut hook_command = post_clone_command(&preparation.shell, hook, spec);
+        hook_command.current_dir(cwd);
         if let Err(detail) = run_preparation_child_process(&mut hook_command, "post-clone") {
             // The hook's own text is user content; the report names the
             // stage and the exit status only.
@@ -2074,11 +2268,39 @@ fn apply_claude_workspace_trust(
 /// Give cache clones, spare inspection and updates the same Git environment.
 /// Repository-location overrides cannot redirect preparation into an inherited
 /// repository; ordinary config, credentials and URL rewrites remain available.
-/// Agent and post-clone commands retain their separate ordinary environment.
+/// Agent commands keep the session's ordinary environment, and post-clone
+/// commands get theirs from [`post_clone_command`].
+///
+/// Git may prompt in the session's terminal, where the user sees and answers
+/// it (`GIT_TERMINAL_PROMPT=1`), except in a directly integrated agent's
+/// launch ([`LaunchSpec::protocol_stdio`]): it has no terminal, so a prompt
+/// would wait on input nobody can give, and Git's terminal prompts are
+/// turned off instead (its askpass helpers are left to the user's setup).
 fn git_preparation_command(spec: &LaunchSpec) -> std::process::Command {
     let mut command = launch_child_command(std::ffi::OsStr::new("git"), spec);
-    command.env("GIT_TERMINAL_PROMPT", "1");
+    command.env(
+        "GIT_TERMINAL_PROMPT",
+        if spec.protocol_stdio { "0" } else { "1" },
+    );
     scrub_git_repository_environment(&mut command);
+    command
+}
+
+/// The configured post-clone command, run by the preparation's shell with
+/// `-c` in the session's ordinary environment.
+///
+/// In a directly integrated agent's launch ([`LaunchSpec::protocol_stdio`])
+/// it also gets Git's terminal prompts off, as the preparation's own Git
+/// does (R-20EX4): it has no terminal, so a Git command in the hook that
+/// asked for credentials would wait on input nobody can give. A terminal
+/// agent's hook keeps the environment as it is, prompts included, since
+/// its user sees them in the session's terminal.
+fn post_clone_command(shell: &str, hook: &str, spec: &LaunchSpec) -> std::process::Command {
+    let mut command = launch_child_command(std::ffi::OsStr::new(shell), spec);
+    command.args(["-c", hook]);
+    if spec.protocol_stdio {
+        command.env("GIT_TERMINAL_PROMPT", "0");
+    }
     command
 }
 
@@ -2515,6 +2737,83 @@ mod tests {
     const EXEC_FAILURE_CHILD_SPEC: &str = "FARHELM_LAUNCH_EXEC_FAILURE_CHILD_SPEC";
     const EXEC_FAILURE_CHILD_KIND: &str = "FARHELM_LAUNCH_EXEC_FAILURE_CHILD_KIND";
 
+    /// Spec (R-HRGEV): a directly integrated agent's protocol pipes are
+    /// parked before anything in the launch chain runs, so whatever the
+    /// window command prints goes to stderr and whatever it reads comes
+    /// from `/dev/null`, while the parked descriptors still reach the
+    /// host's stdout and stdin for the shim to hand to the agent.
+    ///
+    /// Why: a login shell's startup files and a managed checkout's clone
+    /// run between the host and the agent. One stray line on the protocol
+    /// stdout is a frame the driver cannot parse, and a stray read would
+    /// swallow the supervisor's first message. The real host, login shell
+    /// and shim are covered end to end (the e2e direct-agent suite, whose
+    /// login bash once closed pipes parked on descriptors 3 and 4); this
+    /// pins the pre-step's own redirections. The pre-step runs in a
+    /// re-invoked copy of this test binary ([`protocol_stdio_child`]),
+    /// because it rewires the process's own stdio and then execs.
+    #[farhelm_testtrace::test]
+    fn the_protocol_pre_step_parks_the_pipes_and_isolates_the_window_command() {
+        use std::io::Write as _;
+        let window = [
+            // bash, not `/bin/sh`: dash only takes single-digit descriptors
+            // in a redirection, and the parked ones are above 19.
+            "bash".to_string(),
+            "-c".to_string(),
+            // Noise on stdout, a read of stdin (which must see EOF at once),
+            // then one line read from the parked stdin echoed to the parked
+            // stdout.
+            format!(
+                "echo rc-noise; if read x; then echo stdin-leaked; else echo stdin-closed; fi; \
+                 read y <&{PROTOCOL_STDIN_FD}; echo \"proto:$y\" >&{PROTOCOL_STDOUT_FD}"
+            ),
+        ];
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "launch::tests::protocol_stdio_child",
+                "--ignored",
+                "--nocapture",
+            ])
+            .env(
+                "FARHELM_PROTOCOL_STDIO_CHILD_ARGV",
+                serde_json::to_string(&window).unwrap(),
+            )
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(b"hello\n").unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        // libtest's own banner reaches stdout before the pre-step runs; the
+        // window command's output must not, and the protocol line is last.
+        assert!(stdout.ends_with("proto:hello\n"), "{stdout:?}");
+        assert!(!stdout.contains("rc-noise"), "{stdout:?}");
+        assert!(stderr.ends_with("rc-noise\nstdin-closed\n"), "{stderr:?}");
+    }
+
+    /// The child half of
+    /// [`the_protocol_pre_step_parks_the_pipes_and_isolates_the_window_command`]:
+    /// run the real pre-step on the window command the parent passed. It
+    /// returns only if the exec failed, which is then this child's failure.
+    #[farhelm_testtrace::test]
+    #[ignore = "the child half of the protocol pre-step test"]
+    fn protocol_stdio_child() {
+        let window: Vec<String> =
+            serde_json::from_str(&std::env::var("FARHELM_PROTOCOL_STDIO_CHILD_ARGV").unwrap())
+                .unwrap();
+        let window: Vec<_> = window.into_iter().map(std::ffi::OsString::from).collect();
+        let error = exec_protocol_stdio(&window);
+        eprintln!("{error:#}");
+        // SAFETY: failed exec is isolated in this child; cleanup must not inspect
+        // the process environment that CommandExt::exec may have invalidated.
+        unsafe { libc::_exit(1) }
+    }
+
     /// The target callback is the late-orphan fence, so moving it before the
     /// cache flock or after even bare init would make startup removal unsafe.
     /// A second open description contests the actual lock inside the callback;
@@ -2940,6 +3239,7 @@ mod tests {
             preparation: None,
             container: None,
             env: Vec::new(),
+            protocol_stdio: false,
         };
         let browser_override = |command: &std::process::Command| {
             command
@@ -3010,6 +3310,7 @@ mod tests {
             preparation: None,
             container: None,
             env: vec![("PWD".into(), "/wrong".into())],
+            protocol_stdio: false,
         };
         let output = agent_command(&spec).output().unwrap();
         assert!(output.status.success(), "{output:?}");
@@ -3044,6 +3345,7 @@ mod tests {
             preparation: None,
             container: None,
             env: Vec::new(),
+            protocol_stdio: false,
         };
         std::fs::write(&spec_path, serde_json::to_vec(&spec).unwrap()).unwrap();
         run_exec_failure_child(&spec_path, "real");
@@ -3158,6 +3460,7 @@ mod tests {
             preparation: None,
             container: None,
             env: Vec::new(),
+            protocol_stdio: false,
         };
         std::fs::write(&spec_path, serde_json::to_vec(&spec).unwrap()).unwrap();
 
@@ -3220,6 +3523,7 @@ mod tests {
             preparation: None,
             container: None,
             env: Vec::new(),
+            protocol_stdio: false,
         };
         assert!(
             !directory.exists(),
@@ -3236,6 +3540,60 @@ mod tests {
             assert!(report.contains(directory.to_str().unwrap()), "{report}");
             assert!(!report.contains("exec_failed"), "{report}");
         }
+    }
+
+    /// Spec (R-20EX4, R-NNCYK): a directly integrated agent's checkout preparation
+    /// runs Git, and its configured post-clone command, with Git's terminal
+    /// prompts off, while a terminal agent's keeps them on (its post-clone
+    /// command keeps the session's environment as it is).
+    ///
+    /// Why: a direct agent's preparation has no terminal (its stdin is
+    /// `/dev/null` and its output becomes notices), so a credential prompt
+    /// would hang the start with nobody able to answer, where a terminal
+    /// agent's user types the answer into the session's own terminal.
+    #[farhelm_testtrace::test]
+    fn git_preparation_prompts_only_when_the_launch_has_a_terminal() {
+        let spec = |protocol_stdio| LaunchSpec {
+            claude_workspace_trust: false,
+            scope_waypoint_expected: false,
+            working_directory: None,
+            argv: vec!["agent".to_string()],
+            status_file: PathBuf::from("/tmp/launch.status"),
+            session_id: "test-session".to_string(),
+            session_token: "test-token".to_string(),
+            supervisor_sock: PathBuf::from("/tmp/supervisor.sock"),
+            farhelm_bin_dir: PathBuf::from("/opt/farhelm/bin"),
+            browser_command: None,
+            preparation: None,
+            container: None,
+            env: Vec::new(),
+            protocol_stdio,
+        };
+        let prompt = |protocol_stdio| {
+            git_preparation_command(&spec(protocol_stdio))
+                .get_envs()
+                .find(|(name, _)| *name == "GIT_TERMINAL_PROMPT")
+                .and_then(|(_, value)| value)
+                .map(|value| value.to_string_lossy().into_owned())
+        };
+        assert_eq!(prompt(false).as_deref(), Some("1"));
+        assert_eq!(prompt(true).as_deref(), Some("0"));
+
+        // `get_envs` reports a removed variable as `(name, None)`, so the
+        // terminal agent's case asks whether the name appears at all:
+        // "left as it is" means neither set nor removed.
+        let hook_prompt = |protocol_stdio| {
+            post_clone_command("/bin/sh", "make setup", &spec(protocol_stdio))
+                .get_envs()
+                .find(|(name, _)| *name == "GIT_TERMINAL_PROMPT")
+                .map(|(_, value)| value.map(|set| set.to_string_lossy().into_owned()))
+        };
+        assert_eq!(
+            hook_prompt(false),
+            None,
+            "a terminal agent's hook is left as it is"
+        );
+        assert_eq!(hook_prompt(true), Some(Some("0".to_string())));
     }
 
     /// The EACCES half of "exec fails" (item 23), distinct from the
@@ -3264,6 +3622,7 @@ mod tests {
             preparation: None,
             container: None,
             env: Vec::new(),
+            protocol_stdio: false,
         };
         std::fs::write(&spec_path, serde_json::to_vec(&spec).unwrap()).unwrap();
 
@@ -3368,6 +3727,7 @@ mod tests {
             }),
             container: None,
             env: Vec::new(),
+            protocol_stdio: false,
         };
         let mut queued = serde_json::to_value(&spec).unwrap();
         queued["container"] =
@@ -3422,6 +3782,7 @@ mod tests {
             preparation: None,
             container: None,
             env: Vec::new(),
+            protocol_stdio: false,
         };
         std::fs::write(&spec_path, serde_json::to_vec(&spec).unwrap()).unwrap();
 
@@ -3461,6 +3822,7 @@ mod tests {
             preparation: None,
             container: None,
             env: Vec::new(),
+            protocol_stdio: false,
         };
         std::fs::write(&spec_path, serde_json::to_vec(&spec).unwrap()).unwrap();
 
@@ -3595,6 +3957,7 @@ mod tests {
                 PI_REPORTER_EXE_ENV_VAR.to_string(),
                 "/opt/farhelm/bin/farhelm".to_string(),
             )],
+            protocol_stdio: false,
         };
         let value_of = |command: &std::process::Command| {
             command
@@ -3632,6 +3995,7 @@ mod tests {
             preparation: None,
             container: None,
             env: Vec::new(),
+            protocol_stdio: false,
         };
         let command = agent_command(&spec);
         let env = command
@@ -4156,6 +4520,7 @@ exec sleep 60
                 preparation: Some(self.preparation.clone()),
                 container: None,
                 env: Vec::new(),
+                protocol_stdio: false,
             };
             std::fs::write(&self.spec_path, serde_json::to_vec(&spec).unwrap()).unwrap();
             self.spec_path.clone()

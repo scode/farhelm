@@ -681,6 +681,11 @@ impl Supervisor {
                     continue;
                 }
             }
+            // A direct agent's record names an agent host, whose reclaim is
+            // `direct_agents`' own; its session counts as known above.
+            if super::is_agent_launch_record(&path).await {
+                continue;
+            }
             let record = match read_launch_record(&path).await {
                 Ok(Some(record)) => record,
                 Ok(None) => continue,

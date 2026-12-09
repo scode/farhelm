@@ -1,5 +1,5 @@
 +++
-participants = ["crates/farhelm","crates/farhelm/src/agent","crates/farhelm/src/hook","crates/farhelm/src/uninstall","packaging/installer","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/installation","crates/farhelm-supervisor/src/hosts","crates/terminal-host","crates/agent-host","crates/farhelm-terminal-emulator","crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/provisioning","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/store","crates/farhelm-desktop","packaging"]
+participants = ["crates/farhelm","crates/farhelm/src/agent","crates/farhelm/src/hook","crates/farhelm/src/uninstall","packaging/installer","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/installation","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/direct_agent","crates/terminal-host","crates/agent-host","crates/farhelm-terminal-emulator","crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/provisioning","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/store","crates/farhelm-desktop","packaging"]
 parts = ["sessions-restart","durability-and-upgrades","agent-integration","agent-cli-core","terminal-core","harness-goose","harness-pi","harness-omp"]
 +++
 
@@ -80,6 +80,8 @@ state its part of the surface:
 - In the Mac app's side-by-side layout, the forwarder, the Running record and the version claim: R-5AK0E, R-271E8,
   R-XK559 (`crates/farhelm-supervisor/src/installation`), with the layout itself in the Mac bundle layout shared
   contract.
+- A directly integrated agent's checkpoints, which its agent host holds for whichever supervisor adopts it next: R-AE47K
+  and R-HADPJ (`crates/farhelm-supervisor/src/direct_agent`).
 
 The terminal host is the exception that outlives every binary; its protocol, client tag and snapshots are permanent
 surfaces with rules of their own in its CONTRACT: R-66XZH, R-57NB0, R-MAH6H, R-X6EM7, R-AY60M and R-F9ZKP

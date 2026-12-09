@@ -1,0 +1,391 @@
++++
+summary = "Directly integrated agents in the supervisor: the runtime that drives an agent host and speaks the agent's protocol (ACP for Antigravity (ACP)), status derivation, checkpoints readable forever, write-ahead delivery of what the user does, the bounded transcript, pending permission requests across reconnects, viewers served a snapshot and live events, prompts delivered by other agents; and the lifecycle side: re-adoption across supervisor restarts, Restart, Stop, Delete, protocol capture and the agent-host orphan reclaim."
+depends = ["crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/agent-host"]
+implements = ["direct-agents","environments-credentials","agent-integration","session-status-row","terminal-core","sessions-restart","sessions-lifecycle","sessions-delete","durability-and-upgrades","harness-antigravity","launch-agent-options","session-creation","process-cleanup","notifications-alerts","checkouts"]
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/direct_agent.rs"
+tag = "permanent"
+reason = "module file beside its directory"
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/service/direct_stream.rs"
+tag = "move"
+reason = "direct-agent attachment sender and input side; to src/direct_agent/ once it reaches the supervisor core through a narrow interface (uses super::core::Supervisor and the attachment machinery today), as grid_stream.rs"
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/service/core/direct_agents.rs"
+tag = "permanent"
+reason = "the lifecycle side of direct agents (start, launch record, re-adoption, Restart, Delete's host end, protocol capture, orphan reclaim); a child of service::core because it works on the Supervisor's private state, as host_launch and host_handover do for terminal hosts"
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs"
+tag = "permanent"
+reason = "supervisor-level tests of direct-agent sessions (attach, input, prompt delivery, status); live beside the other service::core tests"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v1/initial.blob"
+tag = "permanent"
+reason = "checkpoint format 1 golden (permanent surface; never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v1/initial.view.json"
+tag = "permanent"
+reason = "checkpoint format 1 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v1/mid-turn.blob"
+tag = "permanent"
+reason = "checkpoint format 1 golden (permanent surface; never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v1/mid-turn.view.json"
+tag = "permanent"
+reason = "checkpoint format 1 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v1/restart-carried.blob"
+tag = "permanent"
+reason = "checkpoint format 1 golden (permanent surface; never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v1/restart-carried.view.json"
+tag = "permanent"
+reason = "checkpoint format 1 golden's expected view (never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v1/restart-plan.blob"
+tag = "permanent"
+reason = "checkpoint format 1 golden (permanent surface; never regenerated)"
+
+[[owns]]
+path = "crates/farhelm-supervisor/tests/fixtures/direct-agent-checkpoint/v1/restart-plan.view.json"
+tag = "permanent"
+reason = "checkpoint format 1 golden's expected view (never regenerated)"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "summary"
+reason = "fourteen rule summaries come to 2.7 KB: R-A6JEC's must carry what its detail adds for R-3XDE5 (nothing new captured, an earlier capture kept, and no Restart of the launch offered while the run's agent can continue no conversation), which a reader of the summaries alone would otherwise miss"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "size"
+reason = "fourteen rules for a runtime other modules consume, whose details state the bounds and exceptions they rely on: status precedence, checkpoint formats and slot, write-ahead delivery, refused requests, and the snapshot's prompt-queue and permission budgets"
++++
+
+# Directly integrated agents in the supervisor
+
+A directly integrated agent (Antigravity (ACP) first) runs in an agent host (`crates/agent-host`), a process of
+Farhelm's own that owns the agent's standard streams. The supervisor's runtime for the session connects to that host,
+speaks the agent's protocol over its stdin and stdout, and turns what the agent does into the direct-agent stream
+(`crates/farhelm-proto/src/direct_agent`). Everything the runtime must remember across its own restarts it stores in the
+host as a checkpoint. Launching, stopping, restarting and deleting such a session are the lifecycle verbs'; this module
+is the runtime they start, the stream it serves, and the direct agent's side of each verb
+(`crates/farhelm-supervisor/src/service/core/direct_agents.rs`).
+
+## Summary
+
+**Status**
+
+- R-N0Z5E: Status comes from the runtime: Waiting on a permission request, Running in a turn or startup, Idle between
+  turns, Exited on the agent's exit, Error once its protocol session could not be opened or kept (a failed start, or
+  R-8SQ2T's closed stdout), also after the exit (a user's Stop while it was still starting is Exited instead: detail);
+  Unknown until the host is adopted.
+- R-KS6WW: `terminal_missing` is set once nothing serves the agent's host or no runtime runs for it.
+- R-8SQ2T: Stdout closing with no exit within five seconds is an Error quoting the last stderr lines; stderr closing is
+  not.
+
+**Checkpoints**
+
+- R-AE47K: Every checkpoint format, a launch's initial one included, stays readable by every later supervisor; each
+  format keeps golden blobs adopted under test.
+- R-HADPJ: A checkpoint this build cannot read leaves the host running and untouched, and the session Unknown.
+- R-PS4ZX: A checkpoint fits the host's 16 MiB slot with room to spare: the transcript, bounded (2 MiB, 8192 events),
+  drops its oldest events first, marking the drop, and is shed first.
+
+**What the user does reaches the agent once**
+
+- R-650Q4: A prompt, permission answer or cancel is checkpointed with its input position before it is sent; a new
+  runtime sends again only what the host never accepted.
+- R-2G0T3: A pending permission request survives viewers leaving and supervisor restarts, and is answered by the option
+  shown (bounds in detail); one lost in an output gap (journal eviction included) is withdrawn.
+
+**The protocol**
+
+- R-A6JEC: Mode, model and effort apply before the first turn; a named conversation continues by resume or load, else
+  the named start or Restart fails and opens no new one; while the session's run advertises neither, it captures nothing
+  new, an earlier capture is kept, and no Restart of that launch is offered (detail).
+- R-GB1W8: An agent update this build does not handle shows once as a dim notice and is never fatal; an unhandled agent
+  request is refused (detail).
+- R-3CZP5: An unrestricted mode latches YOLO for the run; a Guarded launch that cannot be guarded fails before its first
+  turn (detail).
+
+**Viewers and other agents**
+
+- R-ZE9PQ: An attach is served by the runtime: one snapshot, `ReplayComplete`, then live events; one it cannot serve yet
+  is refused before it takes anything over.
+- R-HCKBW: A viewer's input the runtime refuses is shown to that viewer as a warning (past a small backlog of waiting
+  refusals, later ones are dropped: R-1RGP7) and keeps its attachment; a message that is not direct-agent input ends the
+  attachment.
+- R-D4659: A prompt another agent delivers is sent as the agent's next turn, queued behind a running one (up to 16
+  prompts and 128 KiB; a prompt the agent can never take is dropped with a warning, detail); it is refused past that,
+  while the agent waits on the user, has ended, or cannot be read.
+
+## Rules
+
+### R-N0Z5E: Status
+
+The runtime's status takes the precedence terminals' does, with R-BDDCN's exception for its own failure report, so an
+exit keeps the stop annotation and exit code the session's record holds. A runtime whose host answers but cannot be used
+leaves the status Unknown, as an unreadable terminal host does.
+
+Error is the product's Error for a directly integrated agent (R-NDD3T, R-158VX): the run could not open its protocol
+session (a failed start) or lost it (stdout closing with no exit, R-8SQ2T). Its failure report ranks above the agent's
+exit (R-BDDCN), so the session keeps showing Error, with the message naming the cause, after the process ends. A user's
+Stop while the session was still starting, before any failure, is not a failure: the session is Exited with the stop's
+annotation (R-158VX, R-BDDCN). A run that had already failed keeps its Error after a Stop.
+
+A failed start stays failed: an answer the agent gives late to a request the start was waiting on changes nothing, and
+nothing more is sent to the agent.
+
+enforced_by: test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::status_follows_the_session_state,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_failed_run_ignores_a_late_answer_to_its_startup_requests,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_prompt_is_delivered_to_a_direct_agent_and_its_status_is_listed,
+test:crates/farhelm-supervisor/src/service/status.rs::a_direct_agents_failure_report_ranks_below_a_launch_error_and_above_an_exit,
+test:crates/farhelm-supervisor/src/service/status.rs::a_stop_during_a_direct_agents_startup_is_exited_not_its_early_end_error,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_early_end_is_flagged_whatever_stderr_it_quotes
+
+### R-KS6WW: `terminal_missing`
+
+A host that answers but cannot be read may recover, so it keeps the flag clear (R-NMG3V). An exited agent's host still
+holds its transcript, which stays viewable (R-0HQSX).
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_prompt_is_delivered_to_a_direct_agent_and_its_status_is_listed,
+review
+
+### R-8SQ2T: A dead protocol stream
+
+The Error quotes an excerpt of stderr: its last few nonblank lines, at most 500 bytes, as for a terminal agent that
+never started (R-XSS0B). A process closes its stdout as it ends, before its host has reaped it, so the stream closing is
+an error only when no exit follows within five seconds; an exit within them (a Stop's signal, say) is an ordinary exit.
+While the protocol is starting, stderr lines also show as checkout-preparation notices, so a login shell's or managed
+checkout's output is visible as it happens.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_closed_protocol_stream_is_an_error_with_an_excerpt,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::status_follows_the_session_state,
+test:crates/farhelm/tests/e2e/direct_agents.rs::stop_leaves_the_final_transcript_viewable,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::stderr_is_shown_while_starting_and_excerpted_on_failure
+
+### R-AE47K: Checkpoints are read for good
+
+A running agent host outlives releases and holds only its latest checkpoint, so whichever supervisor adopts it next must
+read what an older one wrote. A checkpoint starts with a magic and a format number; a format's frozen fields are never
+renamed, retyped or removed, and a change that cannot keep that is a new format number with the old one still read. The
+golden blobs are adopted by a real runtime against a real host, not only decoded, and are never regenerated: a new
+format adds its own beside them.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::format_one_blobs_match_the_golden_fixtures,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::golden_checkpoints_are_adopted
+
+### R-HADPJ: An unreadable checkpoint is left alone
+
+A newer supervisor may have written it, and the agent is still working for that supervisor's user. The session shows
+Unknown (R-N0Z5E); the runtime sends the host no input, writes no checkpoint over it and never shuts it down, until a
+supervisor that can read the checkpoint adopts the host. Restored blobs are untrusted (R-N3SAM, R-VTYRT, R-4QTDA): a
+malformed, truncated or hostile blob is refused without a panic, and an event inside it that this build cannot read
+becomes one notice while the rest are kept.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::an_unreadable_checkpoint_leaves_the_host_alone,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::malformed_blobs_are_unreadable,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::corrupted_and_truncated_blobs_never_panic,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::a_hostile_driver_state_is_refused,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::unreadable_events_become_one_notice_and_the_rest_are_kept
+
+### R-PS4ZX: Compact checkpoints
+
+The host refuses a checkpoint over 16 MiB, and a refused checkpoint would stall write-ahead delivery (R-650Q4), so the
+budget (12 MiB) stays well below that. A checkpoint that would exceed its budget is a bug, never a reason to stop
+checkpointing: the oldest transcript, which is only display history, is shed until it fits, ahead of the state the
+agent's protocol needs. A single event is cut to fit its own bound.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::an_oversized_body_sheds_its_oldest_transcript,
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::the_transcript_drops_its_oldest_events_past_its_budget,
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::oversized_events_are_split_or_cut_to_fit
+
+### R-650Q4: Write-ahead delivery
+
+A message lost to a broken stdin is shown as a notice. Nothing is resent on a guess (the R-PXT0D spirit). Each recorded
+message carries where its bytes start in the host's input stream. A new runtime settles the record against the positions
+the host reports: a message wholly written is done; one the host never accepted is sent again; one the host accepted but
+has not yet written is waited on, not sent again, unless the agent's stdin has closed, which loses it with a notice. An
+orderly supervisor stop leaves the host running with its unwritten input (R-4TAK1); a host's own shutdown, at Delete or
+Restart, drops it. A runtime replaced after a lost connection is rebuilt from the stored checkpoint, so what the user
+did that no accepted checkpoint holds yet (a message, or a prompt queued behind a turn) may be gone: each such one is a
+warning to send it again if the agent did not act on it.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::reconciliation_settles_each_message_against_the_hosts_positions,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_replacement_learns_what_no_accepted_checkpoint_holds
+
+### R-2G0T3: Permission requests across reconnects
+
+Replay feeds every byte the host kept after the checkpoint through the protocol driver, so a permission request the
+host's journal retained is pending again after a restart. When the journal evicted output the checkpoint had not yet
+covered, the runtime knows it has a gap: a request it held may have been answered or withdrawn inside it, so it is
+withdrawn with a notice. A gap also makes the turn in progress uncertain: a cancel then ends it locally rather than
+waiting on an agent whose turn may have ended inside the gap.
+
+Every snapshot lists the pending requests whole beside the queued prompts (R-D4659), within the stream's bound
+(R-7KWMV), so the runtime holds at most 8 requests and 256 KiB of them, measured as the snapshot encodes them; one past
+either is answered cancelled at once, with a warning.
+
+enforced_by: test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_pending_permission_survives_readoption,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restored_driver_answers_the_request_the_saved_one_held,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::cancelling_answers_pending_requests_and_a_gap_makes_the_turn_cancellable_locally,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_pending_permission_survives_a_viewer_disconnect,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_pending_permission_survives_a_supervisor_restart,
+test:crates/farhelm/tests/e2e/direct_agents.rs::an_output_gap_while_no_supervisor_reads_is_recovered,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::pending_permission_requests_have_a_byte_budget,
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::the_largest_session_state_still_fits_a_snapshot
+
+### R-A6JEC: Launch settings and conversations
+
+The initial prompt is the protocol's first turn, never an argument. Antigravity (ACP) gets the Farhelm instructions
+through its system-prompt extension unless agent instructions are off (R-035YF, R-2353K).
+
+A launch that names a conversation, a named start (`--conversation`, R-JE2Q9) or a Restart, continues it by
+`session/resume` when the agent advertises that, and otherwise, or when the resume fails, by `session/load`. When
+neither is advertised, or the one tried last fails, the conversation cannot be continued. Neither launch then opens a
+new conversation in its place: a named start asks for that conversation (R-JE2Q9), and Restart always preserves it
+(R-75ND8, R-3XDE5). The run ends as a failed start (R-N0Z5E) whose error names the conversation, says why it could not
+be continued and that Replace starts the session over (a named start's, also that its initial prompt was not sent, when
+it had one); the session list keeps showing that error after the agent's process ends. A carried transcript stays, a
+failed load's included, and so does one whose load never finishes because the agent ends or its output is lost. A resume
+or load that fails may pass on another try, so the session's captured conversation is untouched and Restart stays
+offered, as after R-816JY's read failure.
+
+The runtime reports the conversation it opened for capture (R-K32D7) only when the agent's `initialize` advertised
+resume or load, so an agent that can continue no conversation is never captured (R-3XDE5). A capture an earlier run made
+stays until a run reports another, even when a run's agent advertises neither, so the session keeps its conversation.
+While the session's current run is known to advertise neither, Restart is not offered: every Restart of the same launch,
+a named one included, runs as a Restart and would fail the same way. The session list shows it unavailable, and a plain
+Restart, and a Restart with the same launch, named or not, are refused before anything stops, naming the kept
+conversation if there is one. The way back is a Restart with a launch whose agent can continue, naming that
+conversation, whose ID the refusal gives (and the failed Restart's error, unless that Restart named another): it
+continues the conversation (R-2S4A6, R-RG0ME). Replace starts the session over. A Restart with another launch that names
+no conversation resumes the kept capture too; that is the helm API's form, since the app asks for the conversation while
+the offer is not `resume` (R-0B625). The run's checkpoint saves that its agent advertised neither, so a starting
+supervisor knows it again once it adopts the run's host. Until then the session list offers Restart on the kept capture,
+though a Restart is refused while the host cannot be read (`INTERNALS.md`, R-BQ832); once that host is gone, a Restart
+of the same launch runs and fails again as above.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::launch_settings_apply_one_at_a_time_before_the_initial_prompt,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::no_instructions_means_no_meta,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_named_start_continues_by_resume_or_load_and_fails_when_it_cannot,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restart_whose_agent_cannot_continue_opens_no_conversation_and_fails,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_restart_whose_resume_and_load_fail_opens_no_conversation_and_fails,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_agent_that_cannot_continue_a_conversation_reports_none_for_capture,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_load_cut_short_gives_the_carried_transcript_back,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_pending_load_saves_the_resume_reason_only_when_there_is_one,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_agent_that_advertises_neither_way_continues_no_conversation,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_restart_that_cannot_continue_keeps_its_carried_transcript,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_failed_restarts_error_outlives_its_agents_exit,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_load_cut_short_keeps_the_carried_transcript,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_agent_that_can_continue_nothing_withdraws_restart_and_keeps_the_capture,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_restart_whose_agent_cannot_continue_fails_and_withdraws_restart,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::the_continues_none_refusal_names_the_kept_conversation,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::an_initial_prompt_sent_at_opening_starts_its_turn_now
+
+### R-GB1W8: Unknown updates and requests
+
+Output on the protocol stream that is not a protocol message is noticed a few times and otherwise skipped. A request
+whose id is too long, or not a string or number, is dropped with a warning and no reply, which would copy it (R-PS4ZX);
+a permission request with an overlong option id or kind is answered cancelled, with a notice.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::updates_map_onto_the_stream_and_unknown_ones_show_once,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::noise_is_noticed_a_few_times_and_unknown_requests_are_refused,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::requests_with_unbounded_ids_are_refused
+
+### R-3CZP5: The YOLO latch and Guarded
+
+The latch fires whether the agent or the user changed the mode (R-X3YRS), and holds for the rest of the run, a switch
+back included (R-P951M). The checkpoint saves it, and adopting the host again keeps it as saved: after a lost
+connection, and in the runtime a refused Restart reopens. Only a supervisor restart may clear it, until a new definite
+sample: the starting supervisor's first adoption of the host keeps it as saved only when the mode the checkpoint records
+as current is one of the agent's modes and unrestricted, and clears it otherwise (that mode asks, or none is recorded
+that the agent lists, so there is no definite sample). A reconnect before the host has stored a checkpoint that
+supervisor took clears it again the same way, so the cleared latch does not come back. A restart never sets a latch the
+run did not, since the run latches only on a switch, never on the mode its agent opened in. A later switch latches as
+usual once the agent's modes are known (a checkpoint whose meta this build cannot read leaves none until the agent's
+next session/new, load or resume reply lists them). A Restart's run starts with no latch.
+
+Guarded (R-QJB3P) is the agent's own asking mode (Antigravity (ACP): `auto`, else `default`), applied before anything
+else. When it cannot be applied, because the agent offers no such mode or refuses the switch, and the agent is not
+already in one, the run never goes on unguarded: it ends as a failed start (R-N0Z5E) before its first turn, with an
+error naming the mode the agent runs in and saying that a YOLO launch runs it in that mode. The initial prompt is never
+sent (R-JE2Q9), nor the launch's model and effort; every later prompt, permission answer and mode or setting change is
+refused, and a permission request the agent makes is answered cancelled, so nothing the user does reaches the agent. A
+Restart of a Guarded session is held to the same. No latch is set, since the agent never works in that run. The agent's
+process stays, idle, with its host and transcript, until Stop, Restart, Replace or Delete ends it, as after any failed
+start.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::switching_to_an_unrestricted_mode_latches_yolo,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_supervisor_restart_can_only_clear_the_yolo_latch,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::the_yolo_latch_survives_a_lost_connection_and_a_supervisor_restart_clears_it,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::a_guarded_launch_that_cannot_be_guarded_fails_before_its_first_turn,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_direct_agent_s_yolo_latch_is_the_listing_s_yolo_marker
+
+### R-ZE9PQ: Serving viewers
+
+The snapshot and the live events after it are taken together, so nothing falls between them. A viewer that falls more
+than the runtime's backlog behind, whose runtime re-adopts its host, or whose transcript a `session/load` replay
+replaces, is detached and attaches again for a fresh snapshot. An attach to a session whose agent host has ended, or
+that no runtime here drives, is refused as not found, with the way out, like an attach to a missing terminal; one the
+runtime cannot serve yet is refused as unavailable, to retry. The agent exiting ends no attachment. Takeover, pause and
+stall work as for a terminal's attachment (R-CQ5K5).
+
+The snapshot (R-6A50T) must fit the stream's bound (R-7KWMV) with room for recent transcript. When the state would take
+more than half the output bound, the commands, configuration choices other than the current ones, the plan's tail, modes
+other than the current one and the configuration options' tail give way, in that order; pending requests and held
+prompts never do.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_viewer_attaches_a_direct_agent_and_drives_it,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_attach_without_a_runtime_or_with_the_wrong_stream_is_refused,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::closing_the_runtime_ends_its_viewers,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_transcript_replay_ends_the_viewers_attached_before_it,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_viewer_attached_before_a_load_replay_attaches_again,
+test:crates/farhelm-supervisor/src/direct_agent/transcript.rs::the_largest_session_state_still_fits_a_snapshot
+
+### R-HCKBW: Viewer input
+
+The ownership check and the delivery happen under one hold of the attachments lock, so a viewer displaced by a takeover
+cannot answer the winner's permission request.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refused_input_is_shown_and_a_malformed_one_detaches
+
+### R-D4659: Prompts from other agents
+
+Such a prompt is a `PromptDelivery::Direct`. The agent's own composer would queue a prompt typed during a turn, and the
+runtime does the same, up to 16 prompts and 128 KiB, so the snapshot listing them (R-6A50T) fits the stream's bound; a
+prompt past either is refused, and one the agent can never take (it ended, or its session never opened) is dropped with
+a warning. This queue is the one exception to R-E4NJS's "no queue", which covers prompts typed into a terminal. Delivery
+holds the session's lifecycle claim (R-5AZYG) and, as R-E4NJS says, has no receipt store or idempotency key, so a retry
+is a new prompt.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_prompt_is_delivered_to_a_direct_agent_and_its_status_is_listed,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::prompts_queue_behind_the_running_turn,
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::the_prompt_queue_has_a_byte_budget,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_prompt_held_behind_a_turn_is_in_the_snapshot_until_it_is_sent,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_prompt_held_while_starting_is_dropped_with_a_warning_when_the_session_fails

@@ -204,6 +204,10 @@ fn missing_terminal_message(
             "session {id} has no terminal on this host: it ran in an old terminal, which an \
              update of Farhelm ended; {way_out}, in a new terminal"
         ),
+        (_, TerminalKind::AgentHost) => format!(
+            "session {id}'s agent host is not on this host: it has ended, never started, or \
+             could not be reached; {way_out}, in a new agent host"
+        ),
     }
 }
 
@@ -271,6 +275,22 @@ async fn agent_terminal(
         .ok()
         .flatten()
         .map_or(TerminalKind::Host, |row| row.terminal_kind);
+    Err(missing_terminal(entry, kind))
+}
+
+/// The refusal for an attach to a directly integrated agent whose agent host
+/// is gone, or that no runtime in this supervisor drives: `NotFound`, with
+/// the way out, as for a terminal session with no terminal. Not the
+/// retryable `Unavailable` a host that is still connecting or cannot be read
+/// gets, since retrying cannot bring back a host that has ended.
+pub(super) fn missing_agent_host(entry: &SessionEntry) -> RequestError {
+    missing_terminal(entry, TerminalKind::AgentHost)
+}
+
+/// `NotFound` for session `entry`'s missing agent terminal or agent host of
+/// `kind`, worded by its outcome and restart offer
+/// ([`missing_terminal_message`]).
+fn missing_terminal(entry: &SessionEntry, kind: TerminalKind) -> RequestError {
     // Two per-entry mutexes, taken one after the other and never nested:
     // each hold is a read of one small value, which is the rule that makes
     // blocking mutexes safe inside async code here (see `RunCells::outcome`).
@@ -283,17 +303,15 @@ async fn agent_terminal(
     // The same derivation the restart path uses for the offer it reports on
     // the wire, so the refusal never promises a resume the restart would not
     // perform.
+    let continues_none = super::status::continues_no_conversation(entry);
     let offer = {
         let capture = entry.run.capture.lock().expect("capture mutex poisoned");
-        entry.snapshot.restart_offer(
-            capture.committed_conversation(),
-            capture.committed_ownership_version().unwrap_or(0),
-        )
+        super::status::entry_restart_offer(entry, continues_none, &capture)
     };
-    Err(RequestError::new(
+    RequestError::new(
         ErrorKind::NotFound,
         missing_terminal_message(&entry.info.id, &outcome, offer, kind),
-    ))
+    )
 }
 
 /// What one connection remembers about a data channel it has attached:
@@ -427,7 +445,8 @@ pub(crate) struct ActiveAttach {
     /// in which a session claims an owner that holds nothing.
     pub(crate) lease: String,
     pub(crate) notify: mpsc::Sender<Frame>,
-    /// The output task (`super::grid_stream::GridSender`). Teardown asks it
+    /// The output task (`super::grid_stream::GridSender`, or a direct
+    /// agent's `super::direct_stream::DirectSender`). Teardown asks it
     /// to stop through `forwarder_shutdown`, then joins it; it holds no
     /// external process, so it stops at once.
     pub(crate) forwarder: tokio::task::JoinHandle<()>,
@@ -453,11 +472,21 @@ pub(crate) struct ActiveAttach {
     /// `PauseOutput` must NOT overwrite the stored start (see
     /// `set_attachment_paused`), for the same reason.
     pub(crate) pause: watch::Sender<Option<tokio::time::Instant>>,
-    /// The attachment's input side (`super::grid_stream`, "Input"): it
-    /// encodes each grid input message and owns the pump that writes the
-    /// bytes to the host. Dropped with the attachment on every teardown
-    /// path, which stops the pump.
-    pub(crate) input: super::grid_stream::HostAttach,
+    /// The attachment's input side, as its stream kind takes input.
+    /// Dropped with the attachment on every teardown path.
+    pub(crate) input: AttachInput,
+}
+
+/// An attachment's input side: what the connection's data-frame arm hands
+/// each frame to, under the attachments lock.
+pub(crate) enum AttachInput {
+    /// A terminal's (`super::grid_stream`, "Input"): it encodes each grid
+    /// input message and owns the pump that writes the bytes to the host;
+    /// dropping it stops the pump.
+    Grid(super::grid_stream::HostAttach),
+    /// A directly integrated agent's (`super::direct_stream`, "Input"): it
+    /// hands each message to the session's runtime.
+    Direct(super::direct_stream::DirectInput),
 }
 
 impl ActiveAttach {

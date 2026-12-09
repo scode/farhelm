@@ -52,6 +52,19 @@ pub use host_restart::{HostRestartFault, HostRestartStage};
 mod host_reclaim;
 pub use host_reclaim::ORPHAN_RECLAIM_BUDGET;
 
+/// Directly integrated agents' sessions: starting their agent hosts, the
+/// runtime each running one holds, ending them, their Restart and the
+/// orphan reclaim of agent hosts (see its own docs).
+mod direct_agents;
+/// For Delete's tests (`service::teardown`), which plant an agent host's
+/// launch record beside a session to prove Delete settles it.
+#[cfg(test)]
+pub(crate) use direct_agents::AgentLaunchRecord;
+use direct_agents::{DirectStart, LaunchedHost};
+pub(crate) use direct_agents::{
+    direct_agent_running, is_agent_launch_record, runs_direct, unreadable_direct_stop_refusal,
+};
+
 /// Ending the old terminals at startup: the private tmux server earlier
 /// releases ran sessions in, and what ran in it (see its own docs).
 mod old_terminals;
@@ -848,6 +861,13 @@ fault_hooks! {
     /// its signals, a process table that cannot be read), so a test can show
     /// what the reap does with such a tab. `None` in production.
     tab_host_end_fault: Arc<dyn Fn() -> Result<(), String> + Send + Sync>,
+    /// Called by `Supervisor::end_agent_host` once it has accepted an agent
+    /// host's tag, in place of asking that host to shut down when it
+    /// returns an error. The error stands for a host that did not confirm
+    /// its shutdown, so a test can show what a Restart's settle says about
+    /// a host of this session it could not end; the host is left running.
+    /// `None` in production.
+    agent_host_shutdown_fault: Arc<dyn Fn() -> Result<(), String> + Send + Sync>,
     /// See [`TabCloseSweepFault`]. `None` in production.
     tab_close_sweep_fault: TabCloseSweepFault,
     /// See [`HostRestartFault`]. `None` in production.
@@ -1883,7 +1903,22 @@ pub(crate) fn validate_named_start(
     )?;
     crate::agent_kind::ensure_executable_argv("named conversation start", &named.argv)?;
     crate::agent_kind::ensure_no_cwd_program("named conversation start", &named.argv)?;
-    SessionLaunch::validate_start_argv("named conversation start", &named.argv)?;
+    if launch.resumable_without_cli_template() {
+        // A directly integrated agent's conversation reaches it over its
+        // protocol, never on the command line, so its named start runs the
+        // launch's own start command, which has no Farhelm argument slot
+        // (R-K2W85). Anything else would be argv nothing validated as a
+        // start of this launch.
+        if named.argv != launch.start_argv()? {
+            return Err(
+                "a directly integrated agent's named conversation start runs its launch's own \
+                 start command"
+                    .into(),
+            );
+        }
+    } else {
+        SessionLaunch::validate_start_argv("named conversation start", &named.argv)?;
+    }
     let bytes = serde_json::to_vec(named)
         .expect("named start serializes")
         .len();
@@ -1892,6 +1927,21 @@ pub(crate) fn validate_named_start(
     {
         return Err("named conversation start exceeds the launch request bound".into());
     }
+    Ok(())
+}
+
+/// Refuse a named Restart with of `launch` unless the launch can open a
+/// conversation it is given: through its resume command, or, for a directly
+/// integrated agent, over the agent's own protocol, which needs no resume
+/// command (R-CWSC0, R-RG0ME). Without either, the named conversation would
+/// have nowhere to go.
+fn ensure_named_restart_resumes(launch: &SessionLaunch) -> anyhow::Result<()> {
+    let resumes = launch.resumable_without_cli_template()
+        || launch
+            .resume_argv()
+            .map_err(|message| RequestError::new(ErrorKind::InvalidRequest, message))?
+            .is_some();
+    anyhow::ensure!(resumes, "this agent launch has no resume command");
     Ok(())
 }
 
@@ -2273,6 +2323,52 @@ struct SessionIdentity {
 /// the session.
 const HOST_PROMPT_DELIVERY_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// Deliver an agent-requested prompt to a directly integrated agent
+/// (`PromptDelivery::Direct`, R-ZD519): the session's runtime sends it as
+/// the agent's next turn, or queues it behind the running one, as the
+/// agent's own composer would.
+///
+/// The same refusals as typed delivery, read from the runtime rather than
+/// a screen: no runtime (the agent is not running here), a pending
+/// permission request (the agent waits on the user, and a prompt must not
+/// slip past that question), or an agent that has ended. A refusal from the
+/// runtime itself (the host reconnecting, a full queue) is a conflict the
+/// asking agent may retry.
+fn prompt_direct_agent(entry: &SessionEntry, prompt: &str) -> anyhow::Result<()> {
+    let handle = entry
+        .direct
+        .as_ref()
+        .ok_or_else(|| RequestError::new(ErrorKind::Conflict, "the target agent is not running"))?;
+    match handle.status().session_status() {
+        SessionStatus::Running | SessionStatus::Idle => {}
+        SessionStatus::Waiting => {
+            return Err(RequestError::new(
+                ErrorKind::Conflict,
+                "cannot send a prompt while the target agent is waiting on a question or approval",
+            )
+            .into());
+        }
+        SessionStatus::Exited { .. } | SessionStatus::Error { .. } | SessionStatus::Interrupted => {
+            return Err(
+                RequestError::new(ErrorKind::Conflict, "the target agent is not running").into(),
+            );
+        }
+        SessionStatus::Unknown => {
+            return Err(RequestError::new(
+                ErrorKind::Conflict,
+                "cannot send a prompt while the target agent's status is unknown",
+            )
+            .into());
+        }
+    }
+    handle
+        .input(farhelm_proto::direct_agent::DirectAgentInput::SendPrompt {
+            text: prompt.to_string(),
+            attachments: Vec::new(),
+        })
+        .map_err(|reason| RequestError::new(ErrorKind::Conflict, reason).into())
+}
+
 /// Type a prompt into a host terminal: the bracketed `paste`, then the
 /// harness's `submit` keys.
 ///
@@ -2422,6 +2518,9 @@ struct LaunchRequest {
     extra_instructions: Option<String>,
     /// Named creates use resume-phase hook policy without storing their selector.
     named: bool,
+    /// The named start's conversation, for a direct agent, whose protocol
+    /// opens it (R-A6JEC): a terminal agent's named start is its argv.
+    named_conversation: Option<String>,
     /// Direct organizational parentage, persisted verbatim with the child.
     parent: Option<String>,
     /// Which destination this create was validated against (Design C's
@@ -3335,6 +3434,7 @@ fn renamed_entry(entry: &SessionEntry, title: String) -> Arc<SessionEntry> {
     Arc::new(SessionEntry {
         info,
         terminal: entry.terminal.clone(),
+        direct: entry.direct.clone(),
         run: entry.run.clone(),
         session: entry.session.clone(),
         snapshot: entry.snapshot.clone(),
@@ -3409,6 +3509,32 @@ fn relaunched_entry(
     outcome: LastOutcome,
     launch_boot_ended: bool,
 ) -> Arc<SessionEntry> {
+    relaunched_entry_with(
+        entry,
+        info,
+        terminal,
+        None,
+        generation,
+        scope,
+        outcome,
+        launch_boot_ended,
+    )
+}
+
+/// [`relaunched_entry`] with the new generation's direct agent runtime,
+/// for a directly integrated agent's Restart (`direct_agents`), whose
+/// entry holds a runtime instead of a terminal.
+#[allow(clippy::too_many_arguments)]
+fn relaunched_entry_with(
+    entry: &SessionEntry,
+    info: SessionInfo,
+    terminal: Option<HostTerminal>,
+    direct: Option<crate::direct_agent::DirectAgentHandle>,
+    generation: i64,
+    scope: Option<String>,
+    outcome: LastOutcome,
+    launch_boot_ended: bool,
+) -> Arc<SessionEntry> {
     let capture = entry
         .run
         .capture
@@ -3419,6 +3545,7 @@ fn relaunched_entry(
     Arc::new(SessionEntry {
         info,
         terminal,
+        direct,
         run: RunCells {
             launch_boot_ended,
             launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -3598,22 +3725,6 @@ pub(super) fn require_active_launch(launch: &SessionLaunch) -> Result<(), Reques
     Ok(())
 }
 
-/// Refuse to run a launch whose agent streams as a direct agent
-/// ([`farhelm_proto::StreamKind::DirectAgent`]): this supervisor has no
-/// protocol driver, so it would start a program whose standard streams
-/// nobody reads. Checked on every create and Restart, before anything is
-/// reserved, stopped or spawned. The refusal is `InvalidRequest` with one
-/// fixed message, so the helm and CLI can show it as it is.
-fn require_supported_stream(launch: &SessionLaunch) -> Result<(), RequestError> {
-    match launch.agent_kind().stream_kind() {
-        farhelm_proto::StreamKind::Grid => Ok(()),
-        farhelm_proto::StreamKind::DirectAgent => Err(RequestError::new(
-            ErrorKind::InvalidRequest,
-            crate::agent_kind::DIRECT_AGENTS_UNSUPPORTED,
-        )),
-    }
-}
-
 /// Hold Restart with's replacement launch to create's input checks, before
 /// the session is looked up or anything is stopped (R-VE4WN: the
 /// replacement launch is validated exactly as create validates it, before
@@ -3628,7 +3739,6 @@ fn require_supported_stream(launch: &SessionLaunch) -> Result<(), RequestError> 
 fn validate_restart_with(launch: &SessionLaunch) -> Result<(), RequestError> {
     let invalid = |message: String| RequestError::new(ErrorKind::InvalidRequest, message);
     require_active_launch(launch)?;
-    require_supported_stream(launch)?;
     // Create's byte bound, applied to the one field Restart with changes:
     // the launch is stored on success and echoed in every listing, which
     // is the reply growth `CREATE_FIELD_CAP` exists to keep bounded.
@@ -3692,51 +3802,6 @@ mod container_restart_validation_tests {
             super::validate_restart_with(&launch).expect_err("container restart must refuse");
         assert!(error.to_string().contains("retired"));
     }
-
-    /// Why: until this supervisor has a protocol driver, starting a directly integrated agent would run `agy acp`
-    /// with nobody reading its standard streams: a session that looks alive and can never be used. The protocol
-    /// already lets a helm ask for one, so the supervisor must refuse it itself.
-    ///
-    /// Specified: a valid Antigravity (ACP) launch is refused by the stream check every create and Restart runs,
-    /// with `InvalidRequest` and the fixed "cannot run directly integrated agents yet" wording, and Restart with
-    /// refuses it before reading any session; a terminal agent's launch passes the same check.
-    #[test]
-    fn a_direct_agent_launch_is_refused_until_the_supervisor_can_run_it() {
-        let launch = |harness, start: &[&str]| farhelm_proto::SessionLaunch::Agent {
-            custom_reporting: None,
-            selection: farhelm_proto::LaunchSelection {
-                custom_agent: None,
-                harness,
-                model: None,
-                effort: None,
-                permissions: None,
-                permission_flags: None,
-                wrapper_prefix: None,
-                workspace_trust: None,
-                container: None,
-            },
-            start: start.iter().map(|word| (*word).to_string()).collect(),
-            resume: None,
-        };
-        let direct = launch(
-            farhelm_proto::LaunchHarness::AntigravityAcp,
-            &["agy", "acp"],
-        );
-        direct
-            .validate_new()
-            .expect("the launch itself is well formed");
-        let error = super::require_supported_stream(&direct).expect_err("no direct runtime yet");
-        assert_eq!(error.kind, super::ErrorKind::InvalidRequest);
-        assert_eq!(error.message, crate::agent_kind::DIRECT_AGENTS_UNSUPPORTED);
-        let error = super::validate_restart_with(&direct).expect_err("Restart with refuses too");
-        assert_eq!(error.message, crate::agent_kind::DIRECT_AGENTS_UNSUPPORTED);
-
-        let terminal = launch(
-            farhelm_proto::LaunchHarness::Claude,
-            &["agent", "{farhelm_args}"],
-        );
-        super::require_supported_stream(&terminal).expect("a terminal agent streams a grid");
-    }
 }
 
 /// Why `replacement` cannot be this session's Restart with, or `None` when
@@ -3765,12 +3830,19 @@ fn restart_with_refusal(stored: &SessionLaunch, replacement: &SessionLaunch) -> 
             "Restart with keeps the agent type; use Replace with to change it".to_string(),
         );
     }
-    if !replacement.has_resume() {
-        return Some(
-            "Restart with resumes the session's conversation, so the launch needs a resume \
-             command"
-                .to_string(),
-        );
+    // A directly integrated agent resumes over its protocol, so its launch
+    // has no resume command to require (R-CWSC0).
+    match replacement.agent_kind().stream_kind() {
+        farhelm_proto::StreamKind::DirectAgent => {}
+        farhelm_proto::StreamKind::Grid => {
+            if !replacement.has_resume() {
+                return Some(
+                    "Restart with resumes the session's conversation, so the launch needs a \
+                     resume command"
+                        .to_string(),
+                );
+            }
+        }
     }
     None
 }
@@ -3896,8 +3968,9 @@ struct PreparedLaunch {
 /// A create's agent started in its terminal host: what `launch_reserved`
 /// confirms and publishes.
 struct StartedLaunch {
-    /// The terminal the agent runs in, which the published entry holds.
-    terminal: HostTerminal,
+    /// The host the agent runs in, which the published entry holds: a
+    /// terminal host, or a direct agent's agent host and runtime.
+    terminal: LaunchedHost,
     /// The files this launch owns (see [`SpawnedInHost`]).
     artifacts: LaunchArtifacts,
     /// See [`SpawnedInHost::hooked`].
@@ -3923,11 +3996,6 @@ enum FailedStart {
         error: anyhow::Error,
         left: Option<String>,
     },
-}
-
-/// How a terminal reads in an error about ending it.
-fn terminal_description(terminal: &HostTerminal) -> String {
-    format!("the terminal host at {}", terminal.socket().display())
 }
 
 /// Expand a `~`-prefixed working directory against the SUPERVISOR's home
@@ -4378,6 +4446,11 @@ async fn sweep_running_version_temp_files(state_dir: &Path) {
 pub(crate) struct SessionEntry {
     pub(crate) info: SessionInfo,
     pub(crate) terminal: Option<HostTerminal>,
+    /// A directly integrated agent's runtime (`crate::direct_agent`): the
+    /// session's main surface when its kind streams as a direct agent, in
+    /// place of `terminal`, which such a session never has. Belongs to the
+    /// run like `terminal`: a rename shares it, a relaunch replaces it.
+    pub(crate) direct: Option<crate::direct_agent::DirectAgentHandle>,
     /// This run's mutable cells: shared by a rename, replaced by a relaunch
     /// ([`RunCells`]).
     pub(crate) run: RunCells,
@@ -5512,7 +5585,10 @@ pub struct Supervisor {
 /// supervisor: reload publishes those rows as `Interrupted` or `Exited` with no
 /// terminal. Surviving tabs are independent; Delete must still discover them.
 pub(crate) fn terminal_less_launch_may_be_live(entry: &SessionEntry) -> bool {
+    // A direct agent's runtime is its session's handle on the agent, as a
+    // terminal is a terminal agent's.
     entry.terminal.is_none()
+        && entry.direct.is_none()
         && matches!(
             *entry.run.outcome.lock().expect("outcome mutex poisoned"),
             LastOutcome::Launching
@@ -6449,6 +6525,7 @@ impl Supervisor {
                 no_spawns: None,
                 gone: Arc::clone(&gone_hosts),
                 tabs: HashMap::new(),
+                direct: HashMap::new(),
             },
             &old_terminals,
         )
@@ -6665,7 +6742,7 @@ impl Supervisor {
         store: &SessionStore,
         seams: &SupervisorSeams,
         may_write: bool,
-        hosts: HostDiscovery,
+        mut hosts: HostDiscovery,
         old: &OldTerminals,
     ) -> anyhow::Result<(HashMap<String, Arc<SessionEntry>>, bool)> {
         // Startup-exclusive archive reconciliation (Design E): this runs
@@ -6905,6 +6982,12 @@ impl Supervisor {
         // The spawn lock, kept for ending superseded hosts after the commit
         // below (`host_handover::end_superseded_hosts`).
         let no_spawns = hosts.no_spawns.clone();
+        // Direct agents' runtimes: kept from an earlier reload, or started
+        // below for an `agent_host` row once the state directory is ours
+        // (a runtime connects, which would take the host over from the
+        // supervisor that owns it).
+        let owns_state_dir = hosts.owns_state_dir;
+        let mut held_direct = std::mem::take(&mut hosts.direct);
         let (mut row_hosts, earlier_hosts) =
             host_handover::attribute_host_rows(state_dir, hosts, &rows).await;
         // And every session's tabs in terminal hosts, whatever its agent's
@@ -6951,6 +7034,10 @@ impl Supervisor {
                 // (the docs' "Old terminals"): there is nothing to find, and
                 // its recorded address is never looked up.
                 TerminalKind::Tmux => None,
+                // A direct agent's runtime reads its host and decides its
+                // status itself (`direct_agents`); the reload infers
+                // nothing for it, and the observer records its exit.
+                TerminalKind::AgentHost => None,
                 // Every host row has an answer; a missing one would be a bug,
                 // and is taken the way that records nothing.
                 TerminalKind::Host => match row_hosts.remove(&row.id).unwrap_or_else(|| {
@@ -7011,6 +7098,16 @@ impl Supervisor {
                 if let Some(found) = found.or(unattributed) {
                     found_panes.insert(row.id.clone(), found);
                 }
+                continue;
+            }
+
+            // A direct agent's row is classified by nothing below: this
+            // reload has no evidence for it (its runtime only starts once
+            // the supervisor exists), and the sentinel and pane inferences
+            // would read "no terminal found" as an ended launch. The ticker's
+            // observer reads the runtime's evidence instead, launch sentinel
+            // included, once the runtime has adopted the host.
+            if row.terminal_kind == TerminalKind::AgentHost {
                 continue;
             }
 
@@ -7422,6 +7519,41 @@ impl Supervisor {
             } else {
                 sentinel_hits.get(&row.id).cloned()
             };
+            // A direct agent's runtime for a row that recorded its host's
+            // socket: the earlier reload's for this generation, else a new
+            // one when the state directory is ours. A launching row with no
+            // address yet has no confirmed host; Delete and a retried
+            // create settle its launch record.
+            let direct = match row.terminal_kind {
+                TerminalKind::AgentHost => {
+                    let kept = held_direct
+                        .remove(&row.id)
+                        .filter(|(generation, _)| *generation == row.generation)
+                        .map(|(_, handle)| handle);
+                    match (kept, crate::hosts::HostName::parse(&row.terminal_address)) {
+                        (Some(handle), _) => Some(handle),
+                        (None, Some(name)) if owns_state_dir => {
+                            let socket = std::path::absolute(state_dir)
+                                .map(|state| name.socket_in(&crate::hosts::agents_dir(&state)));
+                            match socket {
+                                Ok(socket) => Some(direct_agents::start_reloaded_runtime(
+                                    &row.id,
+                                    row.generation,
+                                    snapshot.kind,
+                                    &socket,
+                                )),
+                                Err(error) => {
+                                    warn!(session = %row.id, %error,
+                                        "could not resolve the state directory to find a direct agent's host");
+                                    None
+                                }
+                            }
+                        }
+                        (None, _) => None,
+                    }
+                }
+                TerminalKind::Tmux | TerminalKind::Host => None,
+            };
             sessions.insert(
                 row.id.clone(),
                 Arc::new(SessionEntry {
@@ -7480,6 +7612,7 @@ impl Supervisor {
                         notifications: Vec::new(),
                     },
                     terminal,
+                    direct,
                     run: RunCells {
                         launch_boot_ended,
                         launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -7671,6 +7804,7 @@ impl Supervisor {
             no_spawns: None,
             gone: GoneHosts::default(),
             tabs: HashMap::new(),
+            direct: HashMap::new(),
         };
         Self::reload_sessions_with_hosts(
             state_dir,
@@ -7989,6 +8123,39 @@ impl Supervisor {
         spec_path: &Path,
         terminal: HostTerminal,
     ) {
+        self.track_pending_pane(
+            session_id,
+            generation,
+            spec_path,
+            PendingPane::Terminal(terminal),
+        );
+    }
+
+    /// [`Self::track_pending_hold`] for a directly integrated agent's launch,
+    /// whose runtime `status` stands in for the terminal (R-PZH2F).
+    pub(super) fn track_pending_direct_hold(
+        &self,
+        session_id: &str,
+        generation: i64,
+        spec_path: &Path,
+        status: tokio::sync::watch::Receiver<crate::direct_agent::DirectStatus>,
+    ) {
+        self.track_pending_pane(
+            session_id,
+            generation,
+            spec_path,
+            PendingPane::Direct(status),
+        );
+    }
+
+    /// Both trackers' shared body.
+    fn track_pending_pane(
+        &self,
+        session_id: &str,
+        generation: i64,
+        spec_path: &Path,
+        pane: PendingPane,
+    ) {
         if self.versioned_program.is_none() {
             return;
         }
@@ -8001,7 +8168,7 @@ impl Supervisor {
             session_id: session_id.to_owned(),
             generation,
             held: crate::session_hold::held_mark_path(spec_path),
-            terminal,
+            pane,
         });
     }
 
@@ -8091,15 +8258,25 @@ impl Supervisor {
     /// publishes a placeholder while leaving its host alive.
     /// A live child settles only with its own mark. An unreadable host waits.
     async fn hold_settled(&self, hold: &PendingHold) -> bool {
+        let tracked = match &hold.pane {
+            PendingPane::Terminal(terminal) => terminal,
+            PendingPane::Direct(status) => {
+                // Settled once marked, or once nothing is left to protect:
+                // the agent exited, its host ended, or its runtime was
+                // closed (a failed start or a Delete).
+                let status = status.borrow().clone();
+                return crate::session_hold::read_mark(&hold.held).is_some()
+                    || status.link == crate::direct_agent::runtime::Link::Closed
+                    || direct_agents::direct_agent_running(&status) == Some(false);
+            }
+        };
         let sessions = self.sessions.lock().await;
         let terminal = sessions
             .get(&hold.session_id)
             .filter(|entry| entry.generation == hold.generation)
             .and_then(|entry| entry.terminal.as_ref())
-            .filter(|terminal| {
-                !terminal.is_placeholder() && terminal.socket() == hold.terminal.socket()
-            })
-            .unwrap_or(&hold.terminal)
+            .filter(|terminal| !terminal.is_placeholder() && terminal.socket() == tracked.socket())
+            .unwrap_or(tracked)
             .clone();
         drop(sessions);
         match terminal.probe() {
@@ -8147,6 +8324,11 @@ impl Supervisor {
                             // reload (`old_terminals`): nothing of an old-kind
                             // row runs any more.
                             TerminalKind::Tmux => false,
+                            // A direct agent's runtime says; without one
+                            // nothing proves the agent ended.
+                            TerminalKind::AgentHost => entry.direct.as_ref().is_none_or(|direct| {
+                                direct_agent_running(&direct.status()) != Some(false)
+                            }),
                             // The host of the row's own launch decides, found
                             // by the socket the row (or, unconfirmed, its
                             // launch record for this generation) names.
@@ -8265,7 +8447,7 @@ impl Supervisor {
         // reload is adopting.
         let adoption = self.host_adoption.lock().await;
         let (sessions, may_record) = {
-            let (adopted, tabs) = {
+            let (adopted, tabs, direct) = {
                 let sessions = self.sessions.lock().await;
                 let adopted = sessions
                     .iter()
@@ -8287,7 +8469,17 @@ impl Supervisor {
                     })
                     .filter(|(_, tabs)| !tabs.is_empty())
                     .collect();
-                (adopted, tabs)
+                // The constructor's direct agents' runtimes, kept the same way.
+                let direct = sessions
+                    .iter()
+                    .filter_map(|(id, entry)| {
+                        entry
+                            .direct
+                            .as_ref()
+                            .map(|direct| (id.clone(), (entry.generation, direct.clone())))
+                    })
+                    .collect();
+                (adopted, tabs, direct)
             };
             Self::reload_sessions_with_hosts(
                 &self.state_dir,
@@ -8301,6 +8493,7 @@ impl Supervisor {
                     no_spawns: Some(Arc::clone(&self.host_scan)),
                     gone: Arc::clone(&self.gone_hosts),
                     tabs,
+                    direct,
                 },
                 &OldTerminals::none(),
             )
@@ -8312,6 +8505,13 @@ impl Supervisor {
             .max()
         {
             self.seed_work_start_allocator(seed);
+        }
+        // The reloads started (or kept) direct agents' runtimes before this
+        // supervisor existed to watch them; their status watches start now.
+        for entry in sessions.values() {
+            if let Some(direct) = &entry.direct {
+                self.watch_direct_status(direct);
+            }
         }
         *self.sessions.lock().await = sessions;
         drop(adoption);
@@ -8336,6 +8536,7 @@ impl Supervisor {
         let reclaim_deadline = tokio::time::Instant::now() + reclaim_budget;
         tokio::join!(
             self.reclaim_orphaned_hosts(reclaim_budget),
+            self.reclaim_orphaned_agent_hosts(reclaim_deadline),
             self.retry_pending_scope_cleanups(reclaim_deadline),
         );
         // Holding the lock proves any existing socket file is a leftover
@@ -9035,7 +9236,6 @@ impl Supervisor {
         // Recovery callers share this gate with direct creates. An accepted
         // old reservation is no longer authority to launch the retired model.
         require_active_launch(&inputs.launch)?;
-        require_supported_stream(&inputs.launch)?;
         // `~` expansion lives at the head of `validate_create`, and its
         // reach is exactly validation's reach: a replay answers from the
         // reservation without expanding anything (expansion reads
@@ -9288,7 +9488,6 @@ impl Supervisor {
     /// spawn bundles alike.
     async fn validate_create(&self, inputs: CreateInputs<'_>) -> anyhow::Result<LaunchRequest> {
         require_active_launch(&inputs.launch)?;
-        require_supported_stream(&inputs.launch)?;
         let CreateInputs {
             setup_persistent_hooks,
             prompt,
@@ -9478,6 +9677,7 @@ impl Supervisor {
             prompt,
             extra_instructions,
             named: named_start.is_some(),
+            named_conversation: named_start.as_ref().map(|named| named.conversation.clone()),
             parent,
             destination,
             cwd: cwd.clone(),
@@ -10141,6 +10341,10 @@ impl Supervisor {
                 // The retry's own, never the interrupted attempt's: nothing stored them.
                 extra_instructions: inputs.extra_instructions,
                 named: inputs.named_start.is_some(),
+                named_conversation: inputs
+                    .named_start
+                    .as_ref()
+                    .map(|named| named.conversation.clone()),
                 parent: row.parent,
                 // Fresh origins recover their original resolution; borrowers
                 // retain the ordinary Existing contract.
@@ -10509,6 +10713,9 @@ impl Supervisor {
         // (`old_terminals`), so nothing of it is left to find.
         match kind {
             Some(TerminalKind::Tmux) => LaunchEvidence::Absent,
+            Some(TerminalKind::AgentHost) => {
+                self.direct_launch_evidence(&reservation.session_id).await
+            }
             Some(TerminalKind::Host) | None => {
                 self.host_launch_evidence(&reservation.session_id).await
             }
@@ -10800,6 +11007,7 @@ impl Supervisor {
             Arc::new(SessionEntry {
                 info: info.clone(),
                 terminal,
+                direct: None,
                 run: RunCells {
                     launch_boot_ended: false,
                     launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -10926,6 +11134,7 @@ impl Supervisor {
             prompt,
             extra_instructions,
             named,
+            named_conversation,
             parent,
             cwd,
             launch_cwd,
@@ -11067,6 +11276,10 @@ impl Supervisor {
                 .await
                 .context("reading the interrupted attempt's terminal kind")?
                 .map_or(TerminalKind::Host, |row| row.terminal_kind),
+            // A direct agent's host is an agent host (R-GYJQN).
+            Reserved::New { .. } | Reserved::Unkeyed(_) if runs_direct(snapshot.kind) => {
+                TerminalKind::AgentHost
+            }
             Reserved::New { .. } | Reserved::Unkeyed(_) => TerminalKind::Host,
         };
         // Sampled HERE, after `scope_selected`'s await — not before it —
@@ -11744,8 +11957,8 @@ impl Supervisor {
         // A create's failures are brought to one shape here: the spec never
         // landed, or the host's start failed and either nothing of it is
         // left or something may be.
-        let started = match self
-            .spawn_agent_in_host(
+        let started = if runs_direct(snapshot.kind) {
+            self.start_direct_create(
                 &id,
                 &session_token,
                 generation,
@@ -11754,69 +11967,95 @@ impl Supervisor {
                 &snapshot,
                 args_mode,
                 &launch_cwd,
-                cols,
-                rows,
                 launch_scope.as_deref(),
                 preparation,
-                initial_prompt,
-                // A create's terminal starts empty; only Restart seeds
-                // a new host with the history it keeps.
-                None,
-                setup_persistent_hooks,
-                extra_instructions.as_deref(),
+                DirectStart {
+                    conversation: named_conversation.clone(),
+                    initial_prompt: prompt.clone(),
+                    extra_instructions: extra_instructions.clone(),
+                    carried: Vec::new(),
+                    // Not a Restart: a named create that cannot continue its
+                    // conversation fails too, only with a create's wording
+                    // (R-A6JEC).
+                    restart: false,
+                },
             )
-            .await
-        {
-            Ok(SpawnedInHost {
-                host,
-                artifacts,
-                hooked,
-                spawning,
-                persistent_hook_setup,
-            }) => Ok(StartedLaunch {
-                terminal: host,
-                artifacts,
-                hooked,
-                persistent_hook_setup,
-                spawning: Some(spawning),
-            }),
-            Err(HostSpawnFailure::Spec(error)) => Err(FailedStart::Spec(error)),
-            // A simulated crash: return as a killed supervisor would,
-            // with no cleanup (`HostStartInterrupt`).
-            #[cfg(any(test, feature = "test-seams"))]
-            Err(HostSpawnFailure::Interrupted(error)) => return Err(error),
-            Err(HostSpawnFailure::Host {
-                artifacts,
-                error,
-                left,
-            }) => {
-                // The spawn already said whether a host can be left
-                // (`HostLeft`). One that may be is this launch's own (its
-                // socket name was drawn fresh for it), so it is ended
-                // here rather than kept: the first stage did not report
-                // it ready, or this supervisor cannot use it, and a
-                // failed create leaves nothing running. Only a host that
-                // cannot be confirmed ended keeps the row.
-                let left = match left {
-                    HostLeft::Nothing => None,
-                    HostLeft::MayRemain { socket } => {
-                        match self.end_launch_host(None, &socket, &id).await {
-                            Ok(()) => None,
-                            Err(why) => Some(format!(
-                                "a terminal host may still be running at {} ({why}), so \
-                             session {id} is kept as a launching record rather than \
-                             deleted; delete it to end the host and reap the agent's \
-                             processes",
-                                socket.display()
-                            )),
-                        }
-                    }
-                };
-                Err(FailedStart::Terminal {
+            .await?
+        } else {
+            match self
+                .spawn_agent_in_host(
+                    &id,
+                    &session_token,
+                    generation,
+                    argv,
+                    shell_source,
+                    &snapshot,
+                    args_mode,
+                    &launch_cwd,
+                    cols,
+                    rows,
+                    launch_scope.as_deref(),
+                    preparation,
+                    initial_prompt,
+                    // A create's terminal starts empty; only Restart seeds
+                    // a new host with the history it keeps.
+                    None,
+                    setup_persistent_hooks,
+                    extra_instructions.as_deref(),
+                )
+                .await
+            {
+                Ok(SpawnedInHost {
+                    host,
+                    artifacts,
+                    hooked,
+                    spawning,
+                    persistent_hook_setup,
+                }) => Ok(StartedLaunch {
+                    terminal: LaunchedHost::Terminal(host),
+                    artifacts,
+                    hooked,
+                    persistent_hook_setup,
+                    spawning: Some(spawning),
+                }),
+                Err(HostSpawnFailure::Spec(error)) => Err(FailedStart::Spec(error)),
+                // A simulated crash: return as a killed supervisor would,
+                // with no cleanup (`HostStartInterrupt`).
+                #[cfg(any(test, feature = "test-seams"))]
+                Err(HostSpawnFailure::Interrupted(error)) => return Err(error),
+                Err(HostSpawnFailure::Host {
                     artifacts,
                     error,
                     left,
-                })
+                }) => {
+                    // The spawn already said whether a host can be left
+                    // (`HostLeft`). One that may be is this launch's own (its
+                    // socket name was drawn fresh for it), so it is ended
+                    // here rather than kept: the first stage did not report
+                    // it ready, or this supervisor cannot use it, and a
+                    // failed create leaves nothing running. Only a host that
+                    // cannot be confirmed ended keeps the row.
+                    let left = match left {
+                        HostLeft::Nothing => None,
+                        HostLeft::MayRemain { socket } => {
+                            match self.end_launch_host(None, &socket, &id).await {
+                                Ok(()) => None,
+                                Err(why) => Some(format!(
+                                    "a terminal host may still be running at {} ({why}), so \
+                             session {id} is kept as a launching record rather than \
+                             deleted; delete it to end the host and reap the agent's \
+                             processes",
+                                    socket.display()
+                                )),
+                            }
+                        }
+                    };
+                    Err(FailedStart::Terminal {
+                        artifacts,
+                        error,
+                        left,
+                    })
+                }
             }
         };
         let (terminal, artifacts, hooked, persistent_hook_setup, mut spawning) = match started {
@@ -12056,7 +12295,7 @@ impl Supervisor {
             // Released before the host is given up: ending it may take the
             // lock exclusively (`Self::end_launch_host`).
             drop(spawning.take());
-            let ended = self.end_unpublished_terminal(&terminal, &id).await;
+            let ended = self.end_unpublished_launch(&terminal, &id).await;
             if ended.is_ok() {
                 artifacts.remove_host_record_best_effort().await;
             }
@@ -12069,7 +12308,7 @@ impl Supervisor {
                 error = error.context(format!(
                     "additionally, {} could not be ended ({kill_err:#}); the agent may still be \
                      running with no session record left",
-                    terminal_description(&terminal)
+                    terminal.description()
                 ));
             }
             artifacts.remove_failed_create_best_effort().await;
@@ -12110,7 +12349,7 @@ impl Supervisor {
             }
             // Released before the host is given up, as above.
             drop(spawning.take());
-            let killed = self.end_unpublished_terminal(&terminal, &id).await;
+            let killed = self.end_unpublished_launch(&terminal, &id).await;
             if killed.is_ok() {
                 // Only once nothing of the launch runs: a kept launching
                 // record keeps its host record, which a retry fences by.
@@ -12126,7 +12365,7 @@ impl Supervisor {
                     "additionally, could not end {} for session {id} after the DB insert \
                      failed ({kill_err:#}); the agent may still be running, so session {id} \
                      is kept as a launching record rather than deleted",
-                    terminal_description(&terminal)
+                    terminal.description()
                 ));
             }
             // The shim may already have consumed and unlinked the spec by
@@ -12174,7 +12413,7 @@ impl Supervisor {
             } else {
                 self.publish_retained_launch(
                     &info,
-                    Some(terminal.clone()),
+                    terminal.retained_terminal(),
                     &snapshot,
                     canonical_cwd.as_deref(),
                     LastOutcome::Launching,
@@ -12196,13 +12435,24 @@ impl Supervisor {
         // the host terminals it closes (`Self::publishable`); after, its
         // launch stays recorded for the next supervisor.
         let mut sessions = self.sessions.lock().await;
-        let terminal = self.publishable(Some(terminal));
-        info.terminal_missing = super::status::agent_terminal_missing(terminal.as_ref());
+        let (terminal, direct) = match terminal {
+            LaunchedHost::Terminal(terminal) => (self.publishable(Some(terminal)), None),
+            LaunchedHost::Direct(direct) => (
+                None,
+                self.publishable_direct(Some(direct))
+                    .map(|direct| direct.handle),
+            ),
+        };
+        info.terminal_missing = match &direct {
+            Some(direct) => direct.status().host_missing(),
+            None => super::status::agent_terminal_missing(terminal.as_ref()),
+        };
         sessions.insert(
             id,
             Arc::new(SessionEntry {
                 info: info.clone(),
                 terminal,
+                direct,
                 run: RunCells {
                     launch_boot_ended: false,
                     launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -12326,7 +12576,7 @@ impl Supervisor {
             RequestError::new(
                 ErrorKind::InvalidRequest,
                 format!(
-                    "prompt delivery to {name} is not supported; delivery is only supported for Claude and Codex"
+                    "prompt delivery to {name} is not supported; delivery is only supported for Claude, Codex and Antigravity (ACP)"
                 ),
             )
         })?;
@@ -12337,6 +12587,12 @@ impl Supervisor {
             )
             .into());
         }
+        let submit = match delivery {
+            crate::agent_kind::PromptDelivery::Typed { submit } => submit,
+            crate::agent_kind::PromptDelivery::Direct => {
+                return prompt_direct_agent(&entry, prompt);
+            }
+        };
         let terminal = entry.terminal.as_ref().ok_or_else(|| {
             RequestError::new(ErrorKind::Conflict, "the target agent is not running")
         })?;
@@ -12379,16 +12635,6 @@ impl Supervisor {
                 ErrorKind::Conflict,
                 "cannot send a prompt: the target agent's bracketed paste mode is off",
             )
-        };
-        let submit = match delivery {
-            crate::agent_kind::PromptDelivery::Typed { submit } => submit,
-            crate::agent_kind::PromptDelivery::Direct => {
-                return Err(RequestError::new(
-                    ErrorKind::InvalidRequest,
-                    crate::agent_kind::DIRECT_AGENTS_UNSUPPORTED,
-                )
-                .into());
-            }
         };
         let mut paste = Vec::with_capacity(prompt.len() + 12);
         paste.extend_from_slice(b"\x1b[200~");
@@ -12558,13 +12804,7 @@ impl Supervisor {
             })?;
             validate_named_start(launch, named)
                 .map_err(|message| RequestError::new(ErrorKind::InvalidRequest, message))?;
-            anyhow::ensure!(
-                launch
-                    .resume_argv()
-                    .map_err(|message| RequestError::new(ErrorKind::InvalidRequest, message))?
-                    .is_some(),
-                "this agent launch has no resume command"
-            );
+            ensure_named_restart_resumes(launch)?;
         }
         // R1.1: directory admission is taken BEFORE the lifecycle claim —
         // every create takes intent → directory → lifecycle, so a restart
@@ -12666,7 +12906,6 @@ impl Supervisor {
             .into());
         };
         require_active_launch(&entry.info.launch)?;
-        require_supported_stream(&entry.info.launch)?;
         if let Some(expected) = &expected_launch
             && *expected != entry.info.launch
         {
@@ -12677,6 +12916,11 @@ impl Supervisor {
             )
             .into());
         }
+        // Decision-time capture for a directly integrated agent, as
+        // `capture_pass` above is for reports: the conversation its protocol
+        // reported may not be committed yet, and the offer below reads the
+        // store.
+        self.commit_direct_conversation(&entry).await;
         // Read from the STORE rather than the in-memory mirror: a restart
         // resumes what SURVIVED (`session_snapshot`'s own docs), and the
         // filled resume argv is built there from the durable identity.
@@ -12691,12 +12935,35 @@ impl Supervisor {
             )
             .into());
         };
+        // A directly integrated agent whose current run is known to continue
+        // no conversation is not offered Restart (R-3XDE5), as the listing
+        // says (`status::entry_restart_offer`). Every Restart of the same
+        // launch, plain or with, named or not, runs as a Restart
+        // (`DirectStart::restart`), which that agent fails the same way, so
+        // each is refused here, before anything stops; a named one too,
+        // though it skips the offer checks below (R-RG0ME). The capture is
+        // kept, so a Restart with another launch, whose agent may continue
+        // it, still resumes it (R-2S4A6).
+        if restart_with
+            .as_ref()
+            .is_none_or(|launch| *launch == entry.info.launch)
+            && super::status::continues_no_conversation(&entry)
+        {
+            return Err(RequestError::new(
+                ErrorKind::Conflict,
+                direct_agents::continues_none_refusal(snapshot.captured_conversation.as_deref()),
+            )
+            .into());
+        }
         // Only for a conversation that WAS captured but cannot be resumed
         // (an unattributed legacy Codex identity, a record that went
         // missing). With nothing captured, the session has simply not
         // reported yet (a Codex session never prompted), and the offer's own
-        // reason below says when it normally will; any other offer (no
-        // resume command, say) has its own reason too.
+        // reason below says when it normally will (a directly integrated
+        // agent's names no timing, per R-C34JG, and points to Restart with
+        // instead, per `direct_not_captured_reason` in `farhelm-proto`); any
+        // other offer (no resume command, say) has its own
+        // reason too.
         if named_start.is_none()
             && let Some(refusal) = crate::agent_kind::unverified_resume_refusal(snapshot.kind)
             && snapshot.restart_offer == RestartOffer::NotCaptured
@@ -12704,8 +12971,10 @@ impl Supervisor {
         {
             return Err(RequestError::new(ErrorKind::Conflict, refusal).into());
         }
-        // Whether the agent is gone for good, so the refusal can say the
-        // conversation was never captured rather than when it normally is.
+        // Whether the agent is gone for good, so a reporting agent's refusal
+        // can say the conversation was never captured rather than when it
+        // normally is (a directly integrated agent's reason reads the same
+        // either way).
         let ended = matches!(
             *entry.run.outcome.lock().expect("outcome mutex poisoned"),
             LastOutcome::Exited { .. } | LastOutcome::Interrupted | LastOutcome::Error { .. }
@@ -12726,6 +12995,51 @@ impl Supervisor {
                 ),
             )
             .into());
+        }
+        // A directly integrated agent restarts into a fresh agent host with
+        // its transcript carried over, resuming over its protocol
+        // (`direct_agents`), which also refuses a switch between such an
+        // agent and a terminal one.
+        if runs_direct(entry.snapshot.kind)
+            || restart_with
+                .as_ref()
+                .is_some_and(|launch| runs_direct(launch.agent_kind()))
+        {
+            // Restart with is checked as for a terminal agent: the same
+            // launch kind and agent type, and, unless it names the
+            // conversation itself (R-RG0ME), a current offer of Resume.
+            if let Some(launch) = &restart_with {
+                if let Some(refusal) = restart_with_refusal(&entry.info.launch, launch) {
+                    return Err(RequestError::new(ErrorKind::Conflict, refusal).into());
+                }
+                if named_start.is_none()
+                    && let Some(reason) = snapshot.restart_offer.unavailable_reason(
+                        snapshot.kind,
+                        snapshot.launch_kind,
+                        ended,
+                        &snapshot.persistent_hook_setup,
+                    )
+                {
+                    return Err(RequestError::new(
+                        ErrorKind::Conflict,
+                        format!(
+                            "this session cannot be restarted: {reason}. Refresh the session \
+                             rather than retrying"
+                        ),
+                    )
+                    .into());
+                }
+            }
+            return self
+                .restart_direct_session(
+                    &entry,
+                    &snapshot,
+                    stop_if_running,
+                    restart_with,
+                    named_start,
+                    extra_instructions,
+                )
+                .await;
         }
         let (argv, restart_with) = if let Some(launch) = restart_with {
             if let Some(refusal) = restart_with_refusal(&entry.info.launch, &launch) {
@@ -13193,6 +13507,7 @@ impl Supervisor {
         let cleared_entry = clear_capture.then(|| SessionEntry {
             info: entry.info.clone(),
             terminal: entry.terminal.clone(),
+            direct: entry.direct.clone(),
             run: RunCells {
                 capture: Arc::new(std::sync::Mutex::new(CaptureState::Unclaimed)),
                 ..entry.run.clone()
@@ -13876,6 +14191,29 @@ impl Supervisor {
                 TerminalProbe::Dead | TerminalProbe::Gone => {}
             }
         }
+        // A direct agent's runtime answers for its agent, as a terminal's
+        // probe does; one that cannot tell may still run it.
+        if let Some(direct) = entry.direct.as_ref() {
+            match direct_agent_running(&direct.status()) {
+                Some(false) => {}
+                Some(true) => {
+                    return Ok((
+                        Some("this session's agent is still running".to_string()),
+                        None,
+                    ));
+                }
+                None => {
+                    return Ok((
+                        Some(
+                            "this session's agent host cannot be read right now, so its agent \
+                             may still be running"
+                                .to_string(),
+                        ),
+                        None,
+                    ));
+                }
+            }
+        }
         let hosts = self
             .session_hosts(
                 &entry.info.id,
@@ -14222,7 +14560,9 @@ impl Supervisor {
     ///    needs it, but because its absence IS the restart-first refusal:
     ///    building a tab-only substrate for an agent-less session is not a
     ///    state this system has. The new host starts at the agent
-    ///    terminal's size.
+    ///    terminal's size. A directly integrated agent has no terminal; its
+    ///    agent host plays the same part (R-GB343), and its tab starts at
+    ///    the default size.
     /// 2. **Check the working directory.** The same `ensure_cwd_usable`
     ///    precondition restart makes, so the two refusals read the same
     ///    (M3's error shape, reused unchanged per PLAN_M4.md item 1).
@@ -14281,28 +14621,52 @@ impl Supervisor {
                 ),
             )
         };
-        let Some(agent) = entry.terminal.clone() else {
-            return Err(restart_first());
+        let unreadable = |reason: &dyn std::fmt::Display| {
+            RequestError::new(
+                ErrorKind::Conflict,
+                format!(
+                    "session {}'s agent terminal host cannot be read ({reason}), so no \
+                     terminal tab can be opened beside it",
+                    truncate_for_error(session_id)
+                ),
+            )
         };
         // The gate is "the agent's terminal still exists": its host. One
         // still running, with its program or its final screen, takes tabs;
         // one that has ended is the restart gap, which gets restart-first
         // advice; and one that cannot be read is "could not tell" (the
-        // plan's D-16), which refuses rather than open a tab beside it.
-        match agent.liveness() {
-            crate::hosts::Liveness::Running { .. } | crate::hosts::Liveness::Exited { .. } => {}
-            crate::hosts::Liveness::Gone => return Err(restart_first()),
-            crate::hosts::Liveness::Unavailable { reason, .. } => {
-                return Err(RequestError::new(
-                    ErrorKind::Conflict,
-                    format!(
-                        "session {}'s agent terminal host cannot be read ({reason}), so no \
-                         terminal tab can be opened beside it",
-                        truncate_for_error(session_id)
-                    ),
-                ));
+        // plan's D-16), which refuses rather than open a tab beside it. A
+        // directly integrated agent's host answers the same question through
+        // its runtime's link: connected or connecting takes tabs, gone or
+        // closed is the restart gap.
+        let agent = match (&entry.terminal, &entry.direct) {
+            (Some(agent), _) => {
+                match agent.liveness() {
+                    crate::hosts::Liveness::Running { .. }
+                    | crate::hosts::Liveness::Exited { .. } => {}
+                    crate::hosts::Liveness::Gone => return Err(restart_first()),
+                    crate::hosts::Liveness::Unavailable { reason, .. } => {
+                        return Err(unreadable(&reason));
+                    }
+                }
+                Some(agent.clone())
             }
-        }
+            (None, Some(direct)) => {
+                match direct.status().link {
+                    crate::direct_agent::runtime::Link::Connecting
+                    | crate::direct_agent::runtime::Link::Connected => {}
+                    crate::direct_agent::runtime::Link::Gone
+                    | crate::direct_agent::runtime::Link::Closed => {
+                        return Err(restart_first());
+                    }
+                    crate::direct_agent::runtime::Link::Unavailable { reason, .. } => {
+                        return Err(unreadable(&reason));
+                    }
+                }
+                None
+            }
+            (None, None) => return Err(restart_first()),
+        };
         let cwd = entry.info.cwd.clone();
         ensure_cwd_usable(&cwd)
             .await
@@ -14327,7 +14691,7 @@ impl Supervisor {
         let task = tokio::spawn(async move {
             let _lifecycle = lifecycle;
             let opened = sup
-                .open_host_tab(&entry, &session_token, &agent, &cwd)
+                .open_host_tab(&entry, &session_token, agent.as_ref(), &cwd)
                 .await;
             // Hinted here on the owned task rather than by the handler that
             // awaits it: that waiter can be abandoned while this finishes.
@@ -14835,25 +15199,6 @@ impl Supervisor {
         )
     }
 
-    /// End the terminal of a create that will not be published (it lost to
-    /// Delete, or its confirmation failed), once its process tree has been
-    /// swept: end its host, through the protocol or else by the verified
-    /// signal ([`Self::end_launch_host`]).
-    ///
-    /// `Ok` means the terminal is confirmed gone; an error means it may
-    /// still run, which the callers turn into a retained launching record
-    /// (or, with the row already gone, a warning that something may run
-    /// unlisted).
-    async fn end_unpublished_terminal(
-        &self,
-        terminal: &HostTerminal,
-        session_id: &str,
-    ) -> anyhow::Result<()> {
-        self.end_launch_host(Some(terminal), terminal.socket(), session_id)
-            .await
-            .map_err(|why| anyhow::anyhow!(why))
-    }
-
     /// Publish one launch's spec and compose the command its terminal runs:
     /// everything about a launch except starting its terminal host
     /// ([`Self::spawn_agent_in_host`]), shared by create (PLAN_M3.md items
@@ -15092,6 +15437,13 @@ impl Supervisor {
                     && crate::agent_kind::edits_config_for_workspace_trust(selection.harness)
             }),
             env,
+            // A directly integrated agent speaks its protocol on stdio, which
+            // the host child's pre-step parked for the shim to hand back
+            // (`launch::protocol_stdio_command`).
+            protocol_stdio: match snapshot.kind.stream_kind() {
+                farhelm_proto::StreamKind::DirectAgent => true,
+                farhelm_proto::StreamKind::Grid => false,
+            },
         };
         // Serialized before the write so the (practically impossible)
         // encoding failure shares the write's rollback path rather than
@@ -15564,6 +15916,7 @@ impl Supervisor {
             Arc::new(SessionEntry {
                 info,
                 terminal: None,
+                direct: None,
                 run: RunCells {
                     launch_boot_ended: row.launch_boot_ended,
                     launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -16273,6 +16626,7 @@ impl Supervisor {
                 Arc::new(SessionEntry {
                     info: entry.info.clone(),
                     terminal: Some(host.clone()),
+                    direct: None,
                     run: entry.run.clone(),
                     session: entry.session.clone(),
                     snapshot: entry.snapshot.clone(),
@@ -16334,6 +16688,7 @@ impl Supervisor {
             Arc::new(SessionEntry {
                 info: entry.info.clone(),
                 terminal: None,
+                direct: None,
                 run: entry.run.clone(),
                 session: entry.session.clone(),
                 snapshot: entry.snapshot.clone(),
@@ -16469,6 +16824,12 @@ impl Supervisor {
                  supervisor started",
             )),
             crate::store::TerminalKind::Host => self.host_agent_anchor(row).await,
+            // A direct agent reports over its protocol; no hook runs in it.
+            crate::store::TerminalKind::AgentHost => Err(RequestError::new(
+                ErrorKind::Conflict,
+                "a directly integrated agent reports its conversation over its protocol, not \
+                 through a hook",
+            )),
         }
     }
 
@@ -16793,8 +17154,13 @@ impl Supervisor {
         self.wait_for_pending_holds(PENDING_HOLD_WAIT).await;
         // Last, close every host terminal the map holds now, waiting briefly
         // for their encodes: whatever reached the map while the stop ran.
-        self.close_host_terminals(tokio::time::Instant::now() + HOST_CLOSE_WAIT)
-            .await;
+        // Direct agents' runtimes close beside them; their hosts keep running
+        // for the next supervisor (`direct_agents`, "Orderly stop").
+        let close_by = tokio::time::Instant::now() + HOST_CLOSE_WAIT;
+        tokio::join!(
+            self.close_host_terminals(close_by),
+            self.close_direct_agents(close_by),
+        );
     }
 
     /// [`Self::stop_in_order`], for the in-process harnesses, which never
@@ -16839,7 +17205,21 @@ struct PendingHold {
     session_id: String,
     generation: i64,
     held: PathBuf,
-    terminal: HostTerminal,
+    pane: PendingPane,
+}
+
+/// What a [`PendingHold`] reads to tell whether its launch is still starting.
+enum PendingPane {
+    /// A terminal agent's host terminal, whose probe names the child's pid
+    /// for the mark to match.
+    Terminal(HostTerminal),
+    /// A directly integrated agent's runtime status. The runtime owns the
+    /// host's only connection (a second one would take the host over), so no
+    /// pid is read: any mark at this launch's path settles it, since the
+    /// path names the session and generation and retake and delete clear it.
+    /// A receiver, not a handle, so a tracked launch never keeps a closed
+    /// runtime alive.
+    Direct(tokio::sync::watch::Receiver<crate::direct_agent::DirectStatus>),
 }
 
 /// A terminal host [`Supervisor::reload_sessions_with_hosts`] found for a
@@ -16913,6 +17293,7 @@ fn sighup_is_ignored() -> bool {
 pub(crate) mod tests {
     mod claude_pin;
     mod claude_restart;
+    mod direct_agents;
     pub(crate) mod host_terminals;
     mod persistent_hooks;
 
@@ -17527,6 +17908,59 @@ pub(crate) mod tests {
         assert_ne!(
             fingerprint,
             create_fingerprint(None, None, &cwd, &ordinary, Some("named"), None)
+        );
+    }
+
+    /// Why: a directly integrated agent's launch has no resume command, since
+    /// its conversation reaches the agent over the protocol, so a refusal
+    /// keyed on the resume command alone would refuse every named Restart
+    /// with of one (plan Must change item 7, R-RG0ME); a terminal agent
+    /// without a resume command still has nowhere to put the conversation.
+    ///
+    /// Specified: a named Restart with is allowed for a launch with a resume
+    /// command and for an Antigravity (ACP) launch without one, and refused,
+    /// naming the missing resume command, for a terminal agent's launch
+    /// without one. A direct launch's named start is valid exactly when its
+    /// argv is the launch's own start command, which has no Farhelm argument
+    /// slot (a terminal agent's named start must have one).
+    #[farhelm_testtrace::test]
+    fn a_named_restart_needs_a_resume_command_or_a_protocol_that_resumes() {
+        ensure_named_restart_resumes(&named_test_launch()).expect("a resume command");
+        let mut direct = named_test_launch();
+        let SessionLaunch::Agent {
+            selection, resume, ..
+        } = &mut direct
+        else {
+            unreachable!("an agent launch");
+        };
+        selection.harness = LaunchHarness::AntigravityAcp;
+        *resume = None;
+        ensure_named_restart_resumes(&direct).expect("the protocol resumes");
+        let SessionLaunch::Agent { start, .. } = &mut direct else {
+            unreachable!("an agent launch");
+        };
+        *start = vec!["agy".into(), "acp".into()];
+        let mut named = farhelm_proto::NamedConversationStart {
+            conversation: "target".into(),
+            argv: vec!["agy".into(), "acp".into()],
+        };
+        validate_named_start(&direct, &named).expect("the launch's own start");
+        named.argv.push("--resume".into());
+        assert!(
+            validate_named_start(&direct, &named)
+                .unwrap_err()
+                .contains("own start command"),
+            "any other argv is refused"
+        );
+        let mut terminal = named_test_launch();
+        let SessionLaunch::Agent { resume, .. } = &mut terminal else {
+            unreachable!("an agent launch");
+        };
+        *resume = None;
+        let refused = ensure_named_restart_resumes(&terminal).expect_err("nothing resumes");
+        assert!(
+            refused.to_string().contains("no resume command"),
+            "{refused:#}"
         );
     }
 
@@ -19908,6 +20342,7 @@ pub(crate) mod tests {
                 notifications: Vec::new(),
             },
             terminal,
+            direct: None,
             run: RunCells {
                 launch_boot_ended: false,
                 launch_reads_settled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -20807,7 +21242,7 @@ pub(crate) mod tests {
             assert!(
                 error
                     .to_string()
-                    .contains("only supported for Claude and Codex"),
+                    .contains("only supported for Claude, Codex and Antigravity (ACP)"),
                 "{error:#}"
             );
             assert!(
@@ -31575,6 +32010,7 @@ exit 1
                     setup_persistent_hooks: false,
                     prompt: None,
                     named: false,
+                    named_conversation: None,
                     parent: None,
                     destination: DestinationResolution::Existing,
                     cwd: cwd.clone(),
@@ -38185,6 +38621,7 @@ exit 1
             Arc::new(SessionEntry {
                 info: entry.info.clone(),
                 terminal: Some(terminal),
+                direct: None,
                 run: entry.run.clone(),
                 session: entry.session.clone(),
                 snapshot: entry.snapshot.clone(),

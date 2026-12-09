@@ -1,6 +1,6 @@
 +++
-summary = "Ending sessions: Delete's ordered teardown (every recorded host via records only, never a scan; 60+60 s budgets; viewer verdict ordering; residuals; DeleteSessionOrSeal admission) and process-tree cleanup (marker-union sweep with start-time validation, Stop guards, systemd scopes and their limits, Podman reaping, legacy container removal)."
-depends = ["crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/store"]
+summary = "Ending sessions: Delete's ordered teardown (every recorded host via records only, never a scan; 60 s budgets per step; viewer verdict ordering; residuals; DeleteSessionOrSeal admission) and process-tree cleanup (marker-union sweep with start-time validation, Stop guards, systemd scopes and their limits, Podman reaping, legacy container removal)."
+depends = ["crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/direct_agent","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/store"]
 implements = ["process-cleanup","sessions-delete","sessions-lifecycle","destructive-consent","terminal-tabs","environments-containers","environments-sandbox-sessions","attachments"]
 
 [[owns]]
@@ -61,25 +61,25 @@ reason = "32 rule summaries come to 5.4 KB, over the 3.0 KB summary cap for a mo
 
 # Ending sessions: Delete's teardown and process cleanup
 
-What the helm, the GUI and the rest of the supervisor may rely on when a session's processes and terminal hosts are
-ended: what Delete does and never does to terminal hosts and launch records, Stop's guards, the environment Delete and
-its seal, and the residuals a caller can observe. The process-tree sweep and the systemd scopes behind these promises
-are in this module's INTERNALS.
+What the helm, the GUI and the rest of the supervisor may rely on when a session's processes, terminal hosts and agent
+hosts are ended: what Delete does and never does to terminal hosts, agent hosts and launch records, Stop's guards, the
+environment Delete and its seal, and the residuals a caller can observe. The process-tree sweep and the systemd scopes
+behind these promises are in this module's INTERNALS.
 
 ## Summary
 
 **Delete and terminal hosts**
 
-- R-DCQ1C: Delete ends every terminal host of the session, since a host outlives its program and carries no session
-  marker.
+- R-DCQ1C: Delete ends every terminal host and agent host of the session, since a host outlives its program and carries
+  no session marker.
 - R-QNMRT: Delete acts only on what the session records (agent runtime, tab runtimes, launch records), never on a scan
   of the socket directory.
 - R-FECXS: Delete treats a tab runtime like the agent's: pinned child as sweep root, tag's scope named, counted as open
   while its shell runs, "cannot tell" when unreadable.
 - R-CKFZJ: The startup sweep of the launch directory keeps every host record; a record goes only with its session's
   Delete or a confirmed end of its host.
-- R-M9NRD: A launch record's first line names its format (`farhelm launch host 1`); a record Delete cannot read or
-  decode makes it refuse and keep the session.
+- R-M9NRD: A launch record's first line names its format (`farhelm launch host 1`, or `farhelm launch agent-host 1` for
+  a directly integrated agent's); a record Delete cannot read or decode makes it refuse and keep the session.
 - R-MARCS: Delete settles every record whose socket no runtime holds, all at once, as a retried create does: first stage
   waited for then ended by the verified signal.
 - R-FDKYK: When nothing serves a recorded socket, Delete has nothing to end and removes a killed host's leftover socket
@@ -95,8 +95,9 @@ are in this module's INTERNALS.
   the socket file a signal leaves is removed.
 - R-DMQQK: For a startup-placeholder terminal Delete settles its launch record; a placeholder no record names is ended
   only if its socket answers with this session's tag, else never signalled.
-- R-GPRZM: Delete gets 60 s to settle records and another 60 s to end hosts; anything unsettled or unconfirmed keeps the
-  session for a retry, so Delete never reports a session gone while a host may run.
+- R-GPRZM: Delete gets 60 s to settle records, another 60 s to end terminal hosts and another 60 s to end agent hosts;
+  anything unsettled or unconfirmed keeps the session for a retry, so Delete never reports a session gone while a host
+  may run, and a directly integrated agent's runtime that a failed Delete closed is started again on its host.
 - R-6BWN3: While a Delete is in progress, a session's streams hold their natural verdicts; viewers hear "session
   deleted" or why Delete failed (exceptions in detail).
 - R-75GZX: Delete does not find a host whose record was deleted by hand; a recorded host that answers nothing gets no
@@ -149,15 +150,18 @@ are in this module's INTERNALS.
 
 Delete ends every terminal host of the session (`crates/farhelm-supervisor/src/service/session_hosts.rs`), since nothing
 else would: a host outlives its program and carries no session marker, so marker sweeps and scope kills do not reach it.
+A directly integrated agent's agent hosts are ended the same way, after the sweep (R-BYFGV).
 
 enforced_by: test:crates/farhelm/tests/e2e/host_terminals.rs::delete_guards_roots_and_ends_a_host_agent,
-test:crates/farhelm/tests/e2e/terminal_tabs.rs::deleting_a_session_takes_its_tabs_and_their_daemonized_descendants
+test:crates/farhelm/tests/e2e/terminal_tabs.rs::deleting_a_session_takes_its_tabs_and_their_daemonized_descendants,
+test:crates/farhelm/tests/e2e/direct_agents.rs::delete_ends_the_agent_host_and_reaps_every_descendant
 
 ### R-QNMRT: Records only, never a scan
 
 Delete acts on the agent's host when its runtime holds one, the session's tab runtimes, and the session's launch records
 (`<state>/launch/<id>.<generation>.host`, and a tab host's `<state>/launch/<id>.tab-<tab id>.host`), which are written
-before every host start and kept until that host is confirmed ended.
+before every host start and kept until that host is confirmed ended. A directly integrated agent's agent hosts are found
+only through its launch records: its runtime is closed first, and the agent socket directory is never scanned.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/host_terminals.rs::delete_ends_another_generations_recorded_host_and_no_other_sessions,
@@ -176,9 +180,10 @@ test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_runtime_that_becomes_unreadabl
 
 ### R-CKFZJ: Host records outlive the startup sweep
 
-The startup sweep of the launch directory keeps every host record, whoever owns it. A record of a session not on record
-stays too: it keeps that session known to the startup reclaim of orphaned hosts, which removes it only once its host is
-gone.
+The startup sweep of the launch directory keeps every host record, whoever owns it, agent-host records included. A
+record of a session not on record stays too: it keeps that session known to the startup reclaim of orphaned hosts, which
+removes it only once its host is gone. The agent-host reclaim counts such a session as known too, and leaves its record
+(R-45HRB).
 
 enforced_by: test:crates/farhelm-supervisor/src/service/launch_artifacts.rs::sweep_launch_dir_keeps_every_host_record,
 test:crates/farhelm/tests/e2e/host_reclaim.rs::a_recorded_host_of_a_session_missing_from_the_database_is_left
@@ -186,11 +191,15 @@ test:crates/farhelm/tests/e2e/host_reclaim.rs::a_recorded_host_of_a_session_miss
 ### R-M9NRD: The record's format line
 
 A record Delete cannot read or decode (a newer release's format, damage) makes Delete refuse and keep the session.
+Delete reads both formats; the format line is the only thing that says which socket directory the recorded name is in,
+so a reader that knows only the terminal format refuses an agent record instead of looking for its host among the
+terminal hosts.
 
 Why: the host it names may still run.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/host_launch.rs::the_launch_record_round_trips_and_refuses_anything_else,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_agent_launch_record_round_trips_and_refuses_other_formats,
 review
 
 ### R-MARCS: Settling unheld records
@@ -246,6 +255,11 @@ earlier Delete had stopped it), the verified signal to the process the runtime a
 adoption whatever happens to it since. Never whatever now serves the socket: a process renamed over the socket is
 neither shut down nor signalled, and its socket file stays.
 
+A directly integrated agent's agent host has no adopted process to signal: Delete connects to it, checks that its tag
+names this session, and asks it to shut down over that connection, which hangs up the agent's process group. A host
+whose tag names another session or cannot be read is neither shut down nor signalled, and the session is kept for a
+retry.
+
 enforced_by:
 test:crates/farhelm/tests/e2e/host_terminals.rs::delete_ends_the_adopted_host_and_never_one_that_replaced_it,
 test:crates/farhelm/tests/e2e/host_terminals.rs::delete_ends_a_stopped_host_agent_with_the_verified_signal,
@@ -272,16 +286,19 @@ enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_settles_the_record_of_a_startup_placeholders_socket,
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::delete_never_signals_an_unrecorded_placeholders_unreadable_socket
 
-### R-GPRZM: Delete's two budgets
+### R-GPRZM: Delete's three budgets
 
 Beyond R-A2RY0 (Delete fails visibly when cleanup cannot be confirmed): settling the records gets 60 seconds, and ending
 the hosts another 60 seconds of its own, so the sweep and the rest of the teardown between them count against neither. A
 record not settled, or a host not confirmed ended, within its budget or at all, keeps the session and its records for a
-retry.
+retry. Ending a directly integrated agent's agent hosts then gets a budget of the same length of its own. A Delete that
+fails after closing a directly integrated agent's runtime (to end its host) starts a runtime on the same host again, so
+the kept session can still be watched, stopped and deleted.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::deleting_a_sessions_hosts_gives_up_at_its_deadline_and_keeps_the_session,
-test:crates/farhelm-supervisor/src/service/session_hosts.rs::the_bounded_join_gives_up_at_its_deadline
+test:crates/farhelm-supervisor/src/service/session_hosts.rs::the_bounded_join_gives_up_at_its_deadline,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_delete_reopens_a_runtime_it_closed_before_its_link_says_so
 
 ### R-6BWN3: Viewers hear the Delete
 
@@ -293,6 +310,9 @@ detaching it, why it failed.
 
 Exceptions: only when the Delete failed before detaching the viewer is the natural verdict sent; a stall detach does not
 wait.
+
+A directly integrated agent's viewers use the same attachment machinery. Delete closes the agent's runtime first, which
+ends its viewers' streams; their verdicts wait for the Delete the same way.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::a_natural_detach_waits_for_its_sessions_delete_to_be_over,

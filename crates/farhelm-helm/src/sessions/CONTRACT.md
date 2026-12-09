@@ -138,7 +138,9 @@ The merged list and the viewer marks are the session list module's.
 - R-9Z1BY: The helm, not the client, pauses the supervisor: `PauseOutput` at 2 MiB or 512 queued messages,
   `ResumeOutput` at 1.5 MiB and 384; client pause and resume are ignored.
 - R-G31KT: A paused grid or direct-agent stream is sent nothing, history included, until resumed, then what it owes;
-  pausing costs screen frames, never output or direct-agent events.
+  pausing costs screen frames, never output or the agent's events (refusals of the viewer's own input are bounded:
+  R-1RGP7), and a direct-agent viewer the pause leaves more than the runtime's backlog behind is detached to reattach
+  for a fresh snapshot (R-ZE9PQ).
 - R-M6373: The helm reports a tab attach refused as `NotFound` as `tab_closed`; the agent terminal's `NotFound` stays
   `other`.
 
@@ -490,6 +492,10 @@ enforced_by: test:crates/farhelm-helm/src/terminal.rs::a_slow_browser_pauses_and
 test:crates/farhelm-helm/src/terminal.rs::a_browser_pause_or_resume_never_touches_a_grid_streams_flow
 
 ### R-G31KT: Pausing costs frames, never output
+
+A direct-agent stream's events wait in the viewer's backlog at the supervisor while the stream is paused. A pause that
+outlasts that backlog ends the viewer's stream, and the helm client attaches again, catching up from a fresh snapshot
+rather than the events it missed (`crates/farhelm-supervisor/src/direct_agent`, R-ZE9PQ).
 
 enforced_by: test:crates/farhelm-helm/src/terminal.rs::a_slow_browser_pauses_and_resumes_its_grid_stream, review
 

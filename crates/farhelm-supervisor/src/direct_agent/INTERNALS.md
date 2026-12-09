@@ -1,0 +1,229 @@
+# Directly integrated agents: internals
+
+Rules for changing the supervisor's direct-agent runtime: its three layers, how it adopts a host, when it checkpoints,
+how viewers get a consistent view, which parts of a checkpoint are frozen, the lifecycle verbs' direct-agent side
+(`crates/farhelm-supervisor/src/service/core/direct_agents.rs`), and what an orderly supervisor stop and the startup
+reclaim do with agent hosts.
+
+## Summary
+
+**Layers**
+
+- R-CR9TC: The runtime has three layers: the protocol-neutral runtime, a protocol driver behind a narrow trait, and a
+  per-harness adapter; which driver and adapter a session gets is answered only by `agent_kind::direct_driver`.
+
+**Adoption and checkpoints**
+
+- R-KMFRF: Adopting a host asks `Info` first, treats checkpoint sequence 0 as no checkpoint (and does not adopt), then
+  reads from the checkpoint's offset; the first record must be the checkpoint.
+- R-QNCX4: The runtime checkpoints when its state changed and 2 seconds passed or a quarter of the host's journal of
+  output arrived, at once after the user's input, and in the order its states arose; encoding and decoding run on the
+  blocking pool.
+
+**Viewers**
+
+- R-05KGH: A viewer's snapshot and its receiver of later events are taken under one lock; a re-adoption replaces the
+  state and the event channel together, ending every receiver of the old one, and a transcript replay replaces the
+  channel.
+
+**The checkpoint body**
+
+- R-FTVTY: The runtime's and the driver's own fields are frozen and refuse unknown fields; the parts that carry
+  direct-agent stream values (the transcript, the advertised session metadata, the plan) are read tolerantly.
+
+**The lifecycle side**
+
+- R-1PMHJ: A supervisor that starts with an `agent_host` row, and owns the state directory, starts a runtime on the
+  row's recorded socket; the runtime's evidence decides the row's liveness, never a guess.
+- R-BQ832: Restart first settles earlier launches' agent hosts (refused if one may still run; detail), then stops the
+  old agent's process tree, starts a fresh agent host whose initial checkpoint carries the old transcript and the
+  conversation to continue, publishes it, and ends the old host; shell tabs stay.
+- R-BYFGV: Stop ends the agent's process tree and keeps its host, so the final transcript stays viewable; Delete closes
+  the runtime, sweeps the processes, then ends every agent host the session's launch records name.
+- R-K32D7: The conversation the agent's protocol reports is committed as the session's captured identity, and the
+  runtime's activity time dates the session, by the ticker as for a sampled screen; hook reports are refused. An agent
+  that advertised no way to continue a conversation reports none, and a capture an earlier run made is kept (detail).
+
+**Supervisor stop and start**
+
+- R-4TAK1: An orderly supervisor stop closes every runtime while the terminal hosts' checkpoints are gathered and leaves
+  every agent host running, with no final checkpoint; a runtime published after the stop began is closed at publication.
+- R-45HRB: At startup the supervisor ends every agent host whose tag names a session it knows nothing of, and leaves
+  every other one, including any it cannot read (limits in detail).
+
+## Rules
+
+### R-CR9TC: Three layers
+
+The runtime knows the host, the checkpoint, the transcript and the viewers, and no protocol. The driver
+(`DirectAgentDriver`, implemented by the ACP driver) turns protocol messages into stream events and the user's actions
+into protocol messages, and knows no vendor. The adapter (Antigravity's) holds what one vendor needs beyond the
+protocol. Shared code never compares harnesses (the agent_kind module docs' map, R-48XTJ).
+
+enforced_by: test:crates/farhelm-supervisor/src/agent_kind/mod.rs::exactly_the_direct_agent_kinds_have_a_driver, review
+
+### R-KMFRF: Adoption
+
+Every agent host is started with an initial checkpoint, so a fresh start and a re-adoption take the same path, and a
+host with no checkpoint is one this supervisor did not start. The host's tag must name this session's agent at the row's
+launch generation or an earlier one: after a Restart that failed definitively, the row keeps the generation it claimed
+while its address names the previous host (R-BQ832), as terminal rows adopt such a host. The runtime does not rely on
+the host answering two `Info`s around a `Read`.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_fresh_run_starts_its_protocol_and_serves_viewers,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::golden_checkpoints_are_adopted,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_restart_keeps_its_previous_host_adoptable_under_the_new_generation
+
+### R-QNCX4: Checkpoint cadence
+
+A checkpoint is what a restarted supervisor resumes from, so its cadence bounds how much replay a restart costs, and its
+order is what keeps a later state from being overwritten by an earlier one. Write-ahead delivery (R-650Q4) waits for the
+host to accept the checkpoint that records a message before the message is sent.
+
+enforced_by: review
+
+### R-05KGH: Consistent viewers
+
+A re-adoption rebuilds the state from the host's checkpoint, which may differ from what a viewer was shown; ending the
+old receivers is what makes every viewer attach again and get the rebuilt state. A `session/load` replay starting or
+failing replaces the transcript in place, which live events cannot carry to a viewer holding the old one, so the channel
+is replaced then too. A replay that finishes only drops the transcript it set aside, which no snapshot shows, so viewers
+that attached during the replay keep their receivers.
+
+enforced_by: test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_readoption_ends_its_viewers,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_transcript_replay_ends_the_viewers_attached_before_it,
+review
+
+### R-FTVTY: Frozen and tolerant parts
+
+The stream's types follow the protocol version and can gain fields and variants; a checkpoint written by a newer
+supervisor's runtime must still be read by this one where the frozen parts allow (R-AE47K).
+
+enforced_by:
+test:crates/farhelm-supervisor/src/direct_agent/acp/tests.rs::restoring_reads_stream_parts_tolerantly_and_frozen_parts_strictly,
+test:crates/farhelm-supervisor/src/direct_agent/checkpoint/tests.rs::unreadable_events_become_one_notice_and_the_rest_are_kept
+
+### R-1PMHJ: Re-adoption and its evidence
+
+The row's `terminal_kind` (`agent_host`, R-GYJQN) is what tells the reload to look for an agent host rather than a
+terminal host, and the socket the row recorded is the only one it connects to: agent hosts are never scanned for a
+session. A supervisor that does not own the state directory (a handoff candidate) starts no runtime, since a connection
+would take the host over from the owner's. The evidence maps the runtime's view onto the ordinary liveness answers: an
+exit the agent reported is the agent dead with its host owned, a host nothing serves is absence, a connected runtime
+with state is the agent live, and anything else (connecting, unreadable, closed) is unattributed, which concludes
+nothing. A retried create reads the same evidence through the launch record (R-M9NRD).
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_direct_agent_s_evidence_follows_its_runtime_and_concludes_nothing_unread,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_agent_launch_record_round_trips_and_refuses_other_formats,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_pending_permission_survives_a_supervisor_restart
+
+### R-BQ832: Restart
+
+The conversation is the one a named Restart with gives (R-RG0ME), else the captured one, or the runtime's own when the
+capture has not been committed yet; with none of these, Restart is refused (R-S249S). Refusals come before anything
+stops: a switch between a directly integrated agent and a terminal agent, and a runtime that cannot tell whether its
+agent runs. One still connecting or reconnecting is refused with "try again shortly", as Stop refuses it. One that has
+stopped retrying its host is refused with or without consent, sweeping nothing and leaving the host untouched (R-HADPJ),
+and the refusal names only what the user can do about the cause. Delete ends a recorded host only when its tag reads as
+this session's, so a refusal names Delete exactly then: for a checkpoint a newer Farhelm wrote, updating Farhelm on that
+machine or deleting the session; for a tag of a newer version, updating Farhelm only; for another session's tag or one
+this build does not trust (not Farhelm's, malformed, version 0), the cause and that Farhelm leaves that host running,
+with no way out; for any other cause, deleting the session. Stop refuses it the same way.
+
+Before the old agent is stopped, every other agent host the session's launch records name (a failed earlier Restart's,
+R-SQ6T4, or after an ambiguous one the previous run's) is settled as Delete settles it: its start fenced and, if it
+carries that launch's tag, its host ended; otherwise, or when that end is not confirmed, the Restart is refused, saying
+to try again. The refusal names Delete only when the host blocking it carries this session's tag for another launch or a
+tab, which Delete ends and the settle leaves alone; Delete ends a launch's own host the same way the settle does, so an
+unconfirmed end of it names no Delete. The running launch is the one whose recorded socket the replaced runtime reads,
+since its generation need not be the row's. The settled launches' scopes are swept with the old agent's, and their
+records removed once the sweep is confirmed. The new launch generation is claimed before the fresh host starts. A start
+that fails definitively after that removes the failed launch's unconsumed spec, as a terminal Restart's unwind does, so
+the observer does not read it as that generation's launch failure (a removal that fails is reported in the Restart's
+error), and restores the previous run, whose host goes back with a fresh runtime under the claimed generation, which the
+store keeps, so its transcript stays viewable and its writes land; that runtime, and a later supervisor's, adopts the
+host although its tag names the earlier generation (R-KMFRF). A failed Restart records no pending cleanup while the
+session exists; its launch record stays for the next Restart or Delete (R-SQ6T4). The separator and the choice between
+resume and load are R-TK73X's.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/direct_agents.rs::restart_resumes_with_session_resume_keeping_the_carried_transcript,
+test:crates/farhelm/tests/e2e/direct_agents.rs::restart_falls_back_to_session_load_when_resume_is_not_advertised,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_shell_tab_runs_beside_a_direct_agent_and_survives_its_restart,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_named_restart_with_resumes_the_named_conversation,
+test:crates/farhelm/tests/e2e/structured_launches.rs::a_stored_direct_agent_session_without_a_conversation_refuses_a_plain_restart,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::restart_refuses_a_host_the_runtime_stopped_retrying,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::restart_refuses_a_runtime_that_cannot_tell_yet,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::stop_names_the_ways_out_for_a_host_the_runtime_stopped_retrying,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_restart_keeps_its_previous_host_adoptable_under_the_new_generation,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refused_by_an_earlier_host_reopens_its_runtime_and_stops_nothing,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_refused_by_an_earlier_host_of_this_session_names_delete,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_restart_whose_earlier_launch_host_does_not_confirm_its_end_names_no_delete,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_refusal_offers_delete_exactly_where_delete_ends_the_host,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_definitive_failed_restart_removes_its_spec_and_records_the_previous_exit,
+test:crates/farhelm-supervisor/src/service/core/host_restart.rs::a_kept_sessions_next_restart_settles_its_failed_generation
+
+### R-BYFGV: Stop and Delete
+
+Stop takes the same durable path as a terminal agent's: the stop intent, the sweep of the agent's scope and marked
+processes with its grace, then the outcome (R-W1MDY). The host stays, holding the transcript (R-0HQSX). Delete must
+close the session's runtime before it ends the host, because ending one takes the host over through a new connection.
+Ending a host asks it to shut down, which hangs up the agent's process group; a host whose tag names another session or
+cannot be read is never shut down, and the session is kept for a retry. Delete reaches every launch record of the
+session whatever its generation, so a failed Restart's host and scope go with it (R-SQ6T4). A Delete that fails after
+closing the runtime starts a fresh one, deciding by the handle's own closed mark, not the status it publishes later.
+
+enforced_by: test:crates/farhelm/tests/e2e/direct_agents.rs::stop_leaves_the_final_transcript_viewable,
+test:crates/farhelm/tests/e2e/direct_agents.rs::delete_ends_the_agent_host_and_reaps_every_descendant,
+test:crates/farhelm-supervisor/src/service/teardown.rs::deleting_ends_a_failed_direct_restarts_host_and_sweeps_its_scope,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_failed_delete_reopens_a_runtime_it_closed_before_its_link_says_so
+
+### R-K32D7: Protocol capture and activity
+
+The commit is generation-fenced and goes through the same capture claim and in-memory mirror an accepted hook report
+does (R-H4XZZ). Restart also commits at decision time, so a Restart right after the agent opened its conversation does
+not wait for the next tick. Each reported value is tried once per runtime, so a refused one warns once; one that failed
+on the store is tried again. A hook report for such a session is refused: the agent has no hook, and a report would be a
+second, unchecked source of identity.
+
+When the runtime's agent advertised no way to continue a conversation, it reports none, so nothing is committed and a
+capture an earlier run made is kept as it is: the commit never erases one. Restart is withdrawn for such a run without
+touching the capture (`CONTRACT.md`, R-A6JEC): every offer read from a live session entry, the listing's included,
+derives Restart as unavailable from the runtime's flag, and the Restart decision refuses, on the same flag, every
+Restart of the same launch, plain or with, named or not. A Restart with another launch resumes the kept capture, or the
+conversation it names.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_commit_attempt_lost_to_the_store_is_tried_again,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::an_agent_that_can_continue_nothing_withdraws_restart_and_keeps_the_capture,
+test:crates/farhelm-supervisor/src/service/core/tests/direct_agents.rs::a_prompt_is_delivered_to_a_direct_agent_and_its_status_is_listed,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_direct_agent_starts_streams_and_takes_prompts_from_viewers_and_agents
+
+### R-4TAK1: Orderly stop
+
+Closing a runtime ends its connection only; the host keeps the agent running and its output in its journal for the next
+supervisor (R-1PMHJ). No final checkpoint is needed: every message the runtime sends is in an accepted checkpoint before
+its bytes go out (R-650Q4), and the next runtime rebuilds the same state by replaying the output after the stored
+checkpoint, so a final checkpoint would only shorten that replay. Closing waits, up to the stop's deadline, for each
+runtime to let go of its host; one whose host has gone holds nothing already. The stop sets `stopping` under the session
+map's lock before it closes anything, so a create or Restart that publishes a runtime afterwards must close it at
+publication (`publishable_direct`), as `publishable` does for a terminal host; otherwise that runtime would hold the
+host past the stop.
+
+enforced_by: test:crates/farhelm/tests/e2e/direct_agents.rs::a_pending_permission_survives_a_supervisor_restart, review
+
+### R-45HRB: The agent-host startup reclaim
+
+This is the maintainer-approved agent-host case of R-7NVTN, mirroring the terminal-host reclaim (R-AVBFC). Known is the
+terminal reclaim's rule (R-S3JXN): a row or create reservation in any state, or a launch record by its file name, so a
+database that went backwards costs no running agent (R-ZS4XF); a database that knows no session at all, or a launch
+directory that cannot be listed whole, reclaims nothing. The sockets the session map's runtimes hold are never connected
+to, because a connection would take the host over from its runtime. A host that cannot be read (no answer, busy, another
+protocol, a tag this build cannot read) is left alone (R-3PDFZ); a socket nothing serves is removed. The checkpoint is
+not read: the tag alone says whose a host is, so a checkpoint this build cannot read never makes a host look orphaned.
+The pass is bounded by the startup deadline and leaves the rest for the next start.
+
+enforced_by: test:crates/farhelm/tests/e2e/direct_agents.rs::orphaned_agent_hosts_are_reclaimed_and_recorded_ones_left,
+review

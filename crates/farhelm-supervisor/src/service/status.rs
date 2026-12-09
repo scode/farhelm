@@ -127,6 +127,43 @@ fn terminal_evidence(terminal: Option<&HostTerminal>) -> TerminalEvidence {
     terminal.map_or(TerminalEvidence::Absent, |host| host.evidence().into())
 }
 
+/// What an observer reads for a session's agent: its terminal's evidence,
+/// or for a directly integrated agent its runtime's ([`direct_evidence`]).
+fn entry_evidence(entry: &SessionEntry) -> TerminalEvidence {
+    match &entry.direct {
+        Some(direct) => direct_evidence(&direct.status()),
+        None => terminal_evidence(entry.terminal.as_ref()),
+    }
+}
+
+/// A direct agent's runtime status as terminal evidence, so the observer
+/// records a direct agent's exit, launch failure and Stop as it records a
+/// terminal agent's: an exit the host recorded is a dead terminal with that
+/// code, a host that has gone is an absent one, and a connected runtime
+/// whose agent has not exited is a live one. Anything else (connecting,
+/// a host that cannot be read, a closed runtime) concludes nothing, as an
+/// unreadable terminal host does.
+pub(crate) fn direct_evidence(status: &crate::direct_agent::DirectStatus) -> TerminalEvidence {
+    use crate::direct_agent::runtime::Link;
+    if let Some(exit) = status.core.as_ref().and_then(|core| core.exit) {
+        return TerminalEvidence::Owned(OwnedTerminal {
+            dead: true,
+            exit_code: exit.code,
+        });
+    }
+    match (&status.link, &status.core) {
+        (Link::Gone, _) => TerminalEvidence::Absent,
+        (Link::Connected, Some(_)) => TerminalEvidence::Owned(OwnedTerminal {
+            dead: false,
+            exit_code: None,
+        }),
+        (Link::Connected, None)
+        | (Link::Connecting | Link::Unavailable { .. } | Link::Closed, _) => {
+            TerminalEvidence::Unattributed
+        }
+    }
+}
+
 /// Compute one session's liveness for a `ListSessions` reply. This
 /// function only ever reports what it can actually observe, never a guess:
 /// a session with no terminal, or whose host has ended, has nothing live to
@@ -171,6 +208,10 @@ fn terminal_evidence(terminal: Option<&HostTerminal>) -> TerminalEvidence {
 ///    shares its name), or a stop whose sweep is in flight — falls back
 ///    to M2's honest `Exited { exit_code: None }`.
 ///
+/// A directly integrated agent's runtime stands in for the terminal
+/// ([`direct_evidence`]), and the runtime's own failure report ranks just
+/// below rule 1: it is a fact about this launch, like the sentinel.
+///
 /// ## Which live status (PLAN_M6_75.md item 2)
 ///
 /// Rule 2 gives terminal evidence precedence for a live reading. The runtime
@@ -192,7 +233,27 @@ pub(crate) fn session_status(entry: &SessionEntry) -> (SessionStatus, Option<Str
     // only reads, so the clone would have bought nothing but an allocation
     // on the hottest path the list reply has.
     let recorded = entry.run.outcome.lock().expect("outcome mutex poisoned");
-    let live = match terminal_evidence(entry.terminal.as_ref()) {
+    // A directly integrated agent's runtime can know what no terminal can:
+    // that the agent failed (its protocol closed, its session never
+    // opened), with the agent's own words. That outranks every inference
+    // below except a recorded launch error (rule 1), and even an exit the
+    // host recorded: the failure explains it. Everything else goes through
+    // the same precedence as a terminal's evidence ([`entry_evidence`]).
+    //
+    // One report yields to the record: "ended before its session opened"
+    // is also what a user's Stop during startup looks like from inside the
+    // runtime, which cannot see the Stop. When the record holds that Stop,
+    // the session is Exited with its annotation (R-158VX). A run that had
+    // already failed before the Stop keeps its own report (R-N0Z5E).
+    if let Some(direct) = &entry.direct
+        && !matches!(&*recorded, LastOutcome::Error { .. })
+        && let Some(core) = direct.status().core
+        && let Some(detail) = core.error
+        && !(core.ended_before_opening && user_stopped(&recorded))
+    {
+        return (SessionStatus::Error { detail }, None);
+    }
+    let live = match entry_evidence(entry) {
         TerminalEvidence::Owned(state) => Some(state),
         TerminalEvidence::Absent => None,
         // A settled outcome is retained knowledge and still speaks below; an
@@ -248,6 +309,27 @@ pub(crate) fn session_status(entry: &SessionEntry) -> (SessionStatus, Option<Str
     }
 }
 
+/// Whether the session's record holds a Stop the user asked for: its intent
+/// still pending, or its annotated exit. A plain `Exited` is the agent ending
+/// on its own, which a stop of an already-dead agent records without
+/// crediting the user (`handlers::stop_session`).
+fn user_stopped(recorded: &LastOutcome) -> bool {
+    match recorded {
+        LastOutcome::StopRequested
+        | LastOutcome::Exited {
+            annotation: Some(_),
+            ..
+        } => true,
+        LastOutcome::Launching
+        | LastOutcome::Running
+        | LastOutcome::Exited {
+            annotation: None, ..
+        }
+        | LastOutcome::Interrupted
+        | LastOutcome::Error { .. } => false,
+    }
+}
+
 /// Which of the three live statuses a session with a living terminal gets
 /// (PLAN_M6_75.md item 2): what the session's screen reader concluded from
 /// its most recent successful sample.
@@ -277,6 +359,9 @@ pub(crate) fn session_status(entry: &SessionEntry) -> (SessionStatus, Option<Str
 /// probing its own live terminal, it refuses a Waiting or Unknown reading to avoid
 /// knowingly typing into a dialog. The user's own terminal input stays ungated.
 ///
+/// A directly integrated agent has no screen: its runtime's own status
+/// (`crate::direct_agent::DirectStatus::session_status`) answers instead.
+///
 /// Only called for a live terminal ([`session_status`] decides liveness
 /// first), which is what keeps a stale prompt on a dead terminal from
 /// reading waiting.
@@ -285,6 +370,9 @@ pub(crate) fn session_status(entry: &SessionEntry) -> (SessionStatus, Option<Str
 /// `activity` mutex, a leaf lock held across no await and alongside no
 /// other lock, for a field read.
 pub(crate) fn live_status(entry: &SessionEntry) -> SessionStatus {
+    if let Some(direct) = &entry.direct {
+        return direct.status().session_status();
+    }
     let activity = entry.run.activity.lock().expect("activity mutex poisoned");
     match activity.reading.state {
         ScreenState::Waiting => SessionStatus::Waiting,
@@ -309,11 +397,79 @@ pub(crate) fn live_status(entry: &SessionEntry) -> SessionStatus {
 /// ([`super::capture::CaptureState::committed_conversation`]), which keeps
 /// the offer from promising a resume that no stored value could fill.
 pub(super) fn session_restart_offer(entry: &SessionEntry) -> RestartOffer {
+    let continues_none = continues_no_conversation(entry);
     let capture = entry.run.capture.lock().expect("capture mutex poisoned");
+    entry_restart_offer(entry, continues_none, &capture)
+}
+
+/// The restart offer of session `entry` with `capture` as its committed
+/// identity: what the integration offers for it, unless the session's
+/// current run is known to continue no conversation (`continues_none`,
+/// [`continues_no_conversation`]), when Restart is not offered at all.
+///
+/// The one derivation every offer read from a live entry goes through
+/// (the listing, the hint on a capture change, the warnings that Resume
+/// resolves), so none of them promises a Restart the decision would
+/// refuse.
+///
+/// Lock order: `continues_none` comes from [`continues_no_conversation`],
+/// which takes the runtime's state lock. The listing reads it before it
+/// locks the capture, but [`super::capture::advance_capture`] reads it
+/// while its callers hold the capture mutex, so the runtime's lock is
+/// taken inside a capture mutex there. That is safe only because the
+/// runtime (`crate::direct_agent`) never takes a capture mutex. A change
+/// that lets it take one makes this nesting a possible deadlock, and must
+/// first move the flag's read in `advance_capture`'s callers ahead of
+/// their capture lock.
+pub(crate) fn entry_restart_offer(
+    entry: &SessionEntry,
+    continues_none: bool,
+    capture: &super::capture::CaptureState,
+) -> RestartOffer {
+    if continues_none {
+        return RestartOffer::NotCaptured;
+    }
     entry.snapshot.restart_offer(
         capture.committed_conversation(),
         capture.committed_ownership_version().unwrap_or(0),
     )
+}
+
+/// Whether session `entry`'s current run is a directly integrated agent
+/// known to continue no conversation: its `initialize` advertised neither
+/// resume nor load (`DirectAgentHandle::continues_no_conversation`).
+///
+/// Restart is not offered while this holds (R-3XDE5, `direct_agent`
+/// `CONTRACT.md` R-A6JEC): a plain Restart runs the same launch, whose
+/// agent would fail it the same way. The session's capture is kept, not
+/// withdrawn, so a Restart with a launch whose agent can continue still
+/// resumes it. The flag lives in the run's checkpointed driver state, so
+/// it holds again once a starting supervisor's runtime has adopted the
+/// host; until then, or when the host is gone, it reads `false` and the
+/// stored capture's own offer shows.
+///
+/// The flag's change sends no sessions hint of its own: it only matters
+/// for a session with a capture an earlier run made, whose run is then a
+/// Restart that fails in the same step (`DirectStart::restart`), or a run
+/// a starting supervisor adopts; both change the listed status, which
+/// hints (`Supervisor::watch_direct_status`).
+pub(crate) fn continues_no_conversation(entry: &SessionEntry) -> bool {
+    entry
+        .direct
+        .as_ref()
+        .is_some_and(crate::direct_agent::DirectAgentHandle::continues_no_conversation)
+}
+
+/// Whether a session's agent has nothing left to show it by
+/// (`SessionInfo::terminal_missing`, R-NMG3V): a terminal agent's terminal
+/// ([`agent_terminal_missing`]), or a directly integrated agent's host, which
+/// is missing only once nothing serves it. A direct session with no runtime
+/// has no host this supervisor knows of, so it is missing too.
+pub(super) fn entry_terminal_missing(entry: &SessionEntry) -> bool {
+    match &entry.direct {
+        Some(direct) => direct.status().host_missing(),
+        None => agent_terminal_missing(entry.terminal.as_ref()),
+    }
 }
 
 /// The agent terminal is missing if there is no handle or its runtime knows the host went away.
@@ -344,11 +500,17 @@ pub(super) fn agent_terminal_missing(terminal: Option<&HostTerminal>) -> bool {
 /// now-uncommittable fallback. Replies never touch launch artifacts themselves.
 pub(crate) fn entry_info(entry: &SessionEntry) -> SessionInfo {
     let mut info = entry.info.clone();
-    info.terminal_missing = agent_terminal_missing(entry.terminal.as_ref());
+    info.terminal_missing = entry_terminal_missing(entry);
     // List and rename replies read the same run cell; the immutable entry was
     // built before any footer was sampled and must not freeze that first value.
     let activity = entry.run.activity.lock().expect("activity mutex poisoned");
-    info.screen_yolo = activity.screen_yolo;
+    // A directly integrated agent has no footer to sample; its runtime's
+    // latch stands in for it (R-3CZP5).
+    info.screen_yolo = activity.screen_yolo
+        || entry
+            .direct
+            .as_ref()
+            .is_some_and(|direct| direct.status().yolo_latched());
     info.claude_trust_prompt = activity.claude_trust_prompt;
     info.workspace_trust_prompt = activity.workspace_trust_prompt;
     drop(activity);
@@ -558,7 +720,7 @@ pub(crate) async fn observe_entry(
         .lock()
         .expect("outcome mutex poisoned")
         .clone();
-    let evidence = terminal_evidence(entry.terminal.as_ref());
+    let evidence = entry_evidence(entry);
     if matches!(recorded, LastOutcome::Error { .. }) {
         return Ok(EntryObservation {
             sentinel: None,
@@ -888,6 +1050,7 @@ mod tests {
         SessionEntry {
             info: entry.info.clone(),
             terminal: Some(terminal.clone()),
+            direct: None,
             run: entry.run.clone(),
             session: entry.session.clone(),
             snapshot: entry.snapshot.clone(),
@@ -1319,6 +1482,175 @@ mod tests {
             Some("⏺ Reading src/main.rs (120 lines)"),
         );
         assert_eq!(session_status(&on(&busy, &live)).0, SessionStatus::Running);
+    }
+
+    /// Why: a directly integrated agent's runtime can say why its agent
+    /// failed (its protocol closed, its session never opened) in the
+    /// agent's own words, which explains an exit better than the exit does;
+    /// but a recorded launch error is the launch's own fact and stays first
+    /// (R-BDDCN, R-N0Z5E). Everything else the runtime reports must take
+    /// the ordinary precedence, or a direct session would read differently
+    /// from a terminal one with the same evidence.
+    ///
+    /// Specified: the runtime's failure report is the status over a
+    /// recorded exit and over the runtime's own witnessed exit; a recorded
+    /// launch error is the status over the runtime's failure report; with
+    /// no failure report, a witnessed exit reads as that exit.
+    #[farhelm_testtrace::test]
+    async fn a_direct_agents_failure_report_ranks_below_a_launch_error_and_above_an_exit() {
+        use crate::direct_agent::checkpoint::ExitV1;
+        use crate::direct_agent::driver::DriverPhase;
+        use crate::direct_agent::runtime::{CoreStatus, Link};
+        use crate::direct_agent::{DirectAgentHandle, DirectStatus};
+
+        let direct = |error: Option<&str>| {
+            DirectAgentHandle::reporting(DirectStatus {
+                link: Link::Connected,
+                core: Some(CoreStatus {
+                    phase: DriverPhase::Ready,
+                    turn: None,
+                    waiting: false,
+                    exit: Some(ExitV1 {
+                        code: Some(3),
+                        signal: None,
+                    }),
+                    error: error.map(str::to_string),
+                    last_activity_ms: 0,
+                    conversation: None,
+                    yolo_latched: false,
+                    ended_before_opening: false,
+                }),
+            })
+        };
+        let with = |recorded: LastOutcome, error: Option<&str>| {
+            let mut entry = entry_with(None, recorded);
+            entry.direct = Some(direct(error));
+            entry
+        };
+        let exited = LastOutcome::Exited {
+            exit_code: Some(3),
+            annotation: None,
+        };
+
+        assert_eq!(
+            session_status(&with(exited.clone(), Some("the agent closed its output"))),
+            (
+                SessionStatus::Error {
+                    detail: "the agent closed its output".to_string()
+                },
+                None
+            ),
+            "the runtime's failure report outranks a recorded and a witnessed exit"
+        );
+        assert_eq!(
+            session_status(&with(
+                LastOutcome::Error {
+                    detail: "the launch failed".to_string()
+                },
+                Some("the agent closed its output")
+            )),
+            (
+                SessionStatus::Error {
+                    detail: "the launch failed".to_string()
+                },
+                None
+            ),
+            "a recorded launch error outranks the runtime's failure report"
+        );
+        assert_eq!(
+            session_status(&with(LastOutcome::Running, None)).0,
+            SessionStatus::Exited { exit_code: Some(3) },
+            "without a failure report the witnessed exit takes the ordinary precedence"
+        );
+    }
+
+    /// A user's Stop during a direct agent's startup lists as Exited with the
+    /// stop's annotation, while a run that failed on its own keeps its Error.
+    ///
+    /// Why it matters: the runtime cannot see a Stop, so an agent the user ends
+    /// while its protocol session is still opening (a login shell, a checkout
+    /// being prepared, the handshake) reaches it as "the agent ended before its
+    /// session opened", the same report an agent that died on its own gives.
+    /// R-158VX says a session stopped before its agent finished starting is
+    /// Exited with that annotation; listing it as an Error would blame the
+    /// agent for the user's own Stop.
+    ///
+    /// Specified: with the early-end report (flagged by the runtime, and
+    /// listed with a stderr excerpt after it), a pending Stop or an annotated
+    /// exit lists as Exited (keeping the annotation), and a plain exit stays
+    /// Error; any other report (a failed Restart's, say) stays Error even
+    /// after a Stop. That the real runtime flags the report whatever it
+    /// quotes is `runtime::tests::an_early_end_is_flagged_whatever_stderr_it_quotes`.
+    #[tokio::test]
+    async fn a_stop_during_a_direct_agents_startup_is_exited_not_its_early_end_error() {
+        use crate::direct_agent::checkpoint::ExitV1;
+        use crate::direct_agent::driver::DriverPhase;
+        use crate::direct_agent::runtime::{CoreStatus, ENDED_BEFORE_OPENING, Link};
+        use crate::direct_agent::{DirectAgentHandle, DirectStatus};
+
+        // The report as the runtime lists it: with the agent's last stderr
+        // line after it, which the ranking must not depend on.
+        let early_end = format!("{ENDED_BEFORE_OPENING}: zsh: terminated");
+        let with = |recorded: LastOutcome, error: &str| {
+            let mut entry = entry_with(None, recorded);
+            entry.direct = Some(DirectAgentHandle::reporting(DirectStatus {
+                link: Link::Connected,
+                core: Some(CoreStatus {
+                    phase: DriverPhase::Failed(error.to_string()),
+                    turn: None,
+                    waiting: false,
+                    exit: Some(ExitV1 {
+                        code: None,
+                        signal: Some(15),
+                    }),
+                    error: Some(error.to_string()),
+                    last_activity_ms: 0,
+                    conversation: None,
+                    yolo_latched: false,
+                    ended_before_opening: error.starts_with(ENDED_BEFORE_OPENING),
+                }),
+            }));
+            entry
+        };
+        let stopped = LastOutcome::Exited {
+            exit_code: None,
+            annotation: Some("stopped by user".to_string()),
+        };
+
+        assert_eq!(
+            session_status(&with(stopped.clone(), &early_end)),
+            (
+                SessionStatus::Exited { exit_code: None },
+                Some("stopped by user".to_string())
+            ),
+            "a Stop during startup is the user's ending, with its annotation"
+        );
+        assert!(
+            matches!(
+                session_status(&with(LastOutcome::StopRequested, &early_end)).0,
+                SessionStatus::Exited { .. }
+            ),
+            "a Stop still recording its outcome does not read as the agent's failure"
+        );
+        let plain = LastOutcome::Exited {
+            exit_code: None,
+            annotation: None,
+        };
+        assert_eq!(
+            session_status(&with(plain, &early_end)).0,
+            SessionStatus::Error {
+                detail: early_end.clone()
+            },
+            "an agent that ended on its own before opening is a failed start"
+        );
+        let failed = "the agent could not continue conversation c-1";
+        assert_eq!(
+            session_status(&with(stopped, failed)).0,
+            SessionStatus::Error {
+                detail: failed.to_string()
+            },
+            "a run that had failed before the Stop keeps its own report"
+        );
     }
 
     /// A stored waiting reading never outlives the terminal it was read

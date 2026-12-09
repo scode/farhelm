@@ -181,7 +181,8 @@ The spec also calls an agent type a harness, after the vendor program behind it.
 - R-WN0VK: Precondition failures (nonexistent directory, unknown template, unreachable host) fail the create with a
   visible error and no session.
 - R-158VX: A created session's launch failure shows on it: Error if the program handed to exec could not start, Exited
-  if it started then ended (detail).
+  if it started then ended; a directly integrated agent whose protocol session cannot be opened or kept shows Error,
+  also after its process ends (detail).
 - R-0WZW2: A missing bare program makes the session Error naming the program; a wrapper that exits 127 makes it Exited.
 - R-Q8HQG: In the session launcher, every refused launch shows a bordered warning alert beside the action, starting "Not
   launched." (or "Restart error." in Restart mode).
@@ -698,11 +699,18 @@ For a command launch or a wrapped agent the program handed to exec is Bash, so a
 with Bash's code 127 and its message in the terminal instead. Exited shows the exit code; a session the user stopped
 before its agent finished starting is Exited with that annotation.
 
+A directly integrated agent's program can start and its launch still fail: when its protocol session cannot be opened or
+kept (R-N0Z5E), the session shows Error with a message naming the cause, and keeps it after the process ends.
+
 enforced_by:
 test:crates/farhelm/tests/e2e/launch_sentinel_error_status.rs::exec_that_succeeds_and_exits_126_or_127_is_exited_never_error,
 test:crates/farhelm/tests/e2e/launch_sentinel_error_status.rs::unexecutable_invocation_lists_as_error_and_outranks_a_reboot,
 test:crates/farhelm/tests/e2e/command_shell.rs::a_missing_command_program_exits_127_without_an_exec_failure_sentinel,
-test:crates/farhelm/tests/e2e/session_lifecycle.rs::stopping_during_login_shell_startup_keeps_the_stop_annotation
+test:crates/farhelm/tests/e2e/session_lifecycle.rs::stopping_during_login_shell_startup_keeps_the_stop_annotation,
+test:crates/farhelm-supervisor/src/service/status.rs::a_direct_agents_failure_report_ranks_below_a_launch_error_and_above_an_exit,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_failed_restarts_error_outlives_its_agents_exit,
+test:crates/farhelm-supervisor/src/direct_agent/runtime/tests.rs::a_closed_protocol_stream_is_an_error_with_an_excerpt,
+test:crates/farhelm-supervisor/src/service/status.rs::a_stop_during_a_direct_agents_startup_is_exited_not_its_early_end_error
 
 ### R-0WZW2: The short form
 

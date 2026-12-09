@@ -21,6 +21,12 @@ dist = false
 test-seams = []
 
 [dependencies]
+# The agent host's wire format: the child spec a spawn writes to an agent
+# host's stdin and the frames a direct agent's runtime exchanges with it
+# (`hosts::agent_client`). Only the pure `protocol` module is used; the host
+# itself runs as `farhelm internal agent-host`, never inside the
+# supervisor's process.
+agent-host.workspace = true
 anyhow.workspace = true
 base64.workspace = true
 # The local plumbing the helm shares (state directory, private files, SQLite,

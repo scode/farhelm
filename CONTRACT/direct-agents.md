@@ -57,7 +57,8 @@ review
 The session's agent decides which surface it has; a viewer never chooses. Shell tabs open in the session's working
 directory and behave as in any other session.
 
-enforced_by: test:crates/farhelm-proto/src/lib.rs::only_directly_integrated_kinds_stream_as_direct_agents, review
+enforced_by: test:crates/farhelm-proto/src/lib.rs::only_directly_integrated_kinds_stream_as_direct_agents,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_shell_tab_runs_beside_a_direct_agent_and_survives_its_restart, review
 
 ### R-P2FZ3: A local, terminal-styled surface
 
@@ -101,14 +102,16 @@ enforced_by: review
 Updating or restarting the supervisor does not interrupt a live turn; the supervisor takes the agent's output from the
 host process again once it is back.
 
-enforced_by: review
+enforced_by: test:crates/farhelm/tests/e2e/direct_agents.rs::a_pending_permission_survives_a_supervisor_restart,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_pending_permission_survives_a_viewer_disconnect, review
 
 ### R-VVYHG: The bounded transcript and its gaps
 
 The transcript does not survive the host machine rebooting or the host process ending.
 
-enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::every_output_variant_round_trips, review
+enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::every_output_variant_round_trips,
+test:crates/farhelm/tests/e2e/direct_agents.rs::an_output_gap_while_no_supervisor_reads_is_recovered, review
 
 ### R-0HQSX: The transcript after exit
 
-enforced_by: review
+enforced_by: test:crates/farhelm/tests/e2e/direct_agents.rs::stop_leaves_the_final_transcript_viewable, review

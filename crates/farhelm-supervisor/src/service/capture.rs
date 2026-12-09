@@ -290,12 +290,11 @@ pub(crate) fn advance_capture(
     state: &mut CaptureState,
     next: CaptureState,
 ) -> bool {
-    let offer = |state: &CaptureState| {
-        entry.snapshot.restart_offer(
-            state.committed_conversation(),
-            state.committed_ownership_version().unwrap_or(0),
-        )
-    };
+    // Taken under the caller's capture lock (`state`): the runtime's lock
+    // nests inside it, which `status::entry_restart_offer` explains.
+    let continues_none = super::status::continues_no_conversation(entry);
+    let offer =
+        |state: &CaptureState| super::status::entry_restart_offer(entry, continues_none, state);
     let before = offer(state);
     let advanced = state.advance(next);
     if offer(state) != before {

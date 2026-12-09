@@ -621,6 +621,12 @@ pub(super) struct HostDiscovery {
     /// same tabs to `host_tabs::adopt_tab_hosts`, which keeps them and finds
     /// a session's other tab hosts from its tab records.
     pub(super) tabs: HashMap<String, Vec<super::HostTab>>,
+    /// The direct agents' runtimes this supervisor already holds for
+    /// `agent_host` rows, by session, with the launch generation each is
+    /// for: kept by the reload for a row of that generation, as `adopted`
+    /// is, since a second runtime would take the host over from the first.
+    /// Agent hosts are never scanned here (`direct_agents`).
+    pub(super) direct: HashMap<String, (i64, crate::direct_agent::DirectAgentHandle)>,
 }
 
 /// Which host, if any, is each host row's agent terminal, adopting every
@@ -658,6 +664,7 @@ pub(super) async fn attribute_host_rows(
         no_spawns,
         gone,
         tabs,
+        direct: _,
     } = discovery;
     let mut found = HashMap::new();
     let none_earlier = EarlierAgentHosts(Vec::new());
@@ -665,7 +672,9 @@ pub(super) async fn attribute_host_rows(
         .iter()
         .filter(|row| match row.terminal_kind {
             TerminalKind::Host => true,
-            TerminalKind::Tmux => false,
+            // A direct agent's agent host is not a terminal host: its
+            // runtime finds it (`direct_agents`).
+            TerminalKind::Tmux | TerminalKind::AgentHost => false,
         })
         .collect();
     if host_rows.is_empty() {
@@ -1706,6 +1715,7 @@ impl Supervisor {
                 let replacement = Arc::new(super::SessionEntry {
                     info: current.info.clone(),
                     terminal,
+                    direct: None,
                     run: current.run.clone(),
                     session: current.session.clone(),
                     snapshot: current.snapshot.clone(),

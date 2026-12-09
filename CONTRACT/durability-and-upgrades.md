@@ -133,7 +133,8 @@ container and sandbox specifics are in the environments parts.
 
 **Terminals from before terminal hosts**
 
-- R-GYJQN: Each session records whether its agent's terminal runs in tmux or in Farhelm's own single-terminal process.
+- R-GYJQN: Each session records whether its agent's terminal runs in tmux or in Farhelm's own single-terminal process,
+  or whether its directly integrated agent runs in Farhelm's own agent host.
 - R-07M6A: A session's tmux session name is not stored; it follows from the session's identity, so existing tmux
   sessions are found as before.
 - R-4AQ0Y: The database upgrade refuses, naming the session or pending create, when a stored tmux session name differs
@@ -586,11 +587,13 @@ review
 
 ### R-GYJQN: The terminal kind is recorded
 
-The kind is either tmux or a small Farhelm process of the session's own that keeps that one terminal alive without tmux.
-Old-terminal handling (R-50DKM) rests on it.
+The kind is tmux, a small Farhelm process of the session's own that keeps that one terminal alive without tmux (a
+terminal host), or the agent host that keeps a directly integrated agent's pipes and output. Old-terminal handling
+(R-50DKM) rests on it, and so does reattaching to an agent host after a supervisor restart.
 
 enforced_by:
-test:crates/farhelm-supervisor/src/store.rs::a_host_terminal_kind_round_trips_and_survives_an_aborted_relaunch
+test:crates/farhelm-supervisor/src/store.rs::a_host_terminal_kind_round_trips_and_survives_an_aborted_relaunch,
+test:crates/farhelm-supervisor/src/store.rs::the_agent_host_kind_migration_rebuilds_sessions_and_keeps_every_row
 
 ### R-07M6A: tmux session names follow from the session
 

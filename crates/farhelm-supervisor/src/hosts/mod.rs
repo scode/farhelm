@@ -22,6 +22,11 @@
 //! - [`lifecycle`]: the lifecycle-only client, which can only end the host
 //!   it reaches, a terminal host or an agent host of any version, with a
 //!   fixed codec of its own.
+//! - [`agent_client`]: the same for an agent host
+//!   (`crates/agent-host/CONTRACT.md`), which a direct agent's runtime
+//!   (`crate::direct_agent`) drives: it shares the connect and its outcome
+//!   classes with [`client`], and keeps the agent host's own frames after
+//!   `Welcome` to itself.
 //! - [`process`]: the host as a process, pinned by pid and start identity
 //!   from the connection's peer credentials, and the verified SIGTERM for a
 //!   host the protocol cannot end.
@@ -53,6 +58,7 @@
 //! so it is never started inside a test process. (This crate's own unit
 //! tests start real hosts too, as processes of their own: `test_program`.)
 
+pub mod agent_client;
 pub mod client;
 pub mod dir;
 pub mod lifecycle;
@@ -83,8 +89,9 @@ pub use registry::{
     WhyUnavailable,
 };
 pub use spawn::{
-    ChildSpec, DEFAULT_JOURNAL_CAP, SpawnError, SpawnedHost, StartingHost, free_host_name,
-    own_host_program, spawn_host, start_host,
+    AgentChildSpec, ChildSpec, DEFAULT_AGENT_JOURNAL_CAP, DEFAULT_JOURNAL_CAP, SpawnError,
+    SpawnedHost, StartingHost, free_agent_host_name, free_host_name, own_host_program,
+    spawn_agent_host, spawn_host, start_agent_host, start_host,
 };
 pub use stop::{
     HostOutcome, HostReport, StopLimits, StopReport, Stopped, end_host_at, stop_terminal_hosts,

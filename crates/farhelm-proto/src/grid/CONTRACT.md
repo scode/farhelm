@@ -76,8 +76,8 @@ and `TabInfo` report no terminal kind. The direct-agent stream's format is in
 enforced_by: test:crates/farhelm-proto/src/lib.rs::attached_json_shape_is_pinned,
 test:crates/farhelm-proto/src/lib.rs::only_directly_integrated_kinds_stream_as_direct_agents,
 test:crates/farhelm-helm/src/client.rs::a_mismatched_attached_echo_releases_the_channel_upstream,
-test:crates/farhelm/tests/e2e/session_lifecycle.rs::a_direct_agent_attach_is_refused_without_detaching_the_holder,
-test:crates/farhelm/tests/e2e/structured_launches.rs::a_stored_direct_agent_session_refuses_a_plain_restart,
+test:crates/farhelm/tests/e2e/session_lifecycle.rs::a_direct_agent_attach_to_a_terminal_session_is_refused_without_detaching_the_holder,
+test:crates/farhelm/tests/e2e/structured_launches.rs::a_stored_direct_agent_session_without_a_conversation_refuses_a_plain_restart,
 test:crates/farhelm-proto/src/lib.rs::a_session_cached_with_terminal_kinds_still_decodes, review
 
 ### R-D8EV6: The format follows the protocol version

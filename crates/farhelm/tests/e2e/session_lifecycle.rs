@@ -831,19 +831,20 @@ async fn attaching_a_terminal_tab_is_a_not_found_that_names_the_tab() {
     wait_for(&mut holder_rx, &mut holder_seen, "survived-the-tab", 15).await;
 }
 
-/// Spec: an `Attach` asking for a direct agent stream, sent to a session
-/// whose terminal another client holds, is answered `InvalidRequest` with
-/// the supervisor's "cannot run directly integrated agents yet" message, and
-/// the holder keeps its attachment: no detach notice, and its typing is
+/// Spec: an `Attach` asking for a direct agent stream, sent to a terminal
+/// agent's session whose terminal another client holds, is answered
+/// `InvalidRequest` naming the stream the terminal does carry (R-HJEGZ),
+/// and the holder keeps its attachment: no detach notice, and its typing is
 /// still echoed back on its own channel.
 ///
-/// Why: the protocol lets a helm ask for a direct agent stream before this
-/// supervisor can serve one. Answering it with the grid, or taking the
-/// terminal over first and refusing afterwards, would hand bytes to a reader
-/// that cannot decode them or detach whoever was watching the session. The
-/// raw peer is needed because `SupervisorClient` only ever asks for a grid.
+/// Why: the stream an attachment carries is the session kind's, never the
+/// viewer's choice. Answering a mismatched request with the grid, or taking
+/// the terminal over first and refusing afterwards, would hand bytes to a
+/// reader that cannot decode them or detach whoever was watching the
+/// session. The raw peer is needed because `SupervisorClient` only ever
+/// asks for a grid.
 #[farhelm_testtrace::test]
-async fn a_direct_agent_attach_is_refused_without_detaching_the_holder() {
+async fn a_direct_agent_attach_to_a_terminal_session_is_refused_without_detaching_the_holder() {
     let h = harness().await;
     let (session, _work) = basic_session(&h).await;
     let (holder_chan, holder_rx_replay, mut holder_rx) = h
@@ -883,10 +884,7 @@ async fn a_direct_agent_attach_is_refused_without_detaching_the_holder() {
     else {
         panic!("a direct agent attach must be refused as a bad request: {reply:?}");
     };
-    assert!(
-        message.contains("cannot run directly integrated agents yet"),
-        "{message}"
-    );
+    assert!(message.contains("this terminal streams as"), "{message}");
 
     let detached = drain_for(&mut holder_rx, &mut holder_seen, Duration::from_secs(1)).await;
     assert_eq!(

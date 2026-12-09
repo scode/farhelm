@@ -117,7 +117,8 @@ checkouts, sessions-delete and checkouts-trash parts; the rules here add the sup
 - R-C4TX6: A launch spec written before the cache existed refuses to start the clone stage; a restart of a Ready
   preparation needs no cache path.
 - R-NNCYK: The cache commands run in the session terminal with the launch markers, environment scrubbing and
-  `GIT_TERMINAL_PROMPT=1`.
+  `GIT_TERMINAL_PROMPT=1`; for a directly integrated agent they run in its agent host's child, their output shown as
+  notices, with `GIT_TERMINAL_PROMPT=0` (detail).
 - R-RY0K3: A cache error names the cache path and fails the clone stage; the clone stage covers the whole cache
   sequence, including the refusal to restart after an interruption.
 - R-M9SDT: An unavailable cache fails the clone stage rather than cloning without it, and the checkout ends with no
@@ -297,9 +298,12 @@ test:crates/farhelm-supervisor/src/launch.rs::missing_cache_field_refuses_clone_
 ### R-NNCYK: Cache commands are visible
 
 Beyond R-20EX4: these are the cache init, fetch and clone; `GIT_TERMINAL_PROMPT=1` keeps authentication prompts visible
-and answerable.
+and answerable. A directly integrated agent's preparation has no terminal to answer in: it runs in its agent host's
+child, whose output shows as notices while the protocol starts (`crates/farhelm-supervisor/src/launch`, R-HRGEV), and
+sets `GIT_TERMINAL_PROMPT=0`, so a fetch that needs credentials fails at once instead of waiting on input nobody can
+give.
 
-enforced_by: review
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::git_preparation_prompts_only_when_the_launch_has_a_terminal
 
 ### R-RY0K3: Cache errors and the clone stage
 

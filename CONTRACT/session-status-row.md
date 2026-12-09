@@ -55,7 +55,8 @@ part; each harness's own status reading is in its harness part.
 - R-5TBDD: The launcher's permission choice has a separate ? button with the same help, opening the docs section on
   permission modes.
 - R-X3YRS: For Claude, Grok, Muse and Cursor, a definite no-checks status-line reading turns any shield other than YOLO
-  or asserted-YOLO into the YOLO shield, and hover and screen-reader text name the observed mode as seen on screen.
+  or asserted-YOLO into the YOLO shield, and hover and screen-reader text name the observed mode as seen on screen; a
+  directly integrated agent switching to an unrestricted mode mid-session does the same.
 - R-P951M: Observed YOLO latches for the rest of the agent run and never makes a shield safer; Restart, Replace, resume
   or a supervisor restart clear it.
 - R-SGT28: Status-line permission reading is advisory and best effort: a missed or late reading is outside the
@@ -84,7 +85,8 @@ part; each harness's own status reading is in its harness part.
 **Status after a supervisor restart**
 
 - R-2FVZK: After a supervisor restart a live terminal keeps its cached status until real evidence; the first new screen
-  alone does not make it running.
+  alone does not make it running. A directly integrated agent's status comes back from its agent host's checkpoint and
+  journal.
 - R-A2A3P: A session with no cached status stays unclassified during the post-restart gap (known gap).
 - R-CYAAA: An unclassified session restarts without asking, like any agent not reading working, even though its terminal
   may be live.
@@ -344,6 +346,9 @@ while keeping the launch mode and command. Command launches with a declared agen
 the other agents are not read. The supervisor's run-scoped latch (`screen_yolo`) is the evidence; its lifetime and wire
 field are the supervisor's rules.
 
+A directly integrated agent has no status line to read: its protocol reports the mode, and a switch to an unrestricted
+mode during the run latches the same evidence for the rest of that run.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/row_marks_tests.rs::status_line_evidence_escalates_the_shield_and_keeps_the_launch_described,
 review
@@ -394,7 +399,8 @@ enforced_by: review
 - **Exited**: the process ended.
 - **Interrupted**: the host rebooted, or an update ended the old terminal the agent ran in, while the session was last
   known live; an explicit lost-track state (the durability-and-upgrades and terminal parts).
-- **Error**: the agent process could not be started at all.
+- **Error**: the agent process could not be started at all, or, for a directly integrated agent, it started but its
+  protocol session could not be opened or kept (R-N0Z5E); that Error stays after the process ends.
 
 A session nothing has classified yet shows no status (R-A2A3P).
 
@@ -434,7 +440,13 @@ The live terminal keeps its last cached status while the supervisor gathers new 
 alone does not turn an idle or waiting session into running. A witnessed exit, launch error, changed screen, recognized
 wait, or enough unchanged samples replaces the old answer as soon as it is observed.
 
+A directly integrated agent has no screen to sample. Its status is what its protocol said, so after a supervisor restart
+the new supervisor restores it from the agent host's last checkpoint and replays the agent's output from the host's
+journal: a turn in progress, or a pending permission request, is running or waiting again as soon as the session is
+reattached.
+
 enforced_by: test:crates/farhelm-supervisor/src/service/status.rs::a_reloaded_live_pane_waits_for_status_evidence,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_pending_permission_survives_a_supervisor_restart,
 test:crates/farhelm-supervisor/src/service/ticker.rs::the_first_sample_is_not_evidence_and_any_change_resets_the_streak
 
 ### R-A2A3P: Unclassified until new evidence

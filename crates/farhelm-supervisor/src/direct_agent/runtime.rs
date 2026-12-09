@@ -1,0 +1,2183 @@
+//! Layer 1: the direct agent's runtime. One per running direct agent,
+//! owning the supervisor's one connection to its agent host, on a
+//! supervisor-owned task that runs whether or not anyone watches (R-RRTQ6).
+//!
+//! The file has two halves:
+//!
+//! - [`Core`], the synchronous state machine: the protocol driver, the
+//!   transcript, the line reassembly of the agent's stdout and stderr, the
+//!   write-ahead record of outbound messages, and everything status reads.
+//!   It does no I/O and reads no clock, so its tests drive it with scripted
+//!   host records.
+//! - [`DirectAgentHandle`] and the task behind it: connecting and adopting
+//!   the host, feeding its records to the core, publishing checkpoints,
+//!   sending input, serving viewers and status.
+//!
+//! ## Delivery of outbound messages (R-650Q4)
+//!
+//! Every message the driver writes to the agent's stdin is recorded before
+//! it is sent, in the core's intents: its exact bytes, and the input
+//! position its `Input` starts at. The task publishes a checkpoint holding
+//! the new intents and waits for the host to accept it before it sends
+//! them, one message per `Input` and one `Input` unacknowledged at a time
+//! (`crate::hosts::agent_client` says why), and drops each intent once the
+//! host says its bytes were written. Checkpoints go out in the order the
+//! state changed, from the one task.
+//!
+//! So a supervisor that crashes at any point leaves a host whose stored
+//! checkpoint says exactly what may have been sent and from where. The
+//! next one adopts the host, asks its `Info`, and settles each intent
+//! against `input_accepted` and `input_written` ([`Core::reconcile`]):
+//! written ones are dropped, never-accepted ones are sent again (the host
+//! never saw them, so this is no duplicate), accepted ones still being
+//! written are watched until they are, and one lost to a broken stdin is
+//! shown to the user as a notice. Nothing is sent twice and nothing goes
+//! missing silently.
+//!
+//! ## Adoption
+//!
+//! Every agent host starts with an initial checkpoint holding the launch
+//! plan (`super::initial_checkpoint`), so a fresh start and a re-adoption
+//! take the same path: `Info`, then `Read` from the stored checkpoint's
+//! offset, which the host answers with the checkpoint record, the gap if
+//! output after it was trimmed, and the tail. The core is rebuilt from the
+//! record on the blocking pool and the tail replayed through it; viewers
+//! attached to the core it replaces are ended and attach again, since the
+//! events they saw may be replayed. The rebuilt core continues the run as
+//! the checkpoint saved it, the YOLO latch included; only a starting
+//! supervisor's runtime may clear that latch, on its adoptions until the
+//! host stores a checkpoint that runtime took
+//! (`RuntimeConfig::after_supervisor_start`, R-P951M), since a reconnect
+//! within one supervisor is otherwise the same run. A blob this build
+//! cannot read leaves the host unavailable and intact (R-HADPJ): the task
+//! never sends it anything that changes it, and never stops it.
+
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use agent_host::protocol::{ChildExit, Info, InputOutcome, StdinState, Stream};
+use farhelm_proto::SessionStatus;
+use farhelm_proto::direct_agent::{
+    ActiveTurn, DIRECT_AGENT_MAX_PROMPT_MESSAGE, DirectAgentInput, DirectAgentOutput,
+    DirectAgentSnapshot, NoticeKind,
+};
+use tokio::sync::{Notify, broadcast, watch};
+
+use super::checkpoint::{
+    self, CheckpointV1Out, ExitV1, IntentV1, MAX_INTENT_BYTES, MAX_PARTIAL, MAX_STDERR_TAIL,
+    Restored, RuntimeV1Out, Unreadable,
+};
+use super::driver::{DirectAgentDriver, DriverPhase, Effects, LaunchPlan, OutboundKind, Rehydrate};
+use super::transcript::{Transcript, clamp_text, fit_event, snapshot};
+use crate::hosts::agent_client::{AgentConnection, AgentEvent, CheckpointReply};
+use crate::hosts::client::{ClientDeadlines, ClientError, ConnectError};
+use crate::hosts::tag::{HostRole, HostTag, TAG_VERSION, UnreadableTag};
+
+/// The most stderr lines shown as notices while the agent starts (before
+/// it answers the handshake): what a managed checkout or a login shell
+/// prints then is the user's only view of it. Later stderr only feeds the
+/// error excerpt.
+const STARTUP_STDERR_NOTICES: u32 = 40;
+
+/// The longest stderr line kept, for a notice or the excerpt.
+const MAX_STDERR_LINE: usize = 4 * 1024;
+
+/// The error excerpt's bound, in bytes (R-XSS0B).
+const EXCERPT_BYTES: usize = 500;
+
+/// How often the task checkpoints a changed core without an outbound
+/// message forcing it: every production runtime's
+/// [`RuntimeConfig::checkpoint_interval`] (R-QNCX4).
+pub(crate) const CHECKPOINT_INTERVAL: Duration = Duration::from_secs(2);
+
+/// Output processed since the last checkpoint that forces the next one
+/// early: a quarter of the host's journal, so the stored checkpoint stays
+/// well within what the host retains after it and a re-adoption replays
+/// little and loses nothing to trimming.
+const CHECKPOINT_OUTPUT: u64 = crate::hosts::DEFAULT_AGENT_JOURNAL_CAP / 4;
+
+/// How often the task asks `Info` while input is pending that this
+/// connection cannot see resolved by an acknowledgement: an adopted host's
+/// still-unwritten input, inherited from an earlier connection, and,
+/// before the connection may send anything, whether the host's earlier
+/// input is all written (R-2EFTN's recipe, `hosts::agent_client`).
+const INHERITED_POLL: Duration = Duration::from_millis(250);
+
+/// The failure report of a run whose agent ended before its protocol session
+/// opened: an agent dying during startup gives it, and so does a user's Stop
+/// during startup, which the runtime cannot see. The session status lets a
+/// recorded Stop win over this report, and over no other, through
+/// [`CoreStatus::ended_before_opening`] (`service::status::session_status`,
+/// R-BDDCN, R-158VX).
+pub(crate) const ENDED_BEFORE_OPENING: &str = "the agent ended before its session opened";
+
+/// How long after the agent's stdout closes its exit may still arrive
+/// before the closed stream is an error (R-8SQ2T).
+///
+/// A process that ends closes its stdout on the way out, and the host sees
+/// that end of output before it reaps the process, so an ordinary exit
+/// (a Stop's signal included) always closes the stream first. Only a stream
+/// closed by a process that then keeps running is the error. Five seconds
+/// covers an agent that tidies up for a while after a stop's signal; a
+/// broken agent shows its error that much later.
+const CLOSED_OUTPUT_GRACE_MS: u64 = 5_000;
+
+/// Reconnect backoff bounds.
+const RECONNECT_FIRST: Duration = Duration::from_millis(200);
+const RECONNECT_MAX: Duration = Duration::from_secs(10);
+
+/// Live events a viewer may fall behind by before it is ended (and
+/// attaches again from a fresh snapshot).
+const VIEWER_BACKLOG: usize = 4096;
+
+// ---- The core ------------------------------------------------------------------
+
+/// One outbound message in the write-ahead record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Intent {
+    /// Where its `Input` starts, once assigned. Assigned only while
+    /// connected, right before the checkpoint that precedes its sending.
+    start: Option<u64>,
+    bytes: Vec<u8>,
+    kind: OutboundKind,
+    /// Handed to this connection (`send_input` returned): its fate comes as
+    /// an acknowledgement.
+    sent: bool,
+    /// Accepted by the host before this connection (a predecessor's, found
+    /// still unwritten at adoption): its fate comes from `Info`.
+    inherited: bool,
+    /// In a checkpoint the host accepted, so a runtime that replaces this
+    /// core still has it. Intents restored from a checkpoint are; a new one
+    /// is once the first checkpoint holding it is accepted
+    /// ([`Core::recorded_through`]). One that never was is what a
+    /// re-adoption warns about.
+    recorded: bool,
+    /// The order intents were made in, for [`Core::recorded_through`]: a
+    /// checkpoint covers exactly the intents made before its body was taken.
+    seq: u64,
+}
+
+impl Intent {
+    fn end(&self) -> Option<u64> {
+        self.start.map(|start| start + self.bytes.len() as u64)
+    }
+}
+
+/// Reassembly of one output pipe into lines.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Lines {
+    partial: Vec<u8>,
+    /// The current line ran past the bound (or began before a gap) and is
+    /// being dropped up to its newline.
+    skipping: bool,
+}
+
+impl Lines {
+    /// Split `data` into the complete lines it ends, keeping the rest.
+    /// Lines longer than `max` are dropped whole; `overlong` counts them.
+    fn feed(&mut self, data: &[u8], max: usize, overlong: &mut u32) -> Vec<Vec<u8>> {
+        let mut lines = Vec::new();
+        let mut rest = data;
+        while let Some(at) = rest.iter().position(|b| *b == b'\n') {
+            let (head, tail) = rest.split_at(at);
+            if self.skipping {
+                self.skipping = false;
+            } else if self.partial.len() + head.len() > max {
+                *overlong += 1;
+                self.partial.clear();
+            } else {
+                let mut line = std::mem::take(&mut self.partial);
+                line.extend_from_slice(head);
+                if line.last() == Some(&b'\r') {
+                    line.pop();
+                }
+                lines.push(line);
+            }
+            rest = &tail[1..];
+        }
+        if !self.skipping {
+            if self.partial.len() + rest.len() > max {
+                *overlong += 1;
+                self.partial.clear();
+                self.skipping = true;
+            } else {
+                self.partial.extend_from_slice(rest);
+            }
+        }
+        lines
+    }
+
+    /// The pipe ended: what remains is its last line.
+    fn finish(&mut self) -> Option<Vec<u8>> {
+        let skipping = std::mem::take(&mut self.skipping);
+        let line = std::mem::take(&mut self.partial);
+        (!skipping && !line.is_empty()).then_some(line)
+    }
+}
+
+/// The runtime's whole state, as one agent run sees it.
+pub(crate) struct Core {
+    plan: LaunchPlan,
+    protocol: &'static str,
+    driver: Box<dyn DirectAgentDriver>,
+    transcript: Transcript,
+    /// The carried transcript, set aside while `session/load` replays the
+    /// conversation's history into `transcript`.
+    set_aside: Option<Transcript>,
+    stdout: Lines,
+    stderr: Lines,
+    stderr_tail: VecDeque<String>,
+    stderr_notices: u32,
+    intents: VecDeque<Intent>,
+    exit: Option<ExitV1>,
+    stdout_closed: bool,
+    /// When this process saw the stdout close with no exit yet, for
+    /// [`CLOSED_OUTPUT_GRACE_MS`]. Not checkpointed: a restored core whose
+    /// stream had closed starts its grace when it is next settled.
+    output_closed_at: Option<u64>,
+    stderr_closed: bool,
+    /// When the agent last wrote a protocol message, Unix milliseconds.
+    last_activity_ms: u64,
+    /// Why the run failed, without its excerpt ([`Core::status`] adds the
+    /// agent's last stderr lines when read).
+    error: Option<String>,
+    /// The output offset processed through: where a checkpoint taken now
+    /// stands.
+    offset: u64,
+    /// Events produced since the task last took them, for viewers.
+    fresh: Vec<DirectAgentOutput>,
+    /// Something a checkpoint carries changed since the last one.
+    dirty: bool,
+    /// The user changed something the next checkpoint must carry before
+    /// anything else happens (a queued prompt, an answered request): the
+    /// task checkpoints at once rather than on its interval.
+    urgent: bool,
+    /// The transcript was replaced since viewers were last brought up to
+    /// date (a `session/load` replay began or failed): what a
+    /// viewer holds may no longer match it, so every viewer must attach
+    /// again from a snapshot (`sync_viewers`).
+    reset_viewers: bool,
+    /// The sequence number the next intent gets ([`Intent::seq`]).
+    next_intent_seq: u64,
+}
+
+impl std::fmt::Debug for Core {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Core")
+            .field("protocol", &self.protocol)
+            .field("offset", &self.offset)
+            .field("intents", &self.intents.len())
+            .field("exit", &self.exit)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What status reads from a core.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CoreStatus {
+    pub(crate) phase: DriverPhase,
+    pub(crate) turn: Option<ActiveTurn>,
+    pub(crate) waiting: bool,
+    pub(crate) exit: Option<ExitV1>,
+    pub(crate) error: Option<String>,
+    pub(crate) last_activity_ms: u64,
+    pub(crate) conversation: Option<String>,
+    pub(crate) yolo_latched: bool,
+    /// Whether `error` is the report of an agent that ended before its
+    /// session opened ([`ENDED_BEFORE_OPENING`]). Read from the run's own
+    /// recorded reason, not from `error`, which carries the agent's last
+    /// stderr lines after it: the one report a user's Stop can also cause
+    /// must be recognized whatever the agent printed on its way out.
+    pub(crate) ended_before_opening: bool,
+}
+
+impl Core {
+    /// A core for a run that has processed nothing: what the host's initial
+    /// checkpoint holds.
+    pub(crate) fn fresh(
+        plan: LaunchPlan,
+        protocol: &'static str,
+        driver: Box<dyn DirectAgentDriver>,
+        carried: Vec<DirectAgentOutput>,
+    ) -> Self {
+        Core {
+            plan,
+            protocol,
+            driver,
+            transcript: Transcript::from_events(carried, false),
+            set_aside: None,
+            stdout: Lines::default(),
+            stderr: Lines::default(),
+            stderr_tail: VecDeque::new(),
+            stderr_notices: 0,
+            intents: VecDeque::new(),
+            exit: None,
+            stdout_closed: false,
+            output_closed_at: None,
+            stderr_closed: false,
+            last_activity_ms: 0,
+            error: None,
+            offset: 0,
+            fresh: Vec::new(),
+            dirty: false,
+            urgent: false,
+            reset_viewers: false,
+            next_intent_seq: 0,
+        }
+    }
+
+    /// A core rebuilt from a decoded checkpoint at output `offset`.
+    pub(crate) fn restore(
+        restored: Restored,
+        offset: u64,
+        driver: Box<dyn DirectAgentDriver>,
+        protocol: &'static str,
+    ) -> Self {
+        let intents: VecDeque<Intent> = restored
+            .intents
+            .into_iter()
+            .zip(0..)
+            .map(|(intent, seq)| Intent {
+                start: intent.start,
+                bytes: intent.bytes,
+                kind: intent.kind,
+                sent: false,
+                inherited: false,
+                recorded: true,
+                seq,
+            })
+            .collect();
+        let next_intent_seq = intents.len() as u64;
+        Core {
+            plan: restored.plan,
+            protocol,
+            driver,
+            transcript: Transcript::from_events(restored.transcript, restored.earlier_omitted),
+            set_aside: restored
+                .set_aside
+                .map(|events| Transcript::from_events(events, false)),
+            stdout: Lines {
+                partial: restored.stdout_partial,
+                skipping: restored.stdout_skipping,
+            },
+            stderr: Lines {
+                partial: restored.stderr_partial,
+                skipping: restored.stderr_skipping,
+            },
+            stderr_tail: restored.stderr_tail.into(),
+            stderr_notices: restored.stderr_notices,
+            intents,
+            exit: restored.exit,
+            stdout_closed: restored.stdout_closed,
+            output_closed_at: None,
+            stderr_closed: restored.stderr_closed,
+            last_activity_ms: restored.last_activity_ms,
+            error: restored.error,
+            offset,
+            fresh: Vec::new(),
+            dirty: false,
+            urgent: false,
+            reset_viewers: false,
+            next_intent_seq,
+        }
+    }
+
+    /// The output offset processed through.
+    pub(crate) fn offset(&self) -> u64 {
+        self.offset
+    }
+
+    /// The agent can no longer be told anything: its process ended, or its
+    /// protocol stream did.
+    fn ended(&self) -> bool {
+        self.exit.is_some() || self.stdout_closed
+    }
+
+    /// Start the protocol, when nothing of it has started yet.
+    pub(crate) fn begin(&mut self, now_ms: u64) {
+        if self.driver.phase() == DriverPhase::NotStarted && !self.ended() {
+            let mut out = Effects::default();
+            self.driver.begin(&self.plan, &mut out);
+            self.apply(out, now_ms);
+        }
+    }
+
+    // ---- Host records ------------------------------------------------------
+
+    /// Output from one pipe at `offset`.
+    pub(crate) fn on_output(&mut self, offset: u64, stream: Stream, data: &[u8], now_ms: u64) {
+        let end = offset + data.len() as u64;
+        if end <= self.offset {
+            return;
+        }
+        // A record that starts before what was processed repeats its front.
+        let data = &data[(self.offset.saturating_sub(offset)) as usize..];
+        self.offset = end;
+        self.dirty = true;
+        match stream {
+            Stream::Stdout => {
+                let mut overlong = 0;
+                let lines = self.stdout.feed(data, MAX_PARTIAL, &mut overlong);
+                for _ in 0..overlong {
+                    self.notice(
+                        NoticeKind::Warning,
+                        format!(
+                            "ignored a message from the agent longer than {} MiB",
+                            MAX_PARTIAL / (1024 * 1024)
+                        ),
+                    );
+                }
+                for line in lines {
+                    self.on_stdout_line(&line, now_ms);
+                }
+            }
+            Stream::Stderr => {
+                let mut overlong = 0;
+                for line in self.stderr.feed(data, MAX_STDERR_LINE, &mut overlong) {
+                    self.on_stderr_line(&line);
+                }
+            }
+        }
+    }
+
+    fn on_stdout_line(&mut self, line: &[u8], now_ms: u64) {
+        if line.iter().all(u8::is_ascii_whitespace) {
+            return;
+        }
+        self.last_activity_ms = self.last_activity_ms.max(now_ms);
+        let mut out = Effects::default();
+        self.driver.on_line(line, &self.plan, now_ms, &mut out);
+        self.apply(out, now_ms);
+    }
+
+    fn on_stderr_line(&mut self, line: &[u8]) {
+        let text = String::from_utf8_lossy(line);
+        let text = text.trim_end();
+        if text.trim().is_empty() {
+            return;
+        }
+        let text = clamp_text(text, MAX_STDERR_LINE);
+        // Before the agent answers its handshake, stderr is what the launch
+        // prints (a managed checkout's progress, a login shell's banner),
+        // and the user sees it; after, it is the agent's own logging, kept
+        // only for an error excerpt.
+        let starting = matches!(
+            self.driver.phase(),
+            DriverPhase::NotStarted | DriverPhase::Starting
+        );
+        if starting && self.stderr_notices < STARTUP_STDERR_NOTICES {
+            self.stderr_notices += 1;
+            self.notice(NoticeKind::CheckoutPrep, text.clone());
+        }
+        if self.stderr_tail.len() >= MAX_STDERR_TAIL {
+            self.stderr_tail.pop_front();
+        }
+        self.stderr_tail.push_back(clamp_text(&text, 512));
+    }
+
+    /// Output from `_from` to `to` is gone. Only where it ends matters: the
+    /// core resumes there, whatever it had processed before.
+    pub(crate) fn on_gap(&mut self, _from: u64, to: u64, now_ms: u64) {
+        if to <= self.offset {
+            return;
+        }
+        self.offset = to;
+        self.dirty = true;
+        // Whatever line was being read continues past bytes that are gone.
+        self.stdout = Lines {
+            partial: Vec::new(),
+            skipping: true,
+        };
+        self.stderr = Lines {
+            partial: Vec::new(),
+            skipping: true,
+        };
+        self.emit(DirectAgentOutput::OutputGap { omitted: None });
+        let mut out = Effects::default();
+        self.driver.on_gap(now_ms, &mut out);
+        self.apply(out, now_ms);
+    }
+
+    /// The agent's process ended.
+    pub(crate) fn on_exited(&mut self, exit: ChildExit, now_ms: u64) {
+        if self.exit.is_some() {
+            // Exit records are replayed on every read.
+            return;
+        }
+        let exit = match exit {
+            ChildExit::Code(code) => ExitV1 {
+                code: Some(code),
+                signal: None,
+            },
+            ChildExit::Signal(signal) => ExitV1 {
+                code: None,
+                signal: Some(signal),
+            },
+        };
+        self.exit = Some(exit);
+        self.dirty = true;
+        // The phase the run had reached when its agent ended decides the
+        // listed error, so it is read before `end_driver` moves an unopened
+        // session to `Failed` itself. A run that already failed keeps its own
+        // error: a failed Restart's names the conversation it could not
+        // continue (R-A6JEC), and the user stopping that session, or the
+        // agent dying later, must not replace it with a claim that the
+        // session merely never opened.
+        let ended_before_opening = match self.driver.phase() {
+            DriverPhase::NotStarted | DriverPhase::Starting => true,
+            DriverPhase::Ready | DriverPhase::Failed(_) => false,
+        };
+        self.end_driver(now_ms);
+        if ended_before_opening && self.error.is_none() {
+            self.error = Some(ENDED_BEFORE_OPENING.to_string());
+        }
+        self.emit(DirectAgentOutput::Exited {
+            code: exit.code,
+            signal: exit.signal,
+        });
+    }
+
+    /// The host will deliver nothing more on `stream`.
+    pub(crate) fn on_stream_closed(&mut self, stream: Stream, now_ms: u64) {
+        match stream {
+            Stream::Stdout => {
+                if self.stdout_closed {
+                    return;
+                }
+                self.stdout_closed = true;
+                self.dirty = true;
+                if let Some(line) = self.stdout.finish() {
+                    self.on_stdout_line(&line, now_ms);
+                }
+                // Whether the agent still lives is known only once its exit
+                // arrives or the grace runs out ([`Self::settle_closed_output`]).
+                self.output_closed_at = Some(now_ms);
+                self.settle_closed_output(now_ms);
+            }
+            Stream::Stderr => {
+                if self.stderr_closed {
+                    return;
+                }
+                self.stderr_closed = true;
+                self.dirty = true;
+                if let Some(line) = self.stderr.finish() {
+                    self.on_stderr_line(&line);
+                }
+            }
+        }
+    }
+
+    /// Make a closed stdout an error once [`CLOSED_OUTPUT_GRACE_MS`] has
+    /// passed with no exit (R-8SQ2T): a live agent that closed its protocol
+    /// stream can never be spoken to again. Nothing happens once the exit
+    /// arrived, or while the grace runs.
+    pub(crate) fn settle_closed_output(&mut self, now_ms: u64) {
+        if !self.stdout_closed || self.exit.is_some() || self.error.is_some() {
+            return;
+        }
+        let closed_at = *self.output_closed_at.get_or_insert(now_ms);
+        if now_ms.saturating_sub(closed_at) < CLOSED_OUTPUT_GRACE_MS {
+            return;
+        }
+        self.error = Some("the agent closed its output while still running".to_string());
+        self.dirty = true;
+        self.end_driver(now_ms);
+        self.notice(NoticeKind::Error, self.error.clone().unwrap_or_default());
+    }
+
+    /// How long until [`Self::settle_closed_output`] would decide, while
+    /// its grace runs; `None` when nothing is pending.
+    fn closed_output_grace_left(&self, now_ms: u64) -> Option<Duration> {
+        if !self.stdout_closed || self.exit.is_some() || self.error.is_some() {
+            return None;
+        }
+        let closed_at = self.output_closed_at.unwrap_or(now_ms);
+        Some(Duration::from_millis(
+            (closed_at + CLOSED_OUTPUT_GRACE_MS).saturating_sub(now_ms),
+        ))
+    }
+
+    fn end_driver(&mut self, now_ms: u64) {
+        let mut out = Effects::default();
+        self.driver.on_end(now_ms, &mut out);
+        self.apply(out, now_ms);
+        // Nothing unwritten can reach the agent any more.
+        for intent in std::mem::take(&mut self.intents) {
+            if intent.kind != OutboundKind::Protocol {
+                self.notice(
+                    NoticeKind::Warning,
+                    format!(
+                        "{} was not delivered: the agent ended",
+                        capitalized(intent.kind.noun())
+                    ),
+                );
+            }
+        }
+    }
+
+    /// `detail`, with the last lines the agent wrote to stderr, newest
+    /// last, within [`EXCERPT_BYTES`]. The newest line is always there, cut
+    /// to fit when it alone is too long: it is usually the error itself.
+    fn excerpt(&self, detail: &str) -> String {
+        let mut excerpt = String::new();
+        for line in self.stderr_tail.iter().rev() {
+            if excerpt.is_empty() {
+                // The newest line gets no separator: it fits whole up to
+                // the bound itself, and is cut to it beyond.
+                if line.len() >= EXCERPT_BYTES {
+                    excerpt = clamp_text(line, EXCERPT_BYTES);
+                    break;
+                }
+            } else if excerpt.len() + line.len() + 1 > EXCERPT_BYTES {
+                break;
+            }
+            excerpt = if excerpt.is_empty() {
+                line.clone()
+            } else {
+                format!("{line}\n{excerpt}")
+            };
+        }
+        if excerpt.is_empty() {
+            detail.to_string()
+        } else {
+            format!("{detail}: {excerpt}")
+        }
+    }
+
+    // ---- Input -------------------------------------------------------------
+
+    /// What a viewer (or a prompt delivered for another agent) asks of the
+    /// agent. An `Err` is a refusal with nothing sent.
+    pub(crate) fn on_input(&mut self, input: DirectAgentInput, now_ms: u64) -> Result<(), String> {
+        if self.ended() {
+            return Err("the agent is no longer running".to_string());
+        }
+        if self.intent_bytes() > MAX_INTENT_BYTES {
+            return Err("the agent is not reading its input".to_string());
+        }
+        if matches!(input, DirectAgentInput::SendPrompt { .. }) {
+            let len = serde_json::to_vec(&input).map_or(usize::MAX, |bytes| bytes.len());
+            if len > DIRECT_AGENT_MAX_PROMPT_MESSAGE {
+                return Err("the prompt is too large".to_string());
+            }
+        }
+        let mut out = Effects::default();
+        self.driver.on_input(input, now_ms, &mut out)?;
+        self.apply(out, now_ms);
+        self.urgent = true;
+        Ok(())
+    }
+
+    /// Whether a checkpoint must go out now, clearing the request.
+    pub(crate) fn take_urgent(&mut self) -> bool {
+        std::mem::take(&mut self.urgent)
+    }
+
+    /// Outbound messages accepted from the user that no accepted checkpoint
+    /// holds: lost if this core is replaced now, since its replacement is
+    /// rebuilt from the stored checkpoint, so the replacement says so. One
+    /// whose checkpoint the host accepted but whose acceptance never
+    /// arrived is counted too, which the warning's "may" allows.
+    fn unrecorded_user_messages(&self) -> Vec<OutboundKind> {
+        self.intents
+            .iter()
+            .filter(|intent| !intent.recorded && intent.kind != OutboundKind::Protocol)
+            .map(|intent| intent.kind)
+            .collect()
+    }
+
+    /// How many of this core's queued prompts `restored`'s driver does not
+    /// hold: prompts accepted after the stored checkpoint was taken, which
+    /// the core rebuilt from it will never send.
+    fn queued_prompts_missing_from(&self, restored: &Core) -> usize {
+        let mut kept = restored.driver.queued_prompts();
+        self.driver
+            .queued_prompts()
+            .into_iter()
+            .filter(
+                |prompt| match kept.iter().position(|other| other == prompt) {
+                    Some(index) => {
+                        kept.remove(index);
+                        false
+                    }
+                    None => true,
+                },
+            )
+            .count()
+    }
+
+    /// The checkpoint whose body was taken when [`Self::intent_mark`] was
+    /// `mark` was accepted: every intent it held is recorded.
+    pub(crate) fn recorded_through(&mut self, mark: u64) {
+        for intent in &mut self.intents {
+            if intent.seq < mark {
+                intent.recorded = true;
+            }
+        }
+    }
+
+    /// Where the intents a checkpoint taken now holds end, for
+    /// [`Self::recorded_through`] once the host accepts it.
+    pub(crate) fn intent_mark(&self) -> u64 {
+        self.next_intent_seq
+    }
+
+    /// The host's client refused to send the intent starting at `start` (a
+    /// bug: every message is bounded far below the host's `MAX_INPUT`). It
+    /// can never be sent, so it is dropped with a notice, and the intents
+    /// after it, none of them sent yet, lose their positions: they are given
+    /// new ones, and checkpointed again, before anything else is sent.
+    pub(crate) fn refused_input(&mut self, start: u64) {
+        let Some(index) = self.intents.iter().position(|i| i.start == Some(start)) else {
+            return;
+        };
+        let intent = self.intents.remove(index).expect("just found");
+        for later in &mut self.intents {
+            if !later.sent && !later.inherited {
+                later.start = None;
+            }
+        }
+        self.dirty = true;
+        self.urgent = true;
+        self.notice(
+            NoticeKind::Warning,
+            format!(
+                "{} was not delivered: Farhelm could not send it to the agent's host",
+                capitalized(intent.kind.noun())
+            ),
+        );
+    }
+
+    /// Settle what a supervisor restart clears, on a starting supervisor's
+    /// runtime's adoptions ([`RuntimeConfig::after_supervisor_start`]) until
+    /// the host stores a checkpoint that runtime took. A change is
+    /// checkpointed like any other, at the next due checkpoint, and a
+    /// reconnect before that checkpoint is stored settles it again (`serve`),
+    /// so a later reconnect never restores the latch the restart cleared.
+    pub(crate) fn after_supervisor_restart(&mut self) {
+        if self.driver.after_supervisor_restart() {
+            self.dirty = true;
+        }
+    }
+
+    /// Whether the agent is known to continue no conversation
+    /// ([`super::driver::DriverView::continues_no_conversation`]).
+    pub(crate) fn continues_no_conversation(&self) -> bool {
+        self.driver.view().continues_no_conversation
+    }
+
+    /// Whether viewers must attach again (`reset_viewers`), clearing it.
+    fn take_reset_viewers(&mut self) -> bool {
+        std::mem::take(&mut self.reset_viewers)
+    }
+
+    fn intent_bytes(&self) -> usize {
+        self.intents.iter().map(|intent| intent.bytes.len()).sum()
+    }
+
+    // ---- Effects -----------------------------------------------------------
+
+    fn apply(&mut self, out: Effects, _now_ms: u64) {
+        let Effects {
+            outbound,
+            events,
+            rehydrate,
+        } = out;
+        // Only a replay's start and a failed replay replace what viewers
+        // hold; one that finishes keeps the transcript viewers re-attached
+        // to at its start, and only drops what was set aside, which no
+        // snapshot shows.
+        if matches!(rehydrate, Some(Rehydrate::Begin | Rehydrate::Failed)) {
+            self.reset_viewers = true;
+        }
+        match rehydrate {
+            Some(Rehydrate::Begin) => {
+                self.set_aside = Some(std::mem::take(&mut self.transcript));
+            }
+            Some(Rehydrate::Done) => {
+                self.set_aside = None;
+            }
+            Some(Rehydrate::Failed) => {
+                if let Some(kept) = self.set_aside.take() {
+                    self.transcript = kept;
+                }
+            }
+            None => {}
+        }
+        for event in events {
+            self.emit(event);
+        }
+        for message in outbound {
+            self.intents.push_back(Intent {
+                start: None,
+                bytes: message.bytes,
+                kind: message.kind,
+                sent: false,
+                inherited: false,
+                recorded: false,
+                seq: self.next_intent_seq,
+            });
+            self.next_intent_seq += 1;
+        }
+        self.dirty = true;
+    }
+
+    fn emit(&mut self, event: DirectAgentOutput) {
+        for part in fit_event(event) {
+            self.transcript.push(part.clone());
+            self.fresh.push(part);
+        }
+        self.dirty = true;
+    }
+
+    fn notice(&mut self, kind: NoticeKind, text: String) {
+        self.emit(DirectAgentOutput::Notice { kind, text });
+    }
+
+    /// The events produced since the last call, for viewers.
+    pub(crate) fn take_fresh(&mut self) -> Vec<DirectAgentOutput> {
+        std::mem::take(&mut self.fresh)
+    }
+
+    // ---- The write-ahead record ---------------------------------------------
+
+    /// Settle the record against an adopted host's `Info` (module docs,
+    /// "Delivery of outbound messages").
+    pub(crate) fn reconcile(&mut self, info: &Info) {
+        let accepted = info.input_accepted;
+        let written = info.input_written;
+        let mut kept = VecDeque::new();
+        let mut lost = Vec::new();
+        for mut intent in std::mem::take(&mut self.intents) {
+            intent.sent = false;
+            intent.inherited = false;
+            let (Some(start), Some(end)) = (intent.start, intent.end()) else {
+                kept.push_back(intent);
+                continue;
+            };
+            if end <= written {
+                continue;
+            }
+            if start >= accepted {
+                intent.start = None;
+                kept.push_back(intent);
+            } else if end > accepted {
+                // Half accepted: never so with whole-message `Input`s, but a
+                // suffix the host never took is still the host's to get.
+                intent.bytes.drain(..(accepted - start) as usize);
+                intent.start = None;
+                kept.push_back(intent);
+            } else if info.stdin == StdinState::Closed {
+                lost.push(intent.kind);
+            } else {
+                intent.inherited = true;
+                kept.push_back(intent);
+            }
+        }
+        self.intents = kept;
+        for kind in lost {
+            self.lost(kind);
+        }
+        self.dirty = true;
+    }
+
+    /// Settle inherited intents against a later `Info`.
+    pub(crate) fn settle_inherited(&mut self, info: &Info) {
+        let mut lost = Vec::new();
+        self.intents.retain(|intent| {
+            if !intent.inherited {
+                return true;
+            }
+            let end = intent.end().unwrap_or(0);
+            if end <= info.input_written {
+                return false;
+            }
+            if info.stdin == StdinState::Closed {
+                lost.push(intent.kind);
+                return false;
+            }
+            true
+        });
+        for kind in lost {
+            self.lost(kind);
+        }
+    }
+
+    fn lost(&mut self, kind: OutboundKind) {
+        self.dirty = true;
+        self.notice(
+            NoticeKind::Warning,
+            format!(
+                "{} was not delivered: the agent stopped reading its input",
+                capitalized(kind.noun())
+            ),
+        );
+    }
+
+    pub(crate) fn has_inherited(&self) -> bool {
+        self.intents.iter().any(|intent| intent.inherited)
+    }
+
+    /// Give every intent that has no position one, from `next`. Returns
+    /// whether any was assigned (so a checkpoint must precede sending).
+    pub(crate) fn assign(&mut self, mut next: u64) -> bool {
+        if let Some(end) = self.intents.iter().filter_map(Intent::end).max() {
+            next = next.max(end);
+        }
+        let mut assigned = false;
+        for intent in &mut self.intents {
+            if intent.start.is_none() {
+                intent.start = Some(next);
+                next += intent.bytes.len() as u64;
+                assigned = true;
+            }
+        }
+        if assigned {
+            self.dirty = true;
+        }
+        assigned
+    }
+
+    /// Whether an assigned intent waits to be sent on this connection.
+    pub(crate) fn has_unsent(&self) -> bool {
+        self.intents
+            .iter()
+            .any(|intent| !intent.sent && !intent.inherited && intent.start.is_some())
+    }
+
+    /// The next assigned intent not yet sent on this connection: its
+    /// start and bytes.
+    pub(crate) fn next_unsent(&self) -> Option<(u64, Vec<u8>)> {
+        self.intents
+            .iter()
+            .find(|intent| !intent.sent && !intent.inherited && intent.start.is_some())
+            .map(|intent| (intent.start.unwrap_or(0), intent.bytes.clone()))
+    }
+
+    /// The intent starting at `start` was handed to the connection.
+    pub(crate) fn mark_sent(&mut self, start: u64) {
+        if let Some(intent) = self.intents.iter_mut().find(|i| i.start == Some(start)) {
+            intent.sent = true;
+        }
+    }
+
+    /// An `Input` ending at `end` was resolved.
+    pub(crate) fn acknowledged(&mut self, end: u64, outcome: InputOutcome) {
+        match outcome {
+            InputOutcome::Written => {
+                // The host writes in order: everything up to `end` is out.
+                self.intents
+                    .retain(|intent| intent.end().is_none_or(|e| e > end));
+            }
+            InputOutcome::Discarded => {
+                if let Some(index) = self.intents.iter().position(|i| i.end() == Some(end)) {
+                    let intent = self.intents.remove(index).expect("just found");
+                    self.lost(intent.kind);
+                }
+            }
+        }
+        self.dirty = true;
+    }
+
+    /// Every outbound message is written (or settled otherwise).
+    #[cfg(test)]
+    pub(crate) fn delivered(&self) -> bool {
+        self.intents.is_empty()
+    }
+
+    // ---- Views -------------------------------------------------------------
+
+    pub(crate) fn status(&self) -> CoreStatus {
+        let view = self.driver.view();
+        // The excerpt is taken when status is read, not when the error
+        // happened: the host reads the two pipes independently, so the
+        // stderr a failing agent wrote last can arrive after the stdout
+        // closure or exit that made it an error.
+        let error =
+            self.error
+                .as_deref()
+                .map(|reason| self.excerpt(reason))
+                .or(match &view.phase {
+                    DriverPhase::Failed(detail) => Some(detail.clone()),
+                    _ => None,
+                });
+        CoreStatus {
+            waiting: !view.pending_permissions.is_empty(),
+            turn: view.turn,
+            phase: view.phase,
+            exit: self.exit,
+            error,
+            last_activity_ms: self.last_activity_ms,
+            conversation: view.conversation,
+            yolo_latched: view.yolo_latched,
+            ended_before_opening: self.error.as_deref() == Some(ENDED_BEFORE_OPENING),
+        }
+    }
+
+    /// A viewer's catch-up snapshot, listing the prompts the driver holds
+    /// for the agent (R-6A50T): the driver is the one place an accepted
+    /// prompt waits, whether a viewer or another agent sent it.
+    pub(crate) fn snapshot(&self) -> DirectAgentOutput {
+        let view = self.driver.view();
+        snapshot(
+            DirectAgentSnapshot {
+                meta: view.meta,
+                plan: view.plan,
+                turn: view.turn,
+                pending_permissions: view.pending_permissions,
+                queued_prompts: self.driver.queued_prompts(),
+                transcript: Vec::new(),
+                earlier_omitted: false,
+            },
+            &self.transcript,
+        )
+    }
+
+    /// The transcript, oldest first, as a Restart carries it into the next
+    /// run's initial checkpoint.
+    pub(crate) fn transcript_events(&self) -> Vec<DirectAgentOutput> {
+        self.transcript.events().cloned().collect()
+    }
+
+    /// Whether a checkpoint would carry something new.
+    pub(crate) fn dirty(&self) -> bool {
+        self.dirty
+    }
+
+    /// The state as a checkpoint body, clearing `dirty`.
+    pub(crate) fn checkpoint_body(&mut self) -> CheckpointV1Out {
+        self.dirty = false;
+        CheckpointV1Out {
+            plan: self.plan.clone(),
+            protocol: self.protocol.to_string(),
+            driver: self.driver.save(),
+            runtime: RuntimeV1Out {
+                transcript: self.transcript_events(),
+                earlier_omitted: self.transcript.omitted,
+                set_aside: self
+                    .set_aside
+                    .as_ref()
+                    .map(|kept| kept.events().cloned().collect()),
+                stdout_partial: checkpoint::base64(&self.stdout.partial),
+                stderr_partial: checkpoint::base64(&self.stderr.partial),
+                stdout_skipping: self.stdout.skipping,
+                stderr_skipping: self.stderr.skipping,
+                stderr_tail: self.stderr_tail.iter().cloned().collect(),
+                stderr_notices: self.stderr_notices,
+                intents: self
+                    .intents
+                    .iter()
+                    .map(|intent| IntentV1 {
+                        start: intent.start,
+                        bytes: checkpoint::base64(&intent.bytes),
+                        kind: intent.kind,
+                    })
+                    .collect(),
+                exit: self.exit,
+                stdout_closed: self.stdout_closed,
+                stderr_closed: self.stderr_closed,
+                last_activity_ms: self.last_activity_ms,
+                error: self.error.clone(),
+            },
+        }
+    }
+}
+
+fn capitalized(noun: &str) -> String {
+    let mut chars = noun.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+// ---- The handle ------------------------------------------------------------------
+
+/// The task's connection to its host, as status shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Link {
+    /// Connecting, or adopting (nothing restored yet on a first adoption).
+    Connecting,
+    /// Connected and current.
+    Connected,
+    /// The host answers but cannot be used (or its checkpoint cannot be
+    /// read); it is left alone. The task keeps trying while `stopped` is
+    /// `None`; otherwise it has stopped for good, for the reason given.
+    Unavailable {
+        reason: String,
+        stopped: Option<Stopped>,
+    },
+    /// Nothing serves the socket: the host ended.
+    Gone,
+    /// The runtime was closed.
+    Closed,
+}
+
+/// Why a runtime stopped trying its host for good, sorted by what the user
+/// can still do about it. Stop's and Restart's refusals name that way out
+/// (`service::core::direct_agents`), so each cause lands in the variant
+/// whose remedy would actually work.
+///
+/// The split that matters most is whether Delete can end the host. Delete
+/// ends a recorded agent host only when its tag reads as this session's
+/// (`Supervisor::end_agent_host`), and keeps the session otherwise, so a
+/// refusal may offer Delete only for the variants whose host carries such a
+/// tag ([`Self::delete_ends_host`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stopped {
+    /// The host's tag is this session's, but its checkpoint is in a format
+    /// newer than this build knows: a newer Farhelm wrote it. Updating
+    /// Farhelm on this host lets a supervisor that reads it adopt the host,
+    /// and Delete ends it.
+    NewerCheckpoint,
+    /// The host's tag is of a version newer than this build knows: a newer
+    /// Farhelm started it. Updating Farhelm lets a supervisor adopt it.
+    /// Delete cannot end it, since this build cannot tell whose it is.
+    NewerTag,
+    /// The host's tag does not name this session in a form this build
+    /// trusts: another session's tag, or one that is not Farhelm's, is
+    /// malformed, or claims version 0. Farhelm leaves such a host running
+    /// and does nothing through it; Delete refuses it too.
+    Foreign,
+    /// The host carries this session's tag but cannot be used: it is a tab
+    /// or a later launch of this session, holds no checkpoint or a corrupt
+    /// one, or this build failed it (a bug). Deleting the session ends it.
+    Unusable,
+}
+
+impl Stopped {
+    /// Whether deleting the session ends a host stopped for this cause:
+    /// whether its tag reads as this session's, which is all Delete's end
+    /// of a recorded host checks.
+    pub(crate) fn delete_ends_host(self) -> bool {
+        match self {
+            Self::NewerCheckpoint | Self::Unusable => true,
+            Self::NewerTag | Self::Foreign => false,
+        }
+    }
+}
+
+/// A direct agent's status, as the session list and its alerts read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DirectStatus {
+    pub(crate) link: Link,
+    /// The core's status, once one was restored.
+    pub(crate) core: Option<CoreStatus>,
+}
+
+impl DirectStatus {
+    /// The session's status (`CONTRACT.md`, R-N0Z5E).
+    pub(crate) fn session_status(&self) -> SessionStatus {
+        if let Some(core) = &self.core {
+            if let Some(exit) = core.exit {
+                if let Some(detail) = &core.error {
+                    return SessionStatus::Error {
+                        detail: detail.clone(),
+                    };
+                }
+                return SessionStatus::Exited {
+                    exit_code: exit.code,
+                };
+            }
+            if let Some(detail) = &core.error {
+                return SessionStatus::Error {
+                    detail: detail.clone(),
+                };
+            }
+        }
+        match (&self.link, &self.core) {
+            (Link::Gone, _) => SessionStatus::Exited { exit_code: None },
+            (_, None) => SessionStatus::Unknown,
+            (_, Some(core)) => {
+                if core.waiting {
+                    SessionStatus::Waiting
+                } else if core.turn.is_some() || core.phase == DriverPhase::Starting {
+                    SessionStatus::Running
+                } else if core.phase == DriverPhase::Ready {
+                    SessionStatus::Idle
+                } else {
+                    SessionStatus::Unknown
+                }
+            }
+        }
+    }
+
+    /// The agent's host is gone (`SessionInfo::terminal_missing`, R-NMG3V).
+    pub(crate) fn host_missing(&self) -> bool {
+        self.link == Link::Gone
+    }
+
+    /// The agent was switched to an unrestricted mode this run (R-3CZP5),
+    /// which the session list shows as the YOLO marker a terminal agent's
+    /// footer earns (`SessionInfo::screen_yolo`). False until a core is
+    /// restored: an adoption still connecting has not read the latch yet.
+    pub(crate) fn yolo_latched(&self) -> bool {
+        self.core.as_ref().is_some_and(|core| core.yolo_latched)
+    }
+}
+
+/// What the task and the handle share.
+struct Shared {
+    /// The core and the viewers' channel, swapped together on adoption so
+    /// an attach always pairs a snapshot with the events after it.
+    state: Mutex<SharedState>,
+    status: watch::Sender<DirectStatus>,
+    /// How many outbound messages are not yet known written, for an
+    /// orderly stop's wait ([`DirectAgentHandle::delivered`]).
+    unwritten: watch::Sender<usize>,
+    /// Wakes the task: new outbound messages to send, or a close.
+    wake: Notify,
+    /// The host's socket, which the lifecycle reads to tell the hosts the
+    /// session map holds from the rest (the orphan reclaim never connects
+    /// to a held one, since a connection takes the host over).
+    socket: PathBuf,
+}
+
+struct SharedState {
+    core: Option<Core>,
+    viewers: broadcast::Sender<DirectAgentOutput>,
+    closed: bool,
+    /// Whether the host has accepted a checkpoint this runtime took. Every
+    /// such checkpoint was taken from a core this runtime adopted, so once
+    /// one is stored, what a starting supervisor's first adoption cleared
+    /// (`RuntimeConfig::after_supervisor_start`) is on the host. Until
+    /// then the stored checkpoint is still the earlier supervisor's, and a
+    /// reconnect that restores it must clear again (`serve`).
+    checkpoint_stored: bool,
+}
+
+/// Everything a runtime needs to find and drive its host.
+#[derive(Debug, Clone)]
+pub(crate) struct RuntimeConfig {
+    /// The agent host's socket.
+    pub(crate) socket: PathBuf,
+    /// The tag the host must carry: its session, and the row's launch
+    /// generation or an earlier one ([`tag_is_adoptable`]). A host with
+    /// another is not this session's, and is left alone.
+    pub(crate) tag: HostTag,
+    /// The session's agent kind, which picks the driver.
+    pub(crate) kind: farhelm_proto::AgentKind,
+    pub(crate) deadlines: ClientDeadlines,
+    /// This runtime is a starting supervisor's, adopting a host an earlier
+    /// supervisor left (the startup reload). Its adoptions settle what a
+    /// supervisor restart clears
+    /// (`DirectAgentDriver::after_supervisor_restart`: the YOLO latch,
+    /// R-P951M) until the host has stored a checkpoint this runtime took;
+    /// a reconnect before that restores the earlier supervisor's checkpoint,
+    /// so it settles again. Every other runtime (a create's, a Restart's,
+    /// one reopened on the previous host after a refused Restart or a
+    /// failed Delete) continues a run this supervisor already showed, and
+    /// so does a reconnect after that checkpoint: those keep the saved
+    /// latch as it is. A reopened runtime does so even when the startup
+    /// runtime it replaces never stored a checkpoint, which errs toward
+    /// showing the YOLO marker.
+    pub(crate) after_supervisor_start: bool,
+    /// How long a changed core waits for a checkpoint that nothing else
+    /// forces (input to send, a quarter of the journal of output).
+    /// Always [`CHECKPOINT_INTERVAL`] in production; a field so that a
+    /// test whose step must come before the next timed checkpoint can
+    /// put that checkpoint out of reach, instead of racing a fixed
+    /// two seconds on a loaded machine.
+    pub(crate) checkpoint_interval: Duration,
+}
+
+/// A running direct agent's runtime, cheap to clone. Equal only to its
+/// own clones.
+///
+/// Dropping the last clone closes the runtime ([`Self::close`]). Every
+/// connection takes the agent host over, so a runtime nothing holds any
+/// more would otherwise keep reconnecting and take the host back from
+/// whichever runtime is meant to own it: the next supervisor's, after one
+/// that was dropped without an orderly stop (as an in-process test harness
+/// does), or a Restart's replacement.
+#[derive(Clone)]
+pub(crate) struct DirectAgentHandle {
+    shared: Arc<Shared>,
+    _closer: Arc<CloseOnDrop>,
+    /// The conversation the session last tried to commit from this runtime's
+    /// report ([`Self::first_commit_attempt`]).
+    commit_attempted: Arc<Mutex<Option<String>>>,
+}
+
+/// Closes the runtime when the last [`DirectAgentHandle`] goes away (see
+/// there). The task holds `Shared`, never this, so only handles count.
+struct CloseOnDrop(Arc<Shared>);
+
+impl Drop for CloseOnDrop {
+    fn drop(&mut self) {
+        close_shared(&self.0);
+    }
+}
+
+impl PartialEq for DirectAgentHandle {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.shared, &other.shared)
+    }
+}
+
+impl std::fmt::Debug for DirectAgentHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DirectAgentHandle")
+            .field("status", &*self.shared.status.borrow())
+            .finish()
+    }
+}
+
+/// Why an attach could not be served.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NotServing(pub(crate) String);
+
+impl DirectAgentHandle {
+    /// Start the runtime's task for the host `config` names. It connects,
+    /// adopts the host and runs until [`Self::close`].
+    pub(crate) fn start(config: RuntimeConfig) -> DirectAgentHandle {
+        let (viewers, _) = broadcast::channel(VIEWER_BACKLOG);
+        let (status, _) = watch::channel(DirectStatus {
+            link: Link::Connecting,
+            core: None,
+        });
+        let shared = Arc::new(Shared {
+            state: Mutex::new(SharedState {
+                core: None,
+                viewers,
+                closed: false,
+                checkpoint_stored: false,
+            }),
+            status,
+            unwritten: watch::channel(0).0,
+            wake: Notify::new(),
+            socket: config.socket.clone(),
+        });
+        tokio::spawn(run(Arc::clone(&shared), config));
+        DirectAgentHandle {
+            _closer: Arc::new(CloseOnDrop(Arc::clone(&shared))),
+            shared,
+            commit_attempted: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    /// A handle that reports `status` and never changes it: no task, no
+    /// host, no core to attach to. For tests of what the service reads
+    /// from a runtime's status (the listing's precedence, say), where a
+    /// real host would only add the timing of getting there.
+    #[cfg(test)]
+    pub(crate) fn reporting(status: DirectStatus) -> DirectAgentHandle {
+        let (viewers, _) = broadcast::channel(VIEWER_BACKLOG);
+        let shared = Arc::new(Shared {
+            state: Mutex::new(SharedState {
+                core: None,
+                viewers,
+                closed: false,
+                checkpoint_stored: false,
+            }),
+            status: watch::channel(status).0,
+            unwritten: watch::channel(0).0,
+            wake: Notify::new(),
+            socket: std::path::PathBuf::new(),
+        });
+        DirectAgentHandle {
+            _closer: Arc::new(CloseOnDrop(Arc::clone(&shared))),
+            shared,
+            commit_attempted: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    /// Whether `conversation` is a value the session has not yet tried to
+    /// commit from this runtime, noting it as tried. The service commits
+    /// the conversation the agent reports on every tick until it sticks
+    /// (`service::core::direct_agents`); a value that is refused, or whose
+    /// write keeps failing, would otherwise be retried and warned about on
+    /// every tick for the rest of the run. One attempt per value per
+    /// runtime: a new value, or a new runtime, tries again.
+    pub(crate) fn first_commit_attempt(&self, conversation: &str) -> bool {
+        let mut attempted = self
+            .commit_attempted
+            .lock()
+            .expect("direct agent commit lock");
+        if attempted.as_deref() == Some(conversation) {
+            return false;
+        }
+        *attempted = Some(conversation.to_string());
+        true
+    }
+
+    /// Forget the last commit attempt, so the next tick tries the same value
+    /// again: for an attempt that failed on the store (a read or write
+    /// error), not on a refusal. A refusal stays decided for the runtime's
+    /// life; a store error is usually transient, and keeping it as tried
+    /// would leave the session's Restart offer "not captured" until the
+    /// agent reported another value.
+    pub(crate) fn forget_commit_attempt(&self) {
+        *self
+            .commit_attempted
+            .lock()
+            .expect("direct agent commit lock") = None;
+    }
+
+    /// The agent host's socket this runtime drives.
+    pub(crate) fn socket(&self) -> &std::path::Path {
+        &self.shared.socket
+    }
+
+    /// The runtime's status now, and a watch of it.
+    pub(crate) fn status(&self) -> DirectStatus {
+        self.shared.status.borrow().clone()
+    }
+
+    pub(crate) fn subscribe_status(&self) -> watch::Receiver<DirectStatus> {
+        self.shared.status.subscribe()
+    }
+
+    /// A viewer's catch-up snapshot and the live events after it. The
+    /// receiver closes when the runtime re-adopts its host, when the
+    /// transcript is replaced under it (a `session/load` replay; the viewer
+    /// attaches again in both cases) or when the runtime is closed.
+    pub(crate) fn attach(
+        &self,
+    ) -> Result<(DirectAgentOutput, broadcast::Receiver<DirectAgentOutput>), NotServing> {
+        let mut guard = self.shared.state.lock().expect("direct agent state lock");
+        let state = &mut *guard;
+        if state.closed {
+            return Err(NotServing("the agent's runtime was closed".to_string()));
+        }
+        // Events the core made since the task last published them are in
+        // the snapshot already: hand them to the viewers attached so far
+        // first, so the new viewer neither misses nor repeats them.
+        sync_viewers(state);
+        match &state.core {
+            Some(core) => Ok((core.snapshot(), state.viewers.subscribe())),
+            None => Err(NotServing(match &self.shared.status.borrow().link {
+                Link::Unavailable { reason, .. } => {
+                    format!("the agent's host cannot be read ({reason})")
+                }
+                Link::Gone => "the agent's host is gone".to_string(),
+                _ => "the agent's host is still being adopted; attach again shortly".to_string(),
+            })),
+        }
+    }
+
+    /// Hand the agent what a viewer did (or a prompt delivered for another
+    /// agent). Refused with a reason the viewer is shown.
+    pub(crate) fn input(&self, input: DirectAgentInput) -> Result<(), String> {
+        // Only a connected runtime takes input: one that is reconnecting
+        // will rebuild its core from the host's checkpoint, which would not
+        // hold what was accepted meanwhile.
+        if self.shared.status.borrow().link != Link::Connected {
+            return Err(
+                "the agent's host is not connected right now; try again shortly".to_string(),
+            );
+        }
+        let result = with_core(&self.shared, |core| core.on_input(input, now_ms()))
+            .unwrap_or_else(|| Err("the agent's host is not adopted yet".to_string()));
+        refresh(&self.shared);
+        self.shared.wake.notify_one();
+        result
+    }
+
+    /// End the task without touching the host: viewers are ended, and the
+    /// host keeps running for whoever adopts it next.
+    pub(crate) fn close(&self) {
+        close_shared(&self.shared);
+    }
+
+    /// Whether [`Self::close`] has been called on this runtime, as of the
+    /// moment it returned: the flag is set synchronously, while the
+    /// published `Link::Closed` follows only once the task notices. A
+    /// caller that closed the runtime itself and must decide whether to
+    /// reopen it (Delete's failed teardown) reads this, not the status,
+    /// which could still say `Connected` and leave the session with a
+    /// runtime that ended no one's view and serves no one.
+    pub(crate) fn is_closed(&self) -> bool {
+        is_closed(&self.shared)
+    }
+
+    /// Wait until every outbound message was written to the agent (or
+    /// settled otherwise), up to `deadline`, for tests that must know the
+    /// agent has its input. Nothing in the lifecycle waits for this: an
+    /// orderly stop leaves the host running with its write-ahead intents in
+    /// the checkpoint, for the next runtime to settle, and Delete and
+    /// Restart end the agent whatever it was still to be sent.
+    #[cfg(test)]
+    pub(crate) async fn delivered(&self, deadline: Duration) -> bool {
+        let mut unwritten = self.shared.unwritten.subscribe();
+        let waited = tokio::time::timeout(deadline, unwritten.wait_for(|count| *count == 0)).await;
+        matches!(waited, Ok(Ok(_)))
+            && with_core(&self.shared, |core| core.delivered()).unwrap_or(true)
+    }
+
+    /// Whether the agent answered its handshake advertising no way to
+    /// continue a conversation, so the session is not offered Restart
+    /// (R-3XDE5; `service::status::continues_no_conversation`). `false`
+    /// until a core is restored: the flag is in the checkpointed driver
+    /// state, so a new runtime knows it only once it has adopted the host.
+    /// Read here rather than in [`DirectStatus`], whose core status the
+    /// format 1 golden views pin as they are.
+    pub(crate) fn continues_no_conversation(&self) -> bool {
+        self.shared
+            .state
+            .lock()
+            .expect("direct agent state lock")
+            .core
+            .as_ref()
+            .is_some_and(Core::continues_no_conversation)
+    }
+
+    /// The transcript so far, for a Restart's carried transcript.
+    pub(crate) fn transcript(&self) -> Vec<DirectAgentOutput> {
+        self.shared
+            .state
+            .lock()
+            .expect("direct agent state lock")
+            .core
+            .as_ref()
+            .map(Core::transcript_events)
+            .unwrap_or_default()
+    }
+}
+
+/// Send the core's fresh events to viewers.
+fn publish(core: &mut Core, viewers: &broadcast::Sender<DirectAgentOutput>) {
+    for event in core.take_fresh() {
+        let _ = viewers.send(event);
+    }
+}
+
+/// Bring the viewers up to date with the core; the caller holds the state
+/// lock, so an attach pairs its snapshot with exactly the events after it.
+///
+/// When the transcript was replaced since the last call (a `session/load`
+/// replay began or failed), the viewers are ended instead, as a
+/// re-adoption ends them: what they hold is the transcript before the
+/// replacement, and the fresh events alone cannot turn it into the one
+/// after (a failed replay restores the earlier transcript wholesale), so
+/// each attaches again from a snapshot.
+fn sync_viewers(state: &mut SharedState) {
+    let Some(core) = state.core.as_mut() else {
+        return;
+    };
+    if core.take_reset_viewers() {
+        core.take_fresh();
+        let (viewers, _) = broadcast::channel(VIEWER_BACKLOG);
+        state.viewers = viewers;
+    } else {
+        publish(core, &state.viewers);
+    }
+}
+
+/// Unix milliseconds now.
+pub(crate) fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as u64)
+}
+
+// ---- The task --------------------------------------------------------------------
+
+/// How one connection ended.
+enum Ended {
+    /// The connection failed; connect again.
+    Lost(String),
+    /// The host cannot be used; leave it alone and stop trying it.
+    Unusable { reason: String, stopped: Stopped },
+    /// Nothing serves the socket any more.
+    Gone,
+    /// The handle was closed.
+    Closed,
+}
+
+async fn run(shared: Arc<Shared>, config: RuntimeConfig) {
+    let mut backoff = RECONNECT_FIRST;
+    loop {
+        if is_closed(&shared) {
+            set_link(&shared, Link::Closed);
+            return;
+        }
+        let ended = match AgentConnection::connect_with(&config.socket, config.deadlines).await {
+            Ok((connection, info)) => {
+                set_link(&shared, Link::Connecting);
+                serve(&shared, &config, connection, info).await
+            }
+            Err(ConnectError::Gone(_)) => Ended::Gone,
+            Err(error) => Ended::Lost(error.to_string()),
+        };
+        match ended {
+            Ended::Closed => {
+                set_link(&shared, Link::Closed);
+                return;
+            }
+            Ended::Gone => {
+                set_link(&shared, Link::Gone);
+                return;
+            }
+            Ended::Unusable { reason, stopped } => {
+                tracing::warn!(socket = %config.socket.display(), %reason, "direct agent host unusable");
+                set_link(
+                    &shared,
+                    Link::Unavailable {
+                        reason,
+                        stopped: Some(stopped),
+                    },
+                );
+                wait_closed(&shared).await;
+                set_link(&shared, Link::Closed);
+                return;
+            }
+            Ended::Lost(reason) => {
+                tracing::info!(socket = %config.socket.display(), %reason, "direct agent host connection lost");
+                set_link(
+                    &shared,
+                    Link::Unavailable {
+                        reason,
+                        stopped: None,
+                    },
+                );
+            }
+        }
+        tokio::select! {
+            () = tokio::time::sleep(backoff) => {}
+            () = shared.wake.notified() => {}
+        }
+        backoff = (backoff * 2).min(RECONNECT_MAX);
+    }
+}
+
+/// [`DirectAgentHandle::close`], for the handle and its last-drop guard.
+fn close_shared(shared: &Shared) {
+    // A poisoned lock still closes: the guard runs in `Drop`, where a
+    // second panic would abort.
+    let mut state = shared
+        .state
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    state.closed = true;
+    let (viewers, _) = broadcast::channel(1);
+    state.viewers = viewers;
+    drop(state);
+    shared.wake.notify_one();
+}
+
+fn is_closed(shared: &Shared) -> bool {
+    shared.state.lock().expect("direct agent state lock").closed
+}
+
+async fn wait_closed(shared: &Shared) {
+    while !is_closed(shared) {
+        shared.wake.notified().await;
+    }
+}
+
+fn set_link(shared: &Shared, link: Link) {
+    shared.status.send_if_modified(|status| {
+        let changed = status.link != link;
+        status.link = link;
+        changed
+    });
+}
+
+/// Publish the core's fresh events and status.
+fn refresh(shared: &Shared) {
+    // Events are published under the lock, so an attach (which takes it
+    // too) pairs its snapshot with exactly the events after it; status is
+    // sent after it is released.
+    let (status, unwritten) = {
+        let mut guard = shared.state.lock().expect("direct agent state lock");
+        let state = &mut *guard;
+        sync_viewers(state);
+        let Some(core) = state.core.as_ref() else {
+            return;
+        };
+        (core.status(), core.intents.len())
+    };
+    shared.unwritten.send_if_modified(|count| {
+        let changed = *count != unwritten;
+        *count = unwritten;
+        changed
+    });
+    shared.status.send_if_modified(|current| {
+        let changed = current.core.as_ref() != Some(&status);
+        current.core = Some(status);
+        changed
+    });
+}
+
+/// Whether a host tagged `found` may be adopted by a runtime configured for
+/// `wanted`: the same session's agent, at the wanted launch generation or an
+/// earlier one.
+///
+/// An earlier generation is the session's own host after a Restart that
+/// failed definitively: the store has moved the row to the generation that
+/// Restart claimed, while the row's address still names the previous host,
+/// which kept running. Terminal rows adopt such a host by the same rule
+/// (`service::core::host_handover`, `earlier_at_address`). A later
+/// generation, a tab, or another session's host is never this row's.
+fn tag_is_adoptable(found: &HostTag, wanted: &HostTag) -> bool {
+    if found.session_id != wanted.session_id {
+        return false;
+    }
+    match (&found.role, &wanted.role) {
+        (HostRole::Agent { generation: found }, HostRole::Agent { generation: wanted }) => {
+            found <= wanted
+        }
+        (HostRole::Agent { .. } | HostRole::Tab { .. }, _) => false,
+    }
+}
+
+/// Why a runtime configured for `wanted` refuses a host whose tag is `tag`,
+/// as the reason it reports and the cause's [`Stopped`], or `None` when it
+/// adopts the host ([`tag_is_adoptable`]).
+///
+/// The cause follows what the user can do about the host. A tag of this
+/// session that is not adoptable (a tab, a later launch) is [`Stopped::Unusable`]:
+/// Delete ends it. Only a tag version above [`TAG_VERSION`] is a newer
+/// Farhelm's; version 0 was never written by any build, so it is as
+/// untrusted as a tag that is not Farhelm's, a malformed one, or another
+/// session's ([`Stopped::Foreign`]).
+pub(crate) fn tag_refusal(tag: &[u8], wanted: &HostTag) -> Option<(String, Stopped)> {
+    match HostTag::decode(tag) {
+        Ok(found) if tag_is_adoptable(&found, wanted) => None,
+        Ok(found) if found.session_id != wanted.session_id => Some((
+            "the host belongs to another session".to_string(),
+            Stopped::Foreign,
+        )),
+        Ok(found) => Some((
+            match found.role {
+                HostRole::Tab { .. } => "the host is one of this session's tabs",
+                HostRole::Agent { .. } => "the host is a later launch of this session",
+            }
+            .to_string(),
+            Stopped::Unusable,
+        )),
+        Err(error) => {
+            let stopped = match error {
+                UnreadableTag::UnknownVersion(version) if version > TAG_VERSION => {
+                    Stopped::NewerTag
+                }
+                UnreadableTag::UnknownVersion(_)
+                | UnreadableTag::NotFarhelm
+                | UnreadableTag::Malformed(_) => Stopped::Foreign,
+            };
+            Some((format!("its tag cannot be read: {error}"), stopped))
+        }
+    }
+}
+
+/// The [`Stopped`] cause of a checkpoint this build cannot restore from a
+/// host whose tag it adopted: a newer format is a newer Farhelm's
+/// ([`Stopped::NewerCheckpoint`]); every other cause is a corrupt or
+/// hostile blob ([`Stopped::Unusable`]). The tag is this session's either
+/// way, so Delete ends the host.
+pub(crate) fn checkpoint_refusal(unreadable: &Unreadable) -> Stopped {
+    if unreadable.is_newer_format() {
+        Stopped::NewerCheckpoint
+    } else {
+        Stopped::Unusable
+    }
+}
+
+/// Run one connection: adopt the host, then follow it.
+async fn serve(
+    shared: &Arc<Shared>,
+    config: &RuntimeConfig,
+    mut connection: AgentConnection,
+    info: Info,
+) -> Ended {
+    // The host must be this session's agent, of this run or an earlier one.
+    if let Some((reason, stopped)) = tag_refusal(&info.tag, &config.tag) {
+        return Ended::Unusable { reason, stopped };
+    }
+    if info.checkpoint_seq == 0 {
+        return Ended::Unusable {
+            reason: "the host holds no checkpoint".to_string(),
+            stopped: Stopped::Unusable,
+        };
+    }
+    if let Err(error) = connection.start_read(info.checkpoint_offset).await {
+        return Ended::Lost(error.to_string());
+    }
+    // The stream starts with the stored checkpoint (a read at its offset
+    // always gets it first).
+    let (seq, offset, blob) = match connection.next_event().await {
+        Ok(AgentEvent::Checkpoint { seq, offset, blob }) => (seq, offset, blob),
+        Ok(other) => {
+            return Ended::Lost(format!(
+                "the host's stream did not start with its checkpoint: {other:?}"
+            ));
+        }
+        Err(error) => return Ended::Lost(error.to_string()),
+    };
+    let kind = config.kind;
+    // Only a starting supervisor's runtime, and only until the host has
+    // stored a checkpoint this runtime took. After that the stored
+    // checkpoint already holds what the clear settled, and anything the run
+    // latched since, so a reconnect keeps it as saved. Before that the
+    // stored checkpoint is still the earlier supervisor's: a reconnect in
+    // that window (the connection lost within the first checkpoint
+    // interval) restores the latch the first adoption cleared, so the clear
+    // is repeated. Repeating it loses nothing this run latched, since a
+    // switch after the stored checkpoint is in the tail replayed after it.
+    let first_after_supervisor_start = config.after_supervisor_start
+        && !shared
+            .state
+            .lock()
+            .expect("direct agent state lock")
+            .checkpoint_stored;
+    let restored = tokio::task::spawn_blocking(move || {
+        let restored = checkpoint::decode(&blob)?;
+        let (driver, protocol) =
+            super::restore_driver(kind, &restored.protocol, restored.driver.clone())?;
+        Ok::<_, Unreadable>(Core::restore(restored, offset, driver, protocol))
+    })
+    .await;
+    let mut core = match restored {
+        Ok(Ok(core)) => core,
+        Ok(Err(unreadable)) => {
+            return Ended::Unusable {
+                reason: unreadable.to_string(),
+                stopped: checkpoint_refusal(&unreadable),
+            };
+        }
+        Err(join) => {
+            return Ended::Unusable {
+                reason: format!("restoring its checkpoint failed: {join}"),
+                stopped: Stopped::Unusable,
+            };
+        }
+    };
+    let mut last_seq = seq;
+    if first_after_supervisor_start {
+        core.after_supervisor_restart();
+    }
+    core.reconcile(&info);
+    {
+        let mut state = shared.state.lock().expect("direct agent state lock");
+        if state.closed {
+            return Ended::Closed;
+        }
+        // Viewers of the replaced core may have seen events the replay
+        // repeats: end them; they attach again from this core's snapshot.
+        let (viewers, _) = broadcast::channel(VIEWER_BACKLOG);
+        state.viewers = viewers;
+        core.take_fresh();
+        core.take_reset_viewers();
+        // What the replaced core accepted that the stored checkpoint does
+        // not hold is gone with it: messages no accepted checkpoint carried,
+        // and prompts queued after the last one was taken. Say so rather
+        // than let them vanish.
+        if let Some(old) = state.core.take() {
+            for kind in old.unrecorded_user_messages() {
+                core.notice(
+                    NoticeKind::Warning,
+                    format!(
+                        "{} may not have been delivered: the connection to the agent's host was \
+                         lost; send it again if the agent did not act on it",
+                        capitalized(kind.noun())
+                    ),
+                );
+            }
+            for _ in 0..old.queued_prompts_missing_from(&core) {
+                core.notice(
+                    NoticeKind::Warning,
+                    "A queued prompt may not have been delivered: the connection to the agent's \
+                     host was lost; send it again if the agent did not act on it"
+                        .to_string(),
+                );
+            }
+        }
+        state.core = Some(core);
+    }
+    set_link(shared, Link::Connected);
+    refresh(shared);
+
+    let mut checkpointed_at = tokio::time::Instant::now();
+    let mut checkpointed_offset = offset;
+    let mut began = false;
+    let mut poll = tokio::time::interval(INHERITED_POLL);
+    poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        if is_closed(shared) {
+            return Ended::Closed;
+        }
+        // The host's replay of the tail runs first; the protocol begins
+        // once the replay has caught up, so a fresh run's first message
+        // follows whatever the launch already printed.
+        if !began && caught_up(shared, &info) {
+            began = true;
+            with_core(shared, |core| core.begin(now_ms()));
+            refresh(shared);
+        }
+        if let Err(ended) = flush(shared, &mut connection, &mut last_seq).await {
+            return ended;
+        }
+        let due = with_core(shared, |core| {
+            core.dirty()
+                && (checkpointed_at.elapsed() >= config.checkpoint_interval
+                    || core.offset().saturating_sub(checkpointed_offset) >= CHECKPOINT_OUTPUT)
+        });
+        if due == Some(true) {
+            match publish_checkpoint(shared, &mut connection, &mut last_seq).await {
+                Ok(at) => {
+                    checkpointed_at = tokio::time::Instant::now();
+                    checkpointed_offset = at;
+                }
+                Err(ended) => return ended,
+            }
+        }
+        // Pending input this connection hears no acknowledgement for is
+        // settled by asking `Info`: inherited intents, and whether the
+        // host's earlier input is written, which must be known before the
+        // first send (module docs of `hosts::agent_client`).
+        let ask_info = !connection.input_drained()
+            && with_core(shared, |core| core.has_inherited() || core.has_unsent()) == Some(true);
+        let grace = with_core(shared, |core| {
+            let now = now_ms();
+            core.settle_closed_output(now);
+            core.closed_output_grace_left(now)
+        })
+        .flatten();
+        refresh(shared);
+        tokio::select! {
+            event = connection.next_event() => {
+                let event = match event {
+                    Ok(event) => event,
+                    Err(error) => return Ended::Lost(error.to_string()),
+                };
+                if let Some(ended) = on_event(shared, event, last_seq) {
+                    return ended;
+                }
+                refresh(shared);
+            }
+            () = shared.wake.notified() => {}
+            _ = poll.tick(), if ask_info => {
+                let mut feed = Feed::new(shared, last_seq);
+                let info = connection.info(&mut |event| feed.take(event)).await;
+                if let Err(ended) = feed.finish() {
+                    return ended;
+                }
+                match info {
+                    Ok(info) => {
+                        with_core(shared, |core| core.settle_inherited(&info));
+                        refresh(shared);
+                    }
+                    Err(error) => return Ended::Lost(error.to_string()),
+                }
+            }
+            () = tokio::time::sleep(config.checkpoint_interval) => {}
+            // Wakes the loop when a closed stdout's grace runs out, so the
+            // settle above decides then rather than at the next checkpoint.
+            () = tokio::time::sleep(grace.unwrap_or_default()), if grace.is_some() => {}
+        }
+    }
+}
+
+/// Whether the core has processed the output the host held when this
+/// connection began.
+fn caught_up(shared: &Shared, info: &Info) -> bool {
+    with_core(shared, |core| core.offset() >= info.end) == Some(true)
+}
+
+fn with_core<T>(shared: &Shared, f: impl FnOnce(&mut Core) -> T) -> Option<T> {
+    let mut state = shared.state.lock().expect("direct agent state lock");
+    state.core.as_mut().map(f)
+}
+
+/// Feeds the events a request hands over while it waits for its reply
+/// (`hosts::agent_client`, "Records reach the owner while it waits for a
+/// reply") to the core, as [`on_event`] does for the ones `serve` takes
+/// itself, and keeps the first way they end the connection for the caller
+/// to act on once the request returns.
+struct Feed<'a> {
+    shared: &'a Shared,
+    last_seq: u64,
+    ended: Option<Ended>,
+    fed: bool,
+}
+
+impl<'a> Feed<'a> {
+    fn new(shared: &'a Shared, last_seq: u64) -> Self {
+        Self {
+            shared,
+            last_seq,
+            ended: None,
+            fed: false,
+        }
+    }
+
+    /// The sink: one event. Events after one that ended the connection are
+    /// dropped, since the connection is abandoned anyway.
+    fn take(&mut self, event: AgentEvent) {
+        if self.ended.is_none() {
+            self.fed = true;
+            self.ended = on_event(self.shared, event, self.last_seq);
+        }
+    }
+
+    /// After the request: publish what the events changed, or say how the
+    /// connection ended.
+    fn finish(self) -> Result<(), Ended> {
+        if let Some(ended) = self.ended {
+            return Err(ended);
+        }
+        if self.fed {
+            refresh(self.shared);
+        }
+        Ok(())
+    }
+}
+
+/// Feed one host event to the core. Returns how the connection ends, if it
+/// does.
+fn on_event(shared: &Shared, event: AgentEvent, last_seq: u64) -> Option<Ended> {
+    let now = now_ms();
+    match event {
+        AgentEvent::Checkpoint { seq, .. } if seq == last_seq => None,
+        AgentEvent::Checkpoint { .. } => Some(Ended::Lost(
+            "the host replaced its checkpoint with one this connection did not write".to_string(),
+        )),
+        AgentEvent::Output {
+            offset,
+            stream,
+            data,
+        } => {
+            with_core(shared, |core| core.on_output(offset, stream, &data, now));
+            None
+        }
+        AgentEvent::Gap { from, to } => {
+            with_core(shared, |core| core.on_gap(from, to, now));
+            None
+        }
+        AgentEvent::Exited { exit, .. } => {
+            with_core(shared, |core| core.on_exited(exit, now));
+            None
+        }
+        AgentEvent::StreamClosed { stream, .. } => {
+            with_core(shared, |core| core.on_stream_closed(stream, now));
+            None
+        }
+        AgentEvent::InputAcknowledged { end, outcome } => {
+            with_core(shared, |core| core.acknowledged(end, outcome));
+            None
+        }
+    }
+}
+
+/// Send what the core has to send: a checkpoint first when new messages
+/// were given positions, then the next message, if the connection may send
+/// one (one `Input` unacknowledged at a time, R-2EFTN's recipe, which
+/// `hosts::agent_client` documents). The checkpoint's acceptance is awaited
+/// before any `Input` goes out, never pipelined ahead of it: a rejected
+/// checkpoint would leave input accepted that no stored checkpoint records
+/// (`crates/agent-host/CONTRACT.md`, R-P9XSW).
+async fn flush(
+    shared: &Shared,
+    connection: &mut AgentConnection,
+    last_seq: &mut u64,
+) -> Result<(), Ended> {
+    let next = connection.next_input_position();
+    let must = with_core(shared, |core| {
+        let assigned = core.assign(next);
+        core.take_urgent() || assigned
+    });
+    if must == Some(true) {
+        publish_checkpoint(shared, connection, last_seq).await?;
+    }
+    if !connection.may_send_input() {
+        // An acknowledgement, or an `Info` showing the host's earlier input
+        // written, makes way; `serve` comes back here after each.
+        return Ok(());
+    }
+    let Some((start, bytes)) = with_core(shared, |core| core.next_unsent()).flatten() else {
+        return Ok(());
+    };
+    if connection.next_input_position() != start {
+        return Err(Ended::Lost(format!(
+            "the next input would start at {}, not at {start}",
+            connection.next_input_position()
+        )));
+    }
+    let mut feed = Feed::new(shared, *last_seq);
+    let sent = connection
+        .send_input(&bytes, &mut |event| feed.take(event))
+        .await;
+    // Marked sent before the events are judged: the input counts as sent
+    // once its frame is queued, whatever happens to the connection next.
+    if sent.is_ok() {
+        with_core(shared, |core| core.mark_sent(start));
+    }
+    feed.finish()?;
+    match sent {
+        Ok(_) => Ok(()),
+        // Refused before anything was sent, and the connection is still
+        // usable: reconnecting would only meet the same refusal. It is a
+        // bug here (messages are bounded well below the host's limit, and
+        // the recipe was checked above), so it is logged; a message the
+        // host can never take is dropped with a notice rather than retried
+        // forever.
+        Err(ClientError::InvalidRequest(what)) => {
+            tracing::error!(
+                start,
+                len = bytes.len(),
+                what,
+                "the agent host client refused an input"
+            );
+            if bytes.is_empty() || bytes.len() > agent_host::protocol::MAX_INPUT {
+                with_core(shared, |core| core.refused_input(start));
+            }
+            Ok(())
+        }
+        Err(error) => Err(Ended::Lost(error.to_string())),
+    }
+}
+
+/// Checkpoint the core as it is now, encoding on the blocking pool, and wait
+/// for the host to accept it. Returns the offset it stands at.
+async fn publish_checkpoint(
+    shared: &Shared,
+    connection: &mut AgentConnection,
+    last_seq: &mut u64,
+) -> Result<u64, Ended> {
+    let Some((offset, body, mark)) = with_core(shared, |core| {
+        (core.offset(), core.checkpoint_body(), core.intent_mark())
+    }) else {
+        return Ok(0);
+    };
+    let blob = tokio::task::spawn_blocking(move || checkpoint::encode_v1(body))
+        .await
+        .map_err(|join| Ended::Lost(format!("encoding a checkpoint failed: {join}")))?;
+    let mut feed = Feed::new(shared, *last_seq);
+    let reply = connection
+        .checkpoint(offset, blob, &mut |event| feed.take(event))
+        .await;
+    feed.finish()?;
+    match reply {
+        Ok(CheckpointReply::Accepted { seq, .. }) => {
+            *last_seq = seq;
+            with_core(shared, |core| core.recorded_through(mark));
+            shared
+                .state
+                .lock()
+                .expect("direct agent state lock")
+                .checkpoint_stored = true;
+            Ok(offset)
+        }
+        Ok(CheckpointReply::Rejected { reason, .. }) => Err(Ended::Lost(format!(
+            "the host rejected a checkpoint: {reason:?}"
+        ))),
+        // A blob over the host's limit, refused before it was sent: a bug,
+        // since the encoder keeps every checkpoint within its budget. A
+        // reconnect would build the same blob, so the runtime stops trying
+        // and says why; nothing more is sent without a checkpoint.
+        Err(ClientError::InvalidRequest(what)) => {
+            tracing::error!(offset, what, "the agent host client refused a checkpoint");
+            Err(Ended::Unusable {
+                reason: format!("Farhelm could not checkpoint the agent (a bug: {what})"),
+                stopped: Stopped::Unusable,
+            })
+        }
+        Err(error) => Err(Ended::Lost(error.to_string())),
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

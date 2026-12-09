@@ -1,6 +1,12 @@
-//! This crate's unit test binary as a terminal host program, so that its
-//! tests run their sessions in real terminal hosts, as a shipped supervisor
-//! does, without a `farhelm` binary to start them from. glibc Linux only.
+//! This crate's unit test binary as a terminal host and agent host program,
+//! so that its tests run their sessions in real hosts, as a shipped
+//! supervisor does, without a `farhelm` binary to start them from. glibc
+//! Linux only.
+//!
+//! An agent host start (`<program> internal agent-host --socket <path>`)
+//! is answered the same way, through [`agent_host::main_entry`], which is
+//! what `farhelm internal agent-host` runs; the direct agent runtime's tests
+//! start their agent hosts through it.
 //!
 //! A supervisor starts a host as `<program> internal terminal-host --socket
 //! <path>` (`hosts::spawn`). In the Rust e2e suite `<program>` is the built
@@ -52,10 +58,13 @@ mod entry {
     use std::ffi::{CStr, OsStr, OsString, c_char, c_int};
     use std::os::unix::ffi::OsStrExt as _;
 
-    /// The arguments after the program name that make this binary a host:
-    /// the first stage's command line `hosts::spawn` runs, minus the socket
-    /// path.
+    /// The arguments after the program name that make this binary a
+    /// terminal host: the first stage's command line `hosts::spawn` runs,
+    /// minus the socket path.
     const HOST_PREFIX: [&str; 3] = ["internal", "terminal-host", "--socket"];
+
+    /// The same for an agent host.
+    const AGENT_HOST_PREFIX: [&str; 3] = ["internal", "agent-host", "--socket"];
 
     /// The initializer's signature, as glibc's loader calls it.
     type Initializer = extern "C" fn(c_int, *const *const c_char, *const *const c_char);
@@ -84,11 +93,14 @@ mod entry {
                 OsStr::from_bytes(arg.to_bytes()).to_os_string()
             })
             .collect();
-        let is_host_start = args.len() == HOST_PREFIX.len() + 1
-            && args.iter().zip(HOST_PREFIX).all(|(arg, want)| arg == want);
-        if !is_host_start {
-            return;
+        let starts = |prefix: [&str; 3]| {
+            args.len() == prefix.len() + 1 && args.iter().zip(prefix).all(|(arg, want)| arg == want)
+        };
+        if starts(HOST_PREFIX) {
+            std::process::exit(terminal_host::main_entry(args.into_iter().skip(2)));
         }
-        std::process::exit(terminal_host::main_entry(args.into_iter().skip(2)));
+        if starts(AGENT_HOST_PREFIX) {
+            std::process::exit(agent_host::main_entry(args.into_iter().skip(2)));
+        }
     }
 }

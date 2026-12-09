@@ -18,12 +18,12 @@ bar, the replay floor) the session-view part; Restart's terminal the sessions-re
 - R-G77EW: In v1 the agent's real TUI is the primary and only interaction surface: typing goes straight to its terminal,
   and what it renders is what the user sees.
 - R-E29QB: v1 has no composer, no message abstraction and no send button.
-- R-6GBV1: Terminal hosts (the processes that keep terminals) and their sockets are an implementation detail, not an
-  interface, kept out of the user's way as far as practical.
-- R-EQ4P1: Interacting with a terminal host directly (talking to it, signalling it, removing its socket) is unsupported
-  and outside every guarantee; no code is added to cope with it.
-- R-X38E6: Farhelm's own operations survive their own objects (terminal hosts, sockets) going missing without crashing,
-  and the helm and GUI handle the resulting remote failures safely.
+- R-6GBV1: Terminal hosts and agent hosts (the processes that keep terminals and directly integrated agents) and their
+  sockets are an implementation detail, not an interface, kept out of the user's way as far as practical.
+- R-EQ4P1: Interacting with a terminal host or agent host directly (talking to it, signalling it, removing its socket)
+  is unsupported and outside every guarantee; no code is added to cope with it.
+- R-X38E6: Farhelm's own operations survive their own objects (terminal hosts, agent hosts, sockets) going missing
+  without crashing, and the helm and GUI handle the resulting remote failures safely.
 - R-H9Y9G: Long-lived input, output and paste paths have health checks, so "typing goes nowhere" is detected and
   reported rather than left for the user to infer.
 
@@ -95,8 +95,9 @@ bar, the replay floor) the session-view part; Restart's terminal the sessions-re
 - R-7BF1B: A stopped or exited session's terminal stays viewable while its host is up, showing what the terminal itself
   holds (a full-screen program's last frame only if it did not leave the full-screen display).
 - R-8W4RD: No picture of a screen is ever taken to be painted into another terminal.
-- R-XSEK7: Every terminal runs in its own terminal host process on the host, which keeps the terminal and its program
-  running across supervisor restarts and updates, and its session keeps its state.
+- R-XSEK7: Every terminal runs in its own terminal host process on the host, and a directly integrated agent in an agent
+  host of its own; either keeps its program running across supervisor restarts and updates, and its session keeps its
+  state.
 - R-1S5V7: A terminal keeps its scrollback (to the floor) across supervisor restarts, updates and client disconnects,
   except for the losses of R-GMR3K, R-K2MDD, R-VFYDK and R-MJMRJ; its terminal host holds output, in memory only and up
   to a bound, while no supervisor reads it.
@@ -186,23 +187,24 @@ enforced_by: review
 
 ### R-6GBV1: Terminal hosts are not an interface
 
-Each terminal host, the process that keeps a terminal, and its socket are an implementation detail, not an interface.
+Each terminal host, the process that keeps a terminal, each agent host, the process that keeps a directly integrated
+agent, and their sockets are an implementation detail, not an interface.
 
 enforced_by: review
 
 ### R-EQ4P1: Talking to a terminal host directly is unsupported
 
-This holds whether the user does it by hand or a program running in a session does it. Talking to a terminal host,
-signalling it or removing its socket is outside every Farhelm guarantee, including cleanup on Stop, Restart, Delete and
-tab close. Do not add code or complexity to detect, track, clean up after, or recover from that.
+This holds whether the user does it by hand or a program running in a session does it. Talking to a terminal host or an
+agent host, signalling it or removing its socket is outside every Farhelm guarantee, including cleanup on Stop, Restart,
+Delete and tab close. Do not add code or complexity to detect, track, clean up after, or recover from that.
 
 enforced_by: review
 
 ### R-X38E6: Missing objects never crash Farhelm
 
-Farhelm's own operations must still handle their own objects (terminal hosts, sockets) going missing without crashing,
-and the helm and GUI must still handle the resulting remote failures safely, even though R-EQ4P1 gives no guarantee
-about the outcome.
+Farhelm's own operations must still handle their own objects (terminal hosts, agent hosts, sockets) going missing
+without crashing, and the helm and GUI must still handle the resulting remote failures safely, even though R-EQ4P1 gives
+no guarantee about the outcome.
 
 enforced_by: test:crates/farhelm/tests/e2e/host_restarts.rs::a_killed_host_is_absent_and_its_session_recorded_as_exited,
 review
@@ -447,11 +449,13 @@ enforced_by: review
 ### R-XSEK7: Every terminal runs in a terminal host
 
 The terminal host is a small process of its own on the host. Across supervisor restarts a host terminal keeps running,
-and its session keeps its state.
+and its session keeps its state. A directly integrated agent has no terminal: its agent host (`crates/agent-host`) keeps
+the agent's pipes and output instead, and the session's shell tabs are ordinary host terminals (R-GB343).
 
 enforced_by: test:crates/farhelm/tests/e2e/host_creates.rs::a_create_starts_its_agent_in_a_terminal_host,
 test:crates/farhelm/tests/e2e/host_restarts.rs::an_orderly_restart_keeps_a_host_agent_running_with_its_screen,
-test:crates/farhelm/tests/e2e/host_restarts.rs::a_crash_recovers_a_host_terminal_from_its_snapshot_and_tail
+test:crates/farhelm/tests/e2e/host_restarts.rs::a_crash_recovers_a_host_terminal_from_its_snapshot_and_tail,
+test:crates/farhelm/tests/e2e/direct_agents.rs::a_pending_permission_survives_a_supervisor_restart
 
 ### R-1S5V7: Scrollback across restarts and updates
 

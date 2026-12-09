@@ -1,0 +1,1929 @@
+//! A directly integrated agent's session in the supervisor: viewers
+//! attached over the supervisor's own connection handling, the prompt
+//! another agent delivers, and the status and `terminal_missing` a listing
+//! reads, all with the session's runtime (`crate::direct_agent`) driving a
+//! real agent host.
+//!
+//! The host runs the small POSIX-sh ACP agent the runtime's own tests use
+//! (`direct_agent::runtime::tests::SH_AGENT`), started through the test
+//! host program, so these tests need no Antigravity and no `farhelm`
+//! binary. A create's launch runs the `farhelm` launch shim inside the
+//! agent host, so it is covered end to end (`crates/farhelm/tests/e2e/
+//! direct_agents.rs`); the fixture here builds the session entry around a
+//! runtime it started itself.
+
+use super::*;
+use crate::direct_agent::DirectAgentHandle;
+use crate::direct_agent::runtime::tests::{
+    Host, SH_AGENT, host, launch, said, transcript_of, until,
+};
+use farhelm_proto::direct_agent::{DirectAgentInput, DirectAgentOutput, NoticeKind};
+use farhelm_proto::io::parse_control;
+use farhelm_proto::{DetachCode, FrameKind, TerminalSelector};
+
+/// How long any wait in these tests may take before it fails. Generous,
+/// because each step is a round trip through a forked host and a shell.
+const WAIT: Duration = Duration::from_secs(30);
+
+/// A supervisor whose session `s1` is an Antigravity (ACP) session driven
+/// by a runtime adopting a fresh agent host, idle after its initial prompt
+/// (`hello`) was answered. The host and the runtime are returned so the
+/// test keeps the host alive and can watch the runtime.
+async fn direct_fixture() -> (StateDir, Arc<Supervisor>, DirectAgentHandle, Host) {
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_seams(
+        state.path(),
+        dummy_exe(),
+        SupervisorTimeouts::default(),
+        SupervisorSeams::default(),
+    )
+    .await
+    .expect("supervisor");
+    let host = host(SH_AGENT, launch(Some("hello"))).await;
+    let handle = DirectAgentHandle::start(host.config.clone());
+    until(&handle, "the initial prompt's answer", |status| {
+        status.session_status() == SessionStatus::Idle
+    })
+    .await;
+    let mut entry = entry_with(None, LastOutcome::Running);
+    entry.snapshot.kind = AgentKind::AntigravityAcp;
+    entry.info.agent_kind = AgentKind::AntigravityAcp;
+    entry.direct = Some(handle.clone());
+    sup.sessions
+        .lock()
+        .await
+        .insert("s1".to_string(), Arc::new(entry));
+    (state, sup, handle, host)
+}
+
+/// A viewer connected the way the helm is, over the supervisor's own
+/// connection handler, decoding each direct-agent channel's messages.
+struct DirectPeer {
+    reader: farhelm_proto::io::FrameReader<tokio::io::ReadHalf<tokio::io::DuplexStream>>,
+    writer: farhelm_proto::io::FrameWriter<tokio::io::WriteHalf<tokio::io::DuplexStream>>,
+    server: tokio::task::JoinHandle<anyhow::Result<()>>,
+    /// Every message each channel received, in order.
+    received: HashMap<u32, Vec<DirectAgentOutput>>,
+    /// How many messages each channel had received when its
+    /// `ReplayComplete` arrived.
+    replayed: HashMap<u32, usize>,
+    detached: HashMap<u32, DetachCode>,
+    replies: HashMap<u64, ControlMsg>,
+}
+
+impl Drop for DirectPeer {
+    fn drop(&mut self) {
+        self.server.abort();
+    }
+}
+
+impl DirectPeer {
+    /// Connect to `sup` and complete the handshake.
+    async fn connect(sup: &Arc<Supervisor>) -> DirectPeer {
+        let (client_side, server_side) = tokio::io::duplex(1 << 20);
+        let server = tokio::spawn(crate::service::connection::handle_connection(
+            Arc::clone(sup),
+            server_side,
+        ));
+        let (read_half, write_half) = tokio::io::split(client_side);
+        let mut peer = DirectPeer {
+            reader: farhelm_proto::io::FrameReader::new(read_half),
+            writer: farhelm_proto::io::FrameWriter::new(write_half),
+            server,
+            received: HashMap::new(),
+            replayed: HashMap::new(),
+            detached: HashMap::new(),
+            replies: HashMap::new(),
+        };
+        tokio::time::timeout(
+            WAIT,
+            farhelm_proto::io::handshake(&mut peer.reader, &mut peer.writer, "helm"),
+        )
+        .await
+        .expect("the supervisor answers the handshake")
+        .expect("handshake");
+        peer
+    }
+
+    /// Attach `s1`'s agent as a direct-agent stream on `channel`, and
+    /// return the reply.
+    async fn attach(&mut self, req_id: u64, channel: u32) -> ControlMsg {
+        self.attach_session(req_id, "s1", channel).await
+    }
+
+    /// Attach `session`'s agent as a direct-agent stream on `channel`, and
+    /// return the reply.
+    async fn attach_session(&mut self, req_id: u64, session: &str, channel: u32) -> ControlMsg {
+        self.writer
+            .write_control(&ControlMsg::Attach {
+                req_id,
+                session_id: session.to_string(),
+                channel,
+                cols: 80,
+                rows: 24,
+                terminal: TerminalSelector::default(),
+                lease: "viewer".to_string(),
+                if_unowned: false,
+                stream: farhelm_proto::StreamKind::DirectAgent,
+            })
+            .await
+            .expect("write the attach");
+        self.until("the attach's reply", |peer| {
+            peer.replies.contains_key(&req_id)
+        })
+        .await;
+        self.replies.remove(&req_id).expect("the reply")
+    }
+
+    /// Send one input message, encoded as the composer encodes it.
+    async fn input(&mut self, channel: u32, input: &DirectAgentInput) {
+        let bytes = input.encode().expect("a valid input message");
+        self.raw(channel, bytes).await;
+    }
+
+    /// Send one data frame as it is.
+    async fn raw(&mut self, channel: u32, bytes: Vec<u8>) {
+        self.writer
+            .write_frame(&Frame::data(channel, bytes))
+            .await
+            .expect("write input");
+    }
+
+    /// Read and file one frame.
+    async fn read_one(&mut self) {
+        let frame = self
+            .reader
+            .read_frame()
+            .await
+            .expect("read a frame")
+            .expect("the connection stays open");
+        match frame.kind {
+            FrameKind::Data => {
+                let message =
+                    DirectAgentOutput::decode(&frame.body).expect("a valid direct-agent message");
+                self.received
+                    .entry(frame.channel)
+                    .or_default()
+                    .push(message);
+            }
+            FrameKind::Control => match parse_control(&frame).expect("a control frame") {
+                ControlMsg::ReplayComplete { channel } => {
+                    let count = self.received.get(&channel).map_or(0, Vec::len);
+                    self.replayed.insert(channel, count);
+                }
+                ControlMsg::Detached { channel, code, .. } => {
+                    self.detached.insert(channel, code);
+                }
+                ControlMsg::SessionsChanged => {}
+                reply => {
+                    let req_id = reply.reply_req_id().expect("a reply to a request");
+                    self.replies.insert(req_id, reply);
+                }
+            },
+        }
+    }
+
+    /// Read frames until `done` holds; fails after [`WAIT`].
+    async fn until(&mut self, what: &str, done: impl Fn(&DirectPeer) -> bool) {
+        let reached = tokio::time::timeout(WAIT, async {
+            while !done(self) {
+                self.read_one().await;
+            }
+        })
+        .await;
+        assert!(
+            reached.is_ok(),
+            "{what} did not happen; received {:?}, detached {:?}",
+            self.received,
+            self.detached
+        );
+    }
+
+    /// Everything `channel` received.
+    fn on(&self, channel: u32) -> &[DirectAgentOutput] {
+        self.received.get(&channel).map_or(&[], Vec::as_slice)
+    }
+}
+
+/// Why: this is the path every viewer of a direct agent takes: the attach
+/// is served by the session's runtime rather than a terminal, and what the
+/// viewer does reaches the agent through the attachment's input side.
+///
+/// Specified: an attach naming the direct-agent stream is answered
+/// `Attached`; the first message is a snapshot whose transcript holds the
+/// initial prompt's reply (`echo 2`), and `ReplayComplete` follows it
+/// directly; a prompt sent on the channel then arrives back live as the
+/// user's prompt and the agent's reply; a permission request arrives live,
+/// and answering it with one of its options reaches the agent, whose reply
+/// names the option chosen.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_viewer_attaches_a_direct_agent_and_drives_it() {
+    let (_state, sup, _handle, _host) = direct_fixture().await;
+    let mut peer = DirectPeer::connect(&sup).await;
+
+    let attached = peer.attach(1, 2).await;
+    assert!(
+        matches!(
+            attached,
+            ControlMsg::Attached {
+                channel: 2,
+                stream: farhelm_proto::StreamKind::DirectAgent,
+                ..
+            }
+        ),
+        "{attached:?}"
+    );
+    peer.until("the catch-up", |peer| peer.replayed.contains_key(&2))
+        .await;
+    assert_eq!(
+        peer.replayed[&2], 1,
+        "only the snapshot precedes ReplayComplete"
+    );
+    assert!(said(&transcript_of(&peer.on(2)[0])).contains("echo 2"));
+
+    peer.input(
+        2,
+        &DirectAgentInput::SendPrompt {
+            text: "again".to_string(),
+            attachments: Vec::new(),
+        },
+    )
+    .await;
+    peer.until("the prompt's reply", |peer| {
+        said(peer.on(2)).contains("echo 3")
+    })
+    .await;
+    assert!(peer.on(2).iter().any(|event| matches!(
+        event,
+        DirectAgentOutput::UserPrompt { text, .. } if text == "again"
+    )));
+
+    peer.input(
+        2,
+        &DirectAgentInput::SendPrompt {
+            text: "ask".to_string(),
+            attachments: Vec::new(),
+        },
+    )
+    .await;
+    peer.until("the permission request", |peer| {
+        peer.on(2)
+            .iter()
+            .any(|event| matches!(event, DirectAgentOutput::PermissionRequested(_)))
+    })
+    .await;
+    let (request_id, option_id) = peer
+        .on(2)
+        .iter()
+        .find_map(|event| match event {
+            DirectAgentOutput::PermissionRequested(request) => {
+                Some((request.request_id.clone(), request.options[0].id.clone()))
+            }
+            _ => None,
+        })
+        .expect("the request");
+    peer.input(
+        2,
+        &DirectAgentInput::RespondPermission {
+            request_id,
+            option_id,
+        },
+    )
+    .await;
+    peer.until("the answer's effect", |peer| {
+        said(peer.on(2)).contains("chose yes")
+    })
+    .await;
+    assert!(peer.detached.is_empty(), "{:?}", peer.detached);
+}
+
+/// Why: a refusal from the runtime is about the session's state right
+/// now (an answer that came too late, a reconnecting host), so the viewer
+/// must see why its action did nothing and keep its attachment; a message
+/// no viewer may send, on the other hand, must end the attachment rather
+/// than be skipped, as a grid attachment's broken input does.
+///
+/// Specified: answering a permission request that is not waiting brings a
+/// warning notice on the same channel and no detach; a data frame that is
+/// not a direct-agent input message detaches the channel with
+/// `DetachCode::Other`.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_refused_input_is_shown_and_a_malformed_one_detaches() {
+    let (_state, sup, _handle, _host) = direct_fixture().await;
+    let mut peer = DirectPeer::connect(&sup).await;
+    assert!(matches!(
+        peer.attach(1, 2).await,
+        ControlMsg::Attached { .. }
+    ));
+    peer.until("the catch-up", |peer| peer.replayed.contains_key(&2))
+        .await;
+
+    peer.input(
+        2,
+        &DirectAgentInput::RespondPermission {
+            request_id: "p99".to_string(),
+            option_id: "o0".to_string(),
+        },
+    )
+    .await;
+    peer.until("the refusal", |peer| {
+        peer.on(2).iter().any(|event| {
+            matches!(
+                event,
+                DirectAgentOutput::Notice { kind: NoticeKind::Warning, text }
+                    if text.contains("no longer waiting")
+            )
+        })
+    })
+    .await;
+    assert!(peer.detached.is_empty(), "{:?}", peer.detached);
+
+    peer.raw(2, br#"{"t":"text","data":"typed"}"#.to_vec())
+        .await;
+    peer.until("the detach", |peer| peer.detached.contains_key(&2))
+        .await;
+    assert_eq!(peer.detached[&2], DetachCode::Other);
+}
+
+/// Why: a direct-agent session whose runtime is not running in this
+/// supervisor has nothing to stream, and a refusal after the takeover would
+/// cost the session's current viewer its attachment for nothing; and the
+/// stream is the session kind's, never the viewer's choice. The refusal is
+/// the same NotFound a terminal session with no host gets, worded for an
+/// agent host, so clients that offer replace on a missing host offer it here
+/// too.
+///
+/// Specified: for a direct session with no runtime (`s2`), an attach is refused
+/// `NotFound` with a message naming its agent host and replace; an attach
+/// asking for a grid stream of a direct agent is refused `InvalidRequest`.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn an_attach_without_a_runtime_or_with_the_wrong_stream_is_refused() {
+    let (_state, sup, _handle, _host) = direct_fixture().await;
+    let mut peer = DirectPeer::connect(&sup).await;
+    peer.writer
+        .write_control(&ControlMsg::Attach {
+            req_id: 1,
+            session_id: "s1".to_string(),
+            channel: 2,
+            cols: 80,
+            rows: 24,
+            terminal: TerminalSelector::default(),
+            lease: "viewer".to_string(),
+            if_unowned: false,
+            stream: farhelm_proto::StreamKind::Grid,
+        })
+        .await
+        .expect("write the attach");
+    peer.until("the reply", |peer| peer.replies.contains_key(&1))
+        .await;
+    assert!(
+        matches!(
+            &peer.replies[&1],
+            ControlMsg::Error {
+                kind: ErrorKind::InvalidRequest,
+                ..
+            }
+        ),
+        "{:?}",
+        peer.replies[&1]
+    );
+
+    let mut entry = entry_with(None, LastOutcome::Running);
+    entry.info.id = "s2".to_string();
+    entry.snapshot.kind = AgentKind::AntigravityAcp;
+    entry.info.agent_kind = AgentKind::AntigravityAcp;
+    sup.sessions
+        .lock()
+        .await
+        .insert("s2".to_string(), Arc::new(entry));
+    let refused = peer.attach_session(2, "s2", 3).await;
+    assert!(
+        matches!(
+            &refused,
+            ControlMsg::Error {
+                kind: ErrorKind::NotFound,
+                message,
+                ..
+            } if message.contains("agent host") && message.contains("replace")
+        ),
+        "{refused:?}"
+    );
+}
+
+/// Why: another agent's prompt to a direct agent is delivered as a turn by
+/// its runtime (`PromptDelivery::Direct`), with the same refusals typed
+/// delivery makes, and the listing reads the session's status and
+/// `terminal_missing` from that runtime, not from a terminal it never had.
+///
+/// Specified: an idle direct session lists as Idle and not missing;
+/// `PromptSession` with `ask` is accepted and the session then lists as
+/// Waiting; a second `PromptSession` while it waits is refused as a
+/// conflict naming the question or approval, and the runtime's transcript
+/// shows the first prompt as the user's.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_prompt_is_delivered_to_a_direct_agent_and_its_status_is_listed() {
+    let (_state, sup, handle, _host) = direct_fixture().await;
+    let entry = sup.sessions.lock().await["s1"].clone();
+    assert_eq!(
+        crate::service::status::session_status(&entry).0,
+        SessionStatus::Idle
+    );
+    assert!(!crate::service::status::entry_info(&entry).terminal_missing);
+
+    sup.prompt_session("s1", "ask").await.expect("delivered");
+    until(&handle, "the permission request", |status| {
+        status.session_status() == SessionStatus::Waiting
+    })
+    .await;
+    assert_eq!(
+        crate::service::status::session_status(&entry).0,
+        SessionStatus::Waiting
+    );
+    let refused = sup
+        .prompt_session("s1", "more")
+        .await
+        .expect_err("refused while waiting");
+    let refused = refused
+        .downcast_ref::<RequestError>()
+        .expect("a request error");
+    assert_eq!(refused.kind, ErrorKind::Conflict);
+    assert!(refused.message.contains("waiting"), "{}", refused.message);
+    assert!(handle.transcript().iter().any(|event| matches!(
+        event,
+        DirectAgentOutput::UserPrompt { text, .. } if text == "ask"
+    )));
+}
+
+// ---- The launch record and status evidence ---------------------------------------
+
+/// Why: a direct agent's launch record shares the terminal record's path
+/// and differs only in its header, so the header is all that stops a
+/// terminal-record reader from looking for an agent host's socket among the
+/// terminal hosts, or Delete and the orphan reclaim from missing an agent
+/// host's record.
+///
+/// Specified: a record round-trips through `encode` and `decode` and is
+/// recognized by its header; a terminal host's record, a record with a
+/// fourth line and one without a starter are refused.
+#[farhelm_testtrace::test]
+fn an_agent_launch_record_round_trips_and_refuses_other_formats() {
+    use crate::service::core::direct_agents::AgentLaunchRecord;
+    let record = AgentLaunchRecord {
+        socket: crate::hosts::HostName::parse("abcd2345").expect("a valid name"),
+        starter: crate::hosts::HostProcess {
+            pid: 4242,
+            start: 987_654,
+        },
+    };
+    let text = record.encode();
+    assert!(text.starts_with("farhelm launch agent-host 1\n"), "{text}");
+    assert!(AgentLaunchRecord::is_agent_record(&text));
+    assert_eq!(AgentLaunchRecord::decode(&text), Ok(record));
+
+    let terminal = "farhelm launch host 1\nsocket abcd2345\nstarter 4242 987654\n";
+    assert!(!AgentLaunchRecord::is_agent_record(terminal));
+    assert!(AgentLaunchRecord::decode(terminal).is_err());
+    assert!(AgentLaunchRecord::decode(&format!("{text}extra\n")).is_err());
+    assert!(AgentLaunchRecord::decode("farhelm launch agent-host 1\nsocket abcd2345\n").is_err());
+}
+
+/// Why: the observers (the tick, a listing, reload) record exits and
+/// decide `Unknown` from a session's terminal evidence. A direct agent's
+/// evidence comes from its runtime, and a runtime that cannot read its
+/// host, or that a Restart has just closed, must conclude nothing, or the
+/// observer would record an exit for an agent that may be running.
+///
+/// Specified: an exit the core recorded is a dead owned terminal with its
+/// code; a gone host is absent; a connected runtime with a core is a live
+/// owned terminal; connecting, unavailable, closed, and connected without
+/// a core are unattributed.
+#[farhelm_testtrace::test]
+fn a_direct_agent_s_evidence_follows_its_runtime_and_concludes_nothing_unread() {
+    use crate::direct_agent::DirectStatus;
+    use crate::direct_agent::checkpoint::ExitV1;
+    use crate::direct_agent::driver::DriverPhase;
+    use crate::direct_agent::runtime::{CoreStatus, Link};
+    use crate::service::status::{OwnedTerminal, TerminalEvidence, direct_evidence};
+    let core = |exit: Option<ExitV1>| CoreStatus {
+        phase: DriverPhase::Ready,
+        turn: None,
+        waiting: false,
+        exit,
+        error: None,
+        last_activity_ms: 0,
+        conversation: None,
+        yolo_latched: false,
+        ended_before_opening: false,
+    };
+    let status = |link: Link, core: Option<CoreStatus>| DirectStatus { link, core };
+    assert_eq!(
+        direct_evidence(&status(
+            Link::Connected,
+            Some(core(Some(ExitV1 {
+                code: Some(3),
+                signal: None
+            })))
+        )),
+        TerminalEvidence::Owned(OwnedTerminal {
+            dead: true,
+            exit_code: Some(3)
+        })
+    );
+    assert_eq!(
+        direct_evidence(&status(Link::Gone, None)),
+        TerminalEvidence::Absent
+    );
+    assert_eq!(
+        direct_evidence(&status(Link::Connected, Some(core(None)))),
+        TerminalEvidence::Owned(OwnedTerminal {
+            dead: false,
+            exit_code: None
+        })
+    );
+    for link in [
+        Link::Connecting,
+        Link::Unavailable {
+            reason: "unreadable".into(),
+            stopped: None,
+        },
+        Link::Closed,
+    ] {
+        assert_eq!(
+            direct_evidence(&status(link.clone(), Some(core(None)))),
+            TerminalEvidence::Unattributed,
+            "{link:?}"
+        );
+    }
+    assert_eq!(
+        direct_evidence(&status(Link::Connected, None)),
+        TerminalEvidence::Unattributed
+    );
+}
+
+/// Why: a direct agent has no footer for the screen sampler to read, so the
+/// session list's YOLO marker would never show for one switched to an
+/// unrestricted mode unless its runtime's latch stands in for the footer.
+///
+/// Specified (R-3CZP5): the status reports the latch once a restored core
+/// carries it, and not before a core is restored.
+#[farhelm_testtrace::test]
+fn a_direct_agent_s_yolo_latch_is_the_listing_s_yolo_marker() {
+    use crate::direct_agent::DirectStatus;
+    use crate::direct_agent::driver::DriverPhase;
+    use crate::direct_agent::runtime::{CoreStatus, Link};
+    let core = |yolo_latched| CoreStatus {
+        phase: DriverPhase::Ready,
+        turn: None,
+        waiting: false,
+        exit: None,
+        error: None,
+        last_activity_ms: 0,
+        conversation: None,
+        yolo_latched,
+        ended_before_opening: false,
+    };
+    let status = |core| DirectStatus {
+        link: Link::Connected,
+        core,
+    };
+    assert!(status(Some(core(true))).yolo_latched());
+    assert!(!status(Some(core(false))).yolo_latched());
+    assert!(!status(None).yolo_latched());
+}
+
+/// Why: in the app's version layout a directly integrated agent's window
+/// starts with the hold step too, and an orderly stop that did not wait
+/// for it would let an install remove the version the starting agent's
+/// shim still needs. Its runtime holds the host's only connection, so the
+/// wait cannot match the mark against the child's pid as a terminal's does.
+///
+/// Specified (R-PZH2F): a tracked direct launch keeps the wait running
+/// while it has no mark and its agent may be running; any mark at its
+/// launch's path settles it, and so does a host that has gone, with no
+/// mark at all.
+#[farhelm_testtrace::test]
+async fn the_hold_wait_waits_for_a_direct_agent_s_mark_or_its_end() {
+    use crate::direct_agent::DirectStatus;
+    use crate::direct_agent::runtime::Link;
+    let state = StateDir::new();
+    let program = state
+        .path()
+        .join("Farhelm.app/Contents/Versions/9.9.9/farhelm");
+    let sup = Supervisor::new_with_exe(state.path(), program)
+        .await
+        .expect("supervisor");
+    let spec = crate::launch::spec_path_for_launch(state.path(), "s", 0);
+    let held = crate::session_hold::held_mark_path(&spec);
+    std::fs::create_dir_all(spec.parent().unwrap()).expect("launch dir");
+    let short = Duration::from_millis(300);
+    let (status, receiver) = tokio::sync::watch::channel(DirectStatus {
+        link: Link::Connecting,
+        core: None,
+    });
+
+    sup.track_pending_direct_hold("s", 0, &spec, receiver.clone());
+    assert!(
+        !sup.wait_for_pending_holds(short).await,
+        "no mark yet: the wait runs out"
+    );
+    std::fs::write(&held, "4242\n").expect("the hold step's mark");
+    sup.track_pending_direct_hold("s", 0, &spec, receiver.clone());
+    assert!(
+        sup.wait_for_pending_holds(WAIT).await,
+        "the mark settles it"
+    );
+
+    std::fs::remove_file(&held).expect("clear the mark");
+    status.send_replace(DirectStatus {
+        link: Link::Gone,
+        core: None,
+    });
+    sup.track_pending_direct_hold("s", 0, &spec, receiver);
+    assert!(
+        sup.wait_for_pending_holds(WAIT).await,
+        "a gone host needs no wait"
+    );
+}
+
+// ---- Stored sessions -------------------------------------------------------------
+
+/// A direct-agent session as a supervisor finds it at startup, for tests
+/// that drive the lifecycle verbs through the store and the reload: the
+/// supervisor, the session's id, its agent host's socket, and every scope
+/// operation the supervisor has made.
+#[cfg(target_os = "linux")]
+struct StoredDirect {
+    sup: Arc<Supervisor>,
+    id: String,
+    socket: std::path::PathBuf,
+    scope_ops: Arc<std::sync::Mutex<Vec<crate::scope::ScopeOp>>>,
+}
+
+/// Plant session row `id` at launch generation 1 for an Antigravity (ACP)
+/// agent whose host runs `SH_AGENT` from `checkpoint`, recorded at that
+/// host's socket, with `captured` as its captured conversation, then start
+/// a supervisor that reloads it. That supervisor owns the state directory,
+/// so it adopts the host with a runtime of its own (R-1PMHJ), and its scope
+/// manager records every operation and reports a signalled scope gone.
+#[cfg(target_os = "linux")]
+async fn stored_direct_session(
+    state: &StateDir,
+    checkpoint: Vec<u8>,
+    captured: Option<&str>,
+) -> StoredDirect {
+    stored_direct_session_running(state, SH_AGENT, checkpoint, captured).await
+}
+
+/// [`stored_direct_session`] with the host's child running `sh -c script`
+/// in place of `SH_AGENT`, for a test that needs a hold on the agent's
+/// process (its pid written to a file, say).
+#[cfg(target_os = "linux")]
+async fn stored_direct_session_running(
+    state: &StateDir,
+    script: &str,
+    checkpoint: Vec<u8>,
+    captured: Option<&str>,
+) -> StoredDirect {
+    stored_direct_session_with(state, script, checkpoint, captured, FaultHooks::default()).await
+}
+
+/// [`stored_direct_session_running`] whose reloading supervisor carries
+/// `faults`, for a test that fails a step on purpose (an agent host's
+/// shutdown, say). Only the reloading supervisor gets them: the one that
+/// plants the row does nothing they could affect.
+#[cfg(target_os = "linux")]
+async fn stored_direct_session_with(
+    state: &StateDir,
+    script: &str,
+    checkpoint: Vec<u8>,
+    captured: Option<&str>,
+    faults: FaultHooks,
+) -> StoredDirect {
+    use crate::direct_agent::runtime::tests::agent_host_in;
+    let id = uuid::Uuid::new_v4().to_string();
+    let socket = agent_host_in(state.path(), &id, 1, script, checkpoint).await;
+    let name = socket
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("a host name")
+        .to_string();
+    {
+        let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+            .await
+            .expect("supervisor");
+        sup.store
+            .insert_session(
+                crate::store::StoredSession {
+                    id: id.clone(),
+                    parent: None,
+                    title: id.clone(),
+                    created_at: 1,
+                    last_activity_at: 1,
+                    last_work_started_at: 0,
+                    creation_seq: 0,
+                    cwd: "/tmp".to_string(),
+                    canonical_cwd: None,
+                    // As the helm composes an Antigravity (ACP) launch: no
+                    // resume command, since it resumes over its protocol.
+                    launch: SessionLaunch::Agent {
+                        selection: farhelm_proto::LaunchSelection {
+                            harness: farhelm_proto::LaunchHarness::AntigravityAcp,
+                            custom_agent: None,
+                            model: None,
+                            effort: None,
+                            permissions: Some(farhelm_proto::LaunchPermission::Yolo),
+                            permission_flags: None,
+                            wrapper_prefix: None,
+                            container: None,
+                            workspace_trust: None,
+                        },
+                        start: vec![
+                            "agy".to_string(),
+                            "acp".to_string(),
+                            "--dangerously-skip-permissions".to_string(),
+                        ],
+                        resume: None,
+                        custom_reporting: None,
+                    },
+                    terminal_address: name,
+                    terminal_kind: crate::store::TerminalKind::AgentHost,
+                    outcome: LastOutcome::Running,
+                    captured_conversation: captured.map(str::to_string),
+                    generation: 1,
+                    launch_scoped: true,
+                    launch_boot_ended: false,
+                    launch_hooked: false,
+                    handoff_marker_expected: false,
+                    omp_launch_program: None,
+                    omp_reporter_asset: None,
+                    capture_ownership_version: 0,
+                    conversation_source: None,
+                    persistent_hook_setup: Default::default(),
+                    setup_persistent_hooks_on_create: false,
+                },
+                None,
+            )
+            .await
+            .expect("insert the session's row");
+    }
+    let scope_ops = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = Arc::clone(&scope_ops);
+    let sup = Supervisor::new_with_seams(
+        state.path(),
+        dummy_exe(),
+        SupervisorTimeouts::default(),
+        SupervisorSeams {
+            scopes: Arc::new(crate::scope::ScopeManager::fake_vanishing_after_signal(
+                "SIGTERM",
+                Arc::new(move |op| sink.lock().unwrap().push(op.clone())),
+            )),
+            faults,
+            ..SupervisorSeams::default()
+        },
+    )
+    .await
+    .expect("reopen the supervisor");
+    assert!(sup.owns_state_dir(), "premise: the reload adopts the host");
+    StoredDirect {
+        sup,
+        id,
+        socket,
+        scope_ops,
+    }
+}
+
+/// The runtime session `id`'s entry on `sup`'s session map holds.
+#[cfg(target_os = "linux")]
+async fn published_runtime(sup: &Supervisor, id: &str) -> DirectAgentHandle {
+    sup.sessions.lock().await[id]
+        .direct
+        .clone()
+        .expect("the session has a runtime")
+}
+
+/// Whether `ops` signalled any scope: what a sweep that stops an agent
+/// does, and what a refused Restart must not.
+#[cfg(target_os = "linux")]
+fn any_kill(ops: &std::sync::Mutex<Vec<crate::scope::ScopeOp>>) -> bool {
+    ops.lock()
+        .unwrap()
+        .iter()
+        .any(|op| matches!(op, crate::scope::ScopeOp::Kill { .. }))
+}
+
+// ---- A host the runtime stopped retrying ------------------------------------------
+
+/// Why: a runtime that stopped retrying its host will never say whether its
+/// agent runs, and for a checkpoint this build cannot read R-HADPJ promises
+/// the host is left running and untouched: a newer Farhelm's agent may
+/// still be working there. Sweeping it, with consent or without, would stop
+/// that agent and drop a transcript this build cannot carry; refusing with
+/// "try again shortly" or "restart Farhelm" would name a way out that does
+/// not work (R-0GZCQ). So Restart refuses, naming only what the user can
+/// do (R-BQ832).
+///
+/// Specified: a reloaded session whose host holds a checkpoint in a newer
+/// format is refused by Restart with a `Conflict`, consent or not, saying a
+/// newer Farhelm wrote it and naming updating Farhelm and deleting the
+/// session, and neither "restart Farhelm" nor "try again"; no scope is
+/// signalled, the host still answers with its original checkpoint, the row
+/// keeps its generation, and the runtime is not replaced. A host of this
+/// session unusable for another reason (no checkpoint) is refused naming
+/// only deleting the session; the other causes' wording is
+/// `a_refusal_offers_delete_exactly_where_delete_ends_the_host`'s.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn restart_refuses_a_host_the_runtime_stopped_retrying() {
+    use crate::direct_agent::DirectStatus;
+    use crate::direct_agent::runtime::{Link, Stopped};
+    use crate::hosts::agent_client::AgentConnection;
+    use crate::hosts::client::ClientDeadlines;
+    use crate::service::core::direct_agents::direct_restart_may_stop;
+
+    let state = StateDir::new();
+    let stored =
+        stored_direct_session(&state, b"FHDA\x00\x09from the future".to_vec(), Some("s1")).await;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until(&runtime, "the runtime to stop retrying", |status| {
+        matches!(
+            status.link,
+            Link::Unavailable {
+                stopped: Some(Stopped::NewerCheckpoint),
+                ..
+            }
+        )
+    })
+    .await;
+
+    for consent in [false, true] {
+        let error = stored
+            .sup
+            .restart_session(&stored.id, consent, None, None)
+            .await
+            .expect_err("a host this build cannot read is not restarted");
+        let refused = error
+            .downcast_ref::<RequestError>()
+            .unwrap_or_else(|| panic!("a request error: {error:#}"));
+        assert_eq!(refused.kind, ErrorKind::Conflict, "consent {consent}");
+        let message = &refused.message;
+        assert!(message.contains("newer Farhelm"), "{message}");
+        assert!(
+            message.contains("update Farhelm on this host")
+                && message.contains("delete the session"),
+            "{message}"
+        );
+        assert!(!message.contains("restart Farhelm"), "{message}");
+        assert!(!message.contains("try again"), "{message}");
+    }
+    assert!(!any_kill(&stored.scope_ops), "nothing was swept");
+    let (_connection, info) =
+        AgentConnection::connect_with(&stored.socket, ClientDeadlines::default())
+            .await
+            .expect("the host still answers");
+    assert_eq!(info.checkpoint_seq, 1, "its checkpoint was not replaced");
+    drop(_connection);
+    let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
+    assert_eq!(row.generation, 1, "no launch generation was claimed");
+    assert_eq!(
+        published_runtime(&stored.sup, &stored.id).await,
+        runtime,
+        "the runtime was not replaced"
+    );
+
+    let unusable = DirectStatus {
+        link: Link::Unavailable {
+            reason: "the host holds no checkpoint".into(),
+            stopped: Some(Stopped::Unusable),
+        },
+        core: None,
+    };
+    let refused = direct_restart_may_stop(Some(&unusable)).expect_err("refused");
+    assert_eq!(refused.kind, ErrorKind::Conflict);
+    assert!(
+        refused.message.contains("the host holds no checkpoint")
+            && refused.message.contains("delete the session"),
+        "{}",
+        refused.message
+    );
+    assert!(!refused.message.contains("Farhelm"), "{}", refused.message);
+
+    runtime.close();
+    stored
+        .sup
+        .end_agent_host(&stored.socket, &stored.id)
+        .await
+        .expect("end the host");
+}
+
+/// Why: the cases the Restart refusal above does not reach: a runtime that
+/// can tell refuses nothing, and one still connecting or reconnecting will
+/// tell soon, so it keeps the transient "try again shortly" rather than a
+/// way out meant for good.
+///
+/// Specified: with no runtime, Restart may go ahead and stops nothing
+/// running; a connected runtime with a live core may be stopped; a
+/// connecting or retrying runtime is refused with "try again shortly".
+#[farhelm_testtrace::test]
+fn restart_refuses_a_runtime_that_cannot_tell_yet() {
+    use crate::direct_agent::DirectStatus;
+    use crate::direct_agent::driver::DriverPhase;
+    use crate::direct_agent::runtime::{CoreStatus, Link};
+    use crate::service::core::direct_agents::direct_restart_may_stop;
+    let core = CoreStatus {
+        phase: DriverPhase::Ready,
+        turn: None,
+        waiting: false,
+        exit: None,
+        error: None,
+        last_activity_ms: 0,
+        conversation: None,
+        yolo_latched: false,
+        ended_before_opening: false,
+    };
+    let status = |link: Link| DirectStatus {
+        link,
+        core: Some(core.clone()),
+    };
+    assert!(!direct_restart_may_stop(None).expect("nothing to stop"));
+    assert!(direct_restart_may_stop(Some(&status(Link::Connected))).expect("it reads running"));
+    for link in [
+        Link::Connecting,
+        Link::Unavailable {
+            reason: "the connection was lost".into(),
+            stopped: None,
+        },
+    ] {
+        let refused =
+            direct_restart_may_stop(Some(&status(link.clone()))).expect_err("cannot tell yet");
+        assert!(
+            refused.message.contains("try again shortly"),
+            "{link:?}: {}",
+            refused.message
+        );
+    }
+}
+
+/// Why: once a runtime has stopped retrying its host, "try again shortly"
+/// is a promise nothing keeps, and restarting Farhelm is no way out either:
+/// the supervisor outlives the desktop app, a remote host's supervisor has
+/// no restart control, and a restarted one reads the host the same way
+/// (R-0GZCQ). The refusal must name only what the user can do about the
+/// cause.
+///
+/// Specified: a checkpoint a newer Farhelm wrote is refused naming updating
+/// Farhelm on this host and deleting the session; a tag a newer Farhelm
+/// wrote, naming updating Farhelm only; a host whose tag is not this
+/// session's, quoting its reason and saying Farhelm leaves that host
+/// running, with no way out; any other host that stopped the runtime,
+/// quoting its reason and naming deleting the session only. None says
+/// "restart Farhelm" or "try again". A connecting or retrying runtime is
+/// refused with "try again shortly".
+#[farhelm_testtrace::test]
+fn stop_names_the_ways_out_for_a_host_the_runtime_stopped_retrying() {
+    use crate::direct_agent::DirectStatus;
+    use crate::direct_agent::runtime::{Link, Stopped};
+    use crate::service::core::unreadable_direct_stop_refusal;
+    let status = |link: Link| DirectStatus { link, core: None };
+    let refusal = |reason: &str, stopped: Stopped| {
+        unreadable_direct_stop_refusal(&status(Link::Unavailable {
+            reason: reason.into(),
+            stopped: Some(stopped),
+        }))
+    };
+    let newer = refusal(
+        "the checkpoint is in format 9, which this build cannot read",
+        Stopped::NewerCheckpoint,
+    );
+    assert!(
+        newer.contains("newer Farhelm")
+            && newer.contains("update Farhelm on this host")
+            && newer.contains("delete the session"),
+        "{newer}"
+    );
+    let newer_tag = refusal(
+        "its tag cannot be read: the host's tag has version 2, unknown to this build",
+        Stopped::NewerTag,
+    );
+    assert!(
+        newer_tag
+            .contains("the agent host at this session's socket was started by a newer Farhelm")
+            && newer_tag.contains("update Farhelm on this host"),
+        "{newer_tag}"
+    );
+    assert!(!newer_tag.contains("delete"), "{newer_tag}");
+    let foreign = refusal("the host belongs to another session", Stopped::Foreign);
+    assert!(
+        foreign.contains("the host belongs to another session")
+            && foreign.contains("Farhelm leaves that host running"),
+        "{foreign}"
+    );
+    assert!(!foreign.contains("delete the session"), "{foreign}");
+    let unusable = refusal(
+        "the host is a later launch of this session",
+        Stopped::Unusable,
+    );
+    assert!(
+        unusable.contains("the host is a later launch of this session")
+            && unusable.contains("delete the session"),
+        "{unusable}"
+    );
+    assert!(!unusable.contains("Farhelm"), "{unusable}");
+    for refusal in [&newer, &newer_tag, &foreign, &unusable] {
+        assert!(refusal.contains("nothing was stopped"), "{refusal}");
+        assert!(!refusal.contains("restart Farhelm"), "{refusal}");
+        assert!(!refusal.contains("try again"), "{refusal}");
+    }
+    for link in [
+        Link::Connecting,
+        Link::Unavailable {
+            reason: "the connection was lost".into(),
+            stopped: None,
+        },
+    ] {
+        assert!(
+            unreadable_direct_stop_refusal(&status(link.clone())).contains("try again shortly"),
+            "{link:?}"
+        );
+    }
+}
+
+/// Why: Delete ends a recorded agent host only when its tag reads as this
+/// session's (`agent_host_tag_refusal`, the whole of `end_agent_host`'s
+/// test), and keeps the session otherwise. A refusal that sends the user to
+/// Delete for a host Delete will not end is a way out that does not work
+/// (R-0GZCQ, R-BQ832), and the causes are easy to sort wrongly: a tag of
+/// version 0 is not a newer Farhelm's, and a later launch of this session is
+/// not another session's.
+///
+/// Specified: for every cause that stops a runtime, Stop's and Restart's
+/// refusals contain "delete the session" exactly when
+/// `agent_host_tag_refusal` accepts the host's tag for this session, and
+/// `Stopped::delete_ends_host` agrees. The causes: another session's tag, a
+/// tag that is not Farhelm's, a malformed tag, a version 0 tag, a newer
+/// version's tag, this session's tab and a later launch, each classified by
+/// the runtime's own `tag_refusal`; a newer checkpoint format and corrupt
+/// checkpoints, classified by its `checkpoint_refusal`; and the fixed
+/// causes (no checkpoint, a failed restore, the checkpoint bug), which the
+/// runtime classifies as `Unusable` after the tag is adopted, so the test
+/// gives them that cause itself. This session's own tag, and an earlier
+/// launch's, are adopted rather than refused.
+#[farhelm_testtrace::test]
+fn a_refusal_offers_delete_exactly_where_delete_ends_the_host() {
+    use crate::direct_agent::DirectStatus;
+    use crate::direct_agent::checkpoint::Unreadable;
+    use crate::direct_agent::runtime::{Link, Stopped, checkpoint_refusal, tag_refusal};
+    use crate::hosts::tag::{HostRole, HostTag, TAG_MAGIC};
+    use crate::service::core::direct_agents::{agent_host_tag_refusal, direct_restart_may_stop};
+    use crate::service::core::unreadable_direct_stop_refusal;
+
+    let session = "session-1";
+    let tag = |session_id: &str, role: HostRole| {
+        HostTag {
+            session_id: session_id.to_string(),
+            created_ns: 1,
+            role,
+        }
+        .encode()
+        .expect("a tag")
+    };
+    let agent = |generation| HostRole::Agent { generation };
+    let wanted = HostTag {
+        session_id: session.to_string(),
+        created_ns: 2,
+        role: agent(2),
+    };
+    let ours = tag(session, agent(2));
+    // This session's tag with its version field replaced.
+    let versioned = |version: u16| {
+        let mut bytes = TAG_MAGIC.to_vec();
+        bytes.extend_from_slice(&version.to_be_bytes());
+        bytes.extend_from_slice(&ours[TAG_MAGIC.len() + 2..]);
+        bytes
+    };
+    assert!(tag_refusal(&ours, &wanted).is_none(), "its own tag adopts");
+    assert!(
+        tag_refusal(&tag(session, agent(1)), &wanted).is_none(),
+        "an earlier launch's tag adopts"
+    );
+
+    // (what, the reason the runtime reports, its cause, the host's tag)
+    let mut causes: Vec<(String, String, Stopped, Vec<u8>)> = Vec::new();
+    for (what, bytes) in [
+        ("another session's tag", tag("session-2", agent(2))),
+        ("a tag that is not Farhelm's", b"test tag".to_vec()),
+        ("a malformed tag", ours[..TAG_MAGIC.len() + 4].to_vec()),
+        ("a version 0 tag", versioned(0)),
+        ("a newer version's tag", versioned(2)),
+        (
+            "this session's tab",
+            tag(
+                session,
+                HostRole::Tab {
+                    tab_id: "tab-1".to_string(),
+                    scoped: false,
+                },
+            ),
+        ),
+        ("a later launch of this session", tag(session, agent(3))),
+    ] {
+        let (reason, stopped) =
+            tag_refusal(&bytes, &wanted).unwrap_or_else(|| panic!("{what} is refused"));
+        causes.push((what.to_string(), reason, stopped, bytes));
+    }
+    // The checkpoint decides these; the host carries this session's tag.
+    for unreadable in [
+        Unreadable::Format(9),
+        Unreadable::Short(3),
+        Unreadable::Magic,
+        Unreadable::Body("not json".into()),
+        Unreadable::Bound("too many modes".into()),
+    ] {
+        causes.push((
+            format!("{unreadable:?}"),
+            unreadable.to_string(),
+            checkpoint_refusal(&unreadable),
+            ours.clone(),
+        ));
+    }
+    // The runtime's fixed causes, each with this session's tag. They arise
+    // only after the tag was adopted, where the runtime reports them as
+    // `Unusable`; that cause is given here, not derived.
+    for reason in [
+        "the host holds no checkpoint",
+        "restoring its checkpoint failed: a panic",
+        "Farhelm could not checkpoint the agent (a bug: too large)",
+    ] {
+        causes.push((
+            reason.to_string(),
+            reason.to_string(),
+            Stopped::Unusable,
+            ours.clone(),
+        ));
+    }
+
+    for (what, reason, stopped, bytes) in causes {
+        let delete_ends = agent_host_tag_refusal(&bytes, session).is_none();
+        assert_eq!(
+            stopped.delete_ends_host(),
+            delete_ends,
+            "{what}: {stopped:?}"
+        );
+        let status = DirectStatus {
+            link: Link::Unavailable {
+                reason,
+                stopped: Some(stopped),
+            },
+            core: None,
+        };
+        let stop = unreadable_direct_stop_refusal(&status);
+        let restart = direct_restart_may_stop(Some(&status))
+            .expect_err("a stopped runtime refuses a restart")
+            .message;
+        for refusal in [stop, restart] {
+            assert_eq!(
+                refusal.contains("delete the session"),
+                delete_ends,
+                "{what} ({stopped:?}): {refusal}"
+            );
+        }
+    }
+}
+
+// ---- Failed and refused Restarts ---------------------------------------------------
+
+/// Why: a Restart that fails after claiming a new launch generation puts
+/// the previous run back, but the store keeps the claimed generation
+/// (generations never go back). An entry republished under the previous
+/// generation would fence every write against a generation the store has
+/// passed, so its conversation commit and exit would land nowhere; and a
+/// supervisor restarted later, reading the row's generation, would refuse
+/// the previous host as another run's and leave the session unknown for
+/// good (R-BQ832, as terminal rows' `earlier_at_address` rule).
+///
+/// Specified: after a claimed generation is aborted and the previous
+/// runtime reopened, the entry carries the claimed generation, its runtime
+/// adopts the previous host, and the conversation it reports is stored in
+/// the row; a supervisor started afterwards adopts the same host, connected
+/// and idle, rather than refusing it.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_failed_restart_keeps_its_previous_host_adoptable_under_the_new_generation() {
+    use crate::direct_agent::runtime::Link;
+    use crate::direct_agent::runtime::tests::launch;
+
+    let state = StateDir::new();
+    let stored = stored_direct_session(&state, launch(None), None).await;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until(&runtime, "the session to open", |status| {
+        status
+            .core
+            .as_ref()
+            .is_some_and(|core| core.conversation.is_some())
+    })
+    .await;
+
+    // What a Restart does up to a definitive spawn failure: claim the next
+    // generation, close the runtime, fail, and put the previous run back.
+    let claim = match stored
+        .sup
+        .store
+        .begin_relaunch_named(
+            &stored.id,
+            crate::store::OfferBasis {
+                captured_conversation: None,
+                capture_ownership_version: 0,
+            },
+            false,
+            false,
+            Some(crate::store::TerminalKind::AgentHost),
+            None,
+        )
+        .await
+        .expect("claim a generation")
+    {
+        crate::store::RelaunchDecision::Claimed(claim) => claim,
+        _ => panic!("the relaunch is claimed"),
+    };
+    assert_eq!(claim.generation, 2);
+    runtime.close();
+    let entry = stored.sup.sessions.lock().await[&stored.id].clone();
+    stored
+        .sup
+        .restore_after_failed_direct_restart(&entry, claim.generation, &claim.prior)
+        .await;
+
+    let entry = stored.sup.sessions.lock().await[&stored.id].clone();
+    assert_eq!(
+        entry.generation, 2,
+        "the entry takes the generation the row has"
+    );
+    let reopened = entry.direct.clone().expect("a runtime is published again");
+    assert_eq!(
+        reopened.socket(),
+        stored.socket,
+        "it reads the previous host"
+    );
+    until(&reopened, "the previous host to be adopted", |status| {
+        status.link == Link::Connected
+            && status
+                .core
+                .as_ref()
+                .is_some_and(|core| core.conversation.is_some())
+    })
+    .await;
+    stored.sup.commit_direct_conversation(&entry).await;
+    let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
+    assert_eq!(row.generation, 2);
+    assert_eq!(
+        row.captured_conversation.as_deref(),
+        Some("s1"),
+        "the reopened entry's fenced write landed"
+    );
+
+    reopened.close();
+    let StoredDirect {
+        sup, id, socket, ..
+    } = stored;
+    drop(entry);
+    drop(sup);
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .expect("restart the supervisor");
+    assert!(sup.owns_state_dir());
+    let adopted = published_runtime(&sup, &id).await;
+    until(
+        &adopted,
+        "the earlier generation's host to be adopted",
+        |status| status.link == Link::Connected && status.session_status() == SessionStatus::Idle,
+    )
+    .await;
+    adopted.close();
+    sup.end_agent_host(&socket, &id)
+        .await
+        .expect("end the host");
+}
+
+/// Why: a Restart whose new host cannot start puts the previous run back
+/// under the generation it claimed, and the previous agent is gone by then
+/// (the Restart swept it before the claim), so the observer soon reads that
+/// agent's exit under the claimed generation. If the failed launch's spec
+/// were left behind, the observer would find an unconsumed spec of that
+/// generation under a dead agent, the shape of a launch whose login shell
+/// never reached the agent, and record "the agent was never started" for a
+/// session whose agent ran; the spec also holds the session's spawn
+/// credential. A terminal Restart's unwind removes its spec the same way.
+///
+/// Specified: a consenting Restart of a running session in a supervisor with
+/// no host program fails while starting the new host (after its spec was
+/// prepared); the claimed generation's spec (`<id>.2.json`) is gone; the
+/// entry carries generation 2 and a runtime on the previous host's socket,
+/// which adopts it; once the previous agent ends, the observer reports no
+/// sentinel and proposes an observed exit, not a `SentinelError`.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_definitive_failed_restart_removes_its_spec_and_records_the_previous_exit() {
+    use crate::direct_agent::runtime::Link;
+    use crate::direct_agent::runtime::tests::launch;
+
+    let state = StateDir::new();
+    let pidfile = state.path().join("agent.pid");
+    // `$$` is the shell running the agent: the process to end below.
+    let script = format!("echo $$ > '{}'\n{SH_AGENT}", pidfile.display());
+    let stored = stored_direct_session_running(&state, &script, launch(None), Some("s1")).await;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until(&runtime, "the session to open", |status| {
+        status.link == Link::Connected && status.session_status() == SessionStatus::Idle
+    })
+    .await;
+    let spec = LaunchArtifacts::for_launch(state.path(), &stored.id, 2)
+        .spec()
+        .to_path_buf();
+
+    // A unit-test supervisor has no host program unless a test names one,
+    // so the new host's start fails definitively, with nothing left running.
+    let error = stored
+        .sup
+        .restart_session(&stored.id, true, None, None)
+        .await
+        .expect_err("the new host cannot start");
+    let chain = format!("{error:#}");
+    assert!(
+        chain.contains("starting the session's agent host"),
+        "premise: the start failed after its spec was prepared: {chain}"
+    );
+    assert!(
+        !spec.exists(),
+        "the failed launch's unconsumed spec is removed"
+    );
+    let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
+    assert_eq!(row.generation, 2, "the claimed generation stands");
+    let entry = stored.sup.sessions.lock().await[&stored.id].clone();
+    assert_eq!(entry.generation, 2);
+    let reopened = entry.direct.clone().expect("a runtime is published again");
+    assert_eq!(reopened.socket(), stored.socket, "on the previous host");
+    until(&reopened, "the previous host to be adopted", |status| {
+        status.link == Link::Connected
+    })
+    .await;
+
+    // The Restart's sweep ends the previous agent for real; this test's
+    // scope manager signals no process, so the test ends it itself.
+    let pid: libc::pid_t = std::fs::read_to_string(&pidfile)
+        .expect("the agent wrote its pid")
+        .trim()
+        .parse()
+        .expect("a pid");
+    // SAFETY: `kill` takes no pointers; the pid is the agent this test
+    // started, which still runs (its host answers for it).
+    assert_eq!(
+        unsafe { libc::kill(pid, libc::SIGKILL) },
+        0,
+        "end the agent"
+    );
+    until(&reopened, "the previous agent's exit", |status| {
+        status.core.as_ref().is_some_and(|core| core.exit.is_some())
+    })
+    .await;
+    let observed = crate::service::status::observe_entry(&stored.sup, &entry)
+        .await
+        .expect("observe");
+    assert_eq!(observed.sentinel, None, "no launch failure is inferred");
+    assert!(
+        matches!(observed.transition, Some(Transition::ObservedExit { .. })),
+        "the previous agent's exit is recorded: {:?}",
+        observed.transition
+    );
+
+    reopened.close();
+    stored
+        .sup
+        .end_agent_host(&stored.socket, &stored.id)
+        .await
+        .expect("end the host");
+}
+
+/// Why: a Restart first settles the agent hosts of the session's earlier
+/// launches, and one that may still run refuses it (R-BQ832). That refusal
+/// comes after the old runtime was closed, so the Restart must put a
+/// runtime back on the previous host and leave everything else as it was:
+/// nothing swept and no generation claimed. And the refusal must be honest
+/// about the way out: Delete settles the same records and refuses a host
+/// tagged for another session the same way, so naming it here would send
+/// the user to a second refusal (R-0GZCQ).
+///
+/// Specified: with an earlier launch's record whose socket is served by a
+/// host tagged for another session, Restart fails with a `Conflict` that
+/// names an earlier agent host and its cause (served by another host), ends
+/// with "; try again" and does not name deleting the session; a fresh
+/// runtime is published on the previous host's socket and adopts it; no
+/// scope is signalled; the row keeps its generation; and the other
+/// session's host still answers.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_restart_refused_by_an_earlier_host_reopens_its_runtime_and_stops_nothing() {
+    use crate::direct_agent::runtime::Link;
+    use crate::direct_agent::runtime::tests::{agent_host_answers, launch, tagged_agent_host};
+    use crate::service::core::direct_agents::AgentLaunchRecord;
+
+    let state = StateDir::new();
+    let stored = stored_direct_session(&state, launch(None), Some("s1")).await;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until(&runtime, "the session to open", |status| {
+        status.link == Link::Connected && status.session_status() == SessionStatus::Idle
+    })
+    .await;
+    let other = tagged_agent_host(state.path(), "another-session", 0).await;
+    let record = LaunchArtifacts::for_launch(state.path(), &stored.id, 0)
+        .host()
+        .to_path_buf();
+    std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+    std::fs::write(
+        &record,
+        AgentLaunchRecord {
+            socket: crate::hosts::HostName::parse(
+                other.file_name().and_then(|name| name.to_str()).unwrap(),
+            )
+            .unwrap(),
+            starter: crate::hosts::HostProcess {
+                pid: std::process::id(),
+                start: 0,
+            },
+        }
+        .encode(),
+    )
+    .unwrap();
+
+    let error = stored
+        .sup
+        .restart_session(&stored.id, false, None, None)
+        .await
+        .expect_err("an earlier host that may still run refuses the restart");
+    let refused = error
+        .downcast_ref::<RequestError>()
+        .unwrap_or_else(|| panic!("a request error: {error:#}"));
+    assert_eq!(refused.kind, ErrorKind::Conflict);
+    assert!(
+        refused.message.contains("an earlier agent host")
+            && refused.message.contains("is served by another host"),
+        "the settle's refusal, with its cause: {}",
+        refused.message
+    );
+    assert!(
+        !refused.message.contains("delete the session"),
+        "Delete would refuse this host too: {}",
+        refused.message
+    );
+    assert!(
+        refused.message.ends_with("; try again"),
+        "the refusal still names a way out: {}",
+        refused.message
+    );
+    let reopened = published_runtime(&stored.sup, &stored.id).await;
+    assert_ne!(reopened, runtime, "a fresh runtime was published");
+    assert_eq!(reopened.socket(), stored.socket, "on the previous host");
+    until(
+        &reopened,
+        "the previous host to be adopted again",
+        |status| status.link == Link::Connected,
+    )
+    .await;
+    assert!(!any_kill(&stored.scope_ops), "nothing was swept");
+    let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
+    assert_eq!(row.generation, 1, "no launch generation was claimed");
+    assert!(record.exists(), "the record is kept for a later settle");
+    assert!(
+        agent_host_answers(&other).await,
+        "another session's host is left alone"
+    );
+
+    reopened.close();
+    stored
+        .sup
+        .end_agent_host(&other, "another-session")
+        .await
+        .expect("end the other session's host");
+    stored
+        .sup
+        .end_agent_host(&stored.socket, &stored.id)
+        .await
+        .expect("end the session's host");
+}
+
+/// Why: the counterpart of the refusal above. When the host blocking the
+/// settle carries this session's tag (another of its launches answering at
+/// a record's socket), Delete does end it, so there, and only there, the
+/// refusal names deleting the session as the way out.
+///
+/// Specified: with an earlier launch's record whose socket is served by a
+/// host tagged for a different launch of the same session, Restart fails
+/// with a `Conflict` naming an earlier agent host of this session and
+/// deleting the session; that host still answers; and Delete's end of it
+/// (`end_agent_host` for this session) succeeds.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_restart_refused_by_an_earlier_host_of_this_session_names_delete() {
+    use crate::direct_agent::runtime::Link;
+    use crate::direct_agent::runtime::tests::{agent_host_answers, launch, tagged_agent_host};
+    use crate::service::core::direct_agents::AgentLaunchRecord;
+
+    let state = StateDir::new();
+    let stored = stored_direct_session(&state, launch(None), Some("s1")).await;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until(&runtime, "the session to open", |status| {
+        status.link == Link::Connected && status.session_status() == SessionStatus::Idle
+    })
+    .await;
+    // Recorded as launch 0, served by a host tagged as launch 7.
+    let other = tagged_agent_host(state.path(), &stored.id, 7).await;
+    let record = LaunchArtifacts::for_launch(state.path(), &stored.id, 0)
+        .host()
+        .to_path_buf();
+    std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+    std::fs::write(
+        &record,
+        AgentLaunchRecord {
+            socket: crate::hosts::HostName::parse(
+                other.file_name().and_then(|name| name.to_str()).unwrap(),
+            )
+            .unwrap(),
+            starter: crate::hosts::HostProcess {
+                pid: std::process::id(),
+                start: 0,
+            },
+        }
+        .encode(),
+    )
+    .unwrap();
+
+    let error = stored
+        .sup
+        .restart_session(&stored.id, false, None, None)
+        .await
+        .expect_err("an earlier host that may still run refuses the restart");
+    let refused = error
+        .downcast_ref::<RequestError>()
+        .unwrap_or_else(|| panic!("a request error: {error:#}"));
+    assert_eq!(refused.kind, ErrorKind::Conflict);
+    assert!(
+        refused
+            .message
+            .contains("an earlier agent host of this session")
+            && refused.message.contains("delete the session"),
+        "{}",
+        refused.message
+    );
+    assert!(agent_host_answers(&other).await, "the host is left running");
+
+    published_runtime(&stored.sup, &stored.id).await.close();
+    stored
+        .sup
+        .end_agent_host(&other, &stored.id)
+        .await
+        .expect("Delete's end accepts a host with this session's tag");
+    stored
+        .sup
+        .end_agent_host(&stored.socket, &stored.id)
+        .await
+        .expect("end the session's host");
+}
+
+/// Why: the settle ends an earlier launch's host that carries exactly that
+/// launch's tag, through the same `end_agent_host` Delete uses. When that
+/// end is not confirmed, Delete would try the same end and fail alike, so a
+/// refusal naming Delete would send the user to a second refusal (R-0GZCQ,
+/// R-BQ832). Only another launch's or a tab's host of this session, which
+/// the settle leaves alone and Delete ends, earns the Delete wording (the
+/// test above).
+///
+/// Specified: with an earlier launch's record whose socket is served by a
+/// host tagged for exactly that launch, and a shutdown of it that is not
+/// confirmed, Restart fails with a `Conflict` that names an earlier agent
+/// host and the unconfirmed shutdown, ends with "; try again" and does not
+/// name deleting the session; that host still answers; nothing was swept;
+/// the row keeps its generation; and the record is kept.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_restart_whose_earlier_launch_host_does_not_confirm_its_end_names_no_delete() {
+    use crate::direct_agent::runtime::Link;
+    use crate::direct_agent::runtime::tests::{agent_host_answers, launch, tagged_agent_host};
+    use crate::service::core::direct_agents::AgentLaunchRecord;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    // Armed for the Restart only, so the test's cleanup can end the hosts.
+    let armed = Arc::new(AtomicBool::new(true));
+    let fault_armed = Arc::clone(&armed);
+    let state = StateDir::new();
+    let stored = stored_direct_session_with(
+        &state,
+        SH_AGENT,
+        launch(None),
+        Some("s1"),
+        FaultHooks {
+            agent_host_shutdown_fault: Some(Arc::new(move || {
+                if fault_armed.load(Ordering::SeqCst) {
+                    Err("the host stopped answering".to_string())
+                } else {
+                    Ok(())
+                }
+            })),
+            ..FaultHooks::default()
+        },
+    )
+    .await;
+    let runtime = published_runtime(&stored.sup, &stored.id).await;
+    until(&runtime, "the session to open", |status| {
+        status.link == Link::Connected && status.session_status() == SessionStatus::Idle
+    })
+    .await;
+    // Recorded as launch 0 and tagged as launch 0: the record's own host,
+    // which the settle ends rather than refuses.
+    let earlier = tagged_agent_host(state.path(), &stored.id, 0).await;
+    let record = LaunchArtifacts::for_launch(state.path(), &stored.id, 0)
+        .host()
+        .to_path_buf();
+    std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+    std::fs::write(
+        &record,
+        AgentLaunchRecord {
+            socket: crate::hosts::HostName::parse(
+                earlier.file_name().and_then(|name| name.to_str()).unwrap(),
+            )
+            .unwrap(),
+            starter: crate::hosts::HostProcess {
+                pid: std::process::id(),
+                start: 0,
+            },
+        }
+        .encode(),
+    )
+    .unwrap();
+    assert!(
+        agent_host_answers(&earlier).await,
+        "premise: the earlier launch's host answers"
+    );
+
+    let error = stored
+        .sup
+        .restart_session(&stored.id, false, None, None)
+        .await
+        .expect_err("an earlier host whose end is not confirmed refuses the restart");
+    let refused = error
+        .downcast_ref::<RequestError>()
+        .unwrap_or_else(|| panic!("a request error: {error:#}"));
+    assert_eq!(refused.kind, ErrorKind::Conflict);
+    // The shutdown's own wording shows the settle reached this launch's
+    // host and tried to end it, rather than refusing its tag or failing to
+    // read it, which are refused without Delete for other reasons.
+    assert!(
+        refused.message.contains("an earlier agent host")
+            && refused.message.contains("did not confirm its shutdown"),
+        "the settle's refusal, with its cause: {}",
+        refused.message
+    );
+    assert!(
+        !refused.message.contains("delete the session"),
+        "Delete would end this host the same way and fail alike: {}",
+        refused.message
+    );
+    assert!(
+        refused.message.ends_with("; try again"),
+        "{}",
+        refused.message
+    );
+    assert!(
+        agent_host_answers(&earlier).await,
+        "the host whose end was not confirmed still runs"
+    );
+    assert!(!any_kill(&stored.scope_ops), "nothing was swept");
+    let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
+    assert_eq!(row.generation, 1, "no launch generation was claimed");
+    assert!(record.exists(), "the record is kept for a later settle");
+
+    armed.store(false, Ordering::SeqCst);
+    published_runtime(&stored.sup, &stored.id).await.close();
+    stored
+        .sup
+        .end_agent_host(&earlier, &stored.id)
+        .await
+        .expect("end the earlier launch's host");
+    stored
+        .sup
+        .end_agent_host(&stored.socket, &stored.id)
+        .await
+        .expect("end the session's host");
+}
+
+/// Why: Delete closes a direct agent's runtime before it ends the session's
+/// agent hosts, and a teardown that fails after that must put a runtime
+/// back, or the session stays listed with a runtime that serves no viewer
+/// and reads no status. The runtime's task publishes `Closed` only once it
+/// wakes, so a decision read from the published link right after the close
+/// could still see `Connected` and skip the reopen.
+///
+/// Specified: a closed runtime whose link still says `Connected` (a handle
+/// with no task, so the link can never change) is reopened: a different
+/// handle that is not closed is published.
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn a_failed_delete_reopens_a_runtime_it_closed_before_its_link_says_so() {
+    use crate::direct_agent::DirectStatus;
+    use crate::direct_agent::runtime::Link;
+    let state = StateDir::new();
+    let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+        .await
+        .expect("supervisor");
+    let handle = DirectAgentHandle::reporting(DirectStatus {
+        link: Link::Connected,
+        core: None,
+    });
+    let mut entry = entry_with(None, LastOutcome::Running);
+    entry.snapshot.kind = AgentKind::AntigravityAcp;
+    entry.info.agent_kind = AgentKind::AntigravityAcp;
+    entry.direct = Some(handle.clone());
+    let entry = Arc::new(entry);
+    sup.sessions
+        .lock()
+        .await
+        .insert("s1".to_string(), Arc::clone(&entry));
+
+    handle.close();
+    assert!(handle.is_closed(), "close() marks the handle at once");
+    assert_eq!(
+        handle.status().link,
+        Link::Connected,
+        "premise: the link still says connected"
+    );
+    sup.reopen_closed_direct_runtime(&entry).await;
+    let reopened = sup.sessions.lock().await["s1"]
+        .direct
+        .clone()
+        .expect("a runtime is published again");
+    assert_ne!(reopened, handle, "a different handle is published");
+    assert!(
+        !reopened.is_closed(),
+        "the published runtime is a fresh one"
+    );
+    reopened.close();
+}
+
+/// Why: the ticker commits a direct agent's reported conversation once per
+/// value per runtime, so a refused value warns once rather than on every
+/// tick. A store error is different: it is usually transient, and keeping
+/// the value as tried would leave the session's Restart offer "not
+/// captured" for the rest of the run.
+///
+/// Specified: a value is a first attempt once and not again; a different
+/// value is a first attempt; after the attempt is forgotten (what a store
+/// failure does), the same value is a first attempt again.
+#[farhelm_testtrace::test]
+fn a_commit_attempt_lost_to_the_store_is_tried_again() {
+    use crate::direct_agent::DirectStatus;
+    use crate::direct_agent::runtime::Link;
+    let handle = DirectAgentHandle::reporting(DirectStatus {
+        link: Link::Connecting,
+        core: None,
+    });
+    assert!(handle.first_commit_attempt("c1"));
+    assert!(!handle.first_commit_attempt("c1"), "tried once per value");
+    assert!(handle.first_commit_attempt("c2"), "a new value is tried");
+    handle.forget_commit_attempt();
+    assert!(
+        handle.first_commit_attempt("c2"),
+        "a forgotten attempt is tried again"
+    );
+}
+
+/// A Restart's initial checkpoint for an Antigravity (ACP) agent: continue
+/// conversation `c-1`, carrying nothing.
+#[cfg(target_os = "linux")]
+fn restart_of_c1() -> Vec<u8> {
+    crate::direct_agent::initial_checkpoint(
+        farhelm_proto::AgentKind::AntigravityAcp,
+        crate::direct_agent::driver::LaunchPlan {
+            cwd: "/tmp".to_string(),
+            conversation: Some("c-1".to_string()),
+            model: None,
+            effort: None,
+            guarded: false,
+            initial_prompt: None,
+            system_prompt_append: None,
+            restart: true,
+        },
+        Vec::new(),
+    )
+    .expect("direct")
+}
+
+/// Why: Restart is offered only for a conversation Farhelm can resume
+/// (R-3XDE5), and a Restart known to fail is withdrawn rather than left
+/// offered (R-816JY's missing file). An agent that answers its handshake
+/// advertising neither `session/resume` nor `session/load` (a Restart with
+/// a launch whose agent cannot continue, say) makes a Restart of that
+/// launch fail for good, so the listing must stop offering it; an agent
+/// that advertises load but fails it may succeed on another try, so its
+/// offer must stay. Either way the capture itself must survive, in the
+/// store and in memory, and the commit must not erase it: it is the only
+/// record of the conversation, which a Restart with a launch that can
+/// continue resumes (R-2S4A6, `CONTRACT.md` R-A6JEC).
+///
+/// Specified: a reloaded session captured as `c-1` (the premise, checked
+/// in its row and in memory) whose Restart run fails because its agent
+/// advertises neither keeps `c-1` in both after a commit, and lists a
+/// Restart offer of NotCaptured; one whose agent advertises load and fails
+/// it keeps `c-1` in both and lists Resume.
+#[cfg(target_os = "linux")]
+#[farhelm_testtrace::test(flavor = "multi_thread")]
+async fn an_agent_that_can_continue_nothing_withdraws_restart_and_keeps_the_capture() {
+    use crate::direct_agent::driver::DriverPhase;
+    const NEITHER: &str = r#"
+while IFS= read -r line; do
+  case "$line" in
+    *'"method":"initialize"'*) printf '{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1,"agentCapabilities":{}}}\n' ;;
+  esac
+done
+"#;
+    const LOAD_FAILS: &str = r#"
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}\n' "$id" ;;
+    *'"method":"session/load"'*) printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32000,"message":"try later"}}\n' "$id" ;;
+  esac
+done
+"#;
+    for (script, offered) in [(NEITHER, false), (LOAD_FAILS, true)] {
+        let state = StateDir::new();
+        let stored =
+            stored_direct_session_running(&state, script, restart_of_c1(), Some("c-1")).await;
+        let runtime = published_runtime(&stored.sup, &stored.id).await;
+        until(&runtime, "the Restart's run to fail", |status| {
+            status
+                .core
+                .as_ref()
+                .is_some_and(|core| matches!(core.phase, DriverPhase::Failed(_)))
+        })
+        .await;
+        let entry = stored.sup.sessions.lock().await[&stored.id].clone();
+        let mirror = |entry: &SessionEntry| {
+            entry
+                .run
+                .capture
+                .lock()
+                .unwrap()
+                .committed_conversation()
+                .map(str::to_owned)
+        };
+        let c1 = Some("c-1".to_string());
+        let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
+        assert_eq!(row.captured_conversation, c1, "the premise, in the row");
+        assert_eq!(mirror(&entry), c1, "the premise, in memory");
+
+        stored.sup.commit_direct_conversation(&entry).await;
+
+        let row = stored.sup.store.session(&stored.id).await.unwrap().unwrap();
+        assert_eq!(row.captured_conversation, c1, "offered: {offered}");
+        assert_eq!(mirror(&entry), c1, "offered: {offered}");
+        assert_eq!(
+            crate::service::status::session_restart_offer(&entry),
+            if offered {
+                RestartOffer::Resume
+            } else {
+                RestartOffer::NotCaptured
+            }
+        );
+
+        runtime.close();
+        stored
+            .sup
+            .end_agent_host(&stored.socket, &stored.id)
+            .await
+            .expect("end the host");
+    }
+}
+
+/// Why: while a direct agent's run can continue no conversation, every
+/// Restart of its launch is refused (`direct_agent` `CONTRACT.md`,
+/// R-A6JEC), and the refusal is one of the two places the user reads the
+/// conversation's ID, which the app's Restart with then asks for
+/// (R-0B625). A refusal that dropped the ID, or offered Restart with for a
+/// session that kept no conversation, would send the user nowhere.
+///
+/// Specified: with a kept capture the refusal says the session cannot be
+/// restarted with its current launch, names the conversation, and gives
+/// Restart with a launch that can continue and Replace as the ways out;
+/// with none it gives Replace alone.
+#[farhelm_testtrace::test]
+fn the_continues_none_refusal_names_the_kept_conversation() {
+    use crate::service::core::direct_agents::continues_none_refusal;
+    let kept = continues_none_refusal(Some("c-1"));
+    assert!(
+        kept.starts_with("this session cannot be restarted with its current launch")
+            && kept.contains("naming conversation c-1, continues it")
+            && kept.ends_with("Replace starts the session over"),
+        "{kept}"
+    );
+    let none = continues_none_refusal(None);
+    assert!(
+        !none.contains("Restart with") && none.ends_with("Replace starts the session over"),
+        "{none}"
+    );
+}

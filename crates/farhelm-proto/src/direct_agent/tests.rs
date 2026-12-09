@@ -541,8 +541,9 @@ fn decode_holds_prompts_to_their_bound() {
 
 /// Attachments are absolute host paths, bounded in number and length, without NUL or control characters.
 ///
-/// Why: attachments are uploaded host paths only; anything else (file contents, a relative path, a path smuggling a
-/// terminal escape) must not reach the agent as if the upload pipeline had written it.
+/// Why: a prompt carries only a path, never contents; which file it names is the trusted helm's choice (R-MQ6EB).
+/// Anything that is not a plain absolute path (file contents, a relative path, a path smuggling a terminal escape) must
+/// not reach the agent.
 #[test]
 fn attachments_are_host_paths() {
     let send = |attachments: Vec<String>| {
