@@ -18,8 +18,8 @@ use farhelm_proto::io::{
     write_frame_before_stall,
 };
 use farhelm_proto::{
-    ControlMsg, ErrorKind, Frame, FrameKind, HelmHello, HelmOwnerRefusal, SessionInfo, TabInfo,
-    TerminalSelector, UPLOAD_CHUNK_BYTES, UPLOAD_WINDOW_BYTES,
+    ControlMsg, CredentialFileSlot, ErrorKind, Frame, FrameKind, HelmHello, HelmOwnerRefusal,
+    SecretText, SessionInfo, TabInfo, TerminalSelector, UPLOAD_CHUNK_BYTES, UPLOAD_WINDOW_BYTES,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -1327,6 +1327,28 @@ struct HostHandshake {
     handler: crate::agent_requests::AgentRequestSlot,
     host: crate::store::HostId,
     tailscale_peer: Option<Box<crate::ssh::tailscale::TailscaleSshAccess>>,
+}
+
+/// What the supervisor did with a credential file delivery it accepted
+/// ([`SupervisorClient::sync_credential_file`]); a refusal is an error instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CredentialFileSync {
+    /// The slot holds the request's content, or no file for a removal.
+    Synced,
+    /// Nothing was applied: the request's order was not above `tried`,
+    /// the slot's last tried order (the last one whose file operation the
+    /// supervisor attempted there). Some other sender, such as a helm that
+    /// took the supervisor over, delivered there with higher orders; a
+    /// caller that still wants its content in place resends it above
+    /// `tried` (R-0FYHC).
+    Behind { tried: u64 },
+    /// Nothing was applied, whatever the order: a helm connection the
+    /// supervisor admitted after this one has since sent it a credential
+    /// file, and it takes none from an older connection after that
+    /// ([`ControlMsg::CredentialFileReplaced`], R-4FXJF). What the delivery
+    /// makes of it depends on whether this is still the host's newest
+    /// connection (R-0FYHC).
+    Replaced,
 }
 
 /// The supervisor finished its hello but refused this helm. Retain the
@@ -3076,6 +3098,48 @@ impl SupervisorClient {
         {
             ControlMsg::BrowserForwardingSet { .. } => Ok(()),
             other => Err(wrong_reply("SetBrowserForwarding", &other)),
+        }
+    }
+
+    /// Replace (`Some`) or remove (`None`) one of Farhelm's private credential files in this supervisor's state
+    /// directory, over this already-open connection, as the helm's delivery numbered `order` to this slot.
+    ///
+    /// This is how an ordinary SSH host receives its managed credentials: it needs no second SSH session, so it
+    /// works for a host that signed in interactively and for a server that allows one session (R-26B5T).
+    /// [`CredentialFileSync::Synced`] means the supervisor has this request's content durably in place (or the file
+    /// gone); [`CredentialFileSync::Behind`] means it applied nothing because `order` is not above the slot's last
+    /// tried order, which it names (R-4FXJF); [`CredentialFileSync::Replaced`] means it applied nothing because a
+    /// helm connection admitted after this one has sent it a credential file since. A refusal (`Error`) stays the
+    /// supervisor's typed error, whose text never quotes the content; the content never appears in this method's
+    /// errors either, since [`SecretText`]'s `Debug` is redacted.
+    ///
+    /// Callers enforce [`CredentialFileSlot::max_bytes`] before sending (R-YRX91), and choose `order` (never 0)
+    /// so that it grows with each delivery to this host's slot.
+    pub(crate) async fn sync_credential_file(
+        &self,
+        slot: CredentialFileSlot,
+        order: u64,
+        content: Option<SecretText>,
+    ) -> anyhow::Result<CredentialFileSync> {
+        let req_id = self.req_id();
+        let reply = self
+            .request(
+                req_id,
+                ControlMsg::SyncCredentialFile {
+                    req_id,
+                    slot,
+                    order,
+                    content,
+                },
+            )
+            .await?;
+        match reply {
+            ControlMsg::CredentialFileSynced { .. } => Ok(CredentialFileSync::Synced),
+            ControlMsg::CredentialFileBehind { tried, .. } => {
+                Ok(CredentialFileSync::Behind { tried })
+            }
+            ControlMsg::CredentialFileReplaced { .. } => Ok(CredentialFileSync::Replaced),
+            other => Err(wrong_reply("SyncCredentialFile", &other)),
         }
     }
 
@@ -6656,6 +6720,126 @@ mod tests {
         let client = SupervisorClient::start(r, w).await.unwrap();
         let (reader, writer) = peer.await.unwrap();
         (client, reader, writer)
+    }
+
+    /// The helm's credential delivery to an ordinary SSH host trusts this method's `Synced` to mean the supervisor
+    /// installed the file, its `Behind` to carry the order to resend above, and its `Replaced` to mean only that a
+    /// newer connection has delivered since, which a pass on an older lease then leaves to that lease without a
+    /// warning (R-0FYHC). So only the matching reply may produce each, and every refusal must surface as the
+    /// supervisor's own typed error, or a real failure would go unreported (R-26B5T).
+    ///
+    /// Specified: the request carries the slot, order and content as given; `CredentialFileSynced` yields
+    /// `Synced`; `CredentialFileBehind` yields `Behind` with its `tried` order; `CredentialFileReplaced` yields
+    /// `Replaced`; an `Error` reply, an `Unauthorized` one included, yields a `SupervisorError` with its kind and
+    /// message; any other reply is a wrong-reply transport error naming both variants; and no error's rendering
+    /// contains the content.
+    #[farhelm_testtrace::test]
+    async fn credential_file_sync_succeeds_only_on_its_own_reply() {
+        let (client, mut reader, mut writer) = scripted_connection().await;
+        let secret = "fictional-private-token";
+        for outcome in [
+            "synced",
+            "behind",
+            "replaced",
+            "unauthorized",
+            "refused",
+            "wrong",
+        ] {
+            let call = tokio::spawn({
+                let client = Arc::clone(&client);
+                async move {
+                    client
+                        .sync_credential_file(
+                            CredentialFileSlot::GithubToken,
+                            41,
+                            Some(SecretText(secret.into())),
+                        )
+                        .await
+                }
+            });
+            let ControlMsg::SyncCredentialFile {
+                req_id,
+                slot,
+                order,
+                content,
+            } = next_control(&mut reader, "the credential file request").await
+            else {
+                panic!("expected SyncCredentialFile");
+            };
+            assert_eq!(slot, CredentialFileSlot::GithubToken);
+            assert_eq!(order, 41);
+            assert_eq!(content, Some(SecretText(secret.into())));
+            let reply = match outcome {
+                "synced" => ControlMsg::CredentialFileSynced { req_id },
+                "behind" => ControlMsg::CredentialFileBehind { req_id, tried: 97 },
+                "replaced" => ControlMsg::CredentialFileReplaced { req_id },
+                "unauthorized" => ControlMsg::Error {
+                    create_unaccepted: false,
+                    req_id,
+                    kind: ErrorKind::Unauthorized,
+                    message: "credential files are accepted only on a helm's host connection"
+                        .into(),
+                },
+                "refused" => ControlMsg::Error {
+                    create_unaccepted: false,
+                    req_id,
+                    kind: ErrorKind::InvalidRequest,
+                    message: "the GitHub token content is invalid".into(),
+                },
+                _ => ControlMsg::BrowserForwardingSet { req_id },
+            };
+            writer.write_control(&reply).await.unwrap();
+            let result = timeout(Duration::from_secs(5), call)
+                .await
+                .expect("the call must settle on the reply")
+                .unwrap();
+            match outcome {
+                "synced" => assert_eq!(
+                    result.expect("the matching reply is success"),
+                    CredentialFileSync::Synced
+                ),
+                "behind" => assert_eq!(
+                    result.expect("a Behind reply is an answer, not an error"),
+                    CredentialFileSync::Behind { tried: 97 }
+                ),
+                "replaced" => assert_eq!(
+                    result.expect("a Replaced reply is an answer, not an error"),
+                    CredentialFileSync::Replaced
+                ),
+                "unauthorized" => {
+                    let error = result.expect_err("an Unauthorized refusal is an error");
+                    let refusal = error
+                        .downcast_ref::<SupervisorError>()
+                        .expect("the supervisor's refusal keeps its type");
+                    assert_eq!(refusal.kind(), ErrorKind::Unauthorized);
+                    assert!(!format!("{error:#} {error:?}").contains(secret));
+                }
+                "refused" => {
+                    let error = result.expect_err("a refusal is an error");
+                    let refusal = error
+                        .downcast_ref::<SupervisorError>()
+                        .expect("the supervisor's refusal keeps its type");
+                    assert_eq!(refusal.kind(), ErrorKind::InvalidRequest);
+                    assert_eq!(refusal.message(), "the GitHub token content is invalid");
+                    assert!(!format!("{error:#} {error:?}").contains(secret));
+                }
+                _ => {
+                    let error = result.expect_err("a wrong reply is an error");
+                    let rendered = format!("{error:#} {error:?}");
+                    assert!(
+                        matches!(
+                            error.downcast_ref::<SupervisorTransportError>(),
+                            Some(SupervisorTransportError::SentWrongReply {
+                                request: "SyncCredentialFile",
+                                reply: "BrowserForwardingSet",
+                            })
+                        ),
+                        "{rendered}"
+                    );
+                    assert!(!rendered.contains(secret));
+                }
+            }
+        }
     }
 
     /// An attach the scripted peer accepts.

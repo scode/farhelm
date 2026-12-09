@@ -1,13 +1,14 @@
 +++
 kind = "area"
-scope = "Named credentials catalog and delivery to recipe hosts: per-agent None/API endpoint, GitHub token and gh helper, removal and failure reporting, credentials never reach the preparer, agent credentials stay on agent hosts"
+scope = "Named credentials catalog and delivery to recipe hosts and ordinary SSH hosts: per-agent None/API endpoint, GitHub token and gh helper, removal and failure reporting, credentials never reach the preparer, agent credentials stay on agent hosts"
 +++
 
 # Environment credentials
 
-This part covers the named credential catalog in Settings → Credentials and how an environment recipe's credential
-choices reach the hosts made from it. Recipes themselves, and when delivery runs and how it reports a late host, are in
-the environments-recipes part; what each harness does with a delivered credential (Codex's endpoint provider, Claude's
+This part covers the named credential catalog in Settings → Credentials and how credential choices reach hosts: an
+environment recipe's choices reach the hosts made from it, and an ordinary SSH host's own choices reach that host.
+Recipes themselves, and when delivery to recipe hosts runs and how it reports a late host, are in the
+environments-recipes part; what each harness does with a delivered credential (Codex's endpoint provider, Claude's
 settings files) is in its harness part. Farhelm does not store or ship agent vendor OAuth or consumer subscription
 credentials (R-RCF9H in the global part); the only agent credentials it supplies are API endpoints.
 
@@ -39,8 +40,8 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
 
 - R-4GJDX: Each agent's recipe credential choice is None or API endpoint (base URL plus optional named endpoint token).
 - R-R7KJH: Switching a recipe agent's credential mode keeps the endpoint draft but saves only the selected choice.
-- R-CZ971: Recipes select credentials by name; setup, connection and replacement delivery resolve the current saved
-  values.
+- R-CZ971: Recipes and ordinary SSH hosts select credentials by name; setup, connection, host-save and replacement
+  delivery resolve the current saved values.
 - R-15CW7: A recipe's GitHub block selects None or a GitHub-token name from Settings → Credentials.
 - R-WFWGH: A gateway that needs extra headers belongs under None, with the image providing its complete credentials.
 
@@ -50,8 +51,8 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
   reads it for every new process it starts, including terminal tabs and Restart.
 - R-GGTZ5: Credential changes do not alter running processes; they keep the environment they started with.
 - R-D20J7: Choosing None for an agent removes that agent's Farhelm-managed entries from the private state file.
-- R-JGYNP: If Farhelm cannot read Claude's or Codex's recipe credential, the host keeps both agents' last delivered
-  launch credentials and warns per affected agent.
+- R-JGYNP: If Farhelm cannot read Claude's or Codex's selected credential (from a recipe or an ordinary SSH host), the
+  host keeps both agents' last delivered launch credentials and warns per affected agent.
 - R-865TB: Farhelm atomically replaces one private GitHub token file in the host's supervisor state directory; the
   supervisor reads it afresh at every agent spawn, tab spawn and Restart and injects `GH_TOKEN`.
 - R-YR3Z7: The GitHub token is never persisted in a session launch or passed on a command line.
@@ -60,15 +61,20 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
 - R-JEW0T: Existing processes keep their environment when the GitHub token changes; older supervisors ignore the token
   file and need setup or Update.
 - R-KD6JX: Farhelm-built snapshots include Ubuntu's gh package.
-- R-2DMB9: The first GitHub-token delivery configures gh's global Git credential helper for github.com without passing
-  the token to that command.
-- R-3241S: Hosts without gh (older images or snapshots) still get the token file and stay usable, with a host-details
-  warning that private clones need gh; the next connection retries.
+- R-2DMB9: On an environment recipe host, the first GitHub-token delivery configures gh's global Git credential helper
+  for github.com without passing the token to that command; an ordinary SSH host gets only the token file, and Farhelm
+  never runs that gh setup there.
+- R-3241S: Environment recipe hosts without gh (older images or snapshots) still get the token file and stay usable,
+  with a host-details warning that private clones need gh; the next connection retries.
 
 **Removing a credential**
 
-- R-42X20: Removing a credential from Farhelm is best effort: connected hosts reconcile Farhelm-managed credential files
+- R-42X20: Removing a credential from Farhelm is best effort: clearing it in a connected ordinary SSH host's settings
+  pushes the removal within 20 s, while recipe edits and disconnected hosts reconcile Farhelm-managed credential files
   at their next connection.
+- R-QXX9C: Taking over this machine's local host, where Farhelm delivers no credentials, removes the GitHub token and
+  API endpoint files another Farhelm delivered there, so sessions started there afterwards no longer get them; the
+  removal is best effort.
 - R-76Y51: A leaked credential must still be revoked with the vendor even after removing it from Farhelm.
 - R-VRQS8: Upgrading drops saved Claude and Codex login entries and strips them from recipes (switching those agents to
   None without changing snapshots); connected hosts clear Farhelm-managed Claude OAuth tokens on next connect (deferred
@@ -80,7 +86,7 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
 - R-F1MV9: Agent credentials normally live on the host running the agent, in the agent's own standard configuration
   (exception: R-52Y2H).
 - R-52Y2H: The helm stores Settings credential-catalog entries unencrypted, never returns them, and sends selected
-  values only to the environment recipe hosts that use them.
+  values only to the environment recipe hosts and ordinary SSH hosts that use them (into Farhelm's own state there).
 - R-4Z3DG: Farhelm never reads credentials out of any agent configuration, proxies them, logs them or passes them as
   command-line arguments.
 - R-8SJ0X: When Farhelm supplies an agent's credentials, credentials for that agent already in the image or host
@@ -193,10 +199,10 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/settings/recipe_credential_tests.rs::switching_an_agents_mode_keeps_the_endpoint_draft,
 test:crates/gui/farhelm-gui/src/settings/recipes/draft_tests.rs::claude_modes_keep_the_endpoint_draft_and_submit_only_the_selected_choice
 
-### R-CZ971: Recipes refer to credentials by name
+### R-CZ971: Recipes and hosts refer to credentials by name
 
-Recipes select API endpoint tokens and GitHub tokens by name; setup, connection and replacement delivery resolve the
-current saved values.
+Recipes and ordinary SSH hosts select API endpoint tokens and GitHub tokens by name; setup, connection, a host's
+credentials save and replacement delivery resolve the current saved values.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/recipes_tests.rs::endpoint_references_survive_url_changes_and_track_replacements,
@@ -226,7 +232,7 @@ review
 
 ### R-GGTZ5: Running processes keep their environment
 
-A change to a recipe's credentials affects only processes started afterwards.
+A change to a recipe's or an ordinary SSH host's credentials affects only processes started afterwards.
 
 enforced_by: review
 
@@ -234,11 +240,12 @@ enforced_by: review
 
 enforced_by: review
 
-### R-JGYNP: An unreadable recipe credential
+### R-JGYNP: An unreadable selected credential
 
-If Farhelm cannot read either Claude's or Codex's recipe credential, the host keeps both agents' last delivered launch
-credentials. The host warning names each affected agent, and a replacement for those launch credentials reports that
-delivery failed. Separate GitHub token updates can still reach the host.
+If Farhelm cannot read either Claude's or Codex's selected credential, whether a recipe or an ordinary SSH host selects
+it, the host keeps both agents' last delivered launch credentials. The host warning names each affected agent, and a
+replacement for those launch credentials reports that delivery failed. Separate GitHub token updates can still reach the
+host.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::endpoint_lookup_failures_preserve_the_shared_file_and_fail_dependent_pushes,
@@ -247,7 +254,9 @@ test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::claude_l
 ### R-865TB: The GitHub token file
 
 The matching supervisor reads the file afresh at every host-terminal agent spawn, terminal-tab spawn and Restart
-relaunch, injecting `GH_TOKEN` before the login shell, so managed checkout clones see it too.
+relaunch, injecting `GH_TOKEN` before the login shell, so managed checkout clones see it too. On an ordinary SSH host,
+where Farhelm does not set gh up as Git's credential helper (R-2DMB9), a private HTTPS clone uses `GH_TOKEN` when the
+host's Git is already configured to use gh.
 
 enforced_by: test:crates/farhelm/tests/e2e/host_creates.rs::managed_github_token_is_fresh_for_agents_tabs_and_restart,
 test:crates/farhelm/tests/e2e/github_checkouts.rs::a_host_checkout_clone_receives_the_managed_github_token,
@@ -278,8 +287,9 @@ enforced_by: review
 
 ### R-2DMB9: gh as Git's credential helper
 
-The first GitHub-token delivery to a host configures gh's own global Git credential helper for github.com, without
-supplying a token to that configuring command.
+The first GitHub-token delivery to an environment recipe host configures gh's own global Git credential helper for
+github.com, without supplying a token to that configuring command. An ordinary SSH host receives only the token file
+(R-865TB): Farhelm never runs `gh auth setup-git` there, so the user's own Git configuration stays as it is.
 
 enforced_by: review
 
@@ -288,17 +298,31 @@ enforced_by: review
 Hosts created from reused images before recipes always built snapshots, and hosts using older snapshots, need `gh`
 installed for private HTTPS clones. If `gh` is missing, the token file is still installed, the connection remains
 usable, and host details warn that private clones need gh. The next connection or credential replacement retries the gh
-configuration.
+configuration. Ordinary SSH hosts get no gh configuration (R-2DMB9), so this check and warning do not apply to them.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::github_without_gh_keeps_the_file_and_retries_only_the_unfinished_slot
 
 ### R-42X20: Removal is best effort
 
-Removing a credential from Farhelm is best effort at the next opportunity. An already connected host reconciles
-Farhelm-managed credential files at its next connection, subject to the delivery rules of the environments-recipes part.
+Removing a credential from Farhelm is best effort at the next opportunity. Saving an ordinary SSH host's credentials
+while it is connected pushes the change, a removal included, within 20 seconds; a push that fails is reported, and the
+host reconciles at its next connection. After a recipe edit, an already connected host reconciles Farhelm-managed
+credential files at its next connection, subject to the delivery rules of the environments-recipes part; so does an
+ordinary SSH host that was disconnected when its credentials were saved. An ordinary SSH host that Farhelm no longer
+reaches (removed, uninstalled, or the old machine after adopting a new identity) keeps the files Farhelm delivered in
+its supervisor state directory until a helm connects that supervisor again (R-NJ35R, R-D9RM5).
 
 enforced_by: review
+
+### R-QXX9C: Taking over the local host removes delivered credentials
+
+A removal that fails or does not finish is logged on the helm and leaves the file in place; nothing shows it, since the
+local host has no credentials of its own for a warning to describe.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::settling_a_take_over_of_the_local_host_removes_both_files,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::take_over_steps_that_cannot_finish_give_up_at_the_command_timeout
 
 ### R-76Y51: Revoke leaked credentials with the vendor
 
@@ -331,8 +355,8 @@ enforced_by: review
 ### R-52Y2H: The credential catalog
 
 The Settings credential catalog is an explicit exception to R-F1MV9: the helm stores tokens the user enters there,
-unencrypted, and never returns their saved values. For environment recipes it sends selected values only to those hosts,
-into Farhelm's own state there.
+unencrypted, and never returns their saved values. It sends selected values only to the environment recipe hosts and
+ordinary SSH hosts that use them, into Farhelm's own state there.
 
 enforced_by: test:crates/farhelm-helm/src/credentials_tests.rs::routes_never_return_secrets_and_refuse_identity_changes,
 review

@@ -372,7 +372,7 @@ pub struct FolderHistoryEntry {
 /// history and the ladder future migrations extend. Crate-visible so tests
 /// that migrate an older database can assert it lands on the current version
 /// without pinning a number every later schema change would break.
-pub(crate) const SCHEMA_VERSION: i64 = 107;
+pub(crate) const SCHEMA_VERSION: i64 = 108;
 
 /// The host row owns its pending destruction record, so forgetting the host also clears the seal.
 const ADD_ENVIRONMENT_SEAL: &str = "ALTER TABLE hosts ADD COLUMN environment_sealed_at INTEGER;";
@@ -388,6 +388,33 @@ const TAILSCALE_MODE_COLUMN: (&str, &str) = (
 const SIGN_IN_NEEDED_COLUMN: (&str, &str) = (
     "sign_in_needed",
     "sign_in_needed INTEGER NOT NULL DEFAULT 0 CHECK (sign_in_needed IN (0, 1))",
+);
+/// Schema 108: an ordinary SSH host's own credential choices
+/// ([`crate::credentials::StoredHostCredentials`] as JSON; NULL selects
+/// nothing). Appended without rebuilding `hosts`, which would cascade its
+/// dependent rows, so every existing host upgrades with nothing selected.
+///
+/// The CHECK is [`HostKind::from_columns`]'s ordinary-SSH case: the local row
+/// has its own machine's sign-ins and an environment's credentials come from
+/// its recipe, so neither may ever carry host choices, whichever writer tries.
+/// It names `tensorlake_sandbox` and `environment_provider`, so a test that
+/// rewinds the schema must drop this column before either of those.
+///
+/// The CHECK also admits only well-formed JSON, because the credential
+/// catalog's reference query reads the column with `json_extract`, which
+/// raises on malformed JSON: one bad value would otherwise fail every catalog
+/// listing and credential deletion. Readers still guard against a malformed
+/// value (R-KYHFQ), since a row edited with CHECKs off never passed this one.
+///
+/// One definition serves both the fresh schema and the 107 → 108 migration,
+/// so the two cannot drift apart. Its `'ssh'` is spelled out rather than
+/// taken from `host_kind_sql!`, like the schema's other kind CHECKs: this
+/// text is the stored schema, and changing it is a migration, not a rename.
+const HOST_CREDENTIALS_COLUMN: (&str, &str) = (
+    "credentials_json",
+    "credentials_json TEXT CHECK (credentials_json IS NULL OR (kind = 'ssh' \
+     AND tensorlake_sandbox IS NULL AND environment_provider IS NULL \
+     AND json_valid(credentials_json)))",
 );
 
 /// Some historical fixtures start with newer columns already present.
@@ -953,6 +980,64 @@ macro_rules! host_kind_sql {
     };
 }
 
+/// The SQL condition that holds exactly for an ordinary SSH row
+/// ([`HostKind::Ssh`] as [`HostKind::from_columns`] decodes it): an `ssh`
+/// kind with neither environment column set. For statements outside this
+/// module that must not touch any other kind of row, such as credential
+/// delivery's record writes for an ordinary SSH host; it is the same
+/// condition the `credentials_json` CHECK names, spelled from the one
+/// on-disk kind spelling.
+pub(crate) const ORDINARY_SSH_ROW_SQL: &str = concat!(
+    "kind = '",
+    host_kind_sql!(ssh),
+    "' AND tensorlake_sandbox IS NULL AND environment_provider IS NULL"
+);
+
+/// Where a host's managed credential choices live, and so how credential
+/// delivery reaches it ([`crate::provisioning::credential_delivery`]).
+/// Decided per host kind by [`HostKind::credential_source`]; every
+/// difference between the two delivery paths follows from this one value,
+/// so delivery code never compares host kinds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CredentialSource {
+    /// An environment host: its recipe's selections, installed over the
+    /// provisioning transport with the vendor-settings steps that environment
+    /// images need.
+    Recipe,
+    /// An ordinary SSH host: its own choices in `hosts.credentials_json`,
+    /// delivered only as Farhelm's private state files over the open
+    /// supervisor connection. Its vendor configuration is the user's own.
+    Host,
+}
+
+/// The SQL expression for a host's credential delivery record
+/// (`hosts.tensorlake_credential_delivery`) with the three stamps that
+/// describe files in the supervisor's state directory removed: the launch
+/// credentials' two (`claude_environment`, `codex_environment`) and the
+/// GitHub token's (`github`). A NULL record stays NULL, and a record that is
+/// not valid JSON becomes NULL.
+///
+/// For the events after which this helm can no longer trust what it recorded
+/// as delivered to that directory: identity adoption (a different install
+/// now answers) and a take-over (another helm owned the supervisor and may
+/// have written or removed the files). With those stamps unknown, the next
+/// delivery pass sends both files again. The record's other fields describe
+/// the login's home (the legacy settings stamps, the home path, the first-run
+/// seed) and stay.
+///
+/// The `json_valid` guard is there because `json_remove` raises on malformed
+/// JSON, and both callers run it inside a write that must not fail over a
+/// corrupt record: identity adoption would refuse to adopt, and a take-over
+/// would keep stamps it no longer trusts. Delivery already refuses to read
+/// such a record, so dropping it loses nothing it could have used; NULL is
+/// the state delivery reads as "never reconciled" and resends both files for.
+///
+/// The key names are the serde field names of credential delivery's record;
+/// its tests pin that this expression leaves exactly those three unknown.
+pub(crate) const FORGET_STATE_FILE_STAMPS_SQL: &str = "CASE WHEN json_valid(tensorlake_credential_delivery) \
+     THEN json_remove(tensorlake_credential_delivery, '$.claude_environment', '$.codex_environment', '$.github') \
+     ELSE NULL END";
+
 /// A `hosts` row's kind: the reserved local row, a registered ssh
 /// destination, or an environment Farhelm created. See the module docs
 /// and [`apply_schema`] for the shape this constrains in SQL.
@@ -1089,6 +1174,33 @@ impl HostKind {
         match self {
             HostKind::Local => host_kind_sql!(local),
             HostKind::Ssh | HostKind::Tensorlake | HostKind::Podman => host_kind_sql!(ssh),
+        }
+    }
+
+    /// Whether the host has credential choices of its own
+    /// ([`HelmStore::save_host_credentials`], `hosts.credentials_json`):
+    /// exactly the hosts whose [`Self::credential_source`] is
+    /// [`CredentialSource::Host`], so the two answers cannot disagree.
+    ///
+    /// Only an ordinary SSH host does. The local machine keeps whatever its
+    /// user signed in with, and an environment host takes its credentials
+    /// from its recipe. The schema's CHECK on the column says the same, so a
+    /// change here needs a schema change too.
+    pub fn has_own_credentials(self) -> bool {
+        self.credential_source() == Some(CredentialSource::Host)
+    }
+
+    /// Where Farhelm's managed credentials for this host come from, which
+    /// also decides how credential delivery reaches the host.
+    ///
+    /// `None` for the local host: it keeps whatever its user signed in with,
+    /// and Farhelm delivers nothing to it. An ordinary SSH host's source is
+    /// its own choices; an environment host's is its recipe.
+    pub(crate) fn credential_source(self) -> Option<CredentialSource> {
+        match self {
+            HostKind::Local => None,
+            HostKind::Ssh => Some(CredentialSource::Host),
+            HostKind::Tensorlake | HostKind::Podman => Some(CredentialSource::Recipe),
         }
     }
 
@@ -2182,6 +2294,18 @@ pub enum HostStoreError {
     SshModeChanged(HostId),
     #[error("the Tailscale setting is only available for SSH hosts")]
     SshModeManaged,
+    /// [`HelmStore::save_host_credentials`] named the local host or an
+    /// environment host. Only an ordinary SSH host has credential choices of
+    /// its own: an environment's come from its recipe, and the local machine
+    /// keeps whatever its user signed in with.
+    #[error("only ordinary SSH hosts have credential choices of their own")]
+    CredentialsManaged,
+    /// A host credential save named a credential that is not in the catalog
+    /// with the kind its slot needs, or failed the shared selection checks.
+    /// Carries fixed, user-facing text that never quotes the submitted values
+    /// beyond an agent's name.
+    #[error("{0}")]
+    InvalidCredentials(String),
     /// A destination that cannot be handed to `ssh` as a destination at
     /// all: empty, or shaped like an option (a leading `-`).
     ///
@@ -3030,6 +3154,8 @@ pub struct HelmStore {
 ///   two login selections from recipe definitions, and rewrites host delivery records so the next connection takes the
 ///   Claude OAuth token out of the launch credentials file and still runs the legacy `~/.claude/settings.json` cleanup,
 ///   while forgetting (never removing) a delivered Codex `auth.json`. See [`REMOVE_SUBSCRIPTION_LOGINS`].
+/// - 108: `hosts.credentials_json`, an ordinary SSH host's own credential choices, appended with nothing selected for
+///   every existing host. See [`HOST_CREDENTIALS_COLUMN`].
 fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<()> {
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -3383,7 +3509,7 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
               -- Must equal SCHEMA_VERSION exactly — see the Rust comment
               -- above this whole `execute_batch` call for what goes wrong
               -- when the two drift.
-              PRAGMA user_version = 107;",
+              PRAGMA user_version = 108;",
             announcement_schema = crate::announcements::SCHEMA,
             notice_schema = crate::notices::SCHEMA,
             custom_agents_schema = crate::custom_agents::SCHEMA,
@@ -3401,6 +3527,9 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
         // After the Tailscale mode, matching schema 106's migration order.
         add_missing_host_columns(&tx, &[SIGN_IN_NEEDED_COLUMN])
             .context("adding the persisted sign-in freeze")?;
+        // After the sign-in freeze, matching schema 108's migration order.
+        add_missing_host_columns(&tx, &[HOST_CREDENTIALS_COLUMN])
+            .context("adding ordinary SSH host credential choices")?;
         tx.execute_batch(repository_history::SCHEMA)
             .context("creating global repository history")?;
         tx.execute(
@@ -5474,6 +5603,15 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
         tx.execute_batch("PRAGMA user_version = 107;")
             .context("migrating helm.db to schema version 107")?;
         version = 107;
+    }
+    if version == 107 {
+        // Tolerates the column already being present, like schema 106's step:
+        // version-only rewinds in historical fixtures replay it over a fresh table.
+        add_missing_host_columns(&tx, &[HOST_CREDENTIALS_COLUMN])
+            .context("adding ordinary SSH host credential choices")?;
+        tx.execute_batch("PRAGMA user_version = 108;")
+            .context("migrating helm.db to schema version 108")?;
+        version = 108;
     }
     if version == SCHEMA_VERSION {
         // Nothing to change; commit the otherwise-empty transaction to
@@ -8511,6 +8649,119 @@ impl HelmStore {
             .await
     }
 
+    /// Replace an ordinary SSH host's credential choices, reporting whether the
+    /// stored value changed (an identical save writes nothing).
+    ///
+    /// One IMMEDIATE transaction reads the row's kind, admits the named
+    /// credentials ([`crate::credentials::StoredHostCredentials::check_references`])
+    /// and writes, so a credential deleted on another connection cannot be
+    /// referenced by a save that checked it a moment earlier: the delete's own
+    /// transaction sees either no reference or a committed one
+    /// (`crate::credentials`, `users`).
+    ///
+    /// Refuses the local host and environment hosts as
+    /// [`HostStoreError::CredentialsManaged`], an unknown or wrong-kind
+    /// credential as [`HostStoreError::InvalidCredentials`], and a missing host
+    /// as [`HostStoreError::HostNotFound`]; each refusal writes nothing. Choices
+    /// that select nothing are stored as NULL, the shape an upgraded or adopted
+    /// host has. The caller has validated the choices' shape
+    /// ([`crate::credentials::StoredHostCredentials::saved`]); delivery to the
+    /// host is the caller's next step, not this write's.
+    pub(crate) async fn save_host_credentials(
+        &self,
+        host: HostId,
+        credentials: crate::credentials::StoredHostCredentials,
+    ) -> anyhow::Result<bool> {
+        let json = if credentials.is_empty() {
+            None
+        } else {
+            Some(
+                serde_json::to_string(&credentials)
+                    .context("encoding the host's credential choices")?,
+            )
+        };
+        self.conn
+            .call("save host credentials task panicked", move |conn| {
+                let tx =
+                    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                let (kind, environment_name, provider, stored) = tx
+                    .query_row(
+                        "SELECT kind, tensorlake_sandbox, environment_provider, credentials_json \
+                         FROM hosts WHERE id = ?1",
+                        [host],
+                        |row| {
+                            Ok((
+                                row.get::<_, String>(0)?,
+                                row.get::<_, Option<String>>(1)?,
+                                row.get::<_, Option<String>>(2)?,
+                                row.get::<_, Option<String>>(3)?,
+                            ))
+                        },
+                    )
+                    .optional()?
+                    .ok_or(HostStoreError::HostNotFound(host))?;
+                let kind = HostKind::from_columns(
+                    &kind,
+                    environment_name.as_deref(),
+                    provider.as_deref(),
+                )?;
+                if !kind.has_own_credentials() {
+                    return Err(HostStoreError::CredentialsManaged.into());
+                }
+                if let Some(reason) = credentials.check_references(&tx)? {
+                    return Err(HostStoreError::InvalidCredentials(reason.to_owned()).into());
+                }
+                if stored == json {
+                    return Ok(false);
+                }
+                tx.execute(
+                    "UPDATE hosts SET credentials_json = ?2 WHERE id = ?1",
+                    rusqlite::params![host, json],
+                )?;
+                tx.commit()
+                    .context("committing the host's credential choices")?;
+                Ok(true)
+            })
+            .await
+    }
+
+    /// Every ordinary SSH host's stored credential choices, by host, for the
+    /// host listing. A host that selects nothing is absent from the map.
+    ///
+    /// A value that does not decode (a hand edit, a downgrade) is left out
+    /// rather than failing the whole listing, so the host's view shows
+    /// nothing selected. That is only what the listing shows: delivery reads
+    /// the value itself and does not treat it as selecting nothing (R-KYHFQ
+    /// says what it does). The log line is at debug level because listings
+    /// run often and delivery's own warning already surfaces the problem.
+    pub(crate) async fn host_credentials(
+        &self,
+    ) -> anyhow::Result<std::collections::HashMap<HostId, crate::credentials::StoredHostCredentials>>
+    {
+        self.conn
+            .call("read host credentials task panicked", move |conn| {
+                let mut statement = conn.prepare(
+                    "SELECT id, credentials_json FROM hosts WHERE credentials_json IS NOT NULL",
+                )?;
+                let rows = statement
+                    .query_map([], |row| {
+                        Ok((row.get::<_, HostId>(0)?, row.get::<_, String>(1)?))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok(rows
+                    .into_iter()
+                    .filter_map(|(host, json)| match serde_json::from_str(&json) {
+                        Ok(credentials) => Some((host, credentials)),
+                        Err(_) => {
+                            tracing::debug!(host, "ignoring unreadable host credential choices");
+                            None
+                        }
+                    })
+                    .collect())
+            })
+            .await
+    }
+
     /// Refuse a change that would disturb existing container resources before
     /// parking the host. The transaction checks ownership again before writing.
     pub(crate) async fn check_ssh_tailscale_edit(&self, host: HostId) -> anyhow::Result<()> {
@@ -9208,6 +9459,16 @@ impl HelmStore {
     /// row marked before its first contact and then retargeted, are left
     /// alone for now (the maintainer's triage decision, 2026-10-01).
     ///
+    /// An ordinary SSH host's credential choices (`credentials_json`) reset to
+    /// none in the same statement, for the same reason: they chose which
+    /// tokens to hand one install, and the successor has not been judged
+    /// worthy of them (R-NQMYN). Its credential delivery record
+    /// (`tensorlake_credential_delivery`) loses its state-file stamps too, on
+    /// every kind of host ([`FORGET_STATE_FILE_STAMPS_SQL`]), because those
+    /// describe files written to the install being replaced; the successor
+    /// has received nothing. Delivery warnings held in memory are the
+    /// connection manager's to clear on adoption.
+    ///
     /// The predecessor's create-history partitions ARE purged with its
     /// cache: their identity key prevents accidental display on the
     /// successor, but retaining every retired identity would make repeated
@@ -9273,11 +9534,28 @@ impl HelmStore {
                     // the new identity failed. `yolo_without_asking` and
                     // Both command grants and both browser permissions reset too:
                     // the user's "without asking" choices judged the install being
-                    // replaced, not its successor.
+                    // replaced, not its successor. So do the host's credential
+                    // choices and the record of what was delivered to the old install.
+                    //
+                    // Only the record's state-file stamps go
+                    // ([`FORGET_STATE_FILE_STAMPS_SQL`]): they are the ones that
+                    // describe files written into the replaced install's state
+                    // directory, which the successor may or may not have kept.
+                    // With them unknown, the next connection's pass rewrites or
+                    // removes both files to match the cleared choices. The rest of
+                    // the record describes the login's home rather than the
+                    // install (the legacy settings stamps, the home path, the
+                    // first-run seed), and must survive: losing the `claude`
+                    // legacy stamp would make delivery skip the cleanup of a
+                    // Farhelm-written `~/.claude/settings.json` on an environment
+                    // host forever. A NULL record stays NULL.
                     tx.execute(
-                        "UPDATE hosts SET host_identity = ?2, cache_truncated = 0, yolo_without_asking = 0, \
-                         commands_without_asking = 0, own_sessions_without_asking = 0, links_without_asking = 0, \
-                         local_links_without_asking = 0 WHERE id = ?1",
+                        &format!(
+                            "UPDATE hosts SET host_identity = ?2, cache_truncated = 0, yolo_without_asking = 0, \
+                             commands_without_asking = 0, own_sessions_without_asking = 0, links_without_asking = 0, \
+                             local_links_without_asking = 0, credentials_json = NULL, \
+                             tensorlake_credential_delivery = {FORGET_STATE_FILE_STAMPS_SQL} WHERE id = ?1"
+                        ),
                         rusqlite::params![host, new],
                     )
                     .context("adopting new host identity")?;
@@ -18072,7 +18350,8 @@ mod tests {
 
     /// Drop the latest host columns, newest first, before rewinding older migrations that append host columns.
     /// Schema comparisons pin column ordering as well as the set of columns, so these must be added back by migration.
-    const REWIND_CONTAINER_PLACE_IDENTITY: &str = "ALTER TABLE hosts DROP COLUMN sign_in_needed;
+    const REWIND_CONTAINER_PLACE_IDENTITY: &str = "ALTER TABLE hosts DROP COLUMN credentials_json;
+             ALTER TABLE hosts DROP COLUMN sign_in_needed;
              ALTER TABLE hosts DROP COLUMN tailscale;
              ALTER TABLE hosts DROP COLUMN podman_place_uid;
              ALTER TABLE hosts DROP COLUMN podman_place_machine_id;
@@ -18093,7 +18372,8 @@ mod tests {
             .conn
             .lock()
             .execute_batch(
-                "ALTER TABLE hosts DROP COLUMN sign_in_needed;
+                "ALTER TABLE hosts DROP COLUMN credentials_json;
+                 ALTER TABLE hosts DROP COLUMN sign_in_needed;
                  ALTER TABLE hosts DROP COLUMN tailscale; PRAGMA user_version = 98;",
             )
             .unwrap();
@@ -18149,7 +18429,8 @@ mod tests {
             .conn
             .lock()
             .execute_batch(
-                "ALTER TABLE hosts DROP COLUMN sign_in_needed; PRAGMA user_version = 105;",
+                "ALTER TABLE hosts DROP COLUMN credentials_json;
+                 ALTER TABLE hosts DROP COLUMN sign_in_needed; PRAGMA user_version = 105;",
             )
             .unwrap();
         assert!(
@@ -18195,6 +18476,324 @@ mod tests {
             "replaying the step keeps a stored freeze"
         );
         assert_eq!(schema_objects(&store.conn.lock()), fresh_schema);
+    }
+
+    /// Choices naming one GitHub token, for the host credential store tests.
+    fn github_choice(name: &str) -> crate::credentials::StoredHostCredentials {
+        crate::credentials::StoredHostCredentials {
+            github_token_credential: Some(name.into()),
+            ..Default::default()
+        }
+    }
+
+    /// Put one GitHub token named `name` in the catalog, so a host can select it.
+    async fn github_token(store: &HelmStore, name: &str) {
+        store
+            .create_credential(farhelm_proto::credentials::CreateCredential {
+                name: name.into(),
+                kind: farhelm_proto::credentials::CredentialKind::GithubToken,
+                secret: "fictional-token-value".into(),
+            })
+            .await
+            .unwrap();
+    }
+
+    /// Spec: a database at 107, without the column, opens at the current
+    /// version with every host row unchanged, no host selecting anything, and
+    /// the schema equal to a fresh one; a version-only rewind (column present
+    /// and set) replays the step and keeps the stored choices. The column's
+    /// CHECK refuses choices on the local row and on an environment row,
+    /// whatever writer tries, and malformed JSON on an ordinary SSH row.
+    ///
+    /// Why it matters: schema 108 is what gives ordinary SSH hosts credential
+    /// choices; an upgrade that selected something, lost a choice on replay,
+    /// or let an environment row carry choices its recipe does not know about
+    /// would deliver tokens nobody chose.
+    #[farhelm_testtrace::test]
+    async fn schema_108_adds_host_credential_choices_with_nothing_selected() {
+        let (dir, store) = fresh_store().await;
+        let host = store
+            .add_ssh_host("build@node.example", None, None)
+            .await
+            .unwrap();
+        let sandbox = store
+            .register_tensorlake_host(sandbox_registration("credentials"))
+            .await
+            .unwrap();
+        let before = store.list_hosts().await.unwrap();
+        let fresh_schema = schema_objects(&store.conn.lock());
+        store
+            .conn
+            .lock()
+            .execute_batch(
+                "ALTER TABLE hosts DROP COLUMN credentials_json; PRAGMA user_version = 107;",
+            )
+            .unwrap();
+        assert!(
+            store
+                .conn
+                .lock()
+                .prepare("SELECT credentials_json FROM hosts")
+                .is_err(),
+            "premise: the rewound table has no credential choices column"
+        );
+        drop(store);
+
+        let path = dir.path().join("helm.db");
+        let store = HelmStore::open(&path).await.unwrap();
+        assert_eq!(store.schema_version, SCHEMA_VERSION);
+        assert_eq!(store.list_hosts().await.unwrap(), before);
+        assert!(store.host_credentials().await.unwrap().is_empty());
+        assert_eq!(schema_objects(&store.conn.lock()), fresh_schema);
+
+        let local = store
+            .list_hosts()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|row| row.kind == HostKind::Local)
+            .unwrap()
+            .id;
+        for refused in [local, sandbox] {
+            assert!(
+                store
+                    .conn
+                    .lock()
+                    .execute(
+                        "UPDATE hosts SET credentials_json = '{}' WHERE id = ?1",
+                        [refused],
+                    )
+                    .is_err(),
+                "host {refused} must not carry credential choices"
+            );
+        }
+        assert!(
+            store
+                .conn
+                .lock()
+                .execute(
+                    "UPDATE hosts SET credentials_json = '{not json' WHERE id = ?1",
+                    [host],
+                )
+                .is_err(),
+            "an ordinary SSH host's choices must be well-formed JSON"
+        );
+
+        github_token(&store, "gh").await;
+        assert!(
+            store
+                .save_host_credentials(host, github_choice("gh"))
+                .await
+                .unwrap()
+        );
+        store
+            .conn
+            .lock()
+            .execute_batch("PRAGMA user_version = 107;")
+            .unwrap();
+        drop(store);
+        let store = HelmStore::open(&path).await.unwrap();
+        assert_eq!(store.schema_version, SCHEMA_VERSION);
+        let stored = store.host_credentials().await.unwrap();
+        assert_eq!(
+            stored
+                .get(&host)
+                .and_then(|choices| choices.github_token_credential.clone()),
+            Some("gh".to_string()),
+            "replaying the step keeps the stored choices"
+        );
+        assert_eq!(schema_objects(&store.conn.lock()), fresh_schema);
+    }
+
+    /// Spec: adopting a new identity clears an ordinary SSH host's credential
+    /// choices and drops the three state-file stamps (`claude_environment`,
+    /// `codex_environment`, `github`) from its credential delivery record in
+    /// the adoption's own transaction, leaving a record of only those as
+    /// `{}`. An environment host loses the same three stamps but keeps its
+    /// legacy `claude`/`codex` settings stamps, its `home` and its first-run
+    /// seed flag. A NULL record stays NULL, and a host that is not adopted
+    /// keeps its choices and its record byte for byte.
+    ///
+    /// Why it matters (R-NQMYN): the choices judged one install, and the
+    /// state-file stamps describe files written to it. Kept across an
+    /// adoption, the first would hand the successor tokens the user never
+    /// chose for it, and the second would make delivery believe the new
+    /// install already has files it never received. The other fields
+    /// describe the login's home, not the install: dropping the `claude`
+    /// legacy stamp would make delivery skip cleaning a Farhelm-written
+    /// `~/.claude/settings.json` on an environment host forever.
+    #[farhelm_testtrace::test]
+    async fn adoption_clears_host_credential_choices_and_delivery_records() {
+        let (_dir, store) = fresh_store().await;
+        let adopted = host_with_identity(&store, "adopt@credentials", "old-identity").await;
+        let bystander = host_with_identity(&store, "keep@credentials", "kept-identity").await;
+        let sandbox = store
+            .register_tensorlake_host(sandbox_registration("adopted"))
+            .await
+            .unwrap();
+        store
+            .conn
+            .lock()
+            .execute(
+                "UPDATE hosts SET host_identity = 'sandbox-old' WHERE id = ?1",
+                [sandbox],
+            )
+            .unwrap();
+        github_token(&store, "gh").await;
+        for host in [adopted, bystander] {
+            assert!(
+                store
+                    .save_host_credentials(host, github_choice("gh"))
+                    .await
+                    .unwrap()
+            );
+        }
+        let record = |host: HostId| -> Option<String> {
+            store
+                .conn
+                .lock()
+                .query_row(
+                    "SELECT tensorlake_credential_delivery FROM hosts WHERE id = ?1",
+                    [host],
+                    |row| row.get(0),
+                )
+                .unwrap()
+        };
+        let never_delivered = host_with_identity(&store, "fresh@credentials", "fresh-old").await;
+        let state_files_only = serde_json::json!({
+            "claude_environment": "Cleared",
+            "codex_environment": "Cleared",
+            "github": { "Token": { "name": "gh", "revision": 1, "incarnation": "i" } },
+        });
+        let environment_record = serde_json::json!({
+            "home": "/home/sandbox",
+            "claude": "Cleared",
+            "claude_environment": "Cleared",
+            "claude_onboarding_seeded": true,
+            "codex": "Cleared",
+            "codex_environment": "Cleared",
+            "github": "Absent",
+        });
+        for (host, seeded) in [
+            (adopted, &state_files_only),
+            (bystander, &state_files_only),
+            (sandbox, &environment_record),
+        ] {
+            store
+                .conn
+                .lock()
+                .execute(
+                    "UPDATE hosts SET tensorlake_credential_delivery = ?2 WHERE id = ?1",
+                    rusqlite::params![host, seeded.to_string()],
+                )
+                .unwrap();
+            assert!(record(host).is_some(), "premise: host {host} has a record");
+        }
+        let bystander_before = record(bystander);
+        assert_eq!(record(never_delivered), None, "premise: no record");
+
+        store
+            .adopt_identity(
+                adopted,
+                &dialed_as(&store, adopted).await,
+                "old-identity",
+                "new-identity",
+            )
+            .await
+            .unwrap();
+        store
+            .adopt_identity(
+                sandbox,
+                &dialed_as(&store, sandbox).await,
+                "sandbox-old",
+                "sandbox-new",
+            )
+            .await
+            .unwrap();
+        store
+            .adopt_identity(
+                never_delivered,
+                &dialed_as(&store, never_delivered).await,
+                "fresh-old",
+                "fresh-new",
+            )
+            .await
+            .unwrap();
+
+        let choices = store.host_credentials().await.unwrap();
+        assert!(
+            !choices.contains_key(&adopted),
+            "the adopted host chose nothing"
+        );
+        assert!(
+            choices.contains_key(&bystander),
+            "another host keeps its choices"
+        );
+        let decoded = |host: HostId| -> serde_json::Value {
+            serde_json::from_str(&record(host).expect("the record is kept")).unwrap()
+        };
+        assert_eq!(decoded(adopted), serde_json::json!({}));
+        assert_eq!(
+            decoded(sandbox),
+            serde_json::json!({
+                "home": "/home/sandbox",
+                "claude": "Cleared",
+                "claude_onboarding_seeded": true,
+                "codex": "Cleared",
+            }),
+            "only the state-file stamps go; the login's home facts stay"
+        );
+        assert_eq!(record(never_delivered), None);
+        assert_eq!(record(bystander), bystander_before);
+    }
+
+    /// Why it matters: `json_remove` raises on malformed JSON, so before the
+    /// `json_valid` guard in [`FORGET_STATE_FILE_STAMPS_SQL`] one corrupt
+    /// delivery record made identity adoption fail outright, leaving a host
+    /// that answers with a new install unable to adopt it. Specified:
+    /// adopting a host whose delivery record is not valid JSON succeeds, the
+    /// new identity is stored, and the record ends NULL (unknown, so the next
+    /// delivery pass resends both state files).
+    #[farhelm_testtrace::test]
+    async fn adoption_drops_a_malformed_delivery_record_instead_of_failing() {
+        let (_dir, store) = fresh_store().await;
+        let host = host_with_identity(&store, "corrupt@credentials", "old-identity").await;
+        store
+            .conn
+            .lock()
+            .execute(
+                "UPDATE hosts SET tensorlake_credential_delivery = '{\"github\": ' WHERE id = ?1",
+                [host],
+            )
+            .unwrap();
+        let record = || -> (Option<String>, Option<String>) {
+            store
+                .conn
+                .lock()
+                .query_row(
+                    "SELECT tensorlake_credential_delivery, host_identity FROM hosts WHERE id = ?1",
+                    [host],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap()
+        };
+        assert_eq!(
+            record().0.as_deref(),
+            Some("{\"github\": "),
+            "premise: the record is stored malformed"
+        );
+
+        store
+            .adopt_identity(
+                host,
+                &dialed_as(&store, host).await,
+                "old-identity",
+                "new-identity",
+            )
+            .await
+            .expect("a corrupt delivery record must not block adoption");
+
+        assert_eq!(record(), (None, Some("new-identity".into())));
     }
 
     /// The persisted freeze is what a restarted helm reads to keep a host waiting (R-K0SBY), so

@@ -32,6 +32,15 @@ pub struct Credential {
     pub revision: u64,
     /// Recipe names, rather than secret values or host configuration.
     pub used_by: Vec<String>,
+    /// Display names (alias, else destination) of the ordinary SSH hosts whose
+    /// own credential choices name this entry. Environment hosts never appear
+    /// here: they use credentials through their recipe, which `used_by` names.
+    ///
+    /// Host names are untrusted text a client must render as such. Defaults
+    /// to empty so the shape stays readable from a helm that predates host
+    /// credentials; the GUI and helm ship together, so nothing older sends it.
+    #[serde(default)]
+    pub used_by_hosts: Vec<String>,
 }
 
 /// Create one fixed identity. No Debug implementation: the request is secret.
@@ -84,6 +93,40 @@ pub fn check_secret(kind: CredentialKind, secret: &str) -> Result<(), &'static s
             crate::tensorlake::recipes::check_token(secret)
         }
     }
+}
+
+/// Refuse a credential selection the helm will not store, whoever makes it.
+///
+/// One check for every consumer that selects named credentials (a recipe's
+/// definition and an ordinary SSH host's own choices), so the two cannot
+/// drift apart: each agent's API endpoint needs a well-formed base URL and, if
+/// it names a token, a well-formed catalog name; a GitHub token selection
+/// needs a well-formed catalog name. Whether the named entries exist and have
+/// the right kind is the helm's transactional check, not this one.
+///
+/// Messages are fixed apart from the agent's name, so a refusal never echoes
+/// a submitted URL or name. The order (Claude Code, Codex, GitHub) is the one
+/// `check_recipe` used before this check was shared, so a recipe save still
+/// reports the first problem in that order.
+pub fn check_credential_selections(
+    claude: Option<&crate::recipes::EndpointSave>,
+    codex: Option<&crate::recipes::EndpointSave>,
+    github_token_credential: Option<&str>,
+) -> Result<(), String> {
+    for (agent, endpoint) in [("Claude Code", claude), ("Codex", codex)] {
+        let Some(endpoint) = endpoint else { continue };
+        crate::recipes::check_base_url(&endpoint.base_url)
+            .map_err(|reason| format!("{agent}: {reason}"))?;
+        if let Some(name) = endpoint.token_credential.as_deref() {
+            crate::recipes::check_recipe_name(name)
+                .map_err(|_| format!("{agent}: select a valid endpoint credential name"))?;
+        }
+    }
+    if let Some(name) = github_token_credential {
+        crate::recipes::check_recipe_name(name)
+            .map_err(|_| "select a valid GitHub credential name".to_string())?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

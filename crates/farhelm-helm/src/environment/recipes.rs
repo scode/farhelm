@@ -204,7 +204,13 @@ impl Recipe {
 /// Parse the URL with the server's full parser after the shared structural
 /// check. The selected credential name survives a URL change deliberately:
 /// the editor selects an identity, not an unseen token-preservation action.
-fn resolve_endpoint(save: Option<EndpointSave>) -> Result<Option<StoredEndpoint>, &'static str> {
+///
+/// Shared by recipe saves and ordinary SSH host credential saves
+/// (`crate::credentials::StoredHostCredentials::saved`), so both store an
+/// endpoint only after the same parse.
+pub(crate) fn resolve_endpoint(
+    save: Option<EndpointSave>,
+) -> Result<Option<StoredEndpoint>, &'static str> {
     let Some(save) = save else {
         return Ok(None);
     };

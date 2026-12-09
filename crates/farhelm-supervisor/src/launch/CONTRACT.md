@@ -94,8 +94,8 @@ the environment a launch hands the agent, and checkout preparation in the sessio
   contract.
 - R-ANBTV: Goose, Pi and OMP reporter controls ride in `LaunchSpec.env`, set on the agent process alone; a legacy
   session gets them as an `env NAME=value` argv prefix.
-- R-ZVWEX: The supervisor injects Claude recipe credentials from its private state file on every spawn, terminal tabs
-  and Restart included.
+- R-ZVWEX: The supervisor injects Farhelm-managed launch credentials (Claude and Codex API endpoints, chosen by a recipe
+  or an ordinary SSH host) from its private state file on every spawn, terminal tabs and Restart included.
 - R-SQYV8: The supervisor reads one agent-credentials snapshot per host-terminal agent or tab spawn; Restart uses the
   agent path.
 - R-FXQYA: A missing credentials snapshot leaves the composed environment unchanged; a malformed one refuses the spawn
@@ -341,9 +341,9 @@ process alone, not on the login shell or other processes. A legacy session (one 
 enforced_by: test:crates/farhelm-supervisor/src/launch.rs::a_launchs_own_environment_reaches_only_the_agent_and_wins,
 test:crates/farhelm-supervisor/src/service/core.rs::goose_injection_is_exact_for_fresh_and_resumed_launches, review
 
-### R-ZVWEX: Claude recipe credentials on every spawn
+### R-ZVWEX: Managed launch credentials on every spawn
 
-This holds for supervisors from protocol 85 on.
+This holds for supervisors from protocol 85 on, for each credential the file format they read carries (R-WPGZ2).
 
 enforced_by: review
 

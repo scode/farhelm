@@ -5755,6 +5755,8 @@ mod tests {
             incarnation: 1,
             trash_epoch: 0,
             wake_outcome: None,
+            credentials: None,
+            credential_warning: None,
         }
     }
 

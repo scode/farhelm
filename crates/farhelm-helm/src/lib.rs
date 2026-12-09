@@ -482,7 +482,10 @@ impl AppState {
     ///
     /// `tensorlake` is built by the caller, before the manager: the manager's
     /// actors ask it about Tensorlake hosts' sandboxes from their first
-    /// attempt, so both must hold the same service.
+    /// attempt, so both must hold the same service. The same holds for the
+    /// credential delivery service the manager was given: a manager holding
+    /// none, or any other instance than provisioning's, is refused with an
+    /// error.
     fn new(
         manager: Arc<manager::ConnectionManager>,
         store: store::HelmStore,
@@ -497,6 +500,21 @@ impl AppState {
             state_dir,
             sources,
         )?;
+        // There must be one credential delivery service per helm: an ordinary
+        // SSH host's connection registers in the manager's, while saves and
+        // catalog replacements push through provisioning's (the routes reach
+        // it through `provisioning` and `tensorlake`). Two instances would
+        // silently deliver nothing on save, and a manager with none would
+        // never register an ordinary SSH host's connection, so a composition
+        // that hands the manager a different one or none is a wiring bug
+        // refused here, at startup. Only tests build managers without one,
+        // and they assemble state through `with_provisioning` or not at all.
+        anyhow::ensure!(
+            manager
+                .credential_delivery()
+                .is_some_and(|delivery| Arc::ptr_eq(delivery, &provisioning.credential_delivery())),
+            "the connection manager must share provisioning's credential delivery service"
+        );
         Ok(AppState {
             podman,
             tensorlake,
@@ -507,6 +525,12 @@ impl AppState {
     /// Assemble state with an injected provisioning service. The ordinary
     /// constructor owns production wiring; this seam lets provisioning tests
     /// keep every path and external action isolated.
+    ///
+    /// Tests that swap in their own provisioning service here leave the
+    /// manager holding the harness's original credential delivery service, so
+    /// an ordinary SSH host's saved credentials would not reach it through the
+    /// swapped service. That is fine for tests about environments and
+    /// provisioning; the single-instance check lives in [`Self::new`].
     fn with_provisioning(
         manager: Arc<manager::ConnectionManager>,
         store: store::HelmStore,
@@ -745,6 +769,14 @@ fn api_router(state: Arc<AppState>) -> Router {
         .route(
             "/api/hosts/{id}/local-links-without-asking",
             axum::routing::post(hosts::set_local_links_without_asking),
+        )
+        // An ordinary SSH host's own credential choices. Owned like the other
+        // host settings: a committed save is delivered even if its caller leaves.
+        .route(
+            "/api/hosts/{id}/credentials",
+            axum::routing::put(hosts::put_host_credentials).layer(
+                axum::extract::DefaultBodyLimit::max(hosts::CREDENTIALS_BODY_LIMIT),
+            ),
         )
         .route("/api/approvals", get(approvals::list_approvals))
         .route(
@@ -1540,6 +1572,9 @@ async fn serve_with_ready(
             ..manager::Cadence::default()
         },
         providers,
+        // The same instance the providers above hold and `AppState` keeps
+        // through `sources`: leases and pushes must meet in one service.
+        Some(Arc::clone(&sources.delivery)),
     )
     .await?;
 
@@ -1677,7 +1712,8 @@ fn error_kind(e: &anyhow::Error) -> ErrorKind {
             store::HostStoreError::InvalidDestination(_)
             | store::HostStoreError::InvalidRemoteFarhelm(_)
             | store::HostStoreError::InvalidRemoteStateDir(_)
-            | store::HostStoreError::InvalidAlias(_) => ErrorKind::InvalidRequest,
+            | store::HostStoreError::InvalidAlias(_)
+            | store::HostStoreError::InvalidCredentials(_) => ErrorKind::InvalidRequest,
             store::HostStoreError::DuplicateDestination(_)
             | store::HostStoreError::AliasTaken(_)
             | store::HostStoreError::AlreadyAdded(_)
@@ -1685,6 +1721,7 @@ fn error_kind(e: &anyhow::Error) -> ErrorKind {
             | store::HostStoreError::DestinationManaged
             | store::HostStoreError::SshModeChanged(_)
             | store::HostStoreError::SshModeManaged
+            | store::HostStoreError::CredentialsManaged
             | store::HostStoreError::TensorlakeSetupRequired(_)
             | store::HostStoreError::SandboxNotDeleted(_)
             | store::HostStoreError::IdentityMismatch { .. }

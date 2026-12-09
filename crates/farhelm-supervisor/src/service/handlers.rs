@@ -3196,12 +3196,16 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
         | ControlMsg::TcpRelayAck { .. }
         | ControlMsg::CloseTcpRelay { .. }
         | ControlMsg::StatFile { .. }
+        | ControlMsg::SyncCredentialFile { .. }
         | ControlMsg::BeginDownload { .. }
         | ControlMsg::DownloadAck { .. }
         | ControlMsg::AbortDownload { .. }
         | ControlMsg::TcpRelayStarted { .. }
         | ControlMsg::TcpRelayEnded { .. }
         | ControlMsg::BrowserForwardingSet { .. }
+        | ControlMsg::CredentialFileSynced { .. }
+        | ControlMsg::CredentialFileBehind { .. }
+        | ControlMsg::CredentialFileReplaced { .. }
         | ControlMsg::FileStat { .. }
         | ControlMsg::DownloadStarted { .. }
         | ControlMsg::DownloadEnded { .. }
@@ -11137,6 +11141,18 @@ mod tests {
                     }
                     if name == "BeginAcceptedTcpRelay" {
                         assert!(matches!(host.reply(2).await, ControlMsg::TcpRelayStarted { channel: 2, .. }));
+                    }
+                    // The representative must reach the credential file
+                    // handler, not the unexpected-message arm, which answers
+                    // nothing. This fixture's connection declares no helm, so
+                    // the handler's own refusal for that is the proof (R-4FXJF).
+                    if name == "SyncCredentialFile" {
+                        assert_eq!(host.reply(2).await, ControlMsg::Error {
+                            create_unaccepted: false,
+                            req_id: 2,
+                            kind: ErrorKind::Unauthorized,
+                            message: "credential files are accepted only on a helm's host connection".into(),
+                        });
                     }
                     if name == "RejectTcpTunnel" {
                         let mut byte = [0];

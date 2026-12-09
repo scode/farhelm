@@ -234,6 +234,98 @@ async fn token_bounds_and_revision_overflow_leave_the_value_unchanged() {
     assert_eq!(raw_secret(&store).await, FIRST);
 }
 
+/// Why it matters: R-KYHFQ promises that a stored host choice that does not
+/// decode shows as nothing selected. The reference query reads every host's
+/// choices with `json_extract`, which raises on malformed JSON, so one
+/// hand-edited row used to fail the whole catalog listing and every credential
+/// deletion, on every host, until someone found and fixed the row.
+///
+/// Specified: with one ordinary SSH host whose `credentials_json` is malformed
+/// (planted with CHECK enforcement off, as a hand edit would be) and another
+/// that selects GitHub token `work`, the catalog lists `work` as used by the
+/// valid host alone, an unused credential can still be deleted, and `work`
+/// is still refused as in use.
+#[farhelm_testtrace::test]
+async fn a_malformed_host_choice_names_nothing_and_blocks_no_catalog_operation() {
+    let (_dir, store) = store().await;
+    store
+        .create_credential(create(CredentialKind::GithubToken, FIRST))
+        .await
+        .unwrap();
+    store
+        .create_credential(CreateCredential {
+            name: "spare".into(),
+            kind: CredentialKind::GithubToken,
+            secret: SECOND.into(),
+        })
+        .await
+        .unwrap();
+    let valid = store
+        .add_ssh_host("valid@hosts.example", None, None)
+        .await
+        .unwrap();
+    let malformed = store
+        .add_ssh_host("malformed@hosts.example", None, None)
+        .await
+        .unwrap();
+    assert!(
+        store
+            .save_host_credentials(
+                valid,
+                StoredHostCredentials {
+                    github_token_credential: Some("work".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap()
+    );
+    let planted = store
+        .conn()
+        .call("plant malformed host choices", move |conn| {
+            // The CHECK refuses malformed JSON; turned off only for this
+            // write, so later writes in the test are checked again.
+            conn.pragma_update(None, "ignore_check_constraints", true)?;
+            let written = conn.execute(
+                "UPDATE hosts SET credentials_json = '{\"github_token_credential\": \"work\"' \
+                 WHERE id = ?1",
+                [malformed],
+            );
+            conn.pragma_update(None, "ignore_check_constraints", false)?;
+            Ok((
+                written?,
+                conn.query_row(
+                    "SELECT json_valid(credentials_json) FROM hosts WHERE id = ?1",
+                    [malformed],
+                    |row| row.get::<_, bool>(0),
+                )?,
+            ))
+        })
+        .await
+        .unwrap();
+    assert_eq!(planted, (1, false), "premise: the planted row is malformed");
+
+    let listed = store.credentials().await.unwrap();
+    let work = listed.iter().find(|row| row.name == "work").unwrap();
+    assert_eq!(work.used_by_hosts, ["valid@hosts.example"]);
+    assert!(
+        listed
+            .iter()
+            .find(|row| row.name == "spare")
+            .unwrap()
+            .used_by_hosts
+            .is_empty()
+    );
+    assert!(matches!(
+        store.delete_credential("spare".into()).await,
+        Ok(())
+    ));
+    assert!(matches!(
+        store.delete_credential("work".into()).await,
+        Err(Refusal::InUse)
+    ));
+}
+
 /// Upgrade a real schema-74-shaped database, then reopen the new catalog. This
 /// also pins idempotence for the version-rewind migration fixtures elsewhere.
 #[farhelm_testtrace::test]
@@ -646,7 +738,8 @@ async fn routes_never_return_secrets_and_refuse_identity_changes() {
             "name",
             "revision",
             "updated_at",
-            "used_by"
+            "used_by",
+            "used_by_hosts"
         ]
         .into_iter()
         .collect()

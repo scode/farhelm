@@ -131,7 +131,9 @@ checkouts-trash part.
 
 - R-V4HG8: Repository input is a GitHub owner/repository pair with a fixed grammar (no URL, branch or shell fragment);
   identity is lowercase (grammar in detail).
-- R-TJCEE: The clone uses the constructed HTTPS GitHub URL with the target user's ordinary credentials.
+- R-TJCEE: The clone uses the constructed HTTPS GitHub URL with the target user's ordinary Git credentials; a
+  Farhelm-managed GitHub token reaches it only as `GH_TOKEN` (R-865TB), on environment recipe hosts through the gh
+  helper R-2DMB9 configures.
 - R-V7A8S: On the ordinary clone path, the clone stage refreshes a per-host repository cache under the supervisor's
   state directory, then clones from GitHub using it; caches unused over 30 days go at startup.
 - R-BH3YR: Concurrent checkouts of the same repository take turns on the cache.
@@ -628,7 +630,9 @@ test:crates/farhelm-proto/src/github_checkout.rs::refused_identifiers_yield_no_u
 
 ### R-TJCEE: The clone URL and credentials
 
-The URL is built from the validated pair, and Farhelm manages no credentials for it.
+The URL is built from the validated pair; Farhelm adds no credentials to the URL or Git's configuration, and a
+Farhelm-managed GitHub token reaches the clone only as `GH_TOKEN` (R-865TB). On an environment recipe host that token
+reaches Git through the gh credential helper R-2DMB9 configures, which holds no credential itself.
 
 enforced_by: test:crates/farhelm-proto/src/github_checkout.rs::valid_identifier_is_lowercased_and_yields_clone_url,
 review

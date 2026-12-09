@@ -1425,6 +1425,8 @@ mod tests {
             let conn = Connection::open(&path).unwrap();
             conn.execute_batch(
                 "CREATE TABLE migration_sentinel (host_id INTEGER REFERENCES hosts(id) ON DELETE CASCADE, payload TEXT);
+                 -- Schema 108's host credential CHECK names environment_provider.
+                 ALTER TABLE hosts DROP COLUMN credentials_json;
                  DROP INDEX hosts_place_host;
                  ALTER TABLE hosts DROP COLUMN environment_provider;
                  ALTER TABLE hosts DROP COLUMN place_host;

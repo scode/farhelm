@@ -27,7 +27,7 @@ Muse and Pi trust switches too.
 - R-AFG7P: Codex trust markers `{codex:trusted-cwd}` and `{codex:untrusted-cwd}` are filled wherever one is a whole
   argument of a command launch's start or resume command.
 
-**Credentials on recipe hosts**
+**Credentials**
 
 - R-V0VJX: Codex API endpoint supplies Farhelm's provider (ID `farhelm`) whenever Farhelm starts or resumes a Codex
   session, including Restart and opening a saved conversation by ID.
@@ -133,7 +133,7 @@ enforced_by: review
 
 ### R-V0VJX: Farhelm's Codex provider
 
-This applies when a recipe selects Codex API endpoint.
+This applies when a recipe or ordinary SSH host selects Codex API endpoint.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/host_creates.rs::codex_recipe_endpoint_follows_start_and_resume_without_serializing_the_bearer,

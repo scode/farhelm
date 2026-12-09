@@ -1,26 +1,66 @@
-//! Per-host credential convergence on the ordinary provisioning transport.
+//! Per-host credential convergence for every host whose credentials Farhelm
+//! manages.
+//!
+//! Two kinds of host take part, and [`CredentialSource`] (decided per host
+//! kind by [`crate::store::HostKind::credential_source`]) says which one a
+//! row is. An environment host's selections come from its recipe and are
+//! installed over the ordinary provisioning transport, together with Claude's
+//! first-run seed, retirement of legacy vendor settings and gh's git helper.
+//! An ordinary SSH host's selections are its own (`hosts.credentials_json`)
+//! and reach it as Farhelm's two private state files over its already-open
+//! supervisor connection ([`ControlMsg::SyncCredentialFile`]), which needs no
+//! second SSH session; nothing outside the supervisor's state directory is
+//! touched there. Both go through one pipeline ([`CredentialDelivery::apply`])
+//! with the same per-host serialization, counted leases, durable stamps
+//! (`hosts.tensorlake_credential_delivery`) and warnings; only the
+//! [`DeliveryTransport`] a pass resolves differs.
 //!
 //! A connection registers before reading credentials and keeps its lease until
 //! it ends. Replacement therefore includes a hook that has read an old value
 //! but has not published Connected yet. Only nonsecret bindings are retained;
-//! pending recipe edits wait for the next setup or connection.
+//! pending recipe edits wait for the next setup or connection. An ordinary SSH
+//! host's own choices are different: a save makes them the connection's
+//! snapshot before it releases the host write lock
+//! ([`CredentialDelivery::record_saved_choices`]) and then delivers them at
+//! once ([`CredentialDelivery::push_host`]), so a replacement selects such a
+//! host by the choices it holds now; its push still re-reads them under the
+//! host's lock before delivering ([`CredentialDelivery::push_one`]).
+//!
+//! The stamps are this helm's record of what it put in the supervisor's
+//! state directory, and only hold while this helm is the one writing there.
+//! A connection that took the supervisor over from another helm is settled
+//! first ([`CredentialDelivery::settle_take_over`], R-VFXDK).
+//!
+//! Over a supervisor connection the supervisor takes none of these files
+//! from a connection once a helm connection it admitted later has sent one
+//! (R-4FXJF), so a request the helm gave up on, left on an older
+//! connection, can never undo a newer one. A pass answered Replaced reports
+//! nothing while a newer lease is live, whose pass delivers; otherwise the
+//! failure is reported (R-0FYHC). Every request also carries this helm's
+//! order for the host's slot ([`DeliveryOrders`]), and the supervisor tells
+//! a helm whose orders are behind (a new owner's) where to resume.
+//!
+//! [`ControlMsg::SyncCredentialFile`]: farhelm_proto::ControlMsg::SyncCredentialFile
 
 use super::backend::{COMMAND_TIMEOUT, ExpectedSettings, ProvisioningBackend};
 use super::plan::{DirectorySpec, ProvisioningTarget};
+use crate::client::{CredentialFileSync, SupervisorClient};
 use crate::feed::FleetEvents;
-use crate::store::{HelmStore, HostId, HostRow};
+use crate::store::{CredentialSource, HelmStore, HostId, HostRow};
 use crate::tensorlake::recipes::{ResolvedEndpoint, StoredEndpoint, StoredRecipe};
 use farhelm_common::recipe_credentials::{self, RecipeCredentials};
 use farhelm_proto::credentials::DeliveryFailure;
+use farhelm_proto::{CredentialFileSlot, SecretText};
 use futures_util::{StreamExt, stream};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{OwnedMutexGuard, watch};
-use tokio::time::{Instant, timeout_at};
+use tokio::time::{Instant, timeout, timeout_at};
+use tracing::warn;
 
 /// Bound concurrent SSH work without restarting the save's shared deadline for
 /// hosts waiting for a slot. Provisioning uses the same four-host work budget.
@@ -28,9 +68,10 @@ const PUSH_CONCURRENCY: usize = 4;
 const STORAGE: &str = "could not read or record the host's credential delivery state";
 const TIMED_OUT: &str = "credential delivery did not finish within the SSH timeout";
 
-/// The reason a replacement's reply gives a host still being delivered to
-/// when the reply was due (see [`CredentialDelivery::push`]). It says where
-/// the late outcome shows, as the other bounded routes' timeout replies do.
+/// The reason a replacement's or host save's reply gives a host still being
+/// delivered to when the reply was due (see [`CredentialDelivery::push`] and
+/// [`CredentialDelivery::push_host`]). It says where the late outcome shows,
+/// as the other bounded routes' timeout replies do.
 fn still_delivering() -> String {
     format!(
         "the host did not answer within {} seconds; delivery is still being carried out, and \
@@ -39,8 +80,161 @@ fn still_delivering() -> String {
     )
 }
 
+/// Delivery's own per-source answers. The enum lives with the host kinds
+/// that decide it ([`crate::store::CredentialSource`]); what each source
+/// means for SQL guards and failure wording is delivery's business, so it
+/// stays here, next to [`DeliveryTransport`].
+impl CredentialSource {
+    /// The condition every statement here adds to its `id` and `entry_uuid`
+    /// guard, so a record or selection is read and written only while the row
+    /// is still the kind of host this delivery was started for. A row that
+    /// changed kind (it cannot today) or was replaced reads as gone.
+    fn row_guard(self) -> &'static str {
+        match self {
+            Self::Recipe => "tensorlake_sandbox IS NOT NULL",
+            Self::Host => crate::store::ORDINARY_SSH_ROW_SQL,
+        }
+    }
+
+    /// Whose selection a catalog lookup failure names: an environment's
+    /// recipe, or the ordinary host's own choices.
+    fn owner(self) -> &'static str {
+        match self {
+            Self::Recipe => "the recipe's",
+            Self::Host => "the host's",
+        }
+    }
+
+    /// The source of `row`, or the fixed refusal for a host Farhelm manages no
+    /// credentials for (the local host, which no caller delivers to).
+    fn of(row: &HostRow) -> Result<Self, String> {
+        row.kind
+            .credential_source()
+            .ok_or_else(|| "this host has no managed credentials".to_owned())
+    }
+}
+
+/// How one delivery pass reaches its host. Resolved under the host lock at the
+/// start of each pass, so a pass always uses the route or connection current
+/// at that moment rather than one captured earlier.
+enum DeliveryTransport {
+    /// Commands over the same route supervisor dialing resolves
+    /// ([`crate::access`]): environment hosts, which also need the steps that
+    /// read or edit vendor-owned files.
+    Provisioning(ProvisioningTarget),
+    /// The client of the ordinary SSH host's live connection, carried by its
+    /// lease. Only Farhelm's two state files are written, by the supervisor
+    /// itself, into its own state directory.
+    Supervisor {
+        /// The carrying lease's key in [`Live::supervisors`]: what tells
+        /// whether a newer lease has arrived since this pass resolved its
+        /// route ([`Entry::has_newer_route`]).
+        lease: u64,
+        client: Arc<SupervisorClient>,
+    },
+}
+
+/// Why one step of a delivery pass stopped, as the steps hand it up to
+/// [`CredentialDelivery::apply`].
+#[derive(Debug)]
+enum StepError {
+    /// A failure in fixed wording, reported as the pass's failure.
+    Failed(String),
+    /// The supervisor answered [`CredentialFileSync::Replaced`]: a helm
+    /// connection it admitted after the one this pass delivers on has sent it
+    /// a credential file since, so it takes none from this one (R-4FXJF).
+    /// `failed` is the slot's fixed failure wording. Whether the pass reports
+    /// it depends on whether a newer lease is live (R-0FYHC), which only
+    /// [`CredentialDelivery::apply`] can tell.
+    Replaced { failed: String },
+}
+
+impl From<String> for StepError {
+    fn from(reason: String) -> Self {
+        Self::Failed(reason)
+    }
+}
+
+impl From<&str> for StepError {
+    fn from(reason: &str) -> Self {
+        Self::Failed(reason.to_owned())
+    }
+}
+
+impl DeliveryTransport {
+    /// The provisioning target, for the steps that only environment hosts
+    /// take: Claude's first-run seed, legacy settings retirement and gh's git
+    /// helper. `None` over the supervisor connection, where Farhelm never
+    /// touches `~/.claude*`, `~/.codex` or `~/.gitconfig` (they belong to the
+    /// user of an ordinary host).
+    fn provisioning(&self) -> Option<&ProvisioningTarget> {
+        match self {
+            Self::Provisioning(target) => Some(target),
+            Self::Supervisor { .. } => None,
+        }
+    }
+
+    /// Whether a changed slot's stamps are durably made unknown before its
+    /// request goes out ([`CredentialDelivery::forget_before_send`]).
+    ///
+    /// Over the supervisor connection the helm can give up on a request (the
+    /// pass deadline, or the lease ending) that the supervisor may still apply
+    /// (R-4FXJF). Had the slot kept its earlier stamp, a later save back to
+    /// that value would compare equal and send nothing, leaving the abandoned
+    /// content (a withdrawn token, say) on the host.
+    ///
+    /// Not over provisioning, where two steps read the old stamps after the
+    /// send and would change behaviour: a GitHub stamp that is not a token
+    /// reruns gh's git helper setup, and Setup's launch-environment step skips
+    /// a host whose Codex launch stamp is known. Whether an abandoned
+    /// provisioning command can still complete remotely is not handled here.
+    fn forgets_before_send(&self) -> bool {
+        match self {
+            Self::Provisioning(_) => false,
+            Self::Supervisor { .. } => true,
+        }
+    }
+}
+
+/// The fixed wording of one state file's delivery failures. Fixed so a
+/// transport or supervisor diagnostic can never carry the content into a
+/// warning.
+struct FileWording {
+    /// Prefix of the provisioning transport's temporary file, beside the file.
+    temporary: &'static str,
+    prepare: &'static str,
+    install: &'static str,
+    remove: &'static str,
+}
+
+impl FileWording {
+    fn of(slot: CredentialFileSlot) -> Self {
+        match slot {
+            CredentialFileSlot::AgentCredentials => Self {
+                temporary: ".agent-credentials.farhelm-tmp-",
+                prepare: "could not prepare the managed launch credentials directory",
+                install: "could not install the managed launch credentials",
+                remove: "could not remove the managed launch credentials",
+            },
+            CredentialFileSlot::GithubToken => Self {
+                temporary: ".github-token.farhelm-tmp-",
+                prepare: "could not prepare the GitHub token directory",
+                install: "could not install the GitHub token",
+                remove: "could not remove the managed GitHub token",
+            },
+        }
+    }
+}
+
 /// An active connection's choices, rather than a copy of the whole recipe.
-#[derive(Clone, Deserialize)]
+///
+/// `Deserialize` is for a recipe's `spec_json`, which this decodes directly,
+/// keeping only the selection fields. An ordinary SSH host's
+/// `hosts.credentials_json` is decoded by its own schema,
+/// [`crate::credentials::StoredHostCredentials`], and converted (`From`), so
+/// that column has one owner. A host that selects nothing is the all-`None`
+/// default.
+#[derive(Clone, Default, Deserialize)]
 pub(crate) struct Bindings {
     claude: Option<StoredEndpoint>,
     codex: Option<StoredEndpoint>,
@@ -50,6 +244,21 @@ pub(crate) struct Bindings {
 #[cfg(test)]
 #[path = "credential_delivery_tests.rs"]
 mod tests;
+
+impl From<crate::credentials::StoredHostCredentials> for Bindings {
+    fn from(stored: crate::credentials::StoredHostCredentials) -> Self {
+        let crate::credentials::StoredHostCredentials {
+            claude,
+            codex,
+            github_token_credential,
+        } = stored;
+        Self {
+            claude,
+            codex,
+            github_token_credential,
+        }
+    }
+}
 
 impl Bindings {
     /// Setup's confirmed recipe stays frozen, while its named values stay live.
@@ -107,9 +316,12 @@ enum EndpointStamp {
     },
 }
 
-/// A successful token stamp also attests that gh's helper was configured.
-/// A missing gh leaves this unknown/previous, so the next named event retries
-/// setup while the already-installed token remains available to new children.
+/// What the GitHub token slot last delivered. On an environment host a token
+/// stamp also attests that gh's git helper was configured; a missing gh leaves
+/// the stamp unknown/previous, so the next named event retries setup while the
+/// already-installed token remains available to new children. On an ordinary
+/// SSH host a token stamp means only that the token file was installed: its
+/// Git configuration is the user's, and no helper step runs there.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 enum GithubStamp {
     Absent,
@@ -122,6 +334,9 @@ enum GithubStamp {
 
 /// Only successful slots are durable. Outer None is unknown, so a partial
 /// failure retries unfinished work without forgetting another slot's success.
+/// Over the supervisor connection a changed slot is made unknown before its
+/// request goes out ([`CredentialDelivery::forget_before_send`]), so a stamp
+/// there never outlives an abandoned attempt to replace its file.
 ///
 /// Decoding ignores unknown fields, so a record that still carries the
 /// `codex_auth` stamp of a removed Codex login reads fine; schema 107 drops
@@ -143,6 +358,25 @@ struct Record {
     codex: Option<EndpointStamp>,
     codex_environment: Option<EndpointStamp>,
     github: Option<GithubStamp>,
+}
+
+impl Record {
+    /// Make the stamps that describe `slot`'s file unknown, returning whether
+    /// any was known. The launch credentials file carries both agents' launch
+    /// stamps; the GitHub token file its own. The legacy settings stamps, the
+    /// home and the seed flag describe the login's home, not the file, and
+    /// stay.
+    fn forget_slot(&mut self, slot: CredentialFileSlot) -> bool {
+        match slot {
+            CredentialFileSlot::AgentCredentials => {
+                let known = self.claude_environment.is_some() || self.codex_environment.is_some();
+                self.claude_environment = None;
+                self.codex_environment = None;
+                known
+            }
+            CredentialFileSlot::GithubToken => self.github.take().is_some(),
+        }
+    }
 }
 
 /// Keep each warning with its agent. A lookup failure holds the whole launch credentials file,
@@ -294,10 +528,53 @@ struct GithubSlot {
 /// accidentally reuse a cached value or mistake a warning for durable state.
 #[derive(Default)]
 struct Live {
+    /// The selection snapshot a replacement selects hosts by (R-VWMFB), with
+    /// the row it was read for. `None` until the current lifetime's first
+    /// pass has read its selections.
     binding: Option<(HostRow, Bindings)>,
+    /// How many host credential saves have set `binding`
+    /// ([`CredentialDelivery::record_saved_choices`]). A pass notes it before
+    /// reading the store and caches what it read only if it is unchanged
+    /// afterwards ([`CredentialDelivery::read_and_cache`]): otherwise a save
+    /// committed while the read was in flight has already cached choices at
+    /// least as new, and the read may predate its commit.
+    saves: u64,
     warning: Option<String>,
     /// A timed-out older operation cannot replace a newer attempt's warning.
     attempt: u64,
+    /// An ordinary SSH host's live supervisor connections, keyed by the
+    /// sequence number of the lease that carries each: the row as it was
+    /// dialed and the connection's client. The newest entry
+    /// ([`Self::supervisor`]) is the host's only delivery route.
+    ///
+    /// Kept per lease rather than as one slot because old and new leases
+    /// overlap during a reconnect, and either can end first. With one slot,
+    /// a newer connection that ended while an older one was still live left
+    /// its dead client as the route until the older lease ended too. Each
+    /// lease removes its own entry in the same critical section that ends it,
+    /// and forgetting the host removes them all, so no delivery can pick up a
+    /// client whose connection is over. Always empty for an environment host,
+    /// whose route is resolved per pass instead.
+    supervisors: BTreeMap<u64, (HostRow, Arc<SupervisorClient>)>,
+    /// The sequence number the next lease takes. Per entry, so it only has to
+    /// order the leases of one host identity.
+    next_lease: u64,
+}
+
+impl Live {
+    /// The delivery route of an ordinary SSH host: the client of its newest
+    /// live lease that carries one, or `None` when no connection is live.
+    fn supervisor(&self) -> Option<&(HostRow, Arc<SupervisorClient>)> {
+        self.supervisors.last_key_value().map(|(_, route)| route)
+    }
+
+    /// Whether the cached selection snapshot uses credential `name`: what
+    /// decides whether a replacement of `name` looks at this host (R-VWMFB).
+    fn binding_uses(&self, name: &str) -> bool {
+        self.binding
+            .as_ref()
+            .is_some_and(|(_, binding)| binding.uses(name))
+    }
 }
 
 /// One serialization boundary shared by every connection incarnation. Counted
@@ -336,6 +613,18 @@ impl Entry {
         }
     }
 
+    /// Whether a lease newer than `lease` is live and carries a supervisor
+    /// client: the route a later pass takes, and one whose own pass will
+    /// deliver the host's slots whose stamps are unknown.
+    fn has_newer_route(&self, lease: u64) -> bool {
+        self.live
+            .lock()
+            .unwrap()
+            .supervisors
+            .last_key_value()
+            .is_some_and(|(&newest, _)| newest > lease)
+    }
+
     /// Warning ordering is local to attempts, independent of durable records.
     fn begin(&self) -> u64 {
         let mut live = self.live.lock().unwrap();
@@ -345,14 +634,16 @@ impl Entry {
     /// Check a queued candidate again before superseding any warning. A new
     /// connection may have cleared its selections while this host waited for a
     /// push slot; only that connection can report its still-unknown delivery.
+    ///
+    /// The attempt is taken here, before the pass waits for the host's lock,
+    /// so attempts keep the lock's first-come order (as every other pass
+    /// takes them). Taking one stops every older pass from publishing its
+    /// warning ([`Self::warning`]), which is why only a host whose snapshot
+    /// uses `name` takes one: a replacement unrelated to the host must not
+    /// silence a connect or save pass still running there (R-MWEF5).
     fn begin_push(&self, name: &str, generation: u64) -> Option<u64> {
         let mut live = self.live.lock().unwrap();
-        if !self.active.borrow().is_current(generation)
-            || !live
-                .binding
-                .as_ref()
-                .is_some_and(|(_, binding)| binding.uses(name))
-        {
+        if !self.active.borrow().is_current(generation) || !live.binding_uses(name) {
             return None;
         }
         Some(Self::next_attempt(&mut live))
@@ -379,19 +670,164 @@ impl Entry {
     }
 }
 
-/// Owned by the actor through acquisition, Connected publication and serving.
-/// Dropping it synchronously cancels pushes before their next backend poll.
-pub(crate) struct ConnectionLease(Arc<Entry>);
+/// The floor under a host slot's delivery orders besides the issued ones:
+/// the wall clock, in microseconds since the Unix epoch. A function so that
+/// tests can stand in a clock that is behind or stuck; production always
+/// uses [`wall_clock_micros`].
+type OrderClock = Arc<dyn Fn() -> u64 + Send + Sync>;
 
-impl Drop for ConnectionLease {
-    fn drop(&mut self) {
-        self.0
-            .active
-            .send_modify(|state| state.count = state.count.saturating_sub(1));
+/// The wall clock in microseconds since the Unix epoch, 0 before it and
+/// `u64::MAX` past what a u64 holds (neither happens on a sane clock; both
+/// only make the counter in [`DeliveryOrders`] carry the order).
+fn wall_clock_micros() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| {
+            u64::try_from(since.as_micros()).unwrap_or(u64::MAX)
+        })
+}
+
+/// The order this helm gives each credential file delivery it sends over a
+/// supervisor connection (`SyncCredentialFile::order`), per host and slot.
+///
+/// The supervisor takes none of these files from a connection once a helm
+/// connection admitted after it has sent one, and applies the rest only when
+/// their order is above the last one tried on that slot (R-4FXJF). The first
+/// rule is what keeps a request this helm gave up on, left on an older
+/// connection, from undoing a newer one after a reconnect, a restart of this
+/// helm, a removed and re-added host or a take-over. The orders order this
+/// helm's requests on one connection, so they must grow in the order it sends
+/// them: every delivery takes its order and is sent under the host's delivery
+/// lock ([`Entry::serial`], R-MPQRS), the one exception being a local host's
+/// take-over removals ([`CredentialDelivery::settle_take_over`]), which all
+/// carry the same content.
+///
+/// Each order is the greater of the last one issued plus one and the clock
+/// ([`OrderClock`]), and the issued orders live in memory only. The supervisor
+/// keeps its slots' tried orders across connections, so whoever delivers on a
+/// new connection can start below them: a new owner after a take-over, or this
+/// helm after a restart whose clock stepped back. The supervisor then answers
+/// Behind with its order, which [`Self::raise`] records so the resend goes out
+/// above it ([`CredentialDelivery::sync_over_connection`]); seeding from the
+/// clock makes that resend rare.
+///
+/// Orders never wrap. When the next order would pass `u64::MAX`, or a Behind
+/// names `u64::MAX`, there is no order left above the supervisor's: the
+/// delivery fails the way a refused one does and nothing is raised. A
+/// supervisor can still use up its own host's orders for a slot: a Behind
+/// naming `u64::MAX - 1` is accepted, the supervisor tries the resend at
+/// `u64::MAX`, and every later delivery to that host's slot fails, reported,
+/// until both sides reset: the supervisor keeps that slot's tried order at
+/// `u64::MAX` until it restarts, and this helm's orders reset only when it
+/// restarts or [`Self::forget`] drops the host's orders (R-0FYHC). Resetting
+/// this helm alone is not enough: the supervisor still answers Behind with
+/// `u64::MAX`.
+/// Orders are per host, so no other host's deliveries are affected
+/// (R-KT45S).
+///
+/// A host's entry goes when the host is removed or adopts another identity
+/// ([`Self::forget`], R-GNCXH). That is safe because a pass begun under the
+/// replaced [`Entry`] can only be sending on a connection that ended or that a
+/// newer one replaces before anything is delivered again: the next delivery
+/// goes out on a connection admitted later, whose first request fences the
+/// old one out, and a stale request that lands before it is overwritten by
+/// it (resent above the slot's order if answered Behind).
+struct DeliveryOrders {
+    clock: OrderClock,
+    issued: Mutex<HashMap<HostId, SlotOrders>>,
+}
+
+/// The last order issued for each of one host's two slots; 0 before any.
+#[derive(Default)]
+struct SlotOrders {
+    agent_credentials: u64,
+    github_token: u64,
+}
+
+impl SlotOrders {
+    fn slot(&mut self, slot: CredentialFileSlot) -> &mut u64 {
+        match slot {
+            CredentialFileSlot::AgentCredentials => &mut self.agent_credentials,
+            CredentialFileSlot::GithubToken => &mut self.github_token,
+        }
     }
 }
 
-/// Shared by setup and the Tensorlake connect hook, with no manager dependency.
+impl DeliveryOrders {
+    fn new(clock: OrderClock) -> Self {
+        Self {
+            clock,
+            issued: Mutex::default(),
+        }
+    }
+
+    /// The order for the next delivery to `host`'s `slot`: above every order
+    /// issued there before, and at least the clock. Never 0, which the
+    /// supervisor refuses. `None`, with nothing issued, when the last order
+    /// was `u64::MAX`.
+    fn next(&self, host: HostId, slot: CredentialFileSlot) -> Option<u64> {
+        // Read before the lock: the clock is not this map's to wait on.
+        let now = (self.clock)();
+        let mut issued = self.issued.lock().unwrap();
+        let last = issued.entry(host).or_default().slot(slot);
+        *last = last.checked_add(1)?.max(now);
+        Some(*last)
+    }
+
+    /// Record that the supervisor's last tried order on `host`'s `slot` is
+    /// `tried` (a Behind answer's), so the next order issued there is above
+    /// it. `false`, with nothing recorded, when `tried` is `u64::MAX`: no
+    /// order is above it.
+    fn raise(&self, host: HostId, slot: CredentialFileSlot, tried: u64) -> bool {
+        if tried == u64::MAX {
+            return false;
+        }
+        let mut issued = self.issued.lock().unwrap();
+        let last = issued.entry(host).or_default().slot(slot);
+        *last = (*last).max(tried);
+        true
+    }
+
+    /// Drop `host`'s orders, so its next delivery starts from the clock again.
+    fn forget(&self, host: HostId) {
+        self.issued.lock().unwrap().remove(&host);
+    }
+}
+
+/// Owned by the actor through acquisition, Connected publication and serving.
+/// Dropping it synchronously cancels pushes before their next backend poll
+/// when it is the last one. Dropping it also withdraws the supervisor client
+/// it carried, if any, so an ordinary SSH host's deliveries fall back to the
+/// newest connection still live, or have no route until the next one.
+pub(crate) struct ConnectionLease {
+    entry: Arc<Entry>,
+    /// This lease's key in [`Live::supervisors`].
+    sequence: u64,
+}
+
+impl Drop for ConnectionLease {
+    fn drop(&mut self) {
+        // Live before the lease state, the order `register` takes them in, so
+        // a pass reading the route under the live lock sees this lease's
+        // client and count go together. A poisoned lock is taken anyway:
+        // panicking again inside Drop would abort the process.
+        let mut live = self
+            .entry
+            .live
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        live.supervisors.remove(&self.sequence);
+        self.entry.active.send_modify(|state| {
+            state.count = state.count.saturating_sub(1);
+        });
+    }
+}
+
+/// Shared by setup, the environment providers' connect hooks and the
+/// connection manager's hook for ordinary SSH hosts, with no manager
+/// dependency. A helm has exactly one: the manager, the providers and the
+/// routes all hold the instance [`super::ProductionProvisioning`] built, since
+/// a lease registered in one instance is invisible to a push through another.
 /// Detached settings-only test services deliberately have no remote backend.
 pub(crate) struct CredentialDelivery {
     store: HelmStore,
@@ -399,6 +835,8 @@ pub(crate) struct CredentialDelivery {
     backend: Option<Arc<dyn ProvisioningBackend>>,
     entries: Mutex<HashMap<HostId, Arc<Entry>>>,
     budget: Duration,
+    /// The order of each delivery sent over a supervisor connection.
+    orders: DeliveryOrders,
 }
 
 impl CredentialDelivery {
@@ -426,6 +864,7 @@ impl CredentialDelivery {
             backend: Some(backend),
             entries: Mutex::default(),
             budget: COMMAND_TIMEOUT,
+            orders: DeliveryOrders::new(Arc::new(wall_clock_micros)),
         })
     }
 
@@ -438,6 +877,7 @@ impl CredentialDelivery {
             backend: None,
             entries: Mutex::default(),
             budget: COMMAND_TIMEOUT,
+            orders: DeliveryOrders::new(Arc::new(wall_clock_micros)),
         })
     }
 
@@ -469,8 +909,21 @@ impl CredentialDelivery {
     /// Registration precedes every await in the connect hook. Clearing a prior
     /// connection's binding here prevents it authorizing a new connection's push.
     pub(crate) fn enter(&self, row: &HostRow) -> ConnectionLease {
+        self.register(row, None)
+    }
+
+    /// [`Self::enter`], also recording an ordinary SSH host's connection as
+    /// its delivery route when `supervisor` is given. The client is added in
+    /// the same critical section as the count, so a push that sees this lease
+    /// also sees its client; being the newest lease, it is the route until it
+    /// ends or a newer connection registers.
+    fn register(
+        &self,
+        row: &HostRow,
+        supervisor: Option<Arc<SupervisorClient>>,
+    ) -> ConnectionLease {
         let entry = self.entry(row);
-        {
+        let sequence = {
             let mut live = entry.live.lock().unwrap();
             entry.active.send_modify(|state| {
                 if state.count == 0 {
@@ -482,8 +935,152 @@ impl CredentialDelivery {
                 }
                 state.count += 1;
             });
+            let sequence = live.next_lease;
+            live.next_lease = sequence.checked_add(1).expect("lease sequence exhausted");
+            if let Some(client) = supervisor {
+                live.supervisors.insert(sequence, (row.clone(), client));
+            }
+            sequence
+        };
+        ConnectionLease { entry, sequence }
+    }
+
+    /// The connected hook for an ordinary SSH host: register the connection,
+    /// with its client as the host's delivery route, then converge the host's
+    /// files over it. Returns the lease for the actor to hold through serving,
+    /// or `None` for a host this hook does not serve (the local host has no
+    /// managed credentials; environment hosts are served by their provider's
+    /// own hook, which uses [`Self::enter`] and [`Self::connect`]).
+    ///
+    /// Every connected ordinary SSH host holds a lease, even one with nothing
+    /// to deliver, so a later save or catalog replacement reaches it at once.
+    /// Registration comes first, which closes the race with a concurrent
+    /// save: a save committed before the pass reads the choices is seen by
+    /// it, and one committed after finds this lease and pushes
+    /// ([`Self::push_host`]).
+    ///
+    /// The pass runs on every connect, including for a host that selects
+    /// nothing and has no delivery record. A NULL record means only that this
+    /// helm has never reconciled the host, not that its supervisor holds no
+    /// files: the state directory may still hold `agent-credentials` and
+    /// `github-token` from an earlier entry for the same machine (removing a
+    /// host leaves its supervisor untouched, R-NJ35R, so a re-added host
+    /// starts with a fresh row) or from another helm. The first pass with
+    /// nothing selected removes both and stamps them, so later connects of
+    /// an unconfigured host compare stamps and send nothing.
+    pub(crate) async fn connect_supervisor(
+        &self,
+        row: &HostRow,
+        client: Arc<SupervisorClient>,
+        events: &FleetEvents,
+    ) -> Option<ConnectionLease> {
+        match row.kind.credential_source()? {
+            CredentialSource::Host => {}
+            CredentialSource::Recipe => return None,
         }
-        ConnectionLease(entry)
+        let lease = self.register(row, Some(client));
+        self.connect(row, events).await;
+        Some(lease)
+    }
+
+    /// Make a take-over connection's credential files this helm's again
+    /// (R-VFXDK): forget a managed host's state-file stamps
+    /// ([`Self::forget_delivered_files`]), or remove both files over `client`
+    /// on the local host. The connection manager calls this before the
+    /// connection's delivery pass, and again on its next connection if this
+    /// call is cancelled.
+    ///
+    /// Best effort and bounded by one delivery pass's command timeout, as
+    /// R-VFXDK requires; a failure is logged with fixed text and never fails
+    /// the connection. An expiry after the stamp write was handed to the
+    /// store does not stop it: the write keeps the serialization lock until it
+    /// lands, so the pass that follows still waits for it.
+    pub(crate) async fn settle_take_over(&self, row: &HostRow, client: &SupervisorClient) {
+        // Exhaustive on purpose: whether a host's files are forgotten or
+        // removed follows from whether Farhelm manages its credentials, and a
+        // new answer there needs its own decision here.
+        match row.kind.credential_source() {
+            Some(CredentialSource::Host | CredentialSource::Recipe) => {
+                let reset = timeout(self.budget, self.forget_delivered_files(row)).await;
+                if !matches!(reset, Ok(Ok(()))) {
+                    warn!(
+                        host = row.id,
+                        timed_out = reset.is_err(),
+                        "could not reset this host's credential delivery record after taking it \
+                         over; credential files another helm left may stay until the next change"
+                    );
+                }
+            }
+            None => {
+                // Both removals share one deadline, so the step as a whole
+                // stays within one command timeout. They run side by side
+                // rather than one after the other: the files are independent,
+                // and a supervisor that never answers the first must not use
+                // up the time the second needed to be tried at all.
+                //
+                // They are not sent under the host's delivery lock, unlike
+                // every other delivery ([`DeliveryOrders`]): nothing else
+                // delivers to the local host, and two settlements of it
+                // overlapping can only interleave removals, so a removal
+                // answered Behind is resent and the outcome is the same.
+                let deadline = Instant::now() + self.budget;
+                let remove = |slot| async move {
+                    let failed = FileWording::of(slot).remove;
+                    let sent = self.sync_over_connection(row.id, client, slot, None, failed);
+                    (slot, timeout_at(deadline, sent).await)
+                };
+                let (agent, github) = tokio::join!(
+                    remove(CredentialFileSlot::AgentCredentials),
+                    remove(CredentialFileSlot::GithubToken),
+                );
+                for (slot, removed) in [agent, github] {
+                    if !matches!(removed, Ok(Ok(()))) {
+                        warn!(
+                            host = row.id,
+                            ?slot,
+                            timed_out = removed.is_err(),
+                            "could not remove a credential file another helm may have \
+                             delivered before this helm took the host over"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Forget what this helm recorded as delivered into `row`'s supervisor
+    /// state directory, so the next pass sends both files again whatever its
+    /// stamps said. The take-over step for a host with managed credentials
+    /// ([`Self::settle_take_over`]): another helm may have written or removed
+    /// the files meanwhile, so this helm's record no longer describes them.
+    ///
+    /// Clears the same three stamps identity adoption does
+    /// ([`crate::store::FORGET_STATE_FILE_STAMPS_SQL`]) and keeps the rest of
+    /// the record. Runs under the host's serialization lock, held until the
+    /// write finishes as [`Self::write_record`] holds it, so a pass already
+    /// running cannot write its older stamps back over the cleared ones. A
+    /// row that is gone or no longer this kind changes nothing and is not an
+    /// error; a host with no managed credentials is refused with fixed text.
+    async fn forget_delivered_files(&self, row: &HostRow) -> Result<(), String> {
+        let source = CredentialSource::of(row)?;
+        let entry = self.entry(row);
+        let guard = Arc::clone(&entry.serial).lock_owned().await;
+        let (id, identity) = (row.id, row.entry_uuid.clone());
+        let sql = format!(
+            "UPDATE hosts SET tensorlake_credential_delivery = {} \
+             WHERE id = ?1 AND entry_uuid = ?2 AND {}",
+            crate::store::FORGET_STATE_FILE_STAMPS_SQL,
+            source.row_guard()
+        );
+        self.store
+            .conn()
+            .call("forget delivered credential files", move |conn| {
+                let _guard = guard;
+                conn.execute(&sql, params![id, identity])?;
+                Ok(())
+            })
+            .await
+            .map_err(|_| STORAGE.into())
     }
 
     /// Host presentation is independent of routability: a usable supervisor
@@ -498,10 +1095,86 @@ impl CredentialDelivery {
 
     /// Host removal bounds retained warning/lock state and cancels any push
     /// still holding the removed entry. Its later lease Drop is harmless.
-    pub(super) fn forget(&self, host: HostId) {
-        if let Some(entry) = self.entries.lock().unwrap().remove(&host) {
+    ///
+    /// Identity adoption calls this too (before it publishes the adoption):
+    /// the adopted install must not show a warning about deliveries to the
+    /// superseded one, nor receive the rest of a push begun for it. The
+    /// removed entry also drops its supervisor client, so nothing can reach
+    /// the old connection through it; the next connection starts a new entry.
+    /// Its selection snapshot goes with it, which keeps an ordinary SSH
+    /// host's snapshot equal to its stored choices across adoption's reset
+    /// of them to none: no replacement selects the host until the next
+    /// connection's pass reads the reset choices. Its delivery orders go too
+    /// ([`DeliveryOrders`] says why that is safe).
+    pub(crate) fn forget(&self, host: HostId) {
+        let removed = self.entries.lock().unwrap().remove(&host);
+        if let Some(entry) = removed {
+            let mut live = entry.live.lock().unwrap();
             entry.active.send_modify(|state| state.count = 0);
+            live.supervisors.clear();
         }
+        self.orders.forget(host);
+    }
+
+    /// Make an ordinary SSH host's just-committed credential choices the
+    /// selection snapshot of its live connection, which is what a later
+    /// replacement selects hosts by (R-VWMFB).
+    ///
+    /// The host credentials route calls this right after its commit, while
+    /// it still holds the host write lock, so between concurrent saves the
+    /// snapshot follows commit order; a delivery pass whose store read was in
+    /// flight meanwhile leaves the snapshot alone ([`Live::saves`]). Without
+    /// this the snapshot would change only when the save's own delivery pass
+    /// re-reads the choices, and that pass can give up first (its deadline
+    /// can pass while it waits for the host's lock): a later replacement
+    /// would then reinstall a token the host stopped selecting, or miss one
+    /// it newly selects. (A pass cancelled because the connection ended
+    /// leaves no stale snapshot behind: the next connection starts without
+    /// one.)
+    ///
+    /// A host with no live connection has nothing to update: its next
+    /// connection's pass reads the stored choices. Identity adoption, the
+    /// other writer of these choices, forgets the entry instead
+    /// ([`Self::forget`]).
+    pub(crate) fn record_saved_choices(
+        &self,
+        host: HostId,
+        choices: crate::credentials::StoredHostCredentials,
+    ) {
+        let Some(entry) = self.entries.lock().unwrap().get(&host).cloned() else {
+            return;
+        };
+        let mut live = entry.live.lock().unwrap();
+        if entry.active.borrow().count == 0 {
+            return;
+        }
+        // The row the newest connection was dialed as, as its own pass
+        // caches it; every ordinary SSH host's lease carries one.
+        let Some((row, _)) = live.supervisor().cloned() else {
+            return;
+        };
+        live.saves = live.saves.wrapping_add(1);
+        live.binding = Some((row, choices.into()));
+    }
+
+    /// Whether `host`'s selection snapshot uses credential `name`, for tests
+    /// outside this module that check what a replacement would select.
+    #[cfg(test)]
+    pub(crate) fn snapshot_uses(&self, host: HostId, name: &str) -> bool {
+        self.entries
+            .lock()
+            .unwrap()
+            .get(&host)
+            .is_some_and(|entry| entry.live.lock().unwrap().binding_uses(name))
+    }
+
+    /// Hold `host`'s delivery serialization lock, for tests outside this
+    /// module that need a delivery pass to wait; `None` when the host has no
+    /// delivery entry.
+    #[cfg(test)]
+    pub(crate) async fn hold_delivery_lock(&self, host: HostId) -> Option<OwnedMutexGuard<()>> {
+        let entry = self.entries.lock().unwrap().get(&host).cloned()?;
+        Some(Arc::clone(&entry.serial).lock_owned().await)
     }
 
     /// Persist preparation's home without rerunning user-manager setup later.
@@ -515,18 +1188,18 @@ impl CredentialDelivery {
     }
 
     /// Delivery failures remain warnings; they never refuse a usable connection.
+    /// A pass that finds no route (an ordinary SSH host whose connection ended
+    /// before the pass resolved it) leaves the host's warning as it was.
     pub(crate) async fn connect(&self, row: &HostRow, events: &FleetEvents) {
         let entry = self.entry(row);
         let attempt = entry.begin();
         let deadline = Instant::now() + self.budget;
         let result = timeout_at(deadline, async {
             let guard = Arc::clone(&entry.serial).lock_owned().await;
-            let bindings = self.read_bindings(row).await;
-            if let Ok(bindings) = &bindings {
-                entry.live.lock().unwrap().binding = Some((row.clone(), bindings.clone()));
-            }
+            let bindings = self.read_and_cache(row, &entry).await;
             self.apply(
                 row,
+                &entry,
                 bindings,
                 None,
                 DeliveryPhase::Connected,
@@ -534,12 +1207,15 @@ impl CredentialDelivery {
                 guard,
             )
             .await
-            .map(|warnings| warnings.message())
-            .map_err(|error| error.message())
         })
-        .await
-        .unwrap_or_else(|_| Err(TIMED_OUT.into()));
-        entry.warning(attempt, result.unwrap_or_else(Some), events);
+        .await;
+        let warning = match result {
+            Ok(Ok(Some(warnings))) => warnings.message(),
+            Ok(Ok(None)) => return,
+            Ok(Err(error)) => Some(error.message()),
+            Err(_) => Some(TIMED_OUT.into()),
+        };
+        entry.warning(attempt, warning, events);
     }
 
     /// Use the confirmed setup choices, after install coordinates are admitted.
@@ -558,6 +1234,7 @@ impl CredentialDelivery {
             let guard = Arc::clone(&entry.serial).lock_owned().await;
             self.apply(
                 row,
+                &entry,
                 Ok(Bindings::from_recipe(recipe)),
                 Some(home.to_path_buf()),
                 DeliveryPhase::Setup,
@@ -565,14 +1242,19 @@ impl CredentialDelivery {
                 guard,
             )
             .await
-            .map_err(|error| error.message())?
-            .message()
-            .map_or(Ok(()), Err)
         })
-        .await
-        .unwrap_or_else(|_| Err(TIMED_OUT.into()));
-        entry.warning(attempt, result.clone().err(), events);
-        result
+        .await;
+        let warning = match result {
+            Ok(Ok(Some(warnings))) => warnings.message(),
+            // Not reached: an environment host's route is resolved per pass,
+            // and failing to resolve it is an error. Only an ordinary SSH
+            // host, which setup never serves, can be without one.
+            Ok(Ok(None)) => return Ok(()),
+            Ok(Err(error)) => Some(error.message()),
+            Err(_) => Some(TIMED_OUT.into()),
+        };
+        entry.warning(attempt, warning.clone(), events);
+        warning.map_or(Ok(()), Err)
     }
 
     /// Deliver a committed replacement to every active connection using it,
@@ -595,6 +1277,12 @@ impl CredentialDelivery {
     /// until it finishes or meets its own deadline, and its outcome lands in the
     /// host's warning, which a later success clears. So a host named in the
     /// returned list may still receive the value.
+    ///
+    /// The candidates are the hosts whose selection snapshot uses `name`
+    /// (R-VWMFB), and the returned list names only hosts whose choices still
+    /// use it when their push runs (R-MBG7X reports those). An ordinary SSH
+    /// host's snapshot is its stored choices ([`Self::record_saved_choices`]),
+    /// re-read by its push before it delivers ([`Self::push_one`]).
     pub(crate) async fn push(
         self: &Arc<Self>,
         name: &str,
@@ -609,15 +1297,8 @@ impl CredentialDelivery {
             .values()
             .filter_map(|entry| {
                 let lease = *entry.active.borrow();
-                (lease.count != 0
-                    && entry
-                        .live
-                        .lock()
-                        .unwrap()
-                        .binding
-                        .as_ref()
-                        .is_some_and(|(_, bindings)| bindings.uses(name)))
-                .then(|| (Arc::clone(entry), lease.generation))
+                (lease.count != 0 && entry.live.lock().unwrap().binding_uses(name))
+                    .then(|| (Arc::clone(entry), lease.generation))
             })
             .collect::<Vec<_>>();
         if candidates.is_empty() {
@@ -693,7 +1374,22 @@ impl CredentialDelivery {
 
     /// One host's share of [`Self::push`], under the push's shared deadline:
     /// the failure to report, or `None` when it was delivered or has nothing
-    /// to report (its lease ended, or its connection stopped using `name`).
+    /// to report.
+    ///
+    /// The host's snapshot used `name` when the push selected it
+    /// ([`Entry::begin_push`]). An environment host delivers that snapshot
+    /// (its recipe edits wait for the next connection, R-VWMFB). An ordinary
+    /// SSH host re-reads its stored choices under its lock and refreshes the
+    /// snapshot first: a save committed while this push waited for the lock
+    /// changed them, and that save's own pass, queued behind this one,
+    /// delivers them. So when they no longer use `name`, this push sends
+    /// nothing and leaves the host's warning to that pass.
+    ///
+    /// Only a pass whose host's choices still use `name` publishes its outcome
+    /// and is reported ([`Self::reported_host`]). A pass that ends touching
+    /// nothing (its lease ended, or it had no route) publishes nothing either,
+    /// so the host's warning stays the last one a pass that reached it
+    /// published.
     async fn push_one(
         &self,
         entry: &Entry,
@@ -704,26 +1400,43 @@ impl CredentialDelivery {
     ) -> Option<DeliveryFailure> {
         let attempt = entry.begin_push(name, generation)?;
         let mut active = entry.active.subscribe();
+        // `None` when the pass touched nothing; otherwise the warning to
+        // publish and the failure to report.
         let result = tokio::select! {
             biased;
             _ = active.wait_for(|state| !state.is_current(generation)) => return None,
             result = timeout_at(deadline, async {
                 let guard = Arc::clone(&entry.serial).lock_owned().await;
-                let binding = entry.live.lock().unwrap().binding.clone();
-                let Some((row, bindings)) = binding.filter(|(_, binding)| binding.uses(name)) else {
-                    return (None, None);
+                let (route, cached) = {
+                    let live = entry.live.lock().unwrap();
+                    (live.supervisor().map(|(row, _)| row.clone()), live.binding.clone())
                 };
+                let (row, bindings) = match route {
+                    // An ordinary SSH host with a live connection: the row
+                    // it was dialed as, and its stored choices read now.
+                    Some(row) => match self.read_and_cache(&row, entry).await {
+                        Ok(fresh) => (row, fresh),
+                        Err(reason) => return Some((Some(reason.clone()), Some(reason))),
+                    },
+                    None => cached?,
+                };
+                if !bindings.uses(name) {
+                    return None;
+                }
                 let uses_claude = bindings.uses_claude(name);
                 let uses_codex = bindings.uses_codex_endpoint(name);
                 let uses_github = bindings.uses_github(name);
                 match self
-                    .apply(&row, Ok(bindings), None, DeliveryPhase::Connected, deadline, guard)
+                    .apply(&row, entry, Ok(bindings), None, DeliveryPhase::Connected, deadline, guard)
                     .await
                 {
-                    Ok(warnings) => {
-                        let failure = warnings.push_failure(uses_claude, uses_codex);
-                        (warnings.message(), failure)
-                    }
+                    // No route: nothing was delivered, so neither a warning
+                    // nor a failure is this pass's to report.
+                    Ok(None) => None,
+                    Ok(Some(warnings)) => Some((
+                        warnings.message(),
+                        warnings.push_failure(uses_claude, uses_codex),
+                    )),
                     Err(error) => {
                         let earlier = error.warnings.push_failure(uses_claude, uses_codex);
                         let blocked = match error.unfinished_from {
@@ -731,21 +1444,121 @@ impl CredentialDelivery {
                             UnfinishedFrom::Github => uses_github,
                         };
                         let failure = if blocked { Some(error.with_warning(earlier)) } else { earlier };
-                        (Some(error.message()), failure)
+                        Some((Some(error.message()), failure))
                     }
                 }
-            }) => result.unwrap_or_else(|_| (Some(TIMED_OUT.into()), Some(TIMED_OUT.into()))),
+            }) => result.unwrap_or_else(|_| Some((Some(TIMED_OUT.into()), Some(TIMED_OUT.into())))),
         };
+        let (warning, failure) = result?;
+        // A pass speaks only for a lifetime whose choices still use `name`;
+        // another reports its own delivery (R-MWEF5).
         let host = Self::reported_host(entry, name, generation)?;
-        let (warning, failure) = result;
         entry.warning(attempt, warning, events);
         failure.map(|reason| DeliveryFailure { host, reason })
     }
 
+    /// Deliver an ordinary SSH host's just-saved choices over its current
+    /// connection, and report by `reply_by` why that failed: `Some` with the
+    /// whole failure (every slot belongs to the save), `None` when it
+    /// succeeded or the host has no connection to deliver over. A host that is
+    /// not connected converges on its next connection, which reads the
+    /// committed choices ([`Self::connect_supervisor`]).
+    ///
+    /// The pass re-reads `hosts.credentials_json` under the host's
+    /// serialization lock rather than taking the choices from its caller. So
+    /// whatever order concurrent saves and a racing connection take the lock
+    /// in, the last pass to run reads the newest committed choices, and an
+    /// older selection is never installed last.
+    ///
+    /// Bounded like [`Self::push`]: the delivery runs on a task of its own
+    /// under the SSH command budget, and if it has not finished by `reply_by`
+    /// the reply says it is still being carried out. It is not cancelled then;
+    /// its outcome lands in the host's warning, which a later success clears.
+    /// The end of the connection's last lease does cancel it.
+    pub(crate) async fn push_host(
+        self: &Arc<Self>,
+        host: HostId,
+        reply_by: Instant,
+        events: &Arc<FleetEvents>,
+    ) -> Option<String> {
+        let (entry, generation) = {
+            let entries = self.entries.lock().unwrap();
+            let entry = entries.get(&host)?;
+            let lease = *entry.active.borrow();
+            (lease.count != 0).then(|| (Arc::clone(entry), lease.generation))?
+        };
+        let deadline = Instant::now() + self.budget;
+        let mut work = {
+            let (this, entry, events) = (Arc::clone(self), Arc::clone(&entry), Arc::clone(events));
+            tokio::spawn(async move {
+                this.push_host_one(&entry, generation, deadline, &events)
+                    .await
+            })
+        };
+        match timeout_at(reply_by, &mut work).await {
+            Ok(Ok(failure)) => failure,
+            // Only a panic or the runtime's shutdown ends the task early. A
+            // panic is re-raised as it would have been inline.
+            Ok(Err(join)) if join.is_panic() => std::panic::resume_unwind(join.into_panic()),
+            Ok(Err(_)) => None,
+            // A connection that ended meanwhile cancelled the delivery and has
+            // nothing to report, as it would had the delivery finished.
+            Err(_) => entry
+                .active
+                .borrow()
+                .is_current(generation)
+                .then(still_delivering),
+        }
+    }
+
+    /// One pass of [`Self::push_host`] under its shared deadline: the failure
+    /// to report, or `None` when it was delivered or the connection ended.
+    /// A connection that ended after this pass checked its lease leaves no
+    /// route; the pass then publishes nothing, so an earlier warning stays.
+    async fn push_host_one(
+        &self,
+        entry: &Entry,
+        generation: u64,
+        deadline: Instant,
+        events: &FleetEvents,
+    ) -> Option<String> {
+        let attempt = {
+            let mut live = entry.live.lock().unwrap();
+            if !entry.active.borrow().is_current(generation) {
+                return None;
+            }
+            Entry::next_attempt(&mut live)
+        };
+        let mut active = entry.active.subscribe();
+        let result = tokio::select! {
+            biased;
+            _ = active.wait_for(|state| !state.is_current(generation)) => return None,
+            result = timeout_at(deadline, async {
+                let guard = Arc::clone(&entry.serial).lock_owned().await;
+                // The row the connection was dialed as; the lease that
+                // carried it may have ended while this waited for the lock.
+                let Some((row, _)) = entry.live.lock().unwrap().supervisor().cloned() else {
+                    return Ok(None);
+                };
+                let bindings = self.read_and_cache(&row, entry).await;
+                self.apply(&row, entry, bindings, None, DeliveryPhase::Connected, deadline, guard)
+                    .await
+            }) => result,
+        };
+        let warning = match result {
+            Ok(Ok(Some(warnings))) => warnings.message(),
+            Ok(Ok(None)) => return None,
+            Ok(Err(error)) => Some(error.message()),
+            Err(_) => Some(TIMED_OUT.into()),
+        };
+        entry.warning(attempt, warning.clone(), events);
+        warning
+    }
+
     /// The name a delivery failure gives its host (its alias, else its
-    /// environment's name). Only the selected lifetime reports this push.
-    /// A successor or a connection with another selection reports its own
-    /// delivery.
+    /// environment's name, else its destination). Only the selected lifetime
+    /// reports this push. A successor or a connection with another selection
+    /// reports its own delivery.
     fn reported_host(entry: &Entry, name: &str, generation: u64) -> Option<String> {
         let live = entry.live.lock().unwrap();
         if !entry.active.borrow().is_current(generation) {
@@ -762,23 +1575,47 @@ impl CredentialDelivery {
                     row.environment_binding()
                         .map(|binding| binding.handle.name().to_owned())
                 })
+                .or_else(|| row.destination.clone())
                 .unwrap_or_else(|| "host".into()),
         )
     }
 
     /// Resolve revisions under the host lock and record each successful file
-    /// before attempting the next. Settled steps avoid further SSH.
+    /// before attempting the next. Settled steps avoid further remote work.
     /// A lookup or legacy cleanup warning can leave launch credentials pending
     /// while the independent GitHub delivery finishes.
+    ///
+    /// The one pipeline for both [`CredentialSource`]s: only the resolved
+    /// [`DeliveryTransport`] differs, and the steps that edit vendor-owned
+    /// files run only over provisioning. An ordinary SSH host whose lease no
+    /// longer carries a client is not connected; the pass then does nothing
+    /// and reports nothing (`Ok(None)`), and its next connection converges it.
+    /// A pass the supervisor answers Replaced ([`StepError::Replaced`])
+    /// stops there. It reports nothing the same way when a newer lease is
+    /// live, even after an earlier slot was delivered and recorded: that
+    /// lease's pass delivers what is left (its stamp is unknown) and speaks
+    /// for the host. Otherwise this is the host's newest connection, which a
+    /// connection that is gone now (or another helm's, after a take-over)
+    /// has fenced out, and nothing else will deliver: the pass fails with the
+    /// slot's wording like any refused delivery (R-0FYHC).
+    ///
+    /// Callers publish no warning for `Ok(None)`: the host's warning still
+    /// describes the last pass that reached it. Publishing `None` there would
+    /// clear an earlier delivery failure although nothing was delivered. Such
+    /// a pass has still taken an attempt number, so an older pass finishing
+    /// after it cannot publish either ([`Entry::warning`]); the warning then
+    /// waits for the next pass that reaches the host.
+    #[allow(clippy::too_many_arguments)]
     async fn apply(
         &self,
         row: &HostRow,
+        entry: &Entry,
         bindings: Result<Bindings, String>,
         home: Option<PathBuf>,
         phase: DeliveryPhase,
         deadline: Instant,
         mut guard: OwnedMutexGuard<()>,
-    ) -> Result<DeliveryWarnings, DeliveryError> {
+    ) -> Result<Option<DeliveryWarnings>, DeliveryError> {
         let mut record = self.read_record(row).await?;
         if let Some(home) = home
             && record.home.as_ref() != Some(&home)
@@ -786,29 +1623,24 @@ impl CredentialDelivery {
             record.home = Some(home);
             guard = self.write_record(row, &record, guard).await?;
         }
-        // Delivery and supervisor dialing must select the same live route.
-        // A container's place destination can change after this lease began.
-        let target = match crate::access::resolve_host_access(&self.store, row.id, &self.places)
-            .await
-            .map_err(|error| error.to_string())?
-        {
-            crate::access::HostAccess::Remote(route) => ProvisioningTarget::remote(route),
-            crate::access::HostAccess::Local => {
-                return Err("environment credentials require a remote route"
-                    .to_owned()
-                    .into());
-            }
+        let Some(transport) = self.transport(row, entry).await? else {
+            return Ok(None);
         };
         // The first-run configuration is independent of recipe credential
         // lookup. Reserve the bulk of the delivery budget for credentials so a
-        // slow settings read cannot consume the entire pass.
+        // slow settings read cannot consume the entire pass. Which hosts are
+        // seeded is R-BEPWX's (hosts made from a recipe); here only a
+        // provisioning target is seeded, and an ordinary SSH host's flag
+        // stays unset because nothing was done.
         let mut claude_onboarding = None;
-        if !record.claude_onboarding_seeded {
+        if !record.claude_onboarding_seeded
+            && let Some(target) = transport.provisioning()
+        {
             let seed_deadline = deadline - (self.budget - self.budget / 3);
             let seed = if Instant::now() < seed_deadline {
                 timeout_at(
                     seed_deadline,
-                    self.seed_claude_onboarding(row, &target, &record),
+                    self.seed_claude_onboarding(row, target, &record),
                 )
                 .await
                 .unwrap_or_else(|_| Err("the settings update timed out".into()))
@@ -835,33 +1667,278 @@ impl CredentialDelivery {
         };
         let bindings = bindings.map_err(delivery_failure)?;
         // Endpoint values are resolved inside the same lease and lock as the snapshot they replace.
-        let claude = self.resolve_endpoint(bindings.claude, "Claude").await;
+        let owner = CredentialSource::of(row).map_err(delivery_failure)?.owner();
+        let claude = self
+            .resolve_endpoint(bindings.claude, "Claude", owner)
+            .await;
         let codex = match phase {
             DeliveryPhase::Setup => None,
-            DeliveryPhase::Connected => Some(self.resolve_endpoint(bindings.codex, "Codex").await),
+            DeliveryPhase::Connected => {
+                Some(self.resolve_endpoint(bindings.codex, "Codex", owner).await)
+            }
         };
-        let (next_guard, mut warnings) = self
-            .apply_agent_environment(row, &target, &mut record, claude, codex, guard)
+        let (next_guard, mut warnings) = match self
+            .apply_agent_environment(row, &transport, &mut record, claude, codex, guard)
             .await
-            .map_err(delivery_failure)?;
+        {
+            Ok(applied) => applied,
+            Err(error) => {
+                return match self.step_failure(entry, &transport, error) {
+                    Some(reason) => Err(delivery_failure(reason)),
+                    None => Ok(None),
+                };
+            }
+        };
         warnings.claude_onboarding = claude_onboarding;
         match self
             .apply_github_token(
                 row,
-                &target,
+                &transport,
                 &mut record,
                 bindings.github_token_credential,
                 next_guard,
             )
             .await
         {
-            Ok(()) => Ok(warnings),
-            Err(reason) => Err(DeliveryError {
-                reason,
-                unfinished_from: UnfinishedFrom::Github,
-                warnings,
-            }),
+            Ok(()) => Ok(Some(warnings)),
+            Err(error) => match self.step_failure(entry, &transport, error) {
+                Some(reason) => Err(DeliveryError {
+                    reason,
+                    unfinished_from: UnfinishedFrom::Github,
+                    warnings,
+                }),
+                None => Ok(None),
+            },
         }
+    }
+
+    /// What a pass that stopped at `error` reports: its reason, or `None`
+    /// when it reports nothing because a lease newer than the one it
+    /// delivered on is live and will deliver for the host
+    /// ([`Self::apply`]). Only a Replaced answer can be left to that lease.
+    fn step_failure(
+        &self,
+        entry: &Entry,
+        transport: &DeliveryTransport,
+        error: StepError,
+    ) -> Option<String> {
+        match (error, transport) {
+            (StepError::Failed(reason), _) => Some(reason),
+            (StepError::Replaced { failed }, DeliveryTransport::Supervisor { lease, .. }) => {
+                (!entry.has_newer_route(*lease)).then_some(failed)
+            }
+            // Only a supervisor connection is answered Replaced; a
+            // provisioning pass never sees one, and reports it plainly.
+            (StepError::Replaced { failed }, DeliveryTransport::Provisioning(_)) => Some(failed),
+        }
+    }
+
+    /// Resolve how this pass reaches `row`, or `None` when an ordinary SSH
+    /// host has no live connection to deliver over.
+    ///
+    /// An environment host's route is resolved afresh, the way supervisor
+    /// dialing resolves it: a container's place destination can change after
+    /// its lease began. An ordinary SSH host's is the client its current
+    /// lease carries.
+    async fn transport(
+        &self,
+        row: &HostRow,
+        entry: &Entry,
+    ) -> Result<Option<DeliveryTransport>, String> {
+        match CredentialSource::of(row)? {
+            CredentialSource::Recipe => {
+                match crate::access::resolve_host_access(&self.store, row.id, &self.places)
+                    .await
+                    .map_err(|error| error.to_string())?
+                {
+                    crate::access::HostAccess::Remote(route) => Ok(Some(
+                        DeliveryTransport::Provisioning(ProvisioningTarget::remote(route)),
+                    )),
+                    crate::access::HostAccess::Local => {
+                        Err("environment credentials require a remote route".to_owned())
+                    }
+                }
+            }
+            CredentialSource::Host => {
+                Ok(entry.live.lock().unwrap().supervisors.last_key_value().map(
+                    |(&lease, (_, client))| DeliveryTransport::Supervisor {
+                        lease,
+                        client: Arc::clone(client),
+                    },
+                ))
+            }
+        }
+    }
+
+    /// Replace (`Some`) or remove (`None`) one of Farhelm's private state files
+    /// on the host, atomically and with mode 0600 either way. `Ok` means the
+    /// file holds this content (or is gone); over the supervisor connection
+    /// that may have taken a resend above another helm's order
+    /// ([`Self::sync_over_connection`]).
+    ///
+    /// Over provisioning the helm installs the file itself in the recorded
+    /// supervisor state directory; over the supervisor connection the
+    /// supervisor writes into its own state directory, so no directory needs
+    /// to be known here. Failures carry fixed wording only; a Replaced answer
+    /// comes back as [`StepError::Replaced`] for the pass to judge.
+    async fn sync_file(
+        &self,
+        row: &HostRow,
+        transport: &DeliveryTransport,
+        slot: CredentialFileSlot,
+        content: Option<&[u8]>,
+    ) -> Result<(), StepError> {
+        let wording = FileWording::of(slot);
+        match transport {
+            DeliveryTransport::Provisioning(target) => {
+                let state_dir = row
+                    .remote_state_dir
+                    .as_deref()
+                    .map(Path::new)
+                    .filter(|path| path.is_absolute())
+                    .ok_or("the host has no absolute supervisor state directory")?;
+                let path = match slot {
+                    CredentialFileSlot::AgentCredentials => {
+                        recipe_credentials::host_file(state_dir)
+                    }
+                    CredentialFileSlot::GithubToken => {
+                        farhelm_common::github_token::host_file(state_dir)
+                    }
+                };
+                let backend = self
+                    .backend
+                    .as_ref()
+                    .ok_or("credential delivery is unavailable")?;
+                if let Some(bytes) = content {
+                    backend
+                        .ensure_directories(
+                            target,
+                            &[DirectorySpec {
+                                path: state_dir.to_path_buf(),
+                                mode: 0o700,
+                                shared: true,
+                            }],
+                        )
+                        .await
+                        .map_err(|error| error.redacted_reason(wording.prepare))?;
+                    let temporary = path.with_file_name(format!(
+                        "{}{}",
+                        wording.temporary,
+                        uuid::Uuid::new_v4()
+                    ));
+                    backend
+                        .install_bytes(target, bytes, &path, &temporary, 0o600)
+                        .await
+                        .map_err(|error| error.redacted_reason(wording.install))?;
+                } else {
+                    backend
+                        .remove_owned_file(target, &path)
+                        .await
+                        .map_err(|error| error.redacted_reason(wording.remove))?;
+                }
+                Ok(())
+            }
+            DeliveryTransport::Supervisor { client, .. } => {
+                let failed = if content.is_some() {
+                    wording.install
+                } else {
+                    wording.remove
+                };
+                // The supervisor refuses oversized or non-text content too;
+                // checking here keeps such content off the wire entirely.
+                let content = content
+                    .map(|bytes| {
+                        if bytes.len() > slot.max_bytes() {
+                            return Err(StepError::from(failed));
+                        }
+                        String::from_utf8(bytes.to_vec())
+                            .map(SecretText)
+                            .map_err(|_| StepError::from(failed))
+                    })
+                    .transpose()?;
+                self.sync_over_connection(row.id, client, slot, content, failed)
+                    .await
+            }
+        }
+    }
+
+    /// Send one state file over `host`'s supervisor connection, ordered after
+    /// every earlier delivery this helm process sent to that slot since the
+    /// host was last removed or adopted another identity (R-0FYHC; the
+    /// supervisor's side is R-4FXJF): `Ok` once the supervisor holds this
+    /// content, or no file for a removal.
+    ///
+    /// A `CredentialFileBehind` answer means the supervisor's last tried
+    /// order on the slot is at least the one sent: another helm took the
+    /// supervisor over and delivered there, or this helm's previous process
+    /// did with a clock that has since stepped back. Neither is a failure the
+    /// user needs to see, so the order is raised above the supervisor's and
+    /// the same content is sent once more. A second Behind, which only a
+    /// delivery from elsewhere landing in between can cause, is an error like
+    /// any other refusal, reported the way a failed push is (R-0FYHC); so is a
+    /// Behind naming `u64::MAX`, or an order that would pass it
+    /// ([`DeliveryOrders`]).
+    ///
+    /// Errors carry `failed`: [`StepError::Replaced`] when the supervisor
+    /// answers Replaced, with nothing resent, and [`StepError::Failed`] for
+    /// everything else. A caller delivering a stamped slot has already made
+    /// the stamp unknown ([`Self::forget_before_send`]), and the resend leaves
+    /// it so until that caller records the outcome. A local host's take-over
+    /// removals have no stamp to forget.
+    async fn sync_over_connection(
+        &self,
+        host: HostId,
+        client: &SupervisorClient,
+        slot: CredentialFileSlot,
+        content: Option<SecretText>,
+        failed: &str,
+    ) -> Result<(), StepError> {
+        // Two tries: the send, and after a Behind one resend above the
+        // supervisor's order. A Behind on the resend is the failure.
+        for _ in 0..2 {
+            let order = self.orders.next(host, slot).ok_or(failed)?;
+            match client
+                .sync_credential_file(slot, order, content.clone())
+                .await
+                .map_err(|_| failed)?
+            {
+                CredentialFileSync::Synced => return Ok(()),
+                CredentialFileSync::Replaced => {
+                    return Err(StepError::Replaced {
+                        failed: failed.to_owned(),
+                    });
+                }
+                CredentialFileSync::Behind { tried } => {
+                    if !self.orders.raise(host, slot, tried) {
+                        break;
+                    }
+                }
+            }
+        }
+        Err(failed.into())
+    }
+
+    /// Durably make `slot`'s stamps unknown before its request is sent, on a
+    /// transport that needs it ([`DeliveryTransport::forgets_before_send`]).
+    ///
+    /// The stamp then says "delivered" only between a request's `Ok` and the
+    /// next change to that slot: a request the helm abandons leaves the slot
+    /// unknown, so the next pass sends the slot again whatever its value
+    /// (R-0FYHC). The write goes through [`Self::write_record`] with the
+    /// host's lock, so it lands before the request can, even if this pass is
+    /// cancelled in between. A slot already unknown costs no write.
+    async fn forget_before_send(
+        &self,
+        row: &HostRow,
+        transport: &DeliveryTransport,
+        record: &mut Record,
+        slot: CredentialFileSlot,
+        guard: OwnedMutexGuard<()>,
+    ) -> Result<OwnedMutexGuard<()>, String> {
+        if transport.forgets_before_send() && record.forget_slot(slot) {
+            return self.write_record(row, record, guard).await;
+        }
+        Ok(guard)
     }
 
     /// Use the login's physical home for the disposable host's inherited trust key.
@@ -895,66 +1972,55 @@ impl CredentialDelivery {
     }
 
     /// Resolve GitHub last so a stale selection here cannot withhold earlier slot deliveries or their stamps.
+    ///
+    /// Which hosts get gh's Git helper configured (`gh auth setup-git`) and
+    /// which get the token file alone is R-2DMB9's; the gh-missing warning
+    /// and retry are R-3241S's. Here only a provisioning target runs the gh
+    /// step, after the token file is synced.
     async fn apply_github_token(
         &self,
         row: &HostRow,
-        target: &ProvisioningTarget,
+        transport: &DeliveryTransport,
         record: &mut Record,
         credential: Option<String>,
         guard: OwnedMutexGuard<()>,
-    ) -> Result<(), String> {
-        let github = self.resolve_github(credential).await?;
+    ) -> Result<(), StepError> {
+        let github = self
+            .resolve_github(credential, CredentialSource::of(row)?.owner())
+            .await?;
         if record.github.as_ref() != Some(&github.stamp) {
-            let state_dir = row
-                .remote_state_dir
-                .as_deref()
-                .map(Path::new)
-                .filter(|path| path.is_absolute())
-                .ok_or("the host has no absolute supervisor state directory")?;
-            let path = farhelm_common::github_token::host_file(state_dir);
-            let backend = self
-                .backend
-                .as_ref()
-                .ok_or("credential delivery is unavailable")?;
-            if let Some(token) = github.token {
-                backend
-                    .ensure_directories(
-                        target,
-                        &[DirectorySpec {
-                            path: state_dir.to_path_buf(),
-                            mode: 0o700,
-                            shared: true,
-                        }],
-                    )
-                    .await
-                    .map_err(|error| {
-                        error.redacted_reason("could not prepare the GitHub token directory")
-                    })?;
-                let temporary = path.with_file_name(format!(
-                    ".github-token.farhelm-tmp-{}",
-                    uuid::Uuid::new_v4()
-                ));
-                backend
-                    .install_bytes(target, token.as_bytes(), &path, &temporary, 0o600)
-                    .await
-                    .map_err(|error| error.redacted_reason("could not install the GitHub token"))?;
-                if !matches!(record.github, Some(GithubStamp::Token { .. })) {
-                    let available = backend.setup_github_git(target).await.map_err(|error| {
-                        error.redacted_reason("could not configure GitHub's git helper")
-                    })?;
-                    if !available {
-                        return Err(
-                            "GitHub CLI (gh) is missing; private clones need gh installed".into(),
-                        );
-                    }
+            let guard = self
+                .forget_before_send(
+                    row,
+                    transport,
+                    record,
+                    CredentialFileSlot::GithubToken,
+                    guard,
+                )
+                .await?;
+            self.sync_file(
+                row,
+                transport,
+                CredentialFileSlot::GithubToken,
+                github.token.as_deref().map(str::as_bytes),
+            )
+            .await?;
+            if github.token.is_some()
+                && !matches!(record.github, Some(GithubStamp::Token { .. }))
+                && let Some(target) = transport.provisioning()
+            {
+                let backend = self
+                    .backend
+                    .as_ref()
+                    .ok_or("credential delivery is unavailable")?;
+                let available = backend.setup_github_git(target).await.map_err(|error| {
+                    error.redacted_reason("could not configure GitHub's git helper")
+                })?;
+                if !available {
+                    return Err(
+                        "GitHub CLI (gh) is missing; private clones need gh installed".into(),
+                    );
                 }
-            } else {
-                backend
-                    .remove_owned_file(target, &path)
-                    .await
-                    .map_err(|error| {
-                        error.redacted_reason("could not remove the managed GitHub token")
-                    })?;
             }
             record.github = Some(github.stamp);
             self.write_record(row, record, guard).await?;
@@ -968,12 +2034,12 @@ impl CredentialDelivery {
     async fn apply_agent_environment(
         &self,
         row: &HostRow,
-        target: &ProvisioningTarget,
+        transport: &DeliveryTransport,
         record: &mut Record,
         claude: Result<Slot, String>,
         codex: Option<Result<Slot, String>>,
         mut guard: OwnedMutexGuard<()>,
-    ) -> Result<(OwnedMutexGuard<()>, DeliveryWarnings), String> {
+    ) -> Result<(OwnedMutexGuard<()>, DeliveryWarnings), StepError> {
         let (claude, codex) = match (claude, codex.transpose()) {
             (Ok(claude), Ok(codex)) => (claude, codex),
             (claude, codex) => {
@@ -1004,7 +2070,7 @@ impl CredentialDelivery {
         let mut bytes = encode_agent_environment(&credentials)?;
         let mut withheld = false;
         let (next_guard, warning) = self
-            .retire_legacy_settings(row, target, record, LegacySettings::Claude, guard)
+            .retire_legacy_settings(row, transport, record, LegacySettings::Claude, guard)
             .await?;
         guard = next_guard;
         if let Some(reason) = warning {
@@ -1017,7 +2083,7 @@ impl CredentialDelivery {
         }
         if codex_stamp.is_some() {
             let (next_guard, warning) = self
-                .retire_legacy_settings(row, target, record, LegacySettings::Codex, guard)
+                .retire_legacy_settings(row, transport, record, LegacySettings::Codex, guard)
                 .await?;
             guard = next_guard;
             if let Some(reason) = warning {
@@ -1034,51 +2100,22 @@ impl CredentialDelivery {
             if withheld {
                 bytes = encode_agent_environment(&credentials)?;
             }
-            let state_dir = row
-                .remote_state_dir
-                .as_deref()
-                .map(Path::new)
-                .filter(|path| path.is_absolute())
-                .ok_or("the host has no absolute supervisor state directory")?;
-            let path = recipe_credentials::host_file(state_dir);
-            let backend = self
-                .backend
-                .as_ref()
-                .ok_or("credential delivery is unavailable")?;
-            if let Some(bytes) = bytes {
-                backend
-                    .ensure_directories(
-                        target,
-                        &[DirectorySpec {
-                            path: state_dir.to_path_buf(),
-                            mode: 0o700,
-                            shared: true,
-                        }],
-                    )
-                    .await
-                    .map_err(|error| {
-                        error.redacted_reason(
-                            "could not prepare the managed launch credentials directory",
-                        )
-                    })?;
-                let temporary = path.with_file_name(format!(
-                    ".agent-credentials.farhelm-tmp-{}",
-                    uuid::Uuid::new_v4()
-                ));
-                backend
-                    .install_bytes(target, &bytes, &path, &temporary, 0o600)
-                    .await
-                    .map_err(|error| {
-                        error.redacted_reason("could not install the managed launch credentials")
-                    })?;
-            } else {
-                backend
-                    .remove_owned_file(target, &path)
-                    .await
-                    .map_err(|error| {
-                        error.redacted_reason("could not remove the managed launch credentials")
-                    })?;
-            }
+            guard = self
+                .forget_before_send(
+                    row,
+                    transport,
+                    record,
+                    CredentialFileSlot::AgentCredentials,
+                    guard,
+                )
+                .await?;
+            self.sync_file(
+                row,
+                transport,
+                CredentialFileSlot::AgentCredentials,
+                bytes.as_deref(),
+            )
+            .await?;
             record.claude_environment = claude_stamp;
             record.codex_environment = codex_stamp;
             guard = self.write_record(row, record, guard).await?;
@@ -1089,10 +2126,13 @@ impl CredentialDelivery {
 
     /// Clear only a settings file for which a prior Farhelm left a stamp. Record each success before attempting the
     /// other file so cancellation or a refusal cannot send a finished migration back through a user's settings.
+    ///
+    /// Over the supervisor connection (an ordinary SSH host) nothing is read or written: only environment delivery
+    /// ever wrote vendor settings, so such a host has none of Farhelm's to retire and its stamp settles at once.
     async fn retire_legacy_settings(
         &self,
         row: &HostRow,
-        target: &ProvisioningTarget,
+        transport: &DeliveryTransport,
         record: &mut Record,
         agent: LegacySettings,
         mut guard: OwnedMutexGuard<()>,
@@ -1108,7 +2148,7 @@ impl CredentialDelivery {
             LegacySettings::Claude => stamp.is_some(),
             LegacySettings::Codex => matches!(stamp, Some(EndpointStamp::Endpoint { .. })),
         };
-        if needs_cleanup {
+        if needs_cleanup && let Some(target) = transport.provisioning() {
             let (name, subdir, file) = match agent {
                 LegacySettings::Claude => ("Claude", ".claude", "settings.json"),
                 LegacySettings::Codex => ("Codex", ".codex", "config.toml"),
@@ -1222,34 +2262,91 @@ impl CredentialDelivery {
         unreachable!("the second attempt always settles the settings merge")
     }
 
-    /// Load only credential selections, without build state or vendor auth.
+    /// [`Self::read_bindings`] for a pass that holds `entry`'s serialization
+    /// lock, caching what it read as the selection snapshot a replacement
+    /// selects hosts by (R-VWMFB).
+    ///
+    /// The cache is left alone when a host credentials save updated it while
+    /// the read was in flight ([`Live::saves`]): the read may predate that
+    /// save's commit, and caching it would undo the save's update, which
+    /// does not wait for this lock. The pass still delivers what it read; the
+    /// save's own pass, queued behind it, then delivers the newer choices.
+    /// A failed read caches nothing either.
+    async fn read_and_cache(&self, row: &HostRow, entry: &Entry) -> Result<Bindings, String> {
+        let saves = entry.live.lock().unwrap().saves;
+        let bindings = self.read_bindings(row).await;
+        if let Ok(bindings) = &bindings {
+            let mut live = entry.live.lock().unwrap();
+            if live.saves == saves {
+                live.binding = Some((row.clone(), bindings.clone()));
+            }
+        }
+        bindings
+    }
+
+    /// Load only credential selections, without build state or vendor auth:
+    /// an environment host's from its recipe, an ordinary SSH host's from its
+    /// own `hosts.credentials_json` (NULL selects nothing). The host read
+    /// carries the row's identity guard, so a replaced host reads as gone.
     async fn read_bindings(&self, row: &HostRow) -> Result<Bindings, String> {
-        let name = row
-            .environment_binding()
-            .ok_or("the host is not an environment")?
-            .handle
-            .recipe()
-            .to_owned();
-        self.store
-            .conn()
-            .call("credential recipe selection", move |conn| {
-                let json: String = conn.query_row(
-                    "SELECT spec_json FROM tensorlake_recipes WHERE name = ?1",
-                    [name],
-                    |row| row.get(0),
-                )?;
-                Ok(serde_json::from_str(&json)?)
-            })
-            .await
-            .map_err(|_| "could not read the host's recipe credential selections".into())
+        match CredentialSource::of(row)? {
+            CredentialSource::Recipe => {
+                let name = row
+                    .environment_binding()
+                    .ok_or("the host is not an environment")?
+                    .handle
+                    .recipe()
+                    .to_owned();
+                self.store
+                    .conn()
+                    .call("credential recipe selection", move |conn| {
+                        let json: String = conn.query_row(
+                            "SELECT spec_json FROM tensorlake_recipes WHERE name = ?1",
+                            [name],
+                            |row| row.get(0),
+                        )?;
+                        Ok(serde_json::from_str(&json)?)
+                    })
+                    .await
+                    .map_err(|_| "could not read the host's recipe credential selections".into())
+            }
+            CredentialSource::Host => {
+                let (id, identity) = (row.id, row.entry_uuid.clone());
+                let sql = format!(
+                    "SELECT credentials_json FROM hosts WHERE id = ?1 AND entry_uuid = ?2 AND {}",
+                    CredentialSource::Host.row_guard()
+                );
+                self.store
+                    .conn()
+                    .call("host credential selection", move |conn| {
+                        let json: Option<Option<String>> = conn
+                            .query_row(&sql, params![id, identity], |row| row.get(0))
+                            .optional()?;
+                        match json {
+                            None => anyhow::bail!("host no longer exists"),
+                            Some(None) => Ok(Bindings::default()),
+                            // Through the column's own schema; a value that
+                            // does not decode is an error here (R-KYHFQ).
+                            Some(Some(json)) => Ok(serde_json::from_str::<
+                                crate::credentials::StoredHostCredentials,
+                            >(&json)?
+                            .into()),
+                        }
+                    })
+                    .await
+                    .map_err(|_| "could not read the host's credential selections".into())
+            }
+        }
     }
 
     /// Each catalog read binds a value to its revision. The shared resolver
     /// already keeps secrets transient; warnings discard storage diagnostics.
+    /// `owner` names whose selection failed ([`CredentialSource::owner`]).
     async fn resolve_endpoint(
         &self,
         endpoint: Option<StoredEndpoint>,
         agent: &str,
+        owner: &str,
     ) -> Result<Slot, String> {
         let Some(endpoint) = endpoint else {
             return Ok(Slot {
@@ -1258,10 +2355,11 @@ impl CredentialDelivery {
             });
         };
         let name = endpoint.token_credential.clone();
-        let resolved =
-            self.store.resolve_endpoint(endpoint).await.map_err(|_| {
-                format!("could not resolve the recipe's {agent} endpoint credential")
-            })?;
+        let resolved = self
+            .store
+            .resolve_endpoint(endpoint)
+            .await
+            .map_err(|_| format!("could not resolve {owner} {agent} endpoint credential"))?;
         let credential = name
             .zip(resolved.revision)
             .zip(resolved.incarnation.clone())
@@ -1277,7 +2375,11 @@ impl CredentialDelivery {
 
     /// Resolve the later GitHub slot only after earlier successful endpoint
     /// writes. Missing retained names remain a warning without undoing them.
-    async fn resolve_github(&self, name: Option<String>) -> Result<GithubSlot, String> {
+    async fn resolve_github(
+        &self,
+        name: Option<String>,
+        owner: &str,
+    ) -> Result<GithubSlot, String> {
         Ok(if let Some(name) = name {
             let lookup = name.clone();
             let (token, revision, incarnation) = self
@@ -1292,7 +2394,7 @@ impl CredentialDelivery {
                     .ok_or_else(|| anyhow::anyhow!("GitHub credential no longer exists"))
                 })
                 .await
-                .map_err(|_| "could not resolve the recipe's GitHub credential")?;
+                .map_err(|_| format!("could not resolve {owner} GitHub credential"))?;
             GithubSlot {
                 token: Some(token),
                 stamp: GithubStamp::Token {
@@ -1312,20 +2414,36 @@ impl CredentialDelivery {
     /// Missing state is unknown, not successful absence. Refuse corrupt state
     /// and stale host identities with fixed text rather than leaking JSON or
     /// accepting a relative home for subsequent remote file operations.
+    ///
+    /// Both kinds of host keep their record in the same column, each guarded
+    /// by its own kind's row condition ([`CredentialSource::row_guard`]).
     async fn read_record(&self, row: &HostRow) -> Result<Record, String> {
         let (id, identity) = (row.id, row.entry_uuid.clone());
-        self.store.conn().call("read credential delivery state", move |conn| {
-            let json: Option<Option<String>> = conn.query_row("SELECT tensorlake_credential_delivery FROM hosts WHERE id = ?1 AND entry_uuid = ?2 AND tensorlake_sandbox IS NOT NULL", params![id, identity], |row| row.get(0)).optional()?;
-            match json {
-                None => anyhow::bail!("host no longer exists"),
-                Some(None) => Ok(Record::default()),
-                Some(Some(json)) => {
-                    let record: Record = serde_json::from_str(&json)?;
-                    anyhow::ensure!(record.home.as_ref().is_none_or(|home| home.is_absolute()), "host home is not absolute");
-                    Ok(record)
-                },
-            }
-        }).await.map_err(|_| STORAGE.into())
+        let sql = format!(
+            "SELECT tensorlake_credential_delivery FROM hosts WHERE id = ?1 AND entry_uuid = ?2 AND {}",
+            CredentialSource::of(row)?.row_guard()
+        );
+        self.store
+            .conn()
+            .call("read credential delivery state", move |conn| {
+                let json: Option<Option<String>> = conn
+                    .query_row(&sql, params![id, identity], |row| row.get(0))
+                    .optional()?;
+                match json {
+                    None => anyhow::bail!("host no longer exists"),
+                    Some(None) => Ok(Record::default()),
+                    Some(Some(json)) => {
+                        let record: Record = serde_json::from_str(&json)?;
+                        anyhow::ensure!(
+                            record.home.as_ref().is_none_or(|home| home.is_absolute()),
+                            "host home is not absolute"
+                        );
+                        Ok(record)
+                    }
+                }
+            })
+            .await
+            .map_err(|_| STORAGE.into())
     }
 
     /// Db::call's blocking closure survives cancellation. Move serialization
@@ -1339,10 +2457,21 @@ impl CredentialDelivery {
     ) -> Result<OwnedMutexGuard<()>, String> {
         let (id, identity) = (row.id, row.entry_uuid.clone());
         let json = serde_json::to_string(record).map_err(|_| STORAGE.to_string())?;
-        self.store.conn().call("record credential delivery", move |conn| {
-            let guard = guard;
-            anyhow::ensure!(conn.execute("UPDATE hosts SET tensorlake_credential_delivery = ?3 WHERE id = ?1 AND entry_uuid = ?2 AND tensorlake_sandbox IS NOT NULL", params![id, identity, json])? == 1, "host no longer exists");
-            Ok(guard)
-        }).await.map_err(|_| STORAGE.into())
+        let sql = format!(
+            "UPDATE hosts SET tensorlake_credential_delivery = ?3 WHERE id = ?1 AND entry_uuid = ?2 AND {}",
+            CredentialSource::of(row)?.row_guard()
+        );
+        self.store
+            .conn()
+            .call("record credential delivery", move |conn| {
+                let guard = guard;
+                anyhow::ensure!(
+                    conn.execute(&sql, params![id, identity, json])? == 1,
+                    "host no longer exists"
+                );
+                Ok(guard)
+            })
+            .await
+            .map_err(|_| STORAGE.into())
     }
 }

@@ -1,8 +1,8 @@
 +++
-summary = "Named write-only credential catalog and per-host credential delivery: immutable name and kind, revisions, recipe references protecting deletion, nonsecret delivery stamps, slot ordering, connect-hook leases deciding which connections a replacement pushes to, secrets never in Debug, argv or logs."
-depends = ["crates/farhelm-common","crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/store","crates/farhelm-proto/src/gui_api"]
-wire_depends = ["crates/farhelm-supervisor"]
-implements = ["environments-credentials","environments-recipes","harness-codex","harness-claude","sessions-restart","tensorlake-hosts"]
+summary = "Named write-only credential catalog and per-host credential delivery: immutable name and kind, revisions, recipe and ordinary SSH host references protecting deletion, host credential saves, nonsecret delivery stamps, slot ordering, connect-hook leases deciding which connections a replacement pushes to, secrets never in Debug, argv or logs."
+depends = ["crates/farhelm-common","crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api"]
+wire_depends = ["crates/farhelm-supervisor","crates/farhelm-supervisor/src/service"]
+implements = ["environments-credentials","environments-recipes","harness-codex","harness-claude","sessions-restart","tensorlake-hosts","hosts-connection","hosts-ui","settings-and-preferences"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/credentials_tests.rs"
@@ -37,15 +37,17 @@ reason = "about 48 consumer rules for the catalog routes, recipe references, rep
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "48 rule summaries come to 8.0 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+reason = "46 rule summaries come to 8.6 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # Credentials: the catalog and delivery
 
-What the GUI, recipes, host setup, the host manager's connect hook and the host feed may rely on from the named
-credential catalog and from per-host credential delivery. The product promises are in the environments-credentials,
-environments-recipes and tensorlake-hosts parts and the harness-claude and harness-codex parts; a rule here that starts
-"Beyond R-..." adds only what this module does past that product rule.
+What the GUI, recipes, host setup, host credential saves, the host manager's connect hook and the host feed may rely on
+from the named credential catalog and from per-host credential delivery. The product promises are in the
+environments-credentials, environments-recipes and tensorlake-hosts parts, the hosts-connection part (adopting a new
+identity clears an ordinary SSH host's delivery state and warnings, R-NQMYN), the hosts-ui part (a delivery warning
+joins the hosts attention list, R-JPHQX) and the harness-claude and harness-codex parts; a rule here that starts "Beyond
+R-..." adds only what this module does past that product rule.
 
 ## Summary
 
@@ -65,51 +67,70 @@ environments-recipes and tensorlake-hosts parts and the harness-claude and harne
   no Debug, and the GUI and UI channel's generic commands omit request bodies from Debug.
 - R-FPK9Y: Tokens are at most 4096 visible ASCII bytes, and credential requests are capped at 512 KiB.
 
-**Recipe references**
+**References from recipes and hosts**
 
-- R-K187S: Credential metadata lists the recipes referring to it, and the same reference query refuses deletion inside
-  the delete's immediate transaction.
-- R-3W8WF: Recipe create and update check each credential's existence and required kind inside their own immediate write
-  transactions; saving a recipe reads credential metadata only.
+- R-K187S: Credential metadata lists the recipes and ordinary SSH hosts referring to it, and the same reference query
+  refuses deletion inside the delete's immediate transaction.
+- R-3W8WF: Recipe create and update, and an ordinary SSH host's credentials save, check each credential's existence and
+  required kind inside their own immediate write transactions; such a save reads credential metadata only.
 
 **Saving a replacement**
 
-- R-KZ4DG: A nonblank credential replacement runs commit and push on the owned-handler task, so an HTTP disconnect
-  cannot abandon delivery after saving.
-- R-VGMBW: A credential replacement waits for delivery at most the helm's host reply bound, counted from its handler's
-  start; being saved already, it is not refused, and hosts still being delivered to are reported as not delivered.
+- R-KZ4DG: A nonblank credential replacement, and an ordinary SSH host's credentials save, run commit and push on the
+  owned-handler task, so an HTTP disconnect cannot abandon delivery after saving.
+- R-VGMBW: A credential replacement or host credentials save waits for delivery at most the helm's host reply bound,
+  counted from its handler's start; being saved already, it is not refused, and hosts still being delivered to are
+  reported as not delivered.
 - R-4TX2C: A replacement's `SavedCredential` reply acknowledges the committed metadata plus fixed per-host failure
   reasons; create returns the metadata directly.
-- R-Y6F9Q: One absolute SSH timeout bounds all candidates, lock waits and remote operations of a replacement push, with
-  four hosts processed concurrently.
+- R-Y6F9Q: One absolute timeout bounds all candidates, lock waits and remote operations (SSH commands or supervisor
+  requests) of a replacement push, with four hosts processed concurrently.
 - R-T15QW: A save reports only failures affecting its selected slots, including an earlier failure that kept a slot from
   running; a save for either entry of the combined launch file reports a failed launch lookup.
 
+**Host credential saves**
+
+- R-M6FBY: `PUT /api/hosts/{id}/credentials` replaces an ordinary SSH host's choices under the host write lock, then
+  delivers after releasing it; a failed delivery is reported beside the saved host and never undoes the save.
+
 **When delivery runs**
 
-- R-HK5RP: Delivery converges at Add, at connection and at credential replacement; Update relies on reconnection to
-  apply recipe changes; failures are nonfatal warnings.
-- R-2VEEA: The production delivery backend and payload are chosen before manager startup, and provisioning and
-  environment providers share one delivery object and backend.
+- R-HK5RP: Delivery converges at Add, at connection (every ordinary SSH host, configured or not; a never-reconciled
+  host's first pass writes or removes both files, removing both when nothing is selected), at credential replacement and
+  at an ordinary SSH host's credentials save; Update relies on reconnection to apply recipe changes; failures are
+  nonfatal warnings.
+- R-VFXDK: A connection made through Take over (or, if it ends before this step finishes, the host's next connection
+  while this helm process runs and the host stays added) drops the host's state-file stamps before its delivery pass, so
+  the pass rewrites or removes both files, or on the local host sends removals of both files; this is best effort and
+  bounded by one command timeout, and a failure or timeout is logged without failing the connection.
+- R-2VEEA: The production delivery backend and payload are chosen before manager startup; provisioning, environment
+  providers and the connection manager share one delivery object, which reaches ordinary SSH hosts over their supervisor
+  connection.
 - R-X6A8E: The copied-state check and install-coordinate admission come before credential delivery.
 - R-69MR9: Setup records the prepared home and reconciles credentials after install coordinates are admitted but before
   releasing the actor hold.
 - R-AY2M8: During host setup, a failed Claude credential lookup is returned to setup, which shows it as a notice on its
   completed credentials step.
 - R-FZTH7: Each host's nonsecret delivery record (`hosts.tensorlake_credential_delivery`) is read and written only by
-  the delivery component.
+  the delivery component, except that identity adoption removes its state-file stamps.
 
 **Connections and replacement pushes**
 
-- R-XVWGW: The connect hook registers a counted lifetime lease before any await or credential read and holds it, with
-  the tunnel lease, through Connected and serving until Suspend or Remove drops both.
+- R-XVWGW: The credential connect hook registers a counted lifetime lease before any await of its own or credential read
+  and holds it, with the tunnel lease, through Connected and serving until Suspend or Remove drops both; every connected
+  ordinary SSH host holds one, and deliveries use the newest live lease's client.
 - R-VWMFB: A replacement pushes to every active lease, hooks not yet Connected included, using the connection's
-  nonsecret selection snapshot; pending recipe edits wait for a later connection.
+  nonsecret selection snapshot; pending recipe edits wait for a later connection. An ordinary SSH host's snapshot is its
+  stored choices, and its push re-reads them, sending nothing if they do not use the credential (accepted gap in
+  detail).
 - R-MWEF5: A hook that has not loaded its binding reads the committed replacement itself or reports its own delivery
   failure; a skipped push does not supersede that warning.
 - R-B4ZQZ: Dropping the final lease cancels in-progress pushes before their next transport poll; a new lifetime gets a
   new generation, so a push on the old one stays cancelled.
-- R-GNCXH: Host removal forgets the host's retained delivery runtime state.
+- R-GNCXH: Host removal and identity adoption forget the host's retained delivery runtime state, warnings included.
+- R-S8F1D: An ordinary SSH host Farhelm no longer reaches (removed; uninstalled, which keeps the data directory; or the
+  old machine after the host's entry adopts another machine's identity) keeps the credential files Farhelm delivered in
+  its supervisor's state directory until a helm connects that supervisor again and reconciles them (accepted).
 
 **Warnings**
 
@@ -125,8 +146,9 @@ environments-recipes and tensorlake-hosts parts and the harness-claude and harne
 
 **GitHub**
 
-- R-GEKT5: Without a previous successful GitHub stamp, delivery runs `gh auth setup-git --force --hostname github.com`;
-  a missing gh is a fixed warning, and a failure leaves the slot unknown or at its previous stamp.
+- R-GEKT5: On an environment host without a previous successful GitHub stamp, delivery runs
+  `gh auth setup-git --force --hostname github.com`; a missing gh is a fixed warning, and a failure leaves the slot
+  unknown or at its previous stamp. Ordinary SSH hosts never run it.
 - R-AE7P0: Selecting None for GitHub edits no Git configuration; there is no helper journal or credential cache.
 
 **Legacy settings cleanup**
@@ -223,32 +245,38 @@ review
 ### R-K187S: References protect deletion
 
 Beyond R-NHFCJ (deleting a credential a recipe uses is refused): credential metadata includes the names of recipes
-referring to it, and the same reference query protects deletion inside the delete's immediate transaction.
+referring to it (`used_by`) and the display names, alias else destination, of ordinary SSH hosts whose own choices name
+it (`used_by_hosts`). The same reference query protects deletion inside the delete's immediate transaction: while either
+list is non-empty, deletion is refused as in use.
 
 enforced_by:
 test:/crates/farhelm-helm/src/tensorlake/recipes_tests.rs::recipe_reference_admission_and_credential_delete_have_one_winner,
-review
+test:/crates/farhelm-helm/src/hosts.rs::an_ssh_hosts_credential_choices_save_and_block_deleting_what_they_name, review
 
-### R-3W8WF: Recipes check their credentials transactionally
+### R-3W8WF: Saves check their credentials transactionally
 
-Beyond R-NHFCJ (recipes refuse missing or wrong-kind credentials): both recipe create and update check existence and the
-required endpoint-token or GitHub-token kind inside their own immediate write transactions, which excludes a competing
-delete even across independent SQLite connections. Saving a recipe checks metadata alone.
+Beyond R-NHFCJ (recipes refuse missing or wrong-kind credentials): recipe create and update, and an ordinary SSH host's
+credentials save, check existence and the required endpoint-token or GitHub-token kind inside their own immediate write
+transactions, which excludes a competing delete even across independent SQLite connections. Both use one reference
+check, so they cannot drift apart. Such a save checks metadata alone.
 
 enforced_by:
 test:/crates/farhelm-helm/src/tensorlake/recipes_tests.rs::recipe_reference_admission_and_credential_delete_have_one_winner,
+test:/crates/farhelm-helm/src/hosts.rs::host_credential_saves_refuse_names_the_catalog_does_not_hold_with_that_kind,
 review
 
 ### R-KZ4DG: Delivery after saving cannot be abandoned
 
-A nonblank replacement uses the existing owned-handler task around commit and push.
+A nonblank replacement, and a host credentials save (R-M6FBY), use the existing owned-handler task around commit and
+push.
 
 enforced_by: review
 
 ### R-VGMBW: The replacement's reply bound
 
 The host reply bound is the same one the other host-waiting routes answer within. The reply's wording and the delivery
-that carries on after it are R-GS2BM.
+that carries on after it are R-GS2BM. A host credentials save reports a delivery not finished within the bound in its
+reply (R-M6FBY).
 
 enforced_by:
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::the_save_route_answers_at_the_reply_bound_while_a_host_is_held,
@@ -276,20 +304,88 @@ enforced_by:
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::endpoint_lookup_failures_preserve_the_shared_file_and_fail_dependent_pushes,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_github_save_reports_the_launch_credentials_failure_that_blocked_it
 
-### R-HK5RP: Delivery converges at three points
+### R-M6FBY: Saving a host's credentials
 
-Beyond R-JP9V3 (a failed delivery leaves the connection usable, and only the next connection or replacement retries):
-delivery converges at Add, at connection and at credential replacement. Update relies on reconnection to apply recipe
-changes. Failures are nonfatal warnings.
+The route is owned (R-97TAW), carries names only and caps its body at 16 KiB. It refuses with nothing written a body
+that does not decode (fixed text), choices that fail the shared selection checks or name a credential the catalog does
+not hold with the right kind (400), the local host or an environment host (409), and an unknown host (404).
+
+The host write lock covers the reference checks, the commit, the update of the connection's selection snapshot (R-VWMFB)
+and the host feed bump (the shape checks run before it), so the save serializes with the host's other registry writes,
+but delivery runs after the lock is released so a slow host never holds them up. Delivery is bounded by the host reply
+bound counted from the handler's start (R-VGMBW) and reads the stored choices itself (R-VWMFB) rather than taking them
+from the request. On an ordinary SSH host it skips Claude's onboarding seed and the legacy settings cleanup and never
+runs gh's Git setup, so it writes only Farhelm's own files in the supervisor's state directory (R-AHMF8).
+
+enforced_by:
+test:/crates/farhelm-helm/src/hosts.rs::an_ssh_hosts_credential_choices_save_and_block_deleting_what_they_name,
+test:/crates/farhelm-helm/src/hosts.rs::host_credential_saves_refuse_names_the_catalog_does_not_hold_with_that_kind,
+test:/crates/farhelm-helm/src/hosts.rs::only_ordinary_ssh_hosts_take_credential_choices, review
+
+### R-HK5RP: When delivery converges
+
+Beyond R-JP9V3 (a failed delivery leaves the connection usable, and for recipe hosts, only the next connection or
+replacement retries): delivery converges at Add, at connection, at credential replacement and at an ordinary SSH host's
+credentials save. Update relies on reconnection to apply recipe changes. Failures are nonfatal warnings.
+
+Every connected ordinary SSH host runs a delivery pass at connection, whether or not it has choices. A NULL delivery
+record means this helm has never reconciled the host, so with nothing selected the first pass removes both state files
+and records its stamps; after that, a host nobody configured sends nothing at connection.
+
+Why: the supervisor's state directory may still hold files from an earlier registry entry for the same machine (removing
+a host leaves its supervisor untouched, R-NJ35R) or from another helm, and the supervisor would hand them to every
+launch.
 
 enforced_by:
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::backend_failures_leave_saved_values_and_safe_warnings,
 test:/crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::credential_delivery_warning_does_not_abort_tensorlake_setup,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::an_unconfigured_ssh_hosts_first_connect_removes_both_files_once,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_re_added_ssh_hosts_first_connect_removes_files_left_from_before,
+review
+
+### R-VFXDK: Take over reconciles the state files
+
+When a connection's hello carried a take-over and succeeded, the helm drops the state-file stamps (`claude_environment`,
+`codex_environment` and `github`, the ones identity adoption also removes, R-KYHFQ) from the host's delivery record
+before the connection's delivery pass, so the pass writes or removes both files whatever the record said. The local host
+has no managed credentials and no record, so the helm instead sends removals of both files over the new connection
+(R-QXX9C).
+
+The take-over approval is spent at that hello, so a later hello carries none. If the connection ends before the step
+finishes (a Retry or an edit interrupts it, or a setup step after the hello fails), the host's next connection performs
+it instead, take-over or not, including when the host's connection worker was replaced in between (a Retry of a worker
+that stopped, or a registry change). The helm keeps that obligation in memory only: a helm restarted in between does not
+perform it, and removing the host drops it.
+
+Either step is best effort and bounded by the command timeout of one delivery pass, because it runs before the host is
+shown connected: the stamp reset, its wait for the host's delivery lock included, or the two removals together, which
+are sent side by side so one that is never answered does not keep the other from being tried. A failure or a timeout is
+logged with fixed text and does not fail the connection, and leaves the old stamps (so the pass may skip a file it
+should have rewritten) or the old file in place.
+
+The step runs before the connection's lease is registered. A host credentials save or a credential replacement committed
+in that window finds no lease and pushes nothing there, but the delivery pass that follows registers first and then
+reads the committed choices, so the host still converges.
+
+Why: until the take-over another helm owned the supervisor and may have changed or removed those files, so this helm's
+stamps may not say what is on disk, and a stamp match would skip a file that needs rewriting. This helm never delivers
+to the local host, so a credential file there serves none of its choices.
+
+enforced_by:
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_take_over_settles_credential_files_whatever_the_stamps_say,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::settling_a_take_over_makes_the_next_connect_resend_both,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::settling_a_take_over_of_the_local_host_removes_both_files,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::take_over_steps_that_cannot_finish_give_up_at_the_command_timeout,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_take_over_settlement_cut_short_is_finished_by_the_next_connection,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_take_over_settlement_survives_the_actor_being_replaced,
 review
 
 ### R-2VEEA: One delivery object
 
-Provisioning and environment providers share one delivery object and backend, including when one is explicitly injected.
+Provisioning, environment providers and the connection manager share one delivery object, including when one is
+explicitly injected. Environment hosts are reached through its provisioning backend; ordinary SSH hosts through their
+connection's supervisor client with `SyncCredentialFile`, in the same pipeline of slots, stamps, warnings, leases and
+generations.
 
 enforced_by: review
 
@@ -309,18 +405,30 @@ test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::claude_
 ### R-FZTH7: The delivery record belongs to delivery
 
 The record is the nullable `hosts.tensorlake_credential_delivery` JSON column; it holds nothing secret (R-FBY6W).
+Ordinary SSH hosts keep their record in the same column. Identity adoption removes the record's state-file stamps in the
+adoption's own transaction (R-KYHFQ), because they describe files written to the install being replaced.
 
 enforced_by: review
 
 ### R-XVWGW: The connection's lifetime lease
 
-The real connect hook registers the lease before any await or credential read. Its returned resource bundle retains that
+The credential connect hook (the environment provider's, or for an ordinary SSH host the delivery service's own)
+registers the lease before any await of its own and before reading any credential. Steps the connection takes before
+calling the hook, such as a take-over's settlement (R-VFXDK), may await first. Its returned resource bundle retains that
 lease and the tunnel lease through Connected publication and serving; the actor's existing Suspend and Remove
-cancellation path drops both before acknowledging parking.
+cancellation path drops both before acknowledging parking. Every connected ordinary SSH host registers a lease carrying
+its connection's supervisor client, whether or not the host has choices, so a later save or replacement can push to it
+at once. Deliveries use the client of the newest live lease; a lease that ends withdraws its own client, so when old and
+new leases overlap during a reconnect and the newer one ends first, deliveries go back to the older connection, and with
+no lease left the host has no route. The supervisor takes a delivery handed back that way only if the newer connection
+never delivered: once it has, the supervisor answers the older connection Replaced (R-4FXJF), and with no newer lease
+live that is a failed push, reported with the slot's failure and a host warning (R-0FYHC in the credentials internals)
+until a later connection delivers it.
 
 enforced_by:
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::actor_hold_cancels_the_real_hook_before_acknowledging_parking,
-test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::route_replacement_covers_the_hook_publication_gap_and_reports_failures
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::route_replacement_covers_the_hook_publication_gap_and_reports_failures,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_newer_connection_ending_hands_delivery_back_to_the_older_one
 
 ### R-VWMFB: Which connections a replacement reaches
 
@@ -328,14 +436,33 @@ Beyond R-XT92Q (a replacement reaches hosts already using it, connections being 
 the active leases, including hooks that have not published Connected, rather than filtering the manager's public phase.
 It uses the connection's nonsecret selection snapshot; pending recipe edits wait for a later connection.
 
+An ordinary SSH host has no recipe snapshot. Its connection's pass reads the stored choices under the host's delivery
+mutex (R-MPQRS) and caches them, and each credentials save (R-M6FBY) sets the snapshot to the choices it committed while
+it still holds the host write lock, without waiting for its delivery pass, so between saves the snapshot follows commit
+order. A pass whose read was in flight while a save set the snapshot leaves it alone. Identity adoption resets the
+choices and forgets the host's runtime state, snapshot included (R-GNCXH). A replacement selects such a host by that
+snapshot; its push re-reads the stored choices under the mutex and refreshes the snapshot, and if they do not use the
+credential (a save committed while the push waited, whose own pass follows), it sends nothing and leaves the host's
+warning alone.
+
+Accepted gap: a save whose own delivery pass gives up unfinished (its deadline passes while it waits for the mutex or
+the supervisor) can leave the file of a credential the save withdrew on the host until the next connection or save, and
+a replacement of that credential does not reach the host to remove it, since the snapshot does not use it. The save
+reports the timeout as its delivery failure, and the host's warning shows it. A pass cancelled because the connection
+ended is followed by the next connection's pass.
+
 enforced_by:
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::route_replacement_covers_the_hook_publication_gap_and_reports_failures,
-test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::replacement_defers_recipe_edits_until_the_next_connection
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::replacement_defers_recipe_edits_until_the_next_connection,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_replacement_reaches_a_token_a_save_selected_even_when_the_saves_pass_gave_up,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_replacement_waiting_while_a_save_withdraws_the_token_sends_nothing,
+test:/crates/farhelm-helm/src/hosts.rs::a_host_credential_save_updates_the_replacement_snapshot_before_delivering
 
 ### R-MWEF5: An unready hook owns its failure
 
 enforced_by:
-test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::an_early_replacement_does_not_hide_an_unready_connections_timeout
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::an_early_replacement_does_not_hide_an_unready_connections_timeout,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::an_unrelated_replacement_does_not_hide_an_ssh_save_passs_failure
 
 ### R-B4ZQZ: The final lease cancels pushes
 
@@ -347,7 +474,25 @@ enforced_by:
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::last_connection_lease_cancels_an_in_progress_push,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::an_old_lease_cannot_cancel_a_second_live_connection
 
-### R-GNCXH: Removal forgets runtime state
+### R-GNCXH: Removal and adoption forget runtime state
+
+Adoption forgets it before the host feed is invalidated, so a warning about the old install never shows against the new
+identity (R-NQMYN).
+
+enforced_by: test:crates/farhelm-helm/src/hosts.rs::adopting_a_new_identity_clears_the_hosts_credential_warning, review
+
+### R-S8F1D: Unreached hosts keep delivered files
+
+Accepted gap: three ways leave the `agent-credentials` and `github-token` files Farhelm delivered in an ordinary SSH
+host's supervisor state directory with no helm reconciling them. Removing the host leaves its supervisor untouched
+(R-NJ35R). Uninstalling Farhelm there keeps the data directory, which is that state directory (R-D9RM5). When the host's
+entry adopts another machine's identity, the helm delivers to the new install from then on and no longer reaches the old
+machine through that entry; adoption drops only the stamps that described the old install's files (R-KYHFQ), and sends
+nothing to the old machine.
+
+No helm starts a new process there until a helm connects that supervisor again, and that connection reconciles them: as
+an ordinary SSH host by its first delivery pass (R-HK5RP), after a take-over by R-VFXDK, and as the local host by
+R-VFXDK's removals.
 
 enforced_by: review
 
@@ -388,7 +533,8 @@ test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::backend
 ### R-GEKT5: First GitHub delivery sets up gh
 
 The command is token-free. A missing gh is a fixed warning after the token file is installed, and failure leaves the
-slot unknown or at its previous successful stamp. Endpoint stamps committed earlier stay successful.
+slot unknown or at its previous successful stamp. Endpoint stamps committed earlier stay successful. On an ordinary SSH
+host the GitHub slot installs or removes only the token file (R-2DMB9).
 
 enforced_by:
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::github_without_gh_keeps_the_file_and_retries_only_the_unfinished_slot,

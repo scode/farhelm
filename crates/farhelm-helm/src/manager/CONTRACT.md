@@ -2,7 +2,7 @@
 summary = "Hosts as the helm tracks them: the registry REST surface (add, retarget, remove, adopt, retry, alias, appearance words, the reserved local row, ensure-hosts, which build is newer) and the connection manager (one actor per registry row, connection states and remedies, retry ladder, deadlines, host identity recorded and verified, shutdown that joins actors)."
 depends = ["crates/farhelm-helm/src/client","crates/farhelm-helm/src/credentials","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/notices","crates/farhelm-helm/src/provisioning","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/gui_api"]
 wire_depends = ["crates/farhelm-supervisor/src/service"]
-implements = ["hosts-connection","hosts-ui","tensorlake-hosts","environments-sandbox-sessions","host-operation-waits","durability-and-upgrades","agent-cli-launch","session-identity","notifications-alerts","session-status-row","hosts-provisioning"]
+implements = ["hosts-connection","hosts-ui","tensorlake-hosts","environments-sandbox-sessions","host-operation-waits","durability-and-upgrades","agent-cli-launch","session-identity","notifications-alerts","session-status-row","hosts-provisioning","environments-credentials"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/ensure.rs"
@@ -79,8 +79,8 @@ module promises on top of that product rule.
 
 **Host management verbs**
 
-- R-MBSGY: Host probe, Update plan, uninstall plan and destination or alias change answer within the 20-second host
-  reply bound, each saying where its late outcome shows (list in detail).
+- R-MBSGY: Host probe, Update plan, uninstall plan, destination or alias change and an ordinary SSH host's credentials
+  save answer within the 20-second host reply bound, each saying where its late outcome shows (list in detail).
 - R-VW8VG: Host management commits its registry write first and converges the live connection actors after it.
 - R-1A68K: Add rolls its registry row back if no actor could be started for the host.
 - R-KNKQM: Retarget keeps its durable write when converging the actor fails, so convergence is not guaranteed
@@ -246,7 +246,10 @@ its late outcome shows:
 - an Update's plan: nothing changed, so the user asks again;
 - an uninstall's plan: nothing changed, so the user chooses uninstall again;
 - a destination or alias change: it waits for any setup or update running on that host (the host-operation-waits part)
-  and lands when the run ends.
+  and lands when the run ends;
+- an ordinary SSH host's credentials save (`PUT /api/hosts/{id}/credentials`): the save has already landed, and the
+  reply's `delivery_failure` says the host had not received it in time; the delivery carries on, a late failure shows as
+  the host's credential warning, and the host converges at its next connection in any case (R-HK5RP).
 
 The destination and alias changes first refuse at once what the registry already refuses, so the "still waiting" reply
 is never given for a change that cannot land as things stand.

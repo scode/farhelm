@@ -47,6 +47,16 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
 - undated (R-P57RP, R-SJNQK): protocol 78 replaced `owning_helm` with the optional `helm` object; source: I0328.2
 - undated (R-A2G8C, R-V2WEV): protocol 84 made the stored workspace-trust choice active for Claude launches, which is
   why the hello must refuse older supervisors; source: I0819.3
+- 2026-12-08 (R-YRX91): protocol 96 added `SyncCredentialFile` and its `CredentialFileSynced` reply, which deliver an
+  ordinary SSH host's managed credential files over the helm connection rather than a second SSH session; older
+  supervisors cannot decode their tags; source: maintainer decision 2026-12-08, planning of ssh-host-credentials
+- 2026-12-10 (R-YRX91, R-4FXJF): before protocol 96 was released, `SyncCredentialFile` gained the helm's `order` and the
+  `CredentialFileBehind` and `CredentialFileReplaced` replies, without another bump, so that a delivery the helm
+  abandoned and the supervisor reads late (from a stalled old connection) cannot undo a newer one: the supervisor
+  answers Replaced to a connection once a later-admitted helm connection has delivered (the newest-sender fence), and
+  Behind to an order at or below the slot's last tried order. Until then the supervisor ordered deliveries by the order
+  it read them in, which left that case open; source: resolved on the maintainer's behalf by the plans landing monitor
+  2026-12-10 (a decision to revisit), ssh-host-credentials
 
 ## Recipe schema changes
 

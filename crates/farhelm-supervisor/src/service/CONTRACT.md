@@ -1,9 +1,9 @@
 +++
-summary = "The supervisor's protocol server: connections and the one owning helm, writer queues and flow control, the agent relay (upcalls, error classes, mutation fence; contract in crates/SHARED/agent-relay.md), change hints, the whole session list, file downloads, attachment uploads, TCP relays and tunnel listeners."
-depends = ["crates/farhelm-proto","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/grid","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/store"]
+summary = "The supervisor's protocol server: connections and the one owning helm, writer queues and flow control, the agent relay (upcalls, error classes, mutation fence; contract in crates/SHARED/agent-relay.md), change hints, the whole session list, file downloads, managed credential files, attachment uploads, TCP relays and tunnel listeners."
+depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/grid","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/store"]
 wire_depends = ["crates/farhelm-helm/src/agent_requests"]
 exports = ["crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/service/core"]
-implements = ["hosts-connection","security","agent-cli-core","agent-cli-approvals","attachments","file-links","open-url-and-tunnels","terminal-core","destructive-consent","host-operation-waits","sessions-delete","sessions-restart","session-list","durability-and-upgrades"]
+implements = ["hosts-connection","security","agent-cli-core","agent-cli-approvals","attachments","file-links","open-url-and-tunnels","terminal-core","destructive-consent","host-operation-waits","sessions-delete","sessions-restart","session-list","durability-and-upgrades","environments-credentials"]
 mixed = ["crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/service/grid_stream"]
 
 [[owns]]
@@ -23,6 +23,11 @@ reason = "stays in crates/farhelm-supervisor/src/service"
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/service/connection.rs"
+tag = "permanent"
+reason = "stays in crates/farhelm-supervisor/src/service"
+
+[[owns]]
+path = "crates/farhelm-supervisor/src/service/credential_files.rs"
 tag = "permanent"
 reason = "stays in crates/farhelm-supervisor/src/service"
 
@@ -74,19 +79,20 @@ reason = "stays in crates/farhelm-supervisor/src/service"
 [[allowance]]
 file = "CONTRACT.md"
 kind = "size"
-reason = "the protocol server's consumer surface (ownership, hints, the session list, file reads, attachments, TCP relays and tunnels) is about 31 wire rules; splitting needs a module redesign"
+reason = "the protocol server's consumer surface (ownership, hints, the session list, file reads, managed credential files, attachments, TCP relays and tunnels) is about 32 wire rules; splitting needs a module redesign"
 
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "31 rule summaries come to 4.9 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+reason = "32 rule summaries come to 5.5 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # The supervisor's protocol server
 
 What the helm and other peers of a supervisor may rely on over its socket: who owns the supervisor, change hints, the
-session list, file reads, attachment uploads, and TCP relays and tunnel listeners. The agent relay's contract is in
-`crates/SHARED/agent-relay.md`; the helm-side meaning of these messages is in the product parts this module implements.
+session list, file reads, managed credential files, attachment uploads, and TCP relays and tunnel listeners. The agent
+relay's contract is in `crates/SHARED/agent-relay.md`; the helm-side meaning of these messages is in the product parts
+this module implements.
 
 ## Summary
 
@@ -137,6 +143,17 @@ session list, file reads, attachment uploads, and TCP relays and tunnel listener
   typed refusal; a download's begin opens and checks the file again independently.
 - R-BRQB7: Only regular files up to 100,000,000 bytes are readable; the cap is enforced per chunk, so growth past it
   fails the whole transfer.
+
+**Managed credential files**
+
+- R-4FXJF: `SyncCredentialFile` is full-authority only, runs off the connection's reader, applies requests one at a time
+  across all connections, only from a declared helm connection (any other is refused `Unauthorized`) that no
+  later-admitted connection has delivered on since (else `CredentialFileReplaced`, nothing written, whenever it was
+  read; the fence never moves back, and a connection that never delivers fences nothing), and only when the helm's order
+  it carries is above the last order tried on its slot (else `CredentialFileBehind` with that order as `tried`, nothing
+  written; slots are ordered independently; order 0 is refused), installs only what the spawn path's own readers accept,
+  writes or removes only its slot's file, atomically and durably (mode 0600; removing an absent file is success), and
+  refuses with fixed text; neither its replies nor its logs ever carry the content.
 
 **Attachments**
 
@@ -306,6 +323,89 @@ Beyond R-XRKHP (readable regular files no larger than 100 MB, including while tr
 
 enforced_by: test:crates/farhelm-supervisor/src/service/downloads.rs::credit_paces_read_and_growth_past_limit_fails,
 test:crates/farhelm/tests/e2e/file_downloads.rs::oversized_file_refusals_preserve_the_shared_connection
+
+### R-4FXJF: Writing managed credential files
+
+The request names a slot, never a path (R-YRX91), and the handler writes only `<state_dir>/agent-credentials` or
+`<state_dir>/github-token`, never a vendor's configuration. A session-authenticated peer is refused `Unauthorized`.
+
+The request is handled off the connection's reader, so its fsyncs do not hold it (R-S6GA7). Requests are applied one at
+a time across every connection, since a helm's reconnect can briefly leave two connections delivering at once. A handler
+cancelled when its connection closes loses only its reply: the write it started finishes, and none is left half done.
+
+The helm can give up on a delivery (its reply bound expires, or the connection's lease ends) while the supervisor still
+holds it, and then send a newer one for the same slot, on the same connection or on a new one. The abandoned request can
+be still unread on a stalled old connection, or already read and waiting for the lock (which wakes its waiters in no
+particular order), when the newer one is applied. Neither the order in which the readers read requests nor the order in
+which their tasks run says which is newer, and if the abandoned request were applied last it would leave old content on
+disk (a credential the user withdrew, which launches would then use) while the helm records the newer one as delivered.
+Two rules decide instead.
+
+First, a fence on use. Each admission of a connection that declares itself the helm's host connection (it answers agent
+requests), a same-owner reconnect and a take-over alike, takes the next number of a supervisor-wide count, under the
+same lock that admission holds, and the number belongs to that connection. The fence is the greatest number of any
+connection that has sent a request: the connection's reader raises it as it reads the request, before the file work is
+spawned, so it follows the order requests were read in, not the order the lock wakes its waiters in. Under the
+credential file lock, before anything else, the file work compares the request's number with the fence: a request
+numbered below it is answered `CredentialFileReplaced` and writes nothing, whether it was read before the newer
+connection was admitted or after, and whether or not it was already waiting for the lock. A connection that never
+declared itself (a tool's, or a test client's) has no number and is refused `Unauthorized` with fixed text; the helm
+sends these requests only on its host connection.
+
+This covers every way a stale request can arise: after a reconnect, a restart of the helm (whose old connection is not
+retired, the owner being the same), a host removed and added again, or a take-over, the next delivery goes out on a
+connection admitted after the one holding the stale request, and its first request fences that one out. A stale request
+whose file work began before that first request was read lands and is then overwritten by it: the helm made the slot's
+stamp unknown before sending the stale request, and on taking over a new owner drops the slots' state-file stamps, so
+the new connection's pass sends the slot again, resending above the slot's order if it is answered Behind. On the local
+host, which gets no delivery pass, the take-over sends removals of both files instead (R-QXX9C). Either take-over step
+is best effort (R-VFXDK).
+
+The fence moves on use, never on admission alone. A connection that is admitted and never delivers fences nothing: a
+duplicate host entry's connection, which the helm drops right after its hello, an attempt the helm abandoned whose hello
+was read late, or one whose hello reply could not be written. Fenced on admission, any of them would lock out the
+connection the helm actually delivers on. And the fence never moves back when the connection that raised it ends. Were
+it to fall back to an older live connection, a stale request still queued there could land after the newer connection's
+delivery: a helm restarted with its clock behind sends on its new connection, which then dies while an older half-open
+connection still holds a higher-ordered request. So a helm that hands deliveries back to an older connection after a
+newer one delivered and ended is answered Replaced there, and reports that delivery as failed (R-0FYHC in the helm's
+credentials internals). The count and the fence are kept in memory only, which is enough: a connection dies with the
+supervisor process that admitted it, so no older connection survives a restart, and within one process admission order
+is the helm's connection order.
+
+Past the fence, each request carries the helm's order for its host and slot (R-YRX91), and a request is tried only when
+that order is greater than the last order tried on its slot; any other is answered `CredentialFileBehind` with the
+slot's order as `tried`, without touching the file. Order 0 is refused with fixed text. The slot's order moves to a
+request's as soon as its file operation is attempted, whether or not it succeeds: a write can fail after its rename, or
+a removal at the directory fsync, and so take effect anyway, and an older request must not land over it. A retry from
+the same helm carries a higher order anyway. A slot's order outlives the connection that set it, so a new owner whose
+orders start below the slot's (another helm taking the supervisor over, or a restarted helm whose clock stepped back) is
+answered Behind with the order to resume above (R-0FYHC in the helm's credentials internals). The two slots are ordered
+independently. The slots' orders are kept in memory only, for the same reason as the fence.
+
+Content the supervisor's own reader of that file would refuse is refused, not installed, because installing it would
+turn a delivery the helm saw succeed into launches that fail later. A removal fsyncs the directory, so a crash cannot
+bring back a credential the helm has recorded as withdrawn. Every refusal is fixed text, and the log records only the
+I/O error, never the content (R-4Z3DG).
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/credential_files.rs::a_delivery_installs_and_replaces_the_exact_private_file,
+test:crates/farhelm-supervisor/src/service/credential_files.rs::a_removal_unlinks_only_its_slot_and_tolerates_absence,
+test:crates/farhelm-supervisor/src/service/credential_files.rs::refused_content_leaves_the_installed_file_and_is_never_echoed,
+test:crates/farhelm-supervisor/src/service/credential_files.rs::a_failed_write_answers_a_fixed_refusal,
+test:crates/farhelm-supervisor/src/service/credential_files.rs::a_request_ordered_before_an_applied_one_is_behind_and_leaves_the_file,
+test:crates/farhelm-supervisor/src/service/credential_files.rs::a_queued_request_from_an_old_connection_is_refused_after_a_reconnect,
+test:crates/farhelm-supervisor/src/service/credential_files.rs::a_queued_request_from_the_previous_owner_is_refused_after_a_take_over,
+test:crates/farhelm-supervisor/src/service/credential_files.rs::a_request_read_on_a_replaced_connection_is_refused,
+test:crates/farhelm-supervisor/src/service/credential_files.rs::a_request_on_an_undeclared_connection_is_refused,
+test:crates/farhelm-supervisor/src/service/credential_files.rs::a_connection_admitted_later_that_never_sends_fences_nothing,
+test:crates/farhelm-supervisor/src/service/credential_files.rs::the_fence_stays_when_the_connection_that_set_it_closes,
+test:crates/farhelm-supervisor/src/service/credential_files.rs::a_newer_connections_request_answered_behind_still_fences_older_ones,
+test:crates/farhelm-supervisor/src/service/credential_files.rs::order_zero_is_refused_with_fixed_text,
+test:crates/farhelm-supervisor/src/service/credential_files.rs::a_failed_write_still_advances_the_slots_order,
+test:crates/farhelm-supervisor/src/service/credential_files.rs::a_session_authenticated_peer_is_refused,
+test:crates/farhelm-supervisor/src/service/credential_files.rs::a_delivery_waiting_for_the_lock_does_not_hold_up_the_connections_reader,
+test:crates/farhelm-supervisor/src/service/handlers.rs::declared_nonblocking_requests_process_the_following_frame_under_contention
 
 ### R-AR0S4: Where attachments land
 

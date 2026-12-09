@@ -2,8 +2,9 @@
 //! specification. The supervisor reads the Farhelm-owned file at each spawn;
 //! nothing is cached in a launch record or passed on a command line.
 //!
-//! The helm uses [`host_file`] to deliver the token; [`read_file`] and [`inject`] serve the supervisor's spawn path, and
-//! the helm must not use them to read the token back (R-27A42).
+//! The helm uses [`host_file`] to deliver the token; [`read_file`] and [`inject`] serve the supervisor's spawn path,
+//! [`parse`] also its installer of a token the helm sends over the protocol, and the helm must not use them to read the
+//! token back (R-27A42).
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -23,10 +24,18 @@ pub fn read_file(path: &Path) -> anyhow::Result<Option<String>> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(_) => anyhow::bail!("could not read the GitHub token file"),
     };
+    parse(&text).map(Some)
+}
+
+/// The reader's acceptance test for the file's text, returning the token it would inject.
+///
+/// Shared with the supervisor's installer of the file, which must never write a value [`read_file`] would refuse
+/// at the next spawn. Errors carry fixed text that cannot quote the value.
+pub fn parse(text: &str) -> anyhow::Result<String> {
     let token = text.trim();
     anyhow::ensure!(!token.is_empty(), "GitHub token file is empty");
     anyhow::ensure!(!token.contains('\0'), "GitHub token file contains NUL");
-    Ok(Some(token.to_string()))
+    Ok(token.to_string())
 }
 
 /// Replace only this child's GH_TOKEN, after its ordinary environment has been

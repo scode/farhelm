@@ -4792,6 +4792,8 @@ pub(crate) fn notification_cell()
 ///   `serve`'s reload takes it, with no claim, from collecting the
 ///   terminals it keeps through host adoption until its map replaces the
 ///   old one. This keeps reload from overwriting a concurrent re-adoption.
+/// - `credential_files` (its tried-order mutex): a leaf, taken only
+///   inside a credential file sync's blocking task with nothing else held.
 /// - `sessions` before `restarting_rows`, `restarting_tabs` and
 ///   `last_listed`: the restart window swaps a session for its held row and
 ///   its tab cell, and a listing reads the held rows and an orderly stop the
@@ -4927,6 +4929,16 @@ pub struct Supervisor {
     /// a takeover races an old reconnect. It is independent of the
     /// `attachments`-then-`sessions` lock order.
     pub(crate) helm_links: Mutex<Vec<Arc<super::agent_relay::HelmLink>>>,
+    /// The admission number most recently given to a declaring helm connection
+    /// ([`super::agent_relay::HelmLink::admission`]), or 0 before the first.
+    ///
+    /// Admission takes the next number while it holds `helm_links`, so the
+    /// numbers follow admission order across same-owner reconnects and
+    /// take-overs alike. Being admitted fences nothing by itself: the
+    /// credential file work fences out older connections only once a newer
+    /// one has sent a delivery ([`super::credential_files::CredentialFileWrites`],
+    /// R-4FXJF). In memory only, like the connections it numbers.
+    pub(crate) last_helm_admission: AtomicU64,
     /// Pending and active accepted tunnel sockets share one host-wide cap,
     /// including sockets held by overlapping helm connections during reconnect.
     pub(crate) tcp_tunnel_budget: Arc<tokio::sync::Semaphore>,
@@ -5347,6 +5359,16 @@ pub struct Supervisor {
     /// How long create, delete, and restart hold it differs; the lock-order
     /// table in this struct's docs describes those lifetimes.
     pub(crate) working_copy_operations: Arc<tokio::sync::Mutex<()>>,
+    /// Applies the helm's writes and removals of the managed credential files (`agent-credentials`,
+    /// `github-token`; [`ControlMsg::SyncCredentialFile`]) one at a time, across every connection. A request is
+    /// refused as replaced once a helm connection admitted after its own has sent one
+    /// ([`Self::last_helm_admission`] numbers them), and tried only when the helm's order it carries is above the
+    /// last order tried on its slot: any other is answered `CredentialFileBehind` without writing. The two slots are
+    /// not ordered against each other (R-4FXJF; the mechanism is on
+    /// [`super::credential_files::CredentialFileWrites`]).
+    ///
+    /// Its mutex is taken only inside the blocking file work, and is a leaf: nothing else is taken while it is held.
+    pub(crate) credential_files: super::credential_files::CredentialFileWrites,
     /// The environment seal (R-3J0VK): set when [`ControlMsg::DeleteSessionOrSeal`] found no other
     /// session, from then on refusing every new session and new run with
     /// [`ErrorKind::Sealed`], and carried on every session listing so a helm
@@ -6387,6 +6409,7 @@ impl Supervisor {
             attachments: Mutex::new(HashMap::new()),
             deletes_in_progress: std::sync::Mutex::new(HashMap::new()),
             helm_links: Mutex::new(Vec::new()),
+            last_helm_admission: AtomicU64::new(0),
             tcp_tunnel_budget: Arc::new(tokio::sync::Semaphore::new(
                 farhelm_proto::MAX_TCP_TUNNEL_CONNECTIONS,
             )),
@@ -6426,6 +6449,7 @@ impl Supervisor {
             lifecycle_locks: Arc::new(KeyedLocks::default()),
             agent_request_locks: Arc::new(KeyedLocks::default()),
             working_copy_operations: Arc::new(tokio::sync::Mutex::new(())),
+            credential_files: super::credential_files::CredentialFileWrites::new(),
             sealed: std::sync::atomic::AtomicBool::new(sealed),
             spare_builder: Arc::new(super::spare_builder::Builder::default()),
             trash_remover: Arc::new(super::trash_remover::Remover::default()),

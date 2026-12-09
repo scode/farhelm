@@ -14,6 +14,9 @@ rule.
   conversion to launch kinds (`SessionLaunch::from_pre_launch_kinds`), adding `launch` and dropping `resume_template`,
   so a host that was down at the upgrade kept its sessions listed until it returned; a cached row with no string
   `invocation` was left for the reader's skip-and-log policy; source: I0856.4
+- 2026-12-08 (R-KYHFQ, R-WK3VG): helm schema 108 appended the nullable `hosts.credentials_json` column for ordinary SSH
+  hosts' own credential choices, every existing host upgrading with nothing selected; source: maintainer decision
+  2026-12-08, planning of ssh-host-credentials
 
 ## Leftover tables
 

@@ -103,6 +103,7 @@ mod capture;
 mod channels;
 mod connection;
 mod core;
+mod credential_files;
 mod downloads;
 mod grid_stream;
 mod handlers;

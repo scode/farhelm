@@ -258,6 +258,7 @@ pub(crate) async fn host_views(state: &AppState) -> anyhow::Result<Vec<HostView>
         .into_iter()
         .map(|row| (row.id, row))
         .collect();
+    let credentials = state.store.host_credentials().await?;
     Ok(state
         .manager
         .snapshots()
@@ -341,6 +342,23 @@ pub(crate) async fn host_views(state: &AppState) -> anyhow::Result<Vec<HostView>
                 incarnation: snapshot.incarnation,
                 trash_epoch: state.trash_requests.epoch(snapshot.id),
                 wake_outcome: state.manager.wake_outcome(snapshot.id),
+                // Every host with choices of its own shows them, an
+                // unconfigured one as all `None`, so a client can tell "this
+                // host selects nothing" from "this host has no such setting".
+                credentials: snapshot.kind.has_own_credentials().then(|| {
+                    credentials
+                        .get(&snapshot.id)
+                        .map(crate::credentials::StoredHostCredentials::view)
+                        .unwrap_or_default()
+                }),
+                // Any host Farhelm delivers credentials to: an ordinary SSH
+                // host's own choices or an environment's recipe (the latter
+                // also keeps its nested copies above). The local host never
+                // has a delivery, so never a warning.
+                credential_warning: state
+                    .provisioning
+                    .credential_delivery()
+                    .warning(snapshot.id),
             }
         })
         .collect())
@@ -716,6 +734,120 @@ async fn set_browser_permission(
         Ok(view) => axum::Json(view).into_response(),
         Err(error) => http_error(error),
     }
+}
+
+/// The request-size cap for `PUT /api/hosts/{id}/credentials`, far above any
+/// valid body: two base URLs of at most `BASE_URL_CAP` (2048) bytes each and
+/// three catalog names. A body never carries a token value, only names.
+pub(crate) const CREDENTIALS_BODY_LIMIT: usize = 16 * 1024;
+
+/// `PUT /api/hosts/{id}/credentials` — replace an ordinary SSH host's own
+/// credential choices (a GitHub token and each agent's `None | API endpoint`,
+/// by catalog name) and answer with the host view plus how delivery went.
+///
+/// Refused with a 4xx and nothing written: a body that does not decode
+/// (fixed text, like the recipe routes, so no decoder diagnostic quotes it),
+/// choices that fail the shared selection checks or name a credential the
+/// catalog does not hold with the right kind (400), the local host or an
+/// environment host (409, [`HostStoreError::CredentialsManaged`]), and an
+/// unknown host (404).
+///
+/// The host write lock covers only the reference checks, the commit, the
+/// update of the connection's selection snapshot and the event bump (the
+/// shape checks run before it), so the save serializes with the host's other
+/// registry writes but a slow host never holds them up: delivery runs after
+/// the lock is released, bounded by the helm's host reply bound counted from
+/// this handler's start (`crate::sessions::HOST_REPLY_BOUND`). A failed
+/// delivery does not undo the save; it is reported in the reply's
+/// `delivery_failure`.
+///
+/// Accepted gap (R-VWMFB): when that delivery gives up unfinished (its
+/// deadline passes while it waits for the host's delivery lock or the
+/// supervisor), a credential file the new choices withdraw can stay on the
+/// host until the next connection or save, and a later replacement of that
+/// credential does not reach the host to remove it, since the snapshot no
+/// longer uses it. The timeout shows as the reply's `delivery_failure` (or,
+/// after the reply, the host's warning). A delivery cancelled because the
+/// connection ended is redone by the next connection's pass.
+pub(crate) async fn put_host_credentials(
+    State(state): State<Arc<AppState>>,
+    AxPath(host): AxPath<HostId>,
+    body: Result<
+        axum::Json<farhelm_proto::ui_channel::SaveHostCredentials>,
+        axum::extract::rejection::JsonRejection,
+    >,
+) -> axum::response::Response {
+    let reply_by = tokio::time::Instant::now() + crate::sessions::HOST_REPLY_BOUND;
+    let Ok(axum::Json(save)) = body else {
+        return (
+            axum::http::StatusCode::BAD_REQUEST,
+            "could not read the host credentials request",
+        )
+            .into_response();
+    };
+    let credentials = match crate::credentials::StoredHostCredentials::saved(save) {
+        Ok(credentials) => credentials,
+        Err(reason) => {
+            return http_error(HostStoreError::InvalidCredentials(reason).into());
+        }
+    };
+    let serialized = state.manager.host_write_lock(host).await;
+    let changed = match state
+        .store
+        .save_host_credentials(host, credentials.clone())
+        .await
+    {
+        Ok(changed) => changed,
+        Err(error) => return http_error(error),
+    };
+    // Under the host write lock, so concurrent saves update the snapshot a
+    // credential replacement selects hosts by in the order they committed
+    // (R-VWMFB), and before the bump, so whatever the bump wakes already
+    // sees it. An unchanged save sets it too: it equals the stored choices
+    // either way.
+    state
+        .provisioning
+        .credential_delivery()
+        .record_saved_choices(host, credentials);
+    if changed {
+        state.manager.events().bump();
+    }
+    drop(serialized);
+    let delivery_failure = deliver_saved_host_credentials(&state, host, reply_by).await;
+    match host_view(&state, host).await {
+        Ok(view) => axum::Json(farhelm_proto::ui_channel::SavedHostCredentials {
+            host: view,
+            delivery_failure,
+        })
+        .into_response(),
+        Err(error) => http_error(error),
+    }
+}
+
+/// Bring a just-saved ordinary SSH host's Farhelm credential files in line
+/// with its stored choices, returning why that failed by `reply_by`, or
+/// `None` when it succeeded or had nothing to do.
+///
+/// The one place a host credential save hands over to delivery. It runs after
+/// the host write lock is released, and delivery reads the stored choices
+/// itself under the host's delivery lock rather than taking them from the
+/// save, so a concurrent save cannot have an older value delivered over its
+/// own ([`crate::provisioning::credential_delivery::CredentialDelivery::push_host`]).
+/// A host with no connection reports nothing: its next connection delivers
+/// the stored choices.
+///
+/// The delivery service is provisioning's, the same instance the connection
+/// manager registers connected hosts in (`AppState` checks that at startup).
+async fn deliver_saved_host_credentials(
+    state: &AppState,
+    host: HostId,
+    reply_by: tokio::time::Instant,
+) -> Option<String> {
+    state
+        .provisioning
+        .credential_delivery()
+        .push_host(host, reply_by, state.manager.events())
+        .await
 }
 
 /// The body of `POST /api/hosts/{id}/alias`.
@@ -3583,6 +3715,742 @@ mod tests {
             vec![expected.as_str()],
             "the superseded identity's cached sessions describe a dead install and must be gone"
         );
+    }
+
+    // ---------------------------------------------------------------------
+    // An ordinary SSH host's own credential choices
+    // ---------------------------------------------------------------------
+
+    /// Create one catalog entry through the real route, as Settings does. The
+    /// value is a fictional token; these tests are about names, not values.
+    async fn create_credential(harness: &Harness, name: &str, kind: &str) {
+        let (status, _, text) = call(
+            harness,
+            "POST",
+            "/api/credentials",
+            Some(serde_json::json!({
+                "name": name,
+                "kind": kind,
+                "secret": "fictional-token-value",
+            })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{text}");
+    }
+
+    /// Add an ordinary SSH host through the real route and return its id.
+    async fn add_ssh_host(harness: &Harness, destination: &str) -> i64 {
+        let (status, added, text) = call(
+            harness,
+            "POST",
+            "/api/hosts",
+            Some(serde_json::json!({ "ssh": destination })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        added["id"].as_i64().unwrap()
+    }
+
+    /// One host's row from `GET /api/hosts`, as a client reads it.
+    async fn listed_host(harness: &Harness, host: i64) -> Value {
+        let (status, hosts, text) = call(harness, "GET", "/api/hosts", None).await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        hosts["hosts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == host)
+            .cloned()
+            .unwrap_or_else(|| panic!("host {host} is not listed"))
+    }
+
+    /// One catalog entry from `GET /api/credentials`.
+    async fn listed_credential(harness: &Harness, name: &str) -> Value {
+        let (status, rows, text) = call(harness, "GET", "/api/credentials", None).await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == name)
+            .cloned()
+            .unwrap_or_else(|| panic!("credential {name} is not listed"))
+    }
+
+    /// What a host that selects nothing reads as.
+    fn no_credentials() -> Value {
+        serde_json::json!({ "claude": null, "codex": null, "github_token_credential": null })
+    }
+
+    /// Spec: `PUT /api/hosts/{id}/credentials` on an ordinary SSH host stores
+    /// its choices, answers with the host view carrying them and no delivery
+    /// failure, and lists them on the host; the catalog then names the host
+    /// (by alias) in each chosen credential's `used_by_hosts`, and refuses to
+    /// delete either while it is chosen. Saving all-`None` clears the choices,
+    /// the uses, and the stored value, after which deletion goes through. The
+    /// local host lists no credential choices at all.
+    ///
+    /// Why it matters: deletion refused while a host still names the
+    /// credential is what keeps a saved host from pointing at nothing; and
+    /// Settings → Credentials can only tell the user why Delete is refused if
+    /// the catalog names the hosts as well as the recipes.
+    #[farhelm_testtrace::test]
+    async fn an_ssh_hosts_credential_choices_save_and_block_deleting_what_they_name() {
+        let harness = lone_local_helm().await;
+        let host = add_ssh_host(&harness, "user@build").await;
+        let (status, _, text) = call(
+            &harness,
+            "POST",
+            &format!("/api/hosts/{host}/alias"),
+            Some(serde_json::json!({ "alias": "Build box" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        assert_eq!(
+            listed_host(&harness, host).await["credentials"],
+            no_credentials(),
+            "premise: an unconfigured SSH host lists choices, all None"
+        );
+        let local = rest_harness::local_id(&harness.store).await;
+        assert!(
+            listed_host(&harness, local)
+                .await
+                .get("credentials")
+                .is_none(),
+            "the local host has no credential choices to list"
+        );
+        create_credential(&harness, "gh", "github_token").await;
+        create_credential(&harness, "api", "endpoint_token").await;
+
+        let choices = serde_json::json!({
+            "claude": { "base_url": "https://llm.example/v1", "token_credential": "api" },
+            "codex": null,
+            "github_token_credential": "gh",
+        });
+        let (status, saved, text) = call(
+            &harness,
+            "PUT",
+            &format!("/api/hosts/{host}/credentials"),
+            Some(choices.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        assert_eq!(saved["host"]["id"], host);
+        assert_eq!(saved["host"]["credentials"], choices);
+        assert_eq!(saved["delivery_failure"], Value::Null);
+        assert_eq!(listed_host(&harness, host).await["credentials"], choices);
+        for name in ["gh", "api"] {
+            let credential = listed_credential(&harness, name).await;
+            assert_eq!(credential["used_by"], serde_json::json!([]));
+            assert_eq!(
+                credential["used_by_hosts"],
+                serde_json::json!(["Build box"])
+            );
+            let (status, _, text) = call(
+                &harness,
+                "DELETE",
+                &format!("/api/credentials/{name}"),
+                None,
+            )
+            .await;
+            assert_eq!(status, StatusCode::CONFLICT, "{name} is chosen: {text}");
+        }
+
+        let (status, saved, text) = call(
+            &harness,
+            "PUT",
+            &format!("/api/hosts/{host}/credentials"),
+            Some(serde_json::json!({})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        assert_eq!(saved["host"]["credentials"], no_credentials());
+        assert!(
+            harness.store.host_credentials().await.unwrap().is_empty(),
+            "choosing nothing stores nothing"
+        );
+        for name in ["gh", "api"] {
+            assert_eq!(
+                listed_credential(&harness, name).await["used_by_hosts"],
+                serde_json::json!([])
+            );
+            let (status, _, text) = call(
+                &harness,
+                "DELETE",
+                &format!("/api/credentials/{name}"),
+                None,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{name} is no longer chosen: {text}");
+        }
+    }
+
+    /// Spec (R-KRECB): saving credentials for an ordinary SSH host that is
+    /// not connected commits the choices and answers 200 with
+    /// `delivery_failure` absent (`null`), exactly as a delivered save
+    /// answers; the reply's host is not in the `connected` phase, which is
+    /// what tells the two apart. The choices are stored and listed on the
+    /// host, waiting for its next connection.
+    ///
+    /// Why it matters: the GUI words its confirmation from the returned
+    /// host's connection state because the field alone cannot say whether
+    /// anything was sent. If a save to an unconnected host ever reported a
+    /// failure, or refused, the GUI would warn about, or lose, a save that
+    /// is merely waiting for the host to connect.
+    #[farhelm_testtrace::test]
+    async fn saving_a_disconnected_ssh_hosts_credentials_commits_them_with_no_delivery_failure() {
+        let harness = lone_local_helm().await;
+        // Down before it is added, so it never connects: a host taken down
+        // after connecting could still be mid-delivery when the save runs.
+        harness.fleet.take_down_next_host();
+        let host = add_ssh_host(&harness, "user@switched-off").await;
+        harness
+            .await_state(host, |state| state.phase() == "unreachable-reprobing")
+            .await;
+        create_credential(&harness, "gh", "github_token").await;
+        assert_eq!(
+            listed_host(&harness, host).await["state"]["phase"],
+            "unreachable-reprobing",
+            "premise: the host is not connected when the save runs"
+        );
+
+        let choices = serde_json::json!({
+            "claude": null,
+            "codex": null,
+            "github_token_credential": "gh",
+        });
+        let (status, saved, text) = call(
+            &harness,
+            "PUT",
+            &format!("/api/hosts/{host}/credentials"),
+            Some(choices.clone()),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        assert_eq!(saved["delivery_failure"], Value::Null, "{saved}");
+        let phase = &saved["host"]["state"]["phase"];
+        assert!(
+            phase.is_string() && phase != "connected",
+            "the reply's host says it was not connected: {saved}"
+        );
+        assert_eq!(saved["host"]["credentials"], choices);
+        assert_eq!(listed_host(&harness, host).await["credentials"], choices);
+        assert_eq!(
+            listed_host(&harness, host).await["credential_warning"],
+            Value::Null,
+            "a save waiting for a connection is not a delivery failure"
+        );
+    }
+
+    /// Spec: a host credential save is refused with 400 and changes nothing
+    /// when it names a credential the catalog does not hold, or holds with the
+    /// other kind (a GitHub token as an endpoint token and the reverse), when
+    /// an endpoint's base URL fails the recipe's URL check, and when the body
+    /// carries a field the shape does not know (fixed text, no decoder
+    /// diagnostic).
+    ///
+    /// Why it matters: a host naming a missing or wrong-kind credential would
+    /// have nothing valid to deliver, and an unknown field silently dropped
+    /// would save something other than what the user chose. The checks are
+    /// the recipe's, shared, so the two consumers cannot disagree.
+    #[farhelm_testtrace::test]
+    async fn host_credential_saves_refuse_names_the_catalog_does_not_hold_with_that_kind() {
+        let harness = lone_local_helm().await;
+        let host = add_ssh_host(&harness, "user@build").await;
+        create_credential(&harness, "gh", "github_token").await;
+        create_credential(&harness, "api", "endpoint_token").await;
+        let kept = serde_json::json!({
+            "claude": null,
+            "codex": null,
+            "github_token_credential": "gh",
+        });
+        let path = format!("/api/hosts/{host}/credentials");
+        let (status, _, text) = call(&harness, "PUT", &path, Some(kept.clone())).await;
+        assert_eq!(status, StatusCode::OK, "premise: a valid save: {text}");
+
+        let endpoint = |token: &str| serde_json::json!({ "base_url": "https://llm.example", "token_credential": token });
+        for refused in [
+            serde_json::json!({ "github_token_credential": "api" }),
+            serde_json::json!({ "github_token_credential": "missing" }),
+            serde_json::json!({ "codex": endpoint("gh") }),
+            serde_json::json!({ "claude": endpoint("missing") }),
+            serde_json::json!({ "claude": { "base_url": "ftp://llm.example", "token_credential": null } }),
+            serde_json::json!({ "github_token_credential": "Not A Name" }),
+        ] {
+            let (status, _, text) = call(&harness, "PUT", &path, Some(refused.clone())).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}: {text}");
+            assert_eq!(
+                listed_host(&harness, host).await["credentials"],
+                kept,
+                "{refused} changed the stored choices"
+            );
+        }
+        let (status, _, text) = call(
+            &harness,
+            "PUT",
+            &path,
+            Some(serde_json::json!({ "github_token_credential": "gh", "secret": "pasted" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(text, "could not read the host credentials request");
+        assert_eq!(listed_host(&harness, host).await["credentials"], kept);
+    }
+
+    /// Spec: the local host and an environment host refuse a credential save
+    /// with 409 ("only ordinary SSH hosts have credential choices of their
+    /// own"), an unknown host with 404, and none of them stores anything.
+    ///
+    /// Why it matters: the local machine keeps its user's own sign-ins and an
+    /// environment's credentials come from its recipe; a stored choice on
+    /// either would be a second, silent source of credentials for that host.
+    #[farhelm_testtrace::test]
+    async fn only_ordinary_ssh_hosts_take_credential_choices() {
+        let harness = lone_local_helm().await;
+        create_credential(&harness, "gh", "github_token").await;
+        let local = rest_harness::local_id(&harness.store).await;
+        let sandbox = harness
+            .store
+            .register_tensorlake_host(crate::store::NewTensorlakeHost {
+                destination: "env@env.sandbox.tensorlake.ai".into(),
+                entry: crate::store::NewHostEntry::new(Some("env")).unwrap(),
+                sandbox: "env".into(),
+                recipe: "dev".into(),
+                resources: farhelm_proto::tensorlake::recipes::RecipeSize {
+                    cpus: 1,
+                    memory_gb: 1,
+                    disk_gb: 10,
+                },
+            })
+            .await
+            .unwrap();
+        let choices = serde_json::json!({ "github_token_credential": "gh" });
+        for host in [local, sandbox] {
+            let (status, _, text) = call(
+                &harness,
+                "PUT",
+                &format!("/api/hosts/{host}/credentials"),
+                Some(choices.clone()),
+            )
+            .await;
+            assert_eq!(status, StatusCode::CONFLICT, "host {host}: {text}");
+            assert!(
+                text.contains("only ordinary SSH hosts have credential choices of their own"),
+                "{text}"
+            );
+        }
+        let (status, _, text) = call(
+            &harness,
+            "PUT",
+            "/api/hosts/9999/credentials",
+            Some(choices),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{text}");
+        assert!(harness.store.host_credentials().await.unwrap().is_empty());
+        assert_eq!(
+            listed_credential(&harness, "gh").await["used_by_hosts"],
+            serde_json::json!([])
+        );
+    }
+
+    /// Spec (R-KRECB, the "exactly for ordinary SSH hosts" half): in
+    /// `GET /api/hosts`, an environment host's row has no `credentials`
+    /// field, for a Tensorlake sandbox and a Podman container alike, while
+    /// the ordinary SSH host listed beside them carries its all-`None`
+    /// choices.
+    ///
+    /// Why it matters: a client reads the field's presence as "this host has
+    /// credential choices of its own". An environment host's credentials come
+    /// from its recipe and its save is refused
+    /// (`only_ordinary_ssh_hosts_take_credential_choices`), so a listed
+    /// object there would offer choices that cannot be saved. The other tests
+    /// pin the SSH and local rows; this one pins the environment rows.
+    #[farhelm_testtrace::test]
+    async fn environment_hosts_list_no_credential_choices() {
+        let harness = lone_local_helm().await;
+        let place = add_ssh_host(&harness, "user@place").await;
+        let sandbox = harness
+            .store
+            .register_tensorlake_host(crate::store::NewTensorlakeHost {
+                destination: "env@env.sandbox.tensorlake.ai".into(),
+                entry: crate::store::NewHostEntry::new(Some("env")).unwrap(),
+                sandbox: "env".into(),
+                recipe: "dev".into(),
+                resources: farhelm_proto::tensorlake::recipes::RecipeSize {
+                    cpus: 1,
+                    memory_gb: 1,
+                    disk_gb: 10,
+                },
+            })
+            .await
+            .unwrap();
+        let container = harness
+            .store
+            .register_session_container(crate::store::NewPodmanHost {
+                name: "farhelm-sess-listing".into(),
+                recipe: "dev".into(),
+                place_host: place,
+                user: "image-user".into(),
+                home: "/home/image-user".into(),
+                uid: 1000,
+            })
+            .await
+            .unwrap();
+        // The listing follows the manager's actors, not the registry alone;
+        // rows written straight to the store need their actors started.
+        harness.manager.sync_registry().await.unwrap();
+
+        assert_eq!(
+            listed_host(&harness, place).await["credentials"],
+            no_credentials(),
+            "premise: the same listing carries an ordinary SSH host's choices"
+        );
+        for (host, kind) in [(sandbox, "tensorlake"), (container, "podman")] {
+            let row = listed_host(&harness, host).await;
+            assert_eq!(
+                row["kind"], kind,
+                "premise: host {host} is listed as {kind}"
+            );
+            assert!(
+                row.get("credentials").is_none(),
+                "the {kind} host must list no credential choices: {row}"
+            );
+        }
+    }
+
+    /// Spec: adopting a new identity for an ordinary SSH host through
+    /// `POST /api/hosts/{id}/adopt` resets its credential choices to none,
+    /// and the catalog stops naming it as a use.
+    ///
+    /// Why it matters (R-NQMYN): the choices said which tokens to hand one
+    /// install; a new identity at the same address is a reinstall or another
+    /// machine the user has not judged, and must not receive them unasked.
+    #[farhelm_testtrace::test]
+    async fn adopting_a_new_identity_resets_the_hosts_credential_choices() {
+        let harness = lone_local_helm().await;
+        let host = add_ssh_host(&harness, "user@reinstalled").await;
+        harness.fleet.edit(host, |script| {
+            script.identity = Some("identity-before".to_string());
+        });
+        harness
+            .manager
+            .retry_now(host)
+            .await
+            .expect("the host exists");
+        harness.await_refreshed_as(host, "identity-before", 0).await;
+        create_credential(&harness, "gh", "github_token").await;
+        let (status, _, text) = call(
+            &harness,
+            "PUT",
+            &format!("/api/hosts/{host}/credentials"),
+            Some(serde_json::json!({ "github_token_credential": "gh" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        assert_eq!(
+            listed_credential(&harness, "gh").await["used_by_hosts"],
+            serde_json::json!(["user@reinstalled"]),
+            "premise: the host chose the token before the reinstall"
+        );
+
+        harness.fleet.edit(host, |script| {
+            script.identity = Some("identity-after".to_string());
+        });
+        harness.fleet.kill_connection(host);
+        harness
+            .await_state(host, |state| state.phase() == "identity-mismatch")
+            .await;
+        let (status, _, text) = call(
+            &harness,
+            "POST",
+            &format!("/api/hosts/{host}/adopt"),
+            Some(serde_json::json!({ "reported": "identity-after" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+
+        assert_eq!(
+            listed_host(&harness, host).await["credentials"],
+            no_credentials()
+        );
+        assert_eq!(
+            listed_credential(&harness, "gh").await["used_by_hosts"],
+            serde_json::json!([])
+        );
+    }
+
+    /// Spec: a credential delivery warning the host shows (here, from a save
+    /// its supervisor refused) is gone from the host view once a new
+    /// identity is adopted through `POST /api/hosts/{id}/adopt`, although no
+    /// later delivery has succeeded: the host is down after the adoption, so
+    /// no reconnect can have cleared it instead.
+    ///
+    /// Why it matters (R-NQMYN): the warning describes a delivery to the
+    /// install being replaced. Shown on the adopted one, it would tell the
+    /// user something failed on a machine that has received nothing and
+    /// whose choices were just reset to none.
+    #[farhelm_testtrace::test]
+    async fn adopting_a_new_identity_clears_the_hosts_credential_warning() {
+        let (harness, host, mut peer) = spliced_ssh_helm().await;
+        create_credential(&harness, "gh", "github_token").await;
+        let refused = "could not install the GitHub token";
+        let path = format!("/api/hosts/{host}/credentials");
+        let ((status, saved, text), slot) = tokio::join!(
+            call(
+                &harness,
+                "PUT",
+                &path,
+                Some(serde_json::json!({ "github_token_credential": "gh" })),
+            ),
+            async {
+                let (req_id, slot, _) = next_file_sync(&mut peer).await;
+                peer.send(&farhelm_proto::ControlMsg::Error {
+                    create_unaccepted: false,
+                    req_id,
+                    kind: farhelm_proto::ErrorKind::InvalidRequest,
+                    message: "fixture refusal".into(),
+                })
+                .await;
+                slot
+            }
+        );
+        assert_eq!(status, StatusCode::OK, "{text}");
+        assert_eq!(slot, farhelm_proto::CredentialFileSlot::GithubToken);
+        assert_eq!(saved["delivery_failure"], refused);
+        assert_eq!(
+            listed_host(&harness, host).await["credential_warning"],
+            refused,
+            "premise: the refused delivery shows on the host"
+        );
+
+        harness.fleet.edit(host, |script| {
+            script.identity = Some("identity-after".to_string());
+        });
+        harness.fleet.kill_connection(host);
+        harness
+            .await_state(host, |state| state.phase() == "identity-mismatch")
+            .await;
+        assert_eq!(
+            listed_host(&harness, host).await["credential_warning"],
+            refused,
+            "premise: the warning outlives the connection"
+        );
+        harness.fleet.edit(host, |script| script.reachable = false);
+        let (status, _, text) = call(
+            &harness,
+            "POST",
+            &format!("/api/hosts/{host}/adopt"),
+            Some(serde_json::json!({ "reported": "identity-after" })),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{text}");
+        assert_eq!(
+            listed_host(&harness, host).await["credential_warning"],
+            Value::Null
+        );
+    }
+
+    /// A helm whose one ordinary SSH host, `user@build`, is connected through
+    /// the test's own supervisor end, which sees every request the helm sends
+    /// it other than session lists and browser forwarding.
+    ///
+    /// The host's first connect removes both credential files, since nothing
+    /// is chosen yet and a fresh row says nothing about what its supervisor
+    /// holds; this answers those two removals as synced, so the peer it
+    /// returns starts at the test's own exchange.
+    async fn spliced_ssh_helm() -> (Harness, crate::store::HostId, rest_harness::FakeSupervisor) {
+        let (client, supervisor) = tokio::io::duplex(1024 * 1024);
+        let (builder, host) = FleetBuilder::new()
+            .await
+            .ssh(
+                "user@build",
+                HostScript {
+                    identity: Some("identity-build".to_string()),
+                    peer: Some(client),
+                    peer_sees_credential_files: true,
+                    ..HostScript::default()
+                },
+            )
+            .await;
+        let (harness, peer) = tokio::join!(
+            async {
+                let harness = builder.start().await;
+                harness.await_refreshed(host).await;
+                harness
+            },
+            async {
+                let mut peer = rest_harness::FakeSupervisor::accept(supervisor).await;
+                for expected in [
+                    farhelm_proto::CredentialFileSlot::AgentCredentials,
+                    farhelm_proto::CredentialFileSlot::GithubToken,
+                ] {
+                    let (req_id, slot, content) = next_file_sync(&mut peer).await;
+                    assert_eq!(
+                        (slot, content),
+                        (expected, None),
+                        "the first connect removes both files"
+                    );
+                    peer.send(&farhelm_proto::ControlMsg::CredentialFileSynced { req_id })
+                        .await;
+                }
+                peer
+            }
+        );
+        (harness, host, peer)
+    }
+
+    /// The next request the supervisor end receives, which must be a
+    /// credential file sync: its request id, slot and content.
+    async fn next_file_sync(
+        peer: &mut rest_harness::FakeSupervisor,
+    ) -> (u64, farhelm_proto::CredentialFileSlot, Option<String>) {
+        match peer.recv().await {
+            farhelm_proto::ControlMsg::SyncCredentialFile {
+                req_id,
+                slot,
+                content,
+                ..
+            } => (req_id, slot, content.map(|content| content.0)),
+            other => panic!("expected a credential file sync, got {other:?}"),
+        }
+    }
+
+    /// Spec: saving credentials for a connected ordinary SSH host delivers
+    /// them over its supervisor connection before the reply: the chosen
+    /// GitHub token is installed as a `SyncCredentialFile` (the launch
+    /// credentials file was already removed on connect, and nothing selects
+    /// an endpoint now), and the reply carries no delivery failure. The host then lists no credential
+    /// warning.
+    ///
+    /// Why it matters: a save is the user's way to hand a running host a
+    /// token; it has to work over the connection the host already has, since
+    /// a host signed in interactively, or allowing one SSH session, has no
+    /// second channel for the helm to use.
+    #[farhelm_testtrace::test]
+    async fn saving_a_connected_ssh_hosts_credentials_delivers_them_before_the_reply() {
+        let (harness, host, mut peer) = spliced_ssh_helm().await;
+        create_credential(&harness, "gh", "github_token").await;
+        let path = format!("/api/hosts/{host}/credentials");
+        let ((status, saved, text), requests) = tokio::join!(
+            call(
+                &harness,
+                "PUT",
+                &path,
+                Some(serde_json::json!({ "github_token_credential": "gh" })),
+            ),
+            async {
+                let (req_id, slot, content) = next_file_sync(&mut peer).await;
+                peer.send(&farhelm_proto::ControlMsg::CredentialFileSynced { req_id })
+                    .await;
+                (slot, content)
+            }
+        );
+        assert_eq!(status, StatusCode::OK, "{text}");
+        assert_eq!(saved["delivery_failure"], Value::Null);
+        assert_eq!(
+            requests,
+            (
+                farhelm_proto::CredentialFileSlot::GithubToken,
+                Some("fictional-token-value".to_string())
+            )
+        );
+        assert_eq!(
+            listed_host(&harness, host).await["credential_warning"],
+            Value::Null
+        );
+    }
+
+    /// Spec: a host credential save makes its committed choices the
+    /// selection snapshot of the host's connection without waiting for its
+    /// own delivery: with the host's delivery lock held, so the save's
+    /// delivery pass cannot read anything, the snapshot uses the newly chosen
+    /// GitHub token by the time the save's commit is announced on the host
+    /// feed. Once the lock is free the token is delivered and the save
+    /// replies with no delivery failure.
+    ///
+    /// Why it matters (R-VWMFB): a credential replacement selects hosts by
+    /// that snapshot. Left to the save's delivery pass, which can give up
+    /// before it reads the choices, the snapshot could stay stale, and a
+    /// later replacement would pass by a token the host newly selects or
+    /// reinstall one it withdrew.
+    #[farhelm_testtrace::test]
+    async fn a_host_credential_save_updates_the_replacement_snapshot_before_delivering() {
+        let (harness, host, mut peer) = spliced_ssh_helm().await;
+        create_credential(&harness, "gh", "github_token").await;
+        let delivery = harness.state.provisioning.credential_delivery();
+        assert!(
+            !delivery.snapshot_uses(host, "gh"),
+            "premise: the connection's snapshot selects nothing"
+        );
+        let held = delivery
+            .hold_delivery_lock(host)
+            .await
+            .expect("premise: the connected host has a delivery entry");
+        let mut bumps = harness.state.manager.events().subscribe();
+        let path = format!("/api/hosts/{host}/credentials");
+        let ((status, saved, text), slot) = tokio::join!(
+            call(
+                &harness,
+                "PUT",
+                &path,
+                Some(serde_json::json!({ "github_token_credential": "gh" })),
+            ),
+            async {
+                // Checked before each wait, after subscribing, so the save's
+                // bump still wakes it if it lands in between.
+                tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                    while !delivery.snapshot_uses(host, "gh") {
+                        bumps.changed().await.expect("the helm holds its feed");
+                    }
+                })
+                .await
+                .expect("the save should update the snapshot while its delivery waits");
+                drop(held);
+                let (req_id, slot, _) = next_file_sync(&mut peer).await;
+                peer.send(&farhelm_proto::ControlMsg::CredentialFileSynced { req_id })
+                    .await;
+                slot
+            }
+        );
+        assert_eq!(status, StatusCode::OK, "{text}");
+        assert_eq!(saved["delivery_failure"], Value::Null);
+        assert_eq!(slot, farhelm_proto::CredentialFileSlot::GithubToken);
+    }
+
+    /// Spec: when the connected host does not answer its credential file
+    /// sync, a host credential save still replies at the host reply bound
+    /// (20 seconds) with the choices saved and a delivery failure saying the
+    /// delivery is still being carried out.
+    ///
+    /// Why it matters: the GUI runs one command at a time and resets the
+    /// window when one goes unanswered for 30 seconds, so a stalled host must
+    /// not hold the save's reply; and the user must learn the value is saved
+    /// but not yet delivered. The paused clock makes the bound exact.
+    #[farhelm_testtrace::test(start_paused = true)]
+    async fn a_host_credential_save_answers_at_the_reply_bound_when_the_host_is_silent() {
+        let (harness, host, mut peer) = spliced_ssh_helm().await;
+        create_credential(&harness, "gh", "github_token").await;
+        let path = format!("/api/hosts/{host}/credentials");
+        let started = tokio::time::Instant::now();
+        let ((status, saved, text), (_, slot, _)) = tokio::join!(
+            rest_harness::within_reply_bound(call(
+                &harness,
+                "PUT",
+                &path,
+                Some(serde_json::json!({ "github_token_credential": "gh" })),
+            )),
+            // Received and never answered.
+            next_file_sync(&mut peer)
+        );
+        rest_harness::assert_answered_at_reply_bound(started.elapsed(), "the host credential save");
+        assert_eq!(slot, farhelm_proto::CredentialFileSlot::GithubToken);
+        assert_eq!(status, StatusCode::OK, "{text}");
+        assert_eq!(
+            saved["host"]["credentials"]["github_token_credential"],
+            "gh"
+        );
+        let failure = saved["delivery_failure"].as_str().unwrap_or_default();
+        assert!(failure.contains("still being carried out"), "{saved}");
     }
 
     /// The adoption's invalidation arrives AFTER the state it invalidates

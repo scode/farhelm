@@ -3632,8 +3632,11 @@ mod tests {
                  ALTER TABLE hosts DROP COLUMN yolo_without_asking;
                  ALTER TABLE hosts DROP COLUMN links_without_asking;
                  ALTER TABLE hosts DROP COLUMN local_links_without_asking;
-                 -- Schema 106 added the persisted sign-in freeze, the newest host
-                 -- column, so it comes off first; schema 99's Tailscale mode next.
+                 -- Schema 108 added host credential choices, the newest host
+                 -- column, so it comes off first (its CHECK also names the
+                 -- environment columns dropped below); then schema 106's
+                 -- persisted sign-in freeze and schema 99's Tailscale mode.
+                 ALTER TABLE hosts DROP COLUMN credentials_json;
                  ALTER TABLE hosts DROP COLUMN sign_in_needed;
                  ALTER TABLE hosts DROP COLUMN tailscale;
                  -- Schemas 97 and 98 added container place claims and each

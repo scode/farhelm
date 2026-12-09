@@ -1,7 +1,7 @@
 +++
 summary = "The helm-supervisor wire protocol (hello and skew, framing, multiplexing and flow control, request/reply and upcall vocabulary, TCP relay and file-read channels, session identity types, the rule that every wire type exists once, here) and the disposable-environment vocabulary (ProviderKind static policy, recipe shapes and validation grammar)."
 exports = ["crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
-implements = ["durability-and-upgrades","hosts-connection","agent-cli-core","security","environments-recipes","environments-containers","tensorlake-hosts","checkouts","open-url-and-tunnels","session-identity","hosts-ui","environments-sandbox-sessions","terminal-core"]
+implements = ["durability-and-upgrades","hosts-connection","agent-cli-core","security","environments-recipes","environments-credentials","environments-containers","tensorlake-hosts","checkouts","open-url-and-tunnels","session-identity","hosts-ui","environments-sandbox-sessions","terminal-core"]
 mixed = ["crates/farhelm-proto/src","crates/farhelm-proto/src/ui_channel"]
 
 [[owns]]
@@ -62,7 +62,7 @@ reason = "about 60 atomic wire rules (hello and skew, framing and flow control, 
 [[allowance]]
 file = "CONTRACT.md"
 kind = "summary"
-reason = "62 rule summaries come to 9.2 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+reason = "63 rule summaries come to 9.8 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # The helm-supervisor protocol
@@ -91,13 +91,14 @@ supervisor use the protocol; they live here because both ends must agree on them
 - R-P57RP: The hello's optional `helm` object carries the helm's owner id and display tag on both host connection and
   provisioning probe; the id is a domain-separated SHA-256 of the registry namespace.
 - R-SJNQK: Only the host connection can claim ownership or answer agent requests; a provisioning probe only checks
-  ownership; identity-less local tools keep full authority without claiming.
+  ownership; identity-less local tools keep full authority without claiming, except managed credential files (R-4FXJF).
 
 **Versions and compatibility**
 
 - R-X5BBH: The whole workspace carries one version number.
 - R-GHG95: Within one protocol version, shipped or not, a new optional field with a decode default whose omission a
-  receiver can ignore harmlessly is additive; a new tagged variant or required field is a bump.
+  receiver can ignore harmlessly is additive; a new tagged variant or required field is not, and needs a bump once its
+  version has shipped (R-62WE3).
 - R-BHMV9: The protocol version bumps for any incompatible change to frames, messages or relied-on behavior, including a
   serde-additive field that is semantically load-bearing.
 - R-62WE3: Once a protocol version has shipped, a new tagged variant, a required field or a non-additive edit (such as
@@ -187,6 +188,15 @@ supervisor use the protocol; they live here because both ends must agree on them
 - R-Z1YHJ: Actual link requests still require the owning helm's connection.
 - R-J8ZYZ: Forwarding has no schema or per-session field: every next launch and new tab reads the current policy.
 
+**Managed credential files**
+
+- R-YRX91: `SyncCredentialFile` names one of two fixed slots (`agent_credentials`, `github_token`), never a path, and
+  replaces or removes that file, carrying the helm's nonzero order for that slot; its content is bounded per slot (1
+  MiB, equal to the supervisor reader's cap, and 4096 bytes) and never printed by `Debug`; it is answered by
+  `CredentialFileSynced` once applied, by `CredentialFileBehind` with the slot's last tried order (`tried`) when its
+  order is not above it (nothing written), by `CredentialFileReplaced` when a later-admitted helm connection has
+  delivered since (nothing written), or by an `Error`.
+
 **Recipes**
 
 - R-MV2BV: Recipe wire types and validation live in the shared proto crate and the UI runs the same checks before
@@ -204,7 +214,8 @@ supervisor use the protocol; they live here because both ends must agree on them
   admits valid Tensorlake name parts.
 - R-EB2EB: Recipe package words must start with a lowercase letter or digit.
 - R-EAETN: Recipe tunnel hosts are DNS names, IPv4 literals or bracketed IPv6 literals.
-- R-595EX: Recipe endpoint base URLs are http(s) without credentials, query or fragment.
+- R-595EX: Endpoint base URLs, in recipes and in ordinary SSH hosts' credential choices, are http(s) without
+  credentials, query or fragment.
 - R-H8X3D: Recipe write bodies are capped at 64 KiB.
 - R-W991D: An undecodable recipe request is refused with a fixed message, and an undecodable stored row fails the
   listing without quoting its content.
@@ -273,9 +284,11 @@ test:crates/farhelm-proto/src/lib.rs::hello_json_shape_is_pinned_with_and_withou
 Beyond R-231E4 (an unowned host records the first helm that connects to manage it): only the host connection can claim
 ownership or answer agent requests (the shared agent relay's R-3Y589 says how the hello marks that). A provisioning
 probe checks ownership and never claims it. An identity-less local tool keeps its full-authority path without claiming
-the host or becoming eligible for agent requests, and a session credential keeps its restricted authority.
+the host or becoming eligible for agent requests, except managed credential files: the supervisor takes those only from
+a helm's host connection (R-4FXJF). A session credential keeps its restricted authority.
 
-enforced_by: test:crates/farhelm-proto/src/io.rs::handshake_distinguishes_host_connection_probe_and_tool, review
+enforced_by: test:crates/farhelm-proto/src/io.rs::handshake_distinguishes_host_connection_probe_and_tool,
+test:crates/farhelm-supervisor/src/service/credential_files.rs::a_request_on_an_undeclared_connection_is_refused, review
 
 ### R-X5BBH: One version number
 
@@ -316,7 +329,7 @@ enforced_by: review
 
 ### R-5ED51: New tagged agent verbs need the exact-version refusal
 
-This adds nothing to R-GHG95 (a new tagged variant is a protocol bump) and R-AF6SM (the hello refuses an incompatible
+This adds nothing to R-GHG95 (a new tagged variant is not additive) and R-AF6SM (the hello refuses an incompatible
 protocol); it names the agent case. `AgentVerb::Restart` and `AgentReply::Restarted`, added in protocol 25, are such a
 tagged request and reply, so older peers are refused at the handshake. `AgentSession::restart_offer`, added with them,
 is a non-secret discovery field.
@@ -581,6 +594,33 @@ enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::browser_forwarding_is_remote_only_and_preserves_tab_environment,
 review
 
+### R-YRX91: Managed credential file requests
+
+The slots are `<state_dir>/agent-credentials` and `<state_dir>/github-token`, the files the supervisor already reads at
+every spawn (the agent-credentials shared contract). A closed slot set means a helm cannot use the request to write
+anywhere else on the host, a vendor's configuration included. The agent-credentials bound equals the supervisor reader's
+own cap (`MAX_FILE_BYTES` in `crates/farhelm-common/src/recipe_credentials.rs`), so the supervisor never installs a file
+its spawn path would refuse; this crate does not depend on `farhelm-common`, so a supervisor test pins the equality. The
+content travels as `SecretText`, whose `Debug` is redacted, because `ControlMsg` derives `Debug` and a misrouted message
+is logged with it (R-TD045). Only a helm's declared host connection may send it (R-4FXJF, R-SJNQK).
+
+`order` is the helm's place for the delivery among its deliveries to that host's slot, and later deliveries carry
+greater orders. `CredentialFileSynced` means the slot holds this request's content (or no file, for a removal).
+`CredentialFileBehind { tried }` means the supervisor wrote nothing because the request's order is not above `tried`,
+the last order whose file operation it attempted on that slot (successfully or not), so that a request read late cannot
+undo a newer one (R-4FXJF); a helm that still wants its content in place resends it above `tried` (R-0FYHC).
+
+`CredentialFileReplaced` means the supervisor wrote nothing, whatever the order, because a helm connection it admitted
+after the request's own has sent it a credential file since (R-4FXJF). It is a reply variant of its own rather than an
+`Error` text, so no wording is part of the protocol; what the helm makes of it is R-26B5T's and R-0FYHC's.
+
+enforced_by:
+test:crates/farhelm-proto/src/lib.rs::credential_file_sync_is_a_request_reply_pair_with_a_stable_wire_shape,
+test:crates/farhelm-proto/src/lib.rs::credential_file_sync_debug_never_prints_the_secret,
+test:crates/farhelm-supervisor/src/service/credential_files.rs::the_synced_agent_file_bound_is_the_readers_cap,
+test:crates/farhelm-supervisor/src/service/credential_files.rs::a_request_read_on_a_replaced_connection_is_refused,
+test:crates/farhelm-helm/src/client.rs::credential_file_sync_succeeds_only_on_its_own_reply
+
 ### R-MV2BV: One recipe vocabulary
 
 The types live in `farhelm_proto::tensorlake::recipes`.
@@ -648,7 +688,8 @@ enforced_by: test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::tunnels_
 
 ### R-595EX: Endpoint URLs
 
-enforced_by: test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::endpoint_urls_and_credential_names_are_checked
+enforced_by: test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::endpoint_urls_and_credential_names_are_checked,
+test:crates/farhelm-helm/src/hosts.rs::host_credential_saves_refuse_names_the_catalog_does_not_hold_with_that_kind
 
 ### R-H8X3D: Recipe write bodies
 

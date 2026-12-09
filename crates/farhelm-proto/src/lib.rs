@@ -258,7 +258,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// remembered launcher defaults never travel here: the helm resolves them
 /// into a concrete launch bundle before it sends a create.
 ///
-/// `protocol_version_is_pinned_at_95` (renamed at every bump) and
+/// `protocol_version_is_pinned_at_96` (renamed at every bump) and
 /// `unknown_control_message_tag_fails_decode` below, plus the loop-level
 /// teardown test in the farhelm crate's e2e suite, pin the number and the
 /// fact that an unknown message tag is fatal rather than ignored.
@@ -269,7 +269,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// future bump records its reason in the commit that makes it, and in
 /// the module spec tree when it establishes a wire contract later readers
 /// need; this comment states only the rules in force.
-pub const PROTOCOL_VERSION: u32 = 95;
+pub const PROTOCOL_VERSION: u32 = 96;
 
 /// The supervisor database's current schema version: the one this build's
 /// supervisor creates, migrates older databases up to, and refuses to open
@@ -320,6 +320,70 @@ pub struct DownloadFileInfo {
     pub path: String,
     pub size: Option<u64>,
     pub status: DownloadFileStatus,
+}
+
+// ---------------------------------------------------------------------------
+// Managed credential files (`ControlMsg::SyncCredentialFile`)
+// ---------------------------------------------------------------------------
+
+/// Largest `agent-credentials` file the helm may hand a supervisor over the protocol.
+///
+/// Equal to the supervisor reader's own cap (`farhelm_common::recipe_credentials::MAX_FILE_BYTES`), so the
+/// supervisor never installs a file its spawn path would refuse as too large. This crate does not depend on
+/// `farhelm-common`, so the supervisor's tests assert the two stay equal.
+pub const MAX_SYNCED_AGENT_CREDENTIALS_BYTES: usize = 1024 * 1024;
+
+/// Largest `github-token` file the helm may hand a supervisor over the protocol.
+///
+/// A GitHub token is tens of bytes; the bound exists so a request cannot make the supervisor write an arbitrarily
+/// large file into its state directory, not to fit any particular token format.
+pub const MAX_SYNCED_GITHUB_TOKEN_BYTES: usize = 4096;
+
+// A maximal payload must still fit one control frame after JSON escaping, which can grow a byte to at most six
+// (`\u00XX` for a control character). The slack covers the message's other fields.
+const _: () = assert!(MAX_SYNCED_AGENT_CREDENTIALS_BYTES * 6 + 4096 <= MAX_FRAME_LEN as usize);
+const _: () = assert!(MAX_SYNCED_GITHUB_TOKEN_BYTES <= MAX_SYNCED_AGENT_CREDENTIALS_BYTES);
+
+/// Which of Farhelm's own private credential files in the supervisor's state directory a
+/// [`ControlMsg::SyncCredentialFile`] replaces or removes.
+///
+/// A closed set on purpose: the request names a slot, never a path, so a helm cannot use it to write anywhere else
+/// on the host, and in particular never into a vendor's configuration (`~/.claude*`, `~/.codex`, `~/.gitconfig`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CredentialFileSlot {
+    /// `<state_dir>/agent-credentials`: the managed launch environment (API endpoint settings and tokens) the
+    /// supervisor reads at every agent spawn.
+    AgentCredentials,
+    /// `<state_dir>/github-token`: the `GH_TOKEN` the supervisor injects into agents, tabs and managed clones.
+    GithubToken,
+}
+
+impl CredentialFileSlot {
+    /// The most bytes this slot's file content may have. Both ends enforce it: the helm before it sends, the
+    /// supervisor before it writes.
+    pub const fn max_bytes(self) -> usize {
+        match self {
+            CredentialFileSlot::AgentCredentials => MAX_SYNCED_AGENT_CREDENTIALS_BYTES,
+            CredentialFileSlot::GithubToken => MAX_SYNCED_GITHUB_TOKEN_BYTES,
+        }
+    }
+}
+
+/// Secret text on the wire whose `Debug` never prints the value (R-TD045).
+///
+/// `ControlMsg` derives `Debug`, and the supervisor logs unexpected messages with it, so a secret carried as a
+/// plain `String` would reach logs the first time a message is misrouted. This wrapper keeps the derived `Debug`
+/// of every enclosing type safe, as [`SessionAuth`]'s hand-written one does for its token. Serialization is
+/// transparent: on the wire it is an ordinary JSON string.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SecretText(pub String);
+
+impl std::fmt::Debug for SecretText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SecretText(<redacted>)")
+    }
 }
 
 /// Most sessions one [`ControlMsg::SessionList`] reply carries; a supervisor
@@ -3407,6 +3471,45 @@ pub enum ControlMsg {
     SetBrowserForwarding { req_id: u64, enabled: bool },
     /// The policy has been applied, so the helm may publish this connection as usable.
     BrowserForwardingSet { req_id: u64 },
+    /// Replace (`Some`) or remove (`None`) one of Farhelm's own private credential files in the supervisor's
+    /// state directory: `<state_dir>/agent-credentials` or `<state_dir>/github-token`, which the supervisor
+    /// already reads at every agent spawn, shell tab and managed clone.
+    ///
+    /// This is how an ordinary SSH host receives the credentials chosen for it. It travels over the helm
+    /// connection that is already open, rather than a separate SSH session, so delivery works for a host that
+    /// signed in interactively (password, 2FA, passphrase, security key) and for a server that allows one SSH
+    /// session at a time. It never touches a vendor's own configuration files.
+    ///
+    /// The content is at most [`CredentialFileSlot::max_bytes`], and its `Debug` form is redacted
+    /// ([`SecretText`]).
+    ///
+    /// `order` is the helm's place for this delivery among its deliveries to this host's `slot`, never 0: later
+    /// deliveries carry greater orders. Only a connection that declared itself the helm's host connection may send
+    /// it, and the supervisor takes it only while no helm connection admitted after this one has sent one: otherwise
+    /// it answers [`ControlMsg::CredentialFileReplaced`], so a request the helm abandoned on an old connection cannot
+    /// undo a newer one. Past that check the supervisor applies a request only when its order is greater than the
+    /// last order it tried on the slot, so a request abandoned on the same connection cannot either. Answered by
+    /// [`ControlMsg::CredentialFileSynced`] once the file holds this content (or is gone), by
+    /// [`ControlMsg::CredentialFileBehind`] when the order is not greater, by [`ControlMsg::CredentialFileReplaced`],
+    /// or by `Error`. Handled per R-YRX91 and R-4FXJF.
+    SyncCredentialFile {
+        req_id: u64,
+        slot: CredentialFileSlot,
+        order: u64,
+        content: Option<SecretText>,
+    },
+    /// The [`ControlMsg::SyncCredentialFile`] request took effect: the slot holds this request's content, or no file
+    /// for a removal (R-4FXJF).
+    CredentialFileSynced { req_id: u64 },
+    /// The [`ControlMsg::SyncCredentialFile`] request was not applied because its order is not greater than
+    /// `tried`, the slot's last tried order: the last one whose file operation the supervisor attempted there,
+    /// successfully or not. The file is untouched. A helm that still wants its content in place resends it with an
+    /// order above `tried` (R-4FXJF, R-0FYHC).
+    CredentialFileBehind { req_id: u64, tried: u64 },
+    /// The [`ControlMsg::SyncCredentialFile`] request was not applied, whatever its order, because a helm connection
+    /// the supervisor admitted after the one it came on has since sent a credential file request (R-4FXJF). The
+    /// file is untouched. What the helm makes of it is R-26B5T's and R-0FYHC's.
+    CredentialFileReplaced { req_id: u64 },
     /// Resolve and inspect a path on the session's host. Only full-authority
     /// helm connections may ask; relative paths use the recorded session cwd.
     StatFile {
@@ -4724,6 +4827,9 @@ impl ControlMsg {
     pub fn reply_req_id(&self) -> Option<u64> {
         match self {
             ControlMsg::BrowserForwardingSet { req_id }
+            | ControlMsg::CredentialFileSynced { req_id }
+            | ControlMsg::CredentialFileBehind { req_id, .. }
+            | ControlMsg::CredentialFileReplaced { req_id }
             | ControlMsg::FileStat { req_id, .. }
             | ControlMsg::DownloadStarted { req_id, .. }
             | ControlMsg::TcpRelayStarted { req_id, .. }
@@ -4759,6 +4865,7 @@ impl ControlMsg {
             // echo back, and this `None` is what stops that echo from being
             // delivered as an answer.
             ControlMsg::SetBrowserForwarding { .. }
+            | ControlMsg::SyncCredentialFile { .. }
             | ControlMsg::StatFile { .. }
             | ControlMsg::BeginDownload { .. }
             | ControlMsg::BeginTcpRelay { .. }
@@ -4821,6 +4928,7 @@ impl ControlMsg {
     pub fn request_req_id(&self) -> Option<u64> {
         match self {
             ControlMsg::SetBrowserForwarding { req_id, .. }
+            | ControlMsg::SyncCredentialFile { req_id, .. }
             | ControlMsg::StatFile { req_id, .. }
             | ControlMsg::BeginDownload { req_id, .. }
             | ControlMsg::BeginTcpRelay { req_id, .. }
@@ -4850,6 +4958,9 @@ impl ControlMsg {
             // asking `farhelm agent` waiting on a reply that never comes.
             | ControlMsg::AgentRequest { req_id, .. } => Some(*req_id),
             ControlMsg::BrowserForwardingSet { .. }
+            | ControlMsg::CredentialFileSynced { .. }
+            | ControlMsg::CredentialFileBehind { .. }
+            | ControlMsg::CredentialFileReplaced { .. }
             | ControlMsg::FileStat { .. }
             | ControlMsg::DownloadStarted { .. }
             | ControlMsg::TcpRelayStarted { .. }
@@ -4932,6 +5043,10 @@ impl ControlMsg {
             ControlMsg::TcpRelayEnded { .. } => "TcpRelayEnded",
             ControlMsg::SetBrowserForwarding { .. } => "SetBrowserForwarding",
             ControlMsg::BrowserForwardingSet { .. } => "BrowserForwardingSet",
+            ControlMsg::SyncCredentialFile { .. } => "SyncCredentialFile",
+            ControlMsg::CredentialFileSynced { .. } => "CredentialFileSynced",
+            ControlMsg::CredentialFileBehind { .. } => "CredentialFileBehind",
+            ControlMsg::CredentialFileReplaced { .. } => "CredentialFileReplaced",
             ControlMsg::StatFile { .. } => "StatFile",
             ControlMsg::FileStat { .. } => "FileStat",
             ControlMsg::BeginDownload { .. } => "BeginDownload",
@@ -6232,6 +6347,9 @@ mod tests {
     /// ignore them and start the agent without them.
     /// Version 95 makes the supervisor keep a change hint it could not queue owed and retry it, so the helm polls
     /// every thirty seconds instead of three. An older supervisor could drop a hint and leave a change unseen that long.
+    /// Version 96 adds the SyncCredentialFile request and its CredentialFileSynced, CredentialFileBehind and
+    /// CredentialFileReplaced replies, which deliver an ordinary SSH host's managed credential files over the helm
+    /// connection in the helm's order. Older supervisors cannot decode their tags.
     /// Pinning the value here makes an accidental re-bump (or a forgotten
     /// one, if a later change needed it) a loud test failure rather than
     /// a silent drift discovered only by two builds refusing to talk to each other.
@@ -6242,8 +6360,8 @@ mod tests {
     /// an edit per bump; this test and the literal-30 skew check below are
     /// the places the number itself is asserted.
     #[farhelm_testtrace::test]
-    fn protocol_version_is_pinned_at_95() {
-        assert_eq!(PROTOCOL_VERSION, 95);
+    fn protocol_version_is_pinned_at_96() {
+        assert_eq!(PROTOCOL_VERSION, 96);
     }
 
     /// Discovery is a read-only relay with a fixed reply tag and only the fields needed to choose
@@ -6638,6 +6756,133 @@ mod tests {
                 message
             );
         }
+    }
+
+    /// Credential delivery to an ordinary SSH host rides the helm connection, so its request and its replies must
+    /// classify like every other request/reply pair: a peer echoing the request must never settle the helm's
+    /// pending entry, and a restricted peer's refusal must be correlated with the request it refuses. The order and
+    /// the Behind reply's `tried` are how one connection's late request is kept from undoing a newer one, and how a
+    /// new owner learns where to resume (R-4FXJF), so their field names and number encoding are part of the wire.
+    /// The Replaced reply is a variant of its own, not an error text, so that no wording is protocol.
+    ///
+    /// Specified: `SyncCredentialFile` is a request (`request_req_id` Some, `reply_req_id` None) and
+    /// `CredentialFileSynced`, `CredentialFileBehind` and `CredentialFileReplaced` are replies (the reverse); all
+    /// round-trip through JSON with snake_case tags, the slot as a snake_case string, the order and `tried` as
+    /// plain numbers (a u64 above 2^53 included), and the content as a plain string or null.
+    #[farhelm_testtrace::test]
+    fn credential_file_sync_is_a_request_reply_pair_with_a_stable_wire_shape() {
+        let write = ControlMsg::SyncCredentialFile {
+            req_id: 81,
+            slot: CredentialFileSlot::GithubToken,
+            order: 1_765_000_000_000_001,
+            content: Some(SecretText("fictional-token".into())),
+        };
+        let remove = ControlMsg::SyncCredentialFile {
+            req_id: 82,
+            slot: CredentialFileSlot::AgentCredentials,
+            order: 7,
+            content: None,
+        };
+        let reply = ControlMsg::CredentialFileSynced { req_id: 81 };
+        let behind = ControlMsg::CredentialFileBehind {
+            req_id: 82,
+            tried: u64::MAX,
+        };
+        let replaced = ControlMsg::CredentialFileReplaced { req_id: 83 };
+        assert_eq!(write.request_req_id(), Some(81));
+        assert_eq!(write.reply_req_id(), None);
+        assert_eq!(remove.request_req_id(), Some(82));
+        assert_eq!(reply.request_req_id(), None);
+        assert_eq!(reply.reply_req_id(), Some(81));
+        assert_eq!(behind.request_req_id(), None);
+        assert_eq!(behind.reply_req_id(), Some(82));
+        assert_eq!(replaced.request_req_id(), None);
+        assert_eq!(replaced.reply_req_id(), Some(83));
+        assert_eq!(write.variant_name(), "SyncCredentialFile");
+        assert_eq!(reply.variant_name(), "CredentialFileSynced");
+        assert_eq!(behind.variant_name(), "CredentialFileBehind");
+        assert_eq!(replaced.variant_name(), "CredentialFileReplaced");
+        assert_eq!(
+            serde_json::to_value(&write).unwrap(),
+            serde_json::json!({
+                "type": "sync_credential_file",
+                "req_id": 81,
+                "slot": "github_token",
+                "order": 1_765_000_000_000_001_u64,
+                "content": "fictional-token",
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(&remove).unwrap(),
+            serde_json::json!({
+                "type": "sync_credential_file",
+                "req_id": 82,
+                "slot": "agent_credentials",
+                "order": 7,
+                "content": null,
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(&reply).unwrap(),
+            serde_json::json!({ "type": "credential_file_synced", "req_id": 81 })
+        );
+        assert_eq!(
+            serde_json::to_value(&behind).unwrap(),
+            serde_json::json!({ "type": "credential_file_behind", "req_id": 82, "tried": u64::MAX })
+        );
+        assert_eq!(
+            serde_json::to_value(&replaced).unwrap(),
+            serde_json::json!({ "type": "credential_file_replaced", "req_id": 83 })
+        );
+        for message in [write, remove, reply, behind, replaced] {
+            assert_eq!(
+                serde_json::from_str::<ControlMsg>(&serde_json::to_string(&message).unwrap())
+                    .unwrap(),
+                message
+            );
+        }
+    }
+
+    /// The supervisor logs a misrouted control message with `{:?}`, so a credential carried in one must not
+    /// survive `Debug` (R-TD045). Specified: the request's `Debug` names the variant and slot but contains no
+    /// part of the secret, and `SecretText` alone prints only a redaction marker.
+    #[farhelm_testtrace::test]
+    fn credential_file_sync_debug_never_prints_the_secret() {
+        let secret = "fictional-private-credential-marker";
+        let message = ControlMsg::SyncCredentialFile {
+            req_id: 1,
+            slot: CredentialFileSlot::AgentCredentials,
+            order: 1,
+            content: Some(SecretText(secret.into())),
+        };
+        let rendered = format!("{message:?}");
+        assert!(!rendered.contains("fictional-private"), "{rendered}");
+        assert!(rendered.contains("SyncCredentialFile"), "{rendered}");
+        assert!(rendered.contains("AgentCredentials"), "{rendered}");
+        assert_eq!(
+            format!("{:?}", SecretText(secret.into())),
+            "SecretText(<redacted>)"
+        );
+        assert_eq!(
+            format!("{:#?}", SecretText(secret.into())),
+            "SecretText(<redacted>)"
+        );
+    }
+
+    /// The bounds are what both ends enforce, and the agent file's bound must match the supervisor reader's cap
+    /// (asserted in the supervisor, which can see both). Specified: each slot reports its own constant.
+    #[farhelm_testtrace::test]
+    fn credential_file_slots_report_their_own_bounds() {
+        assert_eq!(
+            CredentialFileSlot::AgentCredentials.max_bytes(),
+            MAX_SYNCED_AGENT_CREDENTIALS_BYTES
+        );
+        assert_eq!(
+            CredentialFileSlot::GithubToken.max_bytes(),
+            MAX_SYNCED_GITHUB_TOKEN_BYTES
+        );
+        assert_eq!(MAX_SYNCED_AGENT_CREDENTIALS_BYTES, 1024 * 1024);
+        assert_eq!(MAX_SYNCED_GITHUB_TOKEN_BYTES, 4096);
     }
 
     /// `farhelm agent notify` must reach the user while the session's own change waits for an approval card, so it
