@@ -1,0 +1,41 @@
+# History: crates/farhelm-supervisor/src/service/core
+
+Protocol changes, migrations and vendor observations behind the rules of the supervisor's lifecycle verbs and report
+admission. Read before changing or removing a cited rule; nothing here is a current rule.
+
+## Restart only resumes
+
+- undated (R-F9K19, R-28TJF, R-8J5JV, R-AB6EZ, R-JB9SF): protocol 37 removed the `mode` field from `RestartSession` and
+  from the agent relay's `Restart` verb, with `RestartMode` itself; the fresh relaunch of the stored invocation and the
+  verbatim run of a placeholder-free resume command are gone. Tests of restart mechanics that once restarted a plain
+  command fresh bind a conversation through a test seam instead (R-JYCGP); source: I0840.5, I0841.3
+- undated (R-F9K19, R-AB6EZ): launch kinds (protocol 39) added the `no_resume_command` offer and made a resume command
+  carry `{conversation}`; source: I0840.2, I0840.6
+
+## Restart with and named starts
+
+- undated (R-QN0AS): protocol 30 carried a compiled structured bundle in `RestartSession` instead of a `SessionLaunch`;
+  protocol 39 replaced it with the `with` replacement launch; source: I0846.1, I0846.2
+- undated (R-K6R66): protocol 89 added the named selector to the agent create request; source: I0852.6
+- undated (R-8637G): protocol 83 let a full-authority create or restart request opt in to writing the Grok and
+  Antigravity hook files; source: I0450.21
+
+## Session info
+
+- undated (R-NMG3V): protocol 79 added `SessionInfo::terminal_missing`; source: I0818.4
+
+## Report admission
+
+- undated (R-X0ZC7, R-EFH4B): vendor observation: Codex 0.162.0 was run for two actual turns around `/clear`. Both Stop
+  callbacks named existing root transcripts, clear changed both runtime and path, and the old header remained intact;
+  source: I0439.23
+- undated (R-XEC2N, R-SQ07F, R-5QE7A, R-CBRGN): vendor observation: Muse Code 1.4.14 was checked with offline
+  echo-provider and interactive runs. `SessionStart` fires at the first prompt, with the current UUID at `session_id`
+  and source `startup` or `resume`; `Stop` carries the current UUID and no source. `/clear` and `/new` change the UUID
+  immediately but defer the next `SessionStart` to prompt submission. The hook runs directly below the stable Muse
+  process in the observed runs. Native reminder children in that same process emitted `SubagentStart` and
+  `SubagentStop`, with `subagent_id` and `child_session_id`; their UUIDs did not appear in the subscribed parent
+  `SessionStart` or `Stop`. That evidence covers the observed reminders, not every native child or side chat; source:
+  I0447.7
+- undated (R-YAMBZ): the OMP version-1 mirror was flipped in the same change as the per-kind predicate, since flipping
+  alone would have denied every OMP report; source: I0453.2

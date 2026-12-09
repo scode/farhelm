@@ -1,0 +1,37 @@
+# History: crates/gui/farhelm-gui/src/components
+
+Read before changing or removing a cited rule; nothing here is a current rule.
+
+## Decisions
+
+- 2026-11-15 (R-SAQ39): the maintainer decided that every clock time the app shows is the viewer's local time; before
+  that, the old app wrote all of these times except "None found · checked HH:MM" in UTC and said so; source: I0176.1,
+  I0176.2.
+- 2026-11-16 (R-FAKFJ): the migration's orchestrator decided that re-reading the time zone starts no timer and adds no
+  wakeup to an idle app (dated in `crates/gui/farhelm-gui/src/local_time.rs`'s module docs; the old spec gave no date);
+  source: I0177.2.
+
+## How the port compared with the old app
+
+- undated (R-20AN9, R-WFSDX): the old sequence pill came in with `launch-sequence-enter`, a 200 ms ease-out fade that
+  also scaled the pill up from 96%; the port draws the fade only, recorded as "a deviation from the old entrance, to
+  surface to the maintainer", an open item the old spec carried in its text; source: I0171.2, I0172.2.
+- undated (R-R29H5): the old escalation banner slid with `translateY(-12px)`; the port uses a layout offset; source:
+  I0172.1.
+- undated (R-QM4AY): the old terminal scrollbar faded in over 100 ms and out over 800 ms; the port does not reproduce
+  it; source: I0172.3.
+- undated (R-ZXHK1): the theme tokens were copied from the old app's stylesheet (`app.css` of the removed `farhelm-ui`
+  crate at reference commit `24bc0580`); source: I0158.13.
+- undated (R-2ZY9Q, R-4QMTF, R-8AQQD): the scroll stops took the old app's inset ring and its browser's scroll keys;
+  WebKit kept an element with `tabindex="0"` in plain Tab's order whatever the Keyboard navigation setting, and scrolled
+  the container around a focused control, also on Up and Down from a button and on into outer containers once the region
+  reached its end; the port keeps the arrows and Space for the control; source: I0158.6, I0158.11, I0158.12.
+- undated (R-73S9R): the old Trash dialog's global confirmation was the same old scrolling region the notices stop
+  reproduces; source: I0158.10.
+- undated (R-V21EK, R-99X1Y): host-text isolation is the Unicode form of the old app's isolated spans (`dir="ltr"`,
+  `unicode-bidi: isolate`), and the old terminal-link disclosure escaped Unicode's whole format category; source:
+  I0153.1, I0153.5.
+- undated (R-BN6N3): GPUI Kit's scope (`Root`, text inputs and named primitives) is what the GPUI prototype used;
+  source: I0161.1.
+- undated (R-YHQG8, R-3Z621): the old spec enforced the animation-time rules with an enumerated list of tests; those
+  names now sit on the rules' `enforced_by` lines; source: I0174.1.

@@ -1,0 +1,66 @@
+# History: crates/farhelm-proto
+
+Read before changing or removing a cited rule; nothing here is a current rule.
+
+Protocol and schema changelog entries behind the protocol crate's rules. They are recorded here because the per-version
+changelog in `lore/2026-08-20-protocol-version-changelog.md` is frozen at the moment it was written (it stops at
+version 11) and is not maintained as the protocol grows; source: I0306.4
+
+## Protocol changelog
+
+- undated (R-GHG95): every protocol version since 3 has followed the additive rule; source: I0306.1
+- undated (R-5T2HF, R-GHG95): `last_activity_at` was added within protocol version 11 rather than bumping it; source:
+  I0306.3
+- undated (R-GHG95): the identity hook's pair, `ControlMsg::ReportConversation` and `ConversationReported`, took the
+  protocol to version 12, since two new tagged variants are what an older decoder refuses. The pair was later removed
+  without a bump, when reports moved to files: only a hook ever sent it, a helm and a supervisor sharing a version never
+  exchange it, and a hook older than its supervisor during an upgrade is the accepted gap that move describes; source:
+  I0306.3
+- undated (R-62WE3, R-3YVZD): version 13 carried `AgentVerb::Rename`/`Stop` and the two creating verbs
+  `AgentVerb::Create`/`Clone` (answered by `AgentReply::Created`), all added additively within the version rather than
+  as bumps of their own. That was possible only because 13 had not shipped when they landed (still in development on its
+  branch, no released build speaking it). The same one-time allowance covered the one non-additive change in 13:
+  `AgentSession::host` became `Option<String>`, which a decoder built earlier in 13's own development rejects as
+  `host: null`. R-62WE3 forbids both kinds of change once a version ships; source: I0344.9
+- undated (R-62WE3, R-1JE66, R-CDEEH): version 14 replaced session-list pagination with a bounded whole-list reply;
+  version 15 carried helm-resolved launch bundles and upward profile resolution, which protocol 38 removed with
+  profiles; version 19 added OpenCode to the structured-harness enum; version 26 retired session archival and its wire
+  fields and messages. When this note was written, released additions had taken the wire to 26 (the protocol has moved
+  on since; `PROTOCOL_VERSION` in `crates/farhelm-proto/src/lib.rs` is current); source: I0344.4
+- undated (R-0QZ1T): `last_work_started_at` was added within protocol version 20 under the additive rule (the source
+  does not say whether 20 had shipped by then); source: I0335.1
+- undated (R-5ED51): version 25 added `AgentVerb::Restart`, `AgentReply::Restarted` and the non-secret
+  `AgentSession::restart_offer` discovery field; source: I0345.1
+- undated (R-NVPBC, R-PSX9S): protocol version 31 gave every terminal detach a code beside its reason. Before 31 the
+  helm and the old browser app's terminal.js compared English sentences they each kept a copy of, and only that app's
+  disabled browser suite would have noticed a rewording; source: I0307.3
+- undated (R-657YV, R-AWNXH, R-B227N, R-RNE2D, R-Z74K5): protocol version 46 added the tagged `AgentVerb::OpenUrl` and
+  `AgentReply::UrlOpened` variants; source: I0890.6
+- undated (R-B9GGV): protocol 47 added `SetBrowserForwarding` and its operation-specific `BrowserForwardingSet`
+  acknowledgement; source: I0901.1
+- undated (R-1VRAE, R-7WTY8, R-CHPVY, R-GEQ3K, R-JZFWY, R-KK22G, R-VX02Y, R-YAZMV): protocol 62 added the frozen
+  `keep_spare` field to `ResolvedGithubCheckout`; helm schema 67 added `checkout_config.keep_spare` with a constrained
+  default of true; source: I0404.9
+- undated (R-30A29, R-AF6SM): protocol 71 made the transfer chunk-size change an explicit incompatible change: a former
+  peer can send 256 KiB chunks that the new size checks refuse, and in the other direction its 17-slot file receiver
+  cannot hold a new 128-frame window; source: I0321.2
+- undated (R-P57RP, R-SJNQK): protocol 78 replaced `owning_helm` with the optional `helm` object; source: I0328.2
+- undated (R-A2G8C, R-V2WEV): protocol 84 made the stored workspace-trust choice active for Claude launches, which is
+  why the hello must refuse older supervisors; source: I0819.3
+
+## Recipe schema changes
+
+- undated (R-595EX, R-5S7YT, R-8STPK, R-CNNSD, R-EAETN, R-EB2EB, R-H8X3D, R-T1DS6, R-W991D): schema 76 removed the old
+  `claude.token` and `codex.token` JSON fields from recipes without importing their values or changing `state_json`, so
+  users re-enter their endpoint tokens in Credentials; this is why request decoding rejects those fields; source:
+  I0648.6
+- undated (R-FDPRD, R-MV2BV, R-NKEZ1, R-VF8M8, R-XD598): schema 78 converted old package sources to the Tensorlake
+  Ubuntu base with their packages and current snapshot preserved, leaving `state_json` byte-for-byte unchanged, which is
+  why built snapshot records without a base persist. Old image and snapshot sources became the corresponding base with
+  empty packages and no built snapshot; their existing hosts were unchanged; source: I0647.4, I0647.5, I0647.6
+
+## Rationale under review
+
+- undated (R-EAETN): tunnel hosts were limited to DNS names, IPv4 literals and bracketed IPv6 literals as the shape an
+  ssh `-R` forward carries without quoting. Recipe tunnels have since moved onto the supervisor connection, so this
+  reason may no longer hold; the rule stands until someone re-confirms or replaces its reason; source: I0648.3

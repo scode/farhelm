@@ -1,0 +1,21 @@
+# History: crates/farhelm-helm/src/store
+
+History behind the rules of the helm store. Read before changing or removing a cited rule; nothing here is a current
+rule.
+
+## Schema changes
+
+- undated (R-4VQPH, R-6F4V1, R-7TNHT, R-BE3BQ, R-JDHR5, R-M1HSH, R-P46SB, R-XH3G1): helm schema 30 added the nullable
+  `remembered_workspace_trust` preference column, later retired from use; source: I0503.9
+- undated (R-F9K19, R-28TJF): helm.db schema 35 rewrites cached `fresh_only` to `not_captured` and `fallback_template`
+  to `no_conversation_reporting`, because the helm caches each host's last listing; without it the cache reader would
+  skip those rows and a down host's sessions would drop out of the list; source: I0841.2
+- undated (R-0FPGP, R-BP4V9): helm schema 37 rewrote each cached session row by the same rule as supervisor schema 26's
+  conversion to launch kinds (`SessionLaunch::from_pre_launch_kinds`), adding `launch` and dropping `resume_template`,
+  so a host that was down at the upgrade kept its sessions listed until it returned; a cached row with no string
+  `invocation` was left for the reader's skip-and-log policy; source: I0856.4
+
+## Leftover tables
+
+- undated (R-WK3VG): the `web_token` and `device_sessions` tables belonged to the old browser sign-in; older helms left
+  them in helm.db; source: I0511.1

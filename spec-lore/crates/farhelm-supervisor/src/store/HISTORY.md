@@ -1,0 +1,77 @@
+# History: crates/farhelm-supervisor/src/store
+
+Read before changing or removing a cited rule; nothing here is a current rule.
+
+## Terminal kind and the tmux columns (schemas 32 to 34)
+
+- undated (R-VMF9S, R-HSF8C, R-FBJMY, R-D2PVJ): supervisor schema 32 added the session column `terminal_kind` with
+  default `tmux`, and every existing row became `tmux`. Older supervisors refuse the upgraded database on downgrade,
+  which is why the kind got a schema bump instead of riding on an existing column: a supervisor from before terminal
+  hosts would otherwise take a host's socket name for a tmux pane, find no such pane, and record a live session as
+  exited. Schema 32 alone did not fence every such build: builds at 32 decode the kind but do not act on it everywhere,
+  so the change that let a supervisor be started with host terminals bumped the schema again, to 33, so that every one
+  of them refuses a database that may hold host rows; source: I0554.5
+- undated (R-65S99, R-906SP, R-BB46B, R-EPFWC, R-SCDD0, R-T7E3N, R-X6Y2C): supervisor schema 33 changed no table or row.
+  It came with the flag that first turned host terminals on, `farhelm supervisor run --new-terminals` (since removed),
+  so that every build at 32, which stores the kind without handling a host row everywhere, refuses a database that a
+  supervisor able to create host terminals has opened; source: I0240.9 / I0555.1
+- undated (R-DKVDX, R-GYJQN, R-K25S1): the product's reason for those two fences: the upgrade that added the terminal
+  kind recorded every existing session's agent terminal as a tmux one, and those sessions kept running. The refusal by
+  older supervisors is the point: such a supervisor would treat a session whose agent's terminal runs outside tmux as
+  having ended, record it as exited, and leave the process keeping that terminal running with nothing to end it. The
+  second upgrade, which changes nothing stored, came with the first build that could be started with the outside-tmux
+  terminal turned on; builds between the two record each session's terminal kind but do not handle an outside-tmux
+  terminal everywhere, so they would misread such a session the same way, and the second upgrade makes them refuse the
+  database with the same consequences; source: P0713.4
+- undated (R-65S99, R-906SP, R-BB46B, R-EPFWC, R-SCDD0, R-T7E3N, R-X6Y2C, R-AK4Y0, R-AC917): schema 34 dropped
+  `sessions.tmux_name` and `create_reservations.tmux_name` (a session's tmux name was `fh-` and its id) and renamed
+  `sessions.pane`, which had held a host's socket name too, to `terminal_address`; the rebuilt `terminal_kind` lost the
+  `tmux` default schema 32 gave it; source: I0240.11
+- undated (R-07M6A, R-4AQ0Y, R-K25S1): the product's account of that third upgrade: it stopped storing tmux details for
+  terminals that do not run in tmux, changed nothing a user sees, and every session survived it. It was accepted as
+  one-way with the same consequences as the other supervisor database upgrades: older supervisors refuse the database
+  and the machine stays unreachable until a build at least as new runs; a helm from v0.31.0 on refuses to Update such a
+  host, naming its newer schema; going back needs a pre-upgrade copy of the state directory restored with the older
+  version; source: P0714.1
+
+## Launch hook and boot-finality columns (schemas 29 and 30)
+
+- undated (R-Q9024, R-V4F5W): supervisor schema 29 added the session column `launch_hooked` (integer, default 0). Older
+  supervisors refuse the upgraded database on downgrade; the upgrade preserved stored conversations and notifications;
+  source: I0552.1
+- undated (R-BPV4V): supervisor schema 30 added the session column `launch_boot_ended` (integer, default 0), the
+  boot-finality proof of the supervisor's runtime state. Older supervisors refuse the upgraded database on downgrade;
+  source: I0553.1
+
+## Reservation retention
+
+- undated (R-09180, R-3D9K1, R-AGESK, R-E4DAG, R-YHZGJ): the writable-open cleanup of reservations replaced an older
+  startup digest sweep, without a schema change; source: I0377.6
+
+## Profiles and launch kinds (protocols 38 and 39, schemas 25 and 26)
+
+- undated (R-FBGS0, R-J3J0B, R-ZR9C0): across profile removal (protocol 38), a raw create into an existing directory,
+  whose fingerprint was a frozen tuple, still replayed until launch kinds. The frozen fingerprint encoder for a
+  helm-resolved profile bundle (`"resolved_profile"`, added in protocol 15) was deleted with profiles: nothing produces
+  that shape any more, and its stored rows need no encoder to stay unmatchable; source: I0842.4
+- undated (R-3DX2F, R-E1GAQ, R-MD34X, R-Z29RZ): launch kinds (protocol 39, supervisor schema 26) deleted the raw,
+  parented and structured fingerprint encoders, moved the fresh-checkout snapshot from `github_checkout_v3` to
+  `github_checkout_v4`, and moved the helm's fresh-create request identity to `github_create_request_v2`; source:
+  I0843.5
+- undated (R-7YWEQ, R-G2DD6, R-TWG51, R-W5AQ1): under profile removal alone, a fresh-checkout row stored before it still
+  decoded, because the decoder ignored the removed `source_profile` member, and the helm's fresh-create retry reused the
+  stored string, so such a lost reply was still recovered. Launch kinds ended that: every row from before them is
+  `github_checkout_v3`; source: I0844.2
+- undated (R-TWG51): the frozen text quoted the undecodable-mode refusal as "no compatible fresh-checkout recovery
+  snapshot"; the code at the cutover says "this intent key has no compatible managed-checkout recovery snapshot", which
+  the rule now states; source: I0844.3
+- undated (R-0FPGP, R-BP4V9, R-W4NAV): supervisor schema 26 converted each session row in one transaction by
+  `SessionLaunch::from_pre_launch_kinds`: a row with a stored structured selection became an agent launch whose stored
+  start and resume commands gained `{farhelm_args}` at the end, and every other row, or a structured one that would not
+  make a valid agent launch, became legacy. The migration code still runs for upgrades from before schema 26; source:
+  I0856.1
+
+## The YOLO classification (schema 39)
+
+- undated (R-78B0E, R-DC0AK, R-K205G, R-QYFNR): supervisor schema 39 began recording YOLO for agent launches with an
+  omitted permission; source: I0499.5
