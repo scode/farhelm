@@ -785,6 +785,13 @@ retired: R-THQ98
 
 retired: R-EPPK8
 
+- 2026-12-09 (R-RCF9H, R-VRQS8): the maintainer approved refined wording for both rules. R-RCF9H now says agent vendor
+  OAuth credentials, so that read alone it cannot be taken to forbid GitHub OAuth tokens (`gh auth token`), and cites
+  the two tests that pin it beside review. R-VRQS8 now says that a failed helm credential lookup defers clearing the old
+  Claude subscription token until the next successful connection (R-JGYNP), speaks of a Codex auth.json already on the
+  host, and cites the lookup-failure test. The environments-credentials intro's restatement of R-RCF9H was reconciled
+  per R-4DGJ9; source: maintainer decision 2026-12-09, planning of oauth-credential-spec-wording
+
 ## Agent CLI
 
 - 2026-09-28 (R-DQY5W): the maintainer confirmed that command lines are not secret from agents under the read-side
