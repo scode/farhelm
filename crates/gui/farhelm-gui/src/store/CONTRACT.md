@@ -1,0 +1,513 @@
++++
+summary = "Client state and the helm connection: the UI session (one reset path on any channel break, what survives it, the displaced window's Take back state), the store (one copy of what the helm pushed; caching only through the cache wrapper), and operation stores and drafts for work that finishes later."
+depends = ["crates/farhelm-helm-client","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/layers"]
+wire_depends = ["crates/farhelm-helm/src/ui_channel"]
+implements = ["helm-connection","desktop-chrome-and-ui","settings-and-preferences","sessions-lifecycle","destructive-consent","keyboard-focus","terminal-core","launcher-flow","session-list"]
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/cache.rs"
+tag = "move"
+reason = "the one way to cache a view, enforcing the store's redraw rule; belongs in store/cache.rs"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/drafts.rs"
+tag = "move"
+reason = "(from operations) editor drafts save through the operation store; belongs in store/operations/drafts.rs"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/local_state.rs"
+tag = "move"
+reason = "(from session) the reset's one survivor (selected session id); belongs in store/session/local_state.rs"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/operations_tests.rs"
+tag = "move"
+reason = "(from operations) the operation store's tests; belong in store/operations/tests.rs"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/operations.rs"
+tag = "move"
+reason = "root file of the former operations module, merged into store; moves under crates/gui/farhelm-gui/src/store/ later"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/render_count.rs"
+tag = "move"
+reason = "per-view render counts that test the store's redraw rule; belongs in store/render_count.rs"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/session_tests.rs"
+tag = "move"
+reason = "(from session) the UI-session owner's tests; belong in store/session/tests.rs"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/session.rs"
+tag = "move"
+reason = "root file of the former session module, merged into store; moves under crates/gui/farhelm-gui/src/store/ later"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/store_tests.rs"
+tag = "move"
+reason = "the store's tests; belong in store/tests.rs"
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/store.rs"
+tag = "permanent"
+reason = "module file beside its directory"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "size"
+reason = "merges three old owners (UI session, store, operation store with drafts) whose rules all bind every feature"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "share"
+reason = "one rule per reviewable promise with short details, so honest summary lines exceed 27% of the file"
++++
+
+# GUI store and UI session: contract
+
+NOTE: "session" in this module means the UI session, the GUI's connection to a helm, not a Farhelm session.
+
+What every GUI feature may rely on and must do: the UI session (one reset path on any channel break, and what survives
+it), the store (one copy of what the helm pushed), and the operation store and drafts (work that finishes later). The
+code is `crates/gui/farhelm-gui/src/session.rs`, `crates/gui/farhelm-gui/src/store.rs`,
+`crates/gui/farhelm-gui/src/cache.rs`, `crates/gui/farhelm-gui/src/operations.rs` and
+`crates/gui/farhelm-gui/src/drafts.rs`. The user-facing promises are the helm-connection part.
+
+## Summary
+
+**Reset and UI session**
+
+- R-PFA82: A reset drops the UI's async owners, not just data: transient stores and their tasks, subscriptions and
+  callbacks live under one UI-session owner, which is dropped, its queued callbacks rejected, before the new snapshot.
+- R-XC6EG: Any break of the UI channel resets the whole UI through the same code: the window goes inert behind
+  "Reconnecting to the helm…", drops everything that came from the helm, and rebuilds from the new snapshot.
+- R-TA0MY: A view that acts on pushed state as it changes follows each new UI session's store through
+  `session::observe_current`.
+- R-EKCCH: The selected session survives a reset by ID if the new snapshot still has it; it is kept outside the
+  UI-session owner in a foundation that is not a device-local preferences store.
+- R-ZX8CM: Appearance, sidebar width, host rail, status sounds and terminal text size are helm preferences, so they come
+  back with the new snapshot after a reset.
+- R-J76YW: The store holds only helm state; half-typed drafts, open dialogs and menus do not survive a reset, and going
+  inert closes every layer.
+- R-B403W: The GUI has no lost-reply reconciliation, retry keys, request fences or outcome-unknown reports for commands.
+- R-30C28: A displaced window is the reset's inert state with the takeover message, no automatic reconnect and a Take
+  back control that runs the ordinary connect.
+- R-XBJDM: Displacement tears down the window's terminal attachments and their reconnect workers; none restarts until
+  the user takes the seat back.
+
+**The store and redraws**
+
+- R-PQZHY: The store is fed only by the UI channel.
+- R-H800G: The store holds what the helm pushed; views read it when they draw and never keep their own copy of shared
+  state (exceptions in detail).
+- R-51HMW: Besides the sidebar width while the user moves it, no view keeps a copy of a value ahead of the store;
+  whether the terminal text size is a second such value is undecided (open question).
+- R-NY4Y2: Shared GUI state changes only through store methods that notify.
+- R-KDK16: A view is cached only through the cache wrapper, which computes its inputs from the store and redraws only
+  when they differ.
+- R-SQRTQ: Cached views are flat and explicitly sized, sit behind the wrapper, and none has accessibility roles.
+- R-0M22M: A child view talks to its parent only by emitting events the parent subscribes to, never through a parent
+  handle.
+- R-3WZXD: The sessions collection can hold the open session outside the list: views drawing the order skip it, lookups
+  by key find it.
+
+**Operation store**
+
+- R-1ASHS: The operation stores are app-level and outlive the views that start work.
+- R-6HJWY: Task handles are stored under the operation that owns them, not held by views or detached.
+- R-TS3PM: "Latest wins" applies only to work explicitly supersedable for the same resource; independent actions each
+  keep their completion handling until they settle or the UI resets.
+- R-1ZM6T: Dropping a waiter never cancels work the helm accepted.
+- R-51X61: A completion that would focus, open or select something first asks the focus coordinator whether the user has
+  moved on; whether a completion that closes something must ask too is undecided (open question).
+- R-RY5HT: Work is filed under a typed key naming what it acts on; a key admits one request at a time, and keys of
+  different kinds never collide.
+- R-SFGWP: The feature that sends a command builds it with its route's API semantics; the store knows no routes.
+- R-JXQ38: A reply settles as done, refused or accepted (202); for accepted work the store keeps no result.
+- R-4NHYT: A refusal reaches its completion with the reply's status and helm markers, and features branch on those,
+  never on words written for people.
+- R-B756T: A read is not work on a key: no busy state, no refusal on a key; it goes through the store's one read helper,
+  which words a refusal as an operation's is worded.
+- R-8X47Y: Keyless writes go through the store's keyless send: nothing draws them busy and no refusal is recorded, with
+  the same refusal wording.
+- R-KEJ14: A reset drops the wait of a read or a keyless send like any other.
+- R-NFHE1: A busy refusal gives an area's own lead-in ("Not saved:", "Not started:") and the shared busy reason, unless
+  the line ports the old app's wording (exceptions in detail).
+- R-V608W: Whether work creates a session or changes the host registry is answered only by the kind of work's two
+  exhaustive methods; areas ask them instead of matching kinds of work.
+- R-JT80P: Other questions about work (per-kind wording, the session list's Delete-in-flight check) are not those two
+  classifications and keep their own matches.
+- R-XTSRJ: Launches and host-registry changes exclude each other: each side refuses its own action while the other's
+  work is in flight anywhere in the store, with no shared lock.
+
+**Drafts**
+
+- R-67WK1: Each draft field records whether the user touched it, and a pushed change never overwrites a touched field.
+- R-P63VN: Saves keep the API's semantics; partial saves only where the API supports them or where needed so a GUI write
+  does not undo an agent's or the command line's change.
+- R-68T9A: A failed save is reported, never retried and never treated as saved; whether the field reverts or keeps its
+  text follows that editor's own rule.
+- R-XMES4: A save is operation-store work under the key of what it saves, so every kind of editor saves the same way.
+- R-X11XS: An accepted (202) save leaves its draft touched, since the stored value has not changed yet.
+- R-QDXYX: A text field over a separately saved draft is the drafts module's one binding, not wiring each editor
+  repeats.
+- R-Z9S77: A whole-object editor (the template editor) keeps one draft for the object with its own plain inputs, and its
+  untouched fields need not follow pushes while it is open (accepted gap in detail).
+- R-7P3DR: While a save is in flight its Save button is busy, not disabled: it keeps focus and its Tab position and
+  ignores presses.
+
+## Rules
+
+### R-PFA82: The reset drops async owners
+
+The UI-session owner is `crates/gui/farhelm-gui/src/session.rs`; the UI channel's watchdog in
+`crates/farhelm-helm-client` detects the break.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_tests.rs::a_completion_queued_across_a_reset_never_reaches_the_new_session
+
+### R-XC6EG: One failure path
+
+Beyond R-RPC8S (the window goes inert and reconnects to the same helm), the GUI side runs one code path for every kind
+of break: nothing about a break's cause changes what is dropped or how the window is rebuilt.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/store_tests.rs::a_change_pushed_after_a_reset_redraws_a_view_that_reads_the_store,
+review
+
+### R-TA0MY: Following the current store
+
+A view that acts on pushed state as it changes, rather than only drawing it, must move its store subscription to each
+new UI session's store and drop the old one, so it neither goes on observing a retired store nor misses the store that
+replaced it.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_tests.rs::following_the_current_session_moves_to_the_new_store_on_a_reset
+
+### R-EKCCH: The selected session survives by ID
+
+Beyond R-TQH4R (the selected session survives a reset by ID), the selection lives in a small foundation of its own
+outside the UI-session owner (`crates/gui/farhelm-gui/src/local_state.rs`, owned paths in
+`docs/gpui/foundation-ownership.md`), which is not a device-local preferences store and has no room for one.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_tests.rs::the_selected_session_survives_a_reset_only_if_it_still_exists, review
+
+### R-ZX8CM: Settings are helm preferences
+
+Beyond R-F15FJ (settings come back with the rest of what the helm reports), this names the settings that might look
+per-device and are not: appearance, sidebar width, host rail, status sounds and terminal text size.
+
+enforced_by: review
+
+### R-J76YW: What does not survive a reset
+
+Beyond R-KD04V (dialogs, menus, unsaved edits and launcher drafts start over), going inert closes every layer through
+the layer manager (`layers::close_all`).
+
+Why: menus close anyway with the ground they are anchored to, but a dialog closes only when its opener or its subject
+says so, and one left open would keep its veil over the inert window, taking the clicks and Tab presses meant for Take
+back or Retry.
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_tests.rs::a_reset_closes_open_dialogs_so_take_back_stays_reachable,
+review
+
+### R-B403W: No lost-reply machinery in the GUI
+
+Beyond R-8BYNK (no launch request keys or retry rules), the GUI side has no lost-reply reconciliation, request fences,
+or outcome-unknown reports for commands, and no tests for them. An upload cut off by a reset is not a command: the reset
+abandons its request, its outcome cannot be told, and the session's new agent terminal reports it (R-6YTCT); retrying is
+the user's.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/attachments/tests.rs::a_reset_reports_a_cut_off_upload_in_the_new_agent_terminal,
+review
+
+### R-30C28: Displacement reuses the reset's inert state
+
+The displaced window shows the takeover message in place of "Reconnecting to the helm…". There is no separate machinery
+for displacement or for taking the seat back.
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_tests.rs::a_displaced_window_waits_for_take_back_then_rebuilds,
+review
+
+### R-XBJDM: Displacement tears down attachments
+
+Beyond R-BGYHC (a displaced window shows no terminal screen and reattaches nothing), this includes the automatic
+reconnect workers of the window's terminal attachments, torn down as a reset tears them down.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_tests.rs::a_retired_session_opens_no_terminal_even_through_an_earlier_opener,
+review
+
+### R-PQZHY: The store's one source
+
+The store is `crates/gui/farhelm-gui/src/store.rs`.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/store_tests.rs::a_snapshot_fills_the_store_and_a_pushed_change_redraws_the_views_that_read_it
+
+### R-H800G: No private copies of shared state
+
+The exceptions: a session terminal's grid (R-WZMRH), and the values a view shows ahead of the store until its write's
+reply: the sidebar width (R-Z9VG6) and the terminal text size (R-KG94Z; see R-51HMW's open question).
+
+enforced_by: review
+
+### R-51HMW: Values held ahead of the store
+
+Common ground: the sidebar width is shown ahead of the store while the user moves it and until its write's reply
+(R-Z9VG6), and no other view keeps such a copy except as below. As written in I0085, the terminal text size is a second
+value held the same way (R-KG94Z), the two holds are separate code on purpose, and one shared mechanism waits until a
+third such value needs it.
+
+open-question: I0054.2 says the GUI "needs no optimistic updates (the sidebar's width while the user moves it is the one
+exception)" (R-898GY). I0085.3 and I0085.4 say "The terminal text size is the second such value, held the same way" and
+that "the two holds are separate code on purpose for now". The code holds both (`crates/gui/farhelm-gui/src/sidebar.rs`
+and `crates/gui/farhelm-gui/src/terminal/text_size.rs`). Whether a second hold is permitted is not settled here; the
+other side is R-898GY, and R-KG94Z carries the same question.
+
+enforced_by: review
+
+### R-NY4Y2: Changes notify
+
+Each store has a test that a change through its public methods redraws the views that read it. The tests count redraws
+per view with an app-level render counter compiled into test builds (`crates/gui/farhelm-gui/src/render_count.rs`), with
+no GPUI patch.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/store_tests.rs::a_snapshot_fills_the_store_and_a_pushed_change_redraws_the_views_that_read_it,
+test:crates/gui/farhelm-gui/src/store_tests.rs::a_change_pushed_after_a_reset_redraws_a_view_that_reads_the_store
+
+### R-KDK16: One cache wrapper
+
+The wrapper is `crates/gui/farhelm-gui/src/cache.rs`. A forgotten notification cannot leave a cached view stale, because
+the wrapper compares computed inputs.
+
+Why: missed notifications are silent; tests did not find them, only review or turning caching on did.
+
+enforced_by: lint:crates/gui/clippy.toml::gpui::Entity::cached, lint:crates/gui/clippy.toml::gpui::AnyView::cached,
+test:crates/gui/farhelm-gui/src/cache.rs::a_change_redraws_only_the_cached_rows_whose_inputs_changed
+
+### R-SQRTQ: Cached views are flat and sized
+
+Beyond R-KDK16, a cached view is flat and has an explicit size, and none has accessibility roles until replay restores
+them.
+
+Why: a cache miss re-renders the whole subtree uncached; nested cached views miss when their parent re-renders
+(zed#66451); a cached view is laid out from its style alone, so it needs an explicit size; and replay skips per-frame
+paint callbacks and, while assistive technology is active, the view's accessibility nodes, focus report and actions.
+
+enforced_by: review
+
+### R-0M22M: Children emit events
+
+A child never holds a parent handle to call `update` on it.
+
+Why: re-entrant entity updates panic, and abort the app inside an AppKit callback.
+
+enforced_by: review
+
+### R-3WZXD: The open session outside the list
+
+Beyond R-4J40Y (the helm carries the open session outside the query, marked `selected_outside_query`), the GUI side: a
+view that draws the collection's order skips it, and a view that looks a session up by key finds it, so the open
+session's pane reads the store like any other view.
+
+enforced_by: review
+
+### R-1ASHS: Operation stores outlive views
+
+The operation stores are `crates/gui/farhelm-gui/src/operations.rs`. Work started from a view settles after the view is
+gone.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/operations_tests.rs::work_started_from_a_view_settles_after_the_view_is_gone
+
+### R-6HJWY: Task handles belong to operations
+
+The handle sits in the operation store, under the key of what the work acts on.
+
+enforced_by: review
+
+### R-TS3PM: Latest wins only when declared
+
+Example of supersedable work: a search being retyped. Example of independent actions: a Stop on one session while a
+Delete on another is in flight.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/operations_tests.rs::independent_work_on_two_sessions_keeps_its_own_completion, review
+
+### R-1ZM6T: Dropping a waiter cancels nothing
+
+A waiter is a view, a completion, or a reset retiring the store; dropping one sends no cancel for work the helm
+accepted.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/operations_tests.rs::a_reset_drops_pending_completions_without_cancelling_the_helms_work
+
+### R-51X61: Completions ask whether the user moved on
+
+Common ground: beyond R-V4P1S (once the user moved on, a later result moves no focus, opens no dialog and switches no
+session), a completion that would focus, open or select something asks the focus coordinator whether the user has moved
+on since the work started.
+
+open-question: I0141.4 says "A completion that would focus, open, select or close something asks the focus coordinator
+whether the user has moved on", including "close". The code's docs (`crates/gui/farhelm-gui/src/operations.rs`, "A
+completion asks the focus coordinator") say "Closing its own subject is not on that list: a successful Rename closes its
+editor either way", and the code behaves that way. There is no other rule on the code's side; which is intended is not
+settled here.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/operations_tests.rs::a_completion_says_whether_the_user_moved_on_since_the_work_started,
+review
+
+### R-RY5HT: Typed keys
+
+The key kinds: a session, a host, a template, the preferences, or a launch or a host being added, neither of which has
+its ID yet. A host and a session that share an ID string stay independent.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/operations_tests.rs::work_on_a_host_and_a_template_keeps_its_own_busy_state_and_refusal,
+review
+
+### R-SFGWP: Features build commands
+
+enforced_by: review
+
+### R-JXQ38: How a reply settles
+
+Accepted (202) is long work the helm carries on with. For host setup, Update, Uninstall and an environment session
+create, the result arrives in the hosts' pushed progress.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/operations_tests.rs::an_accepted_reply_ends_the_work_without_claiming_success_or_failure
+
+### R-4NHYT: Refusals carry status and markers
+
+Features that answer a refusal include the YOLO question, a wait for a busy host, and a launch whose host timed out
+while the work goes on. The key keeps only the words.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/operations_tests.rs::a_refused_operation_keeps_its_status_and_markers_beside_its_words,
+review
+
+### R-B756T: Reads
+
+A read is a GET for something the helm does not push. A failed read and a failed save say the helm's reason the same
+way; the feature shows the result itself.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/operations_tests.rs::a_reads_answer_decodes_and_its_refusal_is_worded_as_an_operations
+
+### R-8X47Y: Keyless sends
+
+Examples: a remembered preference, the automatic seen mark, the session list's filter query. The keyless send hands the
+caller the reply's body or its refusal's words, and the caller decides what, if anything, to show. The read helper is
+that send plus a decode.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/operations_tests.rs::a_keyless_sends_answer_is_its_body_and_its_refusal_is_worded_as_an_operations,
+test:crates/gui/farhelm-gui/src/operations_tests.rs::a_keyless_send_hands_back_the_body_or_the_refusal_an_operation_would_record
+
+### R-KEJ14: A reset drops reads and keyless sends
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/operations_tests.rs::a_read_sends_a_get_and_hands_back_the_answer_unless_a_reset_drops_it,
+test:crates/gui/farhelm-gui/src/operations_tests.rs::a_keyless_send_hands_back_the_body_or_the_refusal_an_operation_would_record
+
+### R-NFHE1: Busy refusal wording
+
+The shared reason is `NotStarted::BUSY_REASON`, and the area's lead-in names what did not happen, so that a refused save
+never reads as a start that did not happen. Exception: a busy line that ports the old app's wording keeps it verbatim
+(the terminal's "Another tunnel action is still waiting", for one); a busy line with no old-app wording to port uses the
+shared reason.
+
+enforced_by: review
+
+### R-V608W: Two exhaustive work classifications
+
+The methods are `Work::creates_a_session` and `Work::changes_host_registry`; a new kind of work decides both when it is
+added, so the two sides of the exclusion (R-XTSRJ) cannot drift apart.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/operations_tests.rs::work_that_creates_a_session_is_launch_restart_and_replace,
+test:crates/gui/farhelm-gui/src/operations_tests.rs::work_that_changes_the_host_registry_is_probe_setup_and_remove_host,
+review
+
+### R-JT80P: Other work questions keep their own matches
+
+A view's wording per kind of work is one example (a session row's progress line).
+
+enforced_by: review
+
+### R-XTSRJ: Launches and registry changes exclude each other
+
+Beyond R-0762X (launches and host-registry changes exclude each other), each side reads the other side's set from the
+two classifications (R-V608W). A host's destination save is one-sided and not in the host-registry set (R-9XYC5).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/hosts/add/tests.rs::add_refuses_while_a_session_launch_restart_or_replace_is_in_flight,
+review
+
+### R-67WK1: Touched fields
+
+An untouched field follows pushed changes, except in a whole-object editor (R-Z9S77).
+
+enforced_by: test:crates/gui/farhelm-gui/src/drafts.rs::a_pushed_change_never_overwrites_a_touched_field
+
+### R-P63VN: Saves keep the API's semantics
+
+Beyond R-EJJ1R (a GUI write must not undo an agent's or the command line's change), saves keep the API's existing
+semantics, and partial saves are used only where the API already supports them or where R-EJJ1R needs them.
+
+enforced_by: test:crates/gui/farhelm-gui/src/operations_tests.rs::a_draft_saved_untouched_sends_the_helms_own_bytes,
+review
+
+### R-68T9A: Failed saves
+
+Beyond R-ZAXXN (a failed save is reported, by default discarding the attempted change), a failed save is never retried
+and never treated as saved, and whether the field then reverts or keeps its text follows that editor's own product rule
+(several explicit-save editors keep the draft).
+
+enforced_by: test:crates/gui/farhelm-gui/src/operations_tests.rs::a_refused_save_keeps_the_draft_and_is_not_retried
+
+### R-XMES4: One way to save
+
+Editors include a session's title, a template, the preferences and a host's settings.
+
+enforced_by: test:crates/gui/farhelm-gui/src/operations_tests.rs::a_draft_saves_as_work_on_a_template
+
+### R-X11XS: An accepted save stays touched
+
+enforced_by: review
+
+### R-QDXYX: The bound text field
+
+The binding is `DraftInput`. It mirrors the user's edits into the draft, shows a pushed value only while the draft
+follows it, is read-only while its save is in flight, and after a refused save takes up the last pushed value if the
+user had not touched it.
+
+enforced_by: test:crates/gui/farhelm-gui/src/operations_tests.rs::a_bound_field_follows_pushes_until_the_user_types,
+test:crates/gui/farhelm-gui/src/operations_tests.rs::a_bound_field_is_read_only_and_shows_no_push_while_saving,
+test:crates/gui/farhelm-gui/src/operations_tests.rs::after_a_refused_save_only_an_untouched_field_takes_up_the_last_push,
+review
+
+### R-Z9S77: Whole-object editors
+
+The template editor's fields are typed and come and go, and it saves the whole object in one request.
+
+Why: the save replaces the whole object anyway.
+
+Accepted gap: in a whole-object editor an untouched field can show a stale value while the editor is open.
+
+enforced_by: review
+
+### R-7P3DR: A saving Save button is busy
+
+Why: a disabled button gives up focus.
+
+enforced_by: test:crates/gui/farhelm-gui/src/components/tests/button.rs::a_busy_button_keeps_focus_and_ignores_presses,
+review

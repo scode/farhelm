@@ -1,0 +1,116 @@
+# Agent approval cards: internals
+
+Rules for changing the approval region and its cards. The region's stacking above dialogs is the layer manager's rule;
+what each kind of card shows is the product part's.
+
+## Summary
+
+**Cards**
+
+- R-4VRJV: Any change to the waiting list's IDs or to the expanded request restarts the 700 ms answer pause, and a newer
+  pause replaces an older one.
+- R-CA3FM: The From line keeps requester host, title and shortened ID as separate host-text elements; the ID is cut only
+  between whole escape spellings, hover and accessible text keep it complete, and target IDs stay full.
+- R-XCBG6: Launch and restart permission chips take their drawing and warning from the session list's shield and never
+  classify command strings again; stored workspace trust and permission flags stay separate facts.
+- R-XKQCM: Beyond R-G4PW5, no dialog waits for the dialog slot yet, so a refused open is not queued.
+
+**The region**
+
+- R-P1Y6J: The region is the layer manager's approval slot, installed once per window, drawn above every dialog and
+  popover except a raised one, and drawing nothing while no request waits and no late notice shows.
+- R-FRGHE: The region places itself from the open session's terminal area (below its tabs and top lines) or, with no
+  session open, the main pane's top, choosing the anchor from state, never from last drawn bounds.
+- R-AX2C9: The region is at most 660 px wide with 12 px margins, and its height is capped at 75% of the pane's height
+  and at the space remaining below its top (whole-window fallback: R-83KZX).
+- R-P3E9Z: Inside the cap, the card's header, From line and answer bar stay fixed while text boxes shrink to two lines
+  before the body scrolls; waiting headers scroll in their own list and the late notice sits fixed above the card.
+- R-83KZX: When the measured fixed parts cannot fit below the anchor the region takes the whole window, and below that
+  it scrolls as a whole rather than clip answers.
+
+**The tunnel warning**
+
+- R-CJBKS: The UI keeps an accepted tunnel warning's action claim until its consent save finishes, even if its source
+  view retires; the existing source check then suppresses opening from that retired gesture.
+
+## Rules
+
+### R-4VRJV: The answer pause follows every change
+
+Beyond R-6DGH0 (the 700 ms pause on every change), an older pause never arms the buttons after a more recent switch.
+
+enforced_by: test:answers_tests.rs::the_answer_bar_pauses_after_every_change_and_only_the_newest_pause_arms_it,
+test:region_tests.rs::the_answers_pause_after_the_list_changes
+
+### R-CA3FM: From line parts and ID shortening
+
+Beyond R-3PVQA (what the From line shows), the parts keep accessible labels of their own, and shortening is host text's
+abbreviated identity spelling (`HostText::identity_abbreviated`), while hover and accessible text use the strict
+identity spelling.
+
+enforced_by: test:model_tests.rs::the_from_line_keeps_its_parts_apart_and_the_full_reference_raw
+
+### R-XCBG6: Permission chips reuse the session list's shield
+
+Beyond R-KFTC9 (permission flags stay a separate fact), the chips take drawing and warning from `crate::permission` and
+only name which of its meanings applies.
+
+enforced_by: test:model_tests.rs::launch_chips_follow_the_session_lists_shield_for_every_mode,
+test:model_tests.rs::launch_and_restart_cards_explain_stored_workspace_trust
+
+### R-XKQCM: A refused open is not queued
+
+Beyond R-G4PW5 (while another dialog is open or host work is in flight, the card's action is refused with a reason,
+keeping the dialog, its draft and the request): no dialog waits for the dialog slot yet, so the open is refused rather
+than queued.
+
+enforced_by: test:host_add_tests.rs::another_dialog_or_the_pause_keeps_the_dialog_from_opening,
+test:host_add_tests.rs::an_answer_or_a_host_change_in_flight_keeps_the_dialog_from_opening,
+test:host_add_tests.rs::each_refused_open_says_why_in_its_own_words
+
+### R-P1Y6J: The region is the layer manager's approval slot
+
+Beyond R-WSGMQ (cards remain answerable over open dialogs), the slot is `layers::install_approval_region`, and the
+raised exception is the layer manager's z-order ladder.
+
+enforced_by: test:region_tests.rs::a_card_is_answerable_over_an_open_dialog,
+test:region_tests.rs::the_region_draws_only_while_a_request_waits, review
+
+### R-FRGHE: The region's anchor is chosen from state
+
+Beyond R-PMH0P (the card sits at the top of the main area, below an open session's tabs), "a session is open" means a
+session is selected and still listed.
+
+enforced_by: test:region_tests.rs::with_a_session_open_the_region_starts_below_its_tabs, review
+
+### R-AX2C9: The region's size caps
+
+Beyond R-J2DEK (about three quarters of the pane), the exact numbers.
+
+enforced_by: test:region_tests.rs::the_region_is_centered_below_the_terminal_area_and_capped
+
+### R-P3E9Z: What gives way inside the cap
+
+Beyond R-ZGZWJ, the From line is among the fixed parts, and the boxes give way before the body scrolls.
+
+enforced_by: test:region_tests.rs::long_boxes_give_way_before_the_body_scrolls_and_then_the_answers_stay,
+test:region_tests.rs::a_long_queue_scrolls_in_its_own_list_below_the_card_and_the_notice
+
+### R-83KZX: The whole-window fallback
+
+Beyond R-AVDHZ, the minimum is the card's fixed parts at its actual width with their spacing, plus the late notice and
+the waiting list, measured as drawn (wrapping decides them), with one more frame when a measurement changes.
+
+enforced_by: test:region_tests.rs::a_short_pane_gives_the_region_the_window_and_a_tiny_one_scrolls_it,
+test:region_tests.rs::a_short_window_gives_the_region_the_whole_window_without_waiting
+
+### R-CJBKS: An accepted warning keeps its claim until consent is saved
+
+The warning's Allow closes it before the consent save comes back, and the claim of the press it answered lasts until
+that save finishes, whether or not the view that asked is still there. Today that claim is the consent save itself,
+under the preferences' operation key: a card's Tunnel and open asks no second warning while any preferences save is out
+(`crates/gui/farhelm-gui/src/approvals/tunnel.rs`). When the save finishes, the opening runs only if its source is still
+current: a card sends its answer only while its request still waits, and a terminal's Cmd-click opens only while that
+terminal's tunnels view still exists (`crates/gui/farhelm-gui/src/terminal/tunnels.rs`).
+
+enforced_by: test:tunnel_tests.rs::a_press_while_the_consent_is_being_saved_asks_nothing, review
