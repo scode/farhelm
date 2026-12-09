@@ -112,8 +112,8 @@ const CATALOG: &[CatalogModel] = &[
         efforts: ANTIGRAVITY_EFFORTS,
     },
     CatalogModel {
-        id: "gemini-4-argon",
-        family: "argon",
+        id: "gemini-4-carbon",
+        family: "carbon",
         latest: true,
         harness: LaunchHarness::Antigravity,
         efforts: ANTIGRAVITY_EFFORTS_THROUGH_HIGH,
@@ -124,13 +124,6 @@ const CATALOG: &[CatalogModel] = &[
         latest: true,
         harness: LaunchHarness::Antigravity,
         efforts: ANTIGRAVITY_EFFORTS,
-    },
-    CatalogModel {
-        id: "gemini-3.8-flash",
-        family: "flash",
-        latest: true,
-        harness: LaunchHarness::Antigravity,
-        efforts: ANTIGRAVITY_EFFORTS_THROUGH_HIGH,
     },
     CatalogModel {
         id: "auto",
@@ -3061,6 +3054,13 @@ mod tests {
     /// Known Antigravity models constrain effort, while a custom ID has the
     /// full CLI vocabulary. Restart and named starts use the same selector
     /// and keep the literal model and permission arguments.
+    ///
+    /// The suggestions are exactly the Gemini models R-EJJFQ lists, with the
+    /// efforts R-MM2GQ gives them: Carbon stops at high while Neon and
+    /// Hydrogen take xhigh. An effort with Model left on Harness default still compiles to
+    /// `--effort` without `--model`, because the maintainer chose to keep that
+    /// launch available and document agy's saved-model caveat rather than
+    /// refuse it (R-GSEYX).
     #[test]
     fn antigravity_catalog_and_compiler_preserve_model_effort_and_conversation() {
         let catalog = super::launcher_catalog();
@@ -3068,12 +3068,14 @@ mod tests {
             .iter()
             .filter(|row| row.harness == LaunchHarness::Antigravity)
             .collect();
-        assert_eq!(models.len(), 4);
+        assert_eq!(
+            models.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            ["gemini-4-neon", "gemini-4-carbon", "gemini-4-hydrogen"]
+        );
         for (id, family, accepts_xhigh) in [
             ("gemini-4-neon", "neon", true),
-            ("gemini-4-argon", "argon", false),
+            ("gemini-4-carbon", "carbon", false),
             ("gemini-4-hydrogen", "hydrogen", true),
-            ("gemini-3.8-flash", "flash", false),
         ] {
             let row = models
                 .iter()
@@ -3081,11 +3083,28 @@ mod tests {
                 .expect("Antigravity model");
             assert!(row.latest);
             assert_eq!(row.family, family);
+            for effort in [LaunchEffort::Low, LaunchEffort::Medium, LaunchEffort::High] {
+                let mut choice = selection(LaunchHarness::Antigravity);
+                choice.model = Some(id.into());
+                choice.effort = Some(effort.into());
+                assert!(super::compile(choice).is_ok(), "{id} {effort:?}");
+            }
             let mut choice = selection(LaunchHarness::Antigravity);
             choice.model = Some(id.into());
             choice.effort = Some(LaunchEffort::Xhigh.into());
             assert_eq!(super::compile(choice).is_ok(), accepts_xhigh, "{id}");
         }
+
+        let mut bare = selection(LaunchHarness::Antigravity);
+        bare.effort = Some(LaunchEffort::High.into());
+        let launch = super::compile(bare).expect("effort without a model");
+        let start = launch.start_argv().expect("fresh Antigravity start");
+        assert_eq!(start.first().map(String::as_str), Some("agy"));
+        assert!(
+            start.windows(2).any(|words| words == ["--effort", "high"]),
+            "{start:?}"
+        );
+        assert!(!start.iter().any(|word| word == "--model"), "{start:?}");
         let mut choice = selection(LaunchHarness::Antigravity);
         choice.model = Some("gemini-custom".into());
         choice.effort = Some(LaunchEffort::Xhigh.into());

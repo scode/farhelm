@@ -62,3 +62,7 @@ See [Stop, restart, and resume](/docs/using/stop-restart-resume/).
 - If you start `agy` through a script, see [Agent wrappers](/docs/agents/agent-wrappers/) for what the script must pass
   on.
 - Antigravity's conversation hooks do not introduce `$farhelm` requests.
+- If you pick an effort but leave **Model** on **Harness default**, Antigravity applies the effort to the model it has
+  saved. It can print `Warning: --effort is not supported for the current model. Ignoring the flag.` as it starts, even
+  when it then uses the effort, and it ignores the effort if the saved model is one of its Orchestrator models. Pick a
+  model in the session launcher to avoid both.

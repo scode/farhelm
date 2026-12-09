@@ -14,10 +14,13 @@ part (R-HR0F4), and the cross-harness Restart promises, including admission read
 
 **Launch choices**
 
-- R-EJJFQ: Antigravity runs the `agy` CLI; the launcher suggests four Gemini models (list in detail) and accepts literal
-  custom IDs, carried by `--model` and `--effort`.
-- R-MM2GQ: All four Antigravity suggestions offer low, medium and high effort; Neon, Hydrogen and custom IDs also offer
+- R-EJJFQ: Antigravity runs the `agy` CLI; the launcher suggests three Gemini models (list in detail) and accepts
+  literal custom IDs, carried by `--model` and `--effort`.
+- R-MM2GQ: All three Antigravity suggestions offer low, medium and high effort; Neon, Hydrogen and custom IDs also offer
   xhigh.
+- R-GSEYX: Passing `--effort` without an explicit `--model` relies on Antigravity's saved model and may trigger an
+  upstream startup warning or a refusal when the saved model does not accept effort; choosing an explicit model avoids
+  both (accepted gap).
 - R-BEGHB: Antigravity defaults to Guarded (`--mode auto`; Antigravity falls back to its default mode when auto is
   unavailable); YOLO adds `--dangerously-skip-permissions`; Custom passes the user's flags.
 - R-Q3RE3: Antigravity initial prompts work for both fresh and named starts.
@@ -50,7 +53,7 @@ part (R-HR0F4), and the cross-harness Restart promises, including admission read
 
 ### R-EJJFQ: The `agy` CLI and its models
 
-The launcher suggests `gemini-4-neon`, `gemini-4-argon`, `gemini-4-hydrogen` and `gemini-3.8-flash`.
+The launcher suggests `gemini-4-neon`, `gemini-4-carbon` and `gemini-4-hydrogen`.
 
 enforced_by:
 test:crates/farhelm-helm/src/launches.rs::antigravity_catalog_and_compiler_preserve_model_effort_and_conversation
@@ -59,6 +62,20 @@ test:crates/farhelm-helm/src/launches.rs::antigravity_catalog_and_compiler_prese
 
 enforced_by:
 test:crates/farhelm-helm/src/launches.rs::antigravity_catalog_and_compiler_preserve_model_effort_and_conversation
+
+### R-GSEYX: Effort with no model chosen
+
+When the launcher's Model is left on Harness default and an effort is chosen, Farhelm still passes `agy` the
+`--effort <level>` option with no `--model`, so Antigravity applies the effort to whichever model it has saved.
+Antigravity can print a warning at startup that the effort is not supported for the current model even when it then
+applies the effort once its models have loaded, and it refuses the effort when the saved model is one of its
+Orchestrator models, which do not take one: it prints the same warning and ignores the flag, and the session still
+starts. Choosing a model in the launcher avoids both. Farhelm keeps this launch as it is rather than refusing it or
+adding a model: with a saved model that takes an effort, it works as asked.
+
+enforced_by:
+test:crates/farhelm-helm/src/launches.rs::antigravity_catalog_and_compiler_preserve_model_effort_and_conversation,
+review
 
 ### R-BEGHB: Antigravity permissions
 

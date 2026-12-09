@@ -125,7 +125,7 @@ fn profile(kind: LaunchHarness) -> Option<Harness> {
         ),
         Antigravity => (
             "agy",
-            Some("gemini-3.8-flash"),
+            Some("gemini-4-hydrogen"),
             Some(LaunchEffort::Low),
             // Not the bare name: 1.5.14's "Welcome to the Antigravity CLI ... Signing in..." splash, shown before
             // its trust prompt, contains it, and a prompt typed into the splash is lost. 1.5.14's composer has
