@@ -45,9 +45,11 @@ for suite in "$@"; do
     continue
     ;;
   esac
-  python3 scripts/record-test-run.py --kind development --selection "$selection (boat sandbox)" \
-    --concurrency "$concurrency" --termination-grace 30 -- python3 -B "$script" --no-build \
-    >"$OUT/$suite.log" 2>&1
+  # The evidence root is explicit for the reason run-rust-shard.sh gives: the default's parent, /tmp/farhelm-tmp, is
+  # root's when the checkout lives under it.
+  python3 scripts/record-test-run.py --kind development --output-root /home/user/test-runs \
+    --selection "$selection (boat sandbox)" --concurrency "$concurrency" --termination-grace 30 \
+    -- python3 -B "$script" --no-build >"$OUT/$suite.log" 2>&1
   c=$?
   [ "$c" = 0 ] || code=$c
   {
