@@ -854,6 +854,50 @@ class ResolutionTest(unittest.TestCase):
         self.assertTrue(legacy.reason.startswith("owner (nested legacy spec"), legacy.reason)
         self.assertEqual(legacy.also, ["process instructions for crates/terminal-host/"])
 
+    def test_a_trigger_naming_a_contract_file_exactly_does_not_bind_the_legacy_spec(self):
+        """The running-sessions trigger needs the terminal host's CONTRACT, not its 41 KB legacy spec, for every
+        launch or installer change; terminal-host-wire changes do need the spec. The trigger's `open` says which.
+
+        Spec: a spec file listed only through a trigger `open` entry naming that exact file binds no nested legacy
+        spec; one also listed for any binding reason (a trigger opening the module, ownership) still binds it, with
+        that reason, whichever listing came first.
+        """
+        exact = (
+            '\n[[trigger]]\nname = "exact"\nquestion = "Exact?"\npaths = ["crates/gui/src/**", '
+            '"crates/terminal-host/**"]\nopen = ["crates/terminal-host/CONTRACT.md"]\n'
+        )
+        module = '\n[[trigger]]\nname = "module"\nquestion = "Module?"\npaths = ["crates/gui/src/**"]\n' \
+                 'open = ["crates/terminal-host"]\n'
+
+        def resolve_with(*triggers, paths=("crates/gui/src/main.rs",)):
+            files = base_files()
+            files["CONTRACT/index.md"] = files["CONTRACT/index.md"].replace(
+                "+++\n\n# Product", "".join(triggers) + "+++\n\n# Product")
+            mapping = mapping_of(files)
+            self.assertEqual(sf.run_checks(mapping).errors, [], "premise: the triggers are valid")
+            # Without the legacy spec in the tree, every "not listed" assertion below would hold vacuously.
+            self.assertIn("crates/terminal-host/SPEC.md", mapping.tree.paths, "premise: the legacy spec exists")
+            return sf.resolve(mapping, list(paths))
+
+        alone = resolve_with(exact)
+        self.assertIn("crates/terminal-host/CONTRACT.md", paths_of(alone, sf.SUMMARY))
+        self.assertNotIn("crates/terminal-host/SPEC.md", paths_of(alone))
+        twice = resolve_with(exact, exact.replace('"exact"', '"exact2"'))
+        self.assertEqual(len(entry(twice, "crates/terminal-host/CONTRACT.md").also), 1, "premise: listed twice")
+        self.assertNotIn("crates/terminal-host/SPEC.md", paths_of(twice))
+        # One trigger opening the file and the module gives one reason, binding through the module entry.
+        self_both = resolve_with(exact.replace('open = ["crates/terminal-host/CONTRACT.md"]',
+                                               'open = ["crates/terminal-host/CONTRACT.md", "crates/terminal-host"]'))
+        self.assertIn("crates/terminal-host/SPEC.md", paths_of(self_both, sf.LEGACY))
+        for order in ((exact, module), (module, exact)):
+            with self.subTest(first=order[0].split('"')[1]):
+                both = resolve_with(*order)
+                legacy = entry(both, "crates/terminal-host/SPEC.md")
+                self.assertEqual(legacy.tier, sf.LEGACY)
+                self.assertTrue(legacy.reason.startswith("trigger module: Module?"), legacy.reason)
+        owned = resolve_with(exact, paths=("crates/terminal-host/src/lib.rs",))
+        self.assertTrue(entry(owned, "crates/terminal-host/SPEC.md").reason.startswith("owner (nested legacy spec"))
+
     def test_missing_declared_targets_are_warned_about(self):
         """A listing that silently skips unwritten parts and modules looks complete; resolution must say it is not.
 

@@ -92,7 +92,8 @@ owners M of all input paths the listing is, de-duplicated with the first listing
 9. history files of the modules listed, in their own section;
 10. for claimed files, the INTERNALS of the modules that contain them by directory;
 11. a nested legacy spec of `module` mode (`NESTED_LEGACY_SPECS`), in full, whenever any spec file of its module
-    subtree was listed above, with that file's reason.
+    subtree was listed above, with that file's reason; a file listed only because a trigger's `open` named that exact
+    file does not count, since the trigger asked for the file rather than the module.
 
 Process instructions (step 8's AGENTS.md entries and the `process`-mode legacy specs) are not spec must-read: they
 are listed for the agent to read when the change is about that process (validation, releasing, docs media). Totals
@@ -1460,6 +1461,15 @@ class Entry:
     # Other reasons the same file was listed for, in order: JSON `also_reasons`, and one `also:` line each in the
     # listing. After a diff's merge, a reason only the base mapping gave ends in "(base mapping)" (see `merge_base`).
     also: list[str] = dataclasses.field(default_factory=list)
+    # The reasons (first or `also`) that do not bind a nested legacy spec (step 11): a trigger naming this exact spec
+    # file in its `open` asks for that file alone. A reason any other listing also gave is never in here, so whether
+    # the file binds does not depend on which listing came first. Meaningful only until step 11 has run: `merge_base`
+    # rewrites reasons without maintaining it, and nothing reads it after that.
+    nonbinding: set[str] = dataclasses.field(default_factory=set)
+
+    def binding_reason(self) -> str | None:
+        """The first reason this file was listed for that binds its module's nested legacy spec, if any."""
+        return next((r for r in (self.reason, *self.also) if r not in self.nonbinding), None)
 
     def must_read_bytes(self) -> int:
         """What the file costs in the spec must-read total (the one the threshold applies to): whole for the full
@@ -1506,15 +1516,20 @@ class Listing:
         self.mapping = mapping
         self.entries: dict[str, Entry] = {}
 
-    def add(self, path: str, reason: str, tier: str, via: str | None = None) -> None:
+    def add(self, path: str, reason: str, tier: str, via: str | None = None, binds_legacy: bool = True) -> None:
         """List `path` unless it is missing; a path listed again keeps its first reason and records this one as `also`.
 
-        Docs pages may be directories (prefix mappings).
+        Docs pages may be directories (prefix mappings). `binds_legacy=False` records the reason as one that does not
+        bind the file's nested legacy spec (see `Entry.nonbinding`).
         """
         if path in self.entries:
             existing = self.entries[path]
             if reason != existing.reason and reason not in existing.also:
                 existing.also.append(reason)
+                if not binds_legacy:
+                    existing.nonbinding.add(reason)
+            elif binds_legacy:
+                existing.nonbinding.discard(reason)
             return
         if path not in self.mapping.tree.paths and not (tier == DOCS and self.mapping.tree.exists(path)):
             return
@@ -1523,7 +1538,10 @@ class Listing:
         size = spec.bytes if spec else self.mapping.tree.size(path)
         summary = spec.summary_bytes if spec and tier == SUMMARY else size
         details = size - summary if spec and tier == SUMMARY and spec.kind != "index" else 0
-        self.entries[path] = Entry(path, reason, tier, size, summary, via=via, detail_bytes=details)
+        self.entries[path] = Entry(
+            path, reason, tier, size, summary, via=via, detail_bytes=details,
+            nonbinding=set() if binds_legacy else {reason},
+        )
 
     def contract(self, module: str, reason: str, via: str | None) -> None:
         """List a module's CONTRACT files (all parts, index first). Never the root's: that is the whole product spec,
@@ -1578,10 +1596,14 @@ def glob_regex(pattern: str) -> re.Pattern:
 
 
 def open_target(mapping: Mapping, target: str, listing: Listing, reason: str, via: str) -> bool:
-    """List what a trigger's `open` entry names: a SHARED or spec file, a module's CONTRACT, or a root part."""
+    """List what a trigger's `open` entry names: a SHARED or spec file, a module's CONTRACT, or a root part.
+
+    A spec file named exactly is listed as not binding its module's nested legacy spec (step 11): naming the file
+    rather than the module is how a trigger asks for that file alone.
+    """
     target = target.strip()
     if target in mapping.specs:
-        listing.add(target, reason, SUMMARY, via)
+        listing.add(target, reason, SUMMARY, via, binds_legacy=False)
         return True
     if module_dir(target) in mapping.modules and module_dir(target) != ".":
         listing.contract(module_dir(target), reason, via)
@@ -1807,27 +1829,31 @@ def missing_targets(mapping: Mapping, modules: list[str]) -> list[str]:
 def bind_legacy_specs(mapping: Mapping, listing: Listing) -> None:
     """List each `module`-mode nested legacy spec in full whenever any spec file of its module subtree is listed.
 
-    Whatever pulled the module in (ownership, a dependency, a trigger, blast radius, a claimed file's physical
-    location), the legacy spec is binding as a whole, so it follows with the same reason. It replaces a PROCESS
-    listing of the same file (AGENTS.md routes `crates/terminal-host/` paths to it), because must-read wins; the
-    replaced entry's reasons become `also` reasons of the legacy entry, as the listing promises for every reason.
+    Whatever pulled the module in (ownership, a dependency, a trigger opening the module, blast radius, a claimed
+    file's physical location), the legacy spec is binding as a whole, so it follows with the same reason. The one
+    exception is a spec file listed only because a trigger's `open` named that exact file (`Entry.nonbinding`): such
+    a trigger asked for the file, not the module. It replaces a PROCESS listing of the same file (AGENTS.md routes
+    `crates/terminal-host/` paths to it), because must-read wins; the replaced entry's reasons become `also` reasons of
+    the legacy entry, as the listing promises for every reason.
     """
     for legacy, (directory, mode) in NESTED_LEGACY_SPECS.items():
         if mode != "module" or legacy not in mapping.tree.paths:
             continue
-        trigger = next(
-            (e for e in listing.entries.values()
-             if e.path in mapping.specs and child_of(e.path, directory) and e.tier in (FULL, SUMMARY)),
+        found = next(
+            ((e, reason) for e in listing.entries.values()
+             if e.path in mapping.specs and child_of(e.path, directory) and e.tier in (FULL, SUMMARY)
+             and (reason := e.binding_reason()) is not None),
             None,
         )
-        if trigger is None:
+        if found is None:
             continue
+        source, binding = found
         existing = listing.entries.get(legacy)
         if existing is not None and existing.tier == LEGACY:
             continue
         listing.entries.pop(legacy, None)
-        reason = f"{trigger.reason} (nested legacy spec of {directory}, binding in full)"
-        listing.add(legacy, reason, LEGACY, trigger.via)
+        reason = f"{binding} (nested legacy spec of {directory}, binding in full)"
+        listing.add(legacy, reason, LEGACY, source.via)
         if existing is not None:
             for replaced in (existing.reason, *existing.also):
                 listing.add(legacy, replaced, LEGACY)
