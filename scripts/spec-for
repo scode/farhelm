@@ -1,0 +1,3183 @@
+#!/usr/bin/env python3
+"""List the spec files that govern a change, in reading order, and check the module spec tree's structure.
+
+Farhelm's rules live in a tree of module specs rather than two monolithic documents. Agents do not read long specs
+whole: they grep a keyword, read a few dozen lines around the hit, and miss every rule whose wording they did not
+guess. This tool replaces the guessing with a deterministic answer to "which rules apply to these paths". Given changed
+or planned paths (or a diff), it prints the files to read, in order, each with the reason it is listed and its size,
+split into a must-read tier (two cross-cutting files in full plus the `## Summary` section of everything else) and a
+details tier (the `## Rules` sections, read as the change needs).
+
+This docstring is the tool's description of record: what it lists, in what order, and what `check` enforces. The
+self-test (`scripts/test-spec-for.py`) pins that behavior, so a change to either goes with a change to the other.
+
+NOTE: This tool is a router and a structural checker. It does not judge whether code complies with a rule, whether a
+summary line is honest about its details, or whether a module under-declares what it implements. The spec-compliance
+review does that, with this tool's output as its input.
+
+The tree
+--------
+
+A directory is a module when it holds `CONTRACT.md` or a `CONTRACT/` parts directory, and it must then also hold
+`INTERNALS.md` or `INTERNALS/` (never the file and the directory of the same name). The repository root is a module: its
+`CONTRACT/` holds the product parts (`CONTRACT/<part>.md`; `global` is the part every module honors) and its INTERNALS
+the global principles. In a `CONTRACT/` directory, `index.md` holds the module's manifest and an optional intro, and is
+not a part. Shared contracts are `<module>/SHARED/<name>.md`, with their participants and, optionally, the root
+parts they serve (`parts`, which `--part` follows) in front matter. History is
+`spec-lore/<module>/HISTORY.md`; everything else under `spec-lore/` is frozen and never parsed as a spec.
+
+Spec file grammar (all of it is parsed in `parse_spec`, so it changes in one place):
+
+    +++
+    <TOML front matter: the manifest, in CONTRACT.md / CONTRACT/index.md; participants and parts in SHARED files;
+     kind and scope in root part files>
+    +++
+
+    # <title>
+
+    <optional intro>
+
+    ## Summary
+
+    **<optional group label>**
+
+    - R-7KQ2M: <one-line rule; may wrap onto continuation lines indented two spaces>
+
+    ## Rules
+
+    ### R-7KQ2M: <short title>
+
+    <detail prose>
+
+    Why: <one line of current rationale>
+
+    enforced_by: test:<path>::<name>, lint:<path>::<name>, check:<script> [args], review
+
+    open-question: <text>
+
+Rule IDs are `R-` plus five Crockford base32 characters, opaque and global. Summary and Rules match one to one by ID.
+`enforced_by:` is its own paragraph (dprint joins the lines of a paragraph) and appears exactly once per rule. Its
+values are separated by commas; a comma inside a `check:` command's arguments (`check:scripts/x.py --only a,b`) stays
+in the arguments, because a new value starts only where the text after the comma reads as one (`<kind>:` or
+`review`). `open-question:` is optional and may repeat, one paragraph per disputed point, and every one of them is
+listed. A file with no rules says `No rules yet.` under `## Summary` and has no `## Rules`. A summary may group its
+bullets under label lines that are bold text only (`**Label**`); labels carry no rule and count toward the summary's
+bytes. A detail section may be just its `enforced_by:` paragraph. `test:`, `lint:` and `check:` paths resolve
+relative to the spec's module directory first, then the repository root; a path that exists both ways is ambiguous
+and an error, and a leading `/` (`test:/scripts/test-x.py::name`) names a path from the repository root only. A
+`test:` or `lint:` name must appear in its file as a whole word: `restart` is not found in a file that only holds
+`restart_keeps_conversation`.
+
+Ownership and resolution order
+------------------------------
+
+A path belongs to the modules whose manifest claims it (`[[owns]]`, which names exact file paths only: a pattern or
+a directory would silently swallow new files), else to its nearest ancestor module. A docs page the website manifest
+maps to product parts also routes to those parts. A file directly inside a directory some manifest declares `mixed`
+must be claimed; falling back to the directory's module is exactly the silent drift `mixed` exists to stop. For the
+owners M of all input paths the listing is, de-duplicated with the first listing winning:
+
+1. root INTERNALS and `CONTRACT/global.md`, in full;
+2. the INTERNALS and CONTRACT of every ancestor of M (never the root's CONTRACT, which is the whole product spec);
+3. M's own CONTRACT and INTERNALS;
+4. the CONTRACT (only) of each module M `depends` or `wire_depends` on;
+5. the root parts M `implements`, the SHARED contracts listing M, and for a docs page input, the root parts the
+   website manifest's `[[docs]]` map assigns to it;
+6. the targets of concern triggers whose paths match an input path or (diff mode) whose content regexes match a
+   changed line;
+7. blast radius when an input is itself a spec file: dependents of a changed CONTRACT; a changed part or SHARED
+   contract itself, then the part's implementers and docs pages or the SHARED contract's participants;
+8. process instructions: the root `AGENTS.md` "Instructions by path" list, parsed at run time, and the nested legacy
+   specs in `NESTED_LEGACY_SPECS`;
+9. history files of the modules listed, in their own section;
+10. for claimed files, the INTERNALS of the modules that contain them by directory;
+11. a nested legacy spec of `module` mode (`NESTED_LEGACY_SPECS`), in full, whenever any spec file of its module
+    subtree was listed above, with that file's reason.
+
+Process instructions (step 8's AGENTS.md entries and the `process`-mode legacy specs) are not spec must-read: they
+are listed for the agent to read when the change is about that process (validation, releasing, docs media). Totals
+are printed separately for the spec must-read (root files in full plus summaries), the nested legacy specs, and the
+process instructions, plus an all-in line. The threshold applies to the spec must-read total only: legacy specs and
+instruction files are not something the module tree's budgets can shrink.
+
+Resolution also warns (stderr and JSON `warnings`, exit status unchanged) about every part or module an owner
+declares, and every trigger target, that does not exist, since routing silently skips them, and likewise about every
+manifest problem and every "Instructions by path" bullet that does not parse.
+
+A diff resolves every changed path (old and new names of renames, deleted paths) under both the base and the head
+mapping and prints the union, marking what only the base mapping produced, so a manifest edit or a file move cannot
+drop an obligation silently. A deleted or renamed-away file in a mixed directory is not an unclaimed new file: under
+the head mapping it falls to its nearest module, and the base mapping still lists the module that claimed it.
+
+The checks
+----------
+
+`check` runs these, numbered as the code's comments and the self-test cite them. Errors fail the run; warnings and
+open questions are input for the spec-compliance review.
+
+1. module shape: CONTRACT with INTERNALS, file or parts directory but not both, a global part at the root;
+2. manifests: keys and types, then every module, part, file and directory they name;
+3. dependency visibility (`depends` only; `wire_depends` is exempt);
+4. spec file grammar, and rule IDs unique across all spec files;
+5. `enforced_by` targets exist, and a `test:` or `lint:` file holds its name;
+6. rule citations anywhere in the repository (frozen material, the ledger and this tool's own files aside) resolve
+   to a rule or a retired ID;
+7. every product part other than `global` has an implementer;
+8. size budgets and the summary-share limit, each waived only by its own kind of `[[allowance]]`;
+9. paths a spec file names in backticks exist;
+10. a SHARED contract sits at its participants' nearest common module;
+11. every bullet of AGENTS.md "Instructions by path" yields an entry (one that does not would silently drop its
+    process routing);
+12. after the cutover, nothing outside the exempt material cites the old root specs; an allowlisted line that no
+    longer exists is a warning, so the allowlist cannot outlive what it excuses;
+13. (warning) history words in current rules;
+14. (warning) owned code citing a part's rules when its module does not implement that part;
+15. (listed) every `open-question:`, for `--list-open-questions`.
+
+Subcommands
+-----------
+
+    spec-for <path>...               what to read for these paths
+    spec-for --diff <base>[..<head>] what to read for a change (working tree when <head> is omitted)
+    spec-for --part <name>           what to read before planning work on a product part
+    spec-for --map                   a generated Markdown index of the tree
+    spec-for --old <citation>        where a citation of the old root specs, or a ledger unit or obligation ID
+                                     (`P0379`, `I0138.4`), went (needs the ledger index); an obligation lists every
+                                     rule it went to (one split across rules lists each), and one with no rule shows
+                                     its disposition (history, dropped...) and the file it went to; a unit with no live
+                                     rule lists its obligations that way under its retirement note. Each rule is shown
+                                     in its current file in the tree, not the ledger's recorded one; a rule no longer
+                                     defined anywhere says so and gives the recorded file
+    spec-for --old <rule ID>         the old units (source, line span, headings) whose obligations went to the rule;
+                                     a live rule with no old source says so (exit 0)
+    spec-for new-id [--count N]      mint unused rule IDs
+    spec-for check                   structural checks (exit 1 on errors)
+    spec-for check --warnings [PATH...]
+                                     also print the warnings; with paths, only those naming one of them (or a file
+                                     under it), plus a count of the rest; a path that is the repository root
+                                     (`.` there) filters nothing. With `--json`, paths filter the JSON `warnings`
+                                     the same way and `other_warnings` counts the rest.
+
+Options of `check` and `new-id` follow the subcommand. Input paths are relative to the current directory when it is
+inside the checkout (as with git), otherwise to the root. A deleted old root spec (`SPEC_impl.md`, or `SPEC.md` when
+absent) given as a path is an error that points at its frozen copy and `--old`; the `SPEC.md` stub that replaced the
+old product spec routes normally, with a note saying so. The listing shows each file's first reason in its column
+(padded to at most REASON_COLUMN_CAP characters) and each other reason it was listed for on an `also:` line of its
+own; JSON carries them as `also_reasons`. In a diff, a reason only the base mapping gave is marked "(base mapping)",
+in the column and on `also:` lines alike. `--json` gives any of these as JSON; `--root` points at another checkout
+(the self-tests use it). Exit codes: 0 ok, 1 errors (unowned paths, check failures), 2 usage. Sizes are in KB of
+1024 bytes, and a spec file's size never includes its TOML front matter (the manifest is routing data, not spec
+text). Self-tests: `python3 -B scripts/test-spec-for.py`.
+"""
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import difflib
+import json
+import os
+import posixpath
+import re
+import secrets
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+from typing import Callable, Iterable
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Tunables and fixed tables
+# ---------------------------------------------------------------------------------------------------------------------
+
+KB = 1024
+# The must-read total above which the tool warns and names the fallback. A starting value, to be tuned by replaying
+# real changes through the tool.
+MUST_READ_THRESHOLD_KB = 120
+
+# Size budgets, measured without front matter. A file over budget fails `check` unless its
+# module's manifest records an `[[allowance]]` for it. Below the root the CONTRACT and INTERNALS budgets apply to the
+# whole module, across parts.
+ROOT_INTERNALS_BUDGET = 25 * KB
+GLOBAL_PART_BUDGET = 20 * KB
+ROOT_PART_BUDGET = 25 * KB
+CONTRACT_BUDGET = 15 * KB
+INTERNALS_BUDGET = 20 * KB
+# A summary is the must-read part of a file; when it grows past this share it stops being a summary. Small files are
+# exempt because a handful of rules can legitimately be mostly summary.
+SUMMARY_SHARE_LIMIT = 0.15
+SUMMARY_SHARE_MIN_FILE = 4 * KB
+MAP_LIMIT = 10 * KB
+# The longest a module summary and a part scope are allowed to run in `--map`. The cuts shrink in steps from here,
+# down to the floor, until the map fits MAP_LIMIT: at the real tree's size (about 75 modules and 60 parts) one line
+# each cannot carry these full lengths in 10 KB.
+MAP_SUMMARY_CUT = 70
+MAP_SCOPE_CUT = 60
+MAP_CUT_FLOOR = 20
+# The widest the listing's reason column is padded to. A trigger's reason carries its whole question, and padding every
+# line to the longest label made the listing about 250 columns wide; past the cap a label overflows on its own line.
+REASON_COLUMN_CAP = 60
+
+SPEC_LORE = "spec-lore"
+FROZEN_DIR = "spec-lore/frozen"
+LEDGER_DIR = "spec-lore/ledger"
+LEDGER_INDEX = LEDGER_DIR + "/old-index.jsonl"
+GLOBAL_PART = "global"
+PART_KINDS = frozenset({"global", "area", "spanning", "hub", "harness"})
+CLAIM_TAGS = frozenset({"move", "permanent"})
+# An allowance waives one dimension: "size" the byte budget, "share" the summary-share limit.
+ALLOWANCE_KINDS = frozenset({"size", "share"})
+TOOL_FILES = ("scripts/spec-for", "scripts/test-spec-for.py")
+
+# Crockford base32 without I, L, O and U, so an ID survives being read aloud or retyped.
+RULE_ID_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+RULE_ID = re.compile(r"R-[0-9A-HJKMNP-TV-Z]{5}")
+# A citation anywhere in the repository: the ID on word boundaries, so `R-ABCDEF` or `XR-ABCDE` are not citations.
+RULE_CITATION = re.compile(r"\bR-[0-9A-HJKMNP-TV-Z]{5}\b")
+# The placeholder the instructions and this tool's own messages use for "some rule ID". X is a valid Crockford
+# character, so without this exception every mention of the placeholder would be an unresolved citation.
+PLACEHOLDER_ID = "R-XXXXX"
+RETIRED_LINE = re.compile(r"^\s*(?:- )?retired: (R-[0-9A-HJKMNP-TV-Z]{5})\b", re.M)
+
+# Files whose rule-ID-shaped strings are not citations: frozen history, the migration ledger (provenance data that
+# also records the pre-minted IDs the migration merged away and so never defined), and this tool and its self-test,
+# whose examples and fixtures are full of made-up IDs. The self-test builds its fixture trees in code; spec-shaped
+# fixture files on disk would need more than an exemption here, because `load_mapping` would load them as modules.
+RULE_CITATION_EXEMPT = (FROZEN_DIR + "/", LEDGER_DIR + "/", *TOOL_FILES)
+
+# Nested legacy specs: separate documents outside the grammar, exempt from every grammar check. "module" means
+# must-read in full for any path owned by the module at that directory or a module below it (running terminal hosts
+# outlive every release, so that spec is binding whole); "process" lists the file under PROCESS for paths under the
+# directory.
+NESTED_LEGACY_SPECS = {
+    "crates/terminal-host/SPEC.md": ("crates/terminal-host", "module"),
+    "deflake/SPEC.md": ("deflake", "process"),
+    "docs/docs-shots/SPEC.md": ("docs/docs-shots", "process"),
+    "docs/readme-hero/SPEC.md": ("docs/readme-hero", "process"),
+    "docs/readme-video/SPEC.md": ("docs/readme-video", "process"),
+}
+
+# Where a mention of the old root specs is not a citation that needs rewiring (check 12). Each entry is a path (exact)
+# or a prefix (ending in "/"), and the spec names the exemption covers there. Landed plan files are exempt too; they
+# are found from plans/queue/INDEX.md at run time, not listed here.
+BOTH = ("SPEC.md", "SPEC_impl.md")
+# A mention of an old root spec: either file name, or the implementation spec's bare name ("recorded in SPEC_impl",
+# "SPEC_impl's admission ordering"), which prose used about as often as the file name. A longer identifier that only
+# contains the letters (`xSPEC_impl`, `SPEC_impll`, `SPEC_impl_foo`) or another extension (`SPEC_impl.rs`,
+# `SPEC_impl.md.bak`) is not a mention; a sentence's closing period is not an extension. A bare mention counts as a
+# mention of SPEC_impl.md for the exemptions.
+OLD_SPEC_MENTION = re.compile(r"(?<!\w)SPEC(?:_impl\.md|\.md|_impl)(?!\w|\.\w)")
+OLD_CITATION_EXEMPT = (
+    ("lore/", BOTH),  # historical decision records, frozen by lore/AGENTS.md
+    ("spec-lore/", BOTH),  # the frozen copies of the old specs, the ledger, and history
+    ("TRIAGE_OUTCOMES.md", BOTH),  # triage records are frozen
+    ("TRIAGE_OUTCOMES_ARCHIVE.md", BOTH),  # archived triage records
+    ("FLAKES.md", BOTH),  # flake entries are dated records
+    ("FLAKES_ARCHIVE.md", BOTH),  # append-only flake history
+    ("CHANGELOG.md", BOTH),  # published release sections are never touched
+    ("website/src/release-notes/", BOTH),  # published release notes
+    ("plans/reports/", BOTH),  # executed plans' reports
+    ("plans/REPORTS.md", BOTH),  # the landed-plan list
+    ("review_feedback_queue/records/", BOTH),  # recorded review feedback
+    ("review_feedback_queue/TRAILING_REVIEW_HISTORY.md", BOTH),  # trailing review history
+    # Upstream code and the patches that record Farhelm's changes to it. Only these trees: vendor/README.md and the
+    # vendor module's own specs are Farhelm's text and must not cite the old specs.
+    ("vendor/alacritty_terminal/", BOTH),
+    ("vendor/vte/", BOTH),
+    ("vendor/gpui-agent/", BOTH),
+    ("vendor/gpui-pre/", BOTH),
+    ("vendor/gpui-pre-linux/", BOTH),
+    ("vendor/gpui-pre-macos/", BOTH),
+    ("vendor/gpui-pre-wgpu/", BOTH),
+    ("vendor/patches/", BOTH),
+    ("crates/farhelm-supervisor/tests/fixtures/screens/", BOTH),  # captured agent screens, verbatim
+    ("SPEC.md", BOTH),  # the root stub that points at the module tree
+    ("scripts/fixtures/", BOTH),  # verbatim fixtures
+    ("scripts/spec-for", BOTH),  # this tool names the old specs to resolve them
+    ("scripts/test-spec-for.py", BOTH),  # its self-test
+    ("scripts/check-agents-md.py", BOTH),  # names the old files as examples of file-shaped tokens and in its fixtures
+    ("docs/codex-input-investigation.md", ("SPEC.md",)),  # "SPEC.md" is the text a user typed in the bug report
+    # In these directories a bare SPEC.md is the directory's own nested legacy spec, not the old root spec.
+    ("crates/terminal-host/", ("SPEC.md",)),
+    ("deflake/", ("SPEC.md",)),
+    ("docs/docs-shots/", ("SPEC.md",)),
+    ("docs/readme-hero/", ("SPEC.md",)),
+    ("docs/readme-video/", ("SPEC.md",)),
+)
+# (path, exact line text) pairs that mention an old spec name without citing it: text the program itself uses
+# (schema DDL stored in sqlite_master, printed messages, the installed forwarder that updates compare byte for byte, a
+# keymap description) and the root manifest's claim on the SPEC.md stub. Rewording any of these changes behavior, so a
+# changed line drops out of the allowlist and fails the check until it is re-reviewed; the entry it leaves behind,
+# matching no line any more, is a check warning until it is removed here.
+OLD_CITATION_ALLOWLIST: frozenset[tuple[str, str]] = frozenset(
+    {
+        ('CONTRACT/index.md', 'path = "SPEC.md"'),
+        (
+            'crates/farhelm-helm/src/store.rs',
+            "                 -- notice (SPEC.md), and a flag held only in the actor's"
+        ),
+        ('crates/farhelm-helm/src/store.rs', '             -- SPEC.md). Its rows persist across helm binary upgrades'),
+        (
+            'crates/farhelm-helm/src/store.rs',
+            '             -- The ONE client preference row (SPEC.md, Session list): the'
+        ),
+        (
+            'crates/farhelm-helm/src/store.rs',
+            "             -- by a client PUT: SPEC.md's launch-composer carve-out makes"
+        ),
+        ('crates/farhelm-supervisor/src/launch.rs', '             environment (SPEC.md\'s environment contract)"'),
+        (
+            'crates/farhelm-supervisor/src/service/core.rs',
+            '                 (SPEC.md allows at most one supervisor per user per host)",'
+        ),
+        (
+            'crates/gui/farhelm-gui/src/actions.rs',
+            '        "Escape (Dismiss\'s, which would close a tooltip instead; SPEC_impl.md: '
+            'Escape from a focused terminal goes to \\'
+        ),
+        ('scripts/install.sh', '# this app bundle (SPEC_impl.md, "Side-by-side versions inside Farhelm.app").'),
+    }
+)
+
+# Backticked tokens with one of these extensions are checked as repository paths even without a slash.
+PATH_EXTENSIONS = (
+    ".rs", ".md", ".mdx", ".py", ".toml", ".json", ".jsonl", ".ts", ".tsx", ".js", ".mjs", ".sh", ".yml", ".yaml",
+    ".txt", ".lock", ".swift", ".css", ".html", ".svg", ".plist", ".sql",
+)
+
+# Words that suggest a rule carries history instead of a current statement (check 13). Warnings only: a version number
+# can be a live rule.
+HISTORY_WORDS = (
+    re.compile(r"\b20\d\d-\d\d-\d\d\b"),
+    re.compile(r"\bProtocol \d+ adds\b"),
+    re.compile(r"\b(?:previously|used to|no longer|was changed)\b", re.I),
+    re.compile(r"\bv\d+\.\d+(?:\.\d+)?\b"),
+    re.compile(r"\b\d+\.\d+\.\d+\b"),
+    re.compile(r"\b0\.\d+\b"),
+    # Compatibility rules phrased against a past state ("the old app still sends...") age silently.
+    re.compile(r"\b(?:old (?:app|client|browser)|reference commit)\b", re.I),
+)
+
+# Tiers. FULL and SUMMARY make up the spec must-read total that the threshold applies to. LEGACY (nested legacy specs,
+# binding and read whole) is must-read but totalled separately, because its size is not something the module tree's
+# budgets control. PROCESS (process instructions from AGENTS.md "Instructions by path") is not spec must-read: it is
+# read when the change is about that process, and totalled separately too.
+FULL, SUMMARY, LEGACY, PROCESS, DOCS, HISTORY = "full", "summary", "legacy", "process", "docs", "history"
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+
+class ToolError(Exception):
+    """A failure that ends the run with a message and an exit code (1 for errors, 2 for usage)."""
+
+    def __init__(self, message: str, code: int = 1):
+        super().__init__(message)
+        self.code = code
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Repository snapshots
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+class Tree:
+    """A snapshot of the repository's files: the working tree, a git revision, or an in-memory fixture.
+
+    Everything above this layer reads files only through a Tree, so the same resolution code serves the working tree,
+    the base and head of a diff, and the self-tests. Paths are repository-relative with `/` separators. `read` returns
+    None for a missing or binary file rather than raising, because a reference to a missing file is something the
+    checks report, not a crash.
+    """
+
+    def __init__(self, paths: Iterable[str], reader: Callable[[str], bytes | None], label: str):
+        self.paths = frozenset(paths)
+        self.label = label
+        self._reader = reader
+        self._cache: dict[str, str | None] = {}
+        dirs = {"."}
+        for path in self.paths:
+            parent = posixpath.dirname(path)
+            while parent and parent not in dirs:
+                dirs.add(parent)
+                parent = posixpath.dirname(parent)
+        self.dirs = frozenset(dirs)
+
+    @classmethod
+    def from_dict(cls, files: dict[str, str], label: str = "fixture") -> Tree:
+        """An in-memory tree, for tests that exercise resolution and checks without git."""
+        return cls(files, lambda p: files[p].encode() if p in files else None, label)
+
+    def read(self, path: str, cache: bool = True) -> str | None:
+        """The file's text, or None when it is missing, unreadable, or binary (holds a NUL byte or is not UTF-8)."""
+        if path in self._cache:
+            return self._cache[path]
+        if path not in self.paths:
+            return None
+        data = self._reader(path)
+        text = None
+        if data is not None and b"\0" not in data:
+            try:
+                text = data.decode("utf-8")
+            except UnicodeDecodeError:
+                text = None
+        if cache:
+            self._cache[path] = text
+        return text
+
+    def size(self, path: str) -> int:
+        """The file's size in bytes, 0 when unreadable."""
+        text = self.read(path)
+        return len(text.encode()) if text is not None else 0
+
+    def exists(self, path: str) -> bool:
+        """True for a file or a directory that holds at least one file."""
+        path = path.rstrip("/") or "."
+        return path in self.paths or path in self.dirs
+
+
+# The variables `git rev-parse --local-env-vars` names: the ones that point git at a repository, index or object store
+# other than the one it would find from its working directory. git itself clears them when it switches repositories.
+# Run from a git hook or another tool that exports them, a child git would read that repository instead of the one
+# `-C` names, since they take precedence over discovery.
+GIT_LOCAL_ENV_VARS = frozenset({
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+    "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE",
+    "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR",
+})
+
+
+def git_env(environ: dict[str, str] | os._Environ) -> dict[str, str]:
+    """A copy of `environ` for a child git, without the variables that would redirect it to another repository.
+
+    The repository is always the one `--root` (or the checkout holding this script) names, so nothing inherited may
+    override it. The copy goes to the child process only; this process's environment is never changed.
+    """
+    return {key: value for key, value in environ.items() if key not in GIT_LOCAL_ENV_VARS}
+
+
+def run_git(root: Path, *args: str) -> bytes:
+    """Run one git command in `root`, raising ToolError with git's own message when it fails."""
+    try:
+        result = subprocess.run(["git", "-C", str(root), *args], capture_output=True, env=git_env(os.environ))
+    except FileNotFoundError as err:
+        raise ToolError(f"cannot run git: {err}") from err
+    if result.returncode != 0:
+        message = result.stderr.decode(errors="replace").strip()
+        raise ToolError(f"git {' '.join(args)} failed: {message}")
+    return result.stdout
+
+
+def worktree(root: Path) -> Tree:
+    """The working tree: tracked files plus untracked, non-ignored ones, minus files deleted from disk.
+
+    Untracked files count because new files belong to a change before they are committed, and because in a colocated
+    jj checkout git sees every new file as untracked.
+    """
+    out = run_git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    paths = sorted({p for p in out.decode().split("\0") if p and os.path.lexists(root / p)})
+
+    def reader(path: str) -> bytes | None:
+        try:
+            return (root / path).read_bytes()
+        except OSError:
+            return None
+
+    return Tree(paths, reader, "working tree")
+
+
+class BlobReader:
+    """Reads git objects by ID through one long-lived `git cat-file --batch` process, started on the first read.
+
+    A diff loads the base and head mappings from revisions, which reads several hundred spec files and manifests. One
+    `git show` per file made that the bulk of a `--diff` run (about 10 s for one commit of the real tree, against under
+    4 s with the batch process). `cat-file` is plumbing, so no textconv or other porcelain configuration touches the bytes. `close` ends
+    the process; a read after it starts a new one.
+    """
+
+    def __init__(self, root: Path):
+        self.root = root
+        self.process: subprocess.Popen | None = None
+
+    def read(self, oid: str) -> bytes | None:
+        """The object's bytes when it is a blob; None for anything else (a submodule's commit, say) or a missing one."""
+        if self.process is None:
+            try:
+                self.process = subprocess.Popen(
+                    ["git", "-C", str(self.root), "cat-file", "--batch"], stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=git_env(os.environ),
+                )
+            except FileNotFoundError as err:
+                raise ToolError(f"cannot run git: {err}") from err
+        stdin, stdout = self.process.stdin, self.process.stdout
+        assert stdin is not None and stdout is not None
+        stdin.write(oid.encode() + b"\n")
+        stdin.flush()
+        # The reply is `<oid> <type> <size>\n<content>\n`, or `<oid> missing\n`.
+        header = stdout.readline().split()
+        if not header:
+            raise ToolError(f"git cat-file --batch in {self.root} exited while reading {oid}")
+        if len(header) != 3:
+            return None
+        data = stdout.read(int(header[2]))
+        stdout.read(1)
+        return data if header[1] == b"blob" else None
+
+    def close(self) -> None:
+        if self.process is not None:
+            if self.process.stdin is not None:
+                self.process.stdin.close()
+            self.process.wait()
+            if self.process.stdout is not None:
+                self.process.stdout.close()
+            self.process = None
+
+
+def revision_tree(root: Path, rev: str) -> tuple[Tree, BlobReader]:
+    """The tree of a git revision, and the reader behind it, which the caller closes once done with the tree.
+
+    A bad revision is a usage error (exit 2). Files are read by the object IDs `ls-tree` lists, so a path never has
+    to be spelled on the batch reader's line-based input.
+    """
+    try:
+        out = run_git(root, "ls-tree", "-r", "-z", rev)
+    except ToolError as err:
+        raise ToolError(f"cannot read revision {rev!r}: {err}", 2) from err
+    objects: dict[str, str] = {}
+    for record in out.decode().split("\0"):
+        if record:
+            # `<mode> <type> <oid>\t<path>`; the path may hold anything but NUL.
+            meta, _, path = record.partition("\t")
+            objects[path] = meta.split()[2]
+    blobs = BlobReader(root)
+    return Tree(objects, lambda path: blobs.read(objects[path]), rev), blobs
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Spec file grammar
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+@dataclasses.dataclass
+class Rule:
+    """One rule: its summary line, its detail section, and the fields the checks read from the detail."""
+
+    id: str
+    path: str
+    line: int
+    summary: str = ""
+    title: str = ""
+    enforced_by: list[str] = dataclasses.field(default_factory=list)
+    # One entry per `open-question:` paragraph, in file order. A rule can be disputed on more than one point, and each
+    # disputed point is non-authoritative for the compliance review, so none may be dropped.
+    open_questions: list[str] = dataclasses.field(default_factory=list)
+    prose: list[str] = dataclasses.field(default_factory=list)  # detail lines outside code blocks
+
+
+@dataclasses.dataclass
+class SpecFile:
+    """A parsed spec file. `summary_bytes` is what the must-read tier costs; `bytes` is the spec text.
+
+    Both exclude the TOML front matter. A manifest is routing data for this tool, not text anyone reads as rules, and
+    exact per-file claims can make it far larger than the rules (one CONTRACT has measured 53 KB, 9 KB of it rules), so
+    budgets, the summary share, must-read and DETAILS all measure the text after the closing `+++`.
+    """
+
+    path: str
+    kind: str  # contract, internals, index, part (root product part), shared
+    bytes: int
+    summary_bytes: int
+    front_matter: dict | None
+    rules: dict[str, Rule]
+    errors: list[str]
+    lines: list[tuple[int, str, bool]]  # (line number, text, inside a fenced code block)
+
+
+def split_front_matter(text: str) -> tuple[str | None, int, str | None]:
+    """Find a `+++` TOML block at the very top: (toml text or None, index of the first body line, error or None)."""
+    lines = text.split("\n")
+    if not lines or lines[0].rstrip() != "+++":
+        return None, 0, None
+    for index in range(1, len(lines)):
+        if lines[index].rstrip() == "+++":
+            return "\n".join(lines[1:index]), index + 1, None
+    return None, 0, "front matter opened with +++ but never closed"
+
+
+def code_flags(lines: list[str]) -> list[bool]:
+    """For each line, whether it sits inside (or delimits) a fenced code block, so headings in code do not count."""
+    flags, fence = [], None
+    for line in lines:
+        match = FENCE.match(line)
+        if fence is None and match:
+            fence = match.group(1)[0] * len(match.group(1))
+            flags.append(True)
+        elif fence is not None:
+            flags.append(True)
+            if match and match.group(1).startswith(fence) and not line.strip()[len(match.group(1)):].strip():
+                fence = None
+        else:
+            flags.append(False)
+    return flags
+
+
+ENFORCER = re.compile(r"^(?:review|(?:test|lint):[^\s:][^:]*::\S.*|check:\S+(?: .*)?)$")
+# Where one `enforced_by` value ends and the next begins: a comma followed by something that reads as a value of its
+# own, `<word>:` or a whole `review`. A plain split at every comma cut `check:x.py --only a,b` into a check and a bogus
+# `b`. A misspelled kind (`tests:foo`) still starts a new value, so ENFORCER still reports it rather than letting it
+# pass as an argument of the check before it.
+ENFORCER_SEPARATOR = re.compile(r",\s*(?=[A-Za-z_-]+:|review\s*(?:,|$))")
+
+
+def enforcer_values(text: str) -> list[str]:
+    """Split the text after `enforced_by:` into its values (see ENFORCER_SEPARATOR), dropping empty ones."""
+    return [v.strip() for v in ENFORCER_SEPARATOR.split(text) if v.strip()]
+
+
+def parse_spec(path: str, text: str, kind: str) -> SpecFile:
+    """Parse one spec file and collect every grammar error in it (check 4), never raising.
+
+    The grammar is deliberately strict where looseness would let routing lie: the only level-2 headings are `## Summary`
+    and `## Rules`; every `###` under Rules is a rule heading; every summary bullet starts with a valid ID; each rule
+    has exactly one `enforced_by:` paragraph. A CONTRACT/index.md (kind "index") holds a manifest and an intro only.
+    """
+    errors: list[str] = []
+    toml_text, body_start, fm_error = split_front_matter(text)
+    front_matter = None
+    if fm_error:
+        errors.append(f"{path}: {fm_error}")
+    elif toml_text is not None:
+        try:
+            front_matter = tomllib.loads(toml_text)
+        except tomllib.TOMLDecodeError as err:
+            errors.append(f"{path}: front matter is not valid TOML: {err}")
+            front_matter = {}
+    raw = text.split("\n")
+    flags = code_flags(raw)
+    lines = [(i + 1, raw[i], flags[i]) for i in range(body_start, len(raw))]
+    front = "\n".join(raw[:body_start]) + "\n" if body_start else ""
+    size = len(text.encode()) - len(front.encode())
+
+    title_seen = False
+    h2: list[tuple[int, str]] = []  # (index into lines, heading text)
+    for index, (number, line, in_code) in enumerate(lines):
+        if in_code:
+            continue
+        if line.startswith("# ") and not h2 and not title_seen:
+            title_seen = True
+        elif line.startswith("## "):
+            h2.append((index, line[3:].strip()))
+    if not title_seen:
+        errors.append(f"{path}: no `# ` title line")
+    names = [name for _, name in h2]
+    for index, name in h2:
+        if name not in ("Summary", "Rules"):
+            errors.append(f"{path}:{lines[index][0]}: unexpected heading `## {name}` (only Summary and Rules)")
+    if names.count("Summary") > 1 or names.count("Rules") > 1:
+        errors.append(f"{path}: `## Summary` and `## Rules` may appear only once each")
+
+    def section(name: str) -> tuple[int, int] | None:
+        for position, (index, heading) in enumerate(h2):
+            if heading == name:
+                end = h2[position + 1][0] if position + 1 < len(h2) else len(lines)
+                return index, end
+        return None
+
+    summary_span, rules_span = section("Summary"), section("Rules")
+    if summary_span and rules_span and rules_span[0] < summary_span[0]:
+        errors.append(f"{path}: `## Rules` comes before `## Summary`")
+
+    if kind == "index":
+        if summary_span or rules_span:
+            errors.append(f"{path}: CONTRACT/index.md holds the manifest and an intro only; rules go in part files")
+        # The must-read part of an index is its intro: everything but the manifest, which `size` already excludes.
+        return SpecFile(path, kind, size, size, front_matter, {}, errors, lines)
+
+    rules: dict[str, Rule] = {}
+    summary_bytes = 0
+    if summary_span is None:
+        errors.append(f"{path}: no `## Summary` section")
+    else:
+        start, end = summary_span
+        summary_bytes = sum(len(line.encode()) + 1 for _, line, _ in lines[start:end])
+        no_rules = False
+        # `current` is the rule whose summary a continuation line extends; `in_bullet` stays true after a malformed
+        # bullet so its continuation lines are not reported a second time as stray text.
+        current: Rule | None = None
+        in_bullet = False
+        for number, line, in_code in lines[start + 1:end]:
+            if not line.strip():
+                current, in_bullet = None, False
+                continue
+            bullet = re.match(r"^- (R-[^\s:]*):\s?(.*)$", line) or re.match(r"^- (\S*)()", line)
+            if bullet and not in_code:
+                rule_id, rest = bullet.groups()
+                current, in_bullet = None, True
+                if not RULE_ID.fullmatch(rule_id):
+                    errors.append(f"{path}:{number}: summary bullet does not start with a rule ID (`R-XXXXX: `)")
+                elif rule_id in rules:
+                    errors.append(f"{path}:{number}: {rule_id} is listed twice in the summary")
+                else:
+                    current = rules[rule_id] = Rule(rule_id, path, number, summary=rest.strip())
+            elif in_bullet and line.startswith("  ") and not in_code:
+                if current is not None:
+                    current.summary = f"{current.summary} {line.strip()}".strip()
+            elif line.strip() == "No rules yet." and not in_code:
+                no_rules = True
+            elif re.fullmatch(r"\*\*[^*]+\*\*", line.strip()) and not line.startswith(" ") and not in_code:
+                # A group label (`**Session list**`) only structures the summary for the reader: no rule, no parity.
+                current, in_bullet = None, False
+            else:
+                errors.append(f"{path}:{number}: unexpected text in `## Summary`: {line.strip()[:60]}")
+        for rule in rules.values():
+            # The summary line is the part of a rule agents actually read; an empty one hides the rule.
+            if not rule.summary:
+                errors.append(f"{path}:{rule.line}: {rule.id} has an empty summary line")
+        if no_rules and rules:
+            errors.append(f"{path}: `No rules yet.` together with rule bullets")
+        if no_rules and rules_span:
+            errors.append(f"{path}: `No rules yet.` but the file has a `## Rules` section")
+        if not no_rules and not rules:
+            errors.append(f"{path}: `## Summary` lists no rules (write `No rules yet.` for an empty file)")
+
+    detailed: dict[str, list[tuple[int, str, bool]]] = {}
+    if rules_span is not None:
+        start, end = rules_span
+        current_id: str | None = None
+        for number, line, in_code in lines[start + 1:end]:
+            if line.startswith("### ") and not in_code:
+                heading = re.match(r"^### (R-[^\s:]*): (.+)$", line)
+                if not heading or not RULE_ID.fullmatch(heading.group(1)):
+                    errors.append(
+                        f"{path}:{number}: `{line.strip()[:60]}` under `## Rules` is not `### R-XXXXX: title`"
+                    )
+                    current_id = None
+                    continue
+                current_id = heading.group(1)
+                if current_id in detailed:
+                    errors.append(f"{path}:{number}: {current_id} has two detail sections")
+                detailed[current_id] = []
+                if current_id in rules:
+                    rules[current_id].title = heading.group(2).strip()
+                else:
+                    errors.append(f"{path}:{number}: {current_id} has a detail section but no summary line")
+            elif current_id is not None:
+                detailed[current_id].append((number, line, in_code))
+            elif line.strip():
+                errors.append(f"{path}:{number}: text under `## Rules` before the first rule heading")
+
+    for rule_id, rule in rules.items():
+        body = detailed.get(rule_id)
+        if body is None:
+            errors.append(f"{path}:{rule.line}: {rule_id} has a summary line but no `### {rule_id}:` detail section")
+            continue
+        rule.prose = [line for _, line, in_code in body if not in_code]
+        enforced = 0
+        for number, paragraph in paragraphs(body):
+            if paragraph.startswith("enforced_by:"):
+                enforced += 1
+                rule.enforced_by = enforcer_values(paragraph[len("enforced_by:"):])
+                if not rule.enforced_by:
+                    errors.append(f"{path}:{number}: {rule_id} has an empty `enforced_by:`")
+                for value in rule.enforced_by:
+                    if not ENFORCER.match(value):
+                        errors.append(
+                            f"{path}:{number}: {rule_id} enforced_by value `{value}` is not test:<path>::<name>, "
+                            "lint:<path>::<name>, check:<script> [args] or review"
+                        )
+            elif paragraph.startswith("open-question:"):
+                rule.open_questions.append(paragraph[len("open-question:"):].strip())
+        if enforced != 1:
+            errors.append(f"{path}:{rule.line}: {rule_id} needs exactly one `enforced_by:` paragraph, has {enforced}")
+    return SpecFile(path, kind, size, summary_bytes, front_matter, rules, errors, lines)
+
+
+def paragraphs(body: list[tuple[int, str, bool]]) -> list[tuple[int, str]]:
+    """Prose paragraphs (blank-line separated, code blocks excluded) as (first line number, lines joined by spaces)."""
+    out: list[tuple[int, str]] = []
+    current: list[str] = []
+    first = 0
+    for number, line, in_code in body + [(0, "", False)]:
+        if in_code or not line.strip():
+            if current:
+                out.append((first, " ".join(current)))
+            current = []
+            continue
+        if not current:
+            first = number
+        current.append(line.strip())
+    return out
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The "Instructions by path" list in the root AGENTS.md
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+@dataclasses.dataclass
+class Instruction:
+    """One bullet of "Instructions by path": which paths it covers and the file to read before touching them.
+
+    `patterns` pairs each backticked path with the prose qualifier in front of it ("the version in"), which only
+    changes the reason printed: a token without a trailing `/` matches exactly either way.
+    """
+
+    file: str
+    patterns: list[tuple[str, str | None]]
+    excludes: list[str]
+    any_test: bool
+
+    def match(self, path: str) -> str | None:
+        """The reason this instruction applies to `path`, or None."""
+        if any(token_matches(token, path) for token in self.excludes):
+            return None
+        for token, qualifier in self.patterns:
+            if token_matches(token, path):
+                return f"{qualifier} {token}" if qualifier else token
+        if self.any_test and is_test_path(path):
+            return "any test"
+        return None
+
+
+def token_matches(token: str, path: str) -> bool:
+    """A token ending in `/` covers everything under that directory; any other token is one exact path."""
+    return path.startswith(token) if token.endswith("/") else path == token
+
+
+def is_test_path(path: str) -> bool:
+    """The test files "any test" means, by the naming conventions the repository uses.
+
+    Rust: a `tests/` directory, `tests.rs` and `*_tests.rs` modules. Python: `test_*.py` and `test-*.py` (the
+    scripts' self-tests, deflake's, the Mac VM harness's). JavaScript: `*.test.{js,mjs,ts}` and any file under a
+    directory whose name ends in `-tests` (the supervisor's `asset-js-tests/`). Plus everything named `scripts/test-*`.
+    """
+    base = posixpath.basename(path)
+    directories = path.split("/")[:-1]
+    return (
+        "tests" in directories
+        or any(d.endswith("-tests") for d in directories)
+        or base == "tests.rs"
+        or base.endswith("_tests.rs")
+        or (base.startswith(("test_", "test-")) and base.endswith(".py"))
+        or base.endswith((".test.js", ".test.mjs", ".test.ts"))
+        or path.startswith("scripts/test-")
+    )
+
+
+def parse_instructions(text: str) -> tuple[list[Instruction], list[str]]:
+    """Parse the bullets under `## Instructions by path`: (entries, one error per bullet that yields no entry).
+
+    Each bullet reads ``- <path list>: `<file>` (<optional note>).``. It is split at the last ``: ` `` because the path
+    list itself holds colons in prose but never a colon followed by a backticked token. Tokens inside a parenthetical
+    starting with "except" are exclusions; tokens inside any other parenthetical are notes and ignored.
+
+    A bullet that drifts out of that shape is an error of its own (check 11), never skipped: skipping it would drop
+    its process routing for every path it covers while every other bullet still parsed, so nothing would look wrong.
+    A missing section, or one with no bullets, is a single error.
+    """
+    lines = text.split("\n")
+    try:
+        start = next(i for i, line in enumerate(lines) if line.strip() == "## Instructions by path")
+    except StopIteration:
+        return [], ["AGENTS.md has no `## Instructions by path` section"]
+    bullets: list[tuple[int, str]] = []  # (line number of the bullet's first line, its text joined onto one line)
+    for number, line in enumerate(lines[start + 1:], start + 2):
+        if line.startswith("#"):
+            break
+        if line.startswith("- "):
+            bullets.append((number, line[2:].strip()))
+        elif line.startswith(" ") and line.strip() and bullets:
+            bullets[-1] = (bullets[-1][0], bullets[-1][1] + " " + line.strip())
+    if not bullets:
+        return [], ["`## Instructions by path` in AGENTS.md yields no entries"]
+    entries = []
+    errors = []
+    for number, bullet in bullets:
+
+        def unparsed(why: str) -> None:
+            errors.append(
+                f"AGENTS.md:{number}: an `## Instructions by path` bullet yields no entry ({why}), so its paths get no "
+                f"process routing: {bullet[:60]}"
+            )
+
+        cut = bullet.rfind(": `")
+        if cut < 0:
+            unparsed("no ': `' before a backticked instruction file")
+            continue
+        left, right = bullet[:cut], bullet[cut + 2:]
+        target = re.match(r"`([^`]+)`", right)
+        if not target:
+            unparsed("no backticked instruction file after the last ': `'")
+            continue
+        parens = [(m.start(), m.end(), m.group(1).strip()) for m in re.finditer(r"\(([^)]*)\)", left)]
+        patterns: list[tuple[str, str | None]] = []
+        excludes: list[str] = []
+        previous_end, previous_qualifier = 0, None
+        for token in re.finditer(r"`([^`]+)`", left):
+            enclosing = next((p for p in parens if p[0] < token.start() < p[1]), None)
+            if enclosing:
+                if enclosing[2].startswith("except"):
+                    excludes.append(token.group(1))
+                continue
+            between = left[previous_end:token.start()]
+            if re.search(r"the version in\s*$", between):
+                qualifier = "the version in"
+            elif re.fullmatch(r"\s*or\s*", between) and previous_qualifier:
+                qualifier = previous_qualifier
+            else:
+                qualifier = None
+            patterns.append((token.group(1), qualifier))
+            previous_end, previous_qualifier = token.end(), qualifier
+        any_test = "any test" in re.sub(r"`[^`]*`", "", left)
+        if patterns or any_test:
+            entries.append(Instruction(target.group(1), patterns, excludes, any_test))
+        else:
+            unparsed("no backticked path outside parentheses and no 'any test'")
+    return entries, errors
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The module tree: modules, manifests, claims
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+@dataclasses.dataclass
+class Claim:
+    """An `[[owns]]` entry: module `module` owns file `path` although the file may live elsewhere."""
+
+    module: str
+    path: str
+    tag: str
+    reason: str
+    shared_with: list[str]
+
+
+@dataclasses.dataclass
+class Module:
+    """A module directory with its spec files and its manifest's declarations (empty lists when undeclared)."""
+
+    path: str
+    contract: list[str]
+    internals: list[str]
+    manifest_path: str | None = None
+    summary: str = ""
+    depends: list[str] = dataclasses.field(default_factory=list)
+    wire_depends: list[str] = dataclasses.field(default_factory=list)
+    exports: list[str] = dataclasses.field(default_factory=list)
+    implements: list[str] = dataclasses.field(default_factory=list)
+    mixed: list[str] = dataclasses.field(default_factory=list)
+    owns: list[Claim] = dataclasses.field(default_factory=list)
+    # file (relative to the module, parts directories without a trailing slash) -> {kind: reason}, kind being "size"
+    # (waives the byte budget) or "share" (waives the summary-share limit); one never waives the other.
+    allowances: dict[str, dict[str, str]] = dataclasses.field(default_factory=dict)
+
+
+@dataclasses.dataclass
+class Trigger:
+    """A root `[[trigger]]`: a concern that is not tied to one module, and the contracts to open when it fires."""
+
+    name: str
+    question: str
+    paths: list[str]
+    content: list[re.Pattern]
+    open: list[str]
+
+
+@dataclasses.dataclass
+class Mapping:
+    """Everything resolution and the checks need from one snapshot, parsed once.
+
+    Problems found while loading are kept by kind (shape, manifest, grammar) so `check` can report them in its order
+    and resolution can surface the manifest problems that would otherwise make routing silently incomplete.
+    """
+
+    tree: Tree
+    modules: dict[str, Module]
+    specs: dict[str, SpecFile]
+    parts: dict[str, str]  # root part name -> path
+    shared: dict[str, list[str]]  # SHARED file -> participants
+    shared_parts: dict[str, list[str]]  # SHARED file -> the root parts it serves (front matter `parts`)
+    claims: dict[str, list[Claim]]  # exact path -> its claims
+    mixed: dict[str, list[str]]  # directory -> modules declaring it mixed
+    triggers: list[Trigger]
+    docs: list[tuple[str, list[str]]]  # (page or directory, parts)
+    instructions: list[Instruction]
+    instructions_errors: list[str]
+    retired: set[str]
+    shape_errors: list[str]
+    manifest_errors: list[str]
+
+    @property
+    def has_root(self) -> bool:
+        """False before the cutover: then nothing can be owned, and resolution and check say so once."""
+        return "." in self.modules
+
+    def rule_index(self) -> dict[str, list[Rule]]:
+        """Every rule ID in every spec file, with all its definitions (more than one is a duplicate error)."""
+        index: dict[str, list[Rule]] = {}
+        for spec in self.specs.values():
+            for rule in spec.rules.values():
+                index.setdefault(rule.id, []).append(rule)
+        return index
+
+
+def module_dir(path: str) -> str:
+    """Normalize a module path from a manifest or the command line: no trailing slash, no `./`, root as `.`."""
+    path = path.strip().rstrip("/")
+    while path.startswith("./"):
+        path = path[2:]
+    return path or "."
+
+
+def child_of(path: str, directory: str) -> bool:
+    """Whether `path` lies under `directory` (the root contains everything)."""
+    return directory == "." or path.startswith(directory + "/")
+
+
+def join(directory: str, name: str) -> str:
+    return name if directory == "." else f"{directory}/{name}"
+
+
+def parent_dir(path: str) -> str:
+    return posixpath.dirname(path) or "."
+
+
+MANIFEST_KEYS = {
+    "summary", "depends", "wire_depends", "exports", "implements", "mixed", "owns", "allowance", "trigger", "docs",
+}
+
+
+def load_mapping(tree: Tree) -> Mapping:
+    """Discover the modules in `tree`, parse every spec file and manifest, and collect what is malformed.
+
+    Anything under `spec-lore/` is skipped: it is frozen material and history, never a spec. Load errors are recorded,
+    not raised, so one broken manifest does not hide the rest of the tree from resolution or the checks.
+    """
+    shape: list[str] = []
+    manifest_errors: list[str] = []
+    contract_file, internals_file = set(), set()
+    contract_dir: dict[str, list[str]] = {}
+    internals_dir: dict[str, list[str]] = {}
+    shared_files: dict[str, list[str]] = {}
+    for path in sorted(tree.paths):
+        if child_of(path, SPEC_LORE) or path in NESTED_LEGACY_SPECS:
+            continue
+        parts = path.split("/")
+        name = parts[-1]
+        if name == "CONTRACT.md":
+            contract_file.add(parent_dir(path))
+        elif name == "INTERNALS.md":
+            internals_file.add(parent_dir(path))
+        for depth, component in enumerate(parts[:-1]):
+            owner = "/".join(parts[:depth]) or "."
+            if component == "CONTRACT":
+                contract_dir.setdefault(owner, []).append(path)
+                break
+            if component == "INTERNALS":
+                internals_dir.setdefault(owner, []).append(path)
+                break
+            if component == "SHARED":
+                shared_files.setdefault(owner, []).append(path)
+                break
+
+    modules: dict[str, Module] = {}
+    specs: dict[str, SpecFile] = {}
+
+    def spec_parts(directory: str, files: list[str], name: str) -> list[str]:
+        """The `.md` files directly in a parts directory; anything else there is a shape error."""
+        prefix = join(directory, name) + "/"
+        found = []
+        for path in files:
+            rest = path[len(prefix):]
+            if "/" in rest or not rest.endswith(".md"):
+                shape.append(f"{path}: a parts directory holds only <part>.md files")
+            else:
+                found.append(path)
+        return sorted(found, key=lambda p: (not p.endswith("/index.md"), p))
+
+    for directory in sorted(contract_file | set(contract_dir)):
+        module = Module(directory, [], [])
+        modules[directory] = module
+        if directory in contract_file and directory in contract_dir:
+            shape.append(f"{join(directory, 'CONTRACT')}: module {directory} has both CONTRACT.md and CONTRACT/")
+        if directory in internals_file and directory in internals_dir:
+            shape.append(f"{join(directory, 'INTERNALS')}: module {directory} has both INTERNALS.md and INTERNALS/")
+        if directory == "." and directory in contract_file:
+            shape.append("CONTRACT.md: the root CONTRACT is a parts directory (CONTRACT/), holding the product parts")
+        if directory in contract_file:
+            module.contract = [join(directory, "CONTRACT.md")]
+        if directory in contract_dir:
+            module.contract += spec_parts(directory, contract_dir[directory], "CONTRACT")
+            if not [p for p in module.contract if not p.endswith("/index.md") and "/CONTRACT/" in f"/{p}"]:
+                shape.append(f"{join(directory, 'CONTRACT/')}: parts directory has no parts")
+        if directory in internals_file:
+            module.internals = [join(directory, "INTERNALS.md")]
+        if directory in internals_dir:
+            module.internals += spec_parts(directory, internals_dir[directory], "INTERNALS")
+            if not [p for p in module.internals if "/INTERNALS/" in f"/{p}"]:
+                shape.append(f"{join(directory, 'INTERNALS/')}: parts directory has no parts")
+        if directory not in internals_file and directory not in internals_dir:
+            shape.append(f"{directory}: module has a CONTRACT but no INTERNALS.md or INTERNALS/")
+    for directory in sorted((internals_file | set(internals_dir)) - set(modules)):
+        shape.append(f"{directory}: INTERNALS without a CONTRACT (a module needs both)")
+    if "." in modules and join(".", "CONTRACT/global.md") not in modules["."].contract:
+        shape.append("CONTRACT/global.md: the root module has no global product part")
+
+    parts: dict[str, str] = {}
+    for module in modules.values():
+        for path in module.contract:
+            if path.endswith("/index.md") and posixpath.basename(parent_dir(path)) == "CONTRACT":
+                kind = "index"
+            elif module.path == "." and path.startswith("CONTRACT/"):
+                kind = "part"
+                parts[posixpath.basename(path)[:-3]] = path
+            else:
+                kind = "contract"
+            specs[path] = parse_spec(path, tree.read(path) or "", kind)
+        for path in module.internals:
+            specs[path] = parse_spec(path, tree.read(path) or "", "internals")
+
+    shared: dict[str, list[str]] = {}
+    shared_parts: dict[str, list[str]] = {}
+    for directory, files in sorted(shared_files.items()):
+        for path in spec_parts(directory, files, "SHARED"):
+            spec = specs[path] = parse_spec(path, tree.read(path) or "", "shared")
+            front = spec.front_matter or {}
+            participants = front.get("participants")
+            if not isinstance(participants, list) or not all(isinstance(p, str) for p in participants):
+                manifest_errors.append(f"{path}: front matter needs `participants = [\"module path\", ...]`")
+                participants = []
+            linked = front.get("parts", [])
+            if not isinstance(linked, list) or not all(isinstance(p, str) for p in linked):
+                manifest_errors.append(f"{path}: front matter `parts` must be a list of part names")
+                linked = []
+            shared_parts[path] = linked
+            for key in set(front) - {"participants", "parts"}:
+                manifest_errors.append(f"{path}: unknown front matter key `{key}`")
+            shared[path] = [module_dir(p) for p in participants]
+
+    # Front matter is data only where the grammar allows it; anywhere else it is a mistake that would be ignored.
+    for path, spec in specs.items():
+        if spec.front_matter is None:
+            continue
+        if spec.kind == "part":
+            for key, value in spec.front_matter.items():
+                # TOML may hand back a list or table here; testing it against the frozenset would raise on an
+                # unhashable value and take every command down instead of reporting the mistake.
+                if key == "kind" and not (isinstance(value, str) and value in PART_KINDS):
+                    manifest_errors.append(f"{path}: kind `{value}` is not one of {', '.join(sorted(PART_KINDS))}")
+                elif key == "scope" and not isinstance(value, str):
+                    manifest_errors.append(f"{path}: scope must be a one-line string")
+                elif key not in ("kind", "scope"):
+                    manifest_errors.append(f"{path}: unknown front matter key `{key}` (root parts take kind, scope)")
+        elif spec.kind == "internals" or (spec.kind == "contract" and "/CONTRACT/" in f"/{path}"):
+            manifest_errors.append(
+                f"{path}: front matter belongs only in CONTRACT.md, CONTRACT/index.md, SHARED files and root parts"
+            )
+
+    claims: dict[str, list[Claim]] = {}
+    mixed: dict[str, list[str]] = {}
+    triggers: list[Trigger] = []
+    docs: list[tuple[str, list[str]]] = []
+    for module in modules.values():
+        manifest_path = next(
+            (p for p in (join(module.path, "CONTRACT.md"), join(module.path, "CONTRACT/index.md")) if p in specs), None
+        )
+        raw = specs[manifest_path].front_matter if manifest_path else None
+        if raw is None:
+            manifest_errors.append(
+                f"{join(module.path, 'CONTRACT.md or CONTRACT/index.md')}: module {module.path} has no manifest "
+                "(+++ TOML front matter with at least `summary`)"
+            )
+            continue
+        module.manifest_path = manifest_path
+        read_manifest(module, raw, manifest_errors, triggers, docs)
+        for claim in module.owns:
+            claims.setdefault(claim.path, []).append(claim)
+        for directory in module.mixed:
+            mixed.setdefault(directory, []).append(module.path)
+
+    instructions, instructions_errors = parse_instructions(tree.read("AGENTS.md") or "")
+    retired: set[str] = set()
+    for path in tree.paths:
+        if child_of(path, SPEC_LORE) and posixpath.basename(path) == "HISTORY.md":
+            retired.update(RETIRED_LINE.findall(tree.read(path) or ""))
+    return Mapping(
+        tree, modules, specs, parts, shared, shared_parts, claims, mixed, triggers, docs, instructions,
+        instructions_errors, retired, shape, manifest_errors,
+    )
+
+
+def read_manifest(module: Module, raw: dict, errors: list[str], triggers: list[Trigger], docs: list) -> None:
+    """Fill `module` from its TOML manifest, recording type and key errors (check 2, the shape half).
+
+    References to other modules, parts and files are checked later by `check`, once every module is known. Unknown
+    keys are errors because a misspelled `depend` would otherwise drop a dependency without anyone noticing.
+    """
+    where = module.manifest_path
+
+    def strings(table: dict, key: str, context: str) -> list[str]:
+        value = table.get(key, [])
+        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+            errors.append(f"{where}: {context}`{key}` must be a list of strings")
+            return []
+        return value
+
+    def text(table: dict, key: str, context: str, required: bool = True) -> str:
+        value = table.get(key, "")
+        if not isinstance(value, str) or (required and not value.strip()):
+            errors.append(f"{where}: {context}`{key}` must be a non-empty string")
+            return ""
+        return value
+
+    def tables(key: str) -> list[dict]:
+        value = raw.get(key, [])
+        if not isinstance(value, list) or not all(isinstance(v, dict) for v in value):
+            errors.append(f"{where}: `{key}` must be an array of tables ([[{key}]])")
+            return []
+        return value
+
+    def known(table: dict, allowed: set[str], context: str) -> None:
+        for key in sorted(set(table) - allowed):
+            errors.append(f"{where}: unknown key `{key}` in {context}")
+
+    known(raw, MANIFEST_KEYS, "the manifest")
+    module.summary = text(raw, "summary", "")
+    module.depends = [module_dir(p) for p in strings(raw, "depends", "")]
+    module.wire_depends = [module_dir(p) for p in strings(raw, "wire_depends", "")]
+    module.exports = [module_dir(p) for p in strings(raw, "exports", "")]
+    module.implements = strings(raw, "implements", "")
+    module.mixed = [module_dir(p) for p in strings(raw, "mixed", "")]
+    for entry in tables("owns"):
+        known(entry, {"path", "tag", "reason", "shared_with"}, "[[owns]]")
+        path = text(entry, "path", "[[owns]] ")
+        tag = entry.get("tag")
+        if not (isinstance(tag, str) and tag in CLAIM_TAGS):
+            errors.append(f"{where}: [[owns]] {path or '?'} needs tag \"move\" or \"permanent\", has {tag!r}")
+        reason = text(entry, "reason", f"[[owns]] {path} ")
+        shared_with = [module_dir(p) for p in strings(entry, "shared_with", f"[[owns]] {path} ")]
+        if path:
+            module.owns.append(Claim(module.path, path, str(tag), reason, shared_with))
+    for entry in tables("allowance"):
+        known(entry, {"file", "kind", "reason"}, "[[allowance]]")
+        file = text(entry, "file", "[[allowance]] ")
+        kind = entry.get("kind")
+        if not (isinstance(kind, str) and kind in ALLOWANCE_KINDS):
+            errors.append(f"{where}: [[allowance]] {file or '?'} needs kind \"size\" or \"share\", has {kind!r}")
+            kind = None
+        reason = text(entry, "reason", f"[[allowance]] {file} ")
+        if file and kind:
+            existing = module.allowances.setdefault(file.rstrip("/"), {})
+            if kind in existing:
+                # Most likely a copy-paste or merge leftover; keeping the last silently would lose a reason.
+                errors.append(f"{where}: duplicate [[allowance]] for {file} kind {kind!r}")
+            else:
+                existing[kind] = reason
+    for entry in tables("trigger"):
+        if module.path != ".":
+            errors.append(f"{where}: [[trigger]] belongs only in the root manifest")
+            break
+        known(entry, {"name", "question", "paths", "content", "open"}, "[[trigger]]")
+        name = text(entry, "name", "[[trigger]] ")
+        patterns = []
+        for pattern in strings(entry, "content", f"[[trigger]] {name} "):
+            try:
+                patterns.append(re.compile(pattern))
+            except re.error as err:
+                errors.append(f"{where}: [[trigger]] {name} content regex {pattern!r} does not compile: {err}")
+        trigger = Trigger(
+            name, text(entry, "question", f"[[trigger]] {name} "), strings(entry, "paths", f"[[trigger]] {name} "),
+            patterns, strings(entry, "open", f"[[trigger]] {name} "),
+        )
+        if not trigger.paths and not trigger.content:
+            errors.append(f"{where}: [[trigger]] {name} needs `paths` or `content`")
+        if not trigger.open:
+            errors.append(f"{where}: [[trigger]] {name} opens nothing (`open` is empty)")
+        triggers.append(trigger)
+    for entry in tables("docs"):
+        if module.path != "website":
+            errors.append(f"{where}: [[docs]] belongs only in the website module's manifest")
+            break
+        known(entry, {"page", "parts"}, "[[docs]]")
+        page = text(entry, "page", "[[docs]] ")
+        docs.append((page, strings(entry, "parts", f"[[docs]] {page} ")))
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Ownership
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+@dataclasses.dataclass
+class Ownership:
+    """Who owns a path: the owning modules, whether by claim, and an error that makes the path invalid."""
+
+    owners: list[str]
+    claimed: bool
+    error: str | None = None
+
+
+def nearest_module(mapping: Mapping, path: str) -> str | None:
+    """The nearest module at or above `path`. A directory that is itself a module owns itself."""
+    current = path
+    while True:
+        if current in mapping.modules:
+            return current
+        if current == ".":
+            return None
+        current = parent_dir(current)
+
+
+def ancestors(mapping: Mapping, module: str) -> list[str]:
+    """The modules strictly above `module`, outermost (the root) first."""
+    out = []
+    current = module
+    while current != ".":
+        current = parent_dir(current)
+        if current in mapping.modules:
+            out.append(current)
+    return list(reversed(out))
+
+
+def parent_module(mapping: Mapping, module: str) -> str | None:
+    """The nearest module strictly above `module`; None only for the root."""
+    found = ancestors(mapping, module)
+    return found[-1] if found else None
+
+
+def owners_of(mapping: Mapping, path: str, vanished: bool = False) -> Ownership:
+    """Apply the ownership rules to one existing or planned path, first match wins.
+
+    1. Exact-path claims; several claimers are valid only when each lists the others in `shared_with`. 2. An
+       unclaimed file directly in a `mixed` directory is an error. 3. Otherwise the nearest ancestor module owns it.
+
+    `vanished` marks a diff path that no longer exists in this mapping's tree (deleted, or the old name of a rename).
+    Rule 2 is about new files; a file that left a mixed directory had to take its claim with it (claims must name
+    existing files), so under the head mapping it falls through to rule 3 instead of failing, and the base mapping
+    still lists the module that claimed it.
+    """
+    claims = mapping.claims.get(path, [])
+    if claims:
+        names = [c.module for c in claims]
+        error = None
+        if len(names) > 1:
+            for claim in claims:
+                missing = [n for n in names if n != claim.module and n not in claim.shared_with]
+                if missing:
+                    error = (
+                        f"{path} is claimed by {', '.join(names)}, but {claim.module} does not list "
+                        f"{', '.join(missing)} in shared_with"
+                    )
+                    break
+        return Ownership(names, True, error)
+    directory = parent_dir(path)
+    if directory in mapping.mixed and not is_structural(path) and not vanished:
+        return Ownership(
+            [], False, f"new file in mixed directory {directory} must be claimed by a module's `owns` ({path})"
+        )
+    owner = nearest_module(mapping, path)
+    if owner is None:
+        return Ownership([], False, None if not mapping.modules else f"no module owns {path}")
+    return Ownership([owner], False)
+
+
+def after_cutover(tree: Tree) -> bool:
+    """True once the old root specs are retired. SPEC.md survives as a stub, so only SPEC_impl.md's absence says so."""
+    return "SPEC_impl.md" not in tree.paths
+
+
+def retired_spec_error(path: str) -> str:
+    """The error for routing a deleted old root spec as if it were a planned file.
+
+    Without it the path falls through to ownership, and in a `mixed` root it fails as an unclaimed new file, which
+    sends the reader to write a claim for a document that must not come back.
+    """
+    return (
+        f"{path} is the retired root spec, frozen in {FROZEN_DIR}/{path}; its rules now live in the module spec tree, "
+        "and `spec-for --old '<citation>'` maps a citation of its text to rules"
+    )
+
+
+def is_structural(path: str) -> bool:
+    """Spec files that sit in a module directory by construction and need no claim even in a mixed directory."""
+    return posixpath.basename(path) in ("CONTRACT.md", "INTERNALS.md")
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Resolution
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+@dataclasses.dataclass
+class Entry:
+    """One listed file. `via` attributes it to the owner module (or concern) that pulled it in, for the threshold."""
+
+    path: str
+    reason: str
+    tier: str
+    bytes: int
+    summary_bytes: int
+    mapping: str = "head"
+    via: str | None = None
+    # The part of a summary-tier file left for the DETAILS section: its `## Rules` and anything after the summary.
+    # Zero for a CONTRACT/index.md, which holds a manifest and an intro but no rules to read on demand.
+    detail_bytes: int = 0
+    # Other reasons the same file was listed for, in order: JSON `also_reasons`, and one `also:` line each in the
+    # listing. After a diff's merge, a reason only the base mapping gave ends in "(base mapping)" (see `merge_base`).
+    also: list[str] = dataclasses.field(default_factory=list)
+
+    def must_read_bytes(self) -> int:
+        """What the file costs in the spec must-read total (the one the threshold applies to): whole for the full
+        tier, the summary for spec files listed by summary, nothing for legacy specs and process files (totalled
+        separately), docs pages and history."""
+        if self.tier == FULL:
+            return self.bytes
+        if self.tier == SUMMARY:
+            return self.summary_bytes
+        return 0
+
+
+@dataclasses.dataclass
+class Resolution:
+    """The answer for one set of inputs: entries in reading order plus what went wrong along the way."""
+
+    paths: list[str]
+    owners: list[str]
+    claimed: list[str]
+    entries: list[Entry]
+    errors: list[str]
+    warnings: list[str]
+    notes: list[str]
+    base_owners: list[str] = dataclasses.field(default_factory=list)
+    part: str | None = None  # set by --part, which starts from a part instead of paths
+
+    def must_read_bytes(self) -> int:
+        """The spec must-read total: root files in full plus the summaries. The threshold applies to this only."""
+        return sum(e.must_read_bytes() for e in self.entries)
+
+    def tier_bytes(self, tier: str) -> int:
+        """The whole-file total of one tier (used for LEGACY and PROCESS, whose files are not split into tiers)."""
+        return sum(e.bytes for e in self.entries if e.tier == tier)
+
+    def all_in_bytes(self) -> int:
+        """Everything listed for reading: spec must-read, legacy specs and process instructions."""
+        return self.must_read_bytes() + self.tier_bytes(LEGACY) + self.tier_bytes(PROCESS)
+
+
+class Listing:
+    """Accumulates entries in order; the first listing of a path wins, later ones are dropped."""
+
+    def __init__(self, mapping: Mapping):
+        self.mapping = mapping
+        self.entries: dict[str, Entry] = {}
+
+    def add(self, path: str, reason: str, tier: str, via: str | None = None) -> None:
+        """List `path` unless it is missing; a path listed again keeps its first reason and records this one as `also`.
+
+        Docs pages may be directories (prefix mappings).
+        """
+        if path in self.entries:
+            existing = self.entries[path]
+            if reason != existing.reason and reason not in existing.also:
+                existing.also.append(reason)
+            return
+        if path not in self.mapping.tree.paths and not (tier == DOCS and self.mapping.tree.exists(path)):
+            return
+        spec = self.mapping.specs.get(path)
+        # Spec files are measured without their front matter (see SpecFile); other files whole.
+        size = spec.bytes if spec else self.mapping.tree.size(path)
+        summary = spec.summary_bytes if spec and tier == SUMMARY else size
+        details = size - summary if spec and tier == SUMMARY and spec.kind != "index" else 0
+        self.entries[path] = Entry(path, reason, tier, size, summary, via=via, detail_bytes=details)
+
+    def contract(self, module: str, reason: str, via: str | None) -> None:
+        """List a module's CONTRACT files (all parts, index first). Never the root's: that is the whole product spec,
+        whose parts arrive only through `implements`, triggers, blast radius and `--part`."""
+        if module != "." and module in self.mapping.modules:
+            for path in self.mapping.modules[module].contract:
+                self.add(path, reason, SUMMARY, via)
+
+    def internals(self, module: str, reason: str, via: str | None) -> None:
+        """List a module's INTERNALS files (all parts)."""
+        if module in self.mapping.modules:
+            for path in self.mapping.modules[module].internals:
+                self.add(path, reason, SUMMARY, via)
+
+
+def root_files(mapping: Mapping, listing: Listing) -> None:
+    """Step 1: the two files read in full by every change, the cross-cutting core."""
+    if "." in mapping.modules:
+        for path in mapping.modules["."].internals:
+            listing.add(path, "root principles", FULL)
+    listing.add("CONTRACT/global.md", "global product part", FULL)
+
+
+def glob_regex(pattern: str) -> re.Pattern:
+    """Translate a trigger path pattern: `*` and `?` stay within one path segment, `**` crosses segments.
+
+    Python's fnmatch lets `*` cross `/`, which would make `crates/*.rs` match every Rust file in every crate.
+    """
+    out, index = [], 0
+    while index < len(pattern):
+        if pattern.startswith("**/", index):
+            out.append("(?:.*/)?")
+            index += 3
+        elif pattern.startswith("**", index):
+            out.append(".*")
+            index += 2
+        elif pattern[index] == "*":
+            out.append("[^/]*")
+            index += 1
+        elif pattern[index] == "?":
+            out.append("[^/]")
+            index += 1
+        elif pattern[index] == "[" and "]" in pattern[index + 1:]:
+            end = pattern.index("]", index + 1)
+            body = pattern[index + 1:end]
+            out.append("[" + ("^" + body[1:] if body.startswith("!") else body) + "]")
+            index = end + 1
+        else:
+            out.append(re.escape(pattern[index]))
+            index += 1
+    return re.compile("^" + "".join(out) + "$")
+
+
+def open_target(mapping: Mapping, target: str, listing: Listing, reason: str, via: str) -> bool:
+    """List what a trigger's `open` entry names: a SHARED or spec file, a module's CONTRACT, or a root part."""
+    target = target.strip()
+    if target in mapping.specs:
+        listing.add(target, reason, SUMMARY, via)
+        return True
+    if module_dir(target) in mapping.modules and module_dir(target) != ".":
+        listing.contract(module_dir(target), reason, via)
+        return True
+    if target in mapping.parts:
+        listing.add(mapping.parts[target], reason, SUMMARY, via)
+        return True
+    return False
+
+
+def resolve(
+    mapping: Mapping, paths: list[str], changed_lines: list[str] | None = None, diff_mode: bool = False
+) -> Resolution:
+    """Resolve input paths to the ordered reading list (the numbered steps in the module docstring).
+
+    `changed_lines` is the added and removed text of a diff; content triggers fire only when it is given. In
+    `diff_mode` a path missing from this mapping's tree is a deleted or renamed-away file, not a planned one, which
+    `owners_of` treats differently in mixed directories.
+    """
+    listing = Listing(mapping)
+    errors: list[str] = []
+    if not mapping.has_root:
+        errors.append(
+            "no root module: the repository root has no CONTRACT/ directory, so the module specs do not exist here "
+            "yet and no path can be owned"
+        )
+    # A broken manifest anywhere can drop a dependency or claim from this listing, and an unparsed "Instructions by
+    # path" bullet drops a process file, so say so; neither is an error of these paths, though, and `check` is what
+    # fails on them.
+    warnings = [f"manifest problem, routing may be incomplete: {e}" for e in mapping.manifest_errors]
+    warnings += [f"process routing may be incomplete: {e}" for e in mapping.instructions_errors]
+    owners: list[str] = []
+    claimed: list[str] = []
+    notes: list[str] = []
+    for path in paths:
+        # Asking what governs an old root spec is asking where its rules went. In a diff, its deletion is an ordinary
+        # vanished path and resolves as one.
+        if not diff_mode and path in BOTH and path not in mapping.tree.paths:
+            errors.append(retired_spec_error(path))
+            continue
+        if path == "SPEC.md" and path in mapping.tree.paths and after_cutover(mapping.tree):
+            note = (
+                "SPEC.md is the stub that points at the module spec tree, not the old product spec (frozen in "
+                f"{FROZEN_DIR}/SPEC.md); for a citation of the old text use `spec-for --old '<citation>'`"
+            )
+            # The CLI de-duplicates its paths, but a caller of `resolve` may pass SPEC.md twice.
+            if note not in notes:
+                notes.append(note)
+        ownership = owners_of(mapping, path, vanished=diff_mode and path not in mapping.tree.paths)
+        if ownership.error:
+            errors.append(ownership.error)
+        if ownership.claimed:
+            claimed.append(path)
+        for owner in ownership.owners:
+            if owner not in owners:
+                owners.append(owner)
+
+    root_files(mapping, listing)
+    history_modules: list[str] = ["."]
+    for owner in owners:
+        module = mapping.modules[owner]
+        # The root is every module's ancestor: its INTERNALS is already listed in full by step 1, and its CONTRACT
+        # is never listed wholesale (Listing.contract refuses it), so neither needs a special case here.
+        for ancestor in ancestors(mapping, owner):
+            listing.internals(ancestor, f"ancestor of {owner}", owner)
+            listing.contract(ancestor, f"ancestor of {owner}", owner)
+            history_modules.append(ancestor)
+        listing.contract(owner, "owner", owner)
+        listing.internals(owner, "owner", owner)
+        history_modules.append(owner)
+        for dependency in module.depends:
+            listing.contract(dependency, f"dependency of {owner}", owner)
+            history_modules.append(dependency)
+        for dependency in module.wire_depends:
+            listing.contract(dependency, f"wire dependency of {owner}", owner)
+            history_modules.append(dependency)
+        for part in module.implements:
+            if part in mapping.parts:
+                listing.add(mapping.parts[part], f"part implemented by {owner}", SUMMARY, owner)
+        for shared, participants in mapping.shared.items():
+            if owner in participants:
+                listing.add(shared, f"shared contract of {owner}", SUMMARY, owner)
+                history_modules.append(nearest_module(mapping, shared) or ".")
+
+    # A docs page describes product parts, so editing it must be checked against them; the website manifest's
+    # `[[docs]]` map is read in this direction too, not only for the blast radius of a changed part.
+    for path in paths:
+        for page, page_parts in mapping.docs:
+            if path == page or path.startswith(page.rstrip("/") + "/"):
+                for part in page_parts:
+                    if part in mapping.parts:
+                        listing.add(mapping.parts[part], "docs page documents this part", SUMMARY, "docs pages")
+
+    for trigger in mapping.triggers:
+        regexes = [glob_regex(p) for p in trigger.paths]
+        fired = any(r.match(path) for r in regexes for path in paths)
+        if not fired and changed_lines is not None:
+            fired = any(c.search(line) for c in trigger.content for line in changed_lines)
+        if fired:
+            for target in trigger.open:
+                if not open_target(mapping, target, listing, f"trigger {trigger.name}: {trigger.question}", "triggers"):
+                    where = mapping.modules["."].manifest_path if "." in mapping.modules else "the root manifest"
+                    warnings.append(
+                        f"root ({where}) trigger {trigger.name} opens {target!r}, which is no module, part or spec "
+                        "file; nothing is listed for it"
+                    )
+
+    for path in paths:
+        spec = mapping.specs.get(path)
+        if spec is None:
+            continue
+        # A changed part or SHARED file belongs to no owner's listing (the root CONTRACT is never listed whole, and a
+        # SHARED file's directory module need not participate), so it is listed here, before whoever it affects.
+        if spec.kind in ("part", "shared"):
+            listing.add(path, "changed", SUMMARY, "blast radius")
+        if spec.kind == "part":
+            name = posixpath.basename(path)[:-3]
+            for module in mapping.modules.values():
+                if name in module.implements:
+                    listing.contract(module.path, f"implements changed part {name}", "blast radius")
+            for page, page_parts in mapping.docs:
+                if name in page_parts:
+                    listing.add(page, f"documents changed part {name}", DOCS, "blast radius")
+        elif spec.kind in ("contract", "index"):
+            changed = nearest_module(mapping, path)
+            for module in mapping.modules.values():
+                if changed in module.depends or changed in module.wire_depends:
+                    listing.contract(module.path, f"depends on changed {changed}", "blast radius")
+        elif spec.kind == "shared":
+            for participant in mapping.shared.get(path, []):
+                listing.contract(participant, f"participant of changed {path}", "blast radius")
+
+    for path in paths:
+        for instruction in mapping.instructions:
+            label = instruction.match(path)
+            if label:
+                listing.add(instruction.file, f"process instructions for {label}", PROCESS)
+        for legacy, (directory, mode) in NESTED_LEGACY_SPECS.items():
+            if mode == "process" and child_of(path, directory):
+                listing.add(legacy, f"process spec for {directory}/", PROCESS)
+
+    for module in dict.fromkeys(history_modules):
+        history = f"{SPEC_LORE}/HISTORY.md" if module == "." else f"{SPEC_LORE}/{module}/HISTORY.md"
+        listing.add(history, f"history of {'the root' if module == '.' else module}", HISTORY)
+
+    for path in claimed:
+        current = parent_dir(path)
+        while True:
+            if current != "." and current in mapping.modules:
+                listing.internals(current, f"physical location of claimed {path}", nearest_module(mapping, path))
+            if current == ".":
+                break
+            current = parent_dir(current)
+
+    # Ownership is the strongest reason: a module that is also another owner's dependency or ancestor is shown as an
+    # owner (its rules bind this change directly), with the other reasons kept as alternates.
+    for owner in owners:
+        module = mapping.modules[owner]
+        for path in module.internals + (module.contract if owner != "." else []):
+            listed = listing.entries.get(path)
+            if listed is not None and listed.tier == SUMMARY and listed.reason != "owner":
+                listed.also = [listed.reason] + [r for r in listed.also if r != "owner"]
+                listed.reason, listed.via = "owner", owner
+    bind_legacy_specs(mapping, listing)
+    warnings = list(dict.fromkeys(warnings + missing_targets(mapping, owners)))
+    return Resolution(paths, owners, claimed, list(listing.entries.values()), errors, warnings, notes)
+
+
+def missing_targets(mapping: Mapping, modules: list[str]) -> list[str]:
+    """Warnings for what the routed modules declare but the tree does not have: unwritten parts, absent modules.
+
+    Routing follows a module's `implements`, `depends` and `wire_depends`; a declared target that does not exist is
+    silently skipped, so the listing looks complete while it is not (typical mid-migration, when manifests name parts
+    and modules nobody has written yet). They are warnings, not errors: the change being resolved did not cause
+    them, and `check` is what fails on them. "Routed modules" are the owners, whose declarations drive the listing.
+    """
+    out: list[str] = []
+    for name in modules:
+        module = mapping.modules.get(name)
+        if module is None:
+            continue
+        where = module.manifest_path or name
+        label = "root" if name == "." else name
+        for part in module.implements:
+            if part not in mapping.parts:
+                out.append(
+                    f"{label} ({where}) implements part {part!r}, which does not exist; its rules are not listed"
+                )
+        for key in ("depends", "wire_depends"):
+            for dependency in getattr(module, key):
+                if dependency not in mapping.modules:
+                    out.append(
+                        f"{label} ({where}) {key} names {dependency}, which is not a module; its CONTRACT is not listed"
+                    )
+    return out
+
+
+def bind_legacy_specs(mapping: Mapping, listing: Listing) -> None:
+    """List each `module`-mode nested legacy spec in full whenever any spec file of its module subtree is listed.
+
+    Whatever pulled the module in (ownership, a dependency, a trigger, blast radius, a claimed file's physical
+    location), the legacy spec is binding as a whole, so it follows with the same reason. It replaces a PROCESS
+    listing of the same file (AGENTS.md routes `crates/terminal-host/` paths to it), because must-read wins; the
+    replaced entry's reasons become `also` reasons of the legacy entry, as the listing promises for every reason.
+    """
+    for legacy, (directory, mode) in NESTED_LEGACY_SPECS.items():
+        if mode != "module" or legacy not in mapping.tree.paths:
+            continue
+        trigger = next(
+            (e for e in listing.entries.values()
+             if e.path in mapping.specs and child_of(e.path, directory) and e.tier in (FULL, SUMMARY)),
+            None,
+        )
+        if trigger is None:
+            continue
+        existing = listing.entries.get(legacy)
+        if existing is not None and existing.tier == LEGACY:
+            continue
+        listing.entries.pop(legacy, None)
+        reason = f"{trigger.reason} (nested legacy spec of {directory}, binding in full)"
+        listing.add(legacy, reason, LEGACY, trigger.via)
+        if existing is not None:
+            for replaced in (existing.reason, *existing.also):
+                listing.add(legacy, replaced, LEGACY)
+
+
+def resolve_part(mapping: Mapping, name: str) -> Resolution:
+    """`--part`: what to read before planning work on a product part, before any paths are known."""
+    if name not in mapping.parts:
+        known = ", ".join(sorted(mapping.parts)) or "none"
+        raise ToolError(f"no product part named {name!r} (known parts: {known})")
+    listing = Listing(mapping)
+    root_files(mapping, listing)
+    listing.add(mapping.parts[name], "the part", SUMMARY, name)
+    implementers = [m.path for m in mapping.modules.values() if name in m.implements]
+    for module in implementers:
+        listing.contract(module, f"implements {name}", module)
+    # A SHARED file declares the parts it serves in its front matter; that link is explicit, so a contract that
+    # never spells out the part's name in its prose is still found.
+    for shared, linked in mapping.shared_parts.items():
+        if name in linked:
+            listing.add(shared, f"shared contract serving {name}", SUMMARY, name)
+    for page, page_parts in mapping.docs:
+        if name in page_parts:
+            listing.add(page, f"documents {name}", DOCS)
+    for module in [".", *implementers]:
+        history = f"{SPEC_LORE}/HISTORY.md" if module == "." else f"{SPEC_LORE}/{module}/HISTORY.md"
+        listing.add(history, f"history of {'the root' if module == '.' else module}", HISTORY)
+    bind_legacy_specs(mapping, listing)
+    warnings = list(dict.fromkeys(missing_targets(mapping, implementers)))
+    return Resolution([], implementers, [], list(listing.entries.values()), [], warnings, [], part=name)
+
+
+def merge_base(head: Resolution, base: Resolution) -> Resolution:
+    """Union a head resolution with a base resolution, marking base-only entries.
+
+    Errors come from the head mapping only: the base cannot be fixed any more, and a path that was invalid under the
+    old manifests (an unclaimed new file in a then-mixed directory, say) is not a problem with this change.
+
+    A path both sides list keeps the head entry, except that a base listing as a binding legacy spec replaces a head
+    listing of the same file as a process instruction: the file is read whole either way, but only the legacy listing
+    says it binds and counts it in the legacy total. Dropping that because the head manifests no longer route to the
+    module is exactly what resolving under both mappings exists to prevent.
+
+    No reason either side gave is lost. The invariant every output relies on: a reason only the base mapping gave is
+    marked "(base mapping)", wherever it ends up. An entry only the base lists carries `mapping="base"` (which marks
+    its column reason) and marks its alternates. A kept head entry gains the base's other reasons as marked
+    alternates. A legacy entry that replaces a head process entry is the base's, so its own alternates are marked
+    unless head gave them too, and the head entry's reasons follow, unmarked.
+    """
+    position = {e.path: i for i, e in enumerate(head.entries)}
+    entries = list(head.entries)
+
+    def marked(reasons: Iterable[str], known: Iterable[str]) -> list[str]:
+        known = set(known)
+        return [f"{r} (base mapping)" for r in reasons if r not in known]
+
+    for entry in base.entries:
+        if entry.path not in position:
+            entries.append(dataclasses.replace(entry, mapping="base", also=marked(entry.also, ())))
+        elif entry.tier == LEGACY and entries[position[entry.path]].tier == PROCESS:
+            kept = entries[position[entry.path]]
+            head_reasons = [kept.reason, *kept.also]
+            also = marked(entry.also, head_reasons) + [r for r in head_reasons if r != entry.reason]
+            entries[position[entry.path]] = dataclasses.replace(entry, mapping="base", also=also)
+        else:
+            kept = entries[position[entry.path]]
+            extra = marked((entry.reason, *entry.also), (kept.reason, *kept.also))
+            if extra:
+                also = kept.also + [r for r in extra if r not in kept.also]
+                entries[position[entry.path]] = dataclasses.replace(kept, also=also)
+    base_owners = [o for o in base.owners if o not in head.owners]
+    return dataclasses.replace(head, entries=entries, base_owners=base_owners)
+
+
+def threshold_warning(mapping_modules: dict[str, Module], resolution: Resolution) -> str | None:
+    """Name the culprits when the must-read set is too large to read, with the fixed fallback."""
+    total = resolution.must_read_bytes()
+    if total <= MUST_READ_THRESHOLD_KB * KB:
+        return None
+    by_source: dict[str, int] = {}
+    for entry in resolution.entries:
+        if entry.via and entry.tier == SUMMARY:
+            by_source[entry.via] = by_source.get(entry.via, 0) + entry.summary_bytes
+    ranked = sorted(by_source.items(), key=lambda item: -item[1])[:3]
+    named = []
+    for source, size in ranked:
+        module = mapping_modules.get(source)
+        deps = f", {len(module.depends) + len(module.wire_depends)} dependencies" if module else ""
+        named.append(f"{source} ({kb(size)} of summaries{deps})")
+    # Per-owner totals say who depends on too much; the largest files say which module is itself too large. A
+    # dependency's oversized summary is charged to its dependent above, so both views are needed to name the culprit.
+    files = sorted((e for e in resolution.entries if e.must_read_bytes()), key=lambda e: -e.must_read_bytes())[:3]
+    largest = [f"{e.path} ({kb(e.must_read_bytes())}, module {owning_module(mapping_modules, e.path)})" for e in files]
+    return (
+        f"must-read total {kb(total)} exceeds the threshold of {MUST_READ_THRESHOLD_KB} KB; largest contributors: "
+        f"{'; '.join(named) or 'the root files'}; largest files: {'; '.join(largest)}. Fallback: read the root files "
+        "and the touched modules' own files in full, and the summaries of the product parts whose rules the touched "
+        "files cite; search the rest by rule ID and by the change's concepts"
+    )
+
+
+def owning_module(modules: dict[str, Module], path: str) -> str:
+    """The module a spec file belongs to by its location: the nearest module directory at or above it."""
+    current = parent_dir(path)
+    while current not in modules and current != ".":
+        current = parent_dir(current)
+    return current
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Diff inputs (base and head)
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+def diff_inputs(root: Path, base: str, head: str | None, head_tree: Tree) -> tuple[list[str], list[str]]:
+    """Changed paths (both names of renames, deleted paths, untracked new files) and changed lines of a diff.
+
+    The lines are the added and removed text, without the `+`/`-`, that content triggers search. Untracked files are
+    new in the working tree, so all their lines count as added.
+
+    Both git commands force rename detection with `-M` instead of inheriting `diff.renames`: without it, every line
+    of a moved file reads as removed and added, and content triggers fire on text the change did not touch, so the
+    same diff would route differently on two machines. `--no-textconv` keeps a textconv driver from rewriting the
+    lines the triggers search.
+    """
+    rev_args = [base] if head is None else [base, head]
+    tokens = run_git(root, "diff", "--name-status", "-z", "-M", *rev_args).decode().split("\0")
+    paths: list[str] = []
+    index = 0
+    while index < len(tokens) and tokens[index]:
+        status = tokens[index]
+        count = 2 if status[:1] in ("R", "C") else 1
+        paths += tokens[index + 1:index + 1 + count]
+        index += 1 + count
+    untracked: list[str] = []
+    if head is None:
+        out = run_git(root, "ls-files", "--others", "--exclude-standard", "-z")
+        untracked = [p for p in out.decode().split("\0") if p]
+    lines: list[str] = []
+    in_hunk = False
+    patch = run_git(root, "diff", "-U0", "-M", "--no-color", "--no-ext-diff", "--no-textconv", *rev_args)
+    patch = patch.decode(errors="replace")
+    for line in patch.split("\n"):
+        if line.startswith("diff --git "):
+            in_hunk = False
+        elif line.startswith("@@"):
+            in_hunk = True
+        elif in_hunk and line[:1] in ("+", "-"):
+            lines.append(line[1:])
+    for path in untracked:
+        lines += (head_tree.read(path, cache=False) or "").split("\n")
+    return list(dict.fromkeys(paths + untracked)), lines
+
+
+def resolve_diff(root: Path, spec: str) -> Resolution:
+    """`--diff <base>[..<head>]`: resolve under both mappings and merge (see `merge_base`)."""
+    if "..." in spec:
+        raise ToolError("--diff takes <base> or <base>..<head>; the three-dot form is not supported", 2)
+    base, _, head = spec.partition("..")
+    if not base:
+        raise ToolError("--diff needs a base revision", 2)
+    head = head or None
+    readers: list[BlobReader] = []
+    try:
+        base_tree, reader = revision_tree(root, base)
+        readers.append(reader)
+        if head is None:
+            head_tree = worktree(root)
+        else:
+            head_tree, reader = revision_tree(root, head)
+            readers.append(reader)
+        paths, lines = diff_inputs(root, base, head, head_tree)
+        head_mapping = load_mapping(head_tree)
+        result = resolve(head_mapping, paths, lines, diff_mode=True)
+        if not any(p.startswith("CONTRACT/") for p in base_tree.paths):
+            result.notes.append(
+                "base revision predates the module specs; resolved against head only; the old root specs were "
+                "authoritative at base, see spec-lore/frozen/"
+            )
+        else:
+            result = merge_base(result, resolve(load_mapping(base_tree), paths, lines, diff_mode=True))
+        return finish(head_mapping, result)
+    finally:
+        # Every read of the revision trees happens above; the batch processes must not outlive the call.
+        for reader in readers:
+            reader.close()
+
+
+def finish(mapping: Mapping, resolution: Resolution) -> Resolution:
+    """Add the threshold warning once the final entry list (after any base merge) is known."""
+    warning = threshold_warning(mapping.modules, resolution)
+    if warning:
+        resolution.warnings.append(warning)
+    return resolution
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Rendering
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+def kb(size: int) -> str:
+    """Sizes in KB of 1024 bytes, one decimal, the unit every budget and the threshold use."""
+    return f"{size / KB:.1f} KB"
+
+
+def render(resolution: Resolution, out) -> None:
+    """The human listing: tiers in reading order, sizes, and the must-read total against the threshold.
+
+    Each entry shows its first reason in the reason column and, on indented `also:` lines below it (one per reason),
+    every other reason it was listed for, so a file pulled in as an owner and as a trigger target says both. One line
+    per reason because a trigger's reason carries its whole question: joined on one line, a few of them made the
+    listing far wider than the capped reason column.
+    """
+    for note in resolution.notes:
+        print(f"note: {note}", file=out)
+    if resolution.part is not None:
+        header = f"spec-for: part {resolution.part} -> implementers "
+    else:
+        header = f"spec-for: {len(resolution.paths)} path{'s' if len(resolution.paths) != 1 else ''} -> modules "
+    header += ", ".join(resolution.owners) or "none"
+    if resolution.base_owners:
+        header += f"; {', '.join(resolution.base_owners)} (base mapping)"
+    if resolution.claimed:
+        header += f" (claims {', '.join(resolution.claimed)})"
+    print(header, file=out)
+    entries = resolution.entries
+    width = max([len(e.path) for e in entries] + [36]) + 2
+    labels = [len(label(e)) for e in entries if e.tier in (FULL, SUMMARY, LEGACY, PROCESS)]
+    reason_width = min(max(labels + [26]), REASON_COLUMN_CAP) + 2
+
+    def reason_cell(e: Entry) -> str:
+        # A label past the cap overflows its column (pushing only its own size right) rather than widening all.
+        text = label(e)
+        return f"{text:<{reason_width}}" if len(text) <= reason_width - 2 else text + "  "
+
+    def alternates(e: Entry) -> None:
+        for reason in e.also:
+            print(f"    also: {reason}", file=out)
+
+    def block(title: str, tier: str, size_of: Callable[[Entry], int]) -> None:
+        chosen = [e for e in entries if e.tier == tier]
+        if not chosen:
+            return
+        total = sum(size_of(e) for e in chosen)
+        print(f"{title:<{width + reason_width + 2}}{kb(total):>18}", file=out)
+        for e in chosen:
+            size = f"{kb(e.summary_bytes)} of {kb(e.bytes)}" if tier == SUMMARY else kb(size_of(e))
+            print(f"  {e.path:<{width}}{reason_cell(e)}{size:>18}", file=out)
+            alternates(e)
+
+    block("MUST READ IN FULL", FULL, lambda e: e.bytes)
+    block("MUST READ: SUMMARIES", SUMMARY, lambda e: e.summary_bytes)
+    block("MUST READ IN FULL: NESTED LEGACY SPECS", LEGACY, lambda e: e.bytes)
+    block('PROCESS INSTRUCTIONS (AGENTS.md "Instructions by path"): read when the change is about that process',
+          PROCESS, lambda e: e.bytes)
+    docs = [e for e in entries if e.tier == DOCS]
+    if docs:
+        print("DOCS PAGES mapped to the part: keep them true to its promises", file=out)
+        for e in docs:
+            print(f"  {e.path:<{width}}{label(e)}", file=out)
+            alternates(e)
+    details = [e for e in entries if e.detail_bytes > 0]
+    if details:
+        print("DETAILS: read the rule sections your change touches (grep the rule ID)", file=out)
+        for e in details:
+            print(f"  {e.path:<{width}}{kb(e.detail_bytes):>10}", file=out)
+    history = [e for e in entries if e.tier == HISTORY]
+    if history:
+        print("HISTORY: read before changing or removing a rule", file=out)
+        for e in history:
+            print(f"  {e.path}{' (base mapping)' if e.mapping == 'base' else ''}", file=out)
+    print(
+        f"TOTAL MUST-READ SPECS {kb(resolution.must_read_bytes())} (threshold {MUST_READ_THRESHOLD_KB} KB applies "
+        "to this total only)",
+        file=out,
+    )
+    print(f"TOTAL NESTED LEGACY SPECS {kb(resolution.tier_bytes(LEGACY))}", file=out)
+    print(f"TOTAL PROCESS {kb(resolution.tier_bytes(PROCESS))}", file=out)
+    print(f"TOTAL ALL-IN {kb(resolution.all_in_bytes())}", file=out)
+
+
+def label(entry: Entry) -> str:
+    """An entry's reason, marked when only the base mapping of a diff produced it."""
+    return entry.reason + (" (base mapping)" if entry.mapping == "base" else "")
+
+
+def resolution_json(resolution: Resolution) -> dict:
+    """The JSON form for flows and delegates: the same entries, plus totals, warnings and errors."""
+    return {
+        "paths": resolution.paths,
+        "modules": resolution.owners,
+        "base_only_modules": resolution.base_owners,
+        "claimed": resolution.claimed,
+        "entries": [
+            {
+                "path": e.path, "reason": e.reason, "tier": e.tier, "bytes": e.bytes,
+                "summary_bytes": e.summary_bytes if e.tier == SUMMARY else e.bytes, "mapping": e.mapping,
+                "also_reasons": e.also,
+            }
+            for e in resolution.entries
+        ],
+        "must_read_bytes": resolution.must_read_bytes(),
+        "legacy_bytes": resolution.tier_bytes(LEGACY),
+        "process_bytes": resolution.tier_bytes(PROCESS),
+        "all_in_bytes": resolution.all_in_bytes(),
+        "threshold_bytes": MUST_READ_THRESHOLD_KB * KB,
+        "threshold_applies_to": "must_read_bytes",
+        "notes": resolution.notes,
+        "warnings": resolution.warnings,
+        "errors": resolution.errors,
+    }
+
+
+def clip(text: str, limit: int) -> str:
+    """One line of at most `limit` characters, whitespace collapsed, ending in `...` when cut."""
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: max(limit - 3, 1)].rstrip() + "..."
+
+
+def render_map(mapping: Mapping) -> str:
+    """`--map`: a compact Markdown index of modules, parts and shared contracts, regenerated on demand, never stored.
+
+    The map is the overview a reviewer or planner reads whole, so it is one line per module (path and summary), per
+    part (name and scope, under a heading for its kind) and per shared contract (path and participant count), under
+    MAP_LIMIT. The relations (implements, depends, implementers, participants) are in `--map --json`, which the text
+    says. Long summaries and scopes are cut, shorter as the tree grows; past the floor the map may still exceed the
+    limit, which the caller warns about.
+    """
+    summary_cut, scope_cut = MAP_SUMMARY_CUT, MAP_SCOPE_CUT
+    while True:
+        text = map_text(mapping, summary_cut, scope_cut)
+        if len(text.encode()) <= MAP_LIMIT or summary_cut <= MAP_CUT_FLOOR:
+            return text
+        summary_cut, scope_cut = max(summary_cut - 5, MAP_CUT_FLOOR), max(scope_cut - 5, MAP_CUT_FLOOR)
+
+
+def map_text(mapping: Mapping, summary_cut: int, scope_cut: int) -> str:
+    """The map at one pair of cut lengths (see `render_map`)."""
+    lines = [
+        "# Module spec map",
+        "",
+        "Generated by `scripts/spec-for --map`. Implements, depends, implementers and participants are in "
+        "`--map --json`. Before a change: `scripts/spec-for <path>...` or `--diff <base>`; before planning: "
+        "`--part <name>`; structure: `check`.",
+        "",
+        f"## Modules ({len(mapping.modules)})",
+        "",
+    ]
+    for module in sorted(mapping.modules.values(), key=lambda m: m.path):
+        lines.append(f"- {module.path}: {clip(module.summary, summary_cut)}")
+    lines += ["", f"## Product parts ({len(mapping.parts)})"]
+    # Parts are grouped under one heading per kind (a small closed set) instead of repeating the kind on every
+    # line, which leaves those bytes for the scopes. Module paths stay whole on their lines so the map can be grepped.
+    by_kind: dict[str, list[str]] = {}
+    for name, path in sorted(mapping.parts.items()):
+        front = mapping.specs[path].front_matter or {}
+        kind = front.get("kind")
+        kind = kind if isinstance(kind, str) and kind in PART_KINDS else "no kind"
+        scope = f": {clip(front['scope'], scope_cut)}" if isinstance(front.get("scope"), str) else ""
+        by_kind.setdefault(kind, []).append(f"- {name}{scope}")
+    for kind in [k for k in ("global", "area", "spanning", "hub", "harness", "no kind") if k in by_kind]:
+        lines += ["", f"### {kind} ({len(by_kind[kind])})", "", *by_kind[kind]]
+    if mapping.shared:
+        lines += ["", f"## Shared contracts ({len(mapping.shared)})", ""]
+        for path, participants in sorted(mapping.shared.items()):
+            lines.append(f"- {path}: {len(participants)} participants")
+    return "\n".join(lines) + "\n"
+
+
+def map_json(mapping: Mapping, text: str) -> dict:
+    """`--map --json`: the map text plus the relations the text leaves out."""
+    modules = sorted(mapping.modules.values(), key=lambda m: m.path)
+    return {
+        "markdown": text,
+        "bytes": len(text.encode()),
+        "modules": [
+            {"path": m.path, "summary": m.summary, "implements": m.implements, "depends": m.depends,
+             "wire_depends": m.wire_depends}
+            for m in modules
+        ],
+        "parts": [
+            {
+                "name": name,
+                "kind": (mapping.specs[path].front_matter or {}).get("kind"),
+                "scope": (mapping.specs[path].front_matter or {}).get("scope"),
+                "implementers": [m.path for m in modules if name in m.implements],
+            }
+            for name, path in sorted(mapping.parts.items())
+        ],
+        "shared": mapping.shared,
+    }
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# --old: citations of the old root specs, through the migration ledger
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+def load_ledger(tree: Tree) -> list[dict]:
+    """Read the ledger index, one JSON object per old unit. Missing means the cutover has not happened here.
+
+    A unit without a stored `sentences` list gets its text from the frozen copy of its source (`lines` is the span, one
+    based and inclusive), as a single string: fragment matching only needs the unit's text, and storing it again in the
+    index would double the frozen specs' size in the repository.
+    """
+    text = tree.read(LEDGER_INDEX)
+    if text is None:
+        raise ToolError(
+            f"no ledger index at {LEDGER_INDEX}: --old needs the migration ledger, which exists only after the "
+            "cutover to module specs"
+        )
+    units = []
+    for number, line in enumerate(text.split("\n"), 1):
+        if line.strip():
+            try:
+                units.append(json.loads(line))
+            except json.JSONDecodeError as err:
+                raise ToolError(f"{LEDGER_INDEX}:{number}: not JSON: {err}") from err
+    frozen: dict[str, list[str]] = {}
+    for unit in units:
+        if "sentences" in unit or not unit.get("source") or not unit.get("lines"):
+            continue
+        source = unit["source"]
+        if source not in frozen:
+            frozen[source] = (tree.read(f"{FROZEN_DIR}/{source}") or "").split("\n")
+        first, last = unit["lines"]
+        unit["sentences"] = ["\n".join(frozen[source][first - 1 : last])]
+    return units
+
+
+def normalize(text: str) -> str:
+    """Collapse whitespace runs, so a fragment copied from rewrapped text still matches the ledger's sentence."""
+    return " ".join(text.split())
+
+
+def resolve_old(units: list[dict], citation: str, live: dict[str, str] | None = None) -> dict:
+    """Match a citation of the old specs against the ledger units, and say where each matched rule lives now.
+
+    The ledger is frozen: the files its destinations record are where rules were at the migration, and they go stale
+    as rules move. So every rule the answer names is placed by `live` (rule ID -> the spec file holding its
+    `### R-XXXXX:` section, from the current tree), as `locate` describes: each matched unit gains `located`, one
+    entry per destination, and an obligation's group gains `rules`, one entry per rule the obligation went to
+    (`obligation_rules`), so a split obligation answers with all of its halves. Without `live` (a caller with no tree)
+    the recorded files stand, unjudged. See `match_old` for the citation forms.
+    """
+    result = match_old(units, citation)
+    for group in result["groups"]:
+        group["units"] = [
+            dict(u, located=[locate(d.get("rule") or "?", d.get("file"), live) for d in u.get("destinations") or []])
+            for u in group["units"]
+        ]
+        obligation = group.get("obligation")
+        if obligation is not None:
+            recorded: dict[str, str | None] = {}
+            for destination in group["units"][0].get("destinations") or []:
+                recorded.setdefault(destination.get("rule"), destination.get("file"))
+            group["rules"] = [locate(r, recorded.get(r), live) for r in obligation_rules(obligation)]
+    return result
+
+
+def locate(rule: str, recorded: str | None, live: dict[str, str] | None) -> dict:
+    """Where a ledger destination's rule is now: {"rule", "file", "recorded_file", "defined"}.
+
+    `file` is the rule's current spec file when the live tree defines it (`defined` True). A rule the tree no longer
+    defines (retired, or merged away after the migration) keeps its recorded file with `defined` False, which the
+    listing spells out rather than passing off a stale path as current. A destination that is not a rule ID (the
+    `history` pseudo-rule, whose file is a history file that does not move) and any destination looked up without a
+    live tree keep the recorded file with `defined` None.
+    """
+    if live is None or not RULE_ID.fullmatch(rule):
+        return {"rule": rule, "file": recorded, "recorded_file": recorded, "defined": None}
+    if rule in live:
+        return {"rule": rule, "file": live[rule], "recorded_file": recorded, "defined": True}
+    return {"rule": rule, "file": recorded, "recorded_file": recorded, "defined": False}
+
+
+def describe_location(location: dict) -> str:
+    """One `locate` entry as the listing prints it: `R-X in <file>`, or `R-X, no longer defined; recorded in <file>`."""
+    if location["defined"] is False:
+        return f"{location['rule']}, no longer defined; recorded in {location['recorded_file'] or '?'}"
+    return location["rule"] + (f" in {location['file']}" if location["file"] else "")
+
+
+def match_old(units: list[dict], citation: str) -> dict:
+    """Match a citation of the old specs against the ledger units, with the ledger's own recorded files.
+
+    Returns {"frozen": path or None, "groups": [{"title", "units"}], "error": message or None}. Accepted forms: a line
+    reference (`SPEC.md:123`), a bare filename (the frozen copy), a ledger unit ID (`P0379`) or obligation ID
+    (`I0138.4`, from a unit's optional `obligations` list of `{ob, rule}`), a heading or heading path with an optional
+    source (`SPEC_impl.md, "GUI architecture", "Drafts"`), or a sentence fragment. An ID-shaped citation that matches
+    no unit or obligation falls through to the heading and sentence forms. A single quoted string is tried as a
+    heading first and as a sentence fragment second. Matches are grouped by section; more than one group is an
+    ambiguity the caller lists as candidates. A rule ID (`R-7KQ2M`, backticks allowed, as in a spec) asks the reverse
+    question (`units_for_rule`). An obligation's group carries the `obligation` itself; `resolve_old` adds its rules.
+    """
+    text = citation.strip().replace("“", '"').replace("”", '"')
+    if RULE_ID.fullmatch(text.strip("`")):
+        return units_for_rule(units, text.strip("`"))
+    bare = re.fullmatch(r"`?(SPEC(?:_impl)?\.md)`?", text)
+    if bare:
+        return {"frozen": f"{FROZEN_DIR}/{bare.group(1)}", "groups": [], "error": None}
+
+    def section(unit: dict, depth: int | None = None) -> tuple:
+        headings = unit.get("headings", [])
+        return unit.get("source", "?"), tuple(headings if depth is None else headings[:depth])
+
+    if re.fullmatch(r"[A-Z]+\d+(?:\.\d+)*", text):
+        for unit in units:
+            src, headings = section(unit)
+            title = f"{src}, " + ", ".join(f'"{h}"' for h in headings)
+            if unit.get("unit") == text:
+                return {"frozen": None, "groups": [{"title": f"{title} (unit {text})", "units": [unit]}], "error": None}
+            for obligation in unit.get("obligations") or []:
+                if obligation.get("ob") == text:
+                    group = {"title": f"{title} (unit {unit.get('unit')})", "units": [unit], "obligation": obligation}
+                    return {"frozen": None, "groups": [group], "error": None}
+
+    line_ref = re.fullmatch(r"`?(SPEC(?:_impl)?\.md)`?:(\d+)", text)
+    if line_ref:
+        source, number = line_ref.group(1), int(line_ref.group(2))
+        hits = [
+            (u, section(u)) for u in units if u.get("source") == source and u["lines"][0] <= number <= u["lines"][1]
+        ]
+        return grouped(hits, units, text)
+    source = None
+    prefixed = re.fullmatch(r"`?(SPEC(?:_impl)?\.md)`?\s*,\s*(.*)", text, re.S)
+    if prefixed:
+        source, text = prefixed.group(1), prefixed.group(2)
+    quoted = re.findall(r'"([^"]*)"', text) or [text]
+    pool = [u for u in units if source is None or u.get("source") == source]
+    hits = []
+    for unit in pool:
+        depth = subsequence_end(unit.get("headings", []), quoted)
+        if depth is not None:
+            hits.append((unit, section(unit, depth)))
+    fragment = normalize(quoted[0])
+    if not hits and len(quoted) == 1 and fragment:
+        hits = [(u, section(u)) for u in pool if any(fragment in normalize(s) for s in u.get("sentences", []))]
+    return grouped(hits, units, " ".join(quoted))
+
+
+def obligation_rules(obligation: dict) -> list[str]:
+    """Every rule a ledger obligation went to: its main `rule`, then the further rules in its optional `also` list.
+
+    `also` exists for an obligation that was split after the migration (one sentence whose halves now live in two
+    modules). Every reader of an obligation's destination goes through here, so neither direction of `--old` can
+    show half of a split obligation. Empty for an obligation with no rule (history, dropped, placement...).
+    """
+    rules = [obligation["rule"]] if obligation.get("rule") else []
+    return rules + [r for r in obligation.get("also") or [] if r not in rules]
+
+
+def units_for_rule(units: list[dict], rule_id: str) -> dict:
+    """`--old R-XXXXX`: the old units whose obligations went to this rule, the reverse of a citation lookup.
+
+    Someone changing or questioning a rule reads where it came from in the frozen specs this way, rather than by
+    grepping the ledger. A unit counts when one of its obligations names the rule (as `rule` or in `also`), or when
+    one of its destinations does; a unit matched only through a destination (one recorded without an obligation
+    list, say) lists no obligation IDs. Returns `resolve_old`'s shape with the hits under `sources` (each unit's ID,
+    source, line span, headings and the obligation IDs that went to the rule). No unit is a no-match error here; the
+    command line turns that into an answer when the rule exists in the module tree (see `dispatch`).
+    """
+    sources = []
+    for unit in units:
+        obligations = [o.get("ob") for o in unit.get("obligations") or [] if rule_id in obligation_rules(o)]
+        if obligations or any(d.get("rule") == rule_id for d in unit.get("destinations") or []):
+            sources.append({
+                "unit": unit.get("unit"), "source": unit.get("source"), "lines": unit.get("lines"),
+                "headings": unit.get("headings", []), "obligations": obligations,
+            })
+    error = None if sources else f"no old unit's obligations went to {rule_id}"
+    return {"frozen": None, "groups": [], "rule": rule_id, "sources": sources, "error": error}
+
+
+def subsequence_end(headings: list[str], wanted: list[str]) -> int | None:
+    """If `wanted` appears in `headings` in order, the length of the heading path through its last element.
+
+    That prefix is the cited section: a citation of "Drafts" covers every unit in the Drafts section and below it.
+    """
+    position = 0
+    for index, heading in enumerate(headings):
+        if position < len(wanted) and heading == wanted[position]:
+            position += 1
+            if position == len(wanted):
+                return index + 1
+    return None
+
+
+def grouped(hits: list[tuple[dict, tuple]], units: list[dict], query: str) -> dict:
+    """Group matched units by (source, section path); with no match, an error suggesting the nearest headings."""
+    if not hits:
+        headings = sorted({h for u in units for h in u.get("headings", [])})
+        near = difflib.get_close_matches(query.strip('"'), headings, n=5, cutoff=0.4)
+        hint = f"; nearest headings: {', '.join(repr(h) for h in near)}" if near else ""
+        return {"frozen": None, "groups": [], "error": f"no ledger unit matches {query!r}{hint}"}
+    groups: dict[tuple, list[dict]] = {}
+    for unit, key in hits:
+        groups.setdefault(key, []).append(unit)
+    return {
+        "frozen": None,
+        "groups": [
+            {"title": f"{src}, " + ", ".join(f'"{h}"' for h in path), "units": members}
+            for (src, path), members in groups.items()
+        ],
+        "error": None,
+    }
+
+
+def render_old(result: dict, out) -> None:
+    """Print `resolve_old`'s answer: each matched section with every unit's destinations (each rule in its current
+    file, see `locate`) or retirement reason followed by its obligations' pointers, or for a rule ID the old units that
+    went to it."""
+    if result["frozen"]:
+        print(f"frozen copy: {result['frozen']}", file=out)
+        return
+    if "sources" in result:
+        if not result["sources"]:
+            print(f"{result['rule']} has no source in the old root specs: no ledger unit went to it", file=out)
+            return
+        print(f"old units whose obligations went to {result['rule']}:", file=out)
+        for source in result["sources"]:
+            lines = source.get("lines") or ["?", "?"]
+            headings = "".join(f', "{h}"' for h in source["headings"])
+            obligations = f": {', '.join(source['obligations'])}" if source["obligations"] else ""
+            print(f"  {source['source']} lines {lines[0]}-{lines[1]}{headings} (unit {source['unit']}){obligations}",
+                  file=out)
+        return
+    groups = result["groups"]
+    if len(groups) > 1:
+        print(f"{len(groups)} candidate sections; narrow with a heading path or the source file:", file=out)
+    for group in groups:
+        print(group["title"], file=out)
+        obligation = group.get("obligation")
+        if obligation is not None:
+            print(f"  obligation {obligation.get('ob')}: {describe_obligation(obligation, group.get('rules') or [])}",
+                  file=out)
+            continue
+        for unit in group["units"]:
+            lines = unit.get("lines", ["?", "?"])
+            if unit.get("retired"):
+                where = f"retired: {unit['retired']}"
+            elif unit.get("located"):
+                where = "; ".join(describe_location(location) for location in unit["located"])
+            else:
+                where = "no destination recorded"
+            print(f"  lines {lines[0]}-{lines[1]}: {where}", file=out)
+            if unit.get("retired"):
+                # A retired unit has no rule destination, so its one-line answer ("no live rule: enforcement") hides
+                # where the content went: the rule whose enforced_by took an acceptance case, the manifest key, the
+                # code doc. Its obligation lines carry those pointers; a live unit's rules are already on the line.
+                located = {location["rule"]: location for location in unit.get("located") or []}
+                for each in unit.get("obligations") or []:
+                    rules = [located.get(r) or locate(r, None, None) for r in obligation_rules(each)]
+                    print(f"    obligation {each.get('ob')}: {describe_obligation(each, rules)}", file=out)
+
+
+def describe_obligation(obligation: dict, rules: list[dict]) -> str:
+    """One ledger obligation's destination as `--old` prints it, given its rules placed by `locate`.
+
+    An obligation is one rule-bearing piece of a unit; it resolves to its own rules (every one, when it was split), not
+    the unit's list. One with no rule (its disposition is history, dropped, placement, enforcement...) says that, and
+    the file it went to. The ledger's `detail` follows in parentheses (see `describe_detail`): for a partial obligation
+    it names the rule this one builds on, for an enforcement one the rule whose enforced_by took the case, and for a
+    dropped one where in the code the statement now lives.
+    """
+    disp = obligation.get("disp")
+    detail = describe_detail(obligation.get("detail"), obligation.get("file"))
+    if rules:
+        where = "; ".join(describe_location(r) for r in rules)
+        if disp and disp != "rule":
+            return where + f" ({disp}" + (f": {detail}" if detail else "") + ")"
+        return where + (f" ({detail})" if detail else "")
+    file = obligation.get("file")
+    where = (disp or "no rule and no disposition recorded") + (f" in {file}" if file else "")
+    return where + (f" ({detail})" if detail else "")
+
+
+def describe_detail(detail, file: str | None) -> str:
+    """A ledger `detail` as text: a string as is, a dropped obligation's code pointer as `symbol: "excerpt"`.
+
+    The pointer object (`file`, `symbol`, `excerpt`, and `also` for a second place stating the same thing) is the
+    evidence that the code docs say what the old sentence said. Its file is left out when the obligation's own `file`
+    already printed it; any other object prints as JSON, never as a Python repr. An empty detail is "".
+    """
+    if not detail:
+        return ""
+    if not isinstance(detail, dict):
+        return str(detail)
+    if set(detail) - {"file", "symbol", "excerpt", "also"} or not detail.get("excerpt"):
+        return json.dumps(detail, ensure_ascii=False)
+    text = f"{detail['symbol']}: " if detail.get("symbol") else ""
+    if detail.get("file") and detail["file"] != file:
+        text = f"{detail['file']}, {text}"
+    text += f'"{detail["excerpt"]}"'
+    return text + (f"; also {detail['also']}" if detail.get("also") else "")
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# new-id
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+def used_ids(mapping: Mapping, also: list[str]) -> set[str]:
+    """Every rule-ID-shaped string in spec files, everything under spec-lore/ (ledger included), and `also` files."""
+    tree = mapping.tree
+    sources = list(mapping.specs) + [p for p in tree.paths if child_of(p, SPEC_LORE)]
+    used: set[str] = set()
+    for path in sources:
+        used.update(RULE_ID.findall(tree.read(path, cache=False) or ""))
+    for path in also:
+        try:
+            used.update(RULE_ID.findall(Path(path).read_text(errors="replace")))
+        except OSError as err:
+            raise ToolError(f"--also {path}: {err}", 2) from err
+    return used
+
+
+def new_ids(used: set[str], count: int) -> list[str]:
+    """Mint `count` random IDs that collide with nothing in `used` or with each other."""
+    minted: list[str] = []
+    while len(minted) < count:
+        candidate = "R-" + "".join(secrets.choice(RULE_ID_ALPHABET) for _ in range(5))
+        if candidate not in used and candidate not in minted and candidate != PLACEHOLDER_ID:
+            minted.append(candidate)
+    return minted
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# check
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+@dataclasses.dataclass
+class CheckResult:
+    """What `check` found. Only `errors` fail the run; warnings and open questions are for the compliance reviewer."""
+
+    errors: list[str]
+    warnings: list[str]
+    open_questions: list[str]
+
+
+def visibility_error(mapping: Mapping, module: str, dependency: str) -> str | None:
+    """Rust-style visibility for `depends`: why `module` may not depend on `dependency`, or None when it may.
+
+    Allowed: a descendant; anything whose parent module is an ancestor of `module` (siblings, ancestors' siblings);
+    and deeper modules reached only through modules their parents list in `exports`. Reaching into another subtree's
+    internals is what the rule refuses.
+    """
+    if dependency == module:
+        return f"{module} depends on itself"
+    if child_of(dependency, module):
+        return None
+    module_ancestors = set(ancestors(mapping, module)) | {module}
+    current = dependency
+    while True:
+        parent = parent_module(mapping, current)
+        if parent is None or parent in module_ancestors:
+            return None
+        if current not in mapping.modules[parent].exports:
+            return f"{module} depends on {dependency}, but {parent} does not export {current}"
+        current = parent
+
+
+def nearest_common_module(mapping: Mapping, modules: list[str]) -> str | None:
+    """The nearest module at or above the deepest directory containing all of `modules`."""
+    split = [m.split("/") if m != "." else [] for m in modules]
+    common: list[str] = []
+    for components in zip(*split):
+        if len(set(components)) != 1:
+            break
+        common.append(components[0])
+    return nearest_module(mapping, "/".join(common) or ".")
+
+
+def text_files(mapping: Mapping, exempt: Iterable[str]) -> Iterable[tuple[str, str]]:
+    """(path, text) for every readable text file in the tree outside `exempt` (paths or `/`-terminated prefixes)."""
+    exempt = tuple(exempt)
+    for path in sorted(mapping.tree.paths):
+        if any(token_matches(e, path) for e in exempt):
+            continue
+        text = mapping.tree.read(path, cache=False)
+        if text is not None:
+            yield path, text
+
+
+def landed_plan_files(tree: Tree) -> set[str]:
+    """Plan files under plans/queue/ that INDEX.md no longer lists; they are frozen once landed."""
+    index = tree.read("plans/queue/INDEX.md") or ""
+    listed = set(re.findall(r"^- \[[^\]]+\] `([^`]+\.md)`", index, re.M))
+    return {
+        p for p in tree.paths
+        if p.startswith("plans/queue/") and p.endswith(".md") and p != "plans/queue/INDEX.md"
+        and posixpath.basename(p) not in listed
+    }
+
+
+def old_citations(mapping: Mapping) -> tuple[list[str], list[str]]:
+    """Check 12: (errors, warnings). Errors are mentions of the root SPEC.md or SPEC_impl.md outside the exempt set,
+    once the old specs are gone; warnings are OLD_CITATION_ALLOWLIST entries whose exact line is no longer in its file.
+
+    A mention is either file name or the bare word `SPEC_impl` (`OLD_SPEC_MENTION`). One preceded by a path
+    (`docs/readme-hero/SPEC.md`) names another document; one preceded by nothing, by only `./` and `../` segments, or
+    by a word joined without a slash (`non-SPEC_impl`, `pre-SPEC_impl`) is a citation of the old root spec. Only a
+    slash makes the prefix a directory: skipping every hyphenated prefix let `pre-SPEC_impl` prose through.
+
+    A stale allowlist entry excuses nothing today, but it would silently excuse the same text if it came back, and
+    nothing else would ever prompt its removal; the warning keeps the table limited to lines that exist.
+    """
+    tree = mapping.tree
+    if not after_cutover(tree):
+        return [], []
+    warnings = []
+    for path, line in sorted(OLD_CITATION_ALLOWLIST):
+        if line not in (tree.read(path) or "").split("\n"):
+            warnings.append(
+                f"{path}: the old-citation allowlist entry {line.strip()[:60]!r} matches no line of the file; remove "
+                "it from OLD_CITATION_ALLOWLIST in scripts/spec-for"
+            )
+    landed = landed_plan_files(tree)
+    errors = []
+    for path, text in text_files(mapping, landed):
+        exempt_names = set()
+        for entry, names in OLD_CITATION_EXEMPT:
+            if token_matches(entry, path):
+                exempt_names.update(names)
+        if exempt_names >= set(BOTH):
+            continue
+        for number, line in enumerate(text.split("\n"), 1):
+            if (path, line) in OLD_CITATION_ALLOWLIST:
+                continue
+            for match in OLD_SPEC_MENTION.finditer(line):
+                prefix = re.search(r"[\w./-]*$", line[:match.start()]).group()
+                if "/" in prefix and not re.fullmatch(r"(?:\.\.?/)+", prefix):
+                    continue
+                # The exemption table is keyed by file name; a bare `SPEC_impl` is that file under another spelling.
+                name = match.group() if match.group().endswith(".md") else match.group() + ".md"
+                if name in exempt_names:
+                    continue
+                errors.append(
+                    f"{path}:{number}: cites the old {match.group()}; cite the rule ID instead (spec-for --old "
+                    "finds it)"
+                )
+    return errors, warnings
+
+
+def enforcer_path(mapping: Mapping, spec_path: str, raw: str) -> tuple[str | None, str | None]:
+    """Resolve an `enforced_by` file: (repository path, None), or (None, why it does not resolve).
+
+    A module's rules usually name its own tests, so a path is tried relative to the spec's module directory first and
+    then from the repository root. When both exist (and are different files), the reader cannot tell which one is
+    meant, so that is an error rather than a silent choice. A leading `/` names the path from the repository root
+    only, which is how a rule reaches a root file that a module-local file of the same name would otherwise shadow.
+    """
+    raw = raw.strip()
+    if raw.startswith("/"):
+        rooted = raw.lstrip("/")
+        if rooted in mapping.tree.paths:
+            return rooted, None
+        return None, f"{raw} does not exist from the repository root"
+    module = owning_module(mapping.modules, spec_path)
+    local = join(module, raw) if module != "." else None
+    local_exists = local is not None and local in mapping.tree.paths
+    root_exists = raw in mapping.tree.paths
+    if local_exists and root_exists:
+        return None, (
+            f"{raw} is ambiguous: both {local} (module-relative) and {raw} (from the root) exist; write /{raw} for "
+            "the root file or a longer module-relative path"
+        )
+    if local_exists:
+        return local, None
+    if root_exists:
+        return raw, None
+    where = f"relative to {module}/ or " if module != "." else ""
+    return None, f"{raw} does not exist ({where}from the repository root)"
+
+
+def names_symbol(text: str, name: str) -> bool:
+    """Whether `text` holds `name` as a whole word, as check 5 requires of a `test:` or `lint:` name.
+
+    A plain substring test let `test:tests/basic.rs::restart` pass against a file that only defines
+    `restart_keeps_conversation`, so a rule could name a test that does not exist. The boundaries are word characters
+    only, so a name that starts or ends in punctuation (a JavaScript test title, say) still matches where it stands.
+    """
+    return re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", text) is not None
+
+
+def looks_like_path(token: str, roots: Iterable[str] = ()) -> str | None:
+    """The repository path a backticked token names, or None when it is not a path to check (check 9).
+
+    A slash alone does not make a path: `origin/main`, `text/html` and `and/or` are not files. A slash token is
+    checked when it ends in a known extension or its first segment is in `roots` (the names directly at the
+    repository root and in the spec's module directory), so a typo deeper in a real path is still caught.
+    """
+    token = token.split("::")[0]
+    token = re.sub(r":\d+(?:-\d+)?$", "", token)
+    if not token or re.search(r"[\s*?\[\]{}<>$=]", token) or "://" in token or "..." in token:
+        return None
+    # Absolute paths, home paths, flags and parent-relative paths are not repository paths; a dot-led token without a
+    # slash is an extension (`.md`), while `.agents/` and `.github/` paths are real and checked.
+    if token.startswith(("/", "~", "-", "../")) or (token.startswith(".") and "/" not in token):
+        return None
+    if token.startswith("./"):
+        token = token[2:]
+    if token.endswith(PATH_EXTENSIONS) or ("/" in token and token.split("/")[0] in set(roots)):
+        return token
+    return None
+
+
+def run_checks(mapping: Mapping) -> CheckResult:
+    """Every structural check of the module tree, in check-number order (see "The checks" in the module docstring);
+    errors fail, warnings inform."""
+    tree = mapping.tree
+    errors: list[str] = []
+    warnings: list[str] = []
+    if not mapping.has_root:
+        errors.append(
+            "no root module: the repository root has no CONTRACT/ directory, so the module specs do not exist here yet"
+        )
+    # 1. Module shape.
+    errors += mapping.shape_errors
+
+    # 2. Manifests: their own shape first, then every reference they make.
+    errors += mapping.manifest_errors
+    for module in mapping.modules.values():
+        where = module.manifest_path
+        for key in ("depends", "wire_depends", "exports"):
+            for name in getattr(module, key):
+                if name not in mapping.modules:
+                    errors.append(f"{where}: {key} names {name}, which is not a module")
+                elif key == "exports" and parent_module(mapping, name) != module.path:
+                    errors.append(f"{where}: exports names {name}, which is not a child module of {module.path}")
+        for part in module.implements:
+            if part not in mapping.parts:
+                errors.append(f"{where}: implements names {part!r}, which is not a root product part")
+        for claim in module.owns:
+            # Claims are exact on purpose: a pattern or a directory would claim files nobody has seen yet, the
+            # same silent swallowing `mixed` directories exist to prevent.
+            if re.search(r"[*?\[]", claim.path) or claim.path.endswith("/"):
+                errors.append(f"{where}: [[owns]] path {claim.path} is a pattern or directory; claims name exact files")
+            elif claim.path not in tree.paths:
+                errors.append(f"{where}: [[owns]] path {claim.path} is not a tracked file")
+            for other in claim.shared_with:
+                if other not in mapping.modules:
+                    errors.append(f"{where}: [[owns]] {claim.path} shared_with names {other}, which is not a module")
+        for directory in module.mixed:
+            if directory not in tree.dirs:
+                errors.append(f"{where}: mixed names {directory}, which is not an existing directory")
+        for file in module.allowances:
+            if not tree.exists(join(module.path, file)):
+                errors.append(f"{where}: [[allowance]] file {file} does not exist in {module.path}")
+    # Every file with more than one claimer must be shared mutually.
+    for path, claims in sorted(mapping.claims.items()):
+        if len(claims) > 1:
+            error = owners_of(mapping, path).error
+            if error:
+                errors.append(error)
+    for directory, declarers in sorted(mapping.mixed.items()):
+        for path in sorted(tree.paths):
+            if parent_dir(path) == directory and path not in mapping.claims and owners_of(mapping, path).error:
+                errors.append(
+                    f"{path}: file in mixed directory {directory} (declared by {', '.join(declarers)}) is not claimed"
+                )
+    for trigger in mapping.triggers:
+        for target in trigger.open:
+            target = target.strip()
+            if target not in mapping.specs and target not in mapping.parts and (
+                module_dir(target) not in mapping.modules or module_dir(target) == "."
+            ):
+                errors.append(f"trigger {trigger.name}: open names {target!r}, which is no module, part or spec file")
+    for page, page_parts in mapping.docs:
+        if not tree.exists(page):
+            errors.append(f"website docs mapping: page {page} does not exist")
+        for part in page_parts:
+            if part not in mapping.parts:
+                errors.append(f"website docs mapping: {page} names part {part!r}, which does not exist")
+
+    # 3. Dependency visibility (wire dependencies are exempt).
+    for module in mapping.modules.values():
+        for dependency in module.depends:
+            if dependency in mapping.modules:
+                problem = visibility_error(mapping, module.path, dependency)
+                if problem:
+                    errors.append(f"{module.manifest_path}: {problem}")
+
+    # 4. Grammar, and IDs unique across all spec files.
+    rule_index = mapping.rule_index()
+    for spec in mapping.specs.values():
+        errors += spec.errors
+    for rule_id, rules in sorted(rule_index.items()):
+        if len(rules) > 1:
+            errors.append(f"{rule_id} is defined in more than one place: {', '.join(r.path for r in rules)}")
+
+    # 5. enforced_by targets exist.
+    for rule_id, rules in sorted(rule_index.items()):
+        for rule in rules:
+            for value in rule.enforced_by:
+                kind, _, target = value.partition(":")
+                if kind in ("test", "lint") and "::" in target:
+                    file, _, name = target.partition("::")
+                    found, problem = enforcer_path(mapping, rule.path, file)
+                    if problem:
+                        errors.append(f"{rule.path}: {rule_id} enforced_by {value}: {problem}")
+                    elif not names_symbol(tree.read(found) or "", name.strip()):
+                        errors.append(
+                            f"{rule.path}: {rule_id} enforced_by {value}: {found} does not contain {name.strip()}"
+                        )
+                elif kind == "check":
+                    script = target.split()[0] if target.split() else ""
+                    found, problem = enforcer_path(mapping, rule.path, script)
+                    if problem:
+                        errors.append(f"{rule.path}: {rule_id} enforced_by {value}: {problem}")
+
+    # 6 and 14. Rule citations resolve; owned code citing a part's rules implements that part.
+    part_of = {
+        rule.id: posixpath.basename(rule.path)[:-3]
+        for rules in rule_index.values() for rule in rules if mapping.specs[rule.path].kind == "part"
+    }
+    for path, text in text_files(mapping, RULE_CITATION_EXEMPT):
+        cited = set()
+        for number, line in enumerate(text.split("\n"), 1):
+            for rule_id in RULE_CITATION.findall(line):
+                if rule_id == PLACEHOLDER_ID:
+                    continue
+                cited.add(rule_id)
+                if rule_id not in rule_index and rule_id not in mapping.retired:
+                    errors.append(f"{path}:{number}: cites {rule_id}, which is no rule and not retired")
+        if not cited or path in mapping.specs or child_of(path, SPEC_LORE):
+            continue
+        for owner in owners_of(mapping, path).owners:
+            if owner == ".":
+                continue
+            implemented = set(mapping.modules[owner].implements)
+            for part in sorted({part_of[r] for r in cited if r in part_of} - implemented - {GLOBAL_PART}):
+                warnings.append(
+                    f"{path} (owned by {owner}) cites rules of part {part}, which {owner} does not implement"
+                )
+
+    # 7. Every product part has an implementer.
+    for name in sorted(mapping.parts):
+        if name != GLOBAL_PART and not any(name in m.implements for m in mapping.modules.values()):
+            errors.append(f"{mapping.parts[name]}: product part {name} has no implementer")
+
+    # 8. Budgets.
+    errors += budget_errors(mapping)
+
+    # 9. Paths named in backticks exist.
+    basenames = {posixpath.basename(p) for p in tree.paths}
+    top_level = {p.split("/")[0] for p in tree.paths}
+    for spec in mapping.specs.values():
+        base = nearest_module(mapping, spec.path) or "."
+        prefix = "" if base == "." else base + "/"
+        roots = top_level | {p[len(prefix):].split("/")[0] for p in tree.paths if p.startswith(prefix)}
+        for number, line, in_code in spec.lines:
+            if in_code:
+                continue
+            for token in re.findall(r"(?<!`)`([^`\n]+)`(?!`)", line):
+                path = looks_like_path(token, roots)
+                if path is None:
+                    continue
+                if tree.exists(path) or tree.exists(join(base, path)) or ("/" not in path and path in basenames):
+                    continue
+                errors.append(f"{spec.path}:{number}: names `{token}`, which does not exist")
+
+    # 10. SHARED placement.
+    for path, participants in sorted(mapping.shared.items()):
+        directory = path.rsplit("/SHARED/", 1)[0] if "/SHARED/" in path else "."
+        for part in mapping.shared_parts.get(path, []):
+            if part not in mapping.parts:
+                errors.append(f"{path}: parts names {part!r}, which is not a root product part")
+        missing = [p for p in participants if p not in mapping.modules]
+        if missing:
+            errors.append(f"{path}: participants {', '.join(missing)} are not modules")
+            continue
+        if len(participants) < 2:
+            errors.append(f"{path}: a shared contract needs at least two participants")
+            continue
+        expected = nearest_common_module(mapping, participants)
+        if expected != directory:
+            errors.append(
+                f"{path}: belongs in {join(expected or '.', 'SHARED/')}, its participants' nearest common module"
+            )
+
+    # 11. Instructions by path parse, bullet by bullet.
+    errors += mapping.instructions_errors
+
+    # 12. Old-spec citations after the cutover, and allowlist entries that no longer excuse anything.
+    citation_errors, citation_warnings = old_citations(mapping)
+    errors += citation_errors
+    warnings += citation_warnings
+
+    # 13. History words in current rules.
+    for rule_id, rules in sorted(rule_index.items()):
+        for rule in rules:
+            text = " ".join([rule.summary, rule.title, *rule.prose])
+            hits = sorted({m.group() for pattern in HISTORY_WORDS for m in pattern.finditer(text)})
+            if hits:
+                warnings.append(
+                    f"{rule.path}: {rule_id} has history words ({', '.join(hits)}); move history to spec-lore"
+                )
+
+    # 15. Open questions, one line per `open-question:` paragraph.
+    open_questions = [
+        f"{rule.path}: {rule.id}: {question}"
+        for rules in rule_index.values() for rule in rules for question in rule.open_questions
+    ]
+    return CheckResult(errors, warnings, sorted(open_questions))
+
+
+def budget_errors(mapping: Mapping) -> list[str]:
+    """Check 8: size budgets and the summary-share limit, each waived only by its own kind of `[[allowance]]`.
+
+    Allowance `file` names are relative to the module directory: a spec file (`CONTRACT/sessions.md`), or a parts
+    directory as a whole (`INTERNALS` or `INTERNALS/`). A `size` allowance does not excuse a bloated summary and a
+    `share` allowance does not excuse an oversized file; the two problems have different fixes.
+    """
+    errors = []
+
+    def waived(module: Module, unit: str, kind: str) -> bool:
+        return kind in module.allowances.get(unit.rstrip("/"), {})
+
+    def over(module: Module, unit: str, size: int, budget: int, what: str) -> None:
+        if size > budget and not waived(module, unit, "size"):
+            errors.append(
+                f"{join(module.path, unit)}: {what} is {kb(size)}, {size - budget} bytes over its {kb(budget)} size "
+                f"budget; fix it in place or record a [[allowance]] with kind = \"size\" for {unit!r} in "
+                f"{module.manifest_path or 'the manifest'}"
+            )
+
+    def unit_name(module: Module, files: list[str], name: str) -> str:
+        return f"{name}.md" if files == [join(module.path, f"{name}.md")] else name
+
+    for module in mapping.modules.values():
+        internals_size = sum(mapping.specs[p].bytes for p in module.internals)
+        if module.path == ".":
+            over(module, unit_name(module, module.internals, "INTERNALS"), internals_size, ROOT_INTERNALS_BUDGET,
+                 "root INTERNALS")
+            for name, path in mapping.parts.items():
+                budget = GLOBAL_PART_BUDGET if name == GLOBAL_PART else ROOT_PART_BUDGET
+                over(module, path, mapping.specs[path].bytes, budget, f"product part {name}")
+        else:
+            contract_size = sum(mapping.specs[p].bytes for p in module.contract)
+            over(module, unit_name(module, module.contract, "CONTRACT"), contract_size, CONTRACT_BUDGET, "CONTRACT")
+            over(module, unit_name(module, module.internals, "INTERNALS"), internals_size, INTERNALS_BUDGET,
+                 "INTERNALS")
+        for path in module.contract + module.internals:
+            spec = mapping.specs[path]
+            too_big = spec.bytes > SUMMARY_SHARE_MIN_FILE and spec.summary_bytes > spec.bytes * SUMMARY_SHARE_LIMIT
+            if spec.kind != "index" and too_big:
+                relative = path if module.path == "." else path[len(module.path) + 1:]
+                if not waived(module, relative, "share"):
+                    share = spec.summary_bytes * 100 / spec.bytes
+                    limit = SUMMARY_SHARE_LIMIT * 100
+                    errors.append(
+                        f"{path}: summary is {share:.1f}% of the file, {share - limit:.1f} percentage points over the "
+                        f"{limit:.0f}% share limit; shorten summary lines or record a [[allowance]] with "
+                        f"kind = \"share\" for {relative!r}"
+                    )
+    return errors
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Command line
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+def input_path(root: Path, raw: str, cwd: Path) -> str:
+    """Normalize a command-line path to repository-relative form, as git does.
+
+    A relative path is relative to `cwd` when `cwd` is inside the checkout, and to the root otherwise (a tool run
+    with `--root` from elsewhere). Taking it relative to the root from a subdirectory would be the worst failure
+    mode here: planned paths are allowed and the root owns everything unclaimed, so a misread path silently gets
+    the root files only.
+
+    An absolute path may reach the checkout through a symlink (a symlinked home or workspace directory), so its
+    directory is resolved before comparing with the resolved root. The file name itself is kept as given: the path
+    may be planned and not exist yet, and a symlinked file is a repository path in its own right.
+    """
+    path = Path(raw)
+    root = root.resolve()
+    if not path.is_absolute():
+        cwd = cwd.resolve()
+        if cwd == root or cwd.is_relative_to(root):
+            path = cwd / path
+    if path.is_absolute():
+        lexical = Path(posixpath.normpath(path.as_posix()))
+        physical = lexical.parent.resolve() / lexical.name if lexical.name else lexical.resolve()
+        try:
+            path = physical.relative_to(root)
+        except ValueError as err:
+            raise ToolError(f"{raw} is outside the repository at {root}", 2) from err
+    normalized = posixpath.normpath(path.as_posix())
+    if normalized.startswith("../") or normalized == "..":
+        raise ToolError(f"{raw} is outside the repository", 2)
+    return normalized
+
+
+def names_path(warning: str, path: str) -> bool:
+    """True when a `check` warning names `path`, or a file under it when it is a directory.
+
+    The path must stand as a whole path token: `crates/helm` matches `crates/helm/src/x.rs:3` but not
+    `crates/helm-client/...` or `other/crates/helm`, so filtering by a module does not pull in its namesakes. The
+    repository root (`.`, the normalized form of the root however it was given) names every file, though no warning
+    contains it as a token.
+    """
+    if path == ".":
+        return True
+    return re.search(r"(?<![\w./-])" + re.escape(path) + r"(?![\w-]|\.\w)", warning) is not None
+
+
+def build_parsers() -> tuple[argparse.ArgumentParser, argparse.ArgumentParser, argparse.ArgumentParser]:
+    """The parsers for the resolution modes, `check` and `new-id`; `--root` and `--json` are shared by all three."""
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--root", type=Path, help="repository root (default: the checkout holding this script)")
+    common.add_argument("--json", action="store_true", help="print JSON instead of the human listing")
+    parser = argparse.ArgumentParser(
+        prog="spec-for",
+        parents=[common],
+        description=__doc__.split("\n", 1)[0],
+        epilog=(
+            "subcommands: `spec-for check [--warnings [PATH ...]] [--list-open-questions]` runs the structural checks "
+            "(with PATHs, --warnings prints only the warnings naming them and counts the rest, in JSON too; the "
+            "repository root filters nothing); "
+            "`spec-for new-id [--count N] [--also PATH]` mints unused rule IDs. In a spec's enforced_by, test:, lint: "
+            "and check: paths are relative to the spec's module first, then the repository root; a leading / means "
+            "from the repository root only. Exit codes: 0 ok, 1 errors, 2 usage."
+        ),
+    )
+    parser.add_argument(
+        "paths", nargs="*",
+        help="changed or planned paths, relative to the current directory when it is inside the checkout (as with "
+        "git), otherwise to the repository root",
+    )
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--diff", metavar="BASE[..HEAD]", help="resolve a change (working tree when HEAD is omitted)")
+    modes.add_argument("--part", metavar="NAME", help="what to read before planning work on a product part")
+    modes.add_argument("--map", action="store_true", help="print a generated Markdown index of the module tree")
+    modes.add_argument(
+        "--old", metavar="CITATION",
+        help="where a citation of the old root specs (or a ledger unit or obligation ID) went, every rule of a split "
+        "obligation included; given a rule ID, the old units that went to that rule",
+    )
+    check = argparse.ArgumentParser(prog="spec-for check", parents=[common], description="structural checks")
+    check.add_argument(
+        "--warnings", nargs="*", metavar="PATH",
+        help="print warnings, not just their count; with paths (relative as for resolution), only the warnings that "
+        "name one of them or a file under it, and how many others there are (with --json: the filtered `warnings` "
+        "and `other_warnings`); a path that is the repository root filters nothing",
+    )
+    check.add_argument("--list-open-questions", action="store_true", help="print every rule with an open-question")
+    new_id = argparse.ArgumentParser(prog="spec-for new-id", parents=[common], description="mint unused rule IDs")
+    new_id.add_argument("--count", type=int, default=1)
+    new_id.add_argument("--also", action="append", default=[], metavar="PATH", help="another file whose IDs are taken")
+    return parser, check, new_id
+
+
+VALUE_OPTIONS = ("--root", "--diff", "--part", "--old", "--count", "--also")
+
+
+def split_command(argv: list[str]) -> tuple[str | None, list[str]]:
+    """Find a `check` or `new-id` subcommand: the first argument that is neither an option nor an option's value.
+
+    argparse cannot mix free positional paths with subcommands, so the subcommand is picked out by hand. A path that
+    is literally named `check` can still be given as `./check`.
+    """
+    index = 0
+    while index < len(argv):
+        arg = argv[index]
+        if arg in VALUE_OPTIONS:
+            index += 2
+            continue
+        if not arg.startswith("-"):
+            if arg in ("check", "new-id"):
+                return arg, argv[:index] + argv[index + 1:]
+            return None, argv
+        index += 1
+    return None, argv
+
+
+def main(argv: list[str] | None = None, cwd: Path | None = None) -> int:
+    """Parse arguments and run one mode. Returns the exit code instead of exiting, so the self-tests can call it.
+
+    `cwd` stands in for the process's working directory, which relative input paths are resolved against; the
+    self-tests pass it rather than changing directory.
+    """
+    argv = list(sys.argv[1:] if argv is None else argv)
+    main_parser, check_parser, new_id_parser = build_parsers()
+    command, rest = split_command(argv)
+    try:
+        if command == "check":
+            args = check_parser.parse_args(rest)
+        elif command == "new-id":
+            args = new_id_parser.parse_args(rest)
+        else:
+            args = main_parser.parse_args(rest)
+    except SystemExit as exit_:
+        return int(exit_.code or 0)
+    root = (args.root or Path(__file__).resolve().parents[1]).resolve()
+    try:
+        return dispatch(command, args, root, main_parser, cwd or Path.cwd())
+    except ToolError as err:
+        print(f"spec-for: error: {err}", file=sys.stderr)
+        return err.code
+
+
+def dispatch(
+    command: str | None, args: argparse.Namespace, root: Path, parser: argparse.ArgumentParser, cwd: Path
+) -> int:
+    """Run one mode and print its result; returns the exit code."""
+    out = sys.stdout
+    if command == "new-id":
+        if args.count < 1:
+            raise ToolError("--count must be at least 1", 2)
+        for rule_id in new_ids(used_ids(load_mapping(worktree(root)), args.also), args.count):
+            print(rule_id, file=out)
+        return 0
+    if command == "check":
+        result = run_checks(load_mapping(worktree(root)))
+        # Paths are normalized (and validated) in both output modes. One that is the repository root covers every
+        # file, so it means no filter rather than a token no warning contains.
+        paths = [input_path(root, p, cwd) for p in args.warnings or []]
+        if "." in paths:
+            paths = []
+        shown = [w for w in result.warnings if not paths or any(names_path(w, p) for p in paths)]
+        if args.json:
+            data = dataclasses.asdict(result)
+            if paths:
+                data["warnings"] = shown
+                data["other_warnings"] = len(result.warnings) - len(shown)
+            json.dump(data, out, indent=2)
+            print(file=out)
+        else:
+            for error in result.errors:
+                print(f"spec-for: error: {error}", file=sys.stderr)
+            if args.warnings is not None:
+                for warning in shown:
+                    print(f"spec-for: warning: {warning}", file=sys.stderr)
+                if paths:
+                    print(
+                        f"spec-for: {len(result.warnings) - len(shown)} other warnings name none of "
+                        f"{', '.join(paths)}",
+                        file=sys.stderr,
+                    )
+            if args.list_open_questions:
+                for question in result.open_questions:
+                    print(f"open-question: {question}", file=out)
+            print(f"spec-for check: {len(result.errors)} errors, {len(result.warnings)} warnings", file=out)
+        return 1 if result.errors else 0
+
+    modes = [bool(args.paths), args.diff is not None, args.part is not None, args.map, args.old is not None]
+    if sum(modes) != 1:
+        parser.print_usage(sys.stderr)
+        print("spec-for: error: give paths, or exactly one of --diff, --part, --map, --old", file=sys.stderr)
+        return 2
+    if args.old is not None:
+        tree = worktree(root)
+        units = load_ledger(tree)
+        # The live tree says where each rule is now (the ledger's files are frozen at the migration), and whether a
+        # rule exists at all: a rule no old unit went to is either one written after the cutover, for which "no old
+        # source" is the answer, or a mistyped or unknown ID, which is an error.
+        live = {rule_id: rules[0].path for rule_id, rules in load_mapping(tree).rule_index().items()}
+        result = resolve_old(units, args.old, live)
+        if "sources" in result and not result["sources"] and result["rule"] in live:
+            result["error"] = None
+        if args.json:
+            json.dump(result, out, indent=2)
+            print(file=out)
+        elif result["error"] is None:
+            render_old(result, out)
+        if result["error"]:
+            print(f"spec-for: error: {result['error']}", file=sys.stderr)
+            return 1
+        return 0
+    if args.map:
+        mapping = load_mapping(worktree(root))
+        text = render_map(mapping)
+        size = len(text.encode())
+        if size > MAP_LIMIT:
+            print(f"spec-for: warning: the map is {kb(size)}, over its {kb(MAP_LIMIT)} limit", file=sys.stderr)
+        if args.json:
+            json.dump(map_json(mapping, text), out, indent=2)
+            print(file=out)
+        else:
+            out.write(text)
+        return 0
+    if args.diff is not None:
+        resolution = resolve_diff(root, args.diff)
+    else:
+        mapping = load_mapping(worktree(root))
+        if args.part is not None:
+            resolution = finish(mapping, resolve_part(mapping, args.part))
+        else:
+            paths = list(dict.fromkeys(input_path(root, p, cwd) for p in args.paths))
+            resolution = finish(mapping, resolve(mapping, paths))
+            for path in paths:
+                # A planned file in a new directory is legitimate, but a path whose directory does not exist either
+                # is more often a mistyped or wrongly relative one, which would route silently to an ancestor.
+                if not mapping.tree.exists(path) and not mapping.tree.exists(parent_dir(path)):
+                    resolution.warnings.append(
+                        f"{path} does not exist and neither does its directory; check the path (relative paths are "
+                        "relative to the current directory inside the checkout)"
+                    )
+    if args.json:
+        json.dump(resolution_json(resolution), out, indent=2)
+        print(file=out)
+    else:
+        render(resolution, out)
+        for warning in resolution.warnings:
+            print(f"spec-for: warning: {warning}", file=sys.stderr)
+        for error in resolution.errors:
+            print(f"spec-for: error: {error}", file=sys.stderr)
+    return 1 if resolution.errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

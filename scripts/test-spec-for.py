@@ -1,0 +1,2718 @@
+"""Self-tests for scripts/spec-for: the spec grammar, ownership, resolution, the checks, and the CLI modes.
+
+spec-for is only useful if its answer to "which rules apply here" is exactly right: a file it forgets to list is a rule
+nobody reads, and a check that passes a malformed tree lets routing drift silently. These tests pin each behavior the
+tool's module docstring describes to a small fixture tree built in code. Most build an in-memory tree and call the
+tool's functions directly; the CLI and base/head cases run against throwaway git repositories in temporary
+directories, which the tests create and remove. Nothing here touches the checkout (one test reads the real AGENTS.md
+next to this file) or the test process's environment variables: the git children get a cleaned copy of the
+environment passed to them instead (`GIT_ENV`).
+
+Rule IDs in this file are made up. The tool's own rule-citation check exempts this file for that reason.
+"""
+from __future__ import annotations
+
+import contextlib
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+SCRIPT = pathlib.Path(__file__).with_name("spec-for")
+# The script has no .py suffix (like the repository's other executables), so the loader must be named explicitly.
+_loader = importlib.machinery.SourceFileLoader("spec_for", str(SCRIPT))
+_spec = importlib.util.spec_from_loader("spec_for", _loader)
+sf = importlib.util.module_from_spec(_spec)
+# dataclasses resolves string annotations through sys.modules, so the module must be registered before it runs.
+sys.modules["spec_for"] = sf
+_loader.exec_module(sf)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Fixture builders
+# ---------------------------------------------------------------------------------------------------------------------
+
+# A synthetic "Instructions by path" section with the same shapes as the real one: a prefix, an "except"
+# parenthetical, "the version in", a note parenthetical, and the "any test" prose.
+SYNTHETIC_AGENTS = """# Agents
+
+## Instructions by path
+
+Before creating, editing or deleting anything under these paths, read the file named:
+
+- `plans/`: `plans/AGENTS.md`.
+- `releasing/` (except fragment files under `releasing/changelog.d/`), `CHANGELOG.md`, the version in `Cargo.toml` or
+  `packaging/dist.toml`, `release.yml` (generated: never hand-edit it): `releasing/AGENTS.md`.
+- `scripts/`, any test: `.agents/validation.md`.
+
+## Flows
+
+- not an instruction: `x.md`.
+"""
+
+# A copy of the root AGENTS.md section as it stood when these tests were written, kept for the fixtures that need the
+# real shapes (the terminal-host routing, the docs-media bullet). It does not follow later edits of AGENTS.md;
+# `test_the_live_agents_md_parses_bullet_by_bullet` is what holds the parser to the text agents read today.
+REAL_AGENTS_SECTION ="""## Instructions by path
+
+Before creating, editing or deleting anything under these paths, read the file named:
+
+- `plans/`: `plans/AGENTS.md`.
+- `releasing/` (except fragment files under `releasing/changelog.d/`), `CHANGELOG.md`, the version in `Cargo.toml` or
+  `packaging/farhelm-desktop/dist.toml`, `.github/workflows/release.yml` (generated: never hand-edit it),
+  `dist-workspace.toml`, `.github/dist-build-setup.yml`: `releasing/AGENTS.md`.
+- `review_feedback_queue/`, `TRIAGE_OUTCOMES.md`, `TRIAGE_OUTCOMES_ARCHIVE.md`: `review_feedback_queue/AGENTS.md`.
+- `website/`, `README.md`: `website/AGENTS.md`.
+- `deflake/`: `deflake/AGENTS.md`.
+- `lore/`: `lore/AGENTS.md`.
+- `crates/gui/farhelm-gui/src/marks.rs`, `crates/gui/farhelm-gui/src/marks/`: `docs/harness-marks.md`.
+- `crates/farhelm-supervisor/tests/fixtures/screens/`: `docs/agent-screen-fixtures.md`.
+- `crates/terminal-host/`: `crates/terminal-host/SPEC.md` (running hosts outlive every release; its "Change policy").
+- `packaging/farhelm-desktop/`, `website/src/assets/intro/`, `docs/readme-hero/`, `docs/readme-video/`,
+  `docs/docs-shots/`, `scripts/readme-screenshot.sh`, `scripts/publish-readme-hero.sh`, `scripts/readme-video.sh`,
+  `scripts/docs-screenshots.sh`, `scripts/docs_shots.py`, `scripts/docs-shots/`, `scripts/publish-docs-shots.sh`:
+  `.agents/docs-media.md`.
+- `.github/workflows/`, `scripts/`, any test: `.agents/validation.md`.
+- `vendor/`: `vendor/README.md` (never edit the upstream trees there without their patch files).
+
+## Flows
+"""
+
+
+def spec(title: str, rules: dict[str, str] | None = None, manifest: str | None = None, details: dict | None = None,
+         enforced: str = "review", intro: str = "") -> str:
+    """Render a spec file in the grammar: optional TOML front matter, title, Summary and Rules sections.
+
+    `rules` maps ID to summary text; `details` optionally maps ID to extra detail prose. With no rules the file says
+    `No rules yet.` and has no Rules section, which is the grammar's form for an empty file.
+    """
+    out = f"+++\n{manifest}\n+++\n\n" if manifest is not None else ""
+    out += f"# {title}\n\n{intro}"
+    if not rules:
+        return out + "## Summary\n\nNo rules yet.\n"
+    out += "## Summary\n\n" + "".join(f"- {rule_id}: {text}\n" for rule_id, text in rules.items())
+    out += "\n## Rules\n"
+    for rule_id in rules:
+        extra = (details or {}).get(rule_id, "Detail.")
+        out += f"\n### {rule_id}: title\n\n{extra}\n\nenforced_by: {enforced}\n"
+    return out
+
+
+def base_files() -> dict[str, str]:
+    """A small, valid module tree that exercises every routing feature. `ValidFixtureTest` keeps it check-clean.
+
+    Layout: the root (parts global, sessions, alerts; one trigger), `crates/proto`, `crates/helm` (depends on proto,
+    implements sessions, exports its child `crates/helm/store`), `crates/gui` with child `crates/gui/focus` and a
+    mixed `crates/gui/src`, `crates/ntfy` claiming a file inside the helm, `crates/terminal-host`, and `website` with
+    a docs mapping. A root SHARED contract binds helm and gui.
+    """
+    root_manifest = """summary = "Farhelm."
+
+[[trigger]]
+name = "wire-format"
+question = "Does this change what an older component sees on the wire?"
+paths = ["crates/proto/src/**"]
+content = ['#\\[derive\\([^)]*Serialize']
+open = ["crates/proto", "sessions"]
+"""
+    files = {
+        "AGENTS.md": SYNTHETIC_AGENTS,
+        "plans/AGENTS.md": "plans\n",
+        "releasing/AGENTS.md": "releasing\n",
+        ".agents/validation.md": "validation\n",
+        "CONTRACT/index.md": f"+++\n{root_manifest}+++\n\n# Product\n\nHow to read the product parts.\n",
+        "CONTRACT/global.md": spec("Global", {"R-0G10B": "Never lose user data."}, 'kind = "global"\nscope = "all"'),
+        "CONTRACT/sessions.md": spec("Sessions", {"R-1SE55": "Restart keeps the conversation."}),
+        "CONTRACT/alerts.md": spec("Alerts", {"R-2A1RT": "Alerts are rate limited."}),
+        "INTERNALS.md": spec("Principles", {"R-3PR1N": "No logging to stdout."}),
+        "SHARED/bundle.md": spec("Bundle", {"R-4BND1": "Bundle layout."},
+                                 'participants = ["crates/helm", "crates/gui"]'),
+        "crates/proto/CONTRACT.md": spec("Proto", {"R-5PR0T": "Frames are length prefixed."}, 'summary = "Wire."'),
+        "crates/proto/INTERNALS.md": spec("Proto internals", {"R-6PR0T": "Encoding is hand written."}),
+        "crates/proto/src/lib.rs": "pub struct Frame;\n",
+        "crates/helm/CONTRACT.md": spec(
+            "Helm", {"R-7HE1M": "The helm owns sessions."},
+            'summary = "The helm."\ndepends = ["crates/proto"]\nimplements = ["sessions"]\n'
+            'exports = ["crates/helm/store"]',
+        ),
+        "crates/helm/INTERNALS.md": spec("Helm internals", {"R-8HE1M": "One actor per host."}),
+        "crates/helm/src/lib.rs": "// helm\n",
+        "crates/helm/src/ntfy.rs": "// ntfy\n",
+        "crates/helm/tests/basic.rs": "// test\n",
+        "crates/helm/store/CONTRACT.md": spec("Store", None, 'summary = "Store."'),
+        "crates/helm/store/INTERNALS.md": spec("Store internals"),
+        "crates/helm/store/db.rs": "// db\n",
+        "crates/gui/CONTRACT.md": spec(
+            "GUI", {"R-9GV1A": "One window per helm."},
+            'summary = "The GUI."\nimplements = ["alerts"]\nmixed = ["crates/gui/src"]\n\n'
+            '[[owns]]\npath = "crates/gui/src/main.rs"\ntag = "permanent"\nreason = "stays in crates/gui/src"\n',
+        ),
+        "crates/gui/INTERNALS.md": spec("GUI internals", {"R-AGV1B": "No threads in GUI code."}),
+        "crates/gui/src/main.rs": "// main\n",
+        "crates/gui/src/focus.rs": "// focus root, beside its module directory crates/gui/src/focus/\n",
+        "crates/gui/src/focus/CONTRACT.md": spec(
+            "Focus", None,
+            'summary = "Focus."\n\n[[owns]]\npath = "crates/gui/src/focus.rs"\ntag = "permanent"\n'
+            'reason = "the module root file stays beside its directory"\n',
+        ),
+        "crates/gui/src/focus/INTERNALS.md": spec("Focus internals"),
+        "crates/gui/src/focus/ring.rs": "// ring\n",
+        "crates/ntfy/CONTRACT.md": spec(
+            "Ntfy", None,
+            'summary = "Alerts."\nimplements = ["alerts"]\n\n'
+            '[[owns]]\npath = "crates/helm/src/ntfy.rs"\ntag = "move"\nreason = "moves to crates/ntfy later"\n',
+        ),
+        "crates/ntfy/INTERNALS.md": spec("Ntfy internals"),
+        "crates/terminal-host/CONTRACT.md": spec("Terminal host", None, 'summary = "Hosts."'),
+        "crates/terminal-host/INTERNALS.md": spec("Terminal host internals"),
+        "crates/terminal-host/SPEC.md": "# Terminal host spec\n\nNot in the grammar.\n",
+        "crates/terminal-host/src/lib.rs": "// host\n",
+        "deflake/SPEC.md": "# Deflake\n",
+        "deflake/run.py": "# run\n",
+        "website/CONTRACT.md": spec(
+            "Website", None,
+            'summary = "Docs site."\n\n[[docs]]\npage = "website/docs/sessions.mdx"\nparts = ["sessions"]\n',
+        ),
+        "website/INTERNALS.md": spec("Website internals"),
+        "website/docs/sessions.mdx": "# Sessions\n",
+        "spec-lore/HISTORY.md": "# Root history\n\nretired: R-ZZZZ9\n",
+        "spec-lore/crates/helm/HISTORY.md": "# Helm history\n",
+        "SPEC.md": "The specs are a module tree; run scripts/spec-for.\n",
+        "SPEC_impl.md": "old\n",
+    }
+    return files
+
+
+def mapping_of(files: dict[str, str]):
+    return sf.load_mapping(sf.Tree.from_dict(files))
+
+
+def paths_of(resolution, tier=None) -> list[str]:
+    return [e.path for e in resolution.entries if tier is None or e.tier == tier]
+
+
+def entry(resolution, path):
+    return next(e for e in resolution.entries if e.path == path)
+
+
+def run_cli(*argv: str, cwd: pathlib.Path = pathlib.Path("/")) -> tuple[int, str, str]:
+    """Run the tool's main in-process, capturing stdout and stderr (no environment change, no subprocess).
+
+    `cwd` is injected rather than changed with chdir. It defaults to `/`, outside every fixture repository, so
+    relative input paths resolve against `--root` no matter where the test process itself was started.
+    """
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = sf.main(list(argv), cwd=cwd)
+    return code, out.getvalue(), err.getvalue()
+
+
+GIT = ["git", "-c", "user.name=spec-for test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false",
+       "-c", "core.hooksPath=/dev/null", "-c", "init.defaultBranch=main"]
+
+# The environment for the fixture repositories' git children: this process's, minus every GIT_* variable. Run from a
+# git hook or a tool that exports GIT_DIR, GIT_WORK_TREE or GIT_INDEX_FILE, a child git would otherwise act on that
+# repository instead of the throwaway one `-C` names, so `git init` and `commit` here could write to the enclosing
+# checkout. It is a copy handed to each child; the test process's own environment is never modified.
+GIT_ENV = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+
+
+class GitRepo:
+    """A throwaway git repository in a temporary directory, for CLI and base/head tests.
+
+    Identity, signing and hooks are set per command with `-c`, so the user's global git configuration cannot break a
+    commit, and each child runs with `GIT_ENV`, so no inherited GIT_* variable can point it at another repository.
+    """
+
+    def __init__(self, testcase: unittest.TestCase):
+        directory = tempfile.TemporaryDirectory()
+        testcase.addCleanup(directory.cleanup)
+        self.root = pathlib.Path(directory.name)
+        self.git("init", "-q")
+
+    def git(self, *args: str) -> str:
+        result = subprocess.run([*GIT, "-C", str(self.root), *args], capture_output=True, text=True, env=GIT_ENV)
+        if result.returncode != 0:
+            raise AssertionError(f"git {args} failed: {result.stderr}")
+        return result.stdout
+
+    def write(self, files: dict[str, str]) -> None:
+        for path, text in files.items():
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text)
+
+    def remove(self, *paths: str) -> None:
+        for path in paths:
+            (self.root / path).unlink()
+
+    def commit(self, message: str) -> str:
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", message)
+        return self.git("rev-parse", "HEAD").strip()
+
+    def cli(self, *argv: str, cwd: pathlib.Path = pathlib.Path("/")) -> tuple[int, str, str]:
+        return run_cli("--root", str(self.root), *argv, cwd=cwd)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Grammar
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+class GrammarTest(unittest.TestCase):
+    """The spec file grammar: what the parser accepts, what it reports, and how it measures the summary."""
+
+    def test_summary_lines_wrap_onto_indented_continuations(self):
+        """dprint wraps long summary bullets; continuation lines indented two spaces must join into one summary.
+
+        Spec: summary text is everything after `R-XXXXX: ` up to the next bullet or blank line, continuations joined.
+        """
+        text = "# T\n\n## Summary\n\n- R-AAAA1: first part\n  second part\n- R-AAAA2: other\n\n## Rules\n\n" \
+               "### R-AAAA1: a\n\nx\n\nenforced_by: review\n\n### R-AAAA2: b\n\ny\n\nenforced_by: review\n"
+        parsed = sf.parse_spec("X.md", text, "internals")
+        self.assertEqual(parsed.errors, [])
+        self.assertEqual(parsed.rules["R-AAAA1"].summary, "first part second part")
+        self.assertEqual(parsed.rules["R-AAAA2"].summary, "other")
+        summary_section = "## Summary\n\n- R-AAAA1: first part\n  second part\n- R-AAAA2: other\n\n"
+        self.assertEqual(parsed.summary_bytes, len(summary_section.encode()))
+
+    def test_summary_and_rules_must_match_one_to_one(self):
+        """Progressive disclosure needs every summary line to have its detail and no detail to hide without a summary.
+
+        Spec: a summary ID without a detail section and a detail section without a summary line are both errors.
+        """
+        text = "# T\n\n## Summary\n\n- R-AAAA1: one\n\n## Rules\n\n### R-AAAA2: two\n\nx\n\nenforced_by: review\n"
+        errors = sf.parse_spec("X.md", text, "internals").errors
+        self.assertTrue(any("R-AAAA2 has a detail section but no summary line" in e for e in errors), errors)
+        self.assertTrue(any("R-AAAA1 has a summary line but no" in e for e in errors), errors)
+
+    def test_enforced_by_forms(self):
+        """Every rule names how it is enforced, in a form the target check can verify.
+
+        Spec: exactly one `enforced_by:` paragraph per detail; values are test:<path>::<name>, lint:<path>::<name>,
+        check:<script> [args] or review, comma-separated.
+        """
+        good = "test:crates/a/tests/x.rs::restart_keeps, lint:crates/gui/clippy.toml::Notification, " \
+               "check:scripts/check-x.py --strict, review"
+        parsed = sf.parse_spec("X.md", spec("T", {"R-AAAA1": "one"}, enforced=good), "internals")
+        self.assertEqual(parsed.errors, [])
+        self.assertEqual(len(parsed.rules["R-AAAA1"].enforced_by), 4)
+        bad = sf.parse_spec("X.md", spec("T", {"R-AAAA1": "one"}, enforced="tests:foo"), "internals")
+        self.assertTrue(any("enforced_by value `tests:foo`" in e for e in bad.errors), bad.errors)
+        missing = "# T\n\n## Summary\n\n- R-AAAA1: one\n\n## Rules\n\n### R-AAAA1: a\n\nx\n"
+        self.assertTrue(any("exactly one `enforced_by:`" in e for e in sf.parse_spec("X.md", missing, "x").errors))
+        twice = missing + "\nenforced_by: review\n\nenforced_by: review\n"
+        self.assertTrue(any("has 2" in e for e in sf.parse_spec("X.md", twice, "x").errors))
+        joined = missing + "more text\nenforced_by: review\n"
+        self.assertTrue(
+            any("has 0" in e for e in sf.parse_spec("X.md", joined, "x").errors),
+            "enforced_by joined into a prose paragraph must not count; dprint would have merged it",
+        )
+
+    def test_a_comma_in_check_arguments_stays_in_the_arguments(self):
+        """`check:<script> [args]` invites arbitrary arguments, and splitting at every comma turned
+        `check:scripts/x.py --only a,b` into a check plus a bogus value `b` that failed the grammar.
+
+        Spec: a comma separates values only where the text after it reads as a value (`<kind>:` or `review`); a
+        comma inside check arguments stays there; a misspelled kind after a comma is still its own, rejected value
+        rather than an argument of the check before it.
+        """
+        parsed = sf.parse_spec(
+            "X.md", spec("T", {"R-AAAA1": "one"}, enforced="check:scripts/x.py --only a,b, test:t.rs::n,review"),
+            "internals")
+        self.assertEqual(parsed.errors, [])
+        self.assertEqual(parsed.rules["R-AAAA1"].enforced_by,
+                         ["check:scripts/x.py --only a,b", "test:t.rs::n", "review"])
+        typo = sf.parse_spec("X.md", spec("T", {"R-AAAA1": "one"}, enforced="check:x.py --all, tests:foo"),
+                             "internals")
+        self.assertEqual(typo.rules["R-AAAA1"].enforced_by, ["check:x.py --all", "tests:foo"])
+        self.assertTrue(any("enforced_by value `tests:foo`" in e for e in typo.errors), typo.errors)
+
+    def test_a_file_with_no_rules_yet(self):
+        """A new module starts empty; `No rules yet.` is its valid form, and only without a Rules section."""
+        self.assertEqual(sf.parse_spec("X.md", spec("T"), "internals").errors, [])
+        with_rules_section = spec("T") + "\n## Rules\n"
+        errors = sf.parse_spec("X.md", with_rules_section, "internals").errors
+        self.assertTrue(any("`No rules yet.` but the file has a `## Rules` section" in e for e in errors), errors)
+        empty = "# T\n\n## Summary\n\n"
+        self.assertTrue(any("lists no rules" in e for e in sf.parse_spec("X.md", empty, "internals").errors))
+
+    def test_malformed_ids_and_headings_are_reported(self):
+        """IDs are Crockford base32 (no I, L, O, U); every `###` under Rules is a rule; only Summary and Rules exist."""
+        text = "# T\n\n## Summary\n\n- R-AAAAI: bad id\n\n## Rules\n\n### Notes\n\n## Extra\n"
+        errors = sf.parse_spec("X.md", text, "internals").errors
+        self.assertTrue(any("does not start with a rule ID" in e for e in errors), errors)
+        self.assertTrue(any("`### Notes` under `## Rules` is not" in e for e in errors), errors)
+        self.assertTrue(any("unexpected heading `## Extra`" in e for e in errors), errors)
+
+    def test_headings_and_fields_inside_code_blocks_do_not_count(self):
+        """A detail may quote Markdown in a code block; its headings and `enforced_by:` lines are not structure."""
+        detail = "```\n### R-AAAA9: not a rule\nenforced_by: review\n## Not a section\n```"
+        parsed = sf.parse_spec("X.md", spec("T", {"R-AAAA1": "one"}, details={"R-AAAA1": detail}), "internals")
+        self.assertEqual(parsed.errors, [])
+        self.assertEqual(parsed.rules["R-AAAA1"].enforced_by, ["review"])
+
+    def test_bold_group_labels_in_the_summary(self):
+        """Long summaries are grouped for the reader; a label is structure, not a rule, but it is still read.
+
+        Spec: a line that is only bold text in `## Summary` is a group label: no parity error, no rule,
+        and its bytes count in the summary. Bold text that is not a whole line is still stray text.
+        """
+        text = ("# T\n\n## Summary\n\n**Session list**\n\n- R-AAAA1: one\n\n**Restart**\n\n- R-AAAA2: two\n\n"
+                "## Rules\n\n### R-AAAA1: a\n\nenforced_by: review\n\n### R-AAAA2: b\n\nenforced_by: review\n")
+        parsed = sf.parse_spec("X.md", text, "internals")
+        self.assertEqual(parsed.errors, [])
+        self.assertEqual(sorted(parsed.rules), ["R-AAAA1", "R-AAAA2"])
+        summary = "## Summary\n\n**Session list**\n\n- R-AAAA1: one\n\n**Restart**\n\n- R-AAAA2: two\n\n"
+        self.assertEqual(parsed.summary_bytes, len(summary.encode()))
+        stray = sf.parse_spec("X.md", text.replace("**Restart**", "**Restart** and more"), "internals")
+        self.assertTrue(any("unexpected text in `## Summary`" in e for e in stray.errors), stray.errors)
+
+    def test_a_detail_section_may_be_only_its_fields(self):
+        """A rule fully said by its summary line needs no detail prose, only how it is enforced.
+
+        Spec: a detail section holding only `enforced_by:`, optionally with `Why:` and `open-question:`, parses
+        without errors.
+        """
+        text = ("# T\n\n## Summary\n\n- R-AAAA1: one\n- R-AAAA2: two\n\n## Rules\n\n"
+                "### R-AAAA1: a\n\nenforced_by: review\n\n"
+                "### R-AAAA2: b\n\nWhy: users lose work otherwise.\n\nenforced_by: review\n\n"
+                "open-question: all hosts?\n")
+        parsed = sf.parse_spec("X.md", text, "internals")
+        self.assertEqual(parsed.errors, [])
+        self.assertEqual(parsed.rules["R-AAAA1"].enforced_by, ["review"])
+        self.assertEqual(parsed.rules["R-AAAA2"].open_questions, ["all hosts?"])
+
+    def test_an_empty_summary_line_is_an_error(self):
+        """The summary line is what agents read; a bullet with only an ID hides its rule from the must-read tier."""
+        text = "# T\n\n## Summary\n\n- R-AAAA1:\n\n## Rules\n\n### R-AAAA1: a\n\nx\n\nenforced_by: review\n"
+        errors = sf.parse_spec("X.md", text, "internals").errors
+        self.assertEqual(errors, ["X.md:5: R-AAAA1 has an empty summary line"])
+
+    def test_an_index_counts_only_its_intro_as_must_read(self):
+        """The manifest in CONTRACT/index.md is routing data; only the intro after it counts, as for CONTRACT.md.
+
+        Without this, a parts-directory module with a long claim list would cost every dependent its whole manifest.
+        """
+        manifest = 'summary = "x"\n' + "".join(
+            f'\n[[owns]]\npath = "a/f{i}.rs"\ntag = "move"\nreason = "later"\n' for i in range(50))
+        body = "\n# Store\n\nHow to read the parts.\n"
+        index = sf.parse_spec("m/CONTRACT/index.md", f"+++\n{manifest}+++\n{body}", "index")
+        self.assertEqual(index.errors, [])
+        self.assertEqual((index.bytes, index.summary_bytes), (len(body.encode()), len(body.encode())))
+
+    def test_open_question_and_index_files(self):
+        """`open-question:` marks a rule in doubt; CONTRACT/index.md holds a manifest and intro but never rules."""
+        detail = "x\n\nopen-question: does restart keep the model?"
+        parsed = sf.parse_spec("X.md", spec("T", {"R-AAAA1": "one"}, details={"R-AAAA1": detail}), "internals")
+        self.assertEqual(parsed.rules["R-AAAA1"].open_questions, ["does restart keep the model?"])
+        index = sf.parse_spec("CONTRACT/index.md", spec("T", {"R-AAAA1": "one"}, 'summary = "x"'), "index")
+        self.assertTrue(any("holds the manifest and an intro only" in e for e in index.errors), index.errors)
+
+    def test_every_open_question_of_a_rule_is_kept(self):
+        """An open question makes its disputed part of a rule non-authoritative for the compliance review; a second
+        `open-question:` paragraph used to replace the first, so one disputed point silently read as settled.
+
+        Spec: `open-question:` may repeat; each paragraph is kept in file order, parses without error, and `check
+        --list-open-questions` lists each one on its own line.
+        """
+        detail = "x\n\nopen-question: does restart keep the model?\n\nopen-question: and on remote hosts?"
+        files = base_files()
+        files["crates/helm/INTERNALS.md"] = spec("HI", {"R-8HE1M": "x"}, details={"R-8HE1M": detail})
+        mapping = mapping_of(files)
+        rule = mapping.specs["crates/helm/INTERNALS.md"].rules["R-8HE1M"]
+        self.assertEqual(rule.open_questions, ["does restart keep the model?", "and on remote hosts?"])
+        result = sf.run_checks(mapping)
+        self.assertEqual(result.errors, [])
+        self.assertEqual(result.open_questions, [
+            "crates/helm/INTERNALS.md: R-8HE1M: and on remote hosts?",
+            "crates/helm/INTERNALS.md: R-8HE1M: does restart keep the model?",
+        ])
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Instructions by path
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+class InstructionsParserTest(unittest.TestCase):
+    """Process routing comes from AGENTS.md at run time, so the parser must read the real list's shapes correctly."""
+
+    def test_real_section(self):
+        """Against the verbatim root section: every bullet parses, with its exclusion, any-test prose and notes.
+
+        Spec: split at the last ": `"; "except" parentheticals exclude; other parentheticals are notes; "any test"
+        matches test paths; a token ending in `/` is a prefix, anything else exact.
+        """
+        entries, errors = sf.parse_instructions("# A\n\n" + REAL_AGENTS_SECTION)
+        self.assertEqual(errors, [])
+        self.assertEqual(len(entries), 12)
+
+        def files_for(path):
+            return [e.file for e in entries if e.match(path)]
+
+        self.assertEqual(files_for("releasing/notes.md"), ["releasing/AGENTS.md"])
+        self.assertEqual(files_for("releasing/changelog.d/fix.md"), [])
+        self.assertEqual(files_for("Cargo.toml"), ["releasing/AGENTS.md"])
+        self.assertEqual(files_for("crates/x/Cargo.toml"), [], "a token without / matches exactly, never a suffix")
+        self.assertEqual(files_for("crates/terminal-host/src/lib.rs"), ["crates/terminal-host/SPEC.md"])
+        self.assertEqual(files_for("crates/helm/tests/e2e.rs"), [".agents/validation.md"])
+        self.assertEqual(files_for("crates/helm/src/store_tests.rs"), [".agents/validation.md"])
+        self.assertEqual(files_for("scripts/readme-video.sh"), [".agents/docs-media.md", ".agents/validation.md"])
+        self.assertEqual(files_for("crates/helm/src/lib.rs"), [])
+        release = next(e for e in entries if e.file == "releasing/AGENTS.md")
+        self.assertEqual(release.match("Cargo.toml"), "the version in Cargo.toml")
+        self.assertEqual(release.match("packaging/farhelm-desktop/dist.toml"),
+                         "the version in packaging/farhelm-desktop/dist.toml")
+        self.assertEqual(release.match("dist-workspace.toml"), "dist-workspace.toml")
+
+    def test_any_test_covers_the_repositorys_test_naming_conventions(self):
+        """Every kind of test the repository has gets the validation instructions, not just Rust and scripts/.
+
+        Spec: Rust tests/ dirs and *tests.rs modules, Python test_*.py and test-*.py anywhere, JS *.test.{js,mjs,ts},
+        files under a *-tests/ directory; ordinary source that merely contains "test" in its name does not count.
+        """
+        tests = [
+            "crates/helm/tests/e2e.rs", "crates/helm/src/store_tests.rs", "crates/helm/src/x/tests.rs",
+            "deflake/test-deflake.py", "releasing/mac-vm-test/test_guest.py", "scripts/test_hunt.py",
+            "crates/farhelm-supervisor/asset-js-tests/omp-conversation.test.mjs", "website/src/a.test.ts",
+        ]
+        for path in tests:
+            self.assertTrue(sf.is_test_path(path), path)
+        for path in ("crates/helm/src/testing.rs", "crates/helm/src/latest.py", "docs/testing.md", "attest.py"):
+            self.assertFalse(sf.is_test_path(path), path)
+
+    def test_synthetic_section_stops_at_the_next_heading(self):
+        """Bullets after the section's end are not instructions, and a note parenthetical's tokens are not patterns."""
+        entries, errors = sf.parse_instructions(SYNTHETIC_AGENTS)
+        self.assertEqual(errors, [])
+        self.assertEqual([e.file for e in entries], ["plans/AGENTS.md", "releasing/AGENTS.md", ".agents/validation.md"])
+        self.assertIsNone(next(e for e in entries if e.file == "releasing/AGENTS.md").match("generated"))
+
+    def test_missing_or_empty_section_is_an_error(self):
+        """Check 11: if the section disappears or stops parsing, process routing would go silent."""
+        self.assertEqual(sf.parse_instructions("# A\n")[1], ["AGENTS.md has no `## Instructions by path` section"])
+        self.assertEqual(sf.parse_instructions("## Instructions by path\n\nprose\n")[1],
+                         ["`## Instructions by path` in AGENTS.md yields no entries"])
+
+    def test_each_bullet_that_yields_no_entry_is_an_error(self):
+        """Only an entirely unparseable section used to fail check 11. One bullet rewritten out of shape (``- `lore/`:
+        read lore/AGENTS.md first.``) was skipped without a word while the others still parsed, and every path under
+        `lore/` silently lost its process file.
+
+        Spec: each bullet that yields no entry is one error naming its AGENTS.md line and why: no ``: ` `` before a
+        backticked file, no backticked file after it, or no path outside parentheses and no "any test"; the bullets
+        around it still parse; `check` fails with that error, and resolution warns that process routing may be
+        incomplete without failing.
+        """
+        broken = SYNTHETIC_AGENTS.replace(
+            "- `scripts/`, any test: `.agents/validation.md`.",
+            "- `lore/`: read lore/AGENTS.md first.\n- (notes only `x/`): `notes.md`.\n"
+            "- `scripts/`, any test: `.agents/validation.md`.",
+        )
+        self.assertNotEqual(broken, SYNTHETIC_AGENTS, "premise: the bullets were inserted")
+        entries, errors = sf.parse_instructions(broken)
+        self.assertEqual([e.file for e in entries], ["plans/AGENTS.md", "releasing/AGENTS.md", ".agents/validation.md"])
+        self.assertEqual(len(errors), 2, errors)
+        self.assertTrue(
+            errors[0].startswith("AGENTS.md:10: an `## Instructions by path` bullet yields no entry (no ': `'"),
+            errors[0])
+        self.assertIn("`lore/`: read lore/AGENTS.md first.", errors[0])
+        self.assertTrue(errors[1].startswith("AGENTS.md:11: "), errors[1])
+        self.assertIn("no backticked path outside parentheses", errors[1])
+        no_target = sf.parse_instructions("## Instructions by path\n\n- `a/`: `` and prose\n")[1]
+        self.assertEqual(len(no_target), 1, no_target)
+        files = base_files()
+        files["AGENTS.md"] = broken
+        mapping = mapping_of(files)
+        self.assertEqual(sf.run_checks(mapping).errors, errors)
+        routed = sf.resolve(mapping, ["lore/2026-01-01-decision.md"])
+        self.assertEqual(routed.errors, [])
+        self.assertEqual(routed.warnings, [f"process routing may be incomplete: {e}" for e in errors])
+
+    def test_the_live_agents_md_parses_bullet_by_bullet(self):
+        """The fixtures above are copies; this holds the parser to the AGENTS.md agents read today, so an edit there
+        that drifts out of the parsed shape fails the self-test as well as `check`.
+
+        Spec: the root AGENTS.md next to this script (read only) has the section, and every bullet in it yields an
+        entry. Skipped when the file is absent, as in a scratch copy of the two tool files.
+        """
+        agents = SCRIPT.resolve().parents[1] / "AGENTS.md"
+        if not agents.is_file():
+            self.skipTest(f"no AGENTS.md at {agents}")
+        entries, errors = sf.parse_instructions(agents.read_text())
+        self.assertEqual(errors, [])
+        self.assertGreater(len(entries), 0)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Ownership
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+class OwnershipTest(unittest.TestCase):
+    """Ownership decides every module listed, so each rule and its precedence is pinned here."""
+
+    def setUp(self):
+        self.mapping = mapping_of(base_files())
+
+    def owners(self, path):
+        return sf.owners_of(self.mapping, path)
+
+    def test_nearest_ancestor_module_by_default(self):
+        """Without a claim a path belongs to its nearest ancestor module; a planned path works the same way."""
+        self.assertEqual(self.owners("crates/helm/src/lib.rs").owners, ["crates/helm"])
+        self.assertEqual(self.owners("crates/helm/store/new_file.rs").owners, ["crates/helm/store"])
+        self.assertEqual(self.owners("README.md").owners, ["."])
+        self.assertEqual(self.owners("crates/helm").owners, ["crates/helm"], "a module directory owns itself")
+
+    def test_an_exact_claim_overrides_the_directory(self):
+        """A claimed file belongs to the claimer, not to the module whose directory it sits in."""
+        ownership = self.owners("crates/helm/src/ntfy.rs")
+        self.assertEqual(ownership.owners, ["crates/ntfy"])
+        self.assertTrue(ownership.claimed)
+
+    def test_unclaimed_files_in_mixed_directories_are_errors(self):
+        """In a mixed directory falling back to the directory's module is the drift `mixed` exists to stop.
+
+        Spec: an unclaimed existing file and a planned one are both errors; a claimed file is fine.
+        """
+        files = base_files()
+        files["crates/gui/src/stray.rs"] = "// unclaimed\n"
+        mapping = mapping_of(files)
+        for path in ("crates/gui/src/stray.rs", "crates/gui/src/planned.rs"):
+            ownership = sf.owners_of(mapping, path)
+            self.assertEqual(ownership.owners, [])
+            self.assertIn("new file in mixed directory crates/gui/src must be claimed", ownership.error)
+        self.assertEqual(sf.owners_of(mapping, "crates/gui/src/main.rs").owners, ["crates/gui"])
+        self.assertIn(
+            "crates/gui/src/stray.rs: file in mixed directory crates/gui/src", "\n".join(sf.run_checks(mapping).errors)
+        )
+
+    def test_claims_name_exact_files_only(self):
+        """Claims are exact on purpose: a directory or pattern would claim files nobody has looked at yet.
+
+        Spec: an `[[owns]]` path ending in `/` or holding a glob is a check error, of either
+        tag, and claims nothing: a file under it keeps its directory owner. A Rust `X.rs` beside a module directory
+        `X/` gets no special treatment; in a mixed directory it needs an exact claim like any other file.
+        """
+        files = base_files()
+        files["crates/helm/tests/fixtures/a.json"] = "{}\n"
+        files["crates/proto/CONTRACT.md"] = files["crates/proto/CONTRACT.md"].replace(
+            'summary = "Wire."',
+            'summary = "Wire."\n\n[[owns]]\npath = "crates/helm/tests/fixtures/"\ntag = "permanent"\n'
+            'reason = "golden frames"\n\n[[owns]]\npath = "crates/helm/src/*.rs"\ntag = "move"\nreason = "x"\n',
+        )
+        mapping = mapping_of(files)
+        errors = "\n".join(sf.run_checks(mapping).errors)
+        self.assertIn("[[owns]] path crates/helm/tests/fixtures/ is a pattern or directory; claims name exact files",
+                      errors)
+        self.assertIn("[[owns]] path crates/helm/src/*.rs is a pattern or directory", errors)
+        self.assertEqual(sf.owners_of(mapping, "crates/helm/tests/fixtures/a.json").owners, ["crates/helm"])
+        self.assertEqual(sf.owners_of(mapping, "crates/helm/src/lib.rs").owners, ["crates/helm"])
+
+        sibling = base_files()
+        sibling["crates/gui/src/focus/CONTRACT.md"] = spec("Focus", None, 'summary = "Focus."')
+        mapping = mapping_of(sibling)
+        self.assertIn("mixed directory crates/gui/src", sf.owners_of(mapping, "crates/gui/src/focus.rs").error)
+        self.assertIn("crates/gui/src/focus.rs: file in mixed directory", "\n".join(sf.run_checks(mapping).errors))
+
+    def test_shared_claims_are_valid_only_when_mutual(self):
+        """One owner per file, unless the claimers declared the sharing on both sides (a file waiting to be split)."""
+        files = base_files()
+        claim = '\n\n[[owns]]\npath = "crates/helm/src/ntfy.rs"\ntag = "move"\nreason = "split later"\n'
+        files["crates/gui/CONTRACT.md"] = files["crates/gui/CONTRACT.md"].replace(
+            'reason = "stays in crates/gui/src"', 'reason = "stays in crates/gui/src"' + claim.rstrip("\n")
+            + '\nshared_with = ["crates/ntfy"]')
+        one_sided = mapping_of(files)
+        ownership = sf.owners_of(one_sided, "crates/helm/src/ntfy.rs")
+        self.assertEqual(sorted(ownership.owners), ["crates/gui", "crates/ntfy"])
+        self.assertIn("crates/ntfy does not list crates/gui in shared_with", ownership.error)
+        files["crates/ntfy/CONTRACT.md"] = files["crates/ntfy/CONTRACT.md"].replace(
+            'reason = "moves to crates/ntfy later"',
+            'reason = "moves to crates/ntfy later"\nshared_with = ["crates/gui"]',
+        )
+        mutual = mapping_of(files)
+        self.assertIsNone(sf.owners_of(mutual, "crates/helm/src/ntfy.rs").error)
+        self.assertEqual(sf.run_checks(mutual).errors, [])
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Resolution
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+class ResolutionTest(unittest.TestCase):
+    """The reading list: order, tiers, de-duplication and every source of entries in the numbered steps of the module
+    docstring."""
+
+    def setUp(self):
+        self.mapping = mapping_of(base_files())
+
+    def resolve(self, *paths, lines=None):
+        return sf.finish(self.mapping, sf.resolve(self.mapping, list(paths), lines))
+
+    def test_order_and_tiers_for_a_module_file(self):
+        """The canonical case: root files in full, then the owner, its dependency's CONTRACT only, parts and shared.
+
+        Spec: steps 1, 3, 4 and 5 in that order; the root CONTRACT index is never listed; a dependency's INTERNALS
+        never is either.
+        """
+        result = self.resolve("crates/helm/src/lib.rs")
+        self.assertEqual(result.errors, [])
+        self.assertEqual(paths_of(result, sf.FULL), ["INTERNALS.md", "CONTRACT/global.md"])
+        self.assertEqual(paths_of(result, sf.SUMMARY), [
+            "crates/helm/CONTRACT.md", "crates/helm/INTERNALS.md", "crates/proto/CONTRACT.md",
+            "CONTRACT/sessions.md", "SHARED/bundle.md",
+        ])
+        self.assertNotIn("crates/proto/INTERNALS.md", paths_of(result))
+        self.assertNotIn("CONTRACT/index.md", paths_of(result))
+        self.assertEqual(entry(result, "crates/proto/CONTRACT.md").reason, "dependency of crates/helm")
+
+    def test_ancestors_without_the_root_contract(self):
+        """Working on internals means honoring the public contracts above; the root CONTRACT is the whole product."""
+        result = self.resolve("crates/helm/store/db.rs")
+        listed = paths_of(result, sf.SUMMARY)
+        self.assertEqual(listed[:4], [
+            "crates/helm/INTERNALS.md", "crates/helm/CONTRACT.md", "crates/helm/store/CONTRACT.md",
+            "crates/helm/store/INTERNALS.md",
+        ])
+        self.assertEqual(entry(result, "crates/helm/INTERNALS.md").reason, "ancestor of crates/helm/store")
+        self.assertFalse([p for p in paths_of(result) if p.startswith("CONTRACT/") and p != "CONTRACT/global.md"])
+
+    def test_each_file_is_listed_once_with_its_first_reason(self):
+        """Two paths sharing modules must not double-count sizes; the first (most specific step) listing wins."""
+        result = self.resolve("crates/helm/src/lib.rs", "crates/helm/store/db.rs")
+        listed = paths_of(result)
+        self.assertEqual(len(listed), len(set(listed)))
+        self.assertEqual(entry(result, "crates/helm/CONTRACT.md").reason, "owner")
+
+    def test_an_owner_is_labelled_owner_even_when_another_owner_depends_on_it(self):
+        """An owner's rules bind the change directly; calling them a dependency's contract understates that.
+
+        Spec: a module that is both an owner and a dependency (or ancestor) of another owner is listed
+        with reason "owner"; the other reasons stay available as `also` (JSON `also_reasons`).
+        """
+        result = self.resolve("crates/helm/src/lib.rs", "crates/proto/src/lib.rs")
+        proto = entry(result, "crates/proto/CONTRACT.md")
+        self.assertEqual(proto.reason, "owner")
+        # The proto path also fires the wire-format trigger, which opens the same CONTRACT: a second alternate.
+        self.assertEqual(proto.also[0], "dependency of crates/helm")
+        self.assertTrue(proto.also[1].startswith("trigger wire-format"), proto.also)
+        json_entry = sf.resolution_json(result)["entries"][paths_of(result).index("crates/proto/CONTRACT.md")]
+        self.assertEqual(json_entry["also_reasons"], proto.also)
+        nested = self.resolve("crates/helm/store/db.rs", "crates/helm/src/lib.rs")
+        self.assertEqual(entry(nested, "crates/helm/CONTRACT.md").reason, "owner")
+        self.assertEqual(entry(nested, "crates/helm/CONTRACT.md").also, ["ancestor of crates/helm/store"])
+
+    def test_triggers_fire_by_path_and_by_diff_content(self):
+        """Concerns like wire formats cut across modules; triggers route them by path or by changed text.
+
+        Spec: a path pattern with ** fires on a matching input; a content regex fires only in diff mode, on a
+        changed line; the trigger's name and question are the reason.
+        """
+        by_path = self.resolve("crates/proto/src/frame/codec.rs")
+        self.assertIn("CONTRACT/sessions.md", paths_of(by_path))
+        self.assertTrue(entry(by_path, "CONTRACT/sessions.md").reason.startswith("trigger wire-format: Does this"))
+        without_diff = self.resolve("crates/gui/src/main.rs")
+        self.assertNotIn("crates/proto/CONTRACT.md", paths_of(without_diff))
+        with_diff = self.resolve("crates/gui/src/main.rs", lines=["#[derive(Debug, Serialize)]"])
+        self.assertEqual(entry(with_diff, "crates/proto/CONTRACT.md").reason.split(":")[0], "trigger wire-format")
+        unrelated = self.resolve("crates/gui/src/main.rs", lines=["let x = 1;"])
+        self.assertNotIn("crates/proto/CONTRACT.md", paths_of(unrelated))
+
+    def test_glob_segments(self):
+        """`*` stays within a segment and `**` crosses them; fnmatch's `*` would cross `/` and over-fire."""
+        self.assertTrue(sf.glob_regex("crates/*/src/**").match("crates/a/src/x/y.rs"))
+        self.assertFalse(sf.glob_regex("crates/*.rs").match("crates/a/b.rs"))
+        self.assertTrue(sf.glob_regex("**/Cargo.toml").match("Cargo.toml"))
+
+    def test_blast_radius_of_a_changed_contract_part_and_shared_contract(self):
+        """A changed promise must reach everyone relying on it: dependents, implementers, docs pages, participants."""
+        contract = self.resolve("crates/proto/CONTRACT.md")
+        self.assertEqual(entry(contract, "crates/helm/CONTRACT.md").reason, "depends on changed crates/proto")
+        self.assertNotIn("crates/helm/INTERNALS.md", paths_of(contract))
+        part = self.resolve("CONTRACT/sessions.md")
+        self.assertEqual(entry(part, "crates/helm/CONTRACT.md").reason, "implements changed part sessions")
+        self.assertEqual(entry(part, "website/docs/sessions.mdx").tier, sf.DOCS)
+        shared = self.resolve("SHARED/bundle.md")
+        self.assertEqual(entry(shared, "crates/gui/CONTRACT.md").reason, "participant of changed SHARED/bundle.md")
+        self.assertIn("crates/helm/CONTRACT.md", paths_of(shared))
+
+    def test_a_changed_part_or_shared_contract_is_on_its_own_list(self):
+        """The contract being changed must be read and counted, though no owner's listing would include it.
+
+        Spec: a changed root part or SHARED file is listed itself (summary tier, reason "changed") ahead of the
+        modules it affects; the root CONTRACT as a whole still is not.
+        """
+        part = self.resolve("CONTRACT/sessions.md")
+        self.assertEqual(entry(part, "CONTRACT/sessions.md").reason, "changed")
+        self.assertEqual(entry(part, "CONTRACT/sessions.md").tier, sf.SUMMARY)
+        self.assertNotIn("CONTRACT/alerts.md", paths_of(part))
+        shared = self.resolve("SHARED/bundle.md")
+        self.assertEqual(entry(shared, "SHARED/bundle.md").reason, "changed")
+        self.assertGreater(shared.must_read_bytes(), sum(e.bytes for e in shared.entries if e.tier == sf.FULL))
+
+    def test_module_mode_legacy_specs_bind_the_module_and_everything_below_it(self):
+        """A binding legacy spec reaches child modules too, and the table, not a hardcoded name, decides it."""
+        files = base_files()
+        files["crates/terminal-host/wire/CONTRACT.md"] = spec("Wire", None, 'summary = "Host wire."')
+        files["crates/terminal-host/wire/INTERNALS.md"] = spec("Wire internals")
+        mapping = mapping_of(files)
+        child = sf.resolve(mapping, ["crates/terminal-host/wire/frame.rs"])
+        self.assertEqual(child.owners, ["crates/terminal-host/wire"])
+        self.assertIn("crates/terminal-host/SPEC.md", paths_of(child, sf.LEGACY))
+        files["crates/proto/SPEC.md"] = "# Proto legacy spec\n"
+        table = dict(sf.NESTED_LEGACY_SPECS, **{"crates/proto/SPEC.md": ("crates/proto", "module")})
+        with mock.patch.object(sf, "NESTED_LEGACY_SPECS", table):
+            proto = sf.resolve(mapping_of(files), ["crates/proto/src/lib.rs"])
+        self.assertIn("crates/proto/SPEC.md", paths_of(proto, sf.LEGACY))
+
+    def test_a_legacy_spec_follows_its_module_in_for_any_reason(self):
+        """The terminal host's spec binds whenever its module's contract is read, not only when it owns the path.
+
+        Spec: if any spec file of the module at crates/terminal-host or below is listed, for whatever
+        reason, its SPEC.md is listed in full in the legacy tier with that reason; otherwise it is not listed.
+        """
+        files = base_files()
+        files["CONTRACT/index.md"] = files["CONTRACT/index.md"].replace(
+            'open = ["crates/proto", "sessions"]', 'open = ["crates/proto", "sessions", "crates/terminal-host"]')
+        mapping = mapping_of(files)
+        by_trigger = sf.resolve(mapping, ["crates/proto/src/codec.rs"])
+        self.assertIn("crates/terminal-host/CONTRACT.md", paths_of(by_trigger, sf.SUMMARY), "premise")
+        legacy = entry(by_trigger, "crates/terminal-host/SPEC.md")
+        self.assertEqual(legacy.tier, sf.LEGACY)
+        self.assertTrue(legacy.reason.startswith("trigger wire-format: Does this change"), legacy.reason)
+
+        files = base_files()
+        files["crates/helm/CONTRACT.md"] = files["crates/helm/CONTRACT.md"].replace(
+            'depends = ["crates/proto"]', 'depends = ["crates/proto", "crates/terminal-host"]')
+        mapping = mapping_of(files)
+        self.assertEqual(sf.run_checks(mapping).errors, [], "premise: the dependency is visible")
+        by_dependency = sf.resolve(mapping, ["crates/helm/src/lib.rs"])
+        legacy = entry(by_dependency, "crates/terminal-host/SPEC.md")
+        self.assertEqual(legacy.tier, sf.LEGACY)
+        self.assertTrue(legacy.reason.startswith("dependency of crates/helm (nested legacy spec"), legacy.reason)
+        self.assertNotIn("crates/terminal-host/INTERNALS.md", paths_of(by_dependency))
+
+        unrelated = sf.resolve(mapping_of(base_files()), ["crates/gui/src/main.rs"])
+        self.assertNotIn("crates/terminal-host/SPEC.md", paths_of(unrelated))
+
+        # The real AGENTS.md routes crates/terminal-host/ paths to the same file as a process instruction; the
+        # binding must-read listing replaces that, so the file is listed once and counted in the legacy total. The
+        # process reason it replaces used to vanish; every reason a file was listed for stays visible as `also`.
+        files = base_files()
+        files["AGENTS.md"] = "# Agents\n\n" + REAL_AGENTS_SECTION
+        owned = sf.resolve(mapping_of(files), ["crates/terminal-host/src/lib.rs"])
+        legacy = entry(owned, "crates/terminal-host/SPEC.md")
+        self.assertEqual(legacy.tier, sf.LEGACY)
+        self.assertEqual(paths_of(owned).count("crates/terminal-host/SPEC.md"), 1)
+        self.assertTrue(legacy.reason.startswith("owner (nested legacy spec"), legacy.reason)
+        self.assertEqual(legacy.also, ["process instructions for crates/terminal-host/"])
+
+    def test_missing_declared_targets_are_warned_about(self):
+        """A listing that silently skips unwritten parts and modules looks complete; resolution must say it is not.
+
+        Spec: for every owner, each `implements` part and `depends`/`wire_depends` module that does not
+        exist, and each fired trigger `open` target that does not exist, is one warning naming the declaring module
+        and its manifest, deduplicated across paths; there are no errors for them. `--part` warns the same way for
+        the part's implementers.
+        """
+        files = base_files()
+        files["crates/helm/CONTRACT.md"] = files["crates/helm/CONTRACT.md"].replace(
+            'depends = ["crates/proto"]', 'depends = ["crates/proto", "crates/ghost"]\nwire_depends = ["crates/far"]'
+        ).replace('implements = ["sessions"]', 'implements = ["sessions", "restart"]')
+        files["CONTRACT/index.md"] = files["CONTRACT/index.md"].replace(
+            'open = ["crates/proto", "sessions"]', 'open = ["crates/proto", "sessions", "wire-format-part"]')
+        mapping = mapping_of(files)
+        result = sf.resolve(mapping, ["crates/helm/src/lib.rs", "crates/helm/src/ntfy2.rs", "crates/proto/src/a.rs"])
+        self.assertEqual(result.errors, [])
+        self.assertEqual(result.warnings, [
+            "root (CONTRACT/index.md) trigger wire-format opens 'wire-format-part', which is no module, part or spec "
+            "file; nothing is listed for it",
+            "crates/helm (crates/helm/CONTRACT.md) implements part 'restart', which does not exist; its rules are not "
+            "listed",
+            "crates/helm (crates/helm/CONTRACT.md) depends names crates/ghost, which is not a module; its CONTRACT is "
+            "not listed",
+            "crates/helm (crates/helm/CONTRACT.md) wire_depends names crates/far, which is not a module; its CONTRACT "
+            "is not listed",
+        ])
+        part = sf.resolve_part(mapping, "sessions")
+        self.assertEqual(len(part.warnings), 3)
+        self.assertTrue(all(w.startswith("crates/helm (") for w in part.warnings), part.warnings)
+        clean = sf.resolve(mapping_of(base_files()), ["crates/helm/src/lib.rs"])
+        self.assertEqual(clean.warnings, [])
+        # The root's own declarations are named "root", not a bare ".", which reads like a stray character.
+        files = base_files()
+        files["CONTRACT/index.md"] = files["CONTRACT/index.md"].replace(
+            'summary = "Farhelm."', 'summary = "Farhelm."\nimplements = ["nope"]')
+        root = sf.resolve(mapping_of(files), ["README.md"])
+        self.assertEqual(root.owners, ["."])
+        self.assertEqual(root.warnings, [
+            "root (CONTRACT/index.md) implements part 'nope', which does not exist; its rules are not listed"])
+
+    def test_a_docs_page_routes_to_the_parts_it_documents(self):
+        """Editing a docs page must be checked against the promises it describes, not only the website's rules.
+
+        Spec: an input that is a mapped page, or lies under a mapped page directory (planned pages
+        included), lists each mapped root part at summary level with reason "docs page documents this part".
+        """
+        page = self.resolve("website/docs/sessions.mdx")
+        self.assertEqual(page.owners, ["website"])
+        self.assertEqual(entry(page, "CONTRACT/sessions.md").reason, "docs page documents this part")
+        self.assertEqual(entry(page, "CONTRACT/sessions.md").tier, sf.SUMMARY)
+        files = base_files()
+        files["website/CONTRACT.md"] = files["website/CONTRACT.md"].replace(
+            'parts = ["sessions"]\n',
+            'parts = ["sessions"]\n\n[[docs]]\npage = "website/docs/alerts/"\nparts = ["alerts", "sessions"]\n',
+        )
+        files["website/docs/alerts/index.mdx"] = "# Alerts\n"
+        mapping = mapping_of(files)
+        self.assertEqual(sf.run_checks(mapping).errors, [], "premise: the directory mapping is valid")
+        under = sf.resolve(mapping, ["website/docs/alerts/quiet-hours.mdx"])
+        self.assertEqual([e.path for e in under.entries if e.reason == "docs page documents this part"],
+                         ["CONTRACT/alerts.md", "CONTRACT/sessions.md"])
+        unmapped = sf.resolve(mapping, ["website/docs/other.mdx", "website/docs/alerts-old.mdx"])
+        self.assertFalse([e for e in unmapped.entries if e.reason == "docs page documents this part"])
+
+    def test_process_instructions_and_nested_legacy_specs(self):
+        """Process files come from AGENTS.md and the legacy-spec table; terminal-host's spec is binding in full."""
+        result = self.resolve("scripts/tool.py", "crates/helm/tests/basic.rs", "deflake/run.py",
+                              "crates/terminal-host/src/lib.rs", "releasing/changelog.d/x.md")
+        self.assertEqual(paths_of(result, sf.PROCESS), [".agents/validation.md", "deflake/SPEC.md"])
+        self.assertEqual(entry(result, ".agents/validation.md").reason, "process instructions for scripts/")
+        self.assertEqual(entry(result, "deflake/SPEC.md").reason, "process spec for deflake/")
+        self.assertIn("crates/terminal-host/SPEC.md", paths_of(result, sf.LEGACY))
+        self.assertNotIn("releasing/AGENTS.md", paths_of(result), "the except-parenthetical excludes changelog.d")
+        tests_only = self.resolve("crates/helm/tests/basic.rs")
+        self.assertEqual(entry(tests_only, ".agents/validation.md").reason, "process instructions for any test")
+
+    def test_history_is_listed_separately_and_not_counted(self):
+        """History is for changing rules, not following them: its own section, outside the must-read total."""
+        result = self.resolve("crates/helm/src/lib.rs")
+        self.assertEqual(paths_of(result, sf.HISTORY), ["spec-lore/HISTORY.md", "spec-lore/crates/helm/HISTORY.md"])
+        counted = sum(e.must_read_bytes() for e in result.entries if e.tier == sf.HISTORY)
+        self.assertEqual(counted, 0)
+
+    def test_a_claimed_file_also_routes_to_its_physical_ancestors_internals(self):
+        """Code that lives in the helm follows the helm's internal rules even while another module owns it."""
+        result = self.resolve("crates/helm/src/ntfy.rs")
+        self.assertEqual(result.owners, ["crates/ntfy"])
+        self.assertEqual(result.claimed, ["crates/helm/src/ntfy.rs"])
+        self.assertEqual(entry(result, "crates/helm/INTERNALS.md").reason,
+                         "physical location of claimed crates/helm/src/ntfy.rs")
+        self.assertNotIn("crates/helm/CONTRACT.md", paths_of(result))
+
+    def test_invalid_paths_are_errors_but_the_rest_still_resolves(self):
+        """An unowned path fails the run without hiding what the other paths need."""
+        files = base_files()
+        mapping = mapping_of(files)
+        result = sf.resolve(mapping, ["crates/gui/src/new.rs", "crates/helm/src/lib.rs"])
+        self.assertEqual(len(result.errors), 1)
+        self.assertIn("crates/gui/src/new.rs", result.errors[0])
+        self.assertIn("crates/helm/CONTRACT.md", paths_of(result))
+
+    def test_tiers_count_summaries_and_the_threshold_names_the_culprit(self):
+        """The must-read total is what an agent must read; past the threshold the tool must say who is too big.
+
+        Spec: the full tier counts whole files, other spec files count only their Summary section; the warning names
+        the module contributing most and the fixed fallback.
+        """
+        result = self.resolve("crates/helm/src/lib.rs")
+        helm = entry(result, "crates/helm/CONTRACT.md")
+        self.assertLess(helm.summary_bytes, helm.bytes)
+        full = sum(e.bytes for e in result.entries if e.tier == sf.FULL)
+        summaries = sum(e.summary_bytes for e in result.entries if e.tier == sf.SUMMARY)
+        self.assertEqual(result.must_read_bytes(), full + summaries)
+        self.assertEqual(result.warnings, [])
+
+        files = base_files()
+        huge = "x" * (sf.MUST_READ_THRESHOLD_KB * sf.KB)
+        files["crates/proto/CONTRACT.md"] = spec("Proto", {"R-5PR0T": huge}, 'summary = "Wire."')
+        mapping = mapping_of(files)
+        result = sf.finish(mapping, sf.resolve(mapping, ["crates/helm/src/lib.rs"]))
+        self.assertEqual(len(result.warnings), 1)
+        self.assertIn("largest contributors: crates/helm (", result.warnings[0])
+        # The dependency is the oversized module; naming only its dependent would point at the wrong fix.
+        self.assertIn("largest files: crates/proto/CONTRACT.md (", result.warnings[0])
+        self.assertIn("module crates/proto)", result.warnings[0])
+        self.assertIn("1 dependencies", result.warnings[0])
+        self.assertIn("read the root files and the touched modules' own files in full, and the summaries of the "
+                      "product parts whose rules the touched files cite; search the rest by rule ID and by the "
+                      "change's concepts", result.warnings[0])
+
+    def test_an_index_file_is_not_listed_under_details(self):
+        """DETAILS lists rule sections to read on demand; a CONTRACT/index.md has none, so it must not appear there."""
+        files = base_files()
+        manifest = files.pop("crates/proto/CONTRACT.md").split("# Proto")
+        files["crates/proto/CONTRACT/index.md"] = manifest[0] + "# Proto\n\nIntro.\n"
+        files["crates/proto/CONTRACT/frames.md"] = spec("Frames", {"R-5PR0T": "Frames are length prefixed."})
+        mapping = mapping_of(files)
+        result = sf.resolve(mapping, ["crates/proto/src/lib.rs"])
+        self.assertIn("crates/proto/CONTRACT/index.md", paths_of(result, sf.SUMMARY), "premise: the index is listed")
+        out = io.StringIO()
+        sf.render(result, out)
+        details = out.getvalue().split("DETAILS:")[1].split("HISTORY:")[0]
+        self.assertIn("crates/proto/CONTRACT/frames.md", details)
+        self.assertNotIn("index.md", details)
+
+    def test_human_output_shape(self):
+        """The listing agents read: tier headings, sizes, details, history and the total line."""
+        out = io.StringIO()
+        sf.render(self.resolve("crates/helm/src/lib.rs"), out)
+        text = out.getvalue()
+        self.assertTrue(text.startswith("spec-for: 1 path -> modules crates/helm\n"), text)
+        for heading in ("MUST READ IN FULL", "MUST READ: SUMMARIES", "DETAILS:", "HISTORY:", "TOTAL MUST-READ SPECS",
+                        "applies to this total only", "TOTAL NESTED LEGACY SPECS", "TOTAL PROCESS", "TOTAL ALL-IN"):
+            self.assertIn(heading, text)
+        self.assertRegex(text, r"crates/helm/CONTRACT.md +owner +\d+\.\d KB of \d+\.\d KB")
+
+    def test_the_listing_shows_every_reason_for_a_file(self):
+        """A file listed as an owner and as a trigger target binds the change both ways; showing only the first
+        reason hid the trigger's question from the human reader.
+
+        Spec: the entry's line keeps its first reason; the other reasons follow in order, each on an indented `also:`
+        line of its own (joined on one line, a few trigger questions made the listing far wider than the capped
+        reason column); JSON carries the same list as `also_reasons`.
+        """
+        result = self.resolve("crates/proto/src/lib.rs", "crates/helm/src/lib.rs")
+        proto = entry(result, "crates/proto/CONTRACT.md")
+        self.assertEqual(proto.reason, "owner")
+        self.assertEqual(len(proto.also), 2, "premise: two more reasons, a dependency and a trigger")
+        self.assertTrue(proto.also[1].startswith("trigger wire-format"), "premise: the trigger is one of them")
+        out = io.StringIO()
+        sf.render(result, out)
+        lines = out.getvalue().split("\n")
+        index = next(i for i, line in enumerate(lines) if line.lstrip().startswith("crates/proto/CONTRACT.md "))
+        self.assertRegex(lines[index], r"crates/proto/CONTRACT.md +owner +\d")
+        self.assertEqual(lines[index + 1:index + 3], [f"    also: {reason}" for reason in proto.also])
+        self.assertNotIn("also:", lines[index - 1] + lines[index + 3], "only entries with alternates get the lines")
+        json_entry = sf.resolution_json(result)["entries"][paths_of(result).index("crates/proto/CONTRACT.md")]
+        self.assertEqual(json_entry["also_reasons"], proto.also)
+
+    def test_a_long_reason_overflows_instead_of_widening_the_listing(self):
+        """A trigger's reason carries its whole question; padding every line to it made the real listing about 250
+        columns wide.
+
+        Spec: the reason column is padded to at most REASON_COLUMN_CAP characters; a longer label overflows on its
+        own line, still separated from its size, and every other line keeps the capped width.
+        """
+        files = base_files()
+        question = "Does this change what an older component sees on the wire? " * 4
+        files["CONTRACT/index.md"] = files["CONTRACT/index.md"].replace(
+            "Does this change what an older component sees on the wire?", question.strip())
+        mapping = mapping_of(files)
+        result = sf.finish(mapping, sf.resolve(mapping, ["crates/proto/src/lib.rs"]))
+        long_label = entry(result, "CONTRACT/sessions.md").reason
+        self.assertGreater(len(long_label), sf.REASON_COLUMN_CAP, "premise: a label past the cap")
+        out = io.StringIO()
+        sf.render(result, out)
+        width = max(len(e.path) for e in result.entries) + 2
+        limit = 2 + max(width, 38) + sf.REASON_COLUMN_CAP + 2 + 18
+        rows = [line for line in out.getvalue().split("\n") if line.startswith("  ") and line.endswith(" KB")]
+        overflowing = [line for line in rows if long_label in line]
+        self.assertEqual(len(overflowing), 1)
+        self.assertRegex(overflowing[0], re.escape(long_label) + r"  +\d+\.\d KB of \d+\.\d KB$")
+        for line in rows:
+            if line not in overflowing:
+                self.assertLessEqual(len(line), limit, line)
+
+    def test_a_diff_keeps_the_base_mappings_other_reasons_as_alternates(self):
+        """When base and head both list a file, the head entry wins; the reason only the base gave (here a dependency
+        the change removes) used to vanish from every output.
+
+        Spec: `merge_base` adds each base reason the kept head entry lacks to its alternates, marked "(base
+        mapping)", and adds nothing when both sides agree.
+        """
+        paths = ["crates/helm/src/lib.rs", "crates/proto/src/lib.rs"]
+        base = sf.resolve(self.mapping, paths)
+        files = base_files()
+        files["crates/helm/CONTRACT.md"] = files["crates/helm/CONTRACT.md"].replace('depends = ["crates/proto"]\n', "")
+        head = sf.resolve(mapping_of(files), paths)
+        self.assertNotIn("dependency of crates/helm", entry(head, "crates/proto/CONTRACT.md").also, "premise")
+        merged = sf.merge_base(head, base)
+        proto = entry(merged, "crates/proto/CONTRACT.md")
+        self.assertEqual(proto.reason, "owner")
+        self.assertIn("dependency of crates/helm (base mapping)", proto.also)
+        same = sf.merge_base(head, sf.resolve(mapping_of(files), paths))
+        self.assertEqual(entry(same, "crates/proto/CONTRACT.md").also, entry(head, "crates/proto/CONTRACT.md").also)
+
+    def test_a_diff_marks_every_base_only_reason_and_loses_none(self):
+        """Two merge paths broke the "(base mapping)" marking and the every-reason promise: an entry only the base
+        listed printed its alternates unmarked, as if the head gave them, and a base legacy listing that replaced a
+        head process listing dropped the head's reasons entirely.
+
+        Spec: a base-only entry is `mapping="base"` and marks each alternate; a base legacy entry replacing a head
+        process entry keeps its own reason (marked through `mapping`), marks its alternates unless head gave them
+        too, and then lists the head entry's reasons unmarked; the human listing prints each with its marking.
+        """
+        def resolution(*entries):
+            return sf.Resolution([], [], [], list(entries), [], [], [])
+
+        head = resolution(
+            sf.Entry("deflake/SPEC.md", "process instructions for deflake/", sf.PROCESS, 10, 10, also=["shared"]),
+        )
+        base = resolution(
+            sf.Entry("deflake/SPEC.md", "nested legacy spec of deflake", sf.LEGACY, 10, 10, also=["shared", "b2"]),
+            sf.Entry("crates/gone/CONTRACT.md", "owner", sf.SUMMARY, 10, 5, also=["dependency of crates/helm"]),
+        )
+        merged = sf.merge_base(head, base)
+        legacy = entry(merged, "deflake/SPEC.md")
+        self.assertEqual((legacy.tier, legacy.mapping, legacy.reason),
+                         (sf.LEGACY, "base", "nested legacy spec of deflake"))
+        self.assertEqual(legacy.also, ["b2 (base mapping)", "process instructions for deflake/", "shared"])
+        gone = entry(merged, "crates/gone/CONTRACT.md")
+        self.assertEqual((gone.mapping, gone.also), ("base", ["dependency of crates/helm (base mapping)"]))
+        out = io.StringIO()
+        sf.render(merged, out)
+        text = out.getvalue()
+        self.assertRegex(text, r"crates/gone/CONTRACT.md +owner \(base mapping\)")
+        self.assertIn("\n    also: dependency of crates/helm (base mapping)\n", text)
+        self.assertIn("\n    also: process instructions for deflake/\n", text)
+
+    def test_process_instructions_are_labelled_as_process_not_must_read(self):
+        """Instruction files are read when the change is about that process; the output must not call them must-read.
+
+        Spec: the section header names AGENTS.md "Instructions by path" and says when to read them; no
+        process line says "read in full"; the totals are unchanged.
+        """
+        out = io.StringIO()
+        result = self.resolve("scripts/tool.py")
+        sf.render(result, out)
+        text = out.getvalue()
+        self.assertIn('PROCESS INSTRUCTIONS (AGENTS.md "Instructions by path"): read when the change is about that '
+                      "process", text)
+        self.assertNotIn("read in full", text.split("PROCESS INSTRUCTIONS")[1])
+        self.assertRegex(text, r"\.agents/validation\.md +process instructions for scripts/")
+        self.assertIn(f"TOTAL PROCESS {sf.kb(result.tier_bytes(sf.PROCESS))}", text)
+
+    def test_totals_are_split_and_the_threshold_counts_specs_only(self):
+        """Legacy specs and instruction files are read whole but are not the module tree's to shrink.
+
+        Spec: the spec must-read total (root files in full plus summaries), the legacy total and the
+        PROCESS total are separate, the all-in total is their sum, and only the spec total meets the threshold.
+        """
+        files = base_files()
+        files["crates/terminal-host/SPEC.md"] = "# Terminal host\n\n" + "t" * (sf.MUST_READ_THRESHOLD_KB * sf.KB)
+        mapping = mapping_of(files)
+        result = sf.finish(mapping, sf.resolve(mapping, ["crates/terminal-host/src/lib.rs", "scripts/x.py"]))
+        legacy = entry(result, "crates/terminal-host/SPEC.md")
+        process = entry(result, ".agents/validation.md")
+        self.assertEqual((legacy.tier, process.tier), (sf.LEGACY, sf.PROCESS))
+        self.assertEqual(result.tier_bytes(sf.LEGACY), legacy.bytes)
+        self.assertEqual(result.tier_bytes(sf.PROCESS), process.bytes)
+        self.assertLess(result.must_read_bytes(), sf.MUST_READ_THRESHOLD_KB * sf.KB)
+        self.assertEqual(result.all_in_bytes(), result.must_read_bytes() + legacy.bytes + process.bytes)
+        self.assertEqual(result.warnings, [], "a huge legacy spec alone must not trip the spec threshold")
+        data = sf.resolution_json(result)
+        self.assertEqual(
+            (data["legacy_bytes"], data["process_bytes"], data["all_in_bytes"], data["threshold_applies_to"]),
+            (legacy.bytes, process.bytes, result.all_in_bytes(), "must_read_bytes"),
+        )
+        out = io.StringIO()
+        sf.render(result, out)
+        self.assertIn(f"TOTAL ALL-IN {sf.kb(result.all_in_bytes())}", out.getvalue())
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# --part, --map, --json
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+class PartAndMapTest(unittest.TestCase):
+    """Planning entry points: a part's reading list before paths are known, and the generated index."""
+
+    def test_part_lists_root_files_part_implementers_shared_and_docs(self):
+        """Spec: --part lists step 1, the part, implementers' CONTRACTs, every SHARED contract whose front matter
+        `parts` names the part, and the docs pages mapped to it. Prose that merely mentions the part does not count:
+        the link is declared, so a contract that never spells out the part's name is still found."""
+        files = base_files()
+        files["SHARED/bundle.md"] = files["SHARED/bundle.md"].replace(
+            'participants = ["crates/helm", "crates/gui"]',
+            'participants = ["crates/helm", "crates/gui"]\nparts = ["sessions"]',
+        )
+        files["SHARED/notes.md"] = spec("Notes", None, 'participants = ["crates/helm", "crates/gui"]',
+                                        intro="Mentions sessions and alerts in prose only.\n\n")
+        mapping = mapping_of(files)
+        self.assertEqual(sf.run_checks(mapping).errors, [], "premise: the parts link is valid")
+        result = sf.resolve_part(mapping, "sessions")
+        self.assertEqual(paths_of(result, sf.FULL), ["INTERNALS.md", "CONTRACT/global.md"])
+        self.assertEqual(paths_of(result, sf.SUMMARY), ["CONTRACT/sessions.md", "crates/helm/CONTRACT.md",
+                                                        "SHARED/bundle.md"])
+        self.assertEqual(paths_of(result, sf.DOCS), ["website/docs/sessions.mdx"])
+        unrelated = sf.resolve_part(mapping, "alerts")
+        self.assertNotIn("SHARED/bundle.md", paths_of(unrelated), "a SHARED file not linked to the part is skipped")
+        self.assertNotIn("SHARED/notes.md", paths_of(unrelated), "prose mentions do not link")
+        with self.assertRaises(sf.ToolError):
+            sf.resolve_part(mapping, "nope")
+
+    def test_part_binds_the_legacy_spec_of_an_implementer(self):
+        """Planning work on a part the terminal host implements must surface its binding legacy spec too.
+
+        Spec: --part runs the same legacy binding step as path resolution, so an implementer's CONTRACT listed under
+        crates/terminal-host brings crates/terminal-host/SPEC.md into the legacy tier; a part it does not implement
+        does not.
+        """
+        files = base_files()
+        files["crates/terminal-host/CONTRACT.md"] = spec(
+            "Terminal host", None, 'summary = "Hosts."\nimplements = ["sessions"]')
+        mapping = mapping_of(files)
+        sessions = sf.resolve_part(mapping, "sessions")
+        self.assertIn("crates/terminal-host/CONTRACT.md", paths_of(sessions, sf.SUMMARY), "premise")
+        legacy = entry(sessions, "crates/terminal-host/SPEC.md")
+        self.assertEqual(legacy.tier, sf.LEGACY)
+        self.assertTrue(legacy.reason.startswith("implements sessions (nested legacy spec"), legacy.reason)
+        self.assertNotIn("crates/terminal-host/SPEC.md", paths_of(sf.resolve_part(mapping, "alerts")))
+
+    def test_map_survives_a_non_string_part_kind(self):
+        """A malformed `kind` is a check error; the map must still render, filing the part under "no kind"."""
+        repo = GitRepo(self)
+        files = base_files()
+        files["CONTRACT/global.md"] = files["CONTRACT/global.md"].replace('kind = "global"', 'kind = ["area"]')
+        repo.write(files)
+        code, out, err = repo.cli("--map")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("### no kind (3)\n\n- alerts\n- global: all\n- sessions\n", out)
+        self.assertEqual(repo.cli("check")[0], 1)
+
+    def test_map_lists_modules_parts_and_shared_and_warns_over_ten_kb(self):
+        """The map is the compliance reviewer's overview; it must stay small enough to read whole.
+
+        Spec: one line per module (path, summary), part (name, scope, under its kind's heading) and
+        shared contract (path, participant count); the relations are in `--map --json`, which the text says; over
+        10 KB warns on stderr.
+        """
+        repo = GitRepo(self)
+        repo.write(base_files())
+        code, out, err = repo.cli("--map")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("- crates/helm: The helm.\n", out)
+        self.assertIn("### global (1)\n\n- global: all\n", out)
+        self.assertIn("### no kind (2)\n\n- alerts\n- sessions\n", out)
+        self.assertIn("- SHARED/bundle.md: 2 participants\n", out)
+        self.assertIn("are in `--map --json`", out)
+        code, out, err = repo.cli("--map", "--json")
+        data = json.loads(out)
+        helm = next(m for m in data["modules"] if m["path"] == "crates/helm")
+        self.assertEqual((helm["implements"], helm["depends"]), (["sessions"], ["crates/proto"]))
+        alerts = next(p for p in data["parts"] if p["name"] == "alerts")
+        self.assertEqual(alerts["implementers"], ["crates/gui", "crates/ntfy"])
+        self.assertEqual(data["shared"], {"SHARED/bundle.md": ["crates/helm", "crates/gui"]})
+        # Far beyond the real tree: even at the shortest cuts this cannot fit, so the warning must fire.
+        big = {
+            f"crates/farhelm-component-{i:03d}/src/subsystem/CONTRACT.md": spec("M", None, 'summary = "x"')
+            for i in range(250)
+        }
+        big.update({path.replace("CONTRACT.md", "INTERNALS.md"): spec("M") for path in big})
+        repo.write(big)
+        code, out, err = repo.cli("--map")
+        self.assertEqual(code, 0)
+        self.assertIn("warning: the map is", err)
+
+    def test_map_of_a_tree_the_size_of_the_real_one_stays_under_ten_kb(self):
+        """The cutover tree has about 75 modules and 62 parts; the map must still fit 10 KB with realistic text.
+
+        Built with margin (80 modules, 65 parts), real-looking paths and summaries and scopes longer than the cuts,
+        so the test fails if the format grows back toward one long line per relation.
+        """
+        files = base_files()
+        areas = ["farhelm-helm/src", "farhelm-supervisor/src", "gui/farhelm-gui/src", "farhelm-proto/src"]
+        summary = "Owns the {} subsystem: its state machine, persistence and the wire messages it sends to peers."
+        for i in range(80):
+            module = f"crates/{areas[i % 4]}/subsystem-{i:02d}"
+            files[f"{module}/CONTRACT.md"] = spec("M", None, f'summary = "{summary.format(i)}"')
+            files[f"{module}/INTERNALS.md"] = spec("M")
+        scope = "Promises about part {} as users see them in the session list, the launcher and the settings."
+        for i in range(65):
+            files[f"CONTRACT/product-area-{i:02d}.md"] = spec(
+                "P", None, f'kind = "area"\nscope = "{scope.format(i)}"')
+        mapping = mapping_of(files)
+        self.assertGreaterEqual(len(mapping.modules), 80, "premise: module count")
+        self.assertGreaterEqual(len(mapping.parts), 65, "premise: part count")
+        text = sf.render_map(mapping)
+        self.assertLess(len(text.encode()), sf.MAP_LIMIT)
+        self.assertEqual(text.count("\n- crates/"), len([m for m in mapping.modules if m.startswith("crates/")]))
+        self.assertEqual(text.count("\n- product-area-"), 65)
+        self.assertIn("...", text, "premise: the summaries were long enough to be cut")
+
+    def test_json_output(self):
+        """Flows and delegates consume --json; every entry carries path, reason, tier, bytes and summary_bytes."""
+        repo = GitRepo(self)
+        repo.write(base_files())
+        code, out, err = repo.cli("--json", "crates/helm/src/lib.rs")
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertEqual(data["modules"], ["crates/helm"])
+        first = data["entries"][0]
+        self.assertEqual(set(first), {"path", "reason", "tier", "bytes", "summary_bytes", "mapping", "also_reasons"})
+        self.assertEqual(first["tier"], "full")
+        self.assertEqual(data["errors"], [])
+        code, out, _ = repo.cli("--json", "--part", "sessions")
+        self.assertEqual(json.loads(out)["modules"], ["crates/helm"])
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Checks
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+class ValidFixtureTest(unittest.TestCase):
+    """The base fixture is check-clean, so every other check test's single injected fault is what it reports."""
+
+    def test_base_fixture_passes_every_check(self):
+        """Fixture premise: zero errors and zero warnings, so a fault injected elsewhere is the only one reported."""
+        result = sf.run_checks(mapping_of(base_files()))
+        self.assertEqual(result.errors, [])
+        self.assertEqual(result.warnings, [])
+
+    def test_no_root_module_is_one_clear_error(self):
+        """Before the cutover the repository has no module specs; check says so once instead of crashing."""
+        result = sf.run_checks(mapping_of({"AGENTS.md": SYNTHETIC_AGENTS, "src/x.rs": "", "SPEC_impl.md": "old"}))
+        self.assertEqual(len(result.errors), 1)
+        self.assertIn("no root module", result.errors[0])
+
+
+def check_errors(files: dict[str, str]) -> str:
+    return "\n".join(sf.run_checks(mapping_of(files)).errors)
+
+
+class ShapeAndManifestTest(unittest.TestCase):
+    """Checks 1, 2 and 7: module shape, manifests, and every part implemented."""
+
+    def test_module_shape(self):
+        """CONTRACT needs INTERNALS, file and directory never both, parts directories non-empty, root has global."""
+        files = base_files()
+        del files["crates/proto/INTERNALS.md"]
+        files["crates/helm/INTERNALS/x.md"] = spec("X")
+        del files["CONTRACT/global.md"]
+        files["crates/gui/INTERNALS/notes.txt"] = "x"
+        errors = check_errors(files)
+        self.assertIn("crates/proto: module has a CONTRACT but no INTERNALS", errors)
+        self.assertIn("module crates/helm has both INTERNALS.md and INTERNALS/", errors)
+        self.assertIn("the root module has no global product part", errors)
+        self.assertIn("crates/gui/INTERNALS/notes.txt: a parts directory holds only <part>.md files", errors)
+
+    def test_manifest_references(self):
+        """Every name in a manifest must resolve; a misspelled key must not silently drop a declaration."""
+        files = base_files()
+        files["crates/helm/CONTRACT.md"] = files["crates/helm/CONTRACT.md"].replace(
+            'depends = ["crates/proto"]', 'depends = ["crates/nope"]\ndepend = ["x"]\nmixed = ["crates/helm/gone"]'
+        ).replace('implements = ["sessions"]', 'implements = ["sessions", "teleport"]')
+        files["crates/ntfy/CONTRACT.md"] = files["crates/ntfy/CONTRACT.md"].replace(
+            'path = "crates/helm/src/ntfy.rs"\ntag = "move"', 'path = "crates/helm/src/gone.rs"\ntag = "later"')
+        errors = check_errors(files)
+        self.assertIn("depends names crates/nope, which is not a module", errors)
+        self.assertIn("unknown key `depend` in the manifest", errors)
+        self.assertIn("implements names 'teleport', which is not a root product part", errors)
+        self.assertIn("[[owns]] crates/helm/src/gone.rs needs tag \"move\" or \"permanent\"", errors)
+        self.assertIn("[[owns]] path crates/helm/src/gone.rs is not a tracked file", errors)
+        self.assertIn("mixed names crates/helm/gone, which is not an existing directory", errors)
+
+    def test_missing_summary_and_unimplemented_part(self):
+        """`summary` is required (the map needs it); a part nobody implements is a promise nobody keeps."""
+        files = base_files()
+        files["crates/proto/CONTRACT.md"] = files["crates/proto/CONTRACT.md"].replace('summary = "Wire."', "")
+        files["CONTRACT/orphan.md"] = spec("Orphan")
+        errors = check_errors(files)
+        self.assertIn("crates/proto/CONTRACT.md: `summary` must be a non-empty string", errors)
+        self.assertIn("product part orphan has no implementer", errors)
+
+
+class ManifestFaultTest(unittest.TestCase):
+    """Check 2, fault by fault: each manifest mistake is injected alone into the clean fixture and must be reported.
+
+    `check` is the gate before landing, so a manifest check that silently stopped firing would let routing drift
+    without anyone noticing; one row per error message keeps every one of them pinned.
+    """
+
+    @staticmethod
+    def edit(path: str, old: str, new: str):
+        def apply(files):
+            assert old in files[path], (path, old)
+            files[path] = files[path].replace(old, new, 1)
+        return apply
+
+    @staticmethod
+    def add(path: str, text: str):
+        def apply(files):
+            files[path] = text
+        return apply
+
+    def test_each_manifest_fault_is_reported(self):
+        root_trigger_open = 'open = ["crates/proto", "sessions"]'
+        helm_head = 'summary = "The helm."'
+        ntfy_reason = 'reason = "moves to crates/ntfy later"'
+        website_docs = 'page = "website/docs/sessions.mdx"\nparts = ["sessions"]'
+        cases = [
+            ("trigger opens nothing real", self.edit("CONTRACT/index.md", root_trigger_open,
+                                                     'open = ["crates/nothing"]'),
+             "trigger wire-format: open names 'crates/nothing', which is no module, part or spec file"),
+            ("trigger with an empty open", self.edit("CONTRACT/index.md", root_trigger_open, "open = []"),
+             "[[trigger]] wire-format opens nothing"),
+            ("trigger without paths or content", self.edit(
+                "CONTRACT/index.md",
+                'paths = ["crates/proto/src/**"]\ncontent = [\'#\\[derive\\([^)]*Serialize\']\n',
+                "",
+            ),
+             "[[trigger]] wire-format needs `paths` or `content`"),
+            ("trigger regex that does not compile", self.edit(
+                "CONTRACT/index.md", "content = ['", "content = ['(unclosed', '"), "does not compile"),
+            ("trigger outside the root", self.edit(
+                "crates/proto/CONTRACT.md", 'summary = "Wire."',
+                'summary = "Wire."\n\n[[trigger]]\nname = "x"\nquestion = "q"\npaths = ["a"]\nopen = ["sessions"]'),
+             "[[trigger]] belongs only in the root manifest"),
+            ("docs page missing", self.edit("website/CONTRACT.md", website_docs,
+                                            'page = "website/docs/gone.mdx"\nparts = ["sessions"]'),
+             "page website/docs/gone.mdx does not exist"),
+            ("docs part missing", self.edit("website/CONTRACT.md", website_docs,
+                                            'page = "website/docs/sessions.mdx"\nparts = ["nope"]'),
+             "names part 'nope', which does not exist"),
+            ("docs outside website", self.edit(
+                "crates/proto/CONTRACT.md", 'summary = "Wire."',
+                'summary = "Wire."\n\n[[docs]]\npage = "website/docs/sessions.mdx"\nparts = ["sessions"]'),
+             "[[docs]] belongs only in the website module's manifest"),
+            ("exports a non-child", self.edit("crates/helm/CONTRACT.md", 'exports = ["crates/helm/store"]',
+                                              'exports = ["crates/proto"]'),
+             "exports names crates/proto, which is not a child module of crates/helm"),
+            ("wire_depends on a non-module", self.edit("crates/helm/CONTRACT.md", helm_head,
+                                                       helm_head + '\nwire_depends = ["crates/ghost"]'),
+             "wire_depends names crates/ghost, which is not a module"),
+            ("shared_with a non-module", self.edit("crates/ntfy/CONTRACT.md", ntfy_reason,
+                                                   ntfy_reason + '\nshared_with = ["crates/ghost"]'),
+             "shared_with names crates/ghost, which is not a module"),
+            ("pattern claim", self.edit("crates/ntfy/CONTRACT.md", 'path = "crates/helm/src/ntfy.rs"',
+                                        'path = "crates/helm/src/*.rs"'),
+             "[[owns]] path crates/helm/src/*.rs is a pattern"),
+            ("unknown key in a claim", self.edit("crates/ntfy/CONTRACT.md", ntfy_reason, ntfy_reason + '\nwhy = "x"'),
+             "unknown key `why` in [[owns]]"),
+            ("empty claim reason", self.edit("crates/ntfy/CONTRACT.md", ntfy_reason, 'reason = ""'),
+             "`reason` must be a non-empty string"),
+            ("allowance for a missing file", self.edit(
+                "crates/helm/CONTRACT.md", 'exports = ["crates/helm/store"]',
+                'exports = ["crates/helm/store"]\n\n[[allowance]]\nfile = "GONE.md"\nkind = "size"\nreason = "x"'),
+             "[[allowance]] file GONE.md does not exist in crates/helm"),
+            ("duplicate allowance for one file and kind", self.edit(
+                "crates/helm/CONTRACT.md", 'exports = ["crates/helm/store"]',
+                'exports = ["crates/helm/store"]\n\n[[allowance]]\nfile = "INTERNALS.md"\nkind = "size"\nreason = "a"'
+                '\n\n[[allowance]]\nfile = "INTERNALS.md"\nkind = "size"\nreason = "b"'),
+             "duplicate [[allowance]] for INTERNALS.md kind 'size'"),
+            ("allowance without a kind", self.edit(
+                "crates/helm/CONTRACT.md", 'exports = ["crates/helm/store"]',
+                'exports = ["crates/helm/store"]\n\n[[allowance]]\nfile = "INTERNALS.md"\nreason = "x"'),
+             "[[allowance]] INTERNALS.md needs kind \"size\" or \"share\", has None"),
+            ("front matter in an INTERNALS", self.add(
+                "crates/helm/INTERNALS.md", spec("Helm internals", {"R-8HE1M": "x"}, 'summary = "no"')),
+             "crates/helm/INTERNALS.md: front matter belongs only in"),
+            ("front matter in a non-root CONTRACT part", lambda files: files.update({
+                "crates/parts/CONTRACT/index.md": spec("Parts", None, 'summary = "Parts."').split("## Summary")[0],
+                "crates/parts/CONTRACT/a.md": spec("A", None, 'summary = "no"'),
+                "crates/parts/INTERNALS.md": spec("Parts internals"),
+            }), "crates/parts/CONTRACT/a.md: front matter belongs only in"),
+            ("root part with an unknown kind", self.edit("CONTRACT/global.md", 'kind = "global"', 'kind = "weird"'),
+             "kind `weird` is not one of"),
+            # A list is unhashable; the check must report it, not crash on the membership test.
+            ("root part with a non-string kind", self.edit("CONTRACT/global.md", 'kind = "global"', 'kind = ["area"]'),
+             "kind `['area']` is not one of"),
+            ("claim with a non-string tag", self.edit("crates/ntfy/CONTRACT.md", 'tag = "move"', 'tag = ["move"]'),
+             "needs tag \"move\" or \"permanent\", has ['move']"),
+            ("root part with an unknown key", self.edit("CONTRACT/global.md", 'scope = "all"', 'owner = "x"'),
+             "unknown front matter key `owner` (root parts take kind, scope)"),
+            ("SHARED without participants", self.edit(
+                "SHARED/bundle.md", 'participants = ["crates/helm", "crates/gui"]', 'members = ["crates/helm"]'),
+             "SHARED/bundle.md: front matter needs `participants"),
+            ("SHARED parts naming a missing part", self.edit(
+                "SHARED/bundle.md", 'participants = ["crates/helm", "crates/gui"]',
+                'participants = ["crates/helm", "crates/gui"]\nparts = ["teleport"]'),
+             "SHARED/bundle.md: parts names 'teleport', which is not a root product part"),
+            ("SHARED parts that is not a list", self.edit(
+                "SHARED/bundle.md", 'participants = ["crates/helm", "crates/gui"]',
+                'participants = ["crates/helm", "crates/gui"]\nparts = "sessions"'),
+             "SHARED/bundle.md: front matter `parts` must be a list of part names"),
+            ("manifest that is not TOML", self.edit("crates/proto/CONTRACT.md", 'summary = "Wire."', "summary = "),
+             "crates/proto/CONTRACT.md: front matter is not valid TOML"),
+            ("module without a manifest", self.add("crates/proto/CONTRACT.md", spec("Proto", {"R-5PR0T": "x"})),
+             "module crates/proto has no manifest"),
+        ]
+        clean = base_files()
+        self.assertEqual(check_errors(clean), "", "premise: the fixture is clean before each injection")
+        for name, mutate, expected in cases:
+            with self.subTest(name):
+                files = base_files()
+                mutate(files)
+                self.assertIn(expected, check_errors(files))
+
+
+class VisibilityTest(unittest.TestCase):
+    """Check 3: dependencies follow the tree like Rust visibility, so no module reaches into another's internals."""
+
+    def setUp(self):
+        files = {"AGENTS.md": SYNTHETIC_AGENTS, "SPEC_impl.md": "x"}
+        files["CONTRACT/index.md"] = '+++\nsummary = "r"\n+++\n\n# R\n'
+        files["CONTRACT/global.md"] = spec("G")
+        files["INTERNALS.md"] = spec("I")
+        layout = {"a": "", "a/x": "", "a/y": "", "b": 'exports = ["b/open"]', "b/open": "", "b/closed": ""}
+        for path, extra in layout.items():
+            files[f"{path}/CONTRACT.md"] = spec(path, None, f'summary = "{path}"\n{extra}')
+            files[f"{path}/INTERNALS.md"] = spec(path)
+        self.mapping = mapping_of(files)
+
+    def test_visibility_rules(self):
+        """Sibling, ancestor's sibling and own descendant are fine; a cousin needs its parent to export it."""
+        allowed = [("a/x", "a/y"), ("a/x", "b"), ("a", "a/x"), ("a/x", "b/open")]
+        for module, dependency in allowed:
+            self.assertIsNone(sf.visibility_error(self.mapping, module, dependency), (module, dependency))
+        self.assertEqual(sf.visibility_error(self.mapping, "a/x", "b/closed"),
+                         "a/x depends on b/closed, but b does not export b/closed")
+
+    def test_wire_dependencies_are_exempt(self):
+        """Wire-level dependencies cross subtrees by nature (supervisor and helm), so they skip visibility."""
+        files = {p: self.mapping.tree.read(p) for p in self.mapping.tree.paths}
+        files["a/x/CONTRACT.md"] = spec("ax", None, 'summary = "ax"\nwire_depends = ["b/closed"]')
+        self.assertEqual(sf.run_checks(mapping_of(files)).errors, [])
+        files["a/x/CONTRACT.md"] = spec("ax", None, 'summary = "ax"\ndepends = ["b/closed"]')
+        self.assertIn("b does not export b/closed", check_errors(files))
+
+
+class BudgetTest(unittest.TestCase):
+    """Check 8: budgets keep files readable whole; an allowance records an accepted overflow instead of a redesign."""
+
+    def test_internals_budget_and_allowance(self):
+        """INTERNALS over 20 KB below the root fails; an `[[allowance]]` for the file in the manifest waives it."""
+        files = base_files()
+        long_detail = "y" * (sf.INTERNALS_BUDGET + 10)
+        files["crates/helm/INTERNALS.md"] = spec("Helm internals", {"R-8HE1M": "One actor."},
+                                                 details={"R-8HE1M": long_detail})
+        self.assertIn("crates/helm/INTERNALS.md: INTERNALS is", check_errors(files))
+        files["crates/helm/CONTRACT.md"] = files["crates/helm/CONTRACT.md"].replace(
+            'exports = ["crates/helm/store"]',
+            'exports = ["crates/helm/store"]\n\n[[allowance]]\nfile = "INTERNALS.md"\nkind = "size"\n'
+            'reason = "split pending"')
+        self.assertEqual(check_errors(files), "")
+
+    def test_summary_share(self):
+        """A summary over 15% of a file over 4 KB is no longer a summary; small files are exempt."""
+        files = base_files()
+        files["crates/helm/INTERNALS.md"] = spec("Helm internals", {"R-8HE1M": "z" * 1000},
+                                                 details={"R-8HE1M": "d" * 4000})
+        self.assertIn("crates/helm/INTERNALS.md: summary is", check_errors(files))
+        files["crates/helm/INTERNALS.md"] = spec("Helm internals", {"R-8HE1M": "z" * 1000})
+        self.assertNotIn("summary is", check_errors(files))
+
+    def test_each_allowance_kind_waives_only_its_own_dimension(self):
+        """An oversized file and a bloated summary have different fixes, so one allowance must not hide the other.
+
+        Spec: `kind = "size"` waives only the byte budget, `kind = "share"` only the summary-share limit;
+        each message says which dimension is over and by how much (bytes, percentage points).
+        """
+        files = base_files()
+        files["crates/helm/INTERNALS.md"] = spec(
+            "Helm internals", {"R-8HE1M": "z" * 4000}, details={"R-8HE1M": "d" * (sf.INTERNALS_BUDGET)})
+        size = len(files["crates/helm/INTERNALS.md"].encode())
+        errors = check_errors(files)
+        self.assertIn(f"INTERNALS is {sf.kb(size)}, {size - sf.INTERNALS_BUDGET} bytes over its 20.0 KB size budget",
+                      errors)
+        self.assertRegex(errors, r"summary is \d+\.\d% of the file, \d+\.\d percentage points over the 15% share limit")
+
+        def allow(kind):
+            changed = dict(files)
+            changed["crates/helm/CONTRACT.md"] = files["crates/helm/CONTRACT.md"].replace(
+                'exports = ["crates/helm/store"]',
+                f'exports = ["crates/helm/store"]\n\n[[allowance]]\nfile = "INTERNALS.md"\nkind = "{kind}"\n'
+                'reason = "accepted"')
+            return check_errors(changed)
+
+        size_only = allow("size")
+        self.assertNotIn("size budget", size_only)
+        self.assertIn("share limit", size_only)
+        share_only = allow("share")
+        self.assertIn("size budget", share_only)
+        self.assertNotIn("share limit", share_only)
+        both = dict(files)
+        both["crates/helm/CONTRACT.md"] = files["crates/helm/CONTRACT.md"].replace(
+            'exports = ["crates/helm/store"]',
+            'exports = ["crates/helm/store"]\n\n[[allowance]]\nfile = "INTERNALS.md"\nkind = "size"\nreason = "a"'
+            '\n\n[[allowance]]\nfile = "INTERNALS.md"\nkind = "share"\nreason = "b"')
+        self.assertEqual(check_errors(both), "", "one allowance of each kind for one file is not a duplicate")
+
+    def test_budgets_and_listing_sizes_exclude_front_matter(self):
+        """Exact claims make manifests long; the manifest is routing data, so it must not count as spec text.
+
+        Spec: byte budgets, the summary share, must-read and DETAILS measure a spec file without its
+        TOML front matter. A CONTRACT whose front matter alone is over budget passes; one whose body is over fails;
+        the share is computed against the body.
+        """
+        files = base_files()
+        claims = "".join(
+            f'\n[[owns]]\npath = "crates/helm/src/claimed/f{i:03d}.rs"\ntag = "move"\nreason = "moves to proto"\n'
+            for i in range(250))
+        files.update({f"crates/helm/src/claimed/f{i:03d}.rs": "// x\n" for i in range(250)})
+        files["crates/proto/CONTRACT.md"] = spec("Proto", {"R-5PR0T": "Frames are length prefixed."},
+                                                 'summary = "Wire."\n' + claims)
+        whole = len(files["crates/proto/CONTRACT.md"].encode())
+        self.assertGreater(len(claims.encode()), sf.CONTRACT_BUDGET, "premise: the front matter alone is over budget")
+        mapping = mapping_of(files)
+        self.assertEqual(sf.run_checks(mapping).errors, [])
+        body = mapping.specs["crates/proto/CONTRACT.md"].bytes
+        self.assertLess(body, 1024)
+        self.assertGreater(whole, sf.CONTRACT_BUDGET, "premise: the file as a whole is over budget")
+        listed = entry(sf.resolve(mapping, ["crates/helm/src/lib.rs"]), "crates/proto/CONTRACT.md")
+        self.assertEqual(listed.bytes, body)
+        self.assertEqual(listed.detail_bytes, body - listed.summary_bytes)
+
+        files["crates/proto/CONTRACT.md"] = spec(
+            "Proto", {"R-5PR0T": "Frames are length prefixed."}, 'summary = "Wire."\n' + claims,
+            details={"R-5PR0T": "d" * sf.CONTRACT_BUDGET})
+        self.assertIn("crates/proto/CONTRACT.md: CONTRACT is", check_errors(files))
+
+        # The share is measured against the body: a 1 KB summary in a 5 KB body is 20%, though it is well under 15%
+        # of the whole file once the 20 KB manifest is counted.
+        files["crates/proto/CONTRACT.md"] = spec(
+            "Proto", {"R-5PR0T": "s" * 1000}, 'summary = "Wire."\n' + claims, details={"R-5PR0T": "d" * 4000})
+        self.assertIn("crates/proto/CONTRACT.md: summary is", check_errors(files))
+
+    def test_root_part_budget(self):
+        """Root parts have their own budgets; the global part's is tighter because everyone reads it whole."""
+        files = base_files()
+        files["CONTRACT/global.md"] = spec(
+            "Global", {"R-0G10B": "Never."}, details={"R-0G10B": "g" * sf.GLOBAL_PART_BUDGET}
+        )
+        self.assertIn("CONTRACT/global.md: product part global is", check_errors(files))
+
+
+class ReferenceChecksTest(unittest.TestCase):
+    """Checks 5, 6, 9, 10 and 12: everything a spec names must exist, and every citation must resolve."""
+
+    def test_a_test_name_must_appear_as_a_whole_word(self):
+        """A substring match let `test:...::restart` pass against a file that only holds `restart_keeps_conversation`,
+        so a rule could name a test that does not exist and still pass check 5.
+
+        Spec: a `test:` or `lint:` name is found only as a whole word (word characters do not continue it on either
+        side); a name that starts or ends in punctuation still matches where it stands.
+        """
+        files = base_files()
+        files["crates/helm/tests/basic.rs"] = "fn restart_keeps_conversation() {}\nit('keeps it: twice', () => {})\n"
+        files["crates/helm/INTERNALS.md"] = spec("HI", {"R-8HE1M": "x"}, enforced="test:tests/basic.rs::restart")
+        self.assertIn("crates/helm/tests/basic.rs does not contain restart", check_errors(files))
+        whole = "test:tests/basic.rs::restart_keeps_conversation, test:tests/basic.rs::'keeps it: twice'"
+        files["crates/helm/INTERNALS.md"] = spec("HI", {"R-8HE1M": "x"}, enforced=whole)
+        self.assertEqual(check_errors(files), "")
+        self.assertFalse(sf.names_symbol("xrestart restart_x", "restart"))
+        self.assertTrue(sf.names_symbol("fn restart() {}", "restart"))
+
+    def test_enforced_by_targets_exist(self):
+        """An enforced_by link to a deleted test is a rule nobody enforces any more."""
+        files = base_files()
+        files["crates/helm/tests/basic.rs"] = "fn restart_keeps() {}\n"
+        good = "test:crates/helm/tests/basic.rs::restart_keeps, check:deflake/run.py --all"
+        files["crates/helm/INTERNALS.md"] = spec("HI", {"R-8HE1M": "x"}, enforced=good)
+        self.assertEqual(check_errors(files), "")
+        bad = "test:crates/helm/tests/basic.rs::missing_test, lint:gone.toml::X, check:scripts/gone.py"
+        files["crates/helm/INTERNALS.md"] = spec("HI", {"R-8HE1M": "x"}, enforced=bad)
+        errors = check_errors(files)
+        self.assertIn("does not contain missing_test", errors)
+        self.assertIn("gone.toml does not exist", errors)
+        self.assertIn("scripts/gone.py does not exist", errors)
+
+    def test_enforced_by_paths_are_module_relative_first(self):
+        """A module's rules name its own tests briefly; the root fallback keeps repo-wide scripts working.
+
+        Spec: test:/lint:/check: paths resolve relative to the spec's module directory first, then the
+        repository root; a path that exists both ways is ambiguous and an error.
+        """
+        files = base_files()
+        files["crates/helm/tests/basic.rs"] = "fn restart_keeps() {}\n"
+        files["crates/helm/check.py"] = "# check\n"
+        enforced = "test:tests/basic.rs::restart_keeps, check:check.py --strict, check:deflake/run.py"
+        files["crates/helm/INTERNALS.md"] = spec("HI", {"R-8HE1M": "x"}, enforced=enforced)
+        self.assertEqual(check_errors(files), "")
+        files["tests/basic.rs"] = "fn restart_keeps() {}\n"
+        files["check.py"] = "# root check\n"
+        errors = check_errors(files)
+        self.assertIn("tests/basic.rs is ambiguous: both crates/helm/tests/basic.rs (module-relative) and "
+                      "tests/basic.rs (from the root) exist", errors)
+        self.assertIn("check.py is ambiguous", errors)
+        self.assertIn("write /tests/basic.rs for the root file", errors)
+        # A leading / names the root file explicitly, which resolves the ambiguity; it never falls back to
+        # the module directory, so a missing root file is an error even when the module has one.
+        rooted = "test:/tests/basic.rs::restart_keeps, check:/check.py, test:tests/basic.rs::restart_keeps"
+        files["tests/basic.rs"] = "fn other() {}\n"
+        files["crates/helm/INTERNALS.md"] = spec("HI", {"R-8HE1M": "x"}, enforced=rooted)
+        errors = check_errors(files)
+        self.assertIn("/tests/basic.rs::restart_keeps: tests/basic.rs does not contain restart_keeps", errors)
+        self.assertNotIn("/check.py", errors)
+        del files["check.py"]
+        files["crates/helm/INTERNALS.md"] = spec("HI", {"R-8HE1M": "x"}, enforced="check:/check.py")
+        self.assertIn("/check.py does not exist from the repository root", check_errors(files))
+        files["crates/helm/INTERNALS.md"] = spec("HI", {"R-8HE1M": "x"}, enforced="test:tests/gone.rs::x")
+        self.assertIn("tests/gone.rs does not exist (relative to crates/helm/ or from the repository root)",
+                      check_errors(files))
+
+    def test_rule_citations_resolve_including_retired_ids(self):
+        """A grep for an ID must land on a rule; a retired ID resolves through its history file instead."""
+        files = base_files()
+        files["crates/helm/src/lib.rs"] = "// R-7HE1M and retired R-ZZZZ9 and placeholder R-XXXXX\n"
+        self.assertEqual(check_errors(files), "")
+        files["crates/helm/src/lib.rs"] += "// R-QQQQ1 is unknown; XR-QQQQ2 and R-QQQQ33 are not citations\n"
+        files["spec-lore/frozen/SPEC.md"] = "R-QQQQ7 in frozen text\n"
+        # The migration ledger records pre-minted IDs that were merged away and never became rules (provenance data,
+        # not citations); without the exemption every such ID would fail the check forever.
+        files["spec-lore/ledger/ledger.jsonl"] = '{"ob": "I0001.1", "detail": "merged; pre-minted R-QQQQ8 unused"}\n'
+        errors = check_errors(files)
+        self.assertIn("crates/helm/src/lib.rs:2: cites R-QQQQ1, which is no rule", errors)
+        self.assertNotIn("QQQQ2", errors)
+        self.assertNotIn("QQQQ3", errors)
+        self.assertNotIn("QQQQ7", errors)
+        self.assertNotIn("QQQQ8", errors)
+
+    def test_duplicate_ids_across_files(self):
+        """IDs are global: one ID, one rule, or a grep for it lands in two places."""
+        files = base_files()
+        files["crates/proto/INTERNALS.md"] = spec("PI", {"R-8HE1M": "dup"})
+        self.assertIn("R-8HE1M is defined in more than one place", check_errors(files))
+
+    def test_backticked_paths_exist(self):
+        """Stale paths were among the old specs' known errors; a spec naming a missing file fails."""
+        files = base_files()
+        detail = ("See `crates/helm/src/lib.rs`, `src/lib.rs`, `.agents/validation.md`, `crates/helm/src/lib.rs::run`, "
+                  "`crates/*/src`, `<module>/CONTRACT.md`, `https://x.invalid/a.md`, `.md`, `basic.rs`, and "
+                  "`crates/helm/src/gone.rs`; refs and types like `origin/main`, `text/html` and `and/or` are not "
+                  "paths, but `crates/hlem/src` (a typo below a real top-level directory) is.")
+        files["crates/helm/INTERNALS.md"] = spec("HI", {"R-8HE1M": "x"}, details={"R-8HE1M": detail})
+        errors = check_errors(files)
+        self.assertEqual(errors.count("does not exist"), 2, errors)
+        self.assertIn("names `crates/helm/src/gone.rs`, which does not exist", errors)
+        self.assertIn("names `crates/hlem/src`, which does not exist", errors)
+
+    def test_shared_contract_placement(self):
+        """A SHARED file sits at its participants' nearest common module, so it loads for exactly them."""
+        files = base_files()
+        files["crates/helm/SHARED/misplaced.md"] = spec("M", None, 'participants = ["crates/helm", "crates/gui"]')
+        files["SHARED/ghost.md"] = spec("G", None, 'participants = ["crates/helm", "crates/ghost"]')
+        errors = check_errors(files)
+        self.assertIn("crates/helm/SHARED/misplaced.md: belongs in SHARED/", errors)
+        self.assertIn("SHARED/ghost.md: participants crates/ghost are not modules", errors)
+
+    def test_part_citations_from_code_warn_when_undeclared(self):
+        """Check 14: code citing a part's rules without implementing the part hints at an under-declared manifest."""
+        files = base_files()
+        files["crates/proto/src/lib.rs"] = "// keeps R-1SE55\n"
+        result = sf.run_checks(mapping_of(files))
+        self.assertEqual(result.errors, [])
+        self.assertEqual(result.warnings, [
+            "crates/proto/src/lib.rs (owned by crates/proto) cites rules of part sessions, which crates/proto does not "
+            "implement"
+        ])
+
+    def test_history_words_and_open_questions(self):
+        """Checks 13 and 15 inform the reviewer without failing: a version number can be a live rule."""
+        files = base_files()
+        files["crates/helm/INTERNALS.md"] = spec(
+            "HI", {"R-8HE1M": "Since 2026-11-12 the helm no longer retries."},
+            details={"R-8HE1M": "x\n\nopen-question: should it?"})
+        result = sf.run_checks(mapping_of(files))
+        self.assertEqual(result.errors, [])
+        self.assertEqual(len(result.warnings), 1)
+        self.assertIn("2026-11-12, no longer", result.warnings[0])
+        self.assertEqual(result.open_questions, ["crates/helm/INTERNALS.md: R-8HE1M: should it?"])
+        # Compatibility phrased against a past state: each of these is its own history-word hit.
+        files["crates/helm/INTERNALS.md"] = spec(
+            "HI", {"R-8HE1M": "The old app, an Old Client and the old browser match the reference commit."})
+        warning = sf.run_checks(mapping_of(files)).warnings[0]
+        self.assertIn("Old Client, old app, old browser, reference commit", warning)
+
+
+class OldCitationCheckTest(unittest.TestCase):
+    """Check 12: after the cutover nothing live may cite the deleted root specs; frozen material keeps its citations."""
+
+    def files_after_cutover(self) -> dict[str, str]:
+        files = base_files()
+        del files["SPEC_impl.md"]
+        return files
+
+    def test_inactive_before_the_cutover(self):
+        """While SPEC_impl.md exists the old specs are authoritative and citing them is correct."""
+        files = base_files()
+        files["crates/helm/src/lib.rs"] = "// SPEC_impl.md, \"Helm\"\n"
+        self.assertEqual(check_errors(files), "")
+
+    def test_active_after_the_cutover_with_each_exemption(self):
+        """Each exemption class passes; a live citation, including a ./-relative one, fails."""
+        files = self.files_after_cutover()
+        files["plans/queue/INDEX.md"] = "# Plans queue\n\n- [pending] `open-plan.md` — open\n"
+        exempt = {
+            "lore/2026-01-01-decision.md": "see SPEC_impl.md",
+            "TRIAGE_OUTCOMES.md": "SPEC.md, \"Status\"",
+            "plans/queue/landed-plan.md": "SPEC_impl.md, \"Drafts\"",
+            "deflake/notes.md": "read SPEC.md first",
+            "crates/helm/src/other.rs": "// see docs/readme-hero/SPEC.md and MYSPEC.md",
+            "scripts/fixtures/old.txt": "SPEC_impl.md",
+        }
+        files.update(exempt)
+        self.assertEqual(check_errors(files), "")
+        files["plans/queue/open-plan.md"] = "Honor SPEC_impl.md, \"Drafts\".\n"
+        files["crates/helm/src/lib.rs"] = "// ./SPEC.md\n"
+        files["deflake/run.py"] = "# SPEC_impl.md is the old root spec, not deflake's own\n"
+        errors = check_errors(files)
+        self.assertIn("plans/queue/open-plan.md:1: cites the old SPEC_impl.md", errors)
+        self.assertIn("crates/helm/src/lib.rs:1: cites the old SPEC.md", errors)
+        self.assertIn("deflake/run.py:1: cites the old SPEC_impl.md", errors)
+
+    def test_citations_of_old_units_by_id_are_not_flagged(self):
+        """Citing a ledger unit by ID names no old file, so after the cutover it is the right form, not a violation."""
+        files = self.files_after_cutover()
+        files["crates/helm/src/lib.rs"] = "// keeps old unit P0379 and obligation I0138.4 (see spec-for --old)\n"
+        self.assertEqual(check_errors(files), "")
+
+    def test_allowlist_exempts_one_exact_line(self):
+        """A literal non-citation (a string that names the file) is allowlisted by path and exact line text."""
+        files = self.files_after_cutover()
+        files["crates/helm/src/lib.rs"] = 'let name = "SPEC.md";\n'
+        self.assertIn("cites the old SPEC.md", check_errors(files))
+        allow = frozenset({("crates/helm/src/lib.rs", 'let name = "SPEC.md";')})
+        with mock.patch.object(sf, "OLD_CITATION_ALLOWLIST", allow):
+            self.assertEqual(check_errors(files), "")
+
+    def test_an_allowlist_entry_whose_line_is_gone_is_a_warning(self):
+        """Nothing prompted removing an allowlist entry once its line was reworded or deleted, so the table could only
+        grow, and a stale entry would quietly excuse the same text if it ever came back.
+
+        Spec: after the cutover, each allowlist pair whose file (missing or not) holds no line equal to its text is a
+        `check` warning naming the file and the entry, never an error; an entry whose line exists gives none; before
+        the cutover the allowlist is not checked.
+        """
+        files = self.files_after_cutover()
+        files["crates/helm/src/lib.rs"] = 'let name = "SPEC.md";\n'
+        allow = frozenset({
+            ("crates/helm/src/lib.rs", 'let name = "SPEC.md";'),
+            ("crates/helm/src/lib.rs", 'let old = "SPEC.md";'),
+            ("crates/gone.rs", "// SPEC.md"),
+        })
+        with mock.patch.object(sf, "OLD_CITATION_ALLOWLIST", allow):
+            result = sf.run_checks(mapping_of(files))
+            before = sf.run_checks(mapping_of(base_files()))
+        self.assertEqual(result.errors, [])
+        self.assertEqual(result.warnings, [
+            "crates/gone.rs: the old-citation allowlist entry '// SPEC.md' matches no line of the file; remove it from "
+            "OLD_CITATION_ALLOWLIST in scripts/spec-for",
+            "crates/helm/src/lib.rs: the old-citation allowlist entry 'let old = \"SPEC.md\";' matches no line of the "
+            "file; remove it from OLD_CITATION_ALLOWLIST in scripts/spec-for",
+        ])
+        self.assertEqual(before.warnings, [], "the allowlist is checked only after the cutover")
+
+    def test_the_bare_word_spec_impl_is_a_citation_with_the_same_exemptions(self):
+        """Prose cited the implementation spec as "SPEC_impl" about as often as by file name; matching only the file
+        name let those citations outlive the cutover unnoticed.
+
+        Spec: a bare `SPEC_impl` (end of word, possessive, sentence end) is reported like `SPEC_impl.md`; a longer
+        identifier or another extension (`SPEC_impl.rs`, `SPEC_impl.md.bak`) is not a mention; the exemptions for
+        SPEC_impl.md (frozen paths, the allowlist, a path prefix naming another document) cover it, and an exemption
+        for SPEC.md alone does not.
+        """
+        files = self.files_after_cutover()
+        files["crates/helm/src/lib.rs"] = "// recorded in SPEC_impl.\n// SPEC_impl's admission ordering\n"
+        files["deflake/run.py"] = "# see SPEC_impl\n"
+        errors = check_errors(files)
+        self.assertIn("crates/helm/src/lib.rs:1: cites the old SPEC_impl;", errors)
+        self.assertIn("crates/helm/src/lib.rs:2: cites the old SPEC_impl;", errors)
+        self.assertIn("deflake/run.py:1: cites the old SPEC_impl;", errors, "deflake/ exempts only its own SPEC.md")
+
+        files = self.files_after_cutover()
+        files.update({
+            "crates/helm/src/lib.rs":
+                "// xSPEC_impl SPEC_impll SPEC_impl_foo SPEC_impl.rs docs/SPEC_impl SPEC_impl.md.bak\n",
+            "lore/2026-01-01-decision.md": "recorded in SPEC_impl\n",
+            "crates/helm/src/other.rs": "// allowed SPEC_impl\n",
+        })
+        self.assertIn("crates/helm/src/other.rs:1: cites the old SPEC_impl;", check_errors(files))
+        allow = frozenset({("crates/helm/src/other.rs", "// allowed SPEC_impl")})
+        with mock.patch.object(sf, "OLD_CITATION_ALLOWLIST", allow):
+            self.assertEqual(check_errors(files), "")
+
+    def test_only_a_slash_makes_a_prefix_another_document(self):
+        """Any prefix used to excuse a mention, so `pre-SPEC_impl` and `non-SPEC_impl` prose passed the check; only
+        a directory path names another document.
+
+        Spec: a mention joined to a word without a slash (`pre-SPEC_impl`, `x-SPEC.md`) is reported; one under a
+        directory (`docs/readme-hero/SPEC.md`, `../docs/SPEC_impl`) is not; a sentence's closing period after the
+        file name still leaves a mention.
+        """
+        files = self.files_after_cutover()
+        files["crates/helm/src/lib.rs"] = "// the pre-SPEC_impl ordering\n// see x-SPEC.md\n// end of SPEC.md.\n"
+        files["crates/helm/src/other.rs"] = "// docs/readme-hero/SPEC.md and ../docs/SPEC_impl\n"
+        errors = check_errors(files)
+        for number, name in ((1, "SPEC_impl;"), (2, "SPEC.md;"), (3, "SPEC.md;")):
+            self.assertIn(f"crates/helm/src/lib.rs:{number}: cites the old {name}", errors)
+        self.assertNotIn("other.rs", errors)
+
+    def test_vendor_exempts_only_the_upstream_trees(self):
+        """The whole of vendor/ was exempt as "upstream code", which also exempted vendor/README.md, Farhelm's own
+        text about the vendored crates, and let a bare SPEC_impl there outlive the cutover.
+
+        Spec: the upstream trees and the patch files that record Farhelm's changes to them keep their mentions;
+        vendor/README.md (and anything else directly under vendor/ or in a Farhelm-written crate there) is checked.
+        """
+        files = self.files_after_cutover()
+        files.update({
+            "vendor/vte/src/lib.rs": "// SPEC.md\n",
+            "vendor/alacritty_terminal/src/term.rs": "// SPEC_impl.md\n",
+            "vendor/patches/vte-0.15.0.diff": "+// SPEC_impl\n",
+        })
+        self.assertEqual(check_errors(files), "")
+        files["vendor/README.md"] = "Recorded in SPEC_impl.\n"
+        files["vendor/pair-tests/src/lib.rs"] = "// SPEC.md\n"
+        errors = check_errors(files)
+        self.assertIn("vendor/README.md:1: cites the old SPEC_impl;", errors)
+        self.assertIn("vendor/pair-tests/src/lib.rs:1: cites the old SPEC.md;", errors)
+
+
+class RetiredRootSpecTest(unittest.TestCase):
+    """Routing an old root spec by path after the cutover: point at its frozen copy and --old, not at a claim."""
+
+    def files_after_cutover(self) -> dict[str, str]:
+        """The base fixture after the cutover, with a mixed root that claims the SPEC.md stub, as the real tree does."""
+        files = base_files()
+        del files["SPEC_impl.md"]
+        files["CONTRACT/index.md"] = files["CONTRACT/index.md"].replace(
+            'summary = "Farhelm."\n',
+            'summary = "Farhelm."\nmixed = ["."]\n\n[[owns]]\npath = "SPEC.md"\ntag = "permanent"\nreason = "stub"\n',
+        )
+        return files
+
+    def test_a_deleted_root_spec_is_reported_as_retired(self):
+        """Before this, `spec-for SPEC_impl.md` told the reader to claim a new file in the mixed root, an instruction
+        to recreate a document that must stay gone.
+
+        Spec: a path naming SPEC_impl.md (or SPEC.md) absent from the tree is one error naming the retired root spec,
+        its frozen copy and `spec-for --old`, instead of the mixed-directory error; in a diff the deletion is an
+        ordinary vanished path with no error.
+        """
+        mapping = mapping_of(self.files_after_cutover())
+        premise = sf.resolve(mapping, ["NEW.md"])
+        self.assertIn("new file in mixed directory . must be claimed", premise.errors[0], "premise: a mixed root")
+        result = sf.resolve(mapping, ["SPEC_impl.md"])
+        self.assertEqual(len(result.errors), 1, result.errors)
+        self.assertIn("SPEC_impl.md is the retired root spec, frozen in spec-lore/frozen/SPEC_impl.md", result.errors[0])
+        self.assertIn("spec-for --old '<citation>'", result.errors[0])
+        self.assertEqual(sf.resolve(mapping, ["SPEC_impl.md"], diff_mode=True).errors, [])
+        files = self.files_after_cutover()
+        del files["SPEC.md"]
+        files["CONTRACT/index.md"] = files["CONTRACT/index.md"].replace(
+            '[[owns]]\npath = "SPEC.md"\ntag = "permanent"\nreason = "stub"\n', "")
+        gone = sf.resolve(mapping_of(files), ["SPEC.md"])
+        self.assertEqual(len(gone.errors), 1, gone.errors)
+        self.assertIn("SPEC.md is the retired root spec", gone.errors[0])
+
+    def test_the_stub_routes_with_a_note(self):
+        """The stub is a real file someone may edit, so it routes normally; the note stops a reader taking it for the
+        old product spec.
+
+        Spec: after the cutover, routing SPEC.md gives no error and a note naming the stub and `--old`, which the
+        human listing prints once even when SPEC.md is given twice; before the cutover, when SPEC.md is still the
+        product spec, there is no note.
+        """
+        result = sf.resolve(mapping_of(self.files_after_cutover()), ["SPEC.md", "SPEC.md"])
+        self.assertEqual((result.errors, result.owners), ([], ["."]))
+        self.assertEqual(len(result.notes), 1)
+        self.assertIn("SPEC.md is the stub", result.notes[0])
+        out = io.StringIO()
+        sf.render(result, out)
+        self.assertTrue(out.getvalue().startswith("note: SPEC.md is the stub"), out.getvalue())
+        self.assertEqual(sf.resolve(mapping_of(base_files()), ["SPEC.md"]).notes, [])
+
+    def test_cli_exit_status_and_message(self):
+        """The error reaches stderr with exit 1, as an agent running the command sees it."""
+        repo = GitRepo(self)
+        repo.write(self.files_after_cutover())
+        code, out, err = repo.cli("SPEC_impl.md")
+        self.assertEqual(code, 1)
+        self.assertIn("spec-for: error: SPEC_impl.md is the retired root spec", err)
+        self.assertNotIn("mixed directory", err)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# --old and new-id
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+LEDGER = [
+    {"unit": "P0379", "source": "SPEC.md", "obligations": [{"ob": "P0379.1", "rule": "R-1SE55"}],
+     "headings": ["Sessions", "Status"], "lines": [10, 20],
+     "sentences": ["A session shows its status in the list."], "destinations": [{"rule": "R-1SE55",
+                                                                                "file": "CONTRACT/sessions.md"}],
+     "retired": None},
+    {"unit": "u2", "source": "SPEC.md", "headings": ["Hosts", "Status"], "lines": [30, 40],
+     "sentences": ["A host shows   its status."], "destinations": [], "retired": "superseded by the hosts page"},
+    {"unit": "u3", "source": "SPEC_impl.md", "headings": ["GUI architecture", "Drafts"], "lines": [5, 9],
+     "sentences": ["Drafts are saved per session."],
+     "destinations": [{"rule": "R-9GV1A", "file": "crates/gui/CONTRACT.md"}],
+     "retired": None},
+    {"unit": "u4", "source": "SPEC_impl.md", "headings": ["GUI architecture", "Drafts", "Undo"], "lines": [10, 12],
+     "sentences": ["Undo is per draft."], "destinations": [{"rule": "R-AGV1B", "file": "crates/gui/INTERNALS.md"}],
+     "retired": None},
+]
+
+
+class OldTest(unittest.TestCase):
+    """--old keeps frozen material's citations of the old specs useful after the cutover."""
+
+    def old(self, citation):
+        return sf.resolve_old(LEDGER, citation)
+
+    def test_heading_and_heading_path(self):
+        """A single heading may match several sections; a source plus a heading path narrows it to one section.
+
+        Spec: matching is exact heading text, in order; the matched section includes its subsections' units.
+        """
+        status = self.old('"Status"')
+        self.assertEqual([g["title"] for g in status["groups"]],
+                         ['SPEC.md, "Sessions", "Status"', 'SPEC.md, "Hosts", "Status"'])
+        narrowed = self.old('SPEC.md, "Sessions", "Status"')
+        self.assertEqual([u["unit"] for g in narrowed["groups"] for u in g["units"]], ["P0379"])
+        drafts = self.old('SPEC_impl.md, "GUI architecture", "Drafts"')
+        self.assertEqual(len(drafts["groups"]), 1)
+        self.assertEqual([u["unit"] for u in drafts["groups"][0]["units"]], ["u3", "u4"])
+
+    def test_sentence_fragment_line_and_bare_filename(self):
+        """Quoted prose matches by whitespace-normalized substring; line references and filenames resolve too."""
+        self.assertEqual(self.old('"host shows its"')["groups"][0]["units"][0]["unit"], "u2")
+        self.assertEqual(self.old("SPEC_impl.md:11")["groups"][0]["units"][0]["unit"], "u4")
+        self.assertEqual(self.old("SPEC.md")["frozen"], "spec-lore/frozen/SPEC.md")
+        out = io.StringIO()
+        sf.render_old(self.old('"host shows its"'), out)
+        self.assertIn("lines 30-40: retired: superseded by the hosts page", out.getvalue())
+
+    def test_unit_and_obligation_ids(self):
+        """Ledger IDs are the precise citation form for frozen material; they resolve without heading guesswork.
+
+        Spec: `--old P0379` resolves the unit; `--old P0379.1` resolves an obligation from the unit's
+        `obligations` list to its rule (and the rule's file); an unknown ID-shaped citation is a no-match error.
+        """
+        unit = self.old("P0379")
+        self.assertEqual([u["unit"] for g in unit["groups"] for u in g["units"]], ["P0379"])
+        self.assertIn("(unit P0379)", unit["groups"][0]["title"])
+        obligation = self.old("P0379.1")
+        self.assertEqual(obligation["groups"][0]["obligation"], {"ob": "P0379.1", "rule": "R-1SE55"})
+        out = io.StringIO()
+        sf.render_old(obligation, out)
+        self.assertIn("obligation P0379.1: R-1SE55 in CONTRACT/sessions.md", out.getvalue())
+        self.assertIn("no ledger unit matches", self.old("I0138.4")["error"])
+
+    def test_an_obligation_without_a_rule_shows_its_disposition(self):
+        """About 300 real obligations went to history or were dropped; printing "?" for them read as a broken ledger.
+
+        Spec: an obligation with no rule prints its disposition (`disp`) and, when recorded, the file it went to.
+        """
+        unit = {"unit": "P0015", "source": "SPEC.md", "headings": ["Topology"], "lines": [91, 97],
+                "obligations": [{"ob": "P0015.4", "disp": "history", "rule": None, "file": "spec-lore/HISTORY.md"},
+                                {"ob": "P0015.5", "disp": "dropped", "rule": None}],
+                "destinations": [{"rule": "history", "file": "spec-lore/HISTORY.md"}], "retired": None}
+        for ob, expected in (("P0015.4", "obligation P0015.4: history in spec-lore/HISTORY.md\n"),
+                             ("P0015.5", "obligation P0015.5: dropped\n")):
+            out = io.StringIO()
+            sf.render_old(sf.resolve_old(LEDGER + [unit], ob), out)
+            self.assertTrue(out.getvalue().endswith(expected), out.getvalue())
+            self.assertNotIn("?", out.getvalue())
+
+    def test_a_retired_unit_lists_its_obligations_pointers(self):
+        """A unit with no live rule printed only "retired: no live rule: enforcement", so someone citing an old
+        acceptance case by unit (P0408) never learned which rule now enforces it, though `--old P0408.1` knew.
+
+        Spec: a retired unit's line is followed by one indented line per obligation, the same text `--old <ob>`
+        prints after "obligation <ob>: " (the enforcing rule, the placement file, the dropped obligation's code
+        pointer); a dropped obligation's pointer object prints as `symbol: "excerpt"`, with its file only when it is
+        not the obligation's own, and its `also` after; a unit with a live rule lists no obligation lines.
+        """
+        pointer = {"file": "crates/helm/src/lib.rs", "symbol": "module docs", "excerpt": "Hosts are read once."}
+        elsewhere = {"file": "crates/proto/src/lib.rs", "symbol": "enum Frame", "excerpt": "One frame per write.",
+                     "also": "vendor/README.md lines 7-9"}
+        unit = {
+            "unit": "P0408", "source": "SPEC.md", "headings": ["Acceptance"], "lines": [90, 92],
+            "sentences": ["Tab moves focus."],
+            "obligations": [
+                {"ob": "P0408.1", "disp": "enforcement", "rule": None, "file": "CONTRACT/focus.md",
+                 "detail": "R-1SE55"},
+                {"ob": "P0408.2", "disp": "dropped", "rule": None, "file": "crates/helm/src/lib.rs", "detail": pointer},
+                {"ob": "P0408.3", "disp": "dropped", "rule": None, "file": "crates/helm/src/lib.rs",
+                 "detail": elsewhere},
+            ],
+            "destinations": [], "retired": "no live rule: dropped, enforcement",
+        }
+        ledger = LEDGER + [unit]
+        expected = [
+            "  lines 90-92: retired: no live rule: dropped, enforcement",
+            "    obligation P0408.1: enforcement in CONTRACT/focus.md (R-1SE55)",
+            '    obligation P0408.2: dropped in crates/helm/src/lib.rs (module docs: "Hosts are read once.")',
+            "    obligation P0408.3: dropped in crates/helm/src/lib.rs (crates/proto/src/lib.rs, enum Frame: "
+            '"One frame per write."; also vendor/README.md lines 7-9)',
+        ]
+        out = io.StringIO()
+        sf.render_old(sf.resolve_old(ledger, "P0408"), out)
+        self.assertEqual(out.getvalue().splitlines()[1:], expected)
+        # The obligation view and the unit view say the same thing about one obligation.
+        out = io.StringIO()
+        sf.render_old(sf.resolve_old(ledger, "P0408.2"), out)
+        self.assertEqual(out.getvalue().splitlines()[1], expected[2].replace("    ", "  ", 1))
+        out = io.StringIO()
+        sf.render_old(sf.resolve_old(ledger, "P0379"), out)
+        self.assertNotIn("obligation", out.getvalue())
+
+    def test_a_rule_id_lists_the_old_units_that_went_to_it(self):
+        """Before changing a rule, its author needs the old text it came from; the ledger answered only the forward
+        question, so this took a grep of the index.
+
+        Spec: `--old R-XXXXX` lists each unit with an obligation naming the rule (or a destination naming it, with
+        no obligation IDs then): source, line span, headings, unit ID and the obligation IDs; JSON carries them as
+        `sources`; an ID that no unit went to and the module tree does not define is a no-match error, exit 1.
+        """
+        by_obligation = self.old("R-1SE55")
+        self.assertEqual(by_obligation["sources"], [{
+            "unit": "P0379", "source": "SPEC.md", "lines": [10, 20], "headings": ["Sessions", "Status"],
+            "obligations": ["P0379.1"],
+        }])
+        out = io.StringIO()
+        sf.render_old(by_obligation, out)
+        self.assertEqual(out.getvalue(), "old units whose obligations went to R-1SE55:\n"
+                                         '  SPEC.md lines 10-20, "Sessions", "Status" (unit P0379): P0379.1\n')
+        by_destination = self.old("R-AGV1B")
+        self.assertEqual([(s["unit"], s["obligations"]) for s in by_destination["sources"]], [("u4", [])])
+        self.assertIn("no old unit's obligations went to R-QQQQ1", self.old("R-QQQQ1")["error"])
+        repo = GitRepo(self)
+        repo.write({**base_files(), sf.LEDGER_INDEX: "\n".join(json.dumps(u) for u in LEDGER) + "\n"})
+        code, out, err = repo.cli("--old", "R-9GV1A")
+        self.assertEqual(code, 0, err)
+        self.assertIn('SPEC_impl.md lines 5-9, "GUI architecture", "Drafts" (unit u3)', out)
+        code, out, err = repo.cli("--json", "--old", "R-QQQQ1")
+        self.assertEqual((code, json.loads(out)["sources"]), (1, []))
+
+    def test_a_split_obligation_shows_every_rule_in_both_directions(self):
+        """Two real obligations (I0045.7, I0570.3) were split after the migration, one sentence becoming two rules in
+        different modules. With only one rule on the obligation, `--old` sent a reviewer to half of it, and the
+        reverse lookup found the new rule's unit but not which obligation it came from.
+
+        Spec: an obligation's optional `also` lists the rules it went to beyond `rule`. Looking up the obligation
+        shows every one with its file (`rules` in JSON); the unit and a citation of its section show both through
+        the destinations; `--old` with either rule ID, backticked or not, names the obligation, and an unrelated
+        obligation of the same unit is named only for its own rule.
+        """
+        unit = {
+            "unit": "I0001", "source": "SPEC_impl.md", "headings": ["Settings", "SSH keys"], "lines": [50, 60],
+            "sentences": ["A timed-out key creation is read once, never polled."],
+            "obligations": [
+                {"ob": "I0001.1", "disp": "rule", "rule": "R-8HE1M"},
+                {"ob": "I0001.2", "disp": "partial", "rule": "R-7HE1M", "also": ["R-5PR0T"], "detail": "cites R-1SE55"},
+            ],
+            "destinations": [{"rule": "R-8HE1M", "file": "crates/helm/INTERNALS.md"},
+                             {"rule": "R-7HE1M", "file": "crates/helm/CONTRACT.md"},
+                             {"rule": "R-5PR0T", "file": "crates/proto/CONTRACT.md"}],
+            "retired": None,
+        }
+        ledger = LEDGER + [unit]
+        both = "R-7HE1M in crates/helm/CONTRACT.md; R-5PR0T in crates/proto/CONTRACT.md"
+
+        obligation = sf.resolve_old(ledger, "I0001.2")
+        self.assertEqual([(r["rule"], r["file"]) for r in obligation["groups"][0]["rules"]], [
+            ("R-7HE1M", "crates/helm/CONTRACT.md"), ("R-5PR0T", "crates/proto/CONTRACT.md"),
+        ])
+        out = io.StringIO()
+        sf.render_old(obligation, out)
+        self.assertTrue(out.getvalue().endswith(f"  obligation I0001.2: {both} (partial: cites R-1SE55)\n"),
+                        out.getvalue())
+        out = io.StringIO()
+        sf.render_old(sf.resolve_old(ledger, "I0001.1"), out)
+        self.assertTrue(out.getvalue().endswith("  obligation I0001.1: R-8HE1M in crates/helm/INTERNALS.md\n"),
+                        out.getvalue())
+        for citation in ("I0001", 'SPEC_impl.md, "Settings", "SSH keys"', '"read once, never polled"'):
+            out = io.StringIO()
+            sf.render_old(sf.resolve_old(ledger, citation), out)
+            self.assertIn(both, out.getvalue(), citation)
+
+        for rule_id in ("R-7HE1M", "R-5PR0T", "`R-5PR0T`"):
+            sources = sf.resolve_old(ledger, rule_id)["sources"]
+            self.assertEqual([(s["unit"], s["obligations"]) for s in sources], [("I0001", ["I0001.2"])], rule_id)
+        self.assertEqual(sf.resolve_old(ledger, "R-8HE1M")["sources"][0]["obligations"], ["I0001.1"])
+
+        repo = GitRepo(self)
+        repo.write({**base_files(), sf.LEDGER_INDEX: "\n".join(json.dumps(u) for u in ledger) + "\n"})
+        code, out, err = repo.cli("--json", "--old", "I0001.2")
+        self.assertEqual(code, 0, err)
+        group = json.loads(out)["groups"][0]
+        self.assertEqual([r["rule"] for r in group["rules"]], ["R-7HE1M", "R-5PR0T"])
+        self.assertEqual(group["obligation"]["also"], ["R-5PR0T"])
+        code, out, err = repo.cli("--json", "--old", "R-5PR0T")
+        self.assertEqual((code, json.loads(out)["sources"][0]["obligations"]), (0, ["I0001.2"]), err)
+        code, out, err = repo.cli("--old", "R-5PR0T")
+        self.assertIn('"Settings", "SSH keys" (unit I0001): I0001.2', out)
+
+    def test_rules_are_shown_in_their_current_file_not_the_recorded_one(self):
+        """The ledger is frozen once the migration lands, so the files its destinations record go stale as rules
+        move; before this, 14 real destinations already pointed at files their rules had left, and `--old` sent
+        readers there.
+
+        Spec: `--old` shows each rule in the spec file that defines it now, by unit, by citation and by obligation
+        (JSON: `file` is current, `recorded_file` the ledger's, `defined` True); a rule defined nowhere any more
+        prints "R-X, no longer defined; recorded in <file>" (`defined` False); the `history` destination and an
+        obligation that went to history keep the recorded file.
+        """
+        unit = {
+            "unit": "P0002", "source": "SPEC.md", "headings": ["Helm"], "lines": [70, 80],
+            "sentences": ["The helm owns sessions."],
+            "obligations": [{"ob": "P0002.1", "disp": "rule", "rule": "R-7HE1M"},
+                            {"ob": "P0002.2", "disp": "rule", "rule": "R-ZZZZ9"},
+                            {"ob": "P0002.3", "disp": "history", "rule": None, "file": "spec-lore/HISTORY.md"}],
+            "destinations": [{"rule": "R-7HE1M", "file": "crates/old-helm/CONTRACT.md"},
+                             {"rule": "R-ZZZZ9", "file": "crates/gone/CONTRACT.md"},
+                             {"rule": "history", "file": "spec-lore/HISTORY.md"}],
+            "retired": None,
+        }
+        files = base_files()
+        self.assertIn("### R-7HE1M:", files["crates/helm/CONTRACT.md"], "premise: the rule moved to the helm")
+        self.assertNotIn("crates/old-helm/CONTRACT.md", files, "premise: its recorded file is gone")
+        self.assertFalse(any("### R-ZZZZ9:" in text for text in files.values()), "premise: R-ZZZZ9 is defined nowhere")
+        repo = GitRepo(self)
+        repo.write({**files, sf.LEDGER_INDEX: json.dumps(unit) + "\n"})
+
+        moved = "R-7HE1M in crates/helm/CONTRACT.md"
+        gone = "R-ZZZZ9, no longer defined; recorded in crates/gone/CONTRACT.md"
+        for citation in ("P0002", '"The helm owns"'):
+            code, out, err = repo.cli("--old", citation)
+            self.assertEqual(code, 0, err)
+            self.assertIn(f"  lines 70-80: {moved}; {gone}; history in spec-lore/HISTORY.md\n", out, citation)
+        for ob, expected in (("P0002.1", moved), ("P0002.2", gone), ("P0002.3", "history in spec-lore/HISTORY.md")):
+            code, out, err = repo.cli("--old", ob)
+            self.assertTrue(out.endswith(f"  obligation {ob}: {expected}\n"), out)
+        code, out, err = repo.cli("--json", "--old", "P0002.1")
+        self.assertEqual(json.loads(out)["groups"][0]["rules"], [{
+            "rule": "R-7HE1M", "file": "crates/helm/CONTRACT.md", "recorded_file": "crates/old-helm/CONTRACT.md",
+            "defined": True,
+        }])
+        code, out, err = repo.cli("--json", "--old", "P0002")
+        located = json.loads(out)["groups"][0]["units"][0]["located"]
+        self.assertEqual([(l["file"], l["defined"]) for l in located], [
+            ("crates/helm/CONTRACT.md", True), ("crates/gone/CONTRACT.md", False), ("spec-lore/HISTORY.md", None),
+        ])
+
+    def test_a_live_rule_without_an_old_source_is_an_answer(self):
+        """Rules written after the cutover (concern triggers, for instance) have no old source. Exiting 1 with an
+        error made that valid answer look like a failed lookup, while a mistyped ID needs to stay an error.
+
+        Spec: `--old R-XXXXX` for a rule defined in the module tree that no ledger unit went to exits 0 and says it
+        has no source in the old root specs (JSON: empty `sources`, no `error`); an ID defined nowhere is a no-match
+        error, exit 1.
+        """
+        repo = GitRepo(self)
+        repo.write({**base_files(), sf.LEDGER_INDEX: "\n".join(json.dumps(u) for u in LEDGER) + "\n"})
+        self.assertEqual(self.old("R-7HE1M")["sources"], [], "premise: no fixture unit went to the helm's rule")
+        code, out, err = repo.cli("--old", "R-7HE1M")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, "R-7HE1M has no source in the old root specs: no ledger unit went to it\n")
+        code, out, err = repo.cli("--json", "--old", "R-7HE1M")
+        self.assertEqual((code, json.loads(out)["sources"], json.loads(out)["error"]), (0, [], None))
+        code, out, err = repo.cli("--old", "R-QQQQ1")
+        self.assertEqual(code, 1)
+        self.assertIn("no old unit's obligations went to R-QQQQ1", err)
+
+    def test_no_match_suggests_headings(self):
+        """A citation that matches nothing is an error that points at the nearest real headings, not silence."""
+        result = self.old('"Statuss"')
+        self.assertIn("no ledger unit matches", result["error"])
+        self.assertIn("'Status'", result["error"])
+
+    def test_cli_without_and_with_the_ledger(self):
+        """Before the cutover there is no ledger; that must be a clear error, not a crash or an empty answer."""
+        repo = GitRepo(self)
+        repo.write(base_files())
+        code, out, err = repo.cli("--old", "SPEC.md")
+        self.assertEqual(code, 1)
+        self.assertIn("no ledger index at spec-lore/ledger/old-index.jsonl", err)
+        repo.write({sf.LEDGER_INDEX: "\n".join(json.dumps(u) for u in LEDGER) + "\n"})
+        code, out, err = repo.cli("--old", 'SPEC_impl.md, "GUI architecture", "Drafts"')
+        self.assertEqual(code, 0, err)
+        self.assertIn("R-9GV1A in crates/gui/CONTRACT.md", out)
+        code, out, err = repo.cli("--old", '"Nothing like it"')
+        self.assertEqual(code, 1)
+
+    def test_sentences_come_from_the_frozen_copy_when_the_index_omits_them(self):
+        """The index may leave out each unit's text, so it does not store the frozen specs a second time.
+
+        Spec: a unit without `sentences` is matched against its `lines` span of `spec-lore/frozen/<source>`.
+        """
+        repo = GitRepo(self)
+        files = base_files()
+        files["spec-lore/frozen/SPEC.md"] = "# Hosts\n\nA host shows a mark beside its name.\nUnrelated.\n"
+        unit = {"unit": "P0001", "source": "SPEC.md", "headings": ["Hosts"], "lines": [3, 3],
+                "destinations": [{"rule": "R-7HE1M", "file": "crates/helm/CONTRACT.md"}], "retired": None}
+        files[sf.LEDGER_INDEX] = json.dumps(unit) + "\n"
+        repo.write(files)
+        code, out, err = repo.cli("--old", '"shows a mark beside"')
+        self.assertEqual(code, 0, err)
+        self.assertIn("R-7HE1M in crates/helm/CONTRACT.md", out)
+        code, out, err = repo.cli("--old", '"Unrelated"')
+        self.assertEqual(code, 1)
+
+
+class NewIdTest(unittest.TestCase):
+    """new-id mints IDs no spec, history, ledger or extra file uses, so concurrent agents do not collide by reuse."""
+
+    def test_minted_ids_avoid_used_ones_and_each_other(self):
+        """Minted IDs are well formed, distinct from each other, and never one already in use."""
+        alphabet_ids = {"R-" + a * 5 for a in sf.RULE_ID_ALPHABET}
+        minted = sf.new_ids(alphabet_ids, 50)
+        self.assertEqual(len(set(minted)), 50)
+        self.assertFalse(set(minted) & alphabet_ids)
+        self.assertTrue(all(sf.RULE_ID.fullmatch(i) for i in minted))
+
+    def test_used_ids_come_from_specs_spec_lore_and_also_files(self):
+        """Taken IDs include spec files, history, the ledger index and `--also` files; the CLI prints N IDs."""
+        repo = GitRepo(self)
+        repo.write(base_files())
+        repo.write({"spec-lore/ledger/old-index.jsonl": '{"destinations": [{"rule": "R-1EDG1"}]}\n',
+                    "notes.txt": "R-A1S01\n"})
+        mapping = sf.load_mapping(sf.worktree(repo.root))
+        used = sf.used_ids(mapping, [str(repo.root / "notes.txt")])
+        self.assertTrue({"R-7HE1M", "R-ZZZZ9", "R-1EDG1", "R-A1S01"} <= used)
+        code, out, _ = repo.cli("new-id", "--count", "3")
+        self.assertEqual(code, 0)
+        self.assertEqual(len(out.split()), 3)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Base and head
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+class BaseHeadTest(unittest.TestCase):
+    """A diff resolves under both mappings, so a manifest edit or a move cannot silently drop obligations."""
+
+    def setUp(self):
+        self.repo = GitRepo(self)
+        self.repo.write(base_files())
+        self.base = self.repo.commit("base")
+
+    def diff(self, spec_arg):
+        code, out, err = self.repo.cli("--json", "--diff", spec_arg)
+        return code, json.loads(out), err
+
+    def test_a_manifest_edit_dropping_a_claim_keeps_the_old_obligations(self):
+        """Dropping a claim (and the part it implemented) still lists what the old owner was bound to.
+
+        The claimer stays an owner under head (its manifest changed), so the base mapping's contribution shows up as
+        the obligation head no longer has: the alerts part, marked as coming from the base mapping.
+        """
+        ntfy = base_files()["crates/ntfy/CONTRACT.md"]
+        start, end = ntfy.index("[[owns]]"), ntfy.index("+++", 4)
+        self.repo.write({
+            "crates/ntfy/CONTRACT.md": (ntfy[:start] + ntfy[end:]).replace('implements = ["alerts"]', ""),
+            "crates/helm/src/ntfy.rs": "// changed\n",
+            "crates/gui/CONTRACT.md": base_files()["crates/gui/CONTRACT.md"].replace('implements = ["alerts"]', ""),
+        })
+        head = self.repo.commit("drop claim")
+        code, data, err = self.diff(f"{self.base}..{head}")
+        by_path = {e["path"]: e for e in data["entries"]}
+        self.assertIn("crates/ntfy", data["modules"])
+        self.assertIn("crates/helm", data["modules"], "under head the helm owns ntfy.rs again")
+        self.assertEqual(by_path["CONTRACT/alerts.md"]["mapping"], "base")
+        self.assertEqual(by_path["crates/helm/CONTRACT.md"]["mapping"], "head")
+
+    def test_a_file_move_lists_both_modules(self):
+        """A move's old and new names both resolve, so the module losing the file is listed too."""
+        self.repo.git("mv", "crates/helm/src/lib.rs", "crates/proto/src/moved.rs")
+        head = self.repo.commit("move")
+        code, data, err = self.diff(f"{self.base}..{head}")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(sorted(data["modules"]), ["crates/helm", "crates/proto"])
+
+    def test_a_module_removed_in_head_is_listed_from_the_base_mapping(self):
+        """A module deleted by the change still lists its own files, marked as base mapping, and in the header."""
+        self.repo.remove("crates/ntfy/CONTRACT.md", "crates/ntfy/INTERNALS.md")
+        self.repo.write({"crates/ntfy/README.md": "gone\n"})
+        head = self.repo.commit("remove module")
+        code, out, err = self.repo.cli("--diff", f"{self.base}..{head}")
+        self.assertIn("crates/ntfy (base mapping)", out)
+        self.assertRegex(out, r"crates/ntfy/INTERNALS.md +owner \(base mapping\)")
+
+    def test_a_changed_contract_lists_dependents(self):
+        """The blast radius of a changed CONTRACT reaches every dependent's CONTRACT."""
+        self.repo.write({"crates/proto/CONTRACT.md": base_files()["crates/proto/CONTRACT.md"].replace(
+            "Frames are length prefixed.", "Frames are length prefixed, big endian.")})
+        code, data, err = self.diff(self.base)
+        self.assertEqual(code, 0, err)
+        reasons = {e["path"]: e["reason"] for e in data["entries"]}
+        self.assertEqual(reasons["crates/helm/CONTRACT.md"], "depends on changed crates/proto")
+
+    def test_working_tree_diff_includes_untracked_files_and_content_triggers(self):
+        """`--diff <base>` sees new untracked files (jj's new files look like that) and their lines for triggers."""
+        self.repo.write({"crates/gui/src/focus/new.rs": "#[derive(Clone, Serialize)]\nstruct S;\n"})
+        code, data, err = self.diff(self.base)
+        self.assertEqual(data["paths"], ["crates/gui/src/focus/new.rs"])
+        self.assertTrue(any(e["reason"].startswith("trigger wire-format") for e in data["entries"]))
+
+    def test_a_base_without_module_specs_resolves_against_head_with_a_note(self):
+        """The cutover commit's base has no module specs; the old root specs were authoritative there."""
+        repo = GitRepo(self)
+        repo.write({"AGENTS.md": SYNTHETIC_AGENTS, "crates/helm/src/lib.rs": "// old\n"})
+        base = repo.commit("pre-cutover")
+        repo.write(base_files())
+        head = repo.commit("cutover")
+        code, out, err = repo.cli("--diff", f"{base}..{head}", "--json")
+        data = json.loads(out)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(data["notes"], [
+            "base revision predates the module specs; resolved against head only; the old root specs were "
+            "authoritative at base, see spec-lore/frozen/"
+        ])
+        # Head resolution actually happened (an empty listing would also have no base entries).
+        by_path = {e["path"]: e for e in data["entries"]}
+        self.assertEqual(by_path["crates/helm/CONTRACT.md"]["mapping"], "head")
+        self.assertFalse([e for e in data["entries"] if e["mapping"] == "base"])
+
+    def claim_in_mixed_directory(self) -> tuple[str, str]:
+        """Commit a file in the mixed directory crates/gui/src claimed by crates/ntfy; return (revision, manifest).
+
+        The returned manifest is crates/ntfy's without that claim, which a change removing the file must restore,
+        because check requires every claim to name an existing file.
+        """
+        ntfy = base_files()["crates/ntfy/CONTRACT.md"]
+        old_reason = 'reason = "moves to crates/ntfy later"\n'
+        claim = '\n[[owns]]\npath = "crates/gui/src/extra.rs"\ntag = "move"\nreason = "moves to crates/ntfy"\n'
+        self.repo.write({"crates/gui/src/extra.rs": "// extra\n", "crates/ntfy/CONTRACT.md": ntfy.replace(
+            old_reason, old_reason + claim)})
+        revision = self.repo.commit("claim a file in a mixed directory")
+        self.assertEqual(sf.run_checks(sf.load_mapping(sf.worktree(self.repo.root))).errors, [], "premise")
+        return revision, ntfy
+
+    def test_deleting_a_claimed_file_in_a_mixed_directory_is_not_an_unclaimed_new_file(self):
+        """The deletion and its claim removal are both check-clean, so the diff must resolve without error.
+
+        Spec: a path absent from the head tree is not "new" and falls through to its nearest module under head; the
+        claimer is still listed. Path mode keeps the error for a planned file there.
+        """
+        base, ntfy = self.claim_in_mixed_directory()
+        self.repo.remove("crates/gui/src/extra.rs")
+        self.repo.write({"crates/ntfy/CONTRACT.md": ntfy})
+        head = self.repo.commit("delete it")
+        self.assertEqual(sf.run_checks(sf.load_mapping(sf.worktree(self.repo.root))).errors, [], "premise")
+        code, data, err = self.diff(f"{base}..{head}")
+        self.assertEqual((code, data["errors"]), (0, []), err)
+        self.assertIn("crates/gui", data["modules"])
+        self.assertIn("crates/ntfy", data["modules"])
+        self.assertEqual(self.repo.cli("crates/gui/src/planned.rs")[0], 1)
+
+    def test_moving_a_claimed_file_out_of_a_mixed_directory_resolves(self):
+        """The move PR shape (move the file, retire its claim) is the backlog of moves; it must not fail."""
+        base, ntfy = self.claim_in_mixed_directory()
+        self.repo.git("mv", "crates/gui/src/extra.rs", "crates/gui/extra.rs")
+        self.repo.write({"crates/ntfy/CONTRACT.md": ntfy})
+        head = self.repo.commit("move it")
+        code, data, err = self.diff(f"{base}..{head}")
+        self.assertEqual((code, data["errors"]), (0, []), err)
+        self.assertIn("crates/gui/src/extra.rs", data["paths"])
+        self.assertIn("crates/gui/extra.rs", data["paths"])
+
+    def test_a_base_legacy_binding_outranks_a_head_process_listing(self):
+        """If only the base mapping binds the terminal-host spec, the merge keeps the binding listing.
+
+        Base: the helm depends on the terminal-host module. Head: the terminal-host module specs are removed and a
+        host file changes, so head lists the SPEC.md only as a process instruction (the real AGENTS.md routes
+        crates/terminal-host/ to it). The merged entry is the legacy one, marked base, and counted as legacy; the
+        head's process reason survives as an alternate, in JSON and in the human listing.
+        """
+        repo = GitRepo(self)
+        files = base_files()
+        files["AGENTS.md"] = "# Agents\n\n" + REAL_AGENTS_SECTION
+        files["crates/terminal-host/SPEC.md"] = "# Terminal host\n"
+        files["crates/helm/CONTRACT.md"] = files["crates/helm/CONTRACT.md"].replace(
+            'depends = ["crates/proto"]', 'depends = ["crates/proto", "crates/terminal-host"]')
+        repo.write(files)
+        base = repo.commit("base")
+        repo.remove("crates/terminal-host/CONTRACT.md", "crates/terminal-host/INTERNALS.md")
+        repo.write({
+            "crates/helm/CONTRACT.md": files["crates/helm/CONTRACT.md"].replace(
+                ', "crates/terminal-host"]', "]"),
+            "crates/terminal-host/src/lib.rs": "// changed\n",
+        })
+        head = repo.commit("head")
+        code, out, err = repo.cli("--json", "--diff", f"{base}..{head}")
+        data = json.loads(out)
+        self.assertEqual(code, 0, err)
+        legacy = next(e for e in data["entries"] if e["path"] == "crates/terminal-host/SPEC.md")
+        self.assertEqual((legacy["tier"], legacy["mapping"]), ("legacy", "base"))
+        self.assertEqual(data["legacy_bytes"], legacy["bytes"])
+        self.assertEqual([e["path"] for e in data["entries"]].count("crates/terminal-host/SPEC.md"), 1)
+        process = "process instructions for crates/terminal-host/"
+        self.assertIn(process, legacy["also_reasons"])
+        code, out, err = repo.cli("--diff", f"{base}..{head}")
+        self.assertEqual(code, 0, err)
+        lines = out.split("\n")
+        index = next(i for i, line in enumerate(lines) if line.lstrip().startswith("crates/terminal-host/SPEC.md "))
+        self.assertIn("(base mapping)", lines[index])
+        self.assertIn(f"    also: {process}", lines[index + 1:index + 1 + len(legacy["also_reasons"])])
+
+    def test_content_triggers_ignore_the_unchanged_text_of_a_moved_file(self):
+        """The patch that content triggers search inherited `diff.renames`, so with renames off a moved file's every
+        line counted as changed and fired triggers on text the change never touched: the same diff routed
+        differently on two machines.
+
+        Spec: the patch forces rename detection, so a pure move of a file holding a trigger's content does not fire
+        that trigger, even with `diff.renames = false` in the repository's configuration; the move's two paths are
+        still both inputs.
+        """
+        self.repo.write({"crates/helm/src/wire.rs": "#[derive(Debug, Serialize)]\nstruct Frame;\n"})
+        base = self.repo.commit("add a serializable type")
+        self.repo.git("config", "diff.renames", "false")
+        self.repo.git("mv", "crates/helm/src/wire.rs", "crates/helm/src/frame.rs")
+        head = self.repo.commit("move it")
+        unforced = self.repo.git("diff", "-U0", "--no-color", f"{base}..{head}")
+        self.assertIn("+#[derive(Debug, Serialize)]", unforced, "premise: without -M the move is a delete and an add")
+        code, data, err = self.diff(f"{base}..{head}")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(data["paths"], ["crates/helm/src/wire.rs", "crates/helm/src/frame.rs"])
+        self.assertFalse([e for e in data["entries"] if e["reason"].startswith("trigger wire-format")], data["entries"])
+
+    def test_revision_files_are_read_through_one_batch_process(self):
+        """A diff reads hundreds of files from two revisions; one `git show` per file was most of a `--diff` run.
+
+        Spec: a revision tree reads every file, an unusual name included, through one `git cat-file --batch`
+        process per tree, by object ID; a path absent from the revision reads as None; after `close` the process is
+        gone, and a later read starts a new one rather than failing.
+        """
+        odd = "crates/helm/src/tab\tand space.rs"
+        self.repo.write({odd: "// odd\n"})
+        revision = self.repo.commit("odd name")
+        tree, reader = sf.revision_tree(self.repo.root, revision)
+        self.addCleanup(reader.close)
+        self.assertEqual(tree.read("crates/helm/src/lib.rs"), "// helm\n")
+        process = reader.process
+        self.assertIsNotNone(process, "premise: the first read started the batch process")
+        self.assertEqual(tree.read(odd), "// odd\n")
+        self.assertEqual(tree.read("crates/proto/src/lib.rs"), "pub struct Frame;\n")
+        self.assertIs(reader.process, process, "every read goes through the same process")
+        self.assertIsNone(tree.read("no/such/file.rs"))
+        reader.close()
+        self.assertIsNone(reader.process)
+        self.assertIsNotNone(process.poll(), "close waits for the process to exit")
+        self.assertEqual(tree.read("crates/helm/INTERNALS.md"), base_files()["crates/helm/INTERNALS.md"])
+
+    def test_bad_revision_is_a_usage_error(self):
+        """A revision git cannot read is the caller's mistake (exit 2), reported with git's own message."""
+        code, out, err = self.repo.cli("--diff", "no-such-rev")
+        self.assertEqual(code, 2)
+        self.assertIn("cannot read revision 'no-such-rev'", err)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Command line
+# ---------------------------------------------------------------------------------------------------------------------
+
+
+class CliTest(unittest.TestCase):
+    """The executable itself: help, usage errors, exit codes, and the pre-cutover repository shape."""
+
+    def test_help_runs_as_a_script(self):
+        """The file runs as a standalone script under this interpreter; `--help` documents the modes and path rule.
+
+        It runs under `sys.executable`, not through the shebang, so the result does not depend on which python3 is
+        first on PATH; the Python 3.11 floor is covered by running this whole suite under 3.11.
+        """
+        result = subprocess.run([sys.executable, "-B", str(SCRIPT), "--help"], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("--diff", result.stdout)
+        self.assertIn("relative to the current directory", " ".join(result.stdout.split()))
+        self.assertIn("a leading / means from the repository root only", " ".join(result.stdout.split()))
+
+    def test_git_children_ignore_inherited_repository_variables(self):
+        """Run from a git hook or another tool that exports GIT_DIR and friends, the tool's git children would read
+        that repository instead of the one `--root` names, since those variables override `-C`.
+
+        Spec: `git_env` copies an environment without the variables `git rev-parse --local-env-vars` names and keeps
+        everything else; with it, a child git pointed at one repository by `-C` reports that repository even when the
+        environment it was built from names another. Only the copy handed to the child changes.
+        """
+        repo, decoy = GitRepo(self), GitRepo(self)
+        inherited = {**GIT_ENV, "GIT_DIR": str(decoy.root / ".git"), "GIT_WORK_TREE": str(decoy.root),
+                     "GIT_INDEX_FILE": str(decoy.root / ".git/index"), "GIT_AUTHOR_NAME": "kept"}
+        cleaned = sf.git_env(inherited)
+        self.assertEqual(set(inherited) - set(cleaned), {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"})
+        self.assertEqual(cleaned["GIT_AUTHOR_NAME"], "kept")
+        self.assertEqual(cleaned.get("PATH"), inherited.get("PATH"))
+
+        def git_dir(env):
+            command = ["git", "-C", str(repo.root), "rev-parse", "--absolute-git-dir"]
+            return pathlib.Path(subprocess.run(command, capture_output=True, text=True, env=env).stdout.strip())
+
+        self.assertEqual(git_dir(inherited).resolve(), (decoy.root / ".git").resolve(),
+                         "premise: the inherited GIT_DIR overrides -C")
+        self.assertEqual(git_dir(cleaned).resolve(), (repo.root / ".git").resolve())
+
+    def test_usage_errors_exit_2(self):
+        """No mode, two modes, a nonsense count and the unsupported three-dot range are usage errors (exit 2)."""
+        repo = GitRepo(self)
+        repo.write(base_files())
+        self.assertEqual(repo.cli()[0], 2)
+        self.assertEqual(repo.cli("--map", "crates/x.rs")[0], 2)
+        self.assertEqual(repo.cli("new-id", "--count", "0")[0], 2)
+        self.assertEqual(repo.cli("--diff", "a...b")[0], 2)
+
+    def test_check_exit_codes_and_flags(self):
+        """check exits 1 on errors only; warnings are counted, and printed with --warnings."""
+        repo = GitRepo(self)
+        files = base_files()
+        files["crates/proto/src/lib.rs"] = "// R-1SE55\n"
+        repo.write(files)
+        code, out, err = repo.cli("check")
+        self.assertEqual((code, err), (0, ""))
+        self.assertIn("0 errors, 1 warnings", out)
+        code, out, err = repo.cli("check", "--warnings")
+        self.assertIn("warning: crates/proto/src/lib.rs", err)
+        repo.write({"crates/helm/src/lib.rs": "// R-QQQQ1\n"})
+        self.assertEqual(repo.cli("check")[0], 1)
+
+    def test_check_warnings_can_be_narrowed_to_paths(self):
+        """The real tree has hundreds of warnings; a reviewer of one change needs the ones about its files.
+
+        Spec: `check --warnings PATH...` prints only the warnings naming one of the paths or a file under it (paths
+        relative to the current directory inside the checkout), then how many others there are; a namesake
+        (`crates/proto` against `crates/proto-old`) does not match; without paths every warning is printed.
+        """
+        repo = GitRepo(self)
+        files = base_files()
+        files["crates/proto/src/lib.rs"] = "// R-1SE55\n"
+        files["crates/gui/src/main.rs"] = "// R-1SE55\n"
+        repo.write(files)
+        code, out, err = repo.cli("check", "--warnings")
+        self.assertIn("0 errors, 2 warnings", out, "premise: one warning about each file")
+        self.assertEqual(err.count("warning:"), 2, err)
+        code, out, err = repo.cli("check", "--warnings", "proto", cwd=repo.root / "crates")
+        self.assertEqual(code, 0, err)
+        self.assertIn("warning: crates/proto/src/lib.rs", err)
+        self.assertNotIn("crates/gui", err)
+        self.assertIn("spec-for: 1 other warnings name none of crates/proto", err)
+        self.assertIn("0 errors, 2 warnings", out)
+        self.assertTrue(sf.names_path("crates/helm/src/x.rs:3: cites", "crates/helm"))
+        self.assertTrue(sf.names_path("see crates/helm/src/x.rs.", "crates/helm/src/x.rs"))
+        self.assertFalse(sf.names_path("crates/proto-old/lib.rs: cites", "crates/proto"))
+        self.assertFalse(sf.names_path("other/crates/proto/lib.rs: cites", "crates/proto"))
+        self.assertFalse(sf.names_path("crates/helm/src/x.rs.bak: cites", "crates/helm/src/x.rs"))
+
+    def test_check_warnings_for_the_repository_root_show_every_warning(self):
+        """`.` is the whole repository, yet as a path token no warning contains it, so `check --warnings .` printed
+        nothing and claimed every warning named none of `.`.
+
+        Spec: a path that normalizes to the repository root (`.` from the root, `..` from a subdirectory, the
+        absolute root) filters nothing: every warning is printed and there is no count of others, in any position
+        among other paths.
+        """
+        repo = GitRepo(self)
+        files = base_files()
+        files["crates/proto/src/lib.rs"] = "// R-1SE55\n"
+        files["INTERNALS.md"] = spec("Principles", {"R-3PR1N": "No logging to stdout; it was changed in v1.2."})
+        repo.write(files)
+        code, out, err = repo.cli("check", "--warnings")
+        self.assertEqual(err.count("warning:"), 2, f"premise: two warnings, one at the root: {err}")
+        for args, cwd in (((".",), repo.root), (("..",), repo.root / "crates"), ((str(repo.root),), pathlib.Path("/")),
+                          (("crates/proto", "."), repo.root)):
+            code, out, err = repo.cli("check", "--warnings", *args, cwd=cwd)
+            self.assertEqual(code, 0, err)
+            self.assertEqual(err.count("warning:"), 2, (args, err))
+            self.assertNotIn("other warnings", err, args)
+        self.assertTrue(sf.names_path("INTERNALS.md: R-3PR1N has history words", "."))
+
+    def test_check_warnings_paths_filter_the_json_too(self):
+        """`--json` used to ignore `--warnings PATH` without a word, neither filtering nor validating the path, so a
+        flow asking for one module's warnings got all of them.
+
+        Spec: with paths, JSON `warnings` holds only the warnings naming them and `other_warnings` counts the rest;
+        without paths JSON is unchanged (every warning, no `other_warnings`); a path outside the repository is a usage
+        error (exit 2) in JSON mode as well.
+        """
+        repo = GitRepo(self)
+        files = base_files()
+        files["crates/proto/src/lib.rs"] = "// R-1SE55\n"
+        files["crates/gui/src/main.rs"] = "// R-1SE55\n"
+        repo.write(files)
+        code, out, err = repo.cli("check", "--json", "--warnings")
+        data = json.loads(out)
+        self.assertEqual((code, len(data["warnings"])), (0, 2), err)
+        self.assertNotIn("other_warnings", data)
+        code, out, err = repo.cli("check", "--json", "--warnings", "crates/proto")
+        data = json.loads(out)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(data["warnings"]), 1)
+        self.assertTrue(data["warnings"][0].startswith("crates/proto/src/lib.rs"), data["warnings"])
+        self.assertEqual(data["other_warnings"], 1)
+        self.assertEqual(repo.cli("check", "--json", "--warnings", "../outside")[0], 2)
+
+    def test_relative_paths_follow_the_current_directory_inside_the_checkout(self):
+        """From a subdirectory, `src/lib.rs` means that directory's file, as with git, not a root-level path.
+
+        Spec: relative to the cwd when it is inside the checkout, else to the root; a path whose directory does not
+        exist either gets a warning, since it would otherwise route silently to an ancestor.
+        """
+        repo = GitRepo(self)
+        repo.write(base_files())
+        helm = repo.root / "crates/helm"
+        code, out, err = repo.cli("--json", "src/lib.rs", "../proto/src/lib.rs", cwd=helm)
+        data = json.loads(out)
+        self.assertEqual((code, data["paths"]), (0, ["crates/helm/src/lib.rs", "crates/proto/src/lib.rs"]), err)
+        self.assertEqual(data["warnings"], [])
+        code, out, err = repo.cli("--json", "src/lib.rs")
+        data = json.loads(out)
+        self.assertEqual(data["modules"], ["."])
+        self.assertTrue(any("src/lib.rs does not exist and neither does its directory" in w for w in data["warnings"]))
+        self.assertEqual(repo.cli("../../../outside.rs", cwd=helm)[0], 2)
+
+    def test_absolute_paths_through_a_symlink_resolve(self):
+        """A checkout reached through a symlinked directory is still the checkout; the path must not be refused.
+
+        Spec: the directory part of an absolute path is resolved before comparing with the resolved root; the file
+        name is kept, so a planned file that does not exist yet still resolves.
+        """
+        repo = GitRepo(self)
+        repo.write(base_files())
+        links = tempfile.TemporaryDirectory()
+        self.addCleanup(links.cleanup)
+        link = pathlib.Path(links.name) / "checkout"
+        link.symlink_to(repo.root, target_is_directory=True)
+        self.assertTrue((link / "crates/helm/src/lib.rs").exists(), "premise: the symlink reaches the checkout")
+        code, out, err = repo.cli("--json", str(link / "crates/helm/src/lib.rs"), str(link / "crates/helm/new.rs"))
+        data = json.loads(out)
+        self.assertEqual((code, data["paths"]), (0, ["crates/helm/src/lib.rs", "crates/helm/new.rs"]), err)
+        self.assertEqual(data["modules"], ["crates/helm"])
+
+    def test_missing_target_warnings_reach_stderr_and_json_without_failing(self):
+        """Warnings for unwritten declared targets go to stderr and JSON `warnings`; the exit status stays 0."""
+        repo = GitRepo(self)
+        files = base_files()
+        files["crates/helm/CONTRACT.md"] = files["crates/helm/CONTRACT.md"].replace(
+            'implements = ["sessions"]', 'implements = ["sessions", "restart"]')
+        repo.write(files)
+        code, out, err = repo.cli("crates/helm/src/lib.rs")
+        self.assertEqual(code, 0)
+        self.assertIn("spec-for: warning: crates/helm (crates/helm/CONTRACT.md) implements part 'restart'", err)
+        self.assertNotIn("error:", err)
+        code, out, err = repo.cli("--json", "crates/helm/src/lib.rs")
+        self.assertEqual(code, 0)
+        self.assertEqual(len(json.loads(out)["warnings"]), 1)
+
+    def test_pre_cutover_repository(self):
+        """The real repository today: no module specs. Resolution and check each give one clear error, no crash."""
+        repo = GitRepo(self)
+        repo.write({"AGENTS.md": SYNTHETIC_AGENTS, "SPEC.md": "x", "SPEC_impl.md": "y", "scripts/x.py": ""})
+        code, out, err = repo.cli("scripts/x.py")
+        self.assertEqual(code, 1)
+        self.assertEqual(err.count("error:"), 1)
+        self.assertIn("no root module", err)
+        code, out, err = repo.cli("check")
+        self.assertEqual((code, err.count("error:")), (1, 1))
+
+
+if __name__ == "__main__":
+    unittest.main()
