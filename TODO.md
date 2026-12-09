@@ -70,12 +70,13 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 - **Remove support for shipping OAuth credentials onto hosts.** Remove any support for shipping OAuth credentials onto
   hosts. For TOS reasons. For now, the only kind of support for automatic authentication setup we provide is the port
-  forwarding when the user uses an API.
+  forwarding when the user uses an API. Plan: `plans/queue/remove-oauth-credential-shipping.md`.
 
 - **Fix unsupported `--effort` flag warning on Antigravity sessions with high reasoning level.** Chose high reasoning
   level with an Antigravity session and it seems like it is being passed an argument it doesn't support for the model.
   On Antigravity CLI 1.5.27 with `Gemini 4 Neon (High)`, it prints:
-  `Warning: --effort is not supported for the current model. Ignoring the flag.`
+  `Warning: --effort is not supported for the current model. Ignoring the flag.` Plan:
+  `plans/queue/fix-antigravity-effort-flag.md`.
 
 ## Plan follow-ups
 
@@ -87,7 +88,8 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   answering Codex's own workspace trust dialog (the drift trust answerer does not recognise it today), plus a negative
   control without `--no-daemon` against a shared server started in a private `CODEX_HOME`, so the real one is never
   touched; that control must also confirm that a `!` shell-mode command (which the probe uses) reaches the shared server
-  when one is in use. Left out of `drift-base-isolation-and-turns` under its complexity fallback.
+  when one is in use. Left out of `drift-base-isolation-and-turns` under its complexity fallback. Plan:
+  `plans/queue/drift-codex-no-daemon-isolation.md`.
 
 - **Review the two-lane desktop channel before moving more commands.** Check how the shared queue limit, per-lane
   watchdog and operation keys interact, and verify the boundaries in `Work::lane()`. Connecting N hosts and opening
