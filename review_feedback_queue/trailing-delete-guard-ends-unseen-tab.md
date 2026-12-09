@@ -77,3 +77,122 @@ Trailing code review of `dbb153ec94149a598a747af8ab306a3df0514641..b2d540a8dacfb
 `ef8bcf48-a7d4-4d80-9e04-457b0ff30acc`), Claude Code `claude-opus-5-5` at high effort under persistent-review.
 
 - g10/c1 (finding), group g10 "Session list menus: delete with open tabs, marked menu focus", findings log line 10.
+
+## Additions from the trailing review through 0707b891
+
+Reviewed commit for this section: 0707b8918569d7e6cbfe7be26310413179fc1784
+
+Two reviewers of the next trailing review (`b2d540a8..0707b891`, run `bfc60e63-3574-41fe-ad2f-3f5afa0bed46`) found the
+same gap independently. The code is unchanged; at that tip the anchors above moved by one or more lines: `guard()` is
+delete.rs:87-95, the `DeleteGuard` enum is farhelm-proto/src/lib.rs:2999-3007 (its doc comment starts about line 2980),
+and the NOTE is delete.rs:271-276. What they add to the record above:
+
+- Another reading of the spec text. R-MSEN9 now says "R-A4QZ1 is the one exception" to answering only what the screen
+  showed, while R-7KJS4 accepts a second exception (a tab opened after a prompt that named open tabs). So the spec
+  contradicts itself as well as missing this case; a fix either adds the no-tabs guard or widens R-7KJS4 and drops "the
+  one exception" (p03/f13).
+- Another GUI route: a remembered tab restored after the render the Delete answered, the same class of race e43637614
+  fixed for the close-tab chord (p03/f13). Not traced in source.
+- A wider claimed route, unverified. m02/f5 says another client, the command line or an agent can open a tab on the
+  session while the question is up, and cites R-9BG71's Why ("the command line and agents act on sessions while a GUI is
+  open") and the helm's open-tab path in crates/farhelm-helm/src/sessions.rs. The earlier record found no CLI command
+  that opens tabs and only one UI per helm (R-JF0J0). Nobody checked which clients can reach that helm path; if one can,
+  the route reaches tabs holding real work and the `highest` bucket would no longer be uncertain.
+- The asked case is wider than the NOTE says: the question is built once from the snapshot and never reworded, so a tab
+  opened at any point while it is open is covered by its frozen wording (m02/f5).
+
+Bucket suggestions from these reviewers: high, arguably highest (m02/f5); high (p03/f13). The recorded bucket stays
+`highest` for the reasons in the triage notes above. The independent drop check of this run agreed that this item covers
+both records on condition that it is extended with the points above.
+
+### A single-session Delete (or skipped Replace) of a live agent that showed no terminal tabs closes a tab opened after the screen was drawn, against R-MSEN9, with no precondition to refuse it and no accepted gap in the spec.
+
+Reviewer record `m02/f5` (finding); location: crates/gui/farhelm-gui/src/session_list/delete.rs:275.
+
+Reviewer's TLDR: When the user deletes a session whose agent is running and the screen shows no extra terminal tabs, the
+question says only 'Still running - deleting kills the agent'. If a terminal tab is opened on that session by another
+client, the command line or an agent while the question is open (or, with Skip session confirmations on, between the
+last frame and the click), confirming closes that tab and kills everything running in it. The user was never shown the
+tab. Stop refuses in the same situation; Delete and Replace do not.
+
+- The promise: CONTRACT/destructive-consent.md R-MSEN9 (:67-75): 'the answer applies to the wording on screen at the
+  click, never to a state the user was not shown. When Skip session confirmations skips a prompt, the click authorizes
+  only the state the screen showed, under the same guards (R-9BG71).' R-T55JR (summary :23-24): a destructive prompt
+  names the processes still running and says which ones the action would stop.
+- The guards: R-9BG71 (:83-110) gives Stop 'a Stop whose click showed no tabs is refused if any tab is open', and
+  Delete/Replace preconditions only for 'nothing alive' and 'only tabs'; a Delete or Replace that warned the agent was
+  running gets none. Its Why says 'these races are reachable in ordinary use because the command line and agents act on
+  sessions while a GUI is open'. The only accepted tab race is R-7KJS4 (:130-136): 'a tab opened after such a prompt was
+  shown is closed without its own consent', limited to a prompt 'that named open tabs'. So the no-tabs-shown case is
+  neither guarded nor accepted.
+- The code: session_list/delete.rs:87-95 guard() returns DeleteGuard::Unconditional for any agent not ended;
+  delete.rs:271-276 states the gap in a code comment: 'A tab opened elsewhere between that frame and the press is ended
+  without a question, since a skipped Delete of a running session sends no guard that tabs could fail.' The asked case
+  is wider than the comment says: the single-session question is built once from the snapshot (delete::begin, :282-305)
+  and never reworded (Prompt::reword is called only from session_list/bulk.rs:1264), so a tab opened during the whole
+  time the question is open is also covered by the frozen 'Still running' wording and the Unconditional guard. The
+  protocol cannot express the missing precondition: farhelm-proto/src/lib.rs:2980-3007 DeleteGuard has Unconditional
+  ('Nothing refuses'), AgentEnded and NothingAlive only. The skipped row Replace uses the same delete::guard
+  (session_list/replace.rs:261), and bulk Replace with confirmations skipped too (bulk.rs:452).
+- Which is wrong: the rule's consent model (tabs as separately consented, as Stop's no-tabs precondition and the
+  AgentEnded guard show) suggests the code and protocol are missing a guard, for example an 'agent may run, no tabs'
+  level matching Stop's. If the maintainer considers the window too narrow to matter, the spec should say so as an
+  accepted gap beside R-7KJS4 instead of leaving it in a code comment.
+- Verify: read R-MSEN9, R-9BG71 and R-7KJS4 together with delete.rs:87-95 and :271-305 and the DeleteGuard enum.
+
+Reviewer's suggested bucket: high, arguably highest. It kills processes in a tab the user never saw (process loss
+without consent), but only when another actor opens a tab on a session the user is deleting while its agent runs, and
+the user did consent to ending that session's agent and process tree.
+
+Confidence: confirmed from source and spec; I did not establish which clients can open a tab on another client's session
+(the helm has an open-tab path in crates/farhelm-helm/src/sessions.rs), which R-9BG71's own Why treats as reachable.
+
+proposed_drop: none
+
+possible_cover: the interface groups reviewing CONTRACT/destructive-consent.md or the helm/supervisor Delete path may
+report the missing guard; the code comment at delete.rs:275-276 shows the authors knew of the skipped case.
+
+### Delete and Replace consent leaves one case without a precondition: the prompt (or skipped prompt) showed a running agent and no tabs, yet the supervisor closes any terminal tab open when it acts.
+
+Reviewer record `p03/f13` (finding); location: CONTRACT/destructive-consent.md:18-28,83-96;
+crates/gui/farhelm-gui/src/session_list/delete.rs:84-95.
+
+Reviewer's TLDR: The consent part promises that a confirmed (or confirmation-skipped) Delete or Replace does only what
+the screen showed, with the single exception of an exited program's leftover background jobs, and accepts closing an
+extra tab only when the prompt already named open tabs. In fact, when the screen showed the agent running and no
+terminal tabs, the request carries no condition at all, so a terminal tab that opened after that render (and every
+program in it) is killed by the Delete without the user having been told about any tab. Stop has a separate no-tabs
+precondition for exactly this; Delete and Replace do not, and the spec neither specifies one nor accepts the gap.
+
+GUI guard choice: crates/gui/farhelm-gui/src/session_list/delete.rs:84-95 guard(): nothing alive -> NothingAlive; ended
+agent (with tabs) -> AgentEnded; agent not ended or unknown -> Unconditional, whatever the row's tab count. The question
+is built from the activated control's snapshot row and the frozen guard (delete.rs:284-305 begin, 160 question), and its
+wording (consequence/with_tabs, delete.rs:101-140) names no tabs when the row showed none. Wire:
+crates/farhelm-proto/src/lib.rs DeleteGuard doc (~2985-3000): 'Unconditional: a prompt that warned the agent was
+running. Nothing refuses.' So the supervisor tears down the agent and every open tab. Replace uses the same guards
+(session_list/replace.rs:127, 520-527). Spec: CONTRACT/destructive-consent.md R-MSEN9 (:18-19, detail :68-75)
+'authorizes only what the prompt on screen at the click said ... never to a state the user was not shown ... R-A4QZ1 is
+the one exception'; R-9BG71 (:83-96) lists the refused cases and has none for 'agent running, no tabs shown'; R-7KJS4
+(:27-28, :130-134) accepts closing a later tab only 'between a prompt that named open tabs and the click'. Compare Stop:
+R-9BG71 'a Stop whose click showed no tabs is refused if any tab is open', and R-X4PSX's separate no-tabs precondition
+for bulk Stop. Reachability: tabs are opened through this GUI (one GUI at a time), so the window is a tab opened, or a
+remembered tab restored, after the render the Delete answered (the same class of race e43637614 fixed for the close-tab
+chord); with Skip session confirmations on, R-PAD9D's 'open tabs ask even then' rests on the same possibly stale row and
+its Unconditional request then deletes the session and the new tab at once. Migration: the old text
+(spec-lore/frozen/SPEC.md:2393-2410) had the same case list and the same narrow acceptance, so this predates the
+migration; the new R-MSEN9 sentence 'R-A4QZ1 is the one exception' is also contradicted by R-7KJS4 itself. Fix: either
+add a no-tabs condition to Delete/Replace when the shown row had no tabs (as Stop has; it would need a protocol
+addition), or widen R-7KJS4's acceptance to 'a prompt that named a running agent or open tabs' and drop 'the one
+exception' from R-MSEN9. Verify by reading the cited lines; no execution needed.
+
+Reviewer's suggested bucket: high. It is unconsented process loss (a terminal tab's shell and programs), which leans
+highest, but the window needs a tab opened or restored in the same GUI after the render the user answered, and the tab
+is new, so the work at risk is small; between high and highest I chose high for that narrow reachability.
+
+Confidence: likely. Source-confirmed: the guard has no tab condition for this case and the supervisor closes tabs under
+Unconditional. Unverified premise: how often a tab can appear for the session while its Delete question is on screen or
+before a skipped Delete's row catches up (prompt modality and listing latency were not traced).
+
+proposed_drop: none
+
+possible_cover: possibly an existing TODO/queue item on Delete consent or R-PAD9D races; none known to me.
