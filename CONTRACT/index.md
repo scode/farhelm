@@ -76,7 +76,7 @@ open = ["crates/farhelm-proto","crates/farhelm-proto/src/grid","crates/farhelm-p
 [[trigger]]
 name = "terminal-host-wire"
 question = "Does this change what a running terminal host, its client tag, the client's hello negotiation, adoption and replay, or a stored terminal snapshot means to a newer or older build? (spec-for lists crates/terminal-host/SPEC.md in full when this opens crates/terminal-host.)"
-paths = ["crates/terminal-host/**","crates/farhelm-supervisor/src/hosts/tag.rs","crates/farhelm-supervisor/src/hosts/client.rs","crates/farhelm-supervisor/src/hosts/terminal.rs","crates/farhelm-supervisor/src/hosts/terminal/checkpoint.rs","crates/farhelm-supervisor/tests/fixtures/host-tag/**","crates/farhelm-terminal-emulator/src/snapshot/**","crates/farhelm-terminal-emulator/tests/fixtures/snapshots/**"]
+paths = ["crates/terminal-host/**","crates/farhelm-supervisor/src/hosts/tag.rs","crates/farhelm-supervisor/src/hosts/client.rs","crates/farhelm-supervisor/src/hosts/terminal.rs","crates/farhelm-supervisor/src/hosts/terminal/checkpoint.rs","crates/farhelm-supervisor/src/service/core/host_handover.rs","crates/farhelm-supervisor/src/service/core/host_reclaim.rs","crates/farhelm/tests/e2e/host_reclaim.rs","crates/farhelm-supervisor/tests/fixtures/host-tag/**","crates/farhelm-terminal-emulator/src/snapshot/**","crates/farhelm-terminal-emulator/tests/fixtures/snapshots/**"]
 open = ["crates/terminal-host","crates/farhelm-supervisor/src/hosts","crates/farhelm-terminal-emulator","SHARED/running-sessions.md","durability-and-upgrades"]
 content = ["TAG_VERSION","SPEC_VERSION"]
 

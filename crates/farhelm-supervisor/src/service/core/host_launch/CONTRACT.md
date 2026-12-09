@@ -1,6 +1,6 @@
 +++
 summary = "Putting a terminal in a new host: terminal kind committed first, the launch record drawn before the first stage, child environment (TERM, no TMUX), each tab its own host, Restart never reuses a host and settles earlier records."
-depends = ["crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store"]
+depends = ["crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/service/sweep","crates/farhelm-supervisor/src/store","crates/terminal-host"]
 implements = ["terminal-core","terminal-tabs","session-creation","sessions-lifecycle","sessions-restart","process-cleanup"]
 
 [[owns]]
