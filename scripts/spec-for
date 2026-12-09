@@ -100,6 +100,18 @@ are printed separately for the spec must-read (root files in full plus summaries
 process instructions, plus an all-in line. The threshold applies to the spec must-read total only: legacy specs and
 instruction files are not something the module tree's budgets can shrink.
 
+Bookkeeping paths. Some files sit inside a module's directory but carry no behavior any rule governs, such as a list a
+script writes or the changelog fragments. A manifest marks them with `[[bookkeeping]]` (`path` and a required
+`reason`): `path` is either an exact tracked file or a directory written with a trailing `/`, which covers every file
+under it, including files added later. An input path is bookkeeping when every module that owns it marks it, and it
+is never a spec file. Such a path still makes its owner an owner, but adds only steps 1 to 3, 8 and 9 for it (and step
+11 where those list a legacy spec's module): no dependencies, implemented parts or SHARED contracts (steps 4 and 5), no
+docs mapping, no concern triggers by path or by its changed lines (step 6), and no step 10 for a claim. An owner that
+any other input path also reaches routes in full.
+Test code and format fixtures are never marked, even where a test directory holds them: they enforce rules, so a
+change to them must be read against those rules. That cannot be checked mechanically (a marked list may itself live
+under `tests/`), so it rests on review of the mark's reason.
+
 Resolution also warns (stderr and JSON `warnings`, exit status unchanged) about every part or module an owner
 declares, and every trigger target, that does not exist, since routing silently skips them, and likewise about every
 manifest problem and every "Instructions by path" bullet that does not parse.
@@ -116,7 +128,8 @@ The checks
 open questions are input for the spec-compliance review.
 
 1. module shape: CONTRACT with INTERNALS, file or parts directory but not both, a global part at the root;
-2. manifests: keys and types, then every module, part, file and directory they name;
+2. manifests: keys and types, then every module, part, file and directory they name (a bookkeeping mark's path must
+   exist and fall to the module that marks it);
 3. dependency visibility (`depends` only; `wire_depends` is exempt);
 4. spec file grammar, and rule IDs unique across all spec files;
 5. `enforced_by` targets exist, and a `test:` or `lint:` file holds its name;
@@ -967,6 +980,20 @@ class Module:
     # file (relative to the module, parts directories without a trailing slash) -> {kind: reason}, kind being "size"
     # (waives the byte budget) or "share" (waives the summary-share limit); one never waives the other.
     allowances: dict[str, dict[str, str]] = dataclasses.field(default_factory=dict)
+    # `[[bookkeeping]]` marks: path -> reason. A path ending in "/" marks a directory and every file under it; any
+    # other path marks that one file. See "Bookkeeping paths" in the module docstring.
+    bookkeeping: dict[str, str] = dataclasses.field(default_factory=dict)
+
+    def bookkeeping_reason(self, path: str) -> str | None:
+        """The reason this module gives for treating `path` as bookkeeping, or None when no mark covers it.
+
+        Only meaningful for a path this module owns: resolution asks the path's owners, never other modules, so a
+        mark cannot lighten a file that falls to someone else.
+        """
+        for mark, reason in self.bookkeeping.items():
+            if path == mark or (mark.endswith("/") and path.startswith(mark)):
+                return reason
+        return None
 
 
 @dataclasses.dataclass
@@ -1041,6 +1068,7 @@ def parent_dir(path: str) -> str:
 
 MANIFEST_KEYS = {
     "summary", "depends", "wire_depends", "exports", "implements", "mixed", "owns", "allowance", "trigger", "docs",
+    "bookkeeping",
 }
 
 
@@ -1270,6 +1298,16 @@ def read_manifest(module: Module, raw: dict, errors: list[str], triggers: list[T
                 errors.append(f"{where}: duplicate [[allowance]] for {file} kind {kind!r}")
             else:
                 existing[kind] = reason
+    for entry in tables("bookkeeping"):
+        known(entry, {"path", "reason"}, "[[bookkeeping]]")
+        path = text(entry, "path", "[[bookkeeping]] ")
+        reason = text(entry, "reason", f"[[bookkeeping]] {path} ")
+        # A directory is matched as a prefix ending in exactly one "/"; `dir//` would otherwise never match anything.
+        path = path.rstrip("/") + "/" if path.endswith("/") else path
+        if path in module.bookkeeping:
+            errors.append(f"{where}: duplicate [[bookkeeping]] for {path}")
+        elif path:
+            module.bookkeeping[path] = reason
     for entry in tables("trigger"):
         if module.path != ".":
             errors.append(f"{where}: [[trigger]] belongs only in the root manifest")
@@ -1555,11 +1593,13 @@ def open_target(mapping: Mapping, target: str, listing: Listing, reason: str, vi
 
 
 def resolve(
-    mapping: Mapping, paths: list[str], changed_lines: list[str] | None = None, diff_mode: bool = False
+    mapping: Mapping, paths: list[str], changed_lines: dict[str | None, list[str]] | None = None,
+    diff_mode: bool = False,
 ) -> Resolution:
     """Resolve input paths to the ordered reading list (the numbered steps in the module docstring).
 
-    `changed_lines` is the added and removed text of a diff; content triggers fire only when it is given. In
+    `changed_lines` is the added and removed text of a diff, keyed by the file it belongs to (None for lines whose
+    file could not be told); content triggers fire only when it is given, and never on a bookkeeping path's lines. In
     `diff_mode` a path missing from this mapping's tree is a deleted or renamed-away file, not a planned one, which
     `owners_of` treats differently in mixed directories.
     """
@@ -1578,6 +1618,10 @@ def resolve(
     owners: list[str] = []
     claimed: list[str] = []
     notes: list[str] = []
+    # Bookkeeping paths (marked by every owner), and the owners that some other input path routes in full. An owner
+    # missing from `full_owners` is reached only through bookkeeping paths and contributes its own files alone.
+    bookkeeping: set[str] = set()
+    full_owners: set[str] = set()
     for path in paths:
         # Asking what governs an old root spec is asking where its rules went. In a diff, its deletion is an ordinary
         # vanished path and resolves as one.
@@ -1600,6 +1644,19 @@ def resolve(
         for owner in ownership.owners:
             if owner not in owners:
                 owners.append(owner)
+        # A spec file, existing or planned, is never bookkeeping, whatever a directory mark covers: its own blast
+        # radius must still route.
+        reasons = [mapping.modules[o].bookkeeping_reason(path) for o in ownership.owners]
+        spec_file = path in mapping.specs or is_structural(path)
+        if not ownership.error and reasons and all(reasons) and not spec_file:
+            bookkeeping.add(path)
+            notes.append(
+                f"{path} is bookkeeping in {', '.join(ownership.owners)} ({reasons[0]}): it adds no dependencies, "
+                "product parts, shared contracts, docs mappings or concern triggers"
+            )
+        else:
+            full_owners.update(ownership.owners)
+    routed = [p for p in paths if p not in bookkeeping]
 
     root_files(mapping, listing)
     history_modules: list[str] = ["."]
@@ -1614,6 +1671,8 @@ def resolve(
         listing.contract(owner, "owner", owner)
         listing.internals(owner, "owner", owner)
         history_modules.append(owner)
+        if owner not in full_owners:
+            continue
         for dependency in module.depends:
             listing.contract(dependency, f"dependency of {owner}", owner)
             history_modules.append(dependency)
@@ -1630,7 +1689,7 @@ def resolve(
 
     # A docs page describes product parts, so editing it must be checked against them; the website manifest's
     # `[[docs]]` map is read in this direction too, not only for the blast radius of a changed part.
-    for path in paths:
+    for path in routed:
         for page, page_parts in mapping.docs:
             if path == page or path.startswith(page.rstrip("/") + "/"):
                 for part in page_parts:
@@ -1639,9 +1698,13 @@ def resolve(
 
     for trigger in mapping.triggers:
         regexes = [glob_regex(p) for p in trigger.paths]
-        fired = any(r.match(path) for r in regexes for path in paths)
+        fired = any(r.match(path) for r in regexes for path in routed)
         if not fired and changed_lines is not None:
-            fired = any(c.search(line) for c in trigger.content for line in changed_lines)
+            fired = any(
+                c.search(line)
+                for file, lines in changed_lines.items() if file not in bookkeeping
+                for line in lines for c in trigger.content
+            )
         if fired:
             for target in trigger.open:
                 if not open_target(mapping, target, listing, f"trigger {trigger.name}: {trigger.question}", "triggers"):
@@ -1689,7 +1752,7 @@ def resolve(
         history = f"{SPEC_LORE}/HISTORY.md" if module == "." else f"{SPEC_LORE}/{module}/HISTORY.md"
         listing.add(history, f"history of {'the root' if module == '.' else module}", HISTORY)
 
-    for path in claimed:
+    for path in (p for p in claimed if p not in bookkeeping):
         current = parent_dir(path)
         while True:
             if current != "." and current in mapping.modules:
@@ -1879,16 +1942,33 @@ def owning_module(modules: dict[str, Module], path: str) -> str:
 # ---------------------------------------------------------------------------------------------------------------------
 
 
-def diff_inputs(root: Path, base: str, head: str | None, head_tree: Tree) -> tuple[list[str], list[str]]:
+def diff_header_path(text: str, prefix: str) -> str | None:
+    """The path a patch's `---` or `+++` header names after its `a/` or `b/` prefix, or None for `/dev/null` and for
+    a name git still quotes under `core.quotePath=false` (one holding a quote, backslash or control character).
+
+    git ends a name holding a space with a tab, which is dropped. Leaving a quoted name unparsed is deliberate: its
+    lines are then keyed to no file, which can never be a bookkeeping path, so they still reach content triggers.
+    """
+    text = text[:-1] if text.endswith("\t") else text
+    if text == "/dev/null" or text.startswith('"') or not text.startswith(prefix):
+        return None
+    return text[len(prefix):]
+
+
+def diff_inputs(
+    root: Path, base: str, head: str | None, head_tree: Tree
+) -> tuple[list[str], dict[str | None, list[str]]]:
     """Changed paths (both names of renames, deleted paths, untracked new files) and changed lines of a diff.
 
-    The lines are the added and removed text, without the `+`/`-`, that content triggers search. Untracked files are
-    new in the working tree, so all their lines count as added.
+    The lines are the added and removed text, without the `+`/`-`, that content triggers search, keyed by the file
+    they belong to (the new name of a renamed file, the old name of a deleted one), so that a bookkeeping path's lines
+    can be left out. Untracked files are new in the working tree, so all their lines count as added.
 
     Both git commands force rename detection with `-M` instead of inheriting `diff.renames`: without it, every line
     of a moved file reads as removed and added, and content triggers fire on text the change did not touch, so the
     same diff would route differently on two machines. `--no-textconv` keeps a textconv driver from rewriting the
-    lines the triggers search.
+    lines the triggers search, and the explicit prefixes and `core.quotePath=false` keep `diff.noprefix`,
+    `diff.mnemonicPrefix` or the quoting of non-ASCII names from changing the headers the lines are keyed by.
     """
     rev_args = [base] if head is None else [base, head]
     tokens = run_git(root, "diff", "--name-status", "-z", "-M", *rev_args).decode().split("\0")
@@ -1903,19 +1983,27 @@ def diff_inputs(root: Path, base: str, head: str | None, head_tree: Tree) -> tup
     if head is None:
         out = run_git(root, "ls-files", "--others", "--exclude-standard", "-z")
         untracked = [p for p in out.decode().split("\0") if p]
-    lines: list[str] = []
+    lines: dict[str | None, list[str]] = {}
     in_hunk = False
-    patch = run_git(root, "diff", "-U0", "-M", "--no-color", "--no-ext-diff", "--no-textconv", *rev_args)
+    current: str | None = None
+    patch = run_git(
+        root, "-c", "core.quotePath=false", "diff", "-U0", "-M", "--no-color", "--no-ext-diff", "--no-textconv",
+        "--src-prefix=a/", "--dst-prefix=b/", *rev_args,
+    )
     patch = patch.decode(errors="replace")
     for line in patch.split("\n"):
         if line.startswith("diff --git "):
-            in_hunk = False
+            in_hunk, current = False, None
         elif line.startswith("@@"):
             in_hunk = True
         elif in_hunk and line[:1] in ("+", "-"):
-            lines.append(line[1:])
+            lines.setdefault(current, []).append(line[1:])
+        elif line.startswith("--- "):
+            current = diff_header_path(line[4:], "a/")
+        elif line.startswith("+++ ") and line[4:] != "/dev/null":
+            current = diff_header_path(line[4:], "b/")
     for path in untracked:
-        lines += (head_tree.read(path, cache=False) or "").split("\n")
+        lines.setdefault(path, []).extend((head_tree.read(path, cache=False) or "").split("\n"))
     return list(dict.fromkeys(paths + untracked)), lines
 
 
@@ -2716,6 +2804,21 @@ def run_checks(mapping: Mapping) -> CheckResult:
         for file in module.allowances:
             if not tree.exists(join(module.path, file)):
                 errors.append(f"{where}: [[allowance]] file {file} does not exist in {module.path}")
+        # A mark lightens routing only for paths its own module owns (resolution asks the owners), so one that names
+        # another module's path, or nothing at all, would sit in the manifest doing nothing while looking like it did.
+        for mark in module.bookkeeping:
+            if mark.endswith("/"):
+                directory = mark.rstrip("/")
+                owner = nearest_module(mapping, directory)
+                if directory not in tree.dirs:
+                    errors.append(f"{where}: [[bookkeeping]] path {mark} is not an existing directory")
+                elif owner != module.path:
+                    errors.append(f"{where}: [[bookkeeping]] path {mark} falls to module {owner}, not {module.path}")
+            elif mark not in tree.paths:
+                errors.append(f"{where}: [[bookkeeping]] path {mark} is not a tracked file")
+            elif module.path not in owners_of(mapping, mark).owners:
+                owners = ", ".join(owners_of(mapping, mark).owners) or "no module"
+                errors.append(f"{where}: [[bookkeeping]] path {mark} falls to {owners}, not {module.path}")
     # Every file with more than one claimer must be shared mutually.
     for path, claims in sorted(mapping.claims.items()):
         if len(claims) > 1:

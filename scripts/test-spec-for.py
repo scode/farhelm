@@ -191,6 +191,39 @@ open = ["crates/proto", "sessions"]
     return files
 
 
+def bookkeeping_files() -> dict[str, str]:
+    """`base_files` plus bookkeeping marks, one per routing source a marked path must not reach.
+
+    The helm marks a list under its `tests/` (the real goldens list's shape) and a directory of notes, so its
+    dependency, part and SHARED contract are what a marked path drops; proto marks a file under its trigger-watched
+    `src/`; the store, a child module, marks a file so its ancestors can be seen kept; the website marks its mapped docs
+    page. `BookkeepingTest.test_the_marked_fixture_passes_every_check` keeps it check-clean.
+    """
+    def mark(path: str, reason: str) -> str:
+        return f'\n\n[[bookkeeping]]\npath = "{path}"\nreason = "{reason}"'
+
+    files = base_files()
+    helm_exports = 'exports = ["crates/helm/store"]'
+    files["crates/helm/CONTRACT.md"] = files["crates/helm/CONTRACT.md"].replace(
+        helm_exports,
+        helm_exports + mark("crates/helm/tests/goldens.txt", "a list a script writes")
+        + mark("crates/helm/fragments/", "draft notes"),
+    )
+    files["crates/proto/CONTRACT.md"] = files["crates/proto/CONTRACT.md"].replace(
+        'summary = "Wire."', 'summary = "Wire."' + mark("crates/proto/src/gen.txt", "generated"))
+    files["crates/helm/store/CONTRACT.md"] = files["crates/helm/store/CONTRACT.md"].replace(
+        'summary = "Store."', 'summary = "Store."' + mark("crates/helm/store/schema.lock", "a lock file"))
+    files["website/CONTRACT.md"] = files["website/CONTRACT.md"].replace(
+        'parts = ["sessions"]\n', 'parts = ["sessions"]' + mark("website/docs/sessions.mdx", "an example") + "\n")
+    files.update({
+        "crates/helm/tests/goldens.txt": "scene.png 0123\n",
+        "crates/helm/fragments/one.md": "a note\n",
+        "crates/proto/src/gen.txt": "generated\n",
+        "crates/helm/store/schema.lock": "lock\n",
+    })
+    return files
+
+
 def mapping_of(files: dict[str, str]):
     return sf.load_mapping(sf.Tree.from_dict(files))
 
@@ -725,9 +758,11 @@ class ResolutionTest(unittest.TestCase):
         self.assertTrue(entry(by_path, "CONTRACT/sessions.md").reason.startswith("trigger wire-format: Does this"))
         without_diff = self.resolve("crates/gui/src/main.rs")
         self.assertNotIn("crates/proto/CONTRACT.md", paths_of(without_diff))
-        with_diff = self.resolve("crates/gui/src/main.rs", lines=["#[derive(Debug, Serialize)]"])
+        with_diff = self.resolve(
+            "crates/gui/src/main.rs", lines={"crates/gui/src/main.rs": ["#[derive(Debug, Serialize)]"]}
+        )
         self.assertEqual(entry(with_diff, "crates/proto/CONTRACT.md").reason.split(":")[0], "trigger wire-format")
-        unrelated = self.resolve("crates/gui/src/main.rs", lines=["let x = 1;"])
+        unrelated = self.resolve("crates/gui/src/main.rs", lines={"crates/gui/src/main.rs": ["let x = 1;"]})
         self.assertNotIn("crates/proto/CONTRACT.md", paths_of(unrelated))
 
     def test_glob_segments(self):
@@ -1123,6 +1158,189 @@ class ResolutionTest(unittest.TestCase):
         self.assertIn(f"TOTAL ALL-IN {sf.kb(result.all_in_bytes())}", out.getvalue())
 
 
+class BookkeepingTest(unittest.TestCase):
+    """Bookkeeping marks ("Bookkeeping paths" in the module docstring): a marked path routes only to its owner's own
+    spec files.
+
+    Marks exist because a generated list or a changelog fragment used to pull in its owner's whole dependency, part and
+    trigger fan-out, tens of KB of must-read nobody needed. The risk runs the other way too: a mark that dropped more
+    than it should, or lightened an ordinary file, would hide binding rules. So each test pins what a marked path
+    drops and what it, and every unmarked path beside it, keeps.
+    """
+
+    def setUp(self):
+        self.mapping = mapping_of(bookkeeping_files())
+
+    def resolve(self, *paths, lines=None):
+        return sf.resolve(self.mapping, list(paths), lines)
+
+    def test_the_marked_fixture_passes_every_check(self):
+        """The fixture's marks are valid ones, so the routing tests below are not testing a broken manifest."""
+        self.assertEqual(check_errors(bookkeeping_files()), "")
+
+    def test_a_marked_file_lists_only_its_owners_own_files_and_process_instructions(self):
+        """The point of a mark: none of the owner's dependencies, parts or SHARED contracts are listed for it.
+
+        Spec: a path every owner marks gets steps 1, 3, 8 and 9 only (root files, the owner's CONTRACT and
+        INTERNALS, process instructions, history), and a note naming the path, its owner and the mark's reason.
+        """
+        full = self.resolve("crates/helm/src/lib.rs")
+        for path in ("crates/proto/CONTRACT.md", "CONTRACT/sessions.md", "SHARED/bundle.md"):
+            self.assertIn(path, paths_of(full), "premise: an ordinary helm file routes to its fan-out")
+        result = self.resolve("crates/helm/tests/goldens.txt")
+        self.assertEqual(result.errors, [])
+        self.assertEqual(result.owners, ["crates/helm"])
+        self.assertEqual(paths_of(result, sf.FULL), ["INTERNALS.md", "CONTRACT/global.md"])
+        self.assertEqual(paths_of(result, sf.SUMMARY), ["crates/helm/CONTRACT.md", "crates/helm/INTERNALS.md"])
+        self.assertEqual(paths_of(result, sf.PROCESS), [".agents/validation.md"])
+        self.assertEqual(paths_of(result, sf.HISTORY), ["spec-lore/HISTORY.md", "spec-lore/crates/helm/HISTORY.md"])
+        self.assertEqual(len(result.notes), 1)
+        self.assertTrue(
+            result.notes[0].startswith("crates/helm/tests/goldens.txt is bookkeeping in crates/helm (a list a script"),
+            result.notes,
+        )
+
+    def test_a_marked_file_keeps_its_owners_ancestors(self):
+        """A child module's file still answers to the contracts above it, marked or not.
+
+        Spec: step 2 (ancestors' INTERNALS and CONTRACT) applies to a marked path's owner.
+        """
+        result = self.resolve("crates/helm/store/schema.lock")
+        self.assertEqual(paths_of(result, sf.SUMMARY), [
+            "crates/helm/INTERNALS.md", "crates/helm/CONTRACT.md", "crates/helm/store/CONTRACT.md",
+            "crates/helm/store/INTERNALS.md",
+        ])
+
+    def test_a_marked_path_fires_no_trigger_by_path_or_by_its_changed_lines(self):
+        """A fragment that merely mentions a watched name must not pull in that concern's contracts.
+
+        Spec: trigger paths are matched against unmarked inputs only, and content regexes against lines keyed to an
+        unmarked file or to no file (lines git could not attribute still fire, erring toward more routing).
+        """
+        self.assertIn("CONTRACT/sessions.md", paths_of(self.resolve("crates/proto/src/lib.rs")), "premise")
+        self.assertNotIn("CONTRACT/sessions.md", paths_of(self.resolve("crates/proto/src/gen.txt")))
+        line = ["#[derive(Debug, Serialize)]"]
+        note = "crates/helm/fragments/one.md"
+        self.assertNotIn("crates/proto/CONTRACT.md", paths_of(self.resolve(note, lines={note: line})))
+        beside = self.resolve(note, "crates/gui/src/main.rs", lines={note: line, "crates/gui/src/main.rs": ["x"]})
+        self.assertNotIn("crates/proto/CONTRACT.md", paths_of(beside))
+        self.assertIn("crates/proto/CONTRACT.md", paths_of(self.resolve(note, lines={None: line})))
+        unmarked = self.resolve(note, "crates/gui/src/main.rs", lines={"crates/gui/src/main.rs": line})
+        self.assertIn("crates/proto/CONTRACT.md", paths_of(unmarked))
+
+    def test_a_marked_docs_page_adds_no_parts(self):
+        """The docs map is a routing source like `implements`; a marked page skips it too."""
+        page = "website/docs/sessions.mdx"
+        self.assertIn("CONTRACT/sessions.md", paths_of(sf.resolve(mapping_of(base_files()), [page])), "premise")
+        self.assertNotIn("CONTRACT/sessions.md", paths_of(self.resolve(page)))
+
+    def test_a_marked_directory_covers_files_added_later(self):
+        """A new changelog fragment must not need a manifest edit; that is why a directory can be marked.
+
+        Spec: a mark ending in `/` covers every path under the directory, existing or planned, at any depth, and
+        nothing that merely shares its name as a prefix.
+        """
+        own = ["crates/helm/CONTRACT.md", "crates/helm/INTERNALS.md"]
+        for path in ("crates/helm/fragments/one.md", "crates/helm/fragments/new.md", "crates/helm/fragments/a/b.md"):
+            with self.subTest(path):
+                self.assertEqual(paths_of(self.resolve(path), sf.SUMMARY), own)
+        self.assertIn("crates/proto/CONTRACT.md", paths_of(self.resolve("crates/helm/fragmentsx.md")))
+        self.assertIn("crates/proto/CONTRACT.md", paths_of(self.resolve("crates/helm/tests/goldens.txt.orig")),
+                      "a file mark covers that exact file only")
+
+    def test_a_shared_file_is_bookkeeping_only_when_every_owner_marks_it(self):
+        """A co-owner that does not mark a shared file still has rules about it, and must still route it in full."""
+        files = base_files()
+        ntfy_reason = 'reason = "moves to crates/ntfy later"'
+        files["crates/ntfy/CONTRACT.md"] = files["crates/ntfy/CONTRACT.md"].replace(
+            ntfy_reason, ntfy_reason + '\nshared_with = ["crates/helm"]')
+        files["crates/helm/CONTRACT.md"] = files["crates/helm/CONTRACT.md"].replace(
+            'exports = ["crates/helm/store"]',
+            'exports = ["crates/helm/store"]\n\n[[owns]]\npath = "crates/helm/src/ntfy.rs"\ntag = "permanent"\n'
+            'reason = "shared"\nshared_with = ["crates/ntfy"]\n\n[[bookkeeping]]\npath = "crates/helm/src/ntfy.rs"\n'
+            'reason = "x"',
+        )
+        self.assertEqual(check_errors(files), "", "premise: a valid shared claim the helm marks")
+        result = sf.resolve(mapping_of(files), ["crates/helm/src/ntfy.rs"])
+        self.assertEqual(sorted(result.owners), ["crates/helm", "crates/ntfy"])
+        self.assertIn("crates/proto/CONTRACT.md", paths_of(result))
+        self.assertEqual(result.notes, [])
+
+    def test_a_marked_and_an_ordinary_file_of_one_module_route_in_full(self):
+        """Owners are collected as a union, so lightness must be decided per owner across all inputs, in any order.
+
+        Spec: an owner that any unmarked input reaches routes exactly as it would without the marked one.
+        """
+        def shape(result):
+            return [(e.path, e.reason, e.tier) for e in result.entries if e.tier != sf.PROCESS]
+
+        ordinary = self.resolve("crates/helm/src/lib.rs")
+        for paths in (["crates/helm/tests/goldens.txt", "crates/helm/src/lib.rs"],
+                      ["crates/helm/src/lib.rs", "crates/helm/tests/goldens.txt"]):
+            with self.subTest(paths):
+                self.assertEqual(shape(self.resolve(*paths)), shape(ordinary))
+
+    def test_an_ordinary_file_routes_exactly_as_without_marks(self):
+        """Marking one file of a module must not change anything for the module's other files."""
+        plain = mapping_of(base_files())
+        for path in ("crates/helm/src/lib.rs", "crates/proto/src/lib.rs", "crates/helm/store/db.rs"):
+            with self.subTest(path):
+                marked, unmarked = self.resolve(path), sf.resolve(plain, [path])
+                self.assertEqual([(e.path, e.reason, e.tier, e.also) for e in marked.entries],
+                                 [(e.path, e.reason, e.tier, e.also) for e in unmarked.entries])
+                self.assertEqual(marked.notes, [])
+
+    def test_a_spec_file_is_never_bookkeeping(self):
+        """A directory mark may cover a module's own spec files; a changed contract must still reach its dependents.
+
+        Spec: a spec file under a mark is resolved as an ordinary path, blast radius included.
+        """
+        files = bookkeeping_files()
+        files["crates/proto/CONTRACT.md"] = files["crates/proto/CONTRACT.md"].replace(
+            'path = "crates/proto/src/gen.txt"', 'path = "crates/proto/"')
+        self.assertEqual(check_errors(files), "", "premise: a module may mark its own directory")
+        mapping = mapping_of(files)
+        self.assertNotIn("CONTRACT/sessions.md", paths_of(sf.resolve(mapping, ["crates/proto/src/lib.rs"])), "premise")
+        changed = sf.resolve(mapping, ["crates/proto/CONTRACT.md"])
+        self.assertEqual(entry(changed, "crates/helm/CONTRACT.md").reason, "depends on changed crates/proto")
+        self.assertEqual(changed.notes, [])
+        # A planned spec file is not in the mapping yet; it is recognized by name.
+        self.assertEqual(sf.resolve(mapping, ["crates/proto/sub/CONTRACT.md"]).notes, [])
+
+    def test_a_directory_mark_matches_whatever_trailing_slashes_it_was_written_with(self):
+        """`dir//` passes the existence check, so it must not then quietly match nothing."""
+        files = bookkeeping_files()
+        files["crates/helm/CONTRACT.md"] = files["crates/helm/CONTRACT.md"].replace(
+            'path = "crates/helm/fragments/"', 'path = "crates/helm/fragments//"')
+        self.assertEqual(check_errors(files), "", "premise")
+        result = sf.resolve(mapping_of(files), ["crates/helm/fragments/one.md"])
+        self.assertEqual(paths_of(result, sf.SUMMARY), ["crates/helm/CONTRACT.md", "crates/helm/INTERNALS.md"])
+
+    def test_a_marked_claimed_file_skips_its_physical_location(self):
+        """Step 10 brings in the INTERNALS of the directory a claimed file sits in; that is routing a mark drops."""
+        files = base_files()
+        files["crates/ntfy/CONTRACT.md"] = files["crates/ntfy/CONTRACT.md"].replace(
+            'implements = ["alerts"]', 'implements = ["alerts"]\n\n[[bookkeeping]]\npath = "crates/helm/src/ntfy.rs"\n'
+            'reason = "x"')
+        self.assertEqual(check_errors(files), "", "premise: the claimer may mark the file it claims")
+        unmarked = sf.resolve(mapping_of(base_files()), ["crates/helm/src/ntfy.rs"])
+        self.assertIn("crates/helm/INTERNALS.md", paths_of(unmarked), "premise: the fixture without the mark")
+        result = sf.resolve(mapping_of(files), ["crates/helm/src/ntfy.rs"])
+        self.assertEqual(result.claimed, ["crates/helm/src/ntfy.rs"], "premise: still a claimed file")
+        self.assertEqual(paths_of(result, sf.SUMMARY), ["crates/ntfy/CONTRACT.md", "crates/ntfy/INTERNALS.md"])
+
+    def test_diff_header_paths(self):
+        """Lines are keyed by the file their patch header names; a name git quoted is left unkeyed on purpose.
+
+        Spec: `/dev/null` and quoted names give None; the `a/`/`b/` prefix and the tab git adds after a name holding
+        a space are dropped.
+        """
+        self.assertEqual(sf.diff_header_path("a/crates/x.md", "a/"), "crates/x.md")
+        self.assertEqual(sf.diff_header_path("b/with space.md\t", "b/"), "with space.md")
+        self.assertIsNone(sf.diff_header_path("/dev/null", "a/"))
+        self.assertIsNone(sf.diff_header_path('"b/tab\\there.md"', "b/"))
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # --part, --map, --json
 # ---------------------------------------------------------------------------------------------------------------------
@@ -1350,6 +1568,12 @@ class ManifestFaultTest(unittest.TestCase):
     def test_each_manifest_fault_is_reported(self):
         root_trigger_open = 'open = ["crates/proto", "sessions"]'
         helm_head = 'summary = "The helm."'
+        # The helm manifest's last top-level key: a table appended after it cannot capture another key.
+        helm_tail = 'exports = ["crates/helm/store"]'
+
+        def bookkeeping(path: str) -> str:
+            return f'\n\n[[bookkeeping]]\npath = "{path}"\nreason = "x"'
+
         ntfy_reason = 'reason = "moves to crates/ntfy later"'
         website_docs = 'page = "website/docs/sessions.mdx"\nparts = ["sessions"]'
         cases = [
@@ -1409,6 +1633,33 @@ class ManifestFaultTest(unittest.TestCase):
                 "crates/helm/CONTRACT.md", 'exports = ["crates/helm/store"]',
                 'exports = ["crates/helm/store"]\n\n[[allowance]]\nfile = "INTERNALS.md"\nreason = "x"'),
              "[[allowance]] INTERNALS.md needs kind \"size\" or \"share\", has None"),
+            ("bookkeeping mark on a missing file", self.edit(
+                "crates/helm/CONTRACT.md", helm_tail, helm_tail + bookkeeping("crates/helm/src/gone.txt")),
+             "[[bookkeeping]] path crates/helm/src/gone.txt is not a tracked file"),
+            ("bookkeeping mark on a missing directory", self.edit(
+                "crates/helm/CONTRACT.md", helm_tail, helm_tail + bookkeeping("crates/helm/gone/")),
+             "[[bookkeeping]] path crates/helm/gone/ is not an existing directory"),
+            ("bookkeeping mark on another module's file", self.edit(
+                "crates/helm/CONTRACT.md", helm_tail, helm_tail + bookkeeping("crates/proto/src/lib.rs")),
+             "[[bookkeeping]] path crates/proto/src/lib.rs falls to crates/proto, not crates/helm"),
+            ("bookkeeping mark on a file another module claims", self.edit(
+                "crates/helm/CONTRACT.md", helm_tail, helm_tail + bookkeeping("crates/helm/src/ntfy.rs")),
+             "[[bookkeeping]] path crates/helm/src/ntfy.rs falls to crates/ntfy, not crates/helm"),
+            ("bookkeeping mark on a child module's directory", self.edit(
+                "crates/helm/CONTRACT.md", helm_tail, helm_tail + bookkeeping("crates/helm/store/")),
+             "[[bookkeeping]] path crates/helm/store/ falls to module crates/helm/store, not crates/helm"),
+            ("bookkeeping mark with an unknown key", self.edit(
+                "crates/helm/CONTRACT.md", helm_tail,
+                helm_tail + bookkeeping("crates/helm/src/lib.rs") + '\nwhy = "x"'),
+             "unknown key `why` in [[bookkeeping]]"),
+            ("bookkeeping mark without a reason", self.edit(
+                "crates/helm/CONTRACT.md", helm_tail,
+                helm_tail + '\n\n[[bookkeeping]]\npath = "crates/helm/src/lib.rs"'),
+             "[[bookkeeping]] crates/helm/src/lib.rs `reason` must be a non-empty string"),
+            ("duplicate bookkeeping mark", self.edit(
+                "crates/helm/CONTRACT.md", helm_tail,
+                helm_tail + bookkeeping("crates/helm/src/lib.rs") + bookkeeping("crates/helm/src/lib.rs")),
+             "duplicate [[bookkeeping]] for crates/helm/src/lib.rs"),
             ("front matter in an INTERNALS", self.add(
                 "crates/helm/INTERNALS.md", spec("Helm internals", {"R-8HE1M": "x"}, 'summary = "no"')),
              "crates/helm/INTERNALS.md: front matter belongs only in"),
@@ -2354,6 +2605,47 @@ class BaseHeadTest(unittest.TestCase):
         code, data, err = self.diff(self.base)
         self.assertEqual(data["paths"], ["crates/gui/src/focus/new.rs"])
         self.assertTrue(any(e["reason"].startswith("trigger wire-format") for e in data["entries"]))
+
+    def test_a_bookkeeping_paths_changed_lines_fire_no_content_trigger(self):
+        """A changelog fragment that mentions a watched name (`get.farhelm.io`, say) must not open that concern.
+
+        Spec: in a diff, changed lines are attributed to their file through the patch headers, for modified, added,
+        deleted, space-named and untracked files alike, and a bookkeeping file's lines are not searched; the same
+        line in an ordinary file still fires the trigger.
+        """
+        line = "#[derive(Clone, Serialize)]\n"
+        repo = GitRepo(self)
+        repo.write(bookkeeping_files())
+        # old.md shares nothing with the files added beside it, so git reports a deletion rather than a rename.
+        repo.write({"crates/helm/fragments/one.md": line,
+                    "crates/helm/fragments/old.md": "an older note\nwith more lines\nthan the others\n" + line})
+        base = repo.commit("base")
+        repo.remove("crates/helm/fragments/old.md")
+        # git quotes a non-ASCII name in patch headers unless told not to, which would leave its lines unattributed.
+        repo.write({"crates/helm/fragments/one.md": line + line, "crates/helm/fragments/with space.md": line,
+                    "crates/helm/fragments/café.md": line})
+        head = repo.commit("notes")
+        self.assertIn("D\tcrates/helm/fragments/old.md", repo.git("diff", "--name-status", "-M", base, head),
+                      "premise: git reports old.md deleted, not renamed")
+        repo.write({"crates/helm/fragments/untracked.md": line})
+
+        def fired(spec_arg):
+            code, out, err = repo.cli("--json", "--diff", spec_arg)
+            self.assertEqual(code, 0, err)
+            data = json.loads(out)
+            return data, any(e["reason"].startswith("trigger wire-format") for e in data["entries"])
+
+        data, trigger = fired(f"{base}..{head}")
+        self.assertEqual(sorted(data["paths"]), [
+            "crates/helm/fragments/café.md", "crates/helm/fragments/old.md", "crates/helm/fragments/one.md",
+            "crates/helm/fragments/with space.md",
+        ], "premise: modified, deleted, space-named and non-ASCII notes are all in the diff")
+        self.assertFalse(trigger)
+        data, trigger = fired(base)
+        self.assertIn("crates/helm/fragments/untracked.md", data["paths"], "premise")
+        self.assertFalse(trigger)
+        repo.write({"crates/gui/src/main.rs": line})
+        self.assertTrue(fired(base)[1])
 
     def test_a_base_without_module_specs_resolves_against_head_with_a_note(self):
         """The cutover commit's base has no module specs; the old root specs were authoritative there."""
