@@ -1,0 +1,690 @@
+# Agent kinds: internals
+
+Rules for changing the supervisor's per-harness layer: the kind seam, the Claude workspace-trust edit, the screen
+readers and their captured fixtures, the conversation locators and the reporter integrations. Before adding or changing
+per-harness behavior, read the module docs of `crates/farhelm-supervisor/src/agent_kind/mod.rs`, which map where each
+per-harness answer lives. Several rules here cover per-harness code that runs elsewhere in the supervisor (the launch
+shim, teardown, capture passes); they sit here until the harness crate exists.
+
+## Summary
+
+**The kind seam**
+
+- R-K84W7: A legacy session goes through the previous release's injection (`AgentIntegration::inject_hooks`, with its
+  shape checks and `env` prefix).
+- R-7PZ55: Besides legacy injection, the only command-line reader is OMP's process attribution, which decides nothing
+  about YOLO, agent type or resume.
+- R-89EZQ: Codex's `--no-daemon` precedes the hook tail in its `{farhelm_args}` and is absent from `hook_argv` and the
+  frozen legacy injection (known gap in detail).
+- R-Z5CJW: Only the Codex endpoint descriptor reaches launch composition; Codex Start and Resume select the `farhelm`
+  provider even with hooks off, using `env_key` only when a bearer is present.
+
+**The Claude workspace-trust edit**
+
+- R-R9Z44: A structured Claude launch freezes its trust choice in the launch selection; the shim gets a default-off
+  trust flag derived from it.
+- R-MJSN5: The shim finishes checkout preparation and enters the final directory, then applies the trust edit with the
+  login shell's configuration environment, before exec.
+- R-BV49B: The shim accepts older launch specs that carry the obsolete checkout-preparation flag, and ignores the flag.
+- R-T163W: The launch-time edit compares canonical paths from the login shell and refuses the home directory and every
+  parent of it, including the filesystem root.
+- R-TFCYF: For exactly the home directory, an existing true trust entry satisfies the launch with no write, lock,
+  cleanup record or warning.
+- R-7DXMB: The edit targets the configuration file Claude itself would select (precedence in detail) and never creates
+  an absent one.
+- R-CYWCE: The edit takes Claude's own `<selected-config-path>.lock` mkdir lock, even for a symlinked config, replacing
+  the target and keeping the symlink.
+- R-EW2HJ: Launch and post-Delete edits retry a contended lock for 12 seconds, startup cleanup tries once, and neither
+  ever takes over a lock.
+- R-2BRQF: The edit reads at most 16 MiB of a regular file under the lock, requires object-shaped JSON, and changes only
+  `hasTrustDialogAccepted`.
+- R-0CTX6: The configuration is replaced atomically through a same-directory temporary file with the original mode,
+  fsynced before and after the rename.
+- R-WST2G: Publication refuses when the target or lock was replaced or the lock has been held four seconds.
+- R-Q2RKB: A trusted Claude launch that created a managed checkout durably records the trust entry for removal in the
+  checkout's Ready record before editing.
+- R-BRTEW: Trust removal after a confirmed archive or missing-source retirement runs off the Delete reply path and holds
+  directory admission until it settles.
+- R-3JDHA: A checkout with no trust record keeps ordinary metadata cleanup; a refused archive or an unarchived release
+  keeps its trust.
+- R-M0Y0W: A successful removal clears the trust record before private metadata cleanup; a failed one is logged and
+  keeps the record.
+- R-BKYK1: Exclusive startup retries retired trust records only when the original path is absent and no active registry
+  row claims it.
+- R-SC1RK: Accepted gap: recovering an interrupted archive removes the trust entry even if a different folder now
+  occupies the path, so Claude may ask again there.
+
+**Trust questions on screen**
+
+- R-R1C0V: Claude's trust-question detection recognizes only the captured question, its answers and footer, never an
+  ordinary input box.
+- R-PQ813: The Codex, Muse and Antigravity trust recognizers require the dialog's choices and current footer, pinned to
+  captured vendor menus (list in detail).
+
+**Screen readers and their fixtures**
+
+- R-K29Q0: The Claude Code and Codex readers answer from recognized vendor content, preferring instruction text over
+  decoration, because idle redraws fool change counting.
+- R-SGKRV: Claude reads as working from the spinner line above its ruled `❯` input box (shape in detail); compaction and
+  the background-wait announcement count too.
+- R-WA0GF: Accepted gap: Claude reply text shaped like a spinner line just above the input box reads as working.
+- R-H5DBS: The Codex reader also reads the terminal title, where Codex shows a Braille spinner for a whole turn; other
+  readers do not ask for the title.
+- R-B2YZD: In the dedicated readers a waiting prompt wins over a busy indicator, and a recognized screen with no state
+  reads "can't tell" so the previous reading stands.
+- R-H5FRR: Muse's reader anchors idle on its composer and footer, working on an adjacent Working or Thinking line, and
+  waiting on its trust menu first (accepted gap in detail).
+- R-554ZY: The dedicated readers' rules are held to real screens captured from the vendors' current releases.
+- R-A47QM: Reader rules are tested against captures under `crates/farhelm-supervisor/tests/fixtures/screens/`,
+  re-captured in a real terminal host; captures made in tmux before November 2026 stay.
+- R-JBW6Q: The older Muse trust-only fixtures stay as trust-question evidence; the 1.4.14 directory also holds working
+  and idle captures.
+- R-4RG51: Permission-footer grids live under `crates/farhelm-supervisor/tests/fixtures/status-lines/`, apart from the
+  activity fixtures, each with its vendor version and capture date.
+
+**Claude's transcript locator**
+
+- R-XT70F: Admission may store Claude's reported `transcript_path` beside the ID as a `claude:` locator; the path comes
+  only from the report, never from Claude's directory layout.
+- R-070EM: The transcript path exists only so Restart can tell whether Claude saved the conversation; the ID stays the
+  resume selector.
+- R-Q3FKG: The `claude:` locator is built only after every raw-ID check, and an unusable path stores the bare ID, so the
+  path never costs capture.
+- R-JRR28: Only Claude's positional policy stores a transcript locator; Muse, Antigravity and custom agents keep plain
+  IDs.
+- R-V4QDG: A raw Claude report is accepted only as a plain ID, so a hook cannot submit a `claude:` token; a stored value
+  may be either form.
+- R-HW1VY: Claude's transcript is never verified as a record: it has no locator vendor and does not verify its resume
+  target.
+- R-MY1TD: Bare Claude IDs stored by older builds stay resumable; a capture moving from bare ID to locator for the same
+  conversation posts no notification.
+
+**Codex's transcript locator**
+
+- R-893NT: A versioned `codex:` locator binds the runtime session ID to an absolute transcript path and a separately
+  verified persistent thread ID.
+- R-B30XK: The Codex transcript's first complete record must be root `session_meta` with source `cli`, `exec` or
+  `vscode`, read by a bounded no-follow regular-file reader.
+
+**Grok's transcript locator**
+
+- R-YXH2N: A bounded `grok:` locator stores UUID, optional absolute updates file, canonical event timestamp and
+  readiness; transitions run under the claim after a row reload.
+
+**Persistent hook files**
+
+- R-EDK1T: When a launch opted in (R-8637G) and the host's hook policy allows setup, the supervisor, before starting the
+  terminal, resolves the hook directories from its own `HOME` and `GROK_HOME`, creates them, and atomically replaces
+  each file that differs.
+- R-64K90: A hook-file install error goes to the reporter setup notification and setup result, a host policy that
+  disables setup records only a reason, and either way the launch proceeds.
+
+**Goose and Pi**
+
+- R-6PWJR: The Goose and Pi integrations never scan vendor state.
+- R-EEHQN: A fresh Goose launch registers one stdio MCP server `farhelm-reporter`; a resumed launch adds no second
+  reporter and supplies only the current launch's controls.
+- R-EAW2W: Pi loads a versioned TypeScript extension that Farhelm materializes with private permissions under its state
+  directory.
+- R-HDRT8: The Pi extension serializes its `session_start` and `agent_end` reports; it includes the exact absolute path
+  of the session file only after Pi has persisted that file.
+- R-SY25Z: The database keeps a bounded, versioned Pi locator (ID plus optional file); listing and status inspect only
+  that token.
+- R-EXQ3H: Only Resume opens the Pi file and checks its first `type=session` record; a failed check compare-and-replaces
+  the exact locator and generation with a same-ID fileless one.
+- R-GFACF: Each capture pass reconciles the report-only kinds with their durable row before serving an offer, without
+  opening vendor files, and updates the mirror only if unchanged.
+- R-80J9M: Accepted gap: an identity that changes away and back during a capture pass's read can leave a stale offer
+  until the next pass; Restart always checks the durable identity.
+
+**OMP**
+
+- R-9T27D: OMP is a report-only integration with no scanning of its record root, implemented beside the Goose and Pi
+  pair.
+- R-2RD14: A stored locator is parsed as the vendor its session's stored kind expects, never by sniffing the prefix.
+- R-HN4DH: Every path that takes a plain conversation ID rejects all reserved locator prefixes through one shared check
+  that does not decode JSON first.
+- R-ZQWWJ: OMP's header parser is separate from Pi's first-record rule, which stays exactly as strict as before.
+- R-NRX8Z: For a legacy session, an OMP-specific interactive-shape classifier decides which OMP launches get the
+  extension; Pi's classifier is unchanged.
+- R-QA4HN: The OMP extension reports only from the interactive context; a child-shaped callback is a complete no-op
+  (details in detail).
+- R-R1FB5: An OMP report with no file carries `session_file: null`, and such a report withdraws the old resume target.
+- R-YRVXA: OMP reports are serialized so a slow report about an older conversation cannot win.
+
+**Custom agents**
+
+- R-E6S7X: The public custom reporter shares the hook drop-file path and the credential and ancestry capture.
+- R-EHGH1: Custom-agent admission uses the version-0 positional pin, skipping the custom reporter and its five-argument
+  shell trampoline; a recorded ancestor can correct a child pin.
+- R-H04DG: A structured launch that disabled reporting refuses capture, even if it supplied a resume command.
+- R-NT6TF: The custom agent integration has no missing-report timer.
+
+## Rules
+
+### R-K84W7: Legacy injection stays
+
+A legacy session is one launched before launch kinds.
+
+enforced_by: test:crates/farhelm-supervisor/src/agent_kind/muse.rs::muse_legacy_injection_preserves_user_hook_overrides,
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::extra_instructions_ride_the_legacy_injection_once_where_instructions_are_delivered
+
+### R-7PZ55: The only command-line readers
+
+OMP's process attribution (`classify_omp_launch`) reads the program word of every OMP launch, new ones included, to
+choose how the running process is matched to the session. The `env`-prefix helpers in `farhelm_proto::yolo` stay for
+these two readers.
+
+enforced_by: review
+
+### R-89EZQ: Where Codex's `--no-daemon` sits
+
+Beyond R-RA9ED (a Codex session's commands stay in that session's environment and process ownership): the flag precedes
+the hook tail in `CodexIntegration::farhelm_args`, preserving that tail's hooked verdict and exact log decision.
+
+Known gap: the flag is absent from `hook_argv` and from the frozen legacy injection, so a legacy session can still use
+the shared server when hooks are off or its hook injection is skipped, including for a bare `--`.
+
+enforced_by: test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_no_daemon_preserves_the_hook_decision
+
+### R-Z5CJW: The Codex endpoint in launch composition
+
+Codex Start and Resume select the `farhelm` provider in `-c` overrides even when session hooks are disabled.
+
+enforced_by: test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_recipe_endpoint_is_independent_of_hooks,
+test:crates/farhelm/tests/e2e/host_creates.rs::codex_recipe_endpoint_follows_start_and_resume_without_serializing_the_bearer
+
+### R-R9Z44: The trust choice is frozen in the launch
+
+The choice is frozen in `LaunchSelection.workspace_trust`. From it the supervisor derives
+`LaunchSpec.claude_workspace_trust` for the shim; that field defaults off, so a spec without it applies no trust.
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::claude_trust_launch_is_opt_in_and_best_effort_after_ready,
+review
+
+### R-MJSN5: When the shim applies trust
+
+Beyond R-83Q6H: the configuration environment (`HOME`, `CLAUDE_CONFIG_DIR` and so on) is the one the login shell sets.
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::plain_claude_launch_applies_saved_workspace_trust_before_exec
+
+### R-BV49B: Older specs carry an obsolete flag
+
+The flag is an earlier trust-related field of the on-disk launch spec.
+
+enforced_by: review
+
+### R-T163W: Home and its parents are refused
+
+Beyond R-40REP: the shim compares the canonical project key with the canonical home directory taken from the login
+shell.
+
+Why: Claude inherits trust in subdirectories, so trusting home or a parent of it would trust everything below.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/claude/trust.rs::trust_resolves_only_projects_outside_the_home_ancestor_chain
+
+### R-TFCYF: An already trusted home needs nothing
+
+Beyond R-40REP: the resolver may check the selected configuration's existing entry for the home directory with a bounded
+read.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/claude/trust.rs::an_already_trusted_canonical_home_needs_no_edit
+
+### R-7DXMB: The configuration file Claude would select
+
+The precedence Claude follows (the version it was observed in is in this module's history):
+
+- `CLAUDE_CONFIG_DIR`'s `.claude.json`, or `~/.claude.json` when `CLAUDE_CONFIG_DIR` is not set;
+- a nonempty legacy `<config-dir>/.config.json` takes precedence (`<config-dir>` defaults to `~/.claude`);
+- an empty but unwritable legacy file also wins when the modern file is absent;
+- a nonempty custom OAuth setting selects `.claude-custom-oauth.json` instead of `.claude.json`.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/claude/trust.rs::trust_config_resolution_matches_vendor_precedence,
+test:crates/farhelm-supervisor/src/agent_kind/claude/trust.rs::removing_trust_from_a_missing_config_is_nothing_to_do
+
+### R-CYWCE: Sharing Claude's lock
+
+Claude uses the lock beside the selected path even when that path is a symlink, so Farhelm takes the same mkdir lock,
+replaces the canonical target file and keeps the symlink itself.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/claude/trust.rs::trust_round_trip_preserves_other_keys_mode_and_symlink
+
+### R-EW2HJ: Waiting for the lock
+
+Beyond R-N049R: "takes over" means stealing the lock, whether stale or not.
+
+enforced_by: test:crates/farhelm-supervisor/src/agent_kind/claude/trust.rs::trust_waits_then_refuses_foreign_lock,
+test:crates/farhelm-supervisor/src/service/teardown.rs::claude_trust_startup_skips_busy_lock_and_recovers_later
+
+### R-2BRQF: What the edit may read and change
+
+Beyond R-7B6RE (only that directory's trust key, by atomic replacement): the configuration, its `projects` value and the
+project entry must be JSON objects. For the opt-in, a missing `projects` object or project object is created. Removal
+deletes only that key and keeps the surrounding objects, even when they become empty.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/claude/trust.rs::trust_refuses_non_objects_and_leaves_no_debris,
+test:crates/farhelm-supervisor/src/agent_kind/claude/trust.rs::trust_round_trip_preserves_other_keys_mode_and_symlink,
+test:crates/farhelm-supervisor/src/agent_kind/claude/trust.rs::trust_round_trip_preserves_unrelated_number_values
+
+### R-0CTX6: The atomic replacement
+
+The temporary file receives the original file's mode, is written and fsynced, and is renamed over the target; the
+directory is then fsynced. Temporary files and locks Farhelm owns are cleaned up on error.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/claude/trust.rs::trust_round_trip_preserves_other_keys_mode_and_symlink,
+test:crates/farhelm-supervisor/src/agent_kind/claude/trust.rs::trust_refuses_non_objects_and_leaves_no_debris
+
+### R-WST2G: Publishing before the lock goes stale
+
+Why: four seconds leaves margin before Claude's ten-second stale-lock threshold.
+
+enforced_by: review
+
+### R-Q2RKB: Recording the trust entry for removal
+
+Beyond R-GBBY9: the shim stores the canonical configuration file, the selected lock alias and the canonical project key
+in the checkout's existing Ready record, publishes that record durably under the per-checkout flock before attempting
+the edit, then releases the flock. A retry of the original create can make the recorded edit again; if the retry's shell
+selects a different configuration, the shim keeps the existing record and skips the new edit. Later Claude launches into
+the same directory create no removal record.
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::recovered_create_preserves_the_first_claude_trust_record
+
+### R-BRTEW: Removal after Delete
+
+Beyond R-TG45F: the removal worker keeps directory admission for that path until the removal settles. Terminal I/O and
+session listing use neither this guard nor the vendor lock.
+
+Why: the path must not be reused while an old remover can still touch that path's key.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/teardown.rs::claude_trust_cleanup_is_off_reply_path_and_fences_reuse
+
+### R-3JDHA: Checkouts that keep their trust
+
+Beyond R-TG45F.
+
+enforced_by: test:crates/farhelm-supervisor/src/service/teardown.rs::claude_trust_survives_a_refused_archive, review
+
+### R-M0Y0W: Clearing the record
+
+enforced_by: review
+
+### R-BKYK1: Startup retries
+
+A busy vendor lock is logged and leaves the record for a later startup, without any user-facing notice.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/teardown.rs::claude_trust_startup_skips_busy_lock_and_recovers_later,
+test:crates/farhelm-supervisor/src/service/teardown.rs::claude_trust_retired_record_recovers_at_startup
+
+### R-SC1RK: Recovery may clear a replacement folder's trust
+
+Recovery runs at startup or on a Delete retry, after successful pending-archive reconciliation.
+
+enforced_by: review
+
+### R-R1C0V: Claude's trust question
+
+`ClaudeReader::trust_prompt` recognizes the captured trust question, its answer labels and the dialog footer. An
+ordinary input box must not read as the trust question.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::claude_trust_prompt_matches_captured_dialogs_only
+
+### R-PQ813: The other trust recognizers
+
+- Codex uses its captured 0.159.0 folder-access menu (`waiting-trust`) and the reported Quit variant
+  (`waiting-derived-trust-quit`, derived from that capture). The Back choice requires `esc back`, and Quit requires
+  `esc quit`.
+- Muse uses its captured 1.4.10-R6427.1 and 1.4.14 startup trust menus.
+- Antigravity uses its captured 1.5.13 trust menu and its current confirmation footer.
+
+The read and draw paths apply to the recognized question in every directory.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::codex_trust_prompt_matches_captured_dialog_only,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::codex_trust_prompt_accepts_quit_only_with_its_current_footer,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::muse_trust_prompt_matches_captured_clipped_footers,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::antigravity_reads_only_the_current_trust_menu
+
+### R-K29Q0: Anchored readings
+
+Beyond R-9PXZ6: the anchors are the vendors' own wording and layout, preferring text shown to the user as an instruction
+over decoration. Every dialog that asks the user something ends in a key-hint footer ("Esc to cancel", "enter to submit
+answer", "enter continue").
+
+Why: both agents redraw parts of their screen while idle (Claude's `/clear` hint, Codex's recap block and rate-limit
+footer), and change counting reads every such redraw as work.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/screen_fixtures.rs::screen_fixtures_read_as_the_state_they_were_captured_in,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::unrecognized_claude_and_codex_screens_fall_back_to_change_counting
+
+### R-SGKRV: Claude's working line
+
+Claude shows a spinner line directly above its ruled `❯` input box for the whole of a turn. Its verb has one or more
+words, followed by an ellipsis and a parenthesized timer that begins with an ASCII digit. The exact prefix
+`running Stop hook · ` may precede that digit; the glyph, nonempty verb, composer and proximity requirements still
+apply. Compaction (`Compacting conversation… (1m 3s)`) counts as working. Finished-turn prose without the ellipsis stays
+idle. Claude's explicit `Waiting for N background … to finish` announcement in the same position also means the turn is
+still working, while footer hints and a listed task without that announcement stay idle.
+
+enforced_by: test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::claude_working_line_is_recognized_by_shape,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::claude_stop_hook_indicators_keep_the_composer_working,
+test:crates/farhelm-supervisor/src/agent_kind/screen_fixtures.rs::claude_background_wait_screen_becomes_idle_after_the_turn_finishes,
+test:crates/farhelm-supervisor/src/agent_kind/screen_fixtures.rs::screen_fixtures_read_as_the_state_they_were_captured_in
+
+### R-WA0GF: Reply text shaped like a spinner line
+
+For example `- Ran the suite… (2 failures)` just above the input box reads as working. The false positive is cosmetic.
+
+enforced_by: review
+
+### R-H5DBS: Codex's terminal title
+
+The title is the one the program last set, which the emulator keeps.
+
+Why: Codex's on-screen `Working (…)` widget appears only during tool runs, never while prose streams.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::codex_title_decides_streaming_work_and_waiting_wins,
+test:crates/farhelm-supervisor/src/agent_kind/screen_fixtures.rs::screen_fixtures_read_as_the_state_they_were_captured_in
+
+### R-B2YZD: Precedence in the dedicated readers
+
+Beyond R-9PXZ6: examples of a recognized screen with no state are a model picker and a transcript view.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::codex_title_decides_streaming_work_and_waiting_wins,
+test:crates/farhelm-supervisor/src/agent_kind/screen_fixtures.rs::screen_fixtures_read_as_the_state_they_were_captured_in,
+review
+
+### R-H5FRR: Muse's reader
+
+Beyond R-WY0MX: the reader is based on manually captured 1.4.14 screens. A ruled `❯` composer followed by its
+model/workspace footer anchors idle; an adjacent `Working (… · esc to interrupt)` or `Thinking (… · esc to interrupt)`
+line above it anchors working. The timer begins with an ASCII digit; the animated glyph, provider, workspace and
+permission label are not fixed. The current workspace-trust menu anchors waiting and takes precedence over work. Unknown
+screens use generic change counting; neither hook events nor the terminal title supplies Muse status.
+
+Accepted gap: no Muse in-conversation question or approval dialog has been verified.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::muse_working_indicator_must_sit_above_the_current_composer,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::muse_reader_recognizes_only_a_current_trust_question,
+test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::muse_unrecognized_screens_keep_generic_history,
+test:crates/farhelm-supervisor/src/agent_kind/screen_fixtures.rs::screen_fixtures_read_as_the_state_they_were_captured_in
+
+### R-554ZY: Readers are held to real screens
+
+The capture procedure is `docs/agent-screen-fixtures.md`.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/screen_fixtures.rs::screen_fixtures_read_as_the_state_they_were_captured_in
+
+### R-A47QM: The screen fixtures
+
+`scripts/capture-agent-screens.py` re-captures the fixtures from the installed agents, each run in a real terminal host
+with the environment a supervisor gives an agent and the supervisor's emulator answering its queries (the hidden
+`farhelm internal agent-screen`; the procedure is `docs/agent-screen-fixtures.md`). Versions captured before November
+2026 come from a tmux pane and stay.
+
+Why: agents in terminal hosts started before 0.36.0 still have the tmux environment that draws those screens.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/screen_fixtures.rs::screen_fixtures_read_the_same_from_the_emulator,
+test:crates/farhelm-supervisor/src/agent_kind/screen_fixtures.rs::screen_fixtures_are_well_formed_and_cover_every_live_state
+
+### R-JBW6Q: Muse's fixtures
+
+enforced_by: review
+
+### R-4RG51: Permission-footer fixtures
+
+Why: these permission screens do not satisfy the activity-fixture contract.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/status_line_fixtures.rs::captured_permission_footers_match_and_ignore_transcript_mode_words
+
+### R-XT70F: Claude's stored transcript
+
+Beyond R-F3C0Y: Claude's hook reports a plain conversation ID, and admission alone may store more: the `transcript_path`
+Claude sent with the same report, beside the ID, as a `claude:` locator (`LocatorVendor::Claude`, the `SessionLocator`
+shape of Pi and OMP under its own reserved prefix). Keeping a path Claude reported is verification evidence, not
+identification.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::a_claude_locator_resumes_its_id_and_stores_only_what_validates
+
+### R-070EM: Why the transcript path is kept
+
+Beyond R-T396D: a locator offers and fills exactly what the bare ID would.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::a_claude_locator_resumes_its_id_and_stores_only_what_validates
+
+### R-Q3FKG: The path never costs capture
+
+A report whose path is absent, not a string, relative, oversized or holding a control character stores the bare ID.
+
+Why: the path only improves Restart.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::a_claude_locator_resumes_its_id_and_stores_only_what_validates
+
+### R-JRR28: Which kinds store a transcript locator
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::muse_reporting_keeps_plain_ids_and_historical_launch_contracts,
+review
+
+### R-V4QDG: Reported and stored forms
+
+A raw report is checked with `accepts_reported_conversation`; a stored value read back is checked with
+`accepts_stored_conversation`.
+
+enforced_by: review
+
+### R-HW1VY: Claude's transcript is not a record
+
+`locator_vendor` stays `None` for Claude, which keeps it out of the Pi and OMP pre-resume verification, and
+`verifies_resume_target` stays false.
+
+enforced_by: review
+
+### R-MY1TD: Older Claude captures
+
+Beyond R-F3C0Y: only the supervisor's log notes that the stored value changed.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_bare_id_from_an_older_build_resumes_unchecked,
+review
+
+### R-893NT: The Codex locator
+
+Beyond R-WB6GW: process evidence is necessary but not sufficient.
+
+Why: threads may share a process, so process evidence alone cannot identify the conversation.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/codex.rs::a_verified_codex_locator_resumes_its_persistent_thread_not_its_runtime_session
+
+### R-B30XK: The Codex transcript's first record
+
+The accepted sources are `cli`, `exec` or `vscode` (the source a Codex app-server stamps by default, whatever the
+conversation's `originator`), rather than `mcp`, `unknown` or an object-valued subagent, internal or custom source.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/codex.rs::root_sources_including_app_server_parse_and_others_never_do,
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_requires_root_session_metadata_in_one_payload,
+test:crates/farhelm-supervisor/src/service/core.rs::codex_app_server_transcripts_are_admitted_and_pass_restarts_check
+
+### R-YXH2N: The Grok locator
+
+The updates file is Grok's updates.jsonl; the event timestamp is kept in canonical arbitrary-precision form.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/grok.rs::event_time_is_canonical_and_preserves_fractional_order, review
+
+### R-EDK1T: Installing the persistent hook files
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/persistent_hooks.rs::persistent_hook_install_arms_the_launch_before_spawn,
+review
+
+### R-64K90: Outcome of hook-file setup
+
+Beyond R-3S0KP: when the host's hook policy allows setup, an install error goes to the existing reporter setup
+notification and the per-generation setup result. A disabled host policy records its reason without a notification.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core/tests/persistent_hooks.rs::persistent_hook_install_failure_preserves_the_launch,
+test:crates/farhelm-supervisor/src/service/core/tests/persistent_hooks.rs::persistent_hook_install_respects_consent_and_host_opt_out
+
+### R-6PWJR: No scanning for Goose or Pi
+
+Beyond R-4JAN2 and R-H4XZZ (identity comes only from the harness's report): Goose and Pi identify conversations only
+from their reporters' reports; neither integration searches Goose's or Pi's own session stores to find or select a
+conversation.
+
+enforced_by: review
+
+### R-EEHQN: Goose's reporter registration
+
+Beyond R-4XC14 and R-A3KJQ: the current launch's controls are its enablement, executable and instruction controls.
+Whether the environment may switch Goose's reporter on resume is an open question (R-Y307A).
+
+Why: Goose persists the declaration in its conversation, so adding it again would duplicate it.
+
+enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::goose_injection_is_exact_for_fresh_and_resumed_launches
+
+### R-EAW2W: Pi's extension
+
+Beyond R-A3KJQ.
+
+enforced_by: test:crates/farhelm-supervisor/src/pi_extension.rs::exact_artifact_is_private_and_reusable,
+test:crates/farhelm-supervisor/src/pi_extension.rs::mismatched_existing_artifact_is_refused
+
+### R-HDRT8: Pi's reports
+
+The reports are serialized: one at a time, in order. Before Pi has persisted its session file, a report carries no file.
+
+enforced_by: review
+
+### R-SY25Z: The stored Pi locator
+
+Listing and status never open the vendor's file.
+
+enforced_by: review
+
+### R-EXQ3H: Pi's resume check
+
+Beyond R-ATR1C: Resume opens the exact file the locator names through the bounded no-follow regular-file reader and
+compares the ID in its first `type=session` record with the locator's ID. On failure the supervisor compare-and-replaces
+that exact locator and generation with a same-ID locator that names no file. Because the replacement is conditional, a
+concurrent newer report wins, and the stale resume request gets the ordinary offer-changed conflict, never a silent
+fresh launch.
+
+enforced_by: test:crates/farhelm-supervisor/src/store.rs::stale_report_replacement_preserves_a_newer_locator, review
+
+### R-GFACF: Capture passes reconcile report-only kinds
+
+The report-only kinds here are Goose and Pi. Reconciling covers reports accepted before the session entry was published
+and withdrawals made at restart time. The in-memory mirror is updated only if it still holds the identity observed
+before the row read, so a different, newer mirrored identity is not overwritten.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::pi_report_before_publication_and_missing_file_refresh_the_offer,
+review
+
+### R-80J9M: A briefly stale offer
+
+enforced_by: review
+
+### R-9T27D: OMP is report-only
+
+Beyond R-QXYF0: OMP is `AgentKind::Omp`, wire word `omp`.
+
+enforced_by: review
+
+### R-2RD14: Locators parse by the expected vendor
+
+Beyond R-V8M7M: a locator under the wrong vendor's prefix is refused rather than accepted.
+
+Why: accepting it would let one integration's report become another's resume target, a data-integrity bug.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::locator_round_trips_hostile_paths_and_controls_the_offer, review
+
+### R-HN4DH: Plain-ID paths refuse every locator
+
+Beyond R-HW0AW: those paths are restart offers, template substitution and report acceptance for ID-based kinds.
+
+Why: a malformed locator must be refused as a locator, not fall through and be accepted as an ID.
+
+enforced_by: test:crates/farhelm-supervisor/src/agent_kind/mod.rs::malformed_reserved_prefixes_reject_without_decoding
+
+### R-ZQWWJ: OMP's header parser is its own
+
+OMP's tolerance (for example of a leading title slot) does not loosen Pi's check.
+
+Why: one vendor's tolerance must not become the other's loosening.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::omp_header_verification_accepts_only_the_session_shapes_it_parses,
+review
+
+### R-NRX8Z: OMP's classifier for legacy sessions
+
+A legacy session is one launched before launch kinds. The classifier follows OMP's own command and flag-consumption
+tables.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/omp.rs::the_launch_classification_follows_the_effective_program, review
+
+### R-QA4HN: OMP reports only from the interactive context
+
+Beyond R-KZNCQ: the interactive context is `hasUI === true && mode === "tui"`, checked before identity, queueing or any
+state. A child-shaped callback (a native task, a workpool, a revived child, or a context that throws) never touches
+parent state. The queued closure re-checks a per-factory serial, advanced only on eligible parent events, as the
+cancellation fence before the stale-ID and file reads and before creating a subprocess.
+
+enforced_by: review
+
+### R-R1FB5: A fileless OMP report withdraws the target
+
+Why: gating the whole report on the file's existence would leave the previous conversation's resume target standing
+after a fileless transition.
+
+enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::omp_proven_fileless_parent_withdraws_the_resume_offer
+
+### R-YRVXA: OMP reports are serialized
+
+enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::omp_proven_transitions_report_in_order, review
+
+### R-E6S7X: The public custom reporter
+
+enforced_by: review
+
+### R-EHGH1: Custom-agent admission
+
+Beyond R-8FZZA.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/procs.rs::custom_reporter_uses_only_its_documented_positional_trampoline,
+test:crates/farhelm/tests/e2e/hook_identity.rs::custom_agent_positional_report_corrects_to_the_parent_and_restarts_it
+
+### R-H04DG: Reporting off means no capture
+
+enforced_by: review
+
+### R-NT6TF: No missing-report timer for custom agents
+
+enforced_by: review
