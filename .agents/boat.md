@@ -96,6 +96,20 @@ member's deadline and lock holder, `extend [--ttl <s>]` pushes every member's de
   each sandbox unpacks the checkout at this checkout's own absolute path, and a shard extracts the archive over it with
   nothing remapped. The GUI run uses the same place, so `cargo metadata` there names the target directory the shipped
   binaries are in.
+- A Cargo target directory outside the checkout (`CARGO_TARGET_DIR`, as agent workspaces use) works without help: the
+  harness packs the fixtures and GUI binaries from wherever `cargo metadata` says the target directory is, and the
+  sandbox makes that absolute path a symlink to the tree's `target/`, where the packs and the archive land. A target
+  directory inside the checkout other than `target/`, or one that contains the checkout, is refused. The packs take
+  whatever that directory holds, so a target directory shared with other workspaces ships whichever workspace built the
+  fixtures or GUI binaries last; build them from this checkout right before the run, or give it a target directory of
+  its own. The sandbox removes and recreates the tree and the symlink as root, so both must be plain absolute paths (two
+  or more components of `[A-Za-z0-9._+-]`, no `.` or `..`) outside `/home/user`; the harness refuses others before it
+  packs anything.
+- The sandbox runners record into `/home/user/test-runs`, not the recorder's default `/tmp/farhelm-tmp/test-runs`: agent
+  workspaces live under `/tmp/farhelm-tmp`, and unpacking one there creates that directory owned by root. A sandbox
+  holds one tree at a time: a reset that does not keep the stage removes the previous run's tree (and its target
+  symlink), whatever checkout it came from, and fails the run if it cannot. `--reuse-stage` reruns only on the members
+  of this checkout's last Rust run, and only once each member's own record of its tree names this checkout.
 - Nextest's e2e setup script runs `cargo build -p farhelm-fixtures`. Shards run with a copy of `.config/nextest.toml`
   without that hook (the fixtures arrive prebuilt) but keep the Podman setup, which consumes the staged payloads and
   exposes `FARHELM_HELM_PAYLOAD_DIR` only to the matching test.

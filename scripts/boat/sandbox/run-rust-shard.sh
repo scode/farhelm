@@ -73,7 +73,11 @@ export FARHELM_TEST_PODMAN_PAYLOAD_DIR="$M/target/podman-test-payloads"
 # test (threads-required = 4, in the e2e group capped at 4) and 57 other e2e tests were never scheduled and nextest
 # ended with "58/1910 tests were not run" and no failure (round 240, run ec108b53).
 threads=4
-python3 scripts/record-test-run.py --kind development \
+# An explicit evidence root rather than the recorder's default, /tmp/farhelm-tmp/test-runs: when the checkout itself
+# lives under /tmp/farhelm-tmp, as every agent workspace does, `unpack` creates that directory owned by root, and the
+# recorder could not make its root there (every shard exited 125). reset.sh removes it, and boat-tests.ts brings it
+# back as runs.tar.gz from a failed run.
+python3 scripts/record-test-run.py --kind development --output-root /home/user/test-runs \
   --keep-farhelm-env FARHELM_TEST_PODMAN_PAYLOAD_DIR --keep-farhelm-env FARHELM_TEST_SKIP_PODMAN \
   --selection "boat sandbox rust shard $K/$N (hash partition): $* " \
   --concurrency "$threads nextest slots; retries 0" \

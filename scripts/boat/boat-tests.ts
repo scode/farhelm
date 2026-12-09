@@ -38,6 +38,11 @@ const SANDBOX_SCRIPTS = ["bootstrap.sh", "reset.sh", "run-rust-shard.sh", "run-g
 const H = "/home/user";
 // The checkout whose build is tested; `--repo` overrides it for a copy of this script run from elsewhere.
 let REPO = Deno.realPathSync(`${HERE}/../..`);
+// The local Cargo target directory, as cargo resolves it for REPO (`targetDir`): set before anything is packed.
+let TARGET = "";
+// Where the sandbox runners keep their recorder evidence (`--output-root`), relative to H, and where `collect` fetches
+// it from. Deliberately outside /tmp/farhelm-tmp, the recorder's default: see run-rust-shard.sh.
+const RUNS_IN_HOME = "test-runs";
 let PREFIX = "";
 let BUDGET = 4;
 // A run that starts with less than this left before a member's hard deadline first pushes the deadline out to it. A
@@ -302,7 +307,7 @@ async function collect(m: Member, label: string, files: string[], r: ExecResult,
   await Deno.writeTextFile(`${dir}/exec.log`, r.out.slice(-20000));
   for (const f of files) await get(m, `${H}/out/${label}/${f}`, `${dir}/${f}`);
   if (r.code !== 0 && r.sawExit) {
-    await bexec(m.id, ["tar", "-czf", `${H}/out/${label}/runs.tar.gz`, "-C", "/tmp/farhelm-tmp", "test-runs"]);
+    await bexec(m.id, ["tar", "-czf", `${H}/out/${label}/runs.tar.gz`, "-C", H, RUNS_IN_HOME]);
     await get(m, `${H}/out/${label}/runs.tar.gz`, `${dir}/runs.tar.gz`);
   }
 }
@@ -329,18 +334,96 @@ async function packSource(out: string, untracked = false, withMain = false) {
   await $`rm -rf ${out}/shallow`;
 }
 
-/** Replaces the sandbox's tree with the packs in `<H>/stage` (src, git, and the named extra tars, unpacked in the tree's
- * root). Any tree an earlier run left there goes, Rust or GUI alike. */
-async function unpack(m: Member, extra: string[]) {
-  const cmd = [
-    `sudo -n rm -rf ${REPO}`,
-    `sudo -n install -d -o user -g user ${REPO}`,
-    `cd ${REPO}`,
+/** The local Cargo target directory, as cargo resolves it for the checkout (`CARGO_TARGET_DIR` and Cargo config
+ * included). Agent workspaces often build outside the checkout, so build output is packed from here, never assumed to
+ * be `<REPO>/target`. */
+async function targetDir(): Promise<string> {
+  const meta = JSON.parse(await $`cargo metadata --format-version 1 --no-deps --locked`.cwd(REPO).text());
+  return String(meta.target_directory).replace(/\/+$/, "");
+}
+
+/** Why `path` must not be a tree or target path on a sandbox, or null when it may be.
+ *
+ * The sandbox removes and recreates these paths as root (`unpack`, and reset.sh from `<H>/stage/tree`), so only plain
+ * absolute paths are accepted: at least two components, each made of `[A-Za-z0-9._+-]` and none of them `.` or `..`,
+ * and nothing that is, lies in or contains the sandbox account's home, which holds the stage, the scripts and the
+ * outputs. The character set also means a path never needs quoting in a shell or splits across lines in
+ * `<H>/stage/tree`. reset.sh applies the same rule before it removes anything. */
+export function treePathProblem(path: string): string | null {
+  if (!/^(\/[A-Za-z0-9._+-]+){2,}$/.test(path)) {
+    return "it must be absolute, with at least two components of [A-Za-z0-9._+-] only";
+  }
+  if (path.split("/").some((part) => part === "." || part === "..")) return "it must not contain . or .. components";
+  if (path === H || path.startsWith(`${H}/`) || `${H}/`.startsWith(`${path}/`)) {
+    return `it must not be, lie in or contain ${H}`;
+  }
+  return null;
+}
+
+/** The path the sandbox must make a symlink to the tree's `target/`, or null when the target directory is the
+ * checkout's own `target/`.
+ *
+ * Packs and archives always land in `<repo>/target` on the sandbox (nextest extracts an archive's target directory
+ * there), but test binaries have the local target directory's absolute path compiled in (`env!("CARGO_BIN_EXE_...")`,
+ * and the e2e harness finds `farhelm-fixtures` beside that `farhelm`). A target directory elsewhere therefore needs its
+ * path to lead to the tree's `target/` on the sandbox. A target directory inside the checkout other than `target/`, or
+ * one that contains the checkout, is refused: the symlink would land in the unpacked source, or replace the tree. So
+ * is any path `treePathProblem` refuses, since the sandbox replaces it as root. */
+export function targetAlias(repo: string, target: string): string | null {
+  const t = target.replace(/\/+$/, "");
+  if (t === `${repo}/target`) return null;
+  const problem = treePathProblem(t) ??
+    (`${repo}/`.startsWith(`${t}/`) || t.startsWith(`${repo}/`)
+      ? `use ${repo}/target or a directory outside the checkout`
+      : null);
+  if (problem) throw new Error(`unsupported Cargo target directory ${target} for the checkout ${repo}: ${problem}`);
+  return t;
+}
+
+/** The shell command that replaces the sandbox's tree with the packs in `<H>/stage` (src, git, and the named extra
+ * tars, unpacked in the tree's root), and links the local target directory's path to the tree's `target/` when the two
+ * differ (`targetAlias`). Any tree an earlier run left at this path goes, Rust or GUI alike.
+ *
+ * The tree and the symlink are listed in `<H>/stage/tree` first, before either exists, so that even a half-finished
+ * unpack is removed by the next reset that does not keep the stage (reset.sh). The tree's missing parents are created
+ * owned by root (install's `-d`); nothing on the sandbox writes there, which is why the recorder's evidence goes to
+ * `<H>/test-runs` and not to its default under /tmp/farhelm-tmp, a parent of every agent workspace.
+ *
+ * Both paths pass `treePathProblem` (refused here otherwise), so they hold no quote or other shell syntax; they are
+ * single-quoted anyway, so the command stays correct if that rule is ever loosened by mistake. */
+export function unpackCommand(repo: string, target: string, extra: string[]): string {
+  const problem = treePathProblem(repo);
+  if (problem) throw new Error(`unsupported checkout path ${repo}: ${problem}`);
+  const alias = targetAlias(repo, target);
+  const q = (path: string) => `'${path}'`;
+  const parent = alias?.slice(0, alias.lastIndexOf("/")) ?? "";
+  return [
+    `printf '%s\\n' ${[repo, ...(alias ? [alias] : [])].map(q).join(" ")} >${H}/stage/tree`,
+    `sudo -n rm -rf ${q(repo)}`,
+    `sudo -n install -d -o user -g user ${q(repo)}`,
+    `cd ${q(repo)}`,
     `tar -xzf ${H}/stage/src.tar.gz`,
     `tar -xzf ${H}/stage/git.tar.gz`,
     ...extra.map((f) => `tar -xzf ${H}/stage/${f}`),
+    ...(alias
+      ? [
+        `sudo -n install -d ${q(parent)}`,
+        `sudo -n rm -rf ${q(alias)}`,
+        `sudo -n ln -s ${q(`${repo}/target`)} ${q(alias)}`,
+      ]
+      : []),
   ].join(" && ");
-  await bexecOk(m, ["sh", "-c", cmd]);
+}
+
+async function unpack(m: Member, extra: string[]) {
+  await bexecOk(m, ["sh", "-c", unpackCommand(REPO, TARGET, extra)]);
+}
+
+/** Tar arguments that pack files from the local target directory (paths relative to it, such as
+ * `debug/farhelm-fixtures`) as `target/...`, where the tree on the sandbox keeps them. Only `debug/` paths are
+ * renamed, so files packed from the checkout in the same tar keep their names. */
+function fromTarget(paths: string[]): string[] {
+  return ["-C", TARGET, "--transform", "s,^debug/,target/debug/,S", ...paths];
 }
 
 // --- Rust runs
@@ -352,33 +435,97 @@ async function nextestDir() {
 }
 
 async function packRust(nextest: string, skipPodman: boolean) {
-  const out = `${SCRATCH}/rust-pack`;
+  // One pack directory per process, as in packGui: concurrent Rust runs from several checkouts share the scratch. The
+  // caller removes it once the run is over; a failed pack removes it here.
+  const out = `${SCRATCH}/rust-pack-${Deno.pid}`;
   await $`rm -rf ${out}`;
   await $`mkdir -p ${out}`;
-  await packSource(out);
-  // The e2e tests run the fixture binary beside `farhelm`; nextest's build-fixtures setup builds it locally, but the
-  // shards drop that setup (no build there) and an archive does not contain it, so make sure it is built: after a
-  // `cargo clean` nothing else has.
-  await $`cargo build --locked -p farhelm-fixtures`.cwd(REPO);
-  await $`tar -czf ${out}/tools.tar.gz ${nextest} target/debug/farhelm-fixtures`.cwd(REPO);
-  // An opt-out packs an empty directory: the shard then reports the Podman image as SKIPPED.
-  let payloads = `${out}/no-payloads`;
-  if (skipPodman) await $`mkdir -p ${payloads}`;
-  else payloads = (await $`bash scripts/build-podman-test-payloads.sh`.cwd(REPO).text()).trim();
-  // Unpacked in the tree's root like the other packs, so the payloads land where the shard script points the setup.
-  await $`tar -czf ${out}/payloads.tar.gz --transform ${"s,^\\./,target/podman-test-payloads/,"} -C ${payloads} .`;
+  try {
+    await packSource(out);
+    // The e2e tests run the fixture binary beside `farhelm`; nextest's build-fixtures setup builds it locally, but the
+    // shards drop that setup (no build there) and an archive does not contain it, so make sure it is built: after a
+    // `cargo clean` nothing else has.
+    await $`cargo build --locked -p farhelm-fixtures`.cwd(REPO);
+    await $`tar -czf ${out}/tools.tar.gz ${nextest} ${fromTarget(["debug/farhelm-fixtures"])}`.cwd(REPO);
+    // An opt-out packs an empty directory: the shard then reports the Podman image as SKIPPED.
+    let payloads = `${out}/no-payloads`;
+    if (skipPodman) await $`mkdir -p ${payloads}`;
+    else payloads = (await $`bash scripts/build-podman-test-payloads.sh`.cwd(REPO).text()).trim();
+    // Unpacked in the tree's root like the other packs, so the payloads land where the shard script points the setup.
+    await $`tar -czf ${out}/payloads.tar.gz --transform ${"s,^\\./,target/podman-test-payloads/,"} -C ${payloads} .`;
+  } catch (e) {
+    await $`rm -rf ${out}`;
+    throw e;
+  }
   return out;
 }
 
 const RUST_STAGE = () => `${SCRATCH}/rust-stage.json`;
 
-/** Members holding a staged Rust tree (`--reuse-stage`), minus any a later GUI run replaced. */
-function rustStage(): string[] {
+/** Which members hold each checkout's staged Rust tree (`--reuse-stage`), by checkout path: the members of that
+ * checkout's last Rust run, minus any a later run (Rust, GUI or docs, from any checkout) replaced. One scratch, and so
+ * one record, serves every checkout using the pool, hence the key. A member is listed under at most one checkout. */
+type RustStage = Record<string, string[]>;
+
+/** Reads the record. Anything else, including the shapes earlier versions wrote (a bare list of names, or one
+ * checkout's `{repo, members}`), reads as empty: those named no checkout, or one whose tree a later run may since have
+ * replaced without saying so. */
+export function parseRustStage(text: string): RustStage {
   try {
-    return JSON.parse(Deno.readTextFileSync(RUST_STAGE()));
+    const record = JSON.parse(text);
+    if (record === null || typeof record !== "object" || Array.isArray(record) || "members" in record) return {};
+    return Object.fromEntries(
+      Object.entries(record).filter(([, names]) => Array.isArray(names) && names.every((nm) => typeof nm === "string")),
+    ) as RustStage;
   } catch {
-    return [];
+    return {};
   }
+}
+
+/** The members a `--reuse-stage` run from `repo` may rerun on; refused when that checkout staged nothing. */
+export function stagedMembers(stage: RustStage, repo: string): string[] {
+  const names = stage[repo];
+  if (!names?.length) throw new Error(`no staged tree from ${repo} is recorded; run with --archive instead`);
+  return names;
+}
+
+/** The record after `names` were staged for `repo` (they replace whatever those members held before), or after a GUI
+ * or docs run replaced their trees (`repo` null). */
+export function restage(stage: RustStage, repo: string | null, names: string[]): RustStage {
+  const next: RustStage = {};
+  for (const [r, held] of Object.entries(stage)) {
+    const kept = held.filter((nm) => !names.includes(nm));
+    if (r !== repo && kept.length) next[r] = kept;
+  }
+  if (repo !== null) next[repo] = names;
+  return next;
+}
+
+/** Applies `change` to the record under the pool lock, replacing the file atomically, so concurrent runs from several
+ * checkouts neither lose each other's entries nor read a half-written file. */
+async function updateRustStage(change: (stage: RustStage) => RustStage) {
+  await withPoolLock(async () => {
+    let text = "";
+    try {
+      text = Deno.readTextFileSync(RUST_STAGE());
+    } catch { /* no record yet */ }
+    const temporary = `${RUST_STAGE()}.${Deno.pid}`;
+    Deno.writeTextFileSync(temporary, JSON.stringify(change(parseRustStage(text))));
+    Deno.renameSync(temporary, RUST_STAGE());
+  });
+}
+
+function rustStage(): RustStage {
+  try {
+    return parseRustStage(Deno.readTextFileSync(RUST_STAGE()));
+  } catch {
+    return {};
+  }
+}
+
+/** Drops a member whose staged tree a GUI or docs run is about to replace. */
+async function unstage(m: Member) {
+  await updateRustStage((stage) => restage(stage, null, [m.name]));
 }
 
 async function rustShard(
@@ -431,17 +578,40 @@ async function runRust(a: Record<string, string>, filter: string[]) {
   const pack = reuse ? null : await packRust(nextest, skipPodman);
   let members: Member[];
   if (reuse) {
-    // A reused stage must be on the members that hold it: the ones the previous Rust run used, recorded below.
-    const names = rustStage();
+    // A reused stage must be on the members that hold it: the ones this checkout's previous Rust run used, recorded
+    // below. Each member's own record of its tree (`<H>/stage/tree`, first line) must name this checkout too, since
+    // that is what the shard will run in.
+    const names = stagedMembers(rustStage(), REPO);
     const pool = readPool();
-    members = names.map((nm) => pool.find((m) => m.name === nm)).filter((m): m is Member => !!m);
-    if (members.length !== n || !members.every(tryLock)) {
+    const candidates = names.map((nm) => pool.find((m) => m.name === nm)).filter((m): m is Member => !!m);
+    // Lock one at a time and release only what this run locked: another run's lock is not ours to drop.
+    members = [];
+    for (const m of candidates) {
+      if (!tryLock(m)) break;
+      members.push(m);
+    }
+    if (members.length !== n || candidates.length !== n) {
       members.forEach(unlock);
       throw new Error(`the staged members (${names.join(", ")}) are not all free and present`);
     }
-    await Promise.all(members.map(ensureTtl));
+    try {
+      for (const m of members) {
+        const r = await bexec(m.id, ["head", "-n1", `${H}/stage/tree`]);
+        const holds = r.code === 0 && r.out.trim() ? r.out.trim() : "no recorded tree";
+        if (holds !== REPO) throw new Error(`${m.name} holds ${holds}, not ${REPO}; run with --archive`);
+      }
+      await Promise.all(members.map(ensureTtl));
+    } catch (e) {
+      members.forEach(unlock);
+      throw e;
+    }
   } else {
-    members = await claim(n, a.type ?? "large");
+    try {
+      members = await claim(n, a.type ?? "large");
+    } catch (e) {
+      if (pack) await $`rm -rf ${pack}`;
+      throw e;
+    }
   }
   try {
     const codes = await Promise.all(
@@ -452,18 +622,19 @@ async function runRust(a: Record<string, string>, filter: string[]) {
         })
       ),
     );
-    if (!reuse) Deno.writeTextFileSync(RUST_STAGE(), JSON.stringify(members.map((m) => m.name)));
+    if (!reuse) await updateRustStage((stage) => restage(stage, REPO, members.map((m) => m.name)));
     console.log(codes.every((c) => c === 0) ? "ALL SHARDS PASSED" : "SOME SHARDS FAILED");
   } finally {
     members.forEach(unlock);
+    if (pack) await $`rm -rf ${pack}`;
   }
 }
 
 // --- GPUI app runs
 
 /** The binaries `scripts/gui-agent.py start` uses, built by its own `build` (so the agent feature and the bridge's
- * command line come out exactly as a local run builds them), relative to the checkout. */
-const GUI_BINARIES = ["farhelm-desktop", "farhelm", "farhelm-fixtures", "gpui-agent"].map((b) => `target/debug/${b}`);
+ * command line come out exactly as a local run builds them), relative to the target directory. */
+const GUI_BINARIES = ["farhelm-desktop", "farhelm", "farhelm-fixtures", "gpui-agent"].map((b) => `debug/${b}`);
 
 async function packGui(build: boolean, untracked = false, buildThere = false) {
   // One pack directory per process: concurrent docs runs from several agents must not repack over each other.
@@ -478,7 +649,7 @@ async function packGui(build: boolean, untracked = false, buildThere = false) {
   await packSource(out, untracked, buildThere);
   // A run that builds on the sandbox gets no binaries from here: what it builds is what it vouches for.
   if (buildThere) await $`tar -czf ${out}/bin.tar.gz --files-from /dev/null`;
-  else await $`tar -czf ${out}/bin.tar.gz ${GUI_BINARIES}`.cwd(REPO);
+  else await $`tar -czf ${out}/bin.tar.gz ${fromTarget(GUI_BINARIES)}`;
   return out;
 }
 
@@ -532,7 +703,7 @@ async function docsOnMember(
 ): Promise<boolean> {
   await pushScripts(m);
   await bexecOk(m, ["bash", `${H}/bin/reset.sh`]);
-  Deno.writeTextFileSync(RUST_STAGE(), JSON.stringify(rustStage().filter((nm) => nm !== m.name)));
+  await unstage(m);
   for (const f of ["src.tar.gz", "git.tar.gz", "bin.tar.gz"]) await put(m, `${pack}/${f}`, `${H}/stage/${f}`);
   await unpack(m, ["bin.tar.gz"]);
   const r = await bexec(m.id, ["bash", `${H}/bin/run-docs.sh`, REPO, mode, ...selections]);
@@ -611,7 +782,7 @@ async function runGui(a: Record<string, string>, suites: string[]) {
     await pushScripts(m);
     await bexecOk(m, ["bash", `${H}/bin/reset.sh`]);
     // The GUI tree replaces any staged Rust tree on this member.
-    Deno.writeTextFileSync(RUST_STAGE(), JSON.stringify(rustStage().filter((nm) => nm !== m.name)));
+    await unstage(m);
     for (const f of ["src.tar.gz", "git.tar.gz", "bin.tar.gz"]) await put(m, `${pack}/${f}`, `${H}/stage/${f}`);
     await unpack(m, ["bin.tar.gz"]);
     const r = await bexec(m.id, ["bash", `${H}/bin/run-gui.sh`, REPO, ...chosen]);
@@ -645,7 +816,7 @@ async function down() {
   const pool = readPool();
   await Promise.all(pool.map((m) => $`boat delete ${m.id} --yes`.noThrow().quiet()));
   writePool([]);
-  Deno.writeTextFileSync(RUST_STAGE(), "[]");
+  await updateRustStage(() => ({}));
   const listing = JSON.parse(await $`boat list --all --json`.text());
   const ids = new Set(pool.map((m) => m.id));
   const left = listing.sandboxes.filter((s: { id: string; state: string }) => ids.has(s.id) && s.state !== "deleted");
@@ -672,6 +843,13 @@ if (import.meta.main) {
   if (a.budget) BUDGET = Number(a.budget);
   await $`mkdir -p ${SCRATCH}`;
   if ((cmd === "rust" || cmd === "gui" || cmd === "docs") && !a.out) throw new Error("--out <dir> is required");
+  if (cmd === "rust" || cmd === "gui" || cmd === "docs") {
+    // Refuse a checkout or target path the sandbox could not safely replace before anything is built or packed.
+    const problem = treePathProblem(REPO);
+    if (problem) throw new Error(`unsupported checkout path ${REPO}: ${problem}`);
+    TARGET = await targetDir();
+    targetAlias(REPO, TARGET);
+  }
   if (cmd === "up") {
     const ms = await claim(Number(a.count ?? "1"), a.type ?? "large");
     ms.forEach(unlock);
@@ -753,6 +931,72 @@ Deno.test("a selected docs run clears only its outputs and invalidates a prior f
     assertEquals([...Deno.readDirSync(`${root}/b`)].map((entry) => entry.name), ["notes.txt"]);
   } finally {
     await Deno.remove(root, { recursive: true });
+  }
+});
+
+/** Agent workspaces build into a target directory outside the checkout, and test binaries have that path compiled
+ * in, so a shard can only find its binaries if the sandbox links that path to the tree's `target/`. Pins when a link is
+ * made, that a path which would clobber the source or the tree is refused before anything is packed, and that the
+ * command lists what it creates for reset.sh before creating it. */
+Deno.test("a target directory outside the checkout is linked to the tree's target/, and risky ones are refused", () => {
+  assertEquals(targetAlias("/w/repo", "/w/repo/target"), null);
+  assertEquals(targetAlias("/w/repo", "/w/repo/target/"), null);
+  assertEquals(targetAlias("/w/repo", "/w/target"), "/w/target");
+  assertEquals(targetAlias("/w/repo", "/w/repo-target"), "/w/repo-target");
+  const refused = [
+    // Containing or inside the checkout.
+    "/w/repo",
+    "/w",
+    "/w/repo/build",
+    "/w/repo/target/other",
+    // Not a plain path of two or more components: relative, the root, a component of /, odd characters, dot parts.
+    "relative/target",
+    "/",
+    "/target",
+    "/w/my target",
+    "/w/it's",
+    "/w/./target",
+    "/w/../w/target",
+    "/tmp/../home/user",
+    // The sandbox account's home, what it holds, and what holds it.
+    H,
+    `${H}/stage`,
+    "/home",
+  ];
+  for (const bad of refused) {
+    assertThrows(() => targetAlias("/w/repo", bad), Error, "unsupported Cargo target directory");
+  }
+  for (const bad of ["/", "/repo", "/w/a b", "/w/../x", H, `${H}/git/repo`]) {
+    assertThrows(() => unpackCommand(bad, `${bad}/target`, []), Error, "unsupported checkout path");
+  }
+  const own = unpackCommand("/w/repo", "/w/repo/target", ["x.tar.gz"]).split(" && ");
+  assertEquals(own[0], `printf '%s\\n' '/w/repo' >${H}/stage/tree`);
+  assertEquals(own.some((c) => c.includes("ln -s")), false);
+  const linked = unpackCommand("/w/repo", "/w/target", []).split(" && ");
+  assertEquals(linked[0], `printf '%s\\n' '/w/repo' '/w/target' >${H}/stage/tree`);
+  assertEquals(linked.slice(-3), [
+    "sudo -n install -d '/w'",
+    "sudo -n rm -rf '/w/target'",
+    "sudo -n ln -s '/w/repo/target' '/w/target'",
+  ]);
+});
+
+/** Every checkout using a pool shares its scratch and so its one stage record. Pins that a `--reuse-stage` rerun goes
+ * only to members holding this checkout's staged tree, that a later run on a member takes it from whichever checkout
+ * held it, that the shapes earlier versions wrote (which named no checkout, or one that may be stale) count as nothing
+ * staged, and that a malformed record does too. */
+Deno.test("a reused stage must be this checkout's", () => {
+  let stage = restage({}, "/w/a", ["m1", "m2"]);
+  stage = restage(stage, "/w/b", ["m3"]);
+  assertEquals(stagedMembers(stage, "/w/a"), ["m1", "m2"]);
+  assertThrows(() => stagedMembers(stage, "/w/c"), Error, "no staged tree from /w/c");
+  stage = restage(stage, "/w/b", ["m2"]);
+  assertEquals(stage, { "/w/a": ["m1"], "/w/b": ["m2"] });
+  stage = restage(stage, null, ["m1"]);
+  assertEquals(stage, { "/w/b": ["m2"] });
+  assertEquals(parseRustStage(JSON.stringify(stage)), stage);
+  for (const old of ['["m1"]', '{"repo":"/w/a","members":["m1"]}', '{"/w/a":"m1"}', "null", "not json"]) {
+    assertEquals(parseRustStage(old), {});
   }
 });
 
