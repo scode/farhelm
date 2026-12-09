@@ -1,6 +1,9 @@
 //! GitHub tokens cross the terminal-host boundary only in its child's stdin
 //! specification. The supervisor reads the Farhelm-owned file at each spawn;
 //! nothing is cached in a launch record or passed on a command line.
+//!
+//! The helm uses [`host_file`] to deliver the token; [`read_file`] and [`inject`] serve the supervisor's spawn path, and
+//! the helm must not use them to read the token back (R-27A42).
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -14,7 +17,7 @@ pub fn host_file(state_dir: &Path) -> PathBuf {
 /// Share the container reader's validation without sharing its absence policy.
 /// Only NotFound means absent; other I/O failures and malformed values refuse
 /// delivery with fixed text that cannot quote the file's contents.
-pub(crate) fn read_file(path: &Path) -> anyhow::Result<Option<String>> {
+pub fn read_file(path: &Path) -> anyhow::Result<Option<String>> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -29,7 +32,7 @@ pub(crate) fn read_file(path: &Path) -> anyhow::Result<Option<String>> {
 /// Replace only this child's GH_TOKEN, after its ordinary environment has been
 /// assembled. Absence leaves the user's ambient environment alone. Callers
 /// supply the path explicitly so tests need no process-environment mutation.
-pub(crate) fn inject(env: &mut Vec<(OsString, OsString)>, path: &Path) -> anyhow::Result<()> {
+pub fn inject(env: &mut Vec<(OsString, OsString)>, path: &Path) -> anyhow::Result<()> {
     if let Some(token) = read_file(path)? {
         env.retain(|(name, _)| name != OsStr::new("GH_TOKEN"));
         env.push(("GH_TOKEN".into(), token.into()));

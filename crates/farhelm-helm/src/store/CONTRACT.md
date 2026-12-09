@@ -1,6 +1,10 @@
 +++
 summary = "helm.db: where it lives and what it holds, WAL/NORMAL with FULL for trust revocations, the macOS fsync limit, backup sidecars, provider columns; INTERNALS: journal conversion, migration durability, the stop checkpoint, the environment seal and deletion proof; session and viewer-state tables are session_list's."
-depends = ["crates/farhelm-helm/src/launches","crates/farhelm-helm/src/session_list","crates/farhelm-supervisor","crates/farhelm-supervisor/src/store"]
+# The supervisor store stays a dependency for its rules, not its code: the helm's durability rules are stated against
+# it (R-0MBZD shares its macOS limit, R-GTAAP relies on the identity it keeps durable), and both stores open through
+# the same shared SQLite plumbing.
+depends = ["crates/farhelm-common","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/session_list","crates/farhelm-supervisor/src/store"]
+wire_depends = ["crates/farhelm-supervisor"]
 implements = ["durability-and-upgrades","settings-and-preferences","session-list","sessions-restart","destructive-consent","terminal-links","open-url-and-tunnels","file-links","hosts-provisioning","terminal-core","app-updates","feedback-announcements-help","desktop-chrome-and-ui","agent-integration","launch-agent-options","templates-quick-launch","session-view","hosts-connection","templates","launcher-flow"]
 mixed = ["crates/farhelm-helm/src/store"]
 

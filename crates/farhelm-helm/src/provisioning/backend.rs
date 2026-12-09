@@ -29,7 +29,7 @@ pub(super) const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 /// the command's stable contract; the ten seconds are also the margin for
 /// that.
 const STOP_STEP_BASE_TIMEOUT: Duration = COMMAND_TIMEOUT
-    .saturating_add(farhelm_supervisor::hosts::stop::COMMAND_BUDGET)
+    .saturating_add(farhelm_common::terminal_hosts::STOP_COMMAND_BUDGET)
     .saturating_add(Duration::from_secs(10));
 /// The uninstall stop step's bound on Linux: [`STOP_STEP_BASE_TIMEOUT`] plus
 /// the longest `systemctl --user stop` may block while systemd lets the
@@ -3592,7 +3592,7 @@ resolve() {
             unit = crate::ssh::shell_quote(unit),
             farhelm = shell_path(farhelm_program)?,
             data = shell_path(state_dir)?,
-            hosts = farhelm_supervisor::hosts::HOSTS_DIR_NAME,
+            hosts = farhelm_common::terminal_hosts::HOSTS_DIR_NAME,
             missing = STAT_MISSING_PATH_PATTERNS,
         );
         let output = self

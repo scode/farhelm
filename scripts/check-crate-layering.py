@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep the GUI crates' structure: no path to the helm, GPUI and GPUI Kit only in the app crate, no unwrap or expect.
+"""Keep the crates' layering: GUI stays off the helm, helm and supervisor never link, GPUI stays in the app, no unwrap.
 
 R-07KG1, R-9ET1B: everything the GUI knows about the helm arrives over the UI channel, a terminal stream or plain HTTP,
 even in the desktop app, which runs the helm in its own process. The desktop binary that embeds the helm is the only
@@ -10,6 +10,11 @@ Rules, over `cargo metadata --format-version 1 --locked --all-features` (so an o
 following normal and build dependencies transitively (dev-dependencies do not count; tests may stand up a helm):
 
 - No crate under `crates/gui/` may reach `farhelm-helm` or `farhelm-supervisor`.
+- `farhelm-helm` may not reach `farhelm-supervisor`, nor the supervisor the helm (R-8F135): the two meet over the wire,
+  and what both need lives in `farhelm-proto` or `farhelm-common`. The helm's tests run a real supervisor through a
+  dev-dependency, which is allowed.
+- `farhelm-common` may not reach any other workspace member (R-MVW53): it is what the helm and the supervisor share, so
+  an edge from it to either would bring back the link it exists to avoid.
 - No crate under `crates/gui/` other than the GPUI app crates in `GPUI_CRATES` may reach GPUI (`gpui-pre`) or GPUI Kit
   (`gpui-component`, `gpui-base`). The framework-free crates (grid model, input mapping, escape table, store and draft
   logic) stay testable without a window, and Kit stays behind the app crate's component layer.
@@ -20,6 +25,9 @@ following normal and build dependencies transitively (dev-dependencies do not co
   silently stops.
   Only manifests are read: a crate-level `#![allow(clippy::unwrap_used)]` in source would still switch the rule off,
   and the review gate covers that.
+
+The crates those rules name (`HELM`, `SUPERVISOR`, `COMMON`) must stay workspace members: a rename or removal is reported
+rather than letting the rules stop applying unnoticed.
 
 `scripts/test-check-crate-layering.py` covers the rules with fixture metadata and manifests. Runs from any directory.
 """
@@ -42,13 +50,24 @@ GPUI_CRATES = {
 # Crates outside crates/gui/ that R-PYF94 holds to the same no-unwrap rule: the
 # desktop binary, whose process runs the GPUI app, and the helm client, which GUI code calls from platform callbacks.
 ALSO_DENY_UNWRAP = ("farhelm-desktop", "farhelm-helm-client")
-HELM_CRATES = {"farhelm-helm", "farhelm-supervisor"}
+# The crates outside crates/gui/ that the layering rules name: the helm and the supervisor, which GUI crates may not
+# reach and which may not reach each other (R-8F135), and the crate they share, which reaches no workspace crate
+# (R-MVW53).
+HELM = "farhelm-helm"
+SUPERVISOR = "farhelm-supervisor"
+COMMON = "farhelm-common"
+HELM_CRATES = {HELM, SUPERVISOR}
 FRAMEWORK_CRATES = {"gpui-pre", "gpui-component", "gpui-base"}
 DENIED_LINTS = ("unwrap_used", "expect_used")
 
 
 def violations(metadata: dict, gui_dir: pathlib.Path) -> list[str]:
-    """Every dependency violation in parsed `cargo metadata` output, as a sentence naming the offending chain."""
+    """Every dependency violation in parsed `cargo metadata` output, as a sentence naming the offending chain.
+
+    A rule for a named crate outside crates/gui/ applies only while that crate is a workspace member, so the fixtures
+    of one rule need not spell out the others' crates; `missing_named_crates` is what keeps the real workspace from
+    dropping one unnoticed.
+    """
     packages = {p["id"]: p for p in metadata["packages"]}
     edges = {
         node["id"]: [
@@ -68,6 +87,22 @@ def violations(metadata: dict, gui_dir: pathlib.Path) -> list[str]:
             elif target in FRAMEWORK_CRATES and name not in GPUI_CRATES:
                 problems.append(
                     f"{name} reaches {target} ({route}); only the GPUI app crates may depend on GPUI or GPUI Kit"
+                )
+    members = {packages[m]["name"]: m for m in metadata["workspace_members"]}
+    for source, target in ((HELM, SUPERVISOR), (SUPERVISOR, HELM)):
+        if source in members:
+            chain = reachable(members[source], edges, packages).get(target)
+            if chain:
+                problems.append(
+                    f"{source} reaches {target} ({' -> '.join(chain)}); the helm and the supervisor meet over the "
+                    "wire, and code both need lives in farhelm-proto or farhelm-common"
+                )
+    if COMMON in members:
+        for target, chain in reachable(members[COMMON], edges, packages).items():
+            if target in members:
+                problems.append(
+                    f"{COMMON} reaches {target} ({' -> '.join(chain)}); the shared crate depends on no other "
+                    "workspace crate"
                 )
     return problems
 
@@ -110,6 +145,21 @@ def level(setting) -> str | None:
     return setting.get("level") if isinstance(setting, dict) else setting
 
 
+def missing_named_crates(metadata: dict) -> list[str]:
+    """The crates the layering rules name that are not workspace members, each as a problem sentence.
+
+    `violations` skips a rule whose crate is absent so fixtures stay small; on the real workspace an absent crate means
+    a rename or removal the constants did not follow, and the rule would silently stop applying.
+    """
+    packages = {p["id"]: p for p in metadata["packages"]}
+    names = {packages[m]["name"] for m in metadata["workspace_members"]}
+    return [
+        f"{name} is not a workspace member; update the layering rules' crate names"
+        for name in (HELM, SUPERVISOR, COMMON)
+        if name not in names
+    ]
+
+
 def gui_members(metadata: dict, packages: dict, gui_dir: pathlib.Path) -> list[str]:
     """Workspace members whose manifest lives under `gui_dir`, sorted by package name."""
     members = [
@@ -147,7 +197,11 @@ def main() -> int:
     metadata = json.loads(result.stdout)
     workspace_manifest = tomllib.loads((repo / "Cargo.toml").read_text())
     gui_dir = repo / "crates/gui"
-    problems = violations(metadata, gui_dir) + lint_violations(metadata, gui_dir, workspace_manifest)
+    problems = (
+        missing_named_crates(metadata)
+        + violations(metadata, gui_dir)
+        + lint_violations(metadata, gui_dir, workspace_manifest)
+    )
     for problem in problems:
         print(f"check-crate-layering: {problem}", file=sys.stderr)
     print(f"check-crate-layering: {len(problems)} violations")

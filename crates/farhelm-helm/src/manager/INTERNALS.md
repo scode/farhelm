@@ -188,7 +188,7 @@ enforced_by: test:crates/farhelm-helm/src/hosts.rs::removing_a_host_forgets_it_a
 
 ### R-QG53M: No hand-start remedy for the local host
 
-`farhelm_supervisor::service::connect` names the socket and no remedy.
+`farhelm_common::supervisor_socket::connect` names the socket and no remedy.
 
 Why: the desktop app starts that supervisor when it opens, so a hand-start command would be the wrong fix there.
 

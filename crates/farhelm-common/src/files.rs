@@ -26,23 +26,23 @@
 //! directory-entry update on some filesystems/mount options, silently
 //! reverting the destination to its pre-rename content (or absence) after
 //! reboot. This tier exists for the launch
-//! shim's exec-failure sentinel (`launch/<id>.status`, `crate::launch`
+//! shim's exec-failure sentinel (`launch/<id>.status`, `farhelm_supervisor::launch`
 //! module). Losing it flips a session's later classification from
 //! **error** to **exited** — the difference between "your invocation is
 //! broken" and "your agent ran and finished" (PLAN_M3.md item 3) — so it
 //! must survive not just a supervisor crash but a full host reboot with
 //! the same fidelity SQLite gives the rest of the session's metadata.
 //! The desktop app's record of the supervisor it started
-//! (`crate::managed_supervisor`) uses this tier too: a record lost to a
+//! (`farhelm_supervisor::managed_supervisor`) uses this tier too: a record lost to a
 //! crash would leave the app treating its own supervisor as foreign.
-//! The repository cache selector (`crate::repo_cache`) uses it so retiring
+//! The repository cache selector (`farhelm_supervisor::repo_cache`) uses it so retiring
 //! the previous directory cannot leave a crash-reverted selector pointing
 //! at that retired directory.
 //!
 //! **Best-effort atomic** ([`overwrite_private_file_sync`]). Write a fresh 0600
 //! temp file, `fsync` it, `rename` it over the destination; no fsync of
 //! the parent directory. One file class: the Running record
-//! (`crate::app_bundle::publish_running_record`). Losing a
+//! (`farhelm_supervisor::app_bundle::publish_running_record`). Losing a
 //! Running-record update to a power loss is acceptable: the supervisor
 //! that wrote it died with the machine, and the next one to serve rewrites
 //! it before any session can reach it. "Losable, never torn": the
@@ -59,11 +59,11 @@
 //! is at stake.
 //!
 //! **Atomic-publication-before-launch** ([`write_private_file`]). Per-
-//! launch spec files (`launch/<id>.json`, `crate::launch::LaunchSpec`)
+//! launch spec files (`launch/<id>.json`, `farhelm_supervisor::launch::LaunchSpec`)
 //! are their OWN tier, not a shorthand for either of the above, despite
 //! having the shortest life of anything here: PLAN_M3.md item 5 calls
 //! this out explicitly, because the shim learns the sentinel's OWN path
-//! from the spec (`crate::launch::status_path_for_spec`) — a torn or
+//! from the spec (`farhelm_supervisor::launch::status_path_for_spec`) — a torn or
 //! missing spec is not "regenerate and move on" the way a lost Running
 //! record is, it silently converts a would-be **error** classification
 //! into a plain, wrong **exited**. No fsync at all (a supervisor crash
@@ -161,7 +161,7 @@
 //! naming convention — `.<destination-file-name>.tmp-<uuid>` — so a
 //! single backstop-sweep pattern ([`is_staged_temp_name`]) covers every
 //! tier: `service.rs`'s narrowed launch-dir sweep and its
-//! Running-record temp sweep both key off it. `crate::attachments`
+//! Running-record temp sweep both key off it. `farhelm_supervisor::attachments`
 //! deliberately does NOT: its directories hold
 //! user-chosen filenames, so it separates staging from publication
 //! positionally instead (see [`StagedStream::create`]) and sweeps a
@@ -495,7 +495,7 @@ pub fn write_private_file_sync(path: &Path, bytes: &[u8], seam: &dyn FaultSeam) 
 /// zero-sized type, not a `dyn FaultSeam`, crosses the thread boundary
 /// (see [`FaultSeam`]'s own docs on why it need not be `Send + Sync`).
 /// The best-effort tier has no async twin: its one writer, the Running
-/// record (`crate::app_bundle`), wraps it in `spawn_blocking` itself.
+/// record (`farhelm_supervisor::app_bundle`), wraps it in `spawn_blocking` itself.
 pub async fn write_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let path = path.to_path_buf();
     let bytes = bytes.to_vec();
@@ -532,9 +532,9 @@ pub async fn write_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// it. `abandon` and failing writes report cleanup failures. `Drop` and
 /// cleanup after a successful link are best-effort: neither can turn a
 /// completed publication into a refusal. The staging-directory sweep
-/// (`crate::attachments::sweep_staging`) is the backstop for debris and for
+/// (`farhelm_supervisor::attachments::sweep_staging`) is the backstop for debris and for
 /// the case no in-process cleanup can cover at all,
-/// a hard crash (`crate::attachments::reconcile_at_startup`). What never
+/// a hard crash (`farhelm_supervisor::attachments::reconcile_at_startup`). What never
 /// varies is the other half: nothing partial is ever published.
 pub struct StagedStream {
     /// `None` once the stream has been finished (published or abandoned)

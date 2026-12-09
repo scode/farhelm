@@ -191,7 +191,7 @@ shell): the injection follows `host_child_env` in `ChildSpec.env` and precedes t
 shim. No protocol or terminal-host change is needed for it.
 
 enforced_by:
-test:crates/farhelm-supervisor/src/github_token.rs::each_injection_reads_the_current_file_and_preserves_unmanaged_environment,
+test:crates/farhelm-common/src/github_token.rs::each_injection_reads_the_current_file_and_preserves_unmanaged_environment,
 test:crates/farhelm/tests/e2e/host_creates.rs::managed_github_token_is_fresh_for_agents_tabs_and_restart,
 test:crates/farhelm/tests/e2e/github_checkouts.rs::a_host_checkout_clone_receives_the_managed_github_token
 

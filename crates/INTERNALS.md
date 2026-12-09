@@ -10,6 +10,8 @@ The crate map, one line each (`scripts/spec-for --map` prints the full module tr
 - `crates/farhelm-desktop`: the desktop app's process (R-9ET1B, R-PYF94).
 - `crates/farhelm-helm`: the host registry (the helm's record of registered hosts and their SSH destinations), SSH
   transport, aggregation and the HTTP API.
+- `crates/farhelm-common`: the local-machine plumbing the helm and the supervisor share without linking each other
+  (R-8F135).
 - `crates/farhelm-helm-client`: the GUI's network I/O and its one async runtime.
 - `crates/farhelm-proto`: wire types and protocol version shared by both ends and by tests, plus the few HTTP tokens the
   GUI branches on and the bodies of HTTP routes it calls outside the UI channel.
@@ -34,7 +36,7 @@ The crate map, one line each (`scripts/spec-for --map` prints the full module tr
 - R-PYF94: The desktop binary (helm embedding, bootstrap, menus, quit) stays outside `crates/gui/`; it and the helm
   client deny `unwrap_used` and `expect_used` like the GUI crates.
 - R-8F135: The helm and the supervisor talk to each other only over the wire, through the proto crate's types, even
-  in-process, and neither crate links the other as a library outside tests (known gap in detail).
+  in-process, and neither crate links the other as a library outside tests.
 - R-3P6FJ: The terminal host crate depends on no other Farhelm crate.
 - R-K4WGF: Which build is newer is always decided by the helm's SemVer precedence, `farhelm_helm::build_is_newer`.
 - R-M19G2: No dependency comes from a git source.
@@ -103,12 +105,15 @@ The proto crate is their seam: it keeps the helm and the supervisor honestly dec
 well as the running programs: neither crate depends on the other, and code both sides need lives in a crate both build
 on (the proto crate, or a shared crate of its own), not inside the supervisor. The one allowed link is a test-only one:
 the helm may list the supervisor as a dev-dependency for tests that run the supervisor's own runtime in-process (a real
-supervisor serving a connection, real terminal hosts), since those tests have nothing to share but the runtime itself.
+supervisor serving a connection, real terminal hosts), since those tests have nothing to share but the runtime itself,
+and for tests that pin names the supervisor owns against the helm's own text (the session markers the supervisor unit
+strips).
 
-Known gap: `crates/farhelm-helm/Cargo.toml` depends on `farhelm-supervisor` for shared helpers (database durability
-settings, agent-kind constants, the local socket connector, the store's schema version).
+The shared crate is `crates/farhelm-common`, which depends on no other Farhelm crate (R-MVW53).
 
-enforced_by: review
+enforced_by: check:scripts/check-crate-layering.py,
+test:scripts/test-check-crate-layering.py::test_the_helm_reaching_the_supervisor_fails_even_transitively,
+test:scripts/test-check-crate-layering.py::test_the_supervisor_reaching_the_helm_fails, review
 
 ### R-3P6FJ: The terminal host stands alone
 

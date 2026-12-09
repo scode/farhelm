@@ -1,8 +1,10 @@
 """Fixtures for check-crate-layering.py: synthetic `cargo metadata` graphs and manifests, no cargo run.
 
-The layering rules keep GUI code from calling helm internals and keep GPUI and GPUI Kit inside the app crate; the lint
-rule keeps every GUI crate from unwrapping. These cases make sure each forbidden shape fails with the rule that names
-it, and that the shapes the rules allow (dev-dependencies, the app crate's own GPUI and Kit use) pass.
+The layering rules keep GUI code from calling helm internals, keep the helm and the supervisor from linking each other
+(R-8F135) and the crate they share from linking either (R-MVW53), and keep GPUI and GPUI Kit inside the app crate; the
+lint rule keeps every GUI crate from unwrapping. These cases make sure each forbidden shape fails with the rule that
+names it, that the shapes the rules allow (dev-dependencies, the app crate's own GPUI and Kit use) pass, and that a
+named crate leaving the workspace is reported.
 """
 import importlib.util
 import pathlib
@@ -72,16 +74,93 @@ class CrateLayeringTest(unittest.TestCase):
         self.assertEqual(len(problems), 1)
         self.assertIn("reaches gpui-component", problems[0])
 
-    def test_gpui_app_crate_may_use_gpui_and_kit_and_crates_outside_gui_are_unchecked(self):
-        """farhelm-gui depends on GPUI and Kit by design, and the helm itself is outside the rules' scope."""
+    def test_gpui_app_crate_may_use_gpui_and_kit_and_the_gui_rules_skip_crates_outside_gui(self):
+        """farhelm-gui depends on GPUI and Kit by design, and the GUI rules do not look at crates outside crates/gui/."""
         meta = metadata(
-            {"farhelm-gui": ROOT / "crates/gui/farhelm-gui", "farhelm-helm": ROOT / "crates/farhelm-helm"},
+            {"farhelm-gui": ROOT / "crates/gui/farhelm-gui", "farhelm-desktop": ROOT / "crates/farhelm-desktop"},
             {
                 "farhelm-gui": [("gpui-pre", None), ("gpui-component", None), ("gpui-base", None)],
-                "farhelm-helm": [("farhelm-supervisor", None)],
+                "farhelm-desktop": [("farhelm-helm", None), ("gpui-pre", None)],
             },
         )
         self.assertEqual(checker.violations(meta, ROOT / "crates/gui"), [])
+
+
+class HelmSupervisorLayeringTest(unittest.TestCase):
+    """R-8F135: the helm never links the supervisor outside tests, and the crate they share links neither."""
+
+    MEMBERS = {
+        "farhelm-helm": ROOT / "crates/farhelm-helm",
+        "farhelm-supervisor": ROOT / "crates/farhelm-supervisor",
+        "farhelm-common": ROOT / "crates/farhelm-common",
+        "farhelm-proto": ROOT / "crates/farhelm-proto",
+        "farhelm-teststate": ROOT / "crates/farhelm-teststate",
+        "terminal-host": ROOT / "crates/terminal-host",
+    }
+
+    def test_the_helm_reaching_the_supervisor_fails_even_transitively(self):
+        """A normal or build edge from the helm to the supervisor, direct or through another crate, is a violation.
+
+        Why: the helm once linked the supervisor for a handful of helpers, which let helm code call supervisor
+        internals in-process. The check is what keeps that from coming back unnoticed.
+        """
+        for deps in (
+            {"farhelm-helm": [("farhelm-supervisor", None)]},
+            {"farhelm-helm": [("shim", "build")], "shim": [("farhelm-supervisor", None)]},
+        ):
+            problems = checker.violations(metadata(self.MEMBERS, deps), ROOT / "crates/gui")
+            self.assertEqual(len(problems), 1, problems)
+            self.assertIn("farhelm-helm reaches farhelm-supervisor", problems[0])
+            self.assertIn("meet over the wire", problems[0])
+
+    def test_the_supervisor_reaching_the_helm_fails(self):
+        """R-8F135 forbids the link in both directions, so a supervisor edge to the helm is refused too."""
+        problems = checker.violations(
+            metadata(self.MEMBERS, {"farhelm-supervisor": [("farhelm-helm", None)]}), ROOT / "crates/gui"
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("farhelm-supervisor reaches farhelm-helm", problems[0])
+
+    def test_the_real_shape_passes(self):
+        """The helm on proto and the shared crate, the supervisor on both too, and the helm's tests on the supervisor.
+
+        A dev-dependency is how the helm's tests run a real supervisor in-process, which R-8F135 allows.
+        """
+        deps = {
+            "farhelm-helm": [("farhelm-proto", None), ("farhelm-common", None), ("farhelm-supervisor", "dev")],
+            "farhelm-supervisor": [("farhelm-proto", None), ("farhelm-common", None)],
+            "farhelm-common": [("rusqlite", None), ("farhelm-teststate", "dev")],
+            "farhelm-teststate": [("terminal-host", None)],
+        }
+        self.assertEqual(checker.violations(metadata(self.MEMBERS, deps), ROOT / "crates/gui"), [])
+
+    def test_the_shared_crate_reaching_another_member_fails(self):
+        """farhelm-common may use registry crates but no workspace member, so it can never carry a link back."""
+        problems = checker.violations(
+            metadata(self.MEMBERS, {"farhelm-common": [("farhelm-proto", None)]}), ROOT / "crates/gui"
+        )
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("farhelm-common reaches farhelm-proto", problems[0])
+
+    def test_the_shared_crate_reaching_a_member_through_a_registry_crate_fails(self):
+        """A transitive edge counts: common -> shim -> proto names the whole chain."""
+        deps = {"farhelm-common": [("shim", None)], "shim": [("farhelm-proto", "build")]}
+        problems = checker.violations(metadata(self.MEMBERS, deps), ROOT / "crates/gui")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("farhelm-common reaches farhelm-proto (farhelm-common -> shim -> farhelm-proto)", problems[0])
+
+    def test_a_named_crate_leaving_the_workspace_is_reported(self):
+        """The rules skip absent crates for small fixtures, so the real check reports a missing name instead.
+
+        Why: renaming the shared crate or the helm without updating the constants would otherwise switch R-8F135's and
+        R-MVW53's checks off with the check still passing.
+        """
+        members = {name: path for name, path in self.MEMBERS.items() if name != "farhelm-common"}
+        self.assertEqual(
+            checker.missing_named_crates(metadata(members, {})),
+            ["farhelm-common is not a workspace member; update the layering rules' crate names"],
+        )
+        self.assertEqual(checker.missing_named_crates(metadata(self.MEMBERS, {})), [])
 
 
 class GuiLintTableTest(unittest.TestCase):

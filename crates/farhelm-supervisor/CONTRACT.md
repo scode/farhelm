@@ -1,17 +1,12 @@
 +++
 summary = "Per-host session authority: owns sessions' terminals (in terminal hosts), their metadata (SQLite) and their agents' integration; no UI, no knowledge of other hosts."
-depends = ["crates/farhelm-proto","crates/farhelm-terminal-emulator","crates/terminal-host"]
+depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-terminal-emulator","crates/terminal-host"]
 exports = ["crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/installation","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/store"]
 implements = ["durability-and-upgrades","security"]
 mixed = ["crates/farhelm-supervisor/asset-js-tests","crates/farhelm-supervisor/assets","crates/farhelm-supervisor/src","crates/farhelm-supervisor/src/grid_input","crates/farhelm-supervisor/src/grid_output","crates/farhelm-supervisor/tests/fixtures/host-tag/v1","crates/farhelm-supervisor/tests/fixtures/screens/antigravity/1.5.13","crates/farhelm-supervisor/tests/fixtures/screens/claude/2.1.285","crates/farhelm-supervisor/tests/fixtures/screens/claude/2.1.296","crates/farhelm-supervisor/tests/fixtures/screens/claude/2.1.319","crates/farhelm-supervisor/tests/fixtures/screens/codex/0.159.0","crates/farhelm-supervisor/tests/fixtures/screens/codex/0.166.0","crates/farhelm-supervisor/tests/fixtures/screens/muse/1.4.10-R6427.1","crates/farhelm-supervisor/tests/fixtures/screens/muse/1.4.14","crates/farhelm-supervisor/tests/fixtures/status-lines/claude/2.1.300-2026-10-15","crates/farhelm-supervisor/tests/fixtures/status-lines/cursor/2026.10.14-0f9edde-2026-10-15","crates/farhelm-supervisor/tests/fixtures/status-lines/grok/1.0.52-2026-10-15","crates/farhelm-supervisor/tests/fixtures/status-lines/muse/1.4.7-2026-10-15"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/bounded_command.rs"
-tag = "permanent"
-reason = "stays in crates/farhelm-supervisor/src"
-
-[[owns]]
-path = "crates/farhelm-supervisor/src/files.rs"
 tag = "permanent"
 reason = "stays in crates/farhelm-supervisor/src"
 
@@ -44,7 +39,7 @@ socket has mode 0600 and the directory it lives in has mode 0700.
 
 Why: reaching the socket means running commands as the user.
 
-enforced_by: test:crates/farhelm-supervisor/src/lib.rs::private_dir_is_created_0700_and_repaired_to_it, review
+enforced_by: test:crates/farhelm-common/src/lib.rs::private_dir_is_created_0700_and_repaired_to_it, review
 
 ### R-XDD1K: Post-bind startup work survives a kill
 

@@ -5,7 +5,7 @@
 //! either may contain a token. An incompatible document is refused intact.
 
 use crate::tensorlake::recipes::ResolvedEndpoint;
-use farhelm_supervisor::recipe_credentials::{
+use farhelm_common::recipe_credentials::{
     CODEX_ENDPOINT_TOKEN_ENV, CodexEndpoint, RecipeCredentials,
 };
 use serde_json::{Map, Value};

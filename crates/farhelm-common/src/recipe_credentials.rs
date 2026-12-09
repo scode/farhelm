@@ -1,5 +1,9 @@
 //! Read endpoint metadata and child environment entries from one private snapshot per spawn.
 //! Only the metadata can take part in composing a saved launch specification.
+//!
+//! The helm uses this module for the file's name and format when it delivers the file; [`RecipeCredentials::read`] and
+//! [`RecipeCredentials::inject`] serve the supervisor's spawn path, and the helm must not use them to read credentials
+//! back (R-27A42).
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -44,7 +48,7 @@ impl RecipeCredentials {
     /// Read one snapshot of the installed credentials for a spawn. A missing
     /// file leaves unmanaged hosts alone. Other failures carry fixed text
     /// because a parser error can quote private data.
-    pub(crate) async fn read(path: &Path) -> anyhow::Result<Self> {
+    pub async fn read(path: &Path) -> anyhow::Result<Self> {
         let opened = tokio::fs::OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
@@ -102,7 +106,7 @@ impl RecipeCredentials {
 
     /// Replace only entries that the recipe manages and leave the rest of
     /// the child's composed environment intact.
-    pub(crate) fn inject(self, env: &mut Vec<(OsString, OsString)>) {
+    pub fn inject(self, env: &mut Vec<(OsString, OsString)>) {
         if self.env.is_empty() {
             return;
         }

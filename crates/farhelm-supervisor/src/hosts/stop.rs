@@ -86,8 +86,9 @@ use super::process::{HostProcess, Termination, terminate_verified};
 
 /// How long the whole command takes at most, from the call to the exit
 /// status: [`STOP_BUDGET`] for finding and stopping the hosts, then at most
-/// [`REPORT_WAIT`] for the report on stderr.
-pub const COMMAND_BUDGET: Duration = Duration::from_secs(30);
+/// [`REPORT_WAIT`] for the report on stderr. Defined in `farhelm-common`
+/// because the helm sizes its uninstall step's timeout from it.
+pub use farhelm_common::terminal_hosts::STOP_COMMAND_BUDGET as COMMAND_BUDGET;
 
 /// How long the command waits for its report to be written to stderr
 /// before it exits anyway (a stderr whose reader stopped reading).

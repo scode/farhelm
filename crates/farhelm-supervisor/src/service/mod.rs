@@ -137,5 +137,9 @@ pub use core::{
 };
 pub use core::{
     DEFAULT_SESSION_PATH, HOST_CHECKPOINT_BUDGET, ORPHAN_RECLAIM_BUDGET, SESSION_START_PATH_ENV,
-    SHUTDOWN_OUTPUT_BUDGET, STATE_DIR_CLAIM_WAIT, SupervisorStartup, connect, run,
+    SHUTDOWN_OUTPUT_BUDGET, STATE_DIR_CLAIM_WAIT, SupervisorStartup, run,
 };
+/// The dial to a running supervisor's socket, defined in `farhelm-common`
+/// because the helm dials its own machine's supervisor without linking this
+/// crate; re-exported here so `internal stdio` keeps its spelling.
+pub use farhelm_common::supervisor_socket::connect;

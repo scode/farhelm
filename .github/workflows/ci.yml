@@ -475,10 +475,12 @@ jobs:
           deny_dir=$(python3 scripts/install-pinned-cargo-deny.py --output-root "$RUNNER_TEMP/cargo-deny-tools") || exit 1
           printf '%s\n' "$deny_dir" >> "$GITHUB_PATH"
       - run: cargo-deny --locked check licenses sources
-      # GUI crates never depend on the helm, and framework-free GUI crates
-      # never on GPUI (R-C3KTG, R-Q6PFX). Like cargo-deny it
-      # only reads `cargo metadata`, so it shares this compile-free job.
-      - name: Check the GUI crate layering
+      # GUI crates never depend on the helm, framework-free GUI crates never
+      # on GPUI (R-C3KTG, R-Q6PFX), the helm and the supervisor never link
+      # each other outside tests (R-8F135), and the crate they share links no
+      # workspace crate (R-MVW53). Like cargo-deny it only reads
+      # `cargo metadata`, so it shares this compile-free job.
+      - name: Check the crate layering
         run: |
           python3 -B scripts/test-check-crate-layering.py
           python3 -B scripts/check-crate-layering.py

@@ -14,10 +14,9 @@ use std::io;
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 
-/// The socket directory's name inside the state directory. The test-state
-/// sweep (`farhelm-teststate`) looks for directories of this name to end the
-/// hosts a test run leaves behind; a test pins that the two agree.
-pub const HOSTS_DIR_NAME: &str = "hosts";
+/// The socket directory's name inside the state directory, defined in
+/// `farhelm-common` because the helm's uninstall step names it too.
+pub use farhelm_common::terminal_hosts::HOSTS_DIR_NAME;
 
 /// The socket directory of `state_dir`, whether or not it exists.
 pub fn hosts_dir(state_dir: &Path) -> PathBuf {

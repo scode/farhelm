@@ -133,7 +133,7 @@ fi
 # database and host list, its own settings and window files, and the local
 # supervisor it starts (socket, terminal hosts, session database). The
 # installed app uses the default one, `$XDG_STATE_HOME/farhelm` or
-# `~/.local/state/farhelm` (`farhelm_supervisor::default_state_dir`, whose
+# `~/.local/state/farhelm` (`farhelm_common::default_state_dir`, whose
 # rule this repeats: an XDG_STATE_HOME that is empty or relative is ignored).
 #
 # A devbuild uses a fixed directory of its own beside it, `farhelm-devbuild`,

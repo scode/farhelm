@@ -88,9 +88,33 @@ open = ["SHARED/release-site.md","website","app-updates","feedback-announcements
 content = ["get\\.farhelm\\.io","farhelm\\.io/(api|whats-new|latest|advisories|announcements)"]
 
 [[trigger]]
+name = "shared-supervisor-plumbing"
+question = "Does this change behavior a supervisor rule governs through the crate the helm and the supervisor share: the state directory's mode and the socket in it, the credential and token files read at each spawn, or the private files the launch path writes?"
+paths = ["crates/farhelm-common/src/lib.rs","crates/farhelm-common/src/supervisor_socket.rs","crates/farhelm-common/src/recipe_credentials.rs","crates/farhelm-common/src/github_token.rs","crates/farhelm-common/src/files.rs"]
+open = ["crates/farhelm-supervisor","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/launch/INTERNALS.md"]
+
+[[trigger]]
+name = "helm-dials-supervisor"
+question = "Does this change how the helm dials a supervisor on its own machine, or what it reports when nothing answers there?"
+paths = ["crates/farhelm-common/src/supervisor_socket.rs"]
+open = ["crates/farhelm-helm/src/manager/INTERNALS.md"]
+
+[[trigger]]
+name = "codex-endpoint-snapshot"
+question = "Does this change how a Codex API endpoint and its bearer reach a spawned agent from the credentials snapshot?"
+paths = ["crates/farhelm-common/src/recipe_credentials.rs"]
+open = ["harness-codex"]
+
+[[trigger]]
+name = "shared-terminal-host-names"
+question = "Does this change where terminal hosts live under the state directory, or how long a stop waits for one, as the supervisor's host rules and the helm's provisioning both rely on?"
+paths = ["crates/farhelm-common/src/terminal_hosts.rs"]
+open = ["crates/farhelm-supervisor/src/hosts"]
+
+[[trigger]]
 name = "persisted-state"
 question = "Does this change what survives a restart, or what an older or newer build reads back: a schema, a file format, a state-directory layout, or the meaning of stored data (a changed default counts)?"
-paths = ["crates/farhelm-helm/src/store.rs","crates/farhelm-helm/src/store/**","crates/farhelm-helm/src/preferences.rs","crates/farhelm-helm/src/ensure.rs","crates/farhelm-helm/src/templates.rs","crates/farhelm-helm/src/custom_agents.rs","crates/farhelm-helm/src/ntfy.rs","crates/farhelm-helm/src/environment/recipes.rs","crates/farhelm-helm/src/tensorlake/recipes.rs","crates/farhelm-helm/tests/fixtures/helm-v26.sql","crates/farhelm/tests/fixtures/helm-v26.db","crates/farhelm-proto/src/session_launch.rs","crates/farhelm-proto/src/ntfy.rs","crates/farhelm-proto/src/recipes.rs","crates/farhelm-proto/src/custom_agents.rs","crates/farhelm-supervisor/src/store.rs","crates/farhelm-supervisor/src/db.rs","crates/farhelm-supervisor/src/files.rs","crates/farhelm-supervisor/src/working_copies.rs","crates/farhelm-supervisor/src/spare_checkouts.rs","crates/farhelm-supervisor/src/checkout_trash.rs","crates/farhelm-supervisor/tests/fixtures/supervisor-v*.sql","crates/farhelm-supervisor/src/launch.rs","crates/farhelm-supervisor/src/service/launch_artifacts.rs","crates/farhelm-supervisor/src/managed_supervisor.rs","crates/farhelm-desktop/src/state.rs","crates/farhelm-desktop/src/window_state.rs"]
+paths = ["crates/farhelm-helm/src/store.rs","crates/farhelm-helm/src/store/**","crates/farhelm-helm/src/preferences.rs","crates/farhelm-helm/src/ensure.rs","crates/farhelm-helm/src/templates.rs","crates/farhelm-helm/src/custom_agents.rs","crates/farhelm-helm/src/ntfy.rs","crates/farhelm-helm/src/environment/recipes.rs","crates/farhelm-helm/src/tensorlake/recipes.rs","crates/farhelm-helm/tests/fixtures/helm-v26.sql","crates/farhelm/tests/fixtures/helm-v26.db","crates/farhelm-proto/src/session_launch.rs","crates/farhelm-proto/src/ntfy.rs","crates/farhelm-proto/src/recipes.rs","crates/farhelm-proto/src/custom_agents.rs","crates/farhelm-supervisor/src/store.rs","crates/farhelm-common/src/lib.rs","crates/farhelm-common/src/db.rs","crates/farhelm-common/src/files.rs","crates/farhelm-supervisor/src/working_copies.rs","crates/farhelm-supervisor/src/spare_checkouts.rs","crates/farhelm-supervisor/src/checkout_trash.rs","crates/farhelm-supervisor/tests/fixtures/supervisor-v*.sql","crates/farhelm-supervisor/src/launch.rs","crates/farhelm-supervisor/src/service/launch_artifacts.rs","crates/farhelm-supervisor/src/managed_supervisor.rs","crates/farhelm-desktop/src/state.rs","crates/farhelm-desktop/src/window_state.rs"]
 open = ["crates/farhelm-helm/src/store","crates/farhelm-supervisor/src/store","durability-and-upgrades","settings-and-preferences"]
 content = ["CREATE TABLE","ALTER TABLE","DROP TABLE","PRAGMA","user_version","SCHEMA_VERSION","WINDOW_STATE_VERSION","PREPARATION_STATE_VERSION","serde\\((default|rename|alias)"]
 

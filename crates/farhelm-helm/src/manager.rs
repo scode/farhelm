@@ -14004,7 +14004,7 @@ mod tests {
     /// it again), never an offer to install. Its recorded error names no
     /// hand-start command: the desktop app starts the helm's own machine's
     /// supervisor when it opens, so `farhelm supervisor run` is the wrong fix
-    /// there, and the dial (`farhelm_supervisor::service::connect`) leaves
+    /// there, and the dial (`farhelm_common::supervisor_socket::connect`) leaves
     /// the remedy to its caller.
     ///
     /// Runs against the REAL [`SystemTransport`] and a genuinely empty
