@@ -68,7 +68,25 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Immediate
 
+- **Update Claude Guarded permission-footer reader for new spelling.** The `permission_modes` drift check (#5169) caught
+  Claude Code 2.1.332 drawing `⏵⏵ auto mode on (shift+tab to cycle)` in Guarded mode (`--permission-mode auto`), whereas
+  Farhelm's supervisor screen reader still expects `⏸ auto mode on` and reports the footer as unreadable (YOLO detection
+  is unaffected). Update the reader in `crates/farhelm-supervisor/src/agent_kind/screen_reader.rs` to recognize the new
+  spelling and capture a fresh Claude footer screen fixture so `permission_modes/claude` passes again.
+
 ## Plan follow-ups
+
+- **Refine `R-RCF9H` and `R-VRQS8` wording and citations.** Follow-up from `remove-oauth-credential-shipping` (#5218,
+  #5221): reword `R-RCF9H` in `CONTRACT/global.md` to say "agent vendor OAuth tokens" (or name the harnesses) so read
+  alone it cannot be misread as forbidding GitHub OAuth tokens (`gh auth token`); add test citations beside `review` in
+  `R-RCF9H`'s `enforced_by` for the two existing tests pinning that no login credential kind exists and that Claude
+  launch credentials carry only endpoint keys; and note in `R-VRQS8` (`CONTRACT/environments-credentials.md`) that a
+  failed helm credential lookup defers removing the old Claude subscription token until the next successful connection.
+
+- **Test schema 107 migration on the combined upgraded Claude-login host record.** Follow-up from
+  `remove-oauth-credential-shipping` (#5218, #5221): add a unit test to the schema 107 upgrade tests covering the
+  combined host delivery record most upgraded Claude-login hosts hold — both that Farhelm already cleaned up its old
+  Claude settings and that it last delivered a subscription login.
 
 - **Review the two-lane desktop channel before moving more commands.** Check how the shared queue limit, per-lane
   watchdog and operation keys interact, and verify the boundaries in `Work::lane()`. Connecting N hosts and opening
