@@ -51,8 +51,6 @@ credential and Tensorlake key editors, the recipe editor, and the leftover-sandb
   meanwhile.
 - R-0SXH8: Closing Settings waits for a credential Delete still out; a Delete that outlives the dialog finishes without
   its view, and a late reply changes no retired view state.
-- R-EDHH3: Choosing a Codex login file stages it outside the text input and Save submits it; Clear, an agent change or a
-  submission cancels a pending read, and typing wins over the read.
 - R-FJKDA: Each credential catalog read refreshes an open editor's use metadata without replacing its unsaved secret.
 
 **Farhelm's Tensorlake SSH key**
@@ -212,15 +210,6 @@ A close of the Settings dialog waits for a credential Delete that is still out. 
 window closing) finishes without its view, and its late reply touches no state of the closed view.
 
 enforced_by: test:credential_tests.rs::a_close_waits_for_a_credential_delete
-
-### R-EDHH3: A chosen Codex login file is staged
-
-A native file selection stages the Codex credential draft outside the text input (`credentials/editor.rs`). The editor
-presents the file's basename and the shared credential check's result. Save submits the staged text. Clear, an agent
-change, or a submission cancels an outstanding file read, and an edit to the paste box takes precedence over the read.
-
-enforced_by: test:credential_tests.rs::a_chosen_codex_login_is_hidden_and_saved_only_on_submit,
-test:credential_tests.rs::close_save_cannot_send_a_later_codex_file
 
 ### R-FJKDA: A catalog read refreshes an open editor without its secret
 

@@ -142,7 +142,7 @@ fn recipe_key(cx: &mut VisualTestContext, name: &str) -> (Option<Work>, Option<S
     })
 }
 
-/// A saved recipe as the catalog lists it, with a Claude Code endpoint naming a token, a Codex subscription login, a
+/// A saved recipe as the catalog lists it, with a Claude Code endpoint naming a token, a Codex endpoint without one, a
 /// GitHub token and one tunnel: a credential choice in every place the draft holds one, so a save shows whether the
 /// editor loaded and kept each of them.
 pub(super) fn with_credentials(name: &str) -> Value {
@@ -152,9 +152,9 @@ pub(super) fn with_credentials(name: &str) -> Value {
         "base": { "kind": "tensorlake_ubuntu" },
         "packages": ["git", "jq"],
         "claude": { "base_url": "http://127.0.0.1:8080", "token_credential": "work-endpoint" },
-        "codex": null,
+        "codex": { "base_url": "http://127.0.0.1:8081", "token_credential": null },
         "claude_login_credential": null,
-        "codex_login_credential": "codex-work",
+        "codex_login_credential": null,
         "github_token_credential": "ci-token",
         "tunnels": [{ "sandbox_port": 8080, "host": "127.0.0.1", "port": 8080 }],
         "snapshot": null,
@@ -437,7 +437,7 @@ fn tab_from_the_editors_fields_reaches_its_pinned_cancel_then_save(cx: &mut Test
 /// Save writes the whole recipe, so a draft that dropped or blanked a choice the user never touched would silently
 /// stop authenticating a recipe's agents and GitHub on every Edit, and an empty catalog makes every one of those
 /// choices unavailable, which must not change what is sent either. Specified, with the catalog read answering empty:
-/// Edit on a recipe with a Claude endpoint naming a token, a Codex login, a GitHub token and a tunnel, a new disk size
+/// Edit on a recipe with a Claude endpoint naming a token, a Codex endpoint, a GitHub token and a tunnel, a new disk size
 /// and Save send `PUT /api/tensorlake/recipes/<name>` with the new size and every other field as the catalog listed it,
 /// the credential names included.
 #[gpui::test]
@@ -462,9 +462,9 @@ fn edit_then_save_sends_the_recipes_credential_choices_back_unchanged(cx: &mut T
             "base": { "kind": "tensorlake_ubuntu" },
             "packages": ["git", "jq"],
             "claude": { "base_url": "http://127.0.0.1:8080", "token_credential": "work-endpoint" },
-            "codex": null,
+            "codex": { "base_url": "http://127.0.0.1:8081", "token_credential": null },
             "claude_login_credential": null,
-            "codex_login_credential": "codex-work",
+            "codex_login_credential": null,
             "github_token_credential": "ci-token",
             "tunnels": [{ "sandbox_port": 8080, "host": "127.0.0.1", "port": 8080 }],
         }))

@@ -545,14 +545,14 @@ pub(crate) fn open_saved_recipe_for_opened(
     }
 }
 
-/// Open the in-place agent login editor on a staged Credentials page.
+/// Open the in-place editor of a new API endpoint token on a staged Credentials page.
 #[cfg(test)]
-pub(crate) fn open_agent_credential_for_opened(window: &mut Window, cx: &mut App) {
+pub(crate) fn open_endpoint_credential_for_opened(window: &mut Window, cx: &mut App) {
     let credentials = layers::last_opened::<SettingsDialog>(cx)
         .and_then(|dialog| dialog.read(cx).credentials.clone())
         .expect("Settings is open at Credentials for its golden");
     credentials.update(cx, |credentials, cx| {
-        credentials.open_agent_editor_for_golden(window, cx)
+        credentials.open_endpoint_editor_for_golden(window, cx)
     });
 }
 

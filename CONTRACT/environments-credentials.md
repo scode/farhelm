@@ -14,15 +14,14 @@ auth.json, Claude's settings files) is in its harness part.
 
 **The catalog in Settings**
 
-- R-8C32M: **Credentials** (lock icon) holds named GitHub tokens, agent subscription logins and API endpoint tokens in
-  three lists showing name, recipe use and time.
+- R-8C32M: **Credentials** (lock icon) holds named GitHub tokens and API endpoint tokens in two lists showing name,
+  recipe use and time.
 - R-P2BMH: Credential names use the recipe-name grammar, are unique across all kinds, and cannot change after creation;
   nor can a saved credential's kind.
 - R-RW2E7: Editing a credential opens in place with Back, Name, a write-only secret field, Delete, Cancel and Save.
-- R-N95H3: The credential editor keeps its fields in one card and shows the session marks beside the agent login
-  choices.
-- R-C0211: Agent logins are Claude Code (a `claude setup-token` token) or Codex (an auth.json, validated only as a JSON
-  object of at most 64 KiB).
+- R-N95H3: The credential editor keeps its fields in one card.
+- R-C0211: The helm accepts agent logins over its API, though Settings does not offer them: Claude Code (a
+  `claude setup-token` token) or Codex (an auth.json, validated only as a JSON object of at most 64 KiB).
 - R-4G1V6: An empty credential replacement keeps the saved value, and Settings never returns a saved secret.
 - R-87W6Z: A failed credential save keeps the draft and shows its reason; closing Settings counts the credential draft
   as unsaved.
@@ -39,9 +38,8 @@ auth.json, Claude's settings files) is in its harness part.
 
 **Choosing credentials in a recipe**
 
-- R-4GJDX: Each agent's recipe credential choice is None, API endpoint (base URL plus optional named endpoint token) or
-  Subscription (a named login for that agent).
-- R-R7KJH: Switching a recipe agent's credential mode keeps each mode's draft but saves only the selected choice.
+- R-4GJDX: Each agent's recipe credential choice is None or API endpoint (base URL plus optional named endpoint token).
+- R-R7KJH: Switching a recipe agent's credential mode keeps the endpoint draft but saves only the selected choice.
 - R-CZ971: Recipes select credentials by name; setup, connection and replacement delivery resolve the current saved
   values.
 - R-15CW7: A recipe's GitHub block selects None or a GitHub-token name from Settings → Credentials.
@@ -97,8 +95,8 @@ auth.json, Claude's settings files) is in its harness part.
 
 ### R-8C32M: The Credentials section
 
-**Credentials**, with a lock icon, holds named GitHub tokens, agent subscription logins and API endpoint tokens in three
-lists. Each list shows the name, recipe use and saved or replaced time.
+**Credentials**, with a lock icon, holds named GitHub tokens and API endpoint tokens in two lists. Each list shows the
+name, recipe use and saved or replaced time.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::credentials_reads_its_catalog_whenever_shown_and_lists_each_entry_in_its_kinds_list,
@@ -124,14 +122,11 @@ enforced_by: review
 
 ### R-C0211: Agent logins
 
-The agent-login editor selects Claude Code or Codex. Claude accepts the token from `claude setup-token`. Codex accepts a
-pasted or selected auth.json, validated only as a JSON object of at most 64 KiB. A selected file is shown by name and
-validation status, with Clear to return to the empty paste box. Pasted text stays visible for editing.
+Settings does not create, list or edit agent logins. The helm accepts them over its API: Claude takes the token from
+`claude setup-token`, and Codex an auth.json, validated only as a JSON object of at most 64 KiB.
 
 enforced_by:
-test:crates/farhelm-helm/src/credentials_tests.rs::codex_accepts_opaque_objects_and_revision_overflow_is_safe,
-test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::a_chosen_codex_login_is_hidden_and_saved_only_on_submit,
-review
+test:crates/farhelm-helm/src/credentials_tests.rs::codex_accepts_opaque_objects_and_revision_overflow_is_safe, review
 
 ### R-4G1V6: Secrets are write-only
 
@@ -189,23 +184,21 @@ test:crates/gui/farhelm-gui/src/settings/tensorlake_tests.rs::a_save_in_either_k
 
 ### R-4GJDX: An agent's credential choice
 
-Each agent's recipe choice is one of **None | API endpoint | Subscription**. API endpoint requires a base URL and offers
-named endpoint tokens. Subscription requires a named login for that agent, taken from Credentials. Switching between the
-modes is R-R7KJH.
+Each agent's recipe choice is one of **None | API endpoint**. API endpoint requires a base URL and offers named endpoint
+tokens. Switching between the modes is R-R7KJH.
 
 enforced_by:
-test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::codex_subscription_and_endpoint_are_exclusive_named_choices,
-test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::claude_subscription_is_an_exclusive_named_choice,
-test:crates/gui/farhelm-gui/src/settings/recipe_credential_tests.rs::each_picker_offers_its_kind_and_save_sends_the_names_chosen
+test:crates/gui/farhelm-gui/src/settings/recipe_credential_tests.rs::each_picker_offers_its_kind_and_save_sends_the_names_chosen,
+test:crates/gui/farhelm-gui/src/settings/recipes/draft_tests.rs::codex_modes_keep_the_endpoint_draft_and_submit_only_the_selected_choice
 
-### R-R7KJH: Switching modes keeps each draft
+### R-R7KJH: Switching modes keeps the endpoint draft
 
-In the recipe editor, switching between None, API endpoint and Subscription retains each mode's draft (the endpoint and
-login drafts stay separate), but saving persists only the currently selected choice.
+In the recipe editor, switching between None and API endpoint retains the endpoint draft, but saving persists only the
+currently selected choice.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/settings/recipe_credential_tests.rs::switching_an_agents_mode_keeps_each_modes_draft,
-test:crates/gui/farhelm-gui/src/settings/recipes/draft_tests.rs::claude_modes_keep_drafts_and_submit_only_the_selected_credentials
+test:crates/gui/farhelm-gui/src/settings/recipe_credential_tests.rs::switching_an_agents_mode_keeps_the_endpoint_draft,
+test:crates/gui/farhelm-gui/src/settings/recipes/draft_tests.rs::claude_modes_keep_the_endpoint_draft_and_submit_only_the_selected_choice
 
 ### R-CZ971: Recipes refer to credentials by name
 

@@ -753,6 +753,15 @@ retired: R-M5WZD
   narrowing the suggestions to `gemini-4-neon`, `gemini-4-carbon` and `gemini-4-hydrogen`, dropping `gemini-4-argon` and
   `gemini-3.8-flash`, which the current `agy` no longer accepts; source: maintainer decision 2026-12-08, on the planning
   questions page of the `fix-antigravity-effort-flag` plan
+- 2026-12-08 (R-8C32M, R-N95H3, R-4GJDX, R-R7KJH, R-RK2HF, R-BEPWX, R-FWND6, R-C0211): the maintainer decided, for
+  terms-of-service reasons, that Farhelm stops storing and shipping vendor OAuth and consumer subscription credentials
+  (Claude Code's `claude setup-token` token, Codex's auth.json and the recipe Subscription mode); Settings → Credentials
+  lost its agent subscription logins list and editor, recipes lost the Subscription mode, R-BEPWX's first-run setting
+  now names the two remaining credential modes (None and API endpoint) rather than three, and the Codex login editor's
+  shared refresh token warning went with the editor, and R-C0211 kept only the helm's acceptance of agent logins until
+  their removal from the helm; source: maintainer decision 2026-12-08, planning of remove-oauth-credential-shipping
+
+retired: R-FWND6
 
 ## Agent CLI
 

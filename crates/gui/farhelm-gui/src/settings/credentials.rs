@@ -1,6 +1,7 @@
-//! Settings → Credentials: the helm's catalog of named secrets (GitHub tokens, agent subscription logins and API
-//! endpoint tokens) in three lists, each credential edited in place with a write-only secret, and the Tensorlake API key
-//! form above them.
+//! Settings → Credentials: the helm's catalog of named secrets (GitHub tokens and API endpoint tokens) in two lists,
+//! each credential edited in place with a write-only secret, and the Tensorlake API key form above them.
+//!
+//! Agent subscription logins are not offered here (R-8C32M, R-C0211), so the catalog holds only the two token kinds.
 //!
 //! `CONTRACT/environments-credentials.md` (the Credentials section) and R-52Y2H (the credential catalog stores values
 //! unencrypted); `crates/farhelm-helm/src/credentials/CONTRACT.md`. Ported from the old app's `CredentialsSettings` and
@@ -42,8 +43,8 @@ mod editor;
 
 use farhelm_helm_client::{ApiPath, Method, PathError};
 use farhelm_proto::credentials::{
-    CODEX_LOGIN_CAP, CreateCredential, Credential, CredentialKind, DeliveryFailure, SaveCredential,
-    SavedCredential, check_secret,
+    CreateCredential, Credential, CredentialKind, DeliveryFailure, SaveCredential, SavedCredential,
+    check_secret,
 };
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Context, Div, ElementId, Entity,
@@ -176,41 +177,42 @@ fn malformed(
     check_secret(kind, secret).err()
 }
 
-// ---- The three lists ----------------------------------------------------------------------------------------------
+// ---- The two lists ------------------------------------------------------------------------------------------------
 
-/// One of the overview's three lists, by its place in [`LISTS`]. Agent logins hold both agents' kinds behind one Add.
+/// One of the overview's two lists, by its place in [`LISTS`]. Each list holds one credential kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Group(usize);
 
-/// What one list says and is found by, and the kind a credential its Add makes starts as.
+/// What one list says and is found by, and the kind of credential its Add makes.
 struct List {
     heading: &'static str,
     add: &'static str,
     /// The Add button's element id, which tests and the test bridge find it by, and the prefix of the list's own ids.
     add_id: &'static str,
-    /// Claude Code for an agent login, which the editor lets the user switch to Codex.
-    new_kind: CredentialKind,
+    /// The one kind the list shows and its Add creates; `Group::of` maps a credential back to its list by it.
+    kind: CredentialKind,
+    /// The editor's name for one of the list's credentials ("GitHub token: work") and its title for a new one.
+    label: &'static str,
+    new_title: &'static str,
 }
 
 /// The lists, in the old overview's order.
-const LISTS: [List; 3] = [
+const LISTS: [List; 2] = [
     List {
         heading: "GitHub tokens",
         add: "Add GitHub token",
         add_id: "credentials-add-github",
-        new_kind: CredentialKind::GithubToken,
-    },
-    List {
-        heading: "Agent subscription logins",
-        add: "Add agent login",
-        add_id: "credentials-add-agent-login",
-        new_kind: CredentialKind::ClaudeLogin,
+        kind: CredentialKind::GithubToken,
+        label: "GitHub token",
+        new_title: "New GitHub token",
     },
     List {
         heading: "API endpoint tokens",
         add: "Add endpoint token",
         add_id: "credentials-add-endpoint",
-        new_kind: CredentialKind::EndpointToken,
+        kind: CredentialKind::EndpointToken,
+        label: "Endpoint token",
+        new_title: "New endpoint token",
     },
 ];
 
@@ -230,15 +232,16 @@ pub(super) const STORAGE_HELP: &str = "Farhelm stores these, including the Tenso
                                       can read them. Farhelm never shows a saved value again.";
 
 impl Group {
-    /// The agent logins' list, the one with an agent choice.
-    const AGENT_LOGINS: Group = Group(1);
+    /// The API endpoint tokens' list.
+    const ENDPOINT_TOKENS: Group = Group(1);
 
-    /// The list a credential of `kind` is in.
-    fn of(kind: CredentialKind) -> Group {
+    /// The list a credential of `kind` is in. The helm's catalog may still answer with a retired agent login kind until
+    /// the helm stops knowing them; such a row has no list and is not shown.
+    fn of(kind: CredentialKind) -> Option<Group> {
         match kind {
-            CredentialKind::GithubToken => Group(0),
-            CredentialKind::ClaudeLogin | CredentialKind::CodexLogin => Group::AGENT_LOGINS,
-            CredentialKind::EndpointToken => Group(2),
+            CredentialKind::GithubToken => Some(Group(0)),
+            CredentialKind::EndpointToken => Some(Group::ENDPOINT_TOKENS),
+            CredentialKind::ClaudeLogin | CredentialKind::CodexLogin => None,
         }
     }
 
@@ -267,7 +270,7 @@ pub(super) struct Credentials {
     delivery_generation: u64,
     key: Entity<TensorlakeKey>,
     /// Each list's Add button, by list, where focus goes when an editor closes.
-    add: [FocusHandle; 3],
+    add: [FocusHandle; 2],
     window: AnyWindowHandle,
 }
 
@@ -286,7 +289,7 @@ impl Credentials {
             undelivered: Vec::new(),
             delivery_generation: 0,
             key,
-            add: [(); 3].map(|_| cx.focus_handle().tab_stop(true)),
+            add: [(); 2].map(|_| cx.focus_handle().tab_stop(true)),
             window: window.window_handle(),
         };
         credentials.read(cx);
@@ -326,14 +329,14 @@ impl Credentials {
         }
     }
 
-    /// Start the agent login editor for its golden, with the agent choices visible from the first frame.
+    /// Start a new API endpoint token's editor for its golden.
     #[cfg(test)]
-    pub(super) fn open_agent_editor_for_golden(
+    pub(super) fn open_endpoint_editor_for_golden(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_editor(Group::AGENT_LOGINS, None, window, cx);
+        self.open_editor(Group::ENDPOINT_TOKENS, None, window, cx);
     }
 
     /// The overview's copy of the Tensorlake key has a separate draft over the same account.
@@ -376,7 +379,7 @@ impl Credentials {
         );
     }
 
-    /// Open an editor in place of the overview, for `existing` or a new credential of `group`'s first kind, with focus
+    /// Open an editor in place of the overview, for `existing` or a new credential of `group`'s kind, with focus
     /// on its first field the user can type into once it is drawn, unless the user moves on before.
     fn open_editor(
         &mut self,
@@ -465,7 +468,7 @@ impl Credentials {
             .catalog
             .iter()
             .flatten()
-            .filter(|credential| Group::of(credential.kind) == group)
+            .filter(|credential| Group::of(credential.kind) == Some(group))
             .collect();
         let none = (loaded && listed.is_empty()).then(|| choices::help("None saved.", cx));
         let zone = local_time::zone(cx);
@@ -564,7 +567,7 @@ impl Credentials {
     }
 
     /// The overview: the delivery failures of the last replacement, the help, the warning, the Tensorlake key form and
-    /// the three lists.
+    /// the two lists.
     fn overview(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let palette = theme::palette(cx);
         let mut parts: Vec<AnyElement> = self
@@ -668,11 +671,7 @@ impl Credentials {
                     .min_w_0()
                     .children(parts),
             )
-            .children(
-                [0, 1, 2]
-                    .map(Group)
-                    .map(|group| self.group(group, window, cx)),
-            )
+            .children([0, 1].map(Group).map(|group| self.group(group, window, cx)))
             .into_any_element()
     }
 }
@@ -732,17 +731,4 @@ pub(super) fn storage_warning(
                 .text_color(theme::color(palette.fg_0))
                 .child(body),
         )
-}
-
-/// Read a chosen Codex login file's text: at most [`CODEX_LOGIN_CAP`] bytes, checked before reading, and UTF-8. The
-/// errors are the old editor's words and never quote the file. Runs on the background executor, so a slow disk never
-/// holds the window.
-fn read_login(path: &std::path::Path) -> Result<String, &'static str> {
-    const TOO_LARGE: &str = "A Codex login file must be at most 64 KiB.";
-    const UNREADABLE: &str = "Could not read that login file.";
-    let size = std::fs::metadata(path).map_err(|_| UNREADABLE)?.len();
-    if size > CODEX_LOGIN_CAP as u64 {
-        return Err(TOO_LARGE);
-    }
-    std::fs::read_to_string(path).map_err(|_| UNREADABLE)
 }

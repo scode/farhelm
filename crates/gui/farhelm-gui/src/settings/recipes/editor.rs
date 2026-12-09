@@ -13,7 +13,7 @@
 //!   ([`draft::Draft`], the old model), built from the inputs whenever it is needed: to tell whether anything changed,
 //!   whether an error still applies, and to save. Nothing mirrors keystrokes; an edit only redraws. The draft the
 //!   editor opened with is its baseline, and the form has unsaved changes exactly when the two differ.
-//! - **The credential choices are chosen by name.** The GitHub token and each agent's mode, endpoint and login come
+//! - **The credential choices are chosen by name.** The GitHub token and each agent's mode and endpoint come
 //!   from the helm's credential catalog, read once as the editor opens ([`credentials`] has their rules). The editor
 //!   loads every one of them from the recipe it opens, so Edit then Save sends back exactly what it loaded, the
 //!   choices the user did not touch included.
@@ -422,9 +422,7 @@ impl Editor {
             claude: claude.endpoint,
             codex: codex.endpoint,
             claude_mode: claude.mode,
-            claude_login_credential: claude.login,
             codex_mode: codex.mode,
-            codex_login_credential: codex.login,
             github_token_credential: self.choices.github(),
             tunnels: self.tunnels.iter().map(|row| row.draft(cx)).collect(),
         }

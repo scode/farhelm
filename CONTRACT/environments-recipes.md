@@ -388,7 +388,7 @@ enforced_by: review
 
 ### R-RK2HF: The editor's cards
 
-The software choices are a two-by-two grid. Each agent's mark precedes the mode and fields for its sign-in.
+The software choices are a two-by-two grid. Each agent's mark precedes the mode and fields for its credentials.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/recipe_editor_tests.rs::each_base_card_shows_its_fields_and_keeps_every_bases_text,

@@ -63,7 +63,7 @@ struct SettingsFixture {
     tunnels: Option<farhelm_input_mapping::Platform>,
     /// Open an editor in the Recipes section with the corresponding footer actions.
     recipe_editor: Option<RecipeEditorFixture>,
-    /// Show the new subscription login editor and both agent choices.
+    /// Show a new API endpoint token's editor with a masked token typed into it.
     credential_editor: bool,
     /// Give Containers one leftover to confirm deleting. Its deletion is never sent.
     container_leftover: bool,
@@ -173,7 +173,7 @@ fn settings_scene_with(
                 None => {}
             }
             if credential_editor {
-                crate::settings::open_agent_credential_for_opened(window, cx);
+                crate::settings::open_endpoint_credential_for_opened(window, cx);
             }
             if custom_agent_save_refusal {
                 crate::settings::stage_custom_agent_save_refusal(window, cx);
@@ -862,7 +862,7 @@ pub(super) fn settings_key_conflict_setup(state: &SceneState, window: &mut Windo
     stage_draft(state, Section::Credentials, DraftStep::ShowKeyConflict);
 }
 
-/// Picture the agent login editor with both agent marks in the segmented choice.
+/// Picture a new API endpoint token's editor with a masked synthetic token typed into it.
 pub(super) fn settings_credential_editor_setup(
     state: &SceneState,
     window: &mut Window,

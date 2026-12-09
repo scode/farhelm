@@ -1,19 +1,18 @@
-//! The recipe editor's credential choices: the GitHub token, and each agent's None, API endpoint or Subscription with
-//! the endpoint's base URL and token and the subscription's login, all chosen by name from the helm's credential
-//! catalog.
+//! The recipe editor's credential choices: the GitHub token, and each agent's None or API endpoint with the endpoint's
+//! base URL and token, chosen by name from the helm's credential catalog.
 //!
 //! R-CNNSD (the endpoint picker "offers None and endpoint-token names, None being an explicit choice, and keeps the
 //! selected name across URL changes. It points to Settings → Credentials for entering or replacing values. An
 //! unavailable draft choice stays visible until the user chooses another or None; it cannot be saved as a missing
-//! reference"), R-4GJDX ("Each agent's recipe choice is one of **None | API endpoint | Subscription**"), R-R7KJH
-//! (switching modes "keeps each mode's draft but saves only the selected choice") and R-15CW7 (the GitHub block).
+//! reference"), R-4GJDX (each agent's recipe credential choice is None or API endpoint), R-R7KJH (switching modes
+//! retains the endpoint draft but saves only the selected choice) and R-15CW7 (the GitHub block).
 //! Ported from the old editor's GitHub and Agents blocks, its `CredentialPicker` and `EndpointFields`
 //! (`tensorlake/recipe_editor.rs` at reference commit `24bc0580`), with their words. Here's the TLDR of its rules:
 //!
 //! - **Names, never values.** A recipe stores only credential names; each picker offers None and the catalog's names
 //!   of its kind, and nothing here sees a secret.
-//! - **Every mode keeps its draft.** An agent's endpoint URL and token, its login and its mode are separate fields that
-//!   switching modes never clears; the draft model sends only the selected mode's choice ([`super::draft`]).
+//! - **The endpoint keeps its draft.** An agent's endpoint URL and token and its mode are separate fields that switching
+//!   modes never clears; the draft model sends only the selected mode's choice ([`super::draft`]).
 //! - **One catalog read per opening.** The catalog is not pushed, so the editor reads `GET /api/credentials` once when
 //!   it opens, as the old one loaded it on mounting. Until that answers, every picker is unavailable and "Loading
 //!   credentials…" shows; a failed read shows the helm's reason with Retry loading credentials, which reads again. A
@@ -70,12 +69,6 @@ struct AgentWords {
     url: &'static str,
     token: &'static str,
     token_id: &'static str,
-    /// The subscription login's picker label and element id, the kind it offers and the line under it when its choice
-    /// is missing.
-    login: &'static str,
-    login_id: &'static str,
-    login_kind: CredentialKind,
-    login_missing: &'static str,
     /// The help under the block.
     help: &'static str,
 }
@@ -102,13 +95,8 @@ impl Agent {
                 url: "Claude Code base URL",
                 token: "Claude Code endpoint token",
                 token_id: "recipe-claude-token",
-                login: "Claude login",
-                login_id: "recipe-claude-login",
-                login_kind: CredentialKind::ClaudeLogin,
-                login_missing: "The selected Claude login is unavailable. Choose another login.",
-                help: "Subscription uses a Claude setup-token from Settings → Credentials. Farhelm supplies the recipe's \
-                       credentials to new sessions and terminals on this host. Restart a running session to pick up a \
-                       replacement.",
+                help: "Farhelm supplies the recipe's credentials to new sessions and terminals on this host. Restart a \
+                       running session to pick up a replacement.",
             },
             Agent::Codex => AgentWords {
                 label: "Codex",
@@ -119,31 +107,17 @@ impl Agent {
                 url: "Codex base URL",
                 token: "Codex endpoint token",
                 token_id: "recipe-codex-token",
-                login: "Codex login",
-                login_id: "recipe-codex-login",
-                login_kind: CredentialKind::CodexLogin,
-                login_missing: "The selected Codex login is unavailable. Choose another login.",
                 help: "Farhelm supplies API endpoint credentials when it launches a Codex session. Restart a running \
-                       session to pick up a replacement. Subscription uses a Codex login from Settings → Credentials. \
-                       Farhelm writes auth.json when that saved login changes and leaves Codex's refreshed file alone. \
-                       Switching away leaves auth.json on the host; sign out in Codex to remove it.",
+                       session to pick up a replacement.",
             },
         }
     }
 
-    /// The draft's fields for this agent: its endpoint, mode and login.
-    fn of(self, draft: &Draft) -> (&EndpointDraft, AgentMode, &str) {
+    /// The draft's fields for this agent: its endpoint and mode.
+    fn of(self, draft: &Draft) -> (&EndpointDraft, AgentMode) {
         match self {
-            Agent::Claude => (
-                &draft.claude,
-                draft.claude_mode,
-                &draft.claude_login_credential,
-            ),
-            Agent::Codex => (
-                &draft.codex,
-                draft.codex_mode,
-                &draft.codex_login_credential,
-            ),
+            Agent::Claude => (&draft.claude, draft.claude_mode),
+            Agent::Codex => (&draft.codex, draft.codex_mode),
         }
     }
 }
@@ -153,17 +127,14 @@ impl Agent {
 pub(super) struct AgentDraft {
     pub(super) endpoint: EndpointDraft,
     pub(super) mode: AgentMode,
-    pub(super) login: String,
 }
 
-/// One agent's drafts: its mode, and each mode's own field, all kept whatever the mode.
+/// One agent's drafts: its mode and its endpoint's fields, kept whatever the mode.
 pub(super) struct AgentChoice {
     mode: AgentMode,
     url: Input,
     /// The endpoint token's name, empty for None.
     token: String,
-    /// The subscription login's name, empty for none chosen.
-    login: String,
 }
 
 /// The editor's credential choices and the catalog they are chosen from (see the module docs).
@@ -183,12 +154,11 @@ impl Choices {
     /// The choices `baseline` holds, with nothing read yet.
     pub(super) fn new(baseline: &Draft, window: &mut Window, cx: &mut Context<Editor>) -> Self {
         let agent = |agent: Agent, window: &mut Window, cx: &mut Context<Editor>| {
-            let (endpoint, mode, login) = agent.of(baseline);
+            let (endpoint, mode) = agent.of(baseline);
             AgentChoice {
                 mode,
                 url: Input::placeholder(&endpoint.base_url, URL_PLACEHOLDER, window, cx),
                 token: endpoint.token_credential.clone(),
-                login: login.to_owned(),
             }
         };
         Choices {
@@ -230,7 +200,6 @@ impl Choices {
                 token_credential: choice.token.clone(),
             },
             mode: choice.mode,
-            login: choice.login.clone(),
         }
     }
 
@@ -246,13 +215,12 @@ impl Choices {
     }
 }
 
-/// Which picker: the GitHub token's, or one agent's endpoint token's or login's. It says what the picker is called,
-/// which kind of credential it offers, and what its choice changes.
+/// Which picker: the GitHub token's, or one agent's endpoint token's. It says what the picker is called, which kind of
+/// credential it offers, and what its choice changes.
 #[derive(Clone, Copy)]
 enum Pick {
     Github,
     Token(Agent),
-    Login(Agent),
 }
 
 /// What a picker is called and offers, from [`Pick::words`].
@@ -283,15 +251,6 @@ impl Pick {
                     label: words.token,
                     kind: CredentialKind::EndpointToken,
                     missing: ENDPOINT_MISSING,
-                }
-            }
-            Pick::Login(agent) => {
-                let words = agent.words();
-                PickWords {
-                    id: words.login_id,
-                    label: words.login,
-                    kind: words.login_kind,
-                    missing: words.login_missing,
                 }
             }
         }
@@ -328,7 +287,6 @@ impl Editor {
         match pick {
             Pick::Github => self.choices.github = name,
             Pick::Token(agent) => self.choices.agent_mut(agent).token = name,
-            Pick::Login(agent) => self.choices.agent_mut(agent).login = name,
         }
         cx.notify();
     }
@@ -349,7 +307,6 @@ impl Editor {
         let saved = match pick {
             Pick::Github => &self.baseline.github_token_credential,
             Pick::Token(agent) => &agent.of(&self.baseline).0.token_credential,
-            Pick::Login(agent) => agent.of(&self.baseline).2,
         };
         let PickWords {
             id,
@@ -444,7 +401,7 @@ impl Editor {
     fn agent_block(&self, agent: Agent, cx: &Context<Self>) -> AnyElement {
         let words = agent.words();
         let choice = self.choices.agent(agent);
-        let (saved_endpoint, saved_mode, _) = agent.of(&self.baseline);
+        let (saved_endpoint, saved_mode) = agent.of(&self.baseline);
         let weak = cx.weak_entity();
         let modes = [
             (
@@ -456,11 +413,6 @@ impl Editor {
                 AgentMode::Endpoint,
                 "API endpoint",
                 "Point the agent at an API endpoint, with an optional saved token",
-            ),
-            (
-                AgentMode::Subscription,
-                "Subscription",
-                "Sign the agent in with a saved subscription login",
             ),
         ]
         .into_iter()
@@ -508,7 +460,6 @@ impl Editor {
                     .child(self.picker(Pick::Token(agent), &choice.token, cx))
                     .into_any_element(),
             ),
-            AgentMode::Subscription => Some(self.picker(Pick::Login(agent), &choice.login, cx)),
         };
         let name = div()
             .flex()
@@ -575,8 +526,7 @@ impl Editor {
                 .gap(px(LABEL_GAP))
                 .child(choices::help(
                     "Choose how each agent authenticates. An API endpoint's base URL can point at a tunnel's sandbox \
-                     port, such as http://127.0.0.1:8080. Saved tokens and subscription logins are in Settings → \
-                     Credentials.",
+                     port, such as http://127.0.0.1:8080. Saved tokens are in Settings → Credentials.",
                     cx,
                 ))
                 .children(Agent::ALL.map(|agent| self.agent_block(agent, cx)))

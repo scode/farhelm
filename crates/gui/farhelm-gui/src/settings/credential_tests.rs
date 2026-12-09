@@ -1,6 +1,6 @@
-//! Tests of Settings → Credentials over the helm client's fake: the catalog's read and its three lists, the in-place
-//! editor's saves, refusals, checks and Delete, delivery failures after a done replacement, the Codex login's agent
-//! choice and file, the storage warnings, and the Tensorlake API key form.
+//! Tests of Settings → Credentials over the helm client's fake: the catalog's read and its two lists, the in-place
+//! editor's saves, refusals, checks and Delete, delivery failures after a done replacement, the storage warnings, and
+//! the Tensorlake API key form.
 //!
 //! The dialog is opened from the gear as in the dialog's own tests (`super::tests`), whose helpers these share. Every
 //! step ends in one of the shared harness's step helpers, so the focus and layer invariants are checked after each.
@@ -90,13 +90,6 @@ fn one_command(helm: &mut FakeHelm) -> (u64, Method, String, Value) {
 fn press(cx: &mut VisualTestContext, id: &str) {
     reach(cx, id);
     keys(cx, "space");
-}
-
-/// Choose Codex in a new agent login's agent choice the way a keyboard user does: Tab to the chosen option, Claude Code,
-/// which is the group's one tab stop, and Right, which moves the choice with focus, as native radios do.
-fn choose_codex(cx: &mut VisualTestContext) {
-    reach(cx, "credential-agent-Claude Code");
-    keys(cx, "right");
 }
 
 /// Whether focus is where the open editor starts it: on Name for a new credential, on the secret for a saved one.
@@ -312,6 +305,57 @@ fn missed_hosts_reported_while_closing_keep_settings_on_the_overview(cx: &mut Te
     assert!(drawn(cx, "credentials-undelivered-0"), "with the line");
 }
 
+/// R-7HPJ6: the close answers apply to the drafts listed when the question opened, and a changed draft stays in Settings
+/// for a fresh action. A close Save sends its drafts one at a time and Settings stays editable meanwhile, so a token
+/// typed while an earlier draft's save is out must not ride along unapproved; the editor's edit version (its token's
+/// edit revision and its name) is the only thing that tells the two tokens apart. Specified: a Tensorlake key and a
+/// replacement token typed, Close and Save send the key first; while it is out a different token is typed; the key's
+/// answer sends nothing more and leaves Settings open with the newer token in the editor, whose own Save sends it.
+/// That nothing is sent proves the point only because the loop does reach the credential after the key's answer, which
+/// `a_refused_editor_save_comes_back_in_front_of_the_key_form` shows; keep the two together.
+#[gpui::test]
+fn a_close_save_does_not_send_a_token_typed_after_the_question(cx: &mut TestAppContext) {
+    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
+    show_credentials(
+        &mut helm,
+        cx,
+        json!([entry("ci-token", "github_token", 1, &[])]),
+    );
+    fill(cx, "tensorlake-key", "fictional-tensorlake-key");
+    press(cx, "credential-edit-ci-token");
+    fill(cx, "credential-secret", "fictional-approved-token");
+    click(cx, "settings-close");
+    let question = label_of(cx, "settings-close-unsaved").unwrap_or_default();
+    assert!(
+        question.contains("Tensorlake API key") && question.contains("Credential"),
+        "the premise: the question lists both drafts: {question}"
+    );
+    click(cx, "prompt-confirm");
+    let (key_save, method, path, _) = one_command(&mut helm);
+    assert_eq!(
+        (method, path.as_str()),
+        (Method::Put, "/api/tensorlake"),
+        "the premise: the key's save goes out first"
+    );
+    fill(cx, "credential-secret", "fictional-later-token");
+    helm.reply(key_save, 200, Some(account(true)));
+    settle(cx);
+    assert_eq!(
+        sent(&mut helm),
+        [],
+        "the token typed after the question is not sent"
+    );
+    assert!(any_open(cx), "the changed draft keeps Settings open");
+    assert_eq!(secret(cx).1, "fictional-later-token");
+    press(cx, "credential-save");
+    let (_, method, path, body) = one_command(&mut helm);
+    assert_eq!(
+        (method, path.as_str()),
+        (Method::Put, "/api/credentials/ci-token")
+    );
+    assert_eq!(body, json!({ "secret": "fictional-later-token" }));
+}
+
 /// A close Save closes Settings once its drafts are saved, but work started while it ran (a switch's save, a Test) has
 /// an outcome nobody would see if Settings closed over it. Specified: a credential replacement typed, Close and Save
 /// send it; while it is out a frames-switch save starts on Sessions; the credential's done answer leaves Settings open
@@ -417,8 +461,8 @@ fn a_delivery_report_already_seen_does_not_hold_a_later_close(cx: &mut TestAppCo
 
 /// The catalog is helm state the helm does not push, so the section reads it each time it shows (coming back from
 /// another section must show current recipe use), and must not offer Add before it knows the names already taken (the
-/// old Add was unavailable until the list loaded). R-8C32M: "Each list shows the name, recipe use and saved or replaced
-/// time", and agent logins of either agent share one list. Specified: showing Credentials sends the section's reads,
+/// old Add was unavailable until the list loaded). R-8C32M: the section holds GitHub tokens and API endpoint tokens "in
+/// two lists showing name, recipe use and time". Specified: showing Credentials sends the section's reads,
 /// one catalog read among them; before the catalog answers, Add GitHub token is unavailable and "Loading credentials…"
 /// shows; once answered, each entry is drawn as a row in its kind's list with its use and its time to the minute in the
 /// viewer's local time (the app's zone pinned five and a half hours east of UTC here, with no zone named), Saved for a
@@ -446,8 +490,7 @@ fn credentials_reads_its_catalog_whenever_shown_and_lists_each_entry_in_its_kind
     assert!(drawn(cx, "credentials-loading"));
     let catalog = json!([
         entry("ci-token", "github_token", 1, &["build"]),
-        entry("claude-login", "claude_login", 2, &[]),
-        entry("codex-login", "codex_login", 1, &[]),
+        entry("work-endpoint", "endpoint_token", 2, &[]),
     ]);
     answer(&mut helm, reads, &catalog);
     settle(cx);
@@ -460,20 +503,19 @@ fn credentials_reads_its_catalog_whenever_shown_and_lists_each_entry_in_its_kind
         "{text}"
     );
     assert!(
-        text.contains("claude-login No recipes use this credential. Replaced 2026-11-14, 14:35"),
+        text.contains(
+            "API endpoint tokens Add endpoint token work-endpoint No recipes use this credential. Replaced \
+             2026-11-14, 14:35"
+        ),
         "{text}"
     );
     assert!(
-        text.contains("codex-login"),
-        "both agents in one list: {text}"
-    );
-    assert!(
-        text.contains("API endpoint tokens Add endpoint token None saved."),
-        "{text}"
-    );
-    assert!(
-        text.find("ci-token").unwrap() < text.find("Agent subscription logins").unwrap(),
+        text.find("ci-token").unwrap() < text.find("API endpoint tokens").unwrap(),
         "the GitHub token is in its own list: {text}"
+    );
+    assert!(
+        !text.contains("subscription"),
+        "no agent login list: {text}"
     );
 
     click(cx, section_button(Section::Sessions));
@@ -756,19 +798,17 @@ fn a_refused_save_keeps_the_draft_with_the_helms_words(cx: &mut TestAppContext) 
     assert_eq!(again, body, "the same draft is sent again");
 }
 
-/// The old editor checked the name's grammar and the secret's shape before sending, and R-C0211 has Codex accept "a
-/// JSON object of at most 64 KiB" only. Sending a draft the helm must refuse would waste a request and, for a secret,
-/// put it on the wire for nothing. Specified: a name with capitals sends nothing and says the grammar's rule; a valid
-/// name with a Codex login that is not a JSON object sends nothing and says what a Codex login must be; an edit clears
-/// the line.
+/// The old editor checked the name's grammar and the secret's shape before sending, and R-FPK9Y bounds a token to 4096
+/// visible ASCII characters. Sending a draft the helm must refuse would waste a request and, for a secret, put it on
+/// the wire for nothing. Specified: a name with capitals sends nothing and says the grammar's rule; a valid name with a
+/// token holding a space sends nothing and says what a token may hold; an edit clears the line.
 #[gpui::test]
 fn the_editor_checks_the_name_and_the_secret_before_sending(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
     show_credentials(&mut helm, cx, json!([]));
-    press(cx, "credentials-add-agent-login");
-    choose_codex(cx);
+    press(cx, "credentials-add-endpoint");
     fill(cx, "credential-name", "Bad_Name");
-    fill(cx, "credential-secret", "[1, 2]");
+    fill(cx, "credential-secret", "fictional token");
     reach(cx, "credential-save");
     keys(cx, "space");
     assert_eq!(sent(&mut helm), [], "a malformed name is not sent");
@@ -787,14 +827,14 @@ fn the_editor_checks_the_name_and_the_secret_before_sending(cx: &mut TestAppCont
     }
     assert!(editor_start_focused(cx), "the premise: Name holds focus");
     crate::test_support::select_all_text(cx);
-    cx.simulate_input("codex-login");
+    cx.simulate_input("work-endpoint");
     assert!(!drawn(cx, "credential-error"), "an edit clears the line");
     reach(cx, "credential-save");
     keys(cx, "space");
-    assert_eq!(sent(&mut helm), [], "a malformed login is not sent");
+    assert_eq!(sent(&mut helm), [], "a malformed token is not sent");
     assert_eq!(
         label_of(cx, "credential-error").as_deref(),
-        Some("a Codex login must be a JSON object of at most 64 KiB")
+        Some("a token can contain at most 4096 visible ASCII characters")
     );
 }
 
@@ -895,170 +935,6 @@ fn back_and_cancel_discard_the_draft_without_asking(cx: &mut TestAppContext) {
         !drawn(cx, "credential-editor"),
         "a new opening shows the overview"
     );
-}
-
-/// A screen share of the Codex editor can show which file is staged without revealing the account data. Choose shows
-/// the filename and shape check without sending a command. An unreadable replacement keeps the selection. Clear
-/// restores the paste box, where an edit supersedes an outstanding choice. Save sends the selected file's contents.
-/// The agent choice also switches from Claude Code's setup-token help to Codex's shared refresh token warning.
-#[gpui::test]
-fn a_chosen_codex_login_is_hidden_and_saved_only_on_submit(cx: &mut TestAppContext) {
-    const FILE: &str = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/credentials/example-auth.json"
-    );
-    const CONTENTS: &str = include_str!("../../tests/fixtures/credentials/example-auth.json");
-    const PRIVATE_MARKER: &str = "fictional-credential-contents";
-
-    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
-    show_credentials(&mut helm, cx, json!([]));
-    press(cx, "credentials-add-agent-login");
-    assert!(painted(cx).contains("Run claude setup-token"));
-    assert!(!drawn(cx, "credential-choose-file"));
-    choose_codex(cx);
-    reach(cx, "credential-choose-file");
-    let text = painted(cx);
-    assert!(
-        text.contains(
-            "when one copy renews it, other copies cannot renew and need a fresh sign-in"
-        ),
-        "{text}"
-    );
-    assert!(
-        text.contains("prefer a proxy or load balancer through an API endpoint"),
-        "{text}"
-    );
-    assert!(text.contains("provider's terms of service"), "{text}");
-
-    assert!(CONTENTS.contains(PRIVATE_MARKER));
-    assert!(drawn(cx, "credential-secret"));
-    press(cx, "credential-choose-file");
-    assert!(
-        cx.did_prompt_for_paths(),
-        "the platform's file dialog opened"
-    );
-    cx.simulate_path_prompt_response(|_| Some(vec![std::path::PathBuf::from(FILE)]));
-    settle(cx);
-    assert_eq!(
-        secret(cx),
-        (String::new(), CONTENTS.to_owned()),
-        "only the value held for Save contains the file"
-    );
-    let text = painted(cx);
-    assert!(text.contains("example-auth.json"));
-    assert!(text.contains("Validated"));
-    assert!(!text.contains(PRIVATE_MARKER));
-    assert!(!drawn(cx, "credential-secret"));
-    assert_eq!(available(cx, "credential-clear-file"), Some(true));
-    assert_eq!(sent(&mut helm), [], "choosing saves nothing");
-
-    press(cx, "credential-choose-file");
-    cx.simulate_path_prompt_response(|_| {
-        Some(vec![
-            std::path::PathBuf::from(FILE).join("unreadable-child"),
-        ])
-    });
-    settle(cx);
-    assert_eq!(
-        label_of(cx, "credential-error").as_deref(),
-        Some("Could not read that login file.")
-    );
-    assert_eq!(secret(cx).1, CONTENTS, "the earlier selection is kept");
-
-    press(cx, "credential-clear-file");
-    assert!(drawn(cx, "credential-secret"));
-    assert!(!drawn(cx, "credential-clear-file"));
-    assert_eq!(secret(cx), (String::new(), String::new()));
-
-    const PASTE: &str = "{\"pasted\": true}";
-    fill(cx, "credential-secret", PASTE);
-    assert_eq!(secret(cx).1, PASTE);
-    press(cx, "credential-choose-file");
-    assert!(cx.did_prompt_for_paths());
-    // An edit must win even if comparing the values before and after the chooser would say nothing changed.
-    fill(cx, "credential-secret", "{}");
-    fill(cx, "credential-secret", PASTE);
-    cx.simulate_path_prompt_response(|_| Some(vec![std::path::PathBuf::from(FILE)]));
-    settle(cx);
-    assert_eq!(
-        secret(cx).1,
-        PASTE,
-        "the typed text wins over the file chosen meanwhile"
-    );
-    assert!(painted(cx).contains(PASTE));
-    assert!(!drawn(cx, "credential-clear-file"));
-
-    press(cx, "credential-choose-file");
-    cx.simulate_path_prompt_response(|_| Some(vec![std::path::PathBuf::from(FILE)]));
-    settle(cx);
-    assert!(
-        drawn(cx, "credential-clear-file"),
-        "the file is staged again"
-    );
-    fill(cx, "credential-name", "codex-login");
-    press(cx, "credential-save");
-    let (_, method, path, body) = one_command(&mut helm);
-    assert_eq!((method, path.as_str()), (Method::Post, "/api/credentials"));
-    assert_eq!(
-        body,
-        json!({ "name": "codex-login", "kind": "codex_login", "secret": CONTENTS })
-    );
-    assert!(!painted(cx).contains(PRIVATE_MARKER));
-}
-
-/// The paste was the draft when the close question opened. A staged replacement needs a fresh Save.
-#[gpui::test]
-fn close_save_cannot_send_a_later_codex_file(cx: &mut TestAppContext) {
-    close_answer_preserves_later_codex_file(cx, "prompt-confirm");
-}
-
-/// Discard is also limited to the draft the question named. A staged replacement must remain available for review.
-#[gpui::test]
-fn close_discard_cannot_drop_a_later_codex_file(cx: &mut TestAppContext) {
-    close_answer_preserves_later_codex_file(cx, "prompt-alternative-0");
-}
-
-/// Deliver the fake chooser's response after the close question opens to control when the file replaces the paste.
-fn close_answer_preserves_later_codex_file(cx: &mut TestAppContext, answer: &'static str) {
-    const FILE: &str = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/credentials/example-auth.json"
-    );
-    let (mut helm, cx, _) = open_rail(cx, &Preferences::default());
-    show_credentials(
-        &mut helm,
-        cx,
-        json!([entry("codex-login", "codex_login", 1, &[])]),
-    );
-    press(cx, "credential-edit-codex-login");
-    fill(cx, "credential-secret", "{\"pasted\":true}");
-    press(cx, "credential-choose-file");
-    assert!(cx.did_prompt_for_paths());
-    click(cx, "settings-close");
-    assert!(painted(cx).contains("Unsaved: Credential"));
-    cx.simulate_path_prompt_response(|_| Some(vec![std::path::PathBuf::from(FILE)]));
-    settle(cx);
-    let contents = include_str!("../../tests/fixtures/credentials/example-auth.json");
-    assert_eq!(
-        secret(cx).1,
-        contents,
-        "the replacement staged with the question open"
-    );
-    click(cx, answer);
-    assert!(!drawn(cx, "prompt"), "the close answer was accepted");
-    assert_eq!(
-        sent(&mut helm),
-        [],
-        "neither close answer submits the new draft"
-    );
-    assert!(painted(cx).contains("example-auth.json"));
-    press(cx, "credential-save");
-    let (_, method, path, body) = one_command(&mut helm);
-    assert_eq!(
-        (method, path.as_str()),
-        (Method::Put, "/api/credentials/codex-login")
-    );
-    assert_eq!(body, json!({ "secret": contents }));
 }
 
 /// R-32JTB: waiting for the helm's round trip after Save is accepted, so the editor does not let the user
@@ -1225,51 +1101,6 @@ fn an_open_editor_follows_a_fresh_read_and_keeps_its_secret(cx: &mut TestAppCont
     let text = painted(cx);
     assert!(text.contains("No recipes use this credential."), "{text}");
     assert_eq!(secret(cx).1, "fictional-typed-secret", "the secret is kept");
-}
-
-/// The old editor's agent buttons emptied the secret: a Claude token left in the box would be saved as a Codex login
-/// (or the other way round). Specified: a token typed for Claude Code is gone, from the field and the draft, once Codex
-/// is chosen.
-#[gpui::test]
-fn switching_agents_empties_the_secret(cx: &mut TestAppContext) {
-    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
-    show_credentials(&mut helm, cx, json!([]));
-    press(cx, "credentials-add-agent-login");
-    fill(cx, "credential-secret", "fictional-claude-token");
-    assert_eq!(
-        secret(cx).1,
-        "fictional-claude-token",
-        "the premise: a token typed"
-    );
-    choose_codex(cx);
-    assert_eq!(secret(cx), (String::new(), String::new()));
-}
-
-/// Cancelling the platform's file dialog is the ordinary way out of it, and Choose file… is drawn busy while a choice
-/// is out; a cancel that left it busy would make the button do nothing until Save or Back. Specified: Choose file…
-/// opens the dialog; the dialog answered with no file leaves the box as it was, and Choose file… opens the dialog again.
-#[gpui::test]
-fn a_cancelled_file_dialog_frees_choose_file(cx: &mut TestAppContext) {
-    let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
-    show_credentials(&mut helm, cx, json!([]));
-    press(cx, "credentials-add-agent-login");
-    choose_codex(cx);
-    press(cx, "credential-choose-file");
-    assert!(cx.did_prompt_for_paths(), "the premise: the dialog opened");
-    cx.simulate_path_prompt_response(|_| None);
-    settle(cx);
-    assert_eq!(
-        secret(cx),
-        (String::new(), String::new()),
-        "the box is as it was"
-    );
-    press(cx, "credential-choose-file");
-    assert!(
-        cx.did_prompt_for_paths(),
-        "Choose file… opens the dialog again"
-    );
-    cx.simulate_path_prompt_response(|_| None);
-    settle(cx);
 }
 
 // ---- The Tensorlake API key ----------------------------------------------------------------------------------------

@@ -2,7 +2,7 @@
 summary = "The Settings dialog and its sections: shared-preference switches, appearance, terminal, checkouts, file types, notifications (ntfy), credentials, recipes and containers, Tensorlake, per-agent pages with workspace trust, custom agents, the app's own update switch, and search."
 depends = ["crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/store"]
 wire_depends = ["crates/farhelm-helm/src/notices","crates/farhelm-helm/src/ui_channel"]
-implements = ["settings-and-preferences","launch-agent-options","agent-integration","environments-recipes","environments-credentials","environments-containers","tensorlake-hosts","notifications-alerts","checkouts","file-links","app-updates","harness-custom","keyboard-focus","desktop-chrome-and-ui","harness-claude","environments-sandbox-sessions","destructive-consent","terminal-links","open-url-and-tunnels","terminal-core","hosts-provisioning","feedback-announcements-help"]
+implements = ["settings-and-preferences","launch-agent-options","agent-integration","environments-recipes","environments-credentials","environments-containers","tensorlake-hosts","notifications-alerts","checkouts","file-links","app-updates","harness-custom","keyboard-focus","desktop-chrome-and-ui","harness-claude","harness-codex","harness-pi","environments-sandbox-sessions","destructive-consent","terminal-links","open-url-and-tunnels","terminal-core","hosts-provisioning","feedback-announcements-help"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/environment_ui.rs"
@@ -13,11 +13,6 @@ reason = "the one exhaustive per-provider UI wording module (AGENTS.md Code rule
 path = "crates/gui/farhelm-gui/src/settings.rs"
 tag = "permanent"
 reason = "module file beside its directory"
-
-[[owns]]
-path = "crates/gui/farhelm-gui/tests/fixtures/credentials/example-auth.json"
-tag = "permanent"
-reason = "credential editor test fixture (staged auth file); test fixtures stay under tests/"
 
 [[allowance]]
 file = "INTERNALS.md"
