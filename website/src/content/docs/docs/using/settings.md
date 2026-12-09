@@ -53,7 +53,7 @@ you have already seen stay under **?** → **Announcements**.
 
 ## Credentials
 
-GitHub tokens, agent logins and API endpoint tokens that recipes can use
+GitHub tokens and API endpoint tokens that recipes can use
 ([Save named credentials](/docs/using/tensorlake-sandboxes/#save-named-credentials)). These are stored on the helm that
 shows you all your sessions. [The pieces](/docs/how-it-works/the-pieces/)
 

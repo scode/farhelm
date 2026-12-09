@@ -466,7 +466,7 @@ fn rust_dev_catalog() -> farhelm_proto::ui_channel::CollectionState {
         "base": { "kind": "image", "image": "team/devbox-base" },
         "packages": ["jq", "ripgrep"],
         "claude": null, "codex": null,
-        "claude_login_credential": null, "codex_login_credential": null, "github_token_credential": null,
+        "github_token_credential": null,
         "tunnels": [],
     });
     CollectionState {

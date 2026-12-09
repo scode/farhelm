@@ -142,8 +142,6 @@ fn recipe() -> RecipeSave {
         claude: None,
         codex: None,
         github_token_credential: None,
-        claude_login_credential: None,
-        codex_login_credential: None,
         tunnels: vec![],
     }
 }
@@ -610,75 +608,59 @@ fn preparation_status_is_tagged_and_steps_are_numbered() {
     assert!(serde_json::from_value::<RecipeSave>(save).is_err());
 }
 
-/// Codex has one active authentication choice. Older endpoint-only requests
-/// still decode, but a save cannot select both kinds or an invalid login name.
+/// Spec: recipe saves refuse the removed `claude_login_credential` and
+/// `codex_login_credential` fields, at the top level of a bare save and inside
+/// a create request, whatever their value (a name or null); a recipe view that
+/// an older helm sends with those fields still reads.
+///
+/// Why: Farhelm no longer stores or ships subscription logins, so a stale
+/// client selecting one must get a clear refusal instead of a save that
+/// silently drops its choice. The view half only pins that the removal did
+/// not tighten `RecipeView`, whose readers tolerate unknown fields by design
+/// (see its doc).
 #[test]
-fn codex_subscription_and_endpoint_are_exclusive_named_choices() {
-    let mut save = recipe();
-    save.codex_login_credential = Some("codex-work".into());
-    assert!(check_recipe(&save).is_ok());
-    let decoded: RecipeSave = serde_json::from_value(serde_json::to_value(&save).unwrap()).unwrap();
-    assert_eq!(
-        decoded.codex_login_credential.as_deref(),
-        Some("codex-work")
-    );
-    save.codex = Some(EndpointSave {
-        base_url: "https://endpoint.test/v1".into(),
-        token_credential: None,
-    });
-    assert!(check_recipe(&save).is_err());
-    save.codex = None;
-    for invalid in ["", "Uppercase", "../login", "name-"] {
-        save.codex_login_credential = Some(invalid.into());
-        assert!(check_recipe(&save).is_err());
+fn removed_login_selections_are_refused_on_save() {
+    for field in ["claude_login_credential", "codex_login_credential"] {
+        for value in [serde_json::json!("work-login"), serde_json::Value::Null] {
+            let mut save = serde_json::to_value(recipe()).unwrap();
+            assert!(
+                serde_json::from_value::<RecipeSave>(save.clone()).is_ok(),
+                "premise: the unedited save decodes"
+            );
+            assert!(
+                serde_json::from_value::<CreateRecipe>(
+                    serde_json::json!({"name": "rust-dev", "recipe": save.clone()})
+                )
+                .is_ok(),
+                "premise: a create request carrying the unedited save decodes"
+            );
+            save[field] = value.clone();
+            assert!(
+                serde_json::from_value::<RecipeSave>(save.clone()).is_err(),
+                "{field} = {value} decoded in a save"
+            );
+            let create = serde_json::json!({"name": "rust-dev", "recipe": save});
+            assert!(
+                serde_json::from_value::<CreateRecipe>(create).is_err(),
+                "{field} = {value} decoded in a create request"
+            );
+        }
     }
-    let mut legacy = serde_json::to_value(recipe()).unwrap();
-    legacy
-        .as_object_mut()
-        .unwrap()
-        .remove("codex_login_credential");
-    assert!(
-        serde_json::from_value::<RecipeSave>(legacy)
-            .unwrap()
-            .codex_login_credential
-            .is_none()
-    );
-}
-
-/// Both decode directions retain only the login name. Legacy saves can omit
-/// it, while a modern save cannot combine a Claude endpoint with a subscription
-/// or smuggle an invalid credential identity into the stored recipe.
-#[test]
-fn claude_subscription_is_an_exclusive_named_choice() {
-    let mut save = recipe();
-    save.claude = None;
-    save.claude_login_credential = Some("claude-work".into());
-    assert!(check_recipe(&save).is_ok());
-    let decoded: RecipeSave = serde_json::from_value(serde_json::to_value(&save).unwrap()).unwrap();
-    assert_eq!(
-        decoded.claude_login_credential.as_deref(),
-        Some("claude-work")
-    );
-    save.claude = Some(EndpointSave {
-        base_url: "https://endpoint.test/v1".into(),
-        token_credential: None,
+    let view = serde_json::json!({
+        "name": "rust-dev",
+        "size": {"cpus": 2, "memory_gb": 4, "disk_gb": 20},
+        "base": {"kind": "tensorlake_ubuntu"},
+        "packages": [],
+        "claude": null,
+        "codex": null,
+        "claude_login_credential": "claude-work",
+        "codex_login_credential": null,
+        "github_token_credential": null,
+        "tunnels": [],
     });
-    assert!(check_recipe(&save).is_err());
-    save.claude = None;
-    for invalid in ["", "Uppercase", "../login", "name-"] {
-        save.claude_login_credential = Some(invalid.into());
-        assert!(check_recipe(&save).is_err());
-    }
-    let mut legacy = serde_json::to_value(recipe()).unwrap();
-    legacy
-        .as_object_mut()
-        .unwrap()
-        .remove("claude_login_credential");
-    assert!(
-        serde_json::from_value::<RecipeSave>(legacy)
-            .unwrap()
-            .claude_login_credential
-            .is_none()
+    assert_eq!(
+        serde_json::from_value::<RecipeView>(view).unwrap().name,
+        "rust-dev"
     );
 }
 

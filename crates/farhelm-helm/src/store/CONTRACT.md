@@ -5,7 +5,7 @@ summary = "helm.db: where it lives and what it holds, WAL/NORMAL with FULL for t
 # the same shared SQLite plumbing.
 depends = ["crates/farhelm-common","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/session_list","crates/farhelm-supervisor/src/store"]
 wire_depends = ["crates/farhelm-supervisor"]
-implements = ["durability-and-upgrades","settings-and-preferences","session-list","sessions-restart","destructive-consent","terminal-links","open-url-and-tunnels","file-links","hosts-provisioning","terminal-core","app-updates","feedback-announcements-help","desktop-chrome-and-ui","agent-integration","launch-agent-options","templates-quick-launch","session-view","hosts-connection","templates","launcher-flow"]
+implements = ["durability-and-upgrades","environments-credentials","harness-claude","settings-and-preferences","session-list","sessions-restart","destructive-consent","terminal-links","open-url-and-tunnels","file-links","hosts-provisioning","terminal-core","app-updates","feedback-announcements-help","desktop-chrome-and-ui","agent-integration","launch-agent-options","templates-quick-launch","session-view","hosts-connection","templates","launcher-flow"]
 mixed = ["crates/farhelm-helm/src/store"]
 
 [[owns]]

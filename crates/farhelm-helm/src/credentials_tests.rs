@@ -183,21 +183,26 @@ async fn concurrent_replacements_acknowledge_distinct_revisions() {
     assert_eq!(store.credentials().await.unwrap()[0].revision, 17);
 }
 
-/// Codex adds fields independently of Farhelm. Accept any bounded JSON object,
-/// preserve its contents, and reject malformed/oversized replacements atomically.
+/// Specified: a replacement that is not 1 to 4096 visible ASCII bytes is
+/// refused as invalid, and a replacement after the revision reached the signed
+/// integer maximum is refused as a storage failure; neither changes the saved
+/// value.
+///
+/// Why: every catalog value is now a token, and a refused replacement that
+/// still overwrote the value (or wrapped the revision) would leave hosts
+/// comparing revisions against a value they never received.
 #[farhelm_testtrace::test]
-async fn codex_accepts_opaque_objects_and_revision_overflow_is_safe() {
+async fn token_bounds_and_revision_overflow_leave_the_value_unchanged() {
     let (_dir, store) = store().await;
-    let json = format!(r#"{{ "future": {{"secret":"{FIRST}"}}, "version":999 }}"#);
     store
-        .create_credential(create(CredentialKind::CodexLogin, &json))
+        .create_credential(create(CredentialKind::EndpointToken, FIRST))
         .await
         .unwrap();
-    assert_eq!(raw_secret(&store).await, json);
+    assert_eq!(raw_secret(&store).await, FIRST);
     for bad in [
-        "[]".into(),
-        format!(r#"{{"secret":"{SECOND}""#),
-        format!(r#"{{"value":"{}"}}"#, "x".repeat(64 * 1024)),
+        format!("{SECOND} with spaces"),
+        format!("{SECOND}\u{7f}"),
+        "x".repeat(4097),
     ] {
         assert!(matches!(
             store
@@ -205,7 +210,7 @@ async fn codex_accepts_opaque_objects_and_revision_overflow_is_safe() {
                 .await,
             Err(Refusal::Invalid(_))
         ));
-        assert_eq!(raw_secret(&store).await, json);
+        assert_eq!(raw_secret(&store).await, FIRST);
     }
     store
         .conn()
@@ -220,13 +225,13 @@ async fn codex_accepts_opaque_objects_and_revision_overflow_is_safe() {
             .save_credential(
                 "work".into(),
                 SaveCredential {
-                    secret: Some("{}".into())
+                    secret: Some(SECOND.into())
                 }
             )
             .await,
         Err(Refusal::Storage)
     ));
-    assert_eq!(raw_secret(&store).await, json);
+    assert_eq!(raw_secret(&store).await, FIRST);
 }
 
 /// Upgrade a real schema-74-shaped database, then reopen the new catalog. This
@@ -246,13 +251,353 @@ async fn schema_74_upgrade_creates_a_durable_catalog() {
     let store = HelmStore::open(&dir.path().join("helm.db")).await.unwrap();
     assert!(store.credentials().await.unwrap().is_empty());
     store
-        .create_credential(create(CredentialKind::ClaudeLogin, FIRST))
+        .create_credential(create(CredentialKind::EndpointToken, FIRST))
         .await
         .unwrap();
     drop(store);
     let reopened = HelmStore::open(&dir.path().join("helm.db")).await.unwrap();
     assert_eq!(reopened.credentials().await.unwrap()[0].revision, 1);
     assert_eq!(raw_secret(&reopened).await, FIRST);
+}
+
+/// Every credential column, for byte-level comparison across an upgrade.
+type CatalogRow = (String, String, String, i64, i64, i64, String);
+
+/// Every recipe column the schema 107 step could reach, keyed by name.
+type RecipeRow = (String, String, String, i64, i64);
+
+/// The raw catalog, recipe and host delivery columns, read without any
+/// product decoding so an upgrade test sees exactly what is stored.
+async fn raw_upgrade_state(
+    store: &HelmStore,
+) -> (Vec<CatalogRow>, Vec<RecipeRow>, Vec<(i64, Option<String>)>) {
+    store
+        .conn()
+        .call("test raw upgrade state", |conn| {
+            let catalog = conn
+                .prepare(
+                    "SELECT name, kind, secret, created_at, updated_at, revision, incarnation
+                     FROM credentials ORDER BY name",
+                )?
+                .query_map([], |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                    ))
+                })?
+                .collect::<Result<_, _>>()?;
+            let recipes = conn
+                .prepare(
+                    "SELECT name, spec_json, state_json, created_at, updated_at
+                     FROM tensorlake_recipes ORDER BY name",
+                )?
+                .query_map([], |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                })?
+                .collect::<Result<_, _>>()?;
+            let hosts = conn
+                .prepare("SELECT id, tensorlake_credential_delivery FROM hosts ORDER BY id")?
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            Ok((catalog, recipes, hosts))
+        })
+        .await
+        .unwrap()
+}
+
+/// Why it matters: the upgrade is the one place Farhelm forgets subscription
+/// logins it already stored, and it must forget exactly those: a migration
+/// that touched a GitHub token, an endpoint, a tunnel or a recipe's billed
+/// build state would break working hosts, and one that kept a Subscription
+/// stamp would leave a delivery record that no longer decodes.
+/// Specified: opening a database at schema 106 deletes the `claude_login`
+/// and `codex_login` catalog rows and keeps every other row byte for byte;
+/// strips `claude_login_credential` and `codex_login_credential` from recipe
+/// definitions (null-valued ones included, which is how a schema 106 helm
+/// saved every recipe without a login), keeping their other fields, and
+/// leaves recipes without them, malformed definitions and every `state_json`
+/// byte for byte; in delivery records drops `codex_auth` (again null-valued
+/// included, as every schema 106 record carried it), turns Claude and Codex
+/// launch Subscription stamps into null and legacy Subscription stamps into
+/// `"Absent"`, keeping the home, Endpoint, Cleared, GitHub and onboarding
+/// fields, and leaves records without any removed key or stamp, null and
+/// malformed records byte for byte.
+/// Replaying the step through a version-only rewind changes nothing.
+#[farhelm_testtrace::test]
+async fn schema_107_drops_subscription_logins_and_preserves_everything_else() {
+    let (dir, store) = store().await;
+    for (name, kind, secret) in [
+        ("api-work", CredentialKind::EndpointToken, FIRST),
+        ("git-work", CredentialKind::GithubToken, SECOND),
+    ] {
+        store
+            .create_credential(CreateCredential {
+                name: name.into(),
+                kind,
+                secret: secret.into(),
+            })
+            .await
+            .unwrap();
+    }
+
+    // Recipe definitions as a schema 106 helm stored them: the shared recipe
+    // fields every test recipe carries, the fields the upgrade must keep, and
+    // each recipe's own agent choices.
+    let with = |choices: serde_json::Value| {
+        let mut spec =
+            serde_json::to_value(crate::tensorlake::recipes::tests_support::save()).unwrap();
+        let fields = spec.as_object_mut().unwrap();
+        fields.extend(
+            serde_json::json!({
+                "github_token_credential": "git-work",
+                "tunnels": [{"sandbox_port": 8080, "host": "db.internal", "port": 5432}],
+                "future_setting": {"keep": true},
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+        );
+        fields.extend(choices.as_object().unwrap().clone());
+        spec
+    };
+    let claude_subscribed = with(serde_json::json!({
+        "claude": null,
+        "codex": {"base_url": "https://codex.example/v1", "token_credential": "api-work"},
+        "claude_login_credential": "claude-work",
+        "codex_login_credential": null,
+    }));
+    let codex_subscribed = with(serde_json::json!({
+        "claude": {"base_url": "https://claude.example/v1", "token_credential": "api-work"},
+        "codex": null,
+        "claude_login_credential": null,
+        "codex_login_credential": "codex-work",
+    }));
+    // The most common real row: an endpoint-only recipe that a schema 106
+    // helm saved with both login selections present but null.
+    let endpoint_only = with(serde_json::json!({
+        "claude": {"base_url": "https://claude.example/v1", "token_credential": "api-work"},
+        "codex": null,
+        "claude_login_credential": null,
+        "codex_login_credential": null,
+    }));
+    let plain = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&with(serde_json::json!({}))).unwrap()
+    );
+    let broken = "{\"claude_login_credential\": not JSON".to_string();
+    let state =
+        r#"{ "builder_sandbox_id": "stillowned", "claude_login_credential": "kept-in-state" }"#;
+    let specs = [
+        ("claude-subscribed", claude_subscribed.to_string()),
+        ("codex-subscribed", codex_subscribed.to_string()),
+        ("endpoint-only", endpoint_only.to_string()),
+        ("plain", plain.clone()),
+        ("broken", broken.clone()),
+    ];
+    store
+        .conn()
+        .call("plant schema 106 recipes", move |conn| {
+            for (name, spec) in specs {
+                conn.execute(
+                    "INSERT INTO tensorlake_recipes (name, spec_json, state_json, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, 7, 8)",
+                    rusqlite::params![name, spec, state],
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    // Delivery records: every Subscription shape, an endpoint-only record as a
+    // schema 106 helm wrote it (with a null `codex_auth`), the same record
+    // without that key (untouched), a host never delivered to, and a corrupt
+    // record.
+    let subscription = serde_json::json!({"Subscription": {"name": "claude-work", "revision": 2, "incarnation": "fixture-claude"}});
+    let endpoint = serde_json::json!({"Endpoint": {"base_url": "https://codex.example/v1", "credential": ["api-work", 1, "fixture-api"]}});
+    let subscribed_record = serde_json::json!({
+        "home": "/home/fixture",
+        "claude": subscription,
+        "claude_environment": subscription,
+        "claude_onboarding_seeded": true,
+        "codex": "Cleared",
+        "codex_environment": endpoint,
+        "codex_auth": ["codex-work", 3, "fixture-codex"],
+        "github": {"Token": {"name": "git-work", "revision": 1, "incarnation": "fixture-git"}},
+    });
+    let codex_shaped_record = serde_json::json!({
+        "home": null,
+        "claude": "Absent",
+        "claude_environment": "Cleared",
+        "codex": subscription,
+        "codex_environment": subscription,
+        "codex_auth": null,
+        "github": null,
+    });
+    let modern_record = r#"{ "home": "/home/fixture", "claude": "Cleared", "claude_environment": {"Endpoint": {"base_url": "https://claude.example/v1", "credential": null}}, "codex": "Absent", "codex_environment": null, "github": "Absent" }"#;
+    let mut endpoint_record = serde_json::from_str::<serde_json::Value>(modern_record).unwrap();
+    endpoint_record
+        .as_object_mut()
+        .unwrap()
+        .insert("codex_auth".into(), serde_json::Value::Null);
+    let records = [
+        Some(subscribed_record.to_string()),
+        Some(codex_shaped_record.to_string()),
+        Some(endpoint_record.to_string()),
+        Some(modern_record.to_string()),
+        None,
+        Some("{\"codex_auth\": not JSON".to_string()),
+    ];
+    let mut hosts = Vec::new();
+    for (index, record) in records.iter().enumerate() {
+        let host = crate::tensorlake::hosts::test_support::plant(
+            &store,
+            &format!("fixture host {index}"),
+            &format!("sandbox{index}"),
+            "claude-subscribed",
+            None,
+        )
+        .await;
+        hosts.push((host, record.clone()));
+    }
+    let planted = hosts.clone();
+    store
+        .conn()
+        .call("plant schema 106 subscription logins", move |conn| {
+            conn.execute_batch(
+                r#"INSERT INTO credentials (name, kind, secret, created_at, updated_at, revision, incarnation)
+                   VALUES ('claude-work', '"claude_login"', 'sk-ant-oat01-fictional-login', 5, 6, 2, 'fixture-claude'),
+                          ('codex-work', '"codex_login"', '{"tokens":{}}', 5, 6, 3, 'fixture-codex');"#,
+            )?;
+            for (host, record) in planted {
+                conn.execute(
+                    "UPDATE hosts SET tensorlake_credential_delivery = ?2 WHERE id = ?1",
+                    rusqlite::params![host, record],
+                )?;
+            }
+            conn.execute_batch("PRAGMA user_version = 106;")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (catalog_before, recipes_before, hosts_before) = raw_upgrade_state(&store).await;
+    assert_eq!(
+        catalog_before.len(),
+        4,
+        "premise: both login rows were planted"
+    );
+    drop(store);
+
+    let store = HelmStore::open(&dir.path().join("helm.db")).await.unwrap();
+    let (catalog, recipes, records_after) = raw_upgrade_state(&store).await;
+    assert_eq!(
+        catalog,
+        catalog_before
+            .iter()
+            .filter(|row| !matches!(row.1.as_str(), r#""claude_login""# | r#""codex_login""#))
+            .cloned()
+            .collect::<Vec<_>>()
+    );
+
+    let recipe = |name: &str| recipes.iter().find(|row| row.0 == name).unwrap().clone();
+    let parsed = |name: &str| serde_json::from_str::<serde_json::Value>(&recipe(name).1).unwrap();
+    for (name, mut expected) in [
+        ("claude-subscribed", claude_subscribed),
+        ("codex-subscribed", codex_subscribed),
+        ("endpoint-only", endpoint_only),
+    ] {
+        let fields = expected.as_object_mut().unwrap();
+        fields.remove("claude_login_credential");
+        fields.remove("codex_login_credential");
+        assert_eq!(parsed(name), expected);
+    }
+    assert_eq!(recipe("plain").1, plain);
+    assert_eq!(recipe("broken").1, broken);
+    for row in &recipes {
+        let before = recipes_before.iter().find(|old| old.0 == row.0).unwrap();
+        assert_eq!(
+            (&row.2, row.3, row.4),
+            (&before.2, before.3, before.4),
+            "{}",
+            row.0
+        );
+    }
+    let (migrated, _) = store
+        .tensorlake_recipe_row("claude-subscribed")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(migrated.claude.is_none());
+    assert_eq!(
+        migrated.codex.unwrap().token_credential.as_deref(),
+        Some("api-work")
+    );
+    assert_eq!(
+        migrated.github_token_credential.as_deref(),
+        Some("git-work")
+    );
+    assert_eq!(migrated.tunnels.len(), 1);
+
+    let record = |index: usize| {
+        records_after
+            .iter()
+            .find(|row| row.0 == hosts[index].0)
+            .unwrap()
+            .1
+            .clone()
+    };
+    let mut expected = subscribed_record;
+    let fields = expected.as_object_mut().unwrap();
+    fields.remove("codex_auth");
+    fields.insert("claude".into(), "Absent".into());
+    fields.insert("claude_environment".into(), serde_json::Value::Null);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&record(0).unwrap()).unwrap(),
+        expected
+    );
+    let mut expected = codex_shaped_record;
+    let fields = expected.as_object_mut().unwrap();
+    fields.remove("codex_auth");
+    fields.insert("codex".into(), "Absent".into());
+    fields.insert("codex_environment".into(), serde_json::Value::Null);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&record(1).unwrap()).unwrap(),
+        expected
+    );
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&record(2).unwrap()).unwrap(),
+        serde_json::from_str::<serde_json::Value>(modern_record).unwrap(),
+        "only the null codex_auth key goes"
+    );
+    for (index, planted) in records.iter().enumerate().skip(3) {
+        assert_eq!(&record(index), planted, "record {index}");
+    }
+    assert_eq!(records_after.len(), hosts_before.len());
+
+    // A version-only rewind replays the step over the migrated rows.
+    let migrated_state = raw_upgrade_state(&store).await;
+    store
+        .conn()
+        .call("rewind to schema 106", |conn| {
+            conn.execute_batch("PRAGMA user_version = 106;")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    drop(store);
+    let store = HelmStore::open(&dir.path().join("helm.db")).await.unwrap();
+    assert_eq!(raw_upgrade_state(&store).await, migrated_state);
 }
 
 /// Exercise the production request decoder and protected mutation routes. No

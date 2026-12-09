@@ -45,7 +45,7 @@ pub(crate) fn recipe_json(name: &str, base: serde_json::Value) -> serde_json::Va
         "base": base,
         "packages": [],
         "claude": null, "codex": null,
-        "claude_login_credential": null, "codex_login_credential": null, "github_token_credential": null,
+        "github_token_credential": null,
         "tunnels": [],
         "snapshot": null,
         "build": { "state": "idle" },

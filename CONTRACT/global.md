@@ -100,6 +100,9 @@ are the qualities Farhelm is built around.
 - R-BN9KY: A supervisor trusts its owning helm, not the reverse: the helm and GUI treat remote supervisor messages and
   agent-controlled output as untrusted, a remote host must not gain unauthorized execution or access to secrets on the
   helm's machine or another host through Farhelm, and redaction holds even against senders with local authority.
+- R-RCF9H: Farhelm does not store or ship vendor OAuth or consumer subscription credentials onto hosts on the user's
+  behalf, for terms-of-service reasons; introducing or reintroducing any such support requires an explicit decision made
+  with a human in the loop (the maintainer's explicit approval).
 
 **Network**
 
@@ -410,6 +413,18 @@ enforced_by: review
 The supervisor trusts its owning helm to administer it, launch processes and forward user input. A remote host must not
 gain unauthorized execution or access to secrets on the helm's machine or on another host through Farhelm. Existing
 redaction promises remain requirements even where the sender already has local account authority.
+
+enforced_by: review
+
+### R-RCF9H: No vendor OAuth or subscription credentials on hosts
+
+Farhelm does not accept, store, or deliver vendor OAuth tokens, refresh tokens, or consumer subscription login files
+onto any host (ordinary SSH hosts, Tensorlake sandboxes, or containers) on the user's behalf, for any harness.
+Introducing or reintroducing any support for shipping OAuth or consumer subscription credentials onto hosts requires an
+explicit decision made with a human in the loop (the maintainer's explicit approval); an agent must never add such
+support or authorize it as a logged decision (AGENTS.md, "Unattended runs").
+
+Why: shipping vendor OAuth credentials on a user's behalf risks violating provider terms of service.
 
 enforced_by: review
 

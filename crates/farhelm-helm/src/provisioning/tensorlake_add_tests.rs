@@ -1324,123 +1324,99 @@ async fn credential_delivery_warning_does_not_abort_tensorlake_setup() {
     );
 }
 
-/// Codex modes need setup's credential step even without any API endpoint.
-/// Subscription seeds before the host connection becomes usable; None still
-/// reports a failed removal of the managed launch credentials as a warning
-/// while connection continues. Both leave the Codex legacy-cleanup stamp
-/// unset during setup because reconciliation waits for a compatible
-/// supervisor connection (protocol 87) that can receive the extended
-/// launch-credential snapshot with Codex endpoint settings.
-///
-/// A new host has no prior settings stamp to trigger a legacy read. The
-/// event assertion catches an unconditional legacy settings read on this
-/// path, where setup still reads the separate Claude onboarding file.
+/// Why it matters: Codex's None mode still needs setup's credential step even
+/// without any API endpoint to trigger it, and a failure in that step must not
+/// stop the host connecting.
+/// Specified: with Claude and Codex both None, setup runs the configure-agents
+/// step, which tries to remove the managed launch credentials and reports a
+/// failed removal as a warning on a completed step; no legacy agent settings
+/// are read (a new host has no stamp authorizing it), the Claude onboarding
+/// file is still seeded, nothing private reaches the event log, and the Codex
+/// legacy-cleanup stamp stays unset because reconciling it waits for a
+/// compatible supervisor connection (protocol 87) that can receive the
+/// extended launch-credential snapshot.
 #[farhelm_testtrace::test]
-async fn codex_subscription_and_none_enter_setup_without_an_endpoint() {
-    use farhelm_proto::credentials::{CreateCredential, CredentialKind};
-    for subscription in [true, false] {
-        let f = fixture(false).await;
-        let mut recipe = crate::tensorlake::recipes::tests_support::save();
-        recipe.base = RecipeBase::TensorlakeImage {
-            image: "example/systemd".into(),
-        };
-        if subscription {
-            f.harness
-                .store
-                .create_credential(CreateCredential {
-                    name: "codex".into(),
-                    kind: CredentialKind::CodexLogin,
-                    secret: r#"{"opaque":"fictional-setup-codex-secret"}"#.into(),
-                })
-                .await
-                .unwrap();
-            recipe.codex_login_credential = Some("codex".into());
-        } else {
-            std::fs::write(f.root.path().join("backend/config.json"), r#"{"default":{"fail_action":"remove-agent-credentials","message":"fictional-private-diagnostic"}}"#).unwrap();
-        }
+async fn codex_none_enters_setup_without_an_endpoint() {
+    let f = fixture(false).await;
+    let mut recipe = crate::tensorlake::recipes::tests_support::save();
+    recipe.base = RecipeBase::TensorlakeImage {
+        image: "example/systemd".into(),
+    };
+    std::fs::write(f.root.path().join("backend/config.json"), r#"{"default":{"fail_action":"remove-agent-credentials","message":"fictional-private-diagnostic"}}"#).unwrap();
+    f.harness
+        .store
+        .update_tensorlake_recipe("test-recipe".into(), recipe)
+        .await
+        .unwrap()
+        .unwrap();
+    // Setup's fake attachment can complete while the manager is already
+    // dialing this new host. Keep it offline from registration onward
+    // so post-connection reconciliation cannot change the setup record.
+    f.harness.fleet.take_down_next_host();
+    let host = f.add().await.host_id;
+    let view = f.finish(host).await;
+    assert_eq!(view.status, RunStatus::Completed);
+    assert!(
         f.harness
-            .store
-            .update_tensorlake_recipe("test-recipe".into(), recipe)
-            .await
-            .unwrap()
-            .unwrap();
-        // Setup's fake attachment can complete while the manager is already
-        // dialing this new host. Keep it offline from registration onward
-        // so post-connection reconciliation cannot change the setup record.
-        f.harness.fleet.take_down_next_host();
-        let host = f.add().await.host_id;
-        let view = f.finish(host).await;
-        assert_eq!(view.status, RunStatus::Completed);
-        assert!(
-            f.harness
-                .manager
-                .status(host)
-                .is_some_and(|status| status.client.is_none()),
-            "the registered host must still be offline"
-        );
-        let step = view
-            .steps
+            .manager
+            .status(host)
+            .is_some_and(|status| status.client.is_none()),
+        "the registered host must still be offline"
+    );
+    let step = view
+        .steps
+        .iter()
+        .find(|step| step.step == "configure-agents")
+        .expect("Codex's None mode has a configuration step");
+    assert_eq!(step.status, StepStatus::Completed);
+    assert_eq!(
+        step.message.as_deref(),
+        Some("could not remove the managed launch credentials")
+    );
+    let events = std::fs::read_to_string(f.root.path().join("backend/events.jsonl")).unwrap();
+    f.assert_host_delivery(host, "remove-agent-credentials")
+        .await;
+    f.assert_host_delivery(host, "read-claude-onboarding").await;
+    f.assert_host_delivery(host, "write-claude-onboarding")
+        .await;
+    assert!(
+        !f.backend_events()
             .iter()
-            .find(|step| step.step == "configure-agents")
-            .expect("every Codex mode has a configuration step");
-        assert_eq!(step.status, StepStatus::Completed);
-        assert_eq!(step.message.is_none(), subscription);
-        if !subscription {
-            assert_eq!(
-                step.message.as_deref(),
-                Some("could not remove the managed launch credentials")
-            );
-        }
-        let events = std::fs::read_to_string(f.root.path().join("backend/events.jsonl")).unwrap();
-        f.assert_host_delivery(host, "remove-agent-credentials")
-            .await;
-        f.assert_host_delivery(host, "read-claude-onboarding").await;
-        f.assert_host_delivery(host, "write-claude-onboarding")
-            .await;
-        assert!(
-            !f.backend_events()
-                .iter()
-                .any(|event| event["event"] == "read-agent-settings"),
-            "legacy agent settings were read during Codex setup (subscription={subscription})"
-        );
-        assert!(
-            !events.contains("fictional-setup-codex-secret")
-                && !events.contains("fictional-private-diagnostic")
-        );
-        let json: String = f
-            .harness
-            .store
-            .conn()
-            .call("inspect fixture Codex stamp", move |conn| {
-                Ok(conn.query_row(
-                    "SELECT tensorlake_credential_delivery FROM hosts WHERE id = ?1",
-                    [host],
-                    |row| row.get(0),
-                )?)
-            })
-            .await
-            .unwrap();
-        let record: serde_json::Value = serde_json::from_str(&json).unwrap();
-        assert_eq!(record["claude_onboarding_seeded"], true, "{record}");
-        assert!(record["codex"].is_null(), "{record}");
-        if subscription {
-            let auth = record["codex_auth"].as_array().unwrap();
-            assert_eq!(auth.len(), 3);
-            assert_eq!(auth[0], "codex");
-            assert_eq!(auth[1], 1);
-            uuid::Uuid::parse_str(auth[2].as_str().unwrap()).unwrap();
-        } else {
-            assert!(record["codex_auth"].is_null(), "{record}");
-        }
-    }
+            .any(|event| event["event"] == "read-agent-settings"),
+        "legacy agent settings were read during Codex setup"
+    );
+    assert!(!events.contains("fictional-private-diagnostic"));
+    let json: String = f
+        .harness
+        .store
+        .conn()
+        .call("inspect fixture Codex stamp", move |conn| {
+            Ok(conn.query_row(
+                "SELECT tensorlake_credential_delivery FROM hosts WHERE id = ?1",
+                [host],
+                |row| row.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    let record: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(record["claude_onboarding_seeded"], true, "{record}");
+    assert!(record["codex"].is_null(), "{record}");
 }
 
-/// Claude subscription setup must finish its private file delivery before
-/// making the host connection usable, even without API endpoints. A
-/// nonsecret durable stamp witnesses completion without logging the token.
+/// Why it matters: the launch credentials file is the only way recipe
+/// authentication reaches Claude Code, so setup must have delivered it before
+/// the host connection becomes usable, and the token must stay on the host.
+/// Specified: a recipe whose Claude uses an API endpoint with a named token
+/// completes setup with a clean configure-agents step after writing the
+/// managed launch credentials, records a nonsecret Endpoint stamp (base URL,
+/// token name and revision) as the witness of completion, and keeps the token
+/// out of the event log and the stored record; a new host has no legacy
+/// Claude stamp, so its old settings file is never written.
 #[farhelm_testtrace::test]
-async fn claude_subscription_setup_delivers_only_to_the_host_before_attach() {
+async fn claude_endpoint_setup_delivers_only_to_the_host_before_attach() {
     use farhelm_proto::credentials::{CreateCredential, CredentialKind};
+    const TOKEN: &str = "fictional-setup-claude-endpoint-token";
     let f = fixture(false).await;
     let mut recipe = crate::tensorlake::recipes::tests_support::save();
     recipe.base = RecipeBase::TensorlakeImage {
@@ -1450,12 +1426,15 @@ async fn claude_subscription_setup_delivers_only_to_the_host_before_attach() {
         .store
         .create_credential(CreateCredential {
             name: "claude".into(),
-            kind: CredentialKind::ClaudeLogin,
-            secret: "sk-ant-oat01-fictional-setup-claude".into(),
+            kind: CredentialKind::EndpointToken,
+            secret: TOKEN.into(),
         })
         .await
         .unwrap();
-    recipe.claude_login_credential = Some("claude".into());
+    recipe.claude = Some(farhelm_proto::tensorlake::recipes::EndpointSave {
+        base_url: "https://endpoint.example/v1".into(),
+        token_credential: Some("claude".into()),
+    });
     f.harness
         .store
         .update_tensorlake_recipe("test-recipe".into(), recipe)
@@ -1475,7 +1454,7 @@ async fn claude_subscription_setup_delivers_only_to_the_host_before_attach() {
     let events = std::fs::read_to_string(f.root.path().join("backend/events.jsonl")).unwrap();
     f.assert_host_delivery(accepted.host_id, "wrote-agent-credentials")
         .await;
-    assert!(!events.contains("sk-ant-oat01-fictional-setup-claude"));
+    assert!(!events.contains(TOKEN));
     assert!(
         !events.contains("wrote-claude-settings"),
         "a newly prepared host has no legacy Claude delivery stamp"
@@ -1495,12 +1474,11 @@ async fn claude_subscription_setup_delivers_only_to_the_host_before_attach() {
         .await
         .unwrap();
     let record: serde_json::Value = serde_json::from_str(&json).unwrap();
-    assert_eq!(
-        record["claude_environment"]["Subscription"]["name"],
-        "claude"
-    );
-    assert_eq!(record["claude_environment"]["Subscription"]["revision"], 1);
-    assert!(!json.contains("sk-ant-oat01-fictional-setup-claude"));
+    let stamp = &record["claude_environment"]["Endpoint"];
+    assert_eq!(stamp["base_url"], "https://endpoint.example/v1", "{record}");
+    assert_eq!(stamp["credential"][0], "claude", "{record}");
+    assert_eq!(stamp["credential"][1], 1, "{record}");
+    assert!(!json.contains(TOKEN));
 }
 
 /// GitHub-only recipes must enter setup's credential step without an agent

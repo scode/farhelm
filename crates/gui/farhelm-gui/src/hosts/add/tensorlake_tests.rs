@@ -32,7 +32,7 @@ fn recipe(name: &str, base: &str) -> Value {
         "base": { "kind": "image", "image": base },
         "packages": ["jq"],
         "claude": null, "codex": null,
-        "claude_login_credential": null, "codex_login_credential": null, "github_token_credential": null,
+        "github_token_credential": null,
         "tunnels": [],
     })
 }

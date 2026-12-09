@@ -10,15 +10,12 @@ use farhelm_common::recipe_credentials::{
 };
 use serde_json::{Map, Value};
 
-/// Compose Claude's part of a new snapshot. Its modes have distinct keys, so a mode change drops every key from
-/// the previous mode. A tokenless Claude endpoint retains the empty token value the old settings writer assigned.
-pub(super) fn claude_environment(
-    endpoint: Option<ResolvedEndpoint>,
-    subscription: Option<String>,
-) -> RecipeCredentials {
-    let env = if let Some(token) = subscription {
-        [("CLAUDE_CODE_OAUTH_TOKEN".into(), token)].into()
-    } else if let Some(endpoint) = endpoint {
+/// Compose Claude's part of a new snapshot: the API endpoint's keys, or nothing for None. The snapshot is complete,
+/// so a host whose earlier snapshot carried other Claude keys (such as a `CLAUDE_CODE_OAUTH_TOKEN` from the removed
+/// subscription mode) loses them with the next delivery. A tokenless Claude endpoint retains the empty token value
+/// the old settings writer assigned.
+pub(super) fn claude_environment(endpoint: Option<ResolvedEndpoint>) -> RecipeCredentials {
+    let env = if let Some(endpoint) = endpoint {
         [
             ("ANTHROPIC_BASE_URL".into(), endpoint.base_url),
             (
@@ -99,6 +96,11 @@ pub(super) fn seed_claude_onboarding(
 /// Remove the three keys an earlier Farhelm could write. Callers establish
 /// that Farhelm previously managed this file. A clean file keeps its exact
 /// bytes, and malformed input receives a fixed diagnostic.
+///
+/// `CLAUDE_CODE_OAUTH_TOKEN` stays on the list although Farhelm no longer
+/// delivers subscription logins: a host stamped by an older Farhelm can still
+/// hold one in `~/.claude/settings.json`, and this one-time legacy cleanup
+/// (R-3TB7V) is what removes it.
 pub(super) fn clear_claude(bytes: Option<&[u8]>) -> Result<Option<Vec<u8>>, String> {
     let Some(bytes) = bytes else { return Ok(None) };
     let mut value = claude_document(bytes)?;
@@ -245,13 +247,10 @@ mod tests {
 
     /// Each mode writes a complete snapshot, so a new launch cannot inherit
     /// variables from an earlier delivery mode through the managed file.
+    /// Specified: API endpoint mode yields exactly the base URL and auth token
+    /// keys (an empty token when none is selected), and None yields no keys.
     #[test]
     fn claude_environment_carries_only_the_selected_mode() {
-        let subscription = claude_environment(None, Some("fictional-login".into()));
-        assert_eq!(
-            subscription.env,
-            [("CLAUDE_CODE_OAUTH_TOKEN".into(), "fictional-login".into())].into()
-        );
         for token in [Some("fictional-new"), None] {
             let endpoint = ResolvedEndpoint {
                 base_url: "https://new.test".into(),
@@ -259,7 +258,7 @@ mod tests {
                 revision: None,
                 incarnation: None,
             };
-            let env = claude_environment(Some(endpoint), None);
+            let env = claude_environment(Some(endpoint));
             assert_eq!(
                 env.env,
                 [
@@ -272,7 +271,7 @@ mod tests {
                 .into()
             );
         }
-        assert!(claude_environment(None, None).env.is_empty());
+        assert!(claude_environment(None).env.is_empty());
     }
 
     /// Cleanup removes only the owned selection and bearer token. It must not
@@ -307,7 +306,12 @@ mod tests {
     #[test]
     fn codex_endpoint_coexists_with_claude_in_a_single_snapshot() {
         for token in [None, Some("fictional-codex")] {
-            let mut credentials = claude_environment(None, Some("fictional-claude".into()));
+            let mut credentials = claude_environment(Some(ResolvedEndpoint {
+                base_url: "https://claude.test".into(),
+                token: Some("fictional-claude".into()),
+                revision: None,
+                incarnation: None,
+            }));
             add_codex_endpoint(
                 &mut credentials,
                 Some(ResolvedEndpoint {
@@ -320,10 +324,7 @@ mod tests {
             let descriptor = credentials.codex_endpoint.unwrap();
             assert_eq!(descriptor.base_url, "https://new.test/v1");
             assert_eq!(descriptor.has_token, token.is_some());
-            assert_eq!(
-                credentials.env["CLAUDE_CODE_OAUTH_TOKEN"],
-                "fictional-claude"
-            );
+            assert_eq!(credentials.env["ANTHROPIC_AUTH_TOKEN"], "fictional-claude");
             assert_eq!(
                 credentials
                     .env

@@ -18,8 +18,12 @@ use rusqlite::{OptionalExtension, params};
 
 use crate::{AppState, store::HelmStore};
 
-/// JSON encoding can expand a bounded pasted file; the value itself has a
-/// separate smaller limit, shared with the client validation.
+/// A request-size cap applied before decoding, far above any valid request:
+/// every credential value is a token of at most 4096 bytes, checked after
+/// decoding by the same validation the client runs. The headroom dates from
+/// when the catalog also took pasted Codex login files (up to 64 KiB, more once
+/// JSON-escaped); the value check, not this cap, is what refuses an oversized
+/// token.
 pub(crate) const BODY_LIMIT: usize = 512 * 1024;
 
 /// Refusals are fixed text: neither a malformed paste nor a storage failure
@@ -212,8 +216,6 @@ fn users(conn: &rusqlite::Connection, name: &str) -> rusqlite::Result<Vec<String
         "SELECT name FROM tensorlake_recipes
          WHERE json_extract(spec_json, '$.claude.token_credential') = ?1
             OR json_extract(spec_json, '$.codex.token_credential') = ?1
-            OR json_extract(spec_json, '$.codex_login_credential') = ?1
-            OR json_extract(spec_json, '$.claude_login_credential') = ?1
             OR json_extract(spec_json, '$.github_token_credential') = ?1 ORDER BY name",
     )?;
     statement.query_map([name], |row| row.get(0))?.collect()

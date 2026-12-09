@@ -566,7 +566,7 @@ pub(super) fn settings_recipes_rows_setup(state: &SceneState, window: &mut Windo
             "base": base,
             "packages": ["jq", "ripgrep"],
             "claude": null, "codex": null,
-            "claude_login_credential": null, "codex_login_credential": null, "github_token_credential": null,
+            "github_token_credential": null,
             "tunnels": [{ "sandbox_port": 8080, "host": "127.0.0.1", "port": 8080 }],
             "snapshot": snapshot,
             "build": build,
@@ -626,7 +626,7 @@ pub(super) fn settings_recipes_places_setup(state: &SceneState, window: &mut Win
         "base": { "kind": "tensorlake_ubuntu" },
         "packages": ["jq"],
         "claude": null, "codex": null,
-        "claude_login_credential": null, "codex_login_credential": null, "github_token_credential": null,
+        "github_token_credential": null,
         "tunnels": [],
         "snapshot": {
             "id": "snap-1", "built_at": 1_793_714_525, "base": { "kind": "tensorlake_ubuntu" }, "disk_gb": 20,

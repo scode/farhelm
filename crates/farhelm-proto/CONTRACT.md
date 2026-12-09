@@ -197,7 +197,9 @@ supervisor use the protocol; they live here because both ends must agree on them
   packages actually built so staleness compares both.
 - R-XD598: A recorded built snapshot without a `base` reads as Tensorlake Ubuntu.
 - R-VF8M8: The recipe API refuses the old `source` payload shape.
-- R-T1DS6: Recipe request decoding rejects the old `claude.token` / `codex.token` fields.
+- R-T1DS6: Recipe request decoding rejects the old `claude.token` / `codex.token` fields and the removed
+  `claude_login_credential` / `codex_login_credential` names; credential decoding rejects the removed `claude_login` /
+  `codex_login` kinds.
 - R-8STPK: A recipe name is embedded verbatim, unsanitized, in its builder's sandbox name, so the name grammar only
   admits valid Tensorlake name parts.
 - R-EB2EB: Recipe package words must start with a lowercase letter or digit.
@@ -614,9 +616,10 @@ enforced_by: review
 
 enforced_by: test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::wire_shapes_are_tagged_and_saves_are_strict
 
-### R-T1DS6: Old token fields
+### R-T1DS6: Old token and login fields
 
-enforced_by: review
+enforced_by: test:crates/farhelm-proto/src/credentials.rs::removed_login_kinds_do_not_decode,
+test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::removed_login_selections_are_refused_on_save, review
 
 ### R-8STPK: Recipe names are sandbox name parts
 

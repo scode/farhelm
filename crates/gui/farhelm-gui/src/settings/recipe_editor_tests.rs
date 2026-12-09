@@ -153,8 +153,6 @@ pub(super) fn with_credentials(name: &str) -> Value {
         "packages": ["git", "jq"],
         "claude": { "base_url": "http://127.0.0.1:8080", "token_credential": "work-endpoint" },
         "codex": { "base_url": "http://127.0.0.1:8081", "token_credential": null },
-        "claude_login_credential": null,
-        "codex_login_credential": null,
         "github_token_credential": "ci-token",
         "tunnels": [{ "sandbox_port": 8080, "host": "127.0.0.1", "port": 8080 }],
         "snapshot": null,
@@ -257,7 +255,7 @@ fn a_new_recipe_is_created_under_its_key_and_its_pushed_row_shows(cx: &mut TestA
             "base": { "kind": "tensorlake_ubuntu" },
             "packages": [],
             "claude": null, "codex": null,
-            "claude_login_credential": null, "codex_login_credential": null, "github_token_credential": null,
+            "github_token_credential": null,
             "tunnels": [],
         }}))
     );
@@ -463,8 +461,6 @@ fn edit_then_save_sends_the_recipes_credential_choices_back_unchanged(cx: &mut T
             "packages": ["git", "jq"],
             "claude": { "base_url": "http://127.0.0.1:8080", "token_credential": "work-endpoint" },
             "codex": { "base_url": "http://127.0.0.1:8081", "token_credential": null },
-            "claude_login_credential": null,
-            "codex_login_credential": null,
             "github_token_credential": "ci-token",
             "tunnels": [{ "sandbox_port": 8080, "host": "127.0.0.1", "port": 8080 }],
         }))

@@ -15,8 +15,8 @@ reads them at spawn. Which credentials a user can pick, and where, is the enviro
 
 - R-Q5FB2: The stdin uploader atomically replaces one mode-0600 `agent-credentials` file in the supervisor's state
   directory, bounded to 1 MiB of JSON.
-- R-ZCNA5: The agent-credentials file maps Claude endpoint/subscription and Codex endpoint selections to fixed
-  environment names (list in detail).
+- R-ZCNA5: The agent-credentials file maps Claude and Codex API endpoint selections to fixed environment names (list in
+  detail).
 - R-WPGZ2: The helm sends the extended agent-credentials file only after a compatible supervisor (protocol 87 or later)
   connects; until then setup may write the old Claude-only format and leaves a delivered combined file alone.
 - R-5XH5Y: An empty credential snapshot unlinks the owned agent-credentials file.
@@ -42,7 +42,6 @@ enforced_by: review
 ### R-ZCNA5: Environment names in the agent-credentials file
 
 - Claude API endpoint supplies `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` (empty for a tokenless endpoint).
-- Claude Subscription supplies the login as `CLAUDE_CODE_OAUTH_TOKEN`.
 - Codex API endpoint supplies `codex_endpoint` (the base URL and whether the bearer is present) and, if a bearer is
   selected, the bearer in the `env` map as `FARHELM_CODEX_ENDPOINT_TOKEN`.
 

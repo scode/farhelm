@@ -137,7 +137,9 @@ pub(crate) struct ResolvedEndpoint {
 ///
 /// Never crosses the HTTP boundary; [`Self::view`] is the only way out.
 /// Rows are written only through [`Self::saved`], so a stored recipe has
-/// passed `check_recipe` with this build's or an older build's rules.
+/// passed `check_recipe` with this build's or an older build's rules. Older
+/// rows could also carry `claude_login_credential` / `codex_login_credential`;
+/// schema 107 strips both, and decoding ignores unknown fields regardless.
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Recipe {
     /// Tensorlake alone uses these limits. A Podman build keeps the choice
@@ -147,8 +149,6 @@ pub(crate) struct Recipe {
     pub(crate) packages: Vec<String>,
     pub(crate) claude: Option<StoredEndpoint>,
     pub(crate) codex: Option<StoredEndpoint>,
-    pub(crate) claude_login_credential: Option<String>,
-    pub(crate) codex_login_credential: Option<String>,
     pub(crate) github_token_credential: Option<String>,
     pub(crate) tunnels: Vec<Tunnel>,
 }
@@ -170,8 +170,6 @@ impl Recipe {
             packages: save.packages,
             claude,
             codex,
-            claude_login_credential: save.claude_login_credential,
-            codex_login_credential: save.codex_login_credential,
             github_token_credential: save.github_token_credential,
             tunnels: save.tunnels,
         })
@@ -192,8 +190,6 @@ impl Recipe {
             packages: self.packages.clone(),
             claude: endpoint(&self.claude),
             codex: endpoint(&self.codex),
-            claude_login_credential: self.claude_login_credential.clone(),
-            codex_login_credential: self.codex_login_credential.clone(),
             github_token_credential: self.github_token_credential.clone(),
             tunnels: self.tunnels.clone(),
             snapshot: None,

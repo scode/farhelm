@@ -6,9 +6,11 @@ scope = "Claude Code: Guarded flags, trust switch editing Claude's settings file
 # Claude Code
 
 Claude Code's launch flags, credentials setup, the opt-in workspace trust edit, and the Claude-specific rules of
-conversation tracking. The Claude rules of Restart itself (the missing transcript, the transcript check) are in the
-sessions-restart part (R-KFY26, R-8DKG3). Muse shares Claude's positional attribution (R-4425D) and its pin rules
-(R-9V221, in the harness-muse part). R-ANTM3, in the launch-agent-options part, lists every harness's Guarded flags.
+conversation tracking. Farhelm supplies Claude only API endpoint credentials, never a subscription login or OAuth token
+(R-RCF9H in the global part); signing in with a subscription is the user's own step on the host (R-7GQP7). The Claude
+rules of Restart itself (the missing transcript, the transcript check) are in the sessions-restart part (R-KFY26,
+R-8DKG3). Muse shares Claude's positional attribution (R-4425D) and its pin rules (R-9V221, in the harness-muse part).
+R-ANTM3, in the launch-agent-options part, lists every harness's Guarded flags.
 
 ## Summary
 
