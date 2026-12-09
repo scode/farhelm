@@ -1,0 +1,481 @@
++++
+kind = "area"
+scope = "Directory identity, archive into .farhelm-trash, legacy archive migration, Trash dialog, permanent deletion and background remover, cleanup failure surfacing"
++++
+
+# Archived checkouts and the trash
+
+What happens to a managed checkout after its last session is deleted: how Farhelm recognizes a directory it created, how
+the checkout is archived into the trash under its root, the Trash dialog, permanent deletion and the background remover,
+and how cleanup failures reach the user. Creating checkouts, spares and ownership limits are in the checkouts part;
+consent for permanent deletion is in the destructive-consent part.
+
+## Summary
+
+**Directory identity**
+
+- R-W0T59: Farhelm identifies directories it created by inode plus creation time, using the device number only where no
+  creation time was recorded (R-WW17C, R-FE45V); no check compares device numbers otherwise.
+- R-WW17C: A checkout recorded and still observed without a creation time is unconfirmed: Delete releases it unarchived
+  with a notice, the trash never deletes it, and its agent trust is the user's choice.
+- R-FE45V: A checkout recorded before creation times were kept keeps the inode-and-device comparison, even if its
+  filesystem now reports creation times.
+
+**Archiving on Delete**
+
+- R-QQ90R: Checkout ownership follows use: any session in the checkout or its canonical subdirectories holds a
+  reference, including stopped, exited and errored ones.
+- R-08S7B: Delete releases its reference; only the final reference moves the checkout into `.farhelm-trash` under its
+  root, as basename plus timestamp with collision handling.
+- R-FW38M: The archive move is a no-overwrite move: never recursive deletion or a cross-device copy fallback.
+- R-QTFBG: A foreign object that replaced the recorded checkout path is left untouched.
+- R-SGBA8: The UI calls the checkout archive "the trash".
+
+**Legacy trash**
+
+- R-C5CPK: Legacy trash in `farhelm-archived-working-copies` moves to `.farhelm-trash` before a root's trash is next
+  used, including for roots reachable only later.
+- R-Y3J8H: The legacy-trash move never replaces an existing `.farhelm-trash` or merges contents; when both exist, only
+  the new one is used.
+- R-JRF12: An older managed checkout overlapping the legacy trash blocks migration and is left untouched; the blocked
+  trash operation is reported, records kept.
+- R-3GHJ8: A session started inside old trash keeps its recorded path, so its Restart can fail after migration (known
+  gap); permanent deletion still refuses that archive.
+
+**The Trash control and dialog**
+
+- R-Y1W84: The session list header places Trash, Templates and New in that order.
+- R-G6BXJ: Trash shows an outline can when empty, and an open-lid can with a count when it holds checkouts on reachable
+  hosts.
+- R-QVWQ1: The Trash dialog groups archives newest first by host, showing repository, archive time, bounded disk usage
+  and the directory to copy work out of.
+- R-DNR1S: Unreachable hosts stay visible in Trash but cannot be checked or deleted; unknown sizes make totals
+  explicitly partial.
+- R-ADFJ2: Per-host and global trash delete ask once in place, naming hosts, count and size and warning of lost work;
+  global skips unreachable hosts and waits for every reachable one.
+- R-XFFVE: Trash has no restore action and no automatic cleanup.
+- R-HVZFM: Each archived checkout has a delete button that removes it immediately without confirmation or a lost-work
+  warning, under the same guards as bulk cleanup.
+- R-WWGDW: The Trash dialog pins a header (title, total, close) and a footer (Close, then Delete all); phone widths
+  stack footer actions as full-width rows.
+- R-SD38R: The global confirmation sits in a bounded keyboard-scrollable region above the footer, focused on open;
+  cancelling refocuses Delete all; per-host ones stay in their section.
+- R-D9SQ8: Trash's initial focus is footer Close; Tab goes header close, archive body, then footer actions.
+
+**Deleting from the trash**
+
+- R-3Q9K1: Confirming a bulk trash delete closes the dialog and sends one request per host with frozen IDs; an entry's
+  own Delete keeps the dialog open.
+- R-548ED: On a host reporting accepted cleanup, the row stays marked removing until a later listing confirms it gone;
+  older hosts keep their row-disappearance behavior.
+- R-RDTK2: Close, header close and Escape stay available during a trash delete request.
+- R-69JHM: A trash delete answers once the host has moved the folders aside, with per-entry results; removal continues
+  as ordinary visible state and nothing waits on it.
+- R-S3KCS: A trash delete on a host that does not answer within the usual wait gets a timeout reply while cleanup goes
+  on; Trash then shows what it removes.
+- R-1BFZ9: Trash deletes do not block other actions; the trash control prevents its own overlapping deletes; the listing
+  is rechecked after deletes settle.
+- R-WC0GZ: Trash refusals the helm reports stay visible on the next dialog opening, and the trash button's tooltip says
+  to open the trash to see why.
+- R-4D4AN: A host's trash notices disappear when a successful host registry refresh confirms the host was removed;
+  disconnection or a failed refresh does not acknowledge them.
+
+**Freeing space**
+
+- R-G5X23: While an accepted trash delete runs or a host reports freeing space, only the trash button's can turns upside
+  down and bobs (static, still upside down, under Reduce Motion).
+- R-HHXP7: The window rechecks only hosts that last reported active removal, every few seconds, and idle hosts are not
+  polled; whether rechecks continue after a failed read is undecided (open question).
+- R-P4KQX: A failed trash read keeps the last removal report instead of implying removal finished.
+
+**The archive cue**
+
+- R-Z7E2H: Only the client that issued a session Delete plays the archive cue, only when the host confirms a checkout
+  moved, and never under reduced motion; whether the row's outline flies into the trash is undecided (open question).
+
+**Permanent cleanup on the host**
+
+- R-3GKXF: Trash delete (single or bulk) is the permanent-cleanup exception and removes only recorded archives whose
+  opened root and directory match their ownership evidence.
+- R-RXSFZ: Trash delete never follows symlinks or crosses mounts and refuses an archive holding a retained session's
+  working folder (known gap: symlink retargeting).
+- R-P2QSB: Missing or mismatched trash records can be discarded without touching a replacement folder; other failures
+  are reported and stay retryable.
+- R-HZTGF: Permanent cleanup moves each selected folder aside inside the trash directory and answers without waiting for
+  recursive removal.
+- R-VBMDN: The working-copy record stays until the files are gone, and Trash lists the folder while removal is queued or
+  running, not as a recoverable archive.
+- R-9X76K: One background remover per supervisor frees trash space sequentially without blocking launches, restarts or
+  session Deletes.
+- R-0W9JN: A restarted supervisor resumes accepted trash removals.
+- R-M3446: A failed removal stays listed with reason and time; Retry makes one more attempt through the same checks; no
+  permission changes, other-user removal or timed retry.
+- R-TQ0QR: The trash listing reports queued or running removal separately from a retained failure; older supervisors
+  omit these facts and keep their old behavior.
+
+**Cleanup failures**
+
+- R-20W3N: A trash cleanup failure appears in the rail bell with host, checkout, last size, reason and time; Retry now
+  and Open Trash use the same checks and dialog.
+- R-C5M3Z: Retry acceptance alone never resolves a cleanup notice; a later successful listing must confirm the checkout
+  is gone (which listings can: R-W86AT).
+
+**Directories accepted for removal**
+
+- R-3PB60: New sessions (including fresh checkouts rooted in the trash) cannot enter a directory accepted for removal or
+  its unresolved original location, nor their canonical aliases.
+- R-2RKBE: Startup preserves an accepted-for-removal directory that contains any retained session's working path instead
+  of queuing its removal.
+
+## Rules
+
+### R-W0T59: How Farhelm recognizes its directories
+
+Every check of such a directory against an identity recorded earlier follows this rule rather than comparing device
+numbers.
+
+Why: on supported setups (btrfs subvolumes, NFS, overlayfs, some device-mapper configurations) the device number can
+change across an ordinary reboot or remount, so comparing it would permanently refuse the user's own folder, while inode
+plus creation time still detects a folder replaced at the same path.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/working_copies.rs::a_changed_device_number_with_matching_birth_time_is_the_same_folder,
+test:crates/farhelm-supervisor/src/working_copies.rs::a_different_birth_time_is_a_different_object,
+test:crates/farhelm-supervisor/src/working_copies.rs::a_recreated_checkout_directory_is_a_different_object, review
+
+### R-WW17C: Checkouts without a creation time are unconfirmed
+
+This covers a checkout recorded without a creation time whose folder still reports none. Farhelm treats it as
+unconfirmed: Delete releases it without archiving it, with the not-archived notice (R-74JV4); the trash never deletes it
+permanently; and a new session started in it gets the agent trust the user opted into, as any directory the user chose
+does, so Claude's trust entry is not removed when the checkout is archived.
+
+Why: such a checkout cannot be told from a folder removed and re-cloned at the same path.
+
+enforced_by: test:crates/farhelm-supervisor/src/working_copies.rs::a_checkout_without_any_creation_time_is_unconfirmed,
+review
+
+### R-FE45V: Checkouts recorded before creation times
+
+enforced_by: review
+
+### R-QQ90R: Ownership follows use
+
+Ownership follows use, not the lifetime of the session that first requested the checkout. Ordinary sessions in a managed
+directory or its canonical subdirectories also hold references, including references to managed ancestors.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/teardown.rs::deleting_the_last_reference_archives_and_other_members_hold_the_directory,
+review
+
+### R-08S7B: The last reference archives the checkout
+
+The archived checkout keeps its original basename plus a timestamp, with collision handling, inside `.farhelm-trash`
+under its original root.
+
+enforced_by: test:crates/farhelm-supervisor/src/working_copies.rs::archive_move_happy_path_archives_once_and_journals,
+test:crates/farhelm-supervisor/src/working_copies.rs::archive_move_collision_appends_a_uuid_suffix_and_persists_it,
+test:crates/farhelm-supervisor/src/service/teardown.rs::deleting_the_last_reference_archives_and_other_members_hold_the_directory
+
+### R-FW38M: Archiving is a move
+
+enforced_by:
+test:crates/farhelm-supervisor/src/working_copies.rs::archive_move_rejects_a_foreign_device_archive_root_when_two_filesystems_exist,
+review
+
+### R-QTFBG: A foreign replacement is left alone
+
+The foreign object is neither archived nor removed.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/working_copies.rs::archive_move_fails_closed_on_a_foreign_object_at_the_source,
+test:crates/farhelm-supervisor/src/service/teardown.rs::delete_after_reopen_preserves_foreign_source_when_archive_destination_matches
+
+### R-SGBA8: The archive is the trash
+
+enforced_by: review
+
+### R-C5CPK: Legacy trash moves to the new name
+
+The move happens before that root's trash is next archived into, recovered, listed or deleted from.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/working_copies.rs::archive_move_migrates_legacy_trash_before_adding_another_checkout,
+test:crates/farhelm-supervisor/src/checkout_trash.rs::listing_migrates_legacy_trash_when_an_unreachable_root_returns,
+test:crates/farhelm-supervisor/src/checkout_trash.rs::deletion_migrates_legacy_trash_before_removing_the_selected_archive
+
+### R-Y3J8H: The legacy move never merges
+
+enforced_by:
+test:crates/farhelm-supervisor/src/working_copies.rs::archive_move_leaves_a_second_legacy_namespace_untouched,
+test:crates/farhelm-supervisor/src/working_copies.rs::migration_rename_errors_preserve_legacy_trash_and_leave_the_new_name_absent,
+review
+
+### R-JRF12: An overlapping checkout blocks migration
+
+The blocked trash operation is reported rather than its records forgotten.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/checkout_trash.rs::blocked_legacy_migration_retains_the_archive_record_and_active_checkout
+
+### R-3GHJ8: Sessions started inside old trash
+
+The session keeps its recorded working-directory spelling. Permanent deletion still recognizes its reference and refuses
+to delete that archive.
+
+Known gap: restarting such a session can fail after the move.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/checkout_trash.rs::legacy_spelled_session_directories_protect_a_migrated_archive,
+review
+
+### R-Y1W84: The list header's order
+
+enforced_by: test:crates/gui/farhelm-gui/src/trash/tests.rs::the_list_heading_places_trash_before_templates
+
+### R-G6BXJ: The Trash control's can
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/trash/tests.rs::the_can_is_outlined_when_empty_and_open_with_a_count_when_full
+
+### R-QVWQ1: What the Trash dialog shows
+
+The directory shown is where the user copies work out before cleanup.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::each_host_card_shows_its_archives_and_an_unreachable_host_offers_nothing,
+review
+
+### R-DNR1S: Unreachable hosts and partial totals
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::each_host_card_shows_its_archives_and_an_unreachable_host_offers_nothing,
+test:crates/gui/farhelm-gui/src/trash/listing/tests.rs::totals_qualify_unchecked_entries_and_partial_sizes
+
+### R-ADFJ2: Per-host and global delete
+
+The question names the confirmed hosts, the checkout count and size, and warns that uncommitted or unpushed work is
+permanently lost. The global action skips unreachable hosts and waits until every reachable host can be read.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/trash/listing/tests.rs::the_confirmation_names_counts_size_and_hosts_and_warns,
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::delete_all_waits_for_every_reachable_host,
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::a_hosts_delete_all_asks_inside_its_card_and_deletes_only_there
+
+### R-XFFVE: No restore and no automatic cleanup
+
+enforced_by: review
+
+### R-HVZFM: An entry's own delete
+
+The button is unavailable under the same host-listing and operation guards as bulk cleanup.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::an_entrys_delete_runs_at_once_and_keeps_its_row_until_a_listing_confirms_it_gone,
+test:crates/gui/farhelm-gui/src/trash/listing/tests.rs::an_entry_delete_selects_one_listed_checkout_only_under_the_hosts_guards
+
+### R-WWGDW: The dialog's pinned header and footer
+
+The pinned header keeps the title, total and a close control visible while the archive list scrolls.
+
+enforced_by: review
+
+### R-SD38R: Where the confirmations sit
+
+The global confirmation's actions are brought into view and focused when it opens.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::page_keys_scroll_the_global_questions_region_from_its_focused_answer,
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::cancelling_returns_focus_to_delete_all_while_it_is_unavailable,
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::a_hosts_delete_all_asks_inside_its_card_and_deletes_only_there,
+review
+
+### R-D9SQ8: Trash's focus order
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::opening_measures_each_reachable_host_and_starts_on_footer_close,
+review
+
+### R-3Q9K1: Bulk delete sends frozen batches
+
+The hosts progress independently.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::delete_all_sends_one_frozen_delete_per_reachable_host,
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::an_entrys_delete_runs_at_once_and_keeps_its_row_until_a_listing_confirms_it_gone
+
+### R-548ED: Rows stay removing until a listing confirms
+
+Older hosts are those that do not report accepted cleanup.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/trash/listing/tests.rs::an_accepted_delete_keeps_a_capable_hosts_row_removing_until_a_later_listing
+
+### R-RDTK2: The dialog stays closable
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::closing_the_dialog_leaves_a_running_delete_to_finish, review
+
+### R-69JHM: A trash delete does not wait for removal
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/trash_remover.rs::retirement_replies_while_removal_leaves_admission_and_browse_workers_free
+
+### R-S3KCS: A slow host's trash delete
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::a_timed_out_delete_reads_nothing_until_the_trash_epoch_moves,
+review
+
+### R-1BFZ9: Trash deletes and other work
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::a_confirmation_while_another_trash_delete_runs_sends_nothing_and_says_why,
+review
+
+### R-WC0GZ: Refusals stay visible
+
+enforced_by: test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::a_refused_delete_stays_visible_on_the_next_opening,
+review
+
+### R-4D4AN: What removes a host's trash notices
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::notices_go_only_when_a_readable_registry_drops_their_host
+
+### R-G5X23: The can bobs while space is freed
+
+Its tooltip names the hosts freeing space.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/trash/tests.rs::the_can_bobs_while_space_is_freed_and_stands_still_under_reduced_motion,
+review
+
+### R-HHXP7: Only removing hosts are rechecked
+
+Common ground: only hosts whose last report says removal is active are rechecked, every few seconds; no poll runs for
+idle hosts; a listing that reports completion ends the rechecks; and a failed read keeps the last removal report
+(R-P4KQX).
+
+open-question: P0197.2 says the window rechecks those hosts "every few seconds until they report completion". I0423.2
+says "A failed read keeps the last removal report and ends the rechecks until the host's trash epoch moves, it
+reconnects or the dialog opens." Today the code pauses the rechecks after a failed read until one of those events
+(`crates/gui/farhelm-gui/src/trash.rs`, tested in `crates/gui/farhelm-gui/src/trash/tests.rs`). Does a failed read stop
+the automatic rechecks, so a host can stay marked as removing with no further read until one of those events? The other
+side is R-63DS4. Old precedence, not a resolution: under I0001.2 (now R-STXSN) the product spec governs observable
+behavior, which favours P0197.2's side (rechecks every few seconds until the hosts report completion).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/trash/tests.rs::only_a_host_freeing_space_is_rechecked_until_it_reports_completion
+
+### R-P4KQX: A failed read keeps the removal report
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/trash/tests.rs::a_failed_recheck_ends_the_rechecks_until_the_trash_epoch_moves, review
+
+### R-Z7E2H: The archive cue
+
+Common ground: only the client that issued a session Delete plays an archive cue, and only when the host confirms that a
+checkout moved; the cue ends with the trash wiggling briefly; reduced motion skips the whole cue.
+
+open-question: P0198.1 says "the row's dashed outline flies into the trash, which then wiggles briefly." I0424.15 says
+"the row outline's flight into the can is not built yet, waiting for an overlay above the sidebar that only the layer
+manager may draw." Today the code plays only the wiggle (`crates/gui/farhelm-gui/src/trash/cue.rs`). Is the outline's
+flight part of the cue? The other side is R-MM3BQ. Old precedence, not a resolution: under I0001.2 (now R-STXSN) the
+product spec governs observable behavior, which favours P0198.1's side (the outline flies into the trash).
+
+enforced_by: test:crates/gui/farhelm-gui/src/trash/cue/tests.rs::a_confirmed_archive_from_this_window_wiggles_the_can,
+test:crates/gui/farhelm-gui/src/trash/cue/tests.rs::nothing_but_a_confirmed_archive_wiggles,
+test:crates/gui/farhelm-gui/src/trash/cue/tests.rs::reduced_motion_or_a_hidden_button_plays_nothing, review
+
+### R-3GKXF: The permanent-cleanup exception
+
+A trash delete, whether an immediate single-checkout delete or a confirmed bulk delete, is the one path that permanently
+removes checkout content.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/checkout_trash.rs::listing_retains_a_replaced_archive_until_confirmed_deletion,
+test:crates/farhelm-supervisor/src/checkout_trash.rs::deletion_refuses_symlink_archives_and_replaced_roots, review
+
+### R-RXSFZ: No symlinks, no mounts, no live working folders
+
+Known gap: this protection does not cover a working folder reached through a symlink the user retargets after launch.
+
+enforced_by: test:crates/farhelm-supervisor/src/checkout_trash.rs::confined_open_refuses_a_real_mount_boundary,
+test:crates/farhelm-supervisor/src/checkout_trash.rs::deletion_preserves_unrecorded_neighbours_and_symlink_targets,
+test:crates/farhelm-supervisor/src/checkout_trash.rs::deletion_refuses_a_session_inside_the_archive
+
+### R-P2QSB: Discarding stale records
+
+enforced_by:
+test:crates/farhelm-supervisor/src/checkout_trash.rs::listing_counts_only_existing_recorded_archives_and_prunes_missing,
+test:crates/farhelm-supervisor/src/checkout_trash.rs::listing_retains_a_replaced_archive_until_confirmed_deletion,
+review
+
+### R-HZTGF: Cleanup moves folders aside first
+
+Beyond R-69JHM (the trash delete answers once the folders are moved aside): the move aside happens after the ownership
+checks of R-3GKXF and R-RXSFZ, inside the same trash directory.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/checkout_trash.rs::retirement_hides_the_tree_but_retains_its_recovery_record,
+test:crates/farhelm-supervisor/src/service/trash_remover.rs::retirement_replies_while_removal_leaves_admission_and_browse_workers_free
+
+### R-VBMDN: Folders being removed stay listed
+
+The folder's files may already be partly removed, so it is not an untouched archive to recover from.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/checkout_trash.rs::retirement_hides_the_tree_but_retains_its_recovery_record,
+test:crates/farhelm-supervisor/src/service/trash_remover.rs::queued_snapshot_and_ended_worker_have_truthful_listing_states
+
+### R-9X76K: One background remover
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/trash_remover.rs::failed_removal_is_attempted_once_and_the_next_folder_still_finishes,
+test:crates/farhelm-supervisor/src/service/trash_remover.rs::retirement_replies_while_removal_leaves_admission_and_browse_workers_free
+
+### R-0W9JN: Removal survives a supervisor restart
+
+enforced_by: test:crates/farhelm-supervisor/src/checkout_trash.rs::startup_resumes_both_sides_of_the_retirement_rename,
+test:crates/farhelm-supervisor/src/service/trash_remover.rs::startup_recovery_keeps_ownership_after_its_awaiter_disappears
+
+### R-M3446: Failed removals and Retry
+
+A failed removal keeps its folder and record listed with the reason and failure time. **Retry** asks for one more
+attempt through the same cleanup checks. Farhelm never changes permissions or removes files as another user, and a
+running supervisor has no timed retry.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/trash_remover.rs::permission_failure_is_listed_and_explicit_retry_frees_the_folder,
+test:crates/farhelm-supervisor/src/service/trash_remover.rs::retry_authority_is_bound_to_the_observed_failure, review
+
+### R-TQ0QR: Removal state in the listing
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/trash_remover.rs::queued_snapshot_and_ended_worker_have_truthful_listing_states,
+test:crates/farhelm-proto/src/lib.rs::checkout_trash_old_entries_default_and_stuck_entries_roundtrip
+
+### R-20W3N: Cleanup failures in the bell
+
+Beyond R-T8NVH (the trash cleanup notice in the notifications-notices part): the notice in the navigation rail's bell
+carries the host, checkout, last known size, reason and failure time, and its **Retry now** and **Open Trash** actions
+use the same cleanup checks and the same Trash dialog.
+
+enforced_by:
+test:crates/farhelm-helm/src/notices.rs::repeated_failures_preserve_identity_read_state_and_known_size_across_reopen,
+test:crates/gui/farhelm-gui/src/trash/dialog/tests.rs::a_failed_removal_offers_retry_through_the_same_delete, review
+
+### R-C5M3Z: What resolves a cleanup notice
+
+enforced_by:
+test:crates/farhelm-helm/src/notices.rs::only_capable_authoritative_absence_resolves_and_reopens_without_realerting
+
+### R-3PB60: No new sessions in a directory being removed
+
+enforced_by: review
+
+### R-2RKBE: Startup keeps directories a session still uses
+
+enforced_by:
+test:crates/farhelm-supervisor/src/checkout_trash.rs::startup_preserves_retained_session_paths_on_both_sides_of_retirement

@@ -1,0 +1,834 @@
++++
+kind = "area"
+scope = "Recipe catalog, bases per provider, recipe editor and list, snapshot build and lazy preparation, build-sandbox ownership, orphaned sandboxes list, recipe conversion on upgrade"
++++
+
+# Environment recipes
+
+This part covers recipes: the helm-wide catalog of environment descriptions under Settings → **Recipes**, what a recipe
+holds, how its credentials reach hosts, the recipe list and editor, Tensorlake snapshot builds and prepared snapshots,
+and the **Sandboxes not on this helm** list. Named credentials themselves are in the environments-credentials part,
+sandbox sessions in the environments-sandbox-sessions part, container sessions in the environments-containers part and
+Tensorlake hosts in the tensorlake-hosts part.
+
+## Summary
+
+**The recipe catalog**
+
+- R-X0WAW: Recipes live in one helm-wide catalog under Settings → **Recipes** and describe both session environments and
+  Tensorlake sandboxes added as hosts.
+- R-BDE4P: A recipe has a base, optional Ubuntu packages, Claude Code and Codex auth choices, an optional named GitHub
+  token and outbound tunnels; its size applies only to Tensorlake.
+- R-88WM4: Base support: managed Ubuntu works on both providers; Tensorlake image/snapshot bases are Tensorlake-only;
+  container images are Podman-only; unsupported recipes show disabled; whether the recipe list's Build, Rebuild and
+  Retry apply to container bases is undecided (open question).
+- R-SJ36M: Farhelm builds on every supported base, adding packages, Claude Code and Codex before saving the snapshot or
+  image used for hosts or sessions.
+- R-M101V: Recipe names are lowercase letters, digits and hyphens (start with a letter, no trailing hyphen, ≤32 chars)
+  and never change; duplicates and deleting in-use recipes are refused.
+- R-W34RE: Size edits affect only hosts created afterwards, base and package edits only hosts created after the next
+  snapshot build; tunnels and credential selections are read when a host connects or is set up.
+- R-BXNWF: Upgrading drops old recipe-embedded tokens rather than importing them; the user re-enters them in
+  Credentials.
+- R-Q2B1R: Upgrading converts package-installing recipes to the Managed Ubuntu base (packages and built snapshot kept),
+  and image/snapshot recipes to that base with no packages or snapshot.
+- R-D499R: Converted image/snapshot recipes show No snapshot yet with Build snapshot (or keep a recorded build failure
+  with Retry); adding a host builds first.
+- R-FY4NE: Hosts already created from converted recipes keep running, reconnecting, suspending and deleting as before;
+  rerunning their setup builds no snapshot.
+
+**Endpoints, tunnels and credentials**
+
+- R-M2496: Each recipe endpoint is a base URL plus an optional named API endpoint credential from Settings →
+  Credentials.
+- R-CNNSD: The endpoint picker offers None and endpoint-token names and keeps the choice across URL edits; an
+  unavailable choice stays visible but cannot be saved.
+- R-Q5RRJ: A recipe tunnel makes an environment loopback port reach a host and port as seen from the helm's machine.
+- R-NHFCJ: Recipes store only credential names (tokens live in the credential catalog); missing or wrong-kind
+  credentials and deleting an in-use credential are refused.
+- R-XT92Q: Replacing a named token or login pushes it to hosts already using it (including connections being acquired);
+  others get it before their next connection is usable.
+- R-64NN4: Each host serializes credential deliveries and remembers successes per setting: unchanged reconnects do no
+  file work, and a later failure does not undo an earlier success.
+- R-JP9V3: A failed credential delivery leaves the connection usable, turns the host's status and mark amber with a
+  sanitized reason, and retries only on next connection or replacement.
+- R-GS2BM: Saving a replacement commits first, waits at most 20 seconds for delivery, and reports
+  `Saved; not delivered to <host>: <reason>` for failed or late hosts.
+- R-T5PPV: Ending a host's connected phase cancels its pending credential pushes before further transport work.
+
+**The recipe list**
+
+- R-7Y32C: The recipe list shows each recipe's name, providers, base, package and tunnel counts and build status per
+  place, with Rebuild per place.
+- R-JGP9G: Which container hosts get a per-place line follows fixed conditions (buildable, artifacts, failure, work,
+  availability, cleanup) (list in detail).
+- R-S3PE0: A container host's Rebuild is disabled when the place is unavailable or the base cannot run there, with the
+  reason in hover help.
+- R-T3ZJC: Tensorlake snapshot status is shown separately in the recipe list.
+- R-S2K5X: A failed recipe list refresh keeps the rows, says they may be out of date, and offers **Retry loading**.
+- R-4H0W7: Settings groups related controls and rows in cards with row separators, putting actions like Refresh, New
+  recipe and Add in group headings.
+
+**The recipe editor**
+
+- R-RK2HF: The recipe editor keeps Name, Size, Software, Tunnels, GitHub and Agents in separate cards; Size is for
+  Tensorlake sandboxes (layout in detail).
+- R-KRYVV: Recipe size is labelled **Tensorlake sandboxes only**.
+- R-S9FHB: The editor's Software block offers managed Ubuntu, Tensorlake image and snapshot bases, and a container image
+  with login user, each with its providers, plus packages.
+- R-XSY62: A custom base must run systemd as init, allow passwordless sudo, be Ubuntu or Debian with apt and include
+  bash, curl and git; the build checks these first.
+- R-M1AFN: Editor help explains that Farhelm installs Claude Code and Codex with their official installers and saves a
+  snapshot or image at that place.
+- R-H6N07: The recipe editor replaces the list in place; leaving it by its own Back or Cancel with unsaved changes asks
+  whether to save, discard or keep editing, and closing Settings includes the draft in the dialog's unsaved-changes
+  question (a save in flight: R-DBKX9).
+- R-TCEW9: Recipe Delete confirms in the pinned footer; in either unsaved-changes question, Keep editing leaves it open
+  and a Save that starts removes it (R-2805S).
+- R-KZRQX: If Podman reports no image for an interrupted capture, Delete asks again with **Delete anyway** and warns an
+  image may still appear needing cleanup.
+- R-VZESP: In Settings the recipe editor opens at its top with Back beside the title, and its actions sit in the pinned
+  footer next to Close (details in detail).
+- R-Y7AMH: Add host places its recipe editor's answers in its own pinned footer.
+- R-XRPMG: The save-before-leaving question is centered over the dialog; keyboard navigation reaches the footer after
+  the fields.
+- R-NFSX3: In a very short window the whole framed recipe editor card scrolls when its header and footer cannot fit.
+
+**Tensorlake snapshot builds**
+
+- R-3SH20: For Tensorlake, every recipe supplies a built snapshot and, on first use, a prepared snapshot for new hosts
+  or sessions.
+- R-C9QCN: The UI calls recipe artifacts snapshots, never templates; "template" is reserved for launch templates.
+- R-VBYPY: Saving a recipe never builds a snapshot; the list offers Build snapshot, Rebuild snapshot or Retry, each
+  needing a saved API key and Farhelm's registered SSH key.
+- R-M56KF: The recipe list shows a running or interrupted build and pending cleanup for every recipe; Build, Rebuild and
+  Retry are available for every base Tensorlake can run (managed Ubuntu and the Tensorlake image and snapshot bases);
+  whether a container base offers them is undecided (open question).
+- R-045QW: One build per recipe runs at a time; a second click joins it, and different recipes build concurrently.
+- R-ZK4YA: A build uses a billing builder sandbox `farhelm-build-<helm tag>-<recipe>` from the recipe's base and size,
+  and stops at the first missing base requirement (steps in detail).
+- R-1927H: While a build runs the recipe row names its step ("step 5 of 9"); afterwards it shows build time and agent
+  versions, or the failed step and reason with Retry.
+- R-1Q83D: The recipe row warns when the base or packages changed since the build, and when the disk is now smaller than
+  the snapshot's.
+- R-9JRSS: A rebuild replaces the snapshot only once the new one is recorded, then deletes the old one; hosts already
+  started from it keep running.
+- R-ZT96Z: A failed build leaves the previous snapshot in use and deletes its builder and the builder's snapshots.
+- R-0JKHE: Every builder and snapshot is recorded before anything else happens; leftovers are deleted by the next build
+  or recipe deletion, never at helm start, and the row says when something awaits deletion.
+- R-8T4SM: Changing a recipe's base keeps the built snapshot until a successful rebuild replaces it.
+- R-9ANMT: A recipe cannot use any recorded snapshot Farhelm built for a recipe (its own included) as its base; that
+  save is refused (known gap in detail).
+- R-YTTP7: A sandbox at a recipe's build name is adopted only from an outstanding create request; a recorded sandbox ID
+  permits cleaning up that sandbox alone.
+- R-EVWJS: An unrelated sandbox at the build name and its snapshots are left alone; the build fails while the name stays
+  occupied, and that sandbox is hidden from Sandboxes not on this helm while the recipe exists.
+- R-JDKE0: Missing ownership records after an older installation or power loss leave the occupying sandbox needing
+  explicit cleanup in Tensorlake (known gap).
+
+**Deleting a recipe**
+
+- R-G6YCY: Deleting a recipe first cancels its build and deletes its builder and snapshots; if any of that is refused or
+  a recent build sandbox may still appear, the recipe stays with the reason.
+- R-KF51V: A recipe deletion still running after 20 seconds says it carries on; a later failure keeps the recipe and
+  logs the reason only to the helm's log.
+- R-6ZTX0: Until a recipe deletion ends, saving or building that recipe is refused.
+
+**Prepared snapshots**
+
+- R-E4J94: Preparation takes a second filesystem snapshot on top of the built snapshot, with Farhelm's supervisor
+  installed and its user unit enabled to start at boot; login-manager and lingering preparation comes first, and setup
+  recovery on an existing sandbox repeats it (detail).
+- R-B3VGA: A short-lived `farhelm-prepare-<helm tag>-<recipe>` sandbox with the confirmed recipe's CPUs and memory and
+  the built snapshot's disk size does the preparing; it bills while preparing and has a 15-minute idle timeout if the
+  helm stops.
+- R-11K9E: Before taking the snapshot, preparation stops the supervisor without disabling its unit, removes its whole
+  state directory, verifies that no supervisor database or other state remains, and empties `/etc/machine-id`.
+- R-FBT5C: Each host started from a prepared snapshot creates its own supervisor identity; copied supervisor state is
+  never reset or accepted.
+- R-R541Y: One prepared snapshot is current per recipe; it is stale only when over 24 hours old, the helm's Farhelm
+  version differs, or the built snapshot changed.
+- R-17BB3: Preparation is lazy: the first new host or session needing a fresh prepared snapshot prepares it, and
+  concurrent requests join that preparation.
+- R-N4FQN: Saving a recipe prepares nothing; there is no Prepare button or background renewal, and Rebuild still
+  rebuilds the software snapshot.
+- R-TE2SD: Preparation records the new snapshot before retiring and deleting its predecessor, then terminates its
+  preparer and deletes its other snapshots.
+- R-YT976: Failed or interrupted preparation cleanup keeps ownership recorded; recipe deletion cancels and cleans both
+  build and preparation.
+- R-VY8PB: A failed preparation retains the previous prepared snapshot's record but never reuses a stale one.
+- R-P2A7C: The recipe row shows preparation status below built-snapshot status: Ready (with age, version, 24-hour
+  policy), preparing, stale reason, or failure/interruption with retry explanation.
+- R-VSMGA: For a base Tensorlake cannot run, the row promises nothing: idle it shows only "not prepared", and failed or
+  interrupted attempts carry no retry explanation.
+- R-B47CD: An idle row qualifies readiness as "last checked"; the helm always checks freshness before reusing a prepared
+  snapshot.
+
+**Sandboxes not on this helm**
+
+- R-HXMHF: Settings lists Sandboxes not on this helm: sandboxes with Farhelm's reserved host, session, build or prepare
+  prefixes that nothing on this helm owns; a session-owned leftover with a host row stays in Hosts instead.
+- R-JMSXK: The repository's test-sandbox namespace farhelm-sbx- and sandboxes without Farhelm's reserved prefixes never
+  appear in the list.
+- R-PQ18N: Each unowned sandbox shows its creation time when available, its state, and "from another helm" when its name
+  carries another helm's tag.
+- R-AGMPB: Delete asks plainly before terminating an unowned sandbox and deleting its snapshots.
+- R-7JSJ7: Farhelm never cleans up an unowned sandbox automatically.
+- R-JGA4K: Unfinished cleanup stays listed with its error and Retry cleanup (even across reopening Settings) until it
+  succeeds or the helm restarts; running cleanup shows Cleaning up….
+- R-DNXCK: After the Tensorlake API key changes, retrying an unfinished sandbox cleanup requires restoring the key that
+  started it (known gap).
+- R-R0GSG: With a saved API key the section stays visible even when empty, with a small Refresh beside its heading.
+- R-NQXPW: A read shows Checking…; an empty success shows "None found · checked HH:MM" in the viewer's local time.
+- R-XAR5F: If discovery fails, Settings shows "Could not refresh sandbox list" above the sandboxes an earlier discovery
+  found and still updates cleanup rows.
+
+## Rules
+
+### R-X0WAW: One helm-wide catalog
+
+Recipes belong to the helm. They describe the environments Farhelm creates for sessions and the Tensorlake sandboxes it
+adds as ordinary hosts.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::recipes_draws_the_pushed_catalog_and_reads_only_the_account_when_shown,
+review
+
+### R-BDE4P: What a recipe holds
+
+The size is CPUs, memory in GB and disk in GB, all whole numbers.
+
+enforced_by: test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::wire_shapes_are_tagged_and_saves_are_strict,
+test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::sizes_are_bounded_and_non_zero
+
+### R-88WM4: Which providers each base supports
+
+- Managed Ubuntu supports both providers, using the tensorlake/ubuntu-systemd image for Tensorlake and a digest-pinned,
+  fully qualified Ubuntu image for Podman.
+- A Tensorlake image name or snapshot ID supports Tensorlake only.
+- A container image reference and login user support Podman only.
+
+Recipes unsupported for a provider remain visible but disabled, with a reason.
+
+open-question: I0650.19 says "Build, Rebuild and Retry are available for every base"; P0055.3 (this rule) says "A
+container image reference and login user support Podman only", and P0074.2 makes the row promise nothing for a base
+Tensorlake cannot run. Today the recipe list offers no build for a container base and warns that the base cannot run on
+Tensorlake (`container_bases_explain_their_provider_and_offer_no_tensorlake_build` in
+`crates/gui/farhelm-gui/src/settings/recipe_tests.rs`), and the helm refuses one before any Tensorlake work. Does "every
+base" include container bases? The other side is R-M56KF. Old precedence, not a resolution: under I0001.2 (now R-STXSN)
+the product spec governs observable behavior, which favours P0055.3 and P0074.2 (no Tensorlake build for a container
+base).
+
+enforced_by:
+test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::shared_bases_preserve_stored_tags_and_provider_compatibility,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::container_bases_are_refused_before_tensorlake_resource_work,
+test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::an_incompatible_recipe_stays_visible_and_blocks_continue,
+test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::container_bases_explain_their_provider_and_offer_no_tensorlake_build
+
+### R-SJ36M: Every base is built on
+
+The recipe's packages, Claude Code and Codex are added before the software snapshot or image is saved.
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::all_bases_build_their_selected_source_and_record_the_layers
+
+### R-M101V: Recipe names
+
+A recipe's name is lowercase letters, digits and hyphens, starts with a letter, does not end with a hyphen, is at most
+32 characters, and never changes; renaming means creating a new recipe. Creating a recipe under a name that exists is
+refused rather than overwriting it, and deleting a recipe a host uses is refused.
+
+Why: hosts refer to their recipe by name.
+
+enforced_by: test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::recipe_names_follow_the_sandbox_name_grammar,
+test:crates/farhelm-helm/src/tensorlake/recipes_tests.rs::create_refuses_an_existing_name_and_invalid_input,
+test:crates/farhelm-helm/src/tensorlake/hosts_tests.rs::a_recipe_in_use_cannot_be_deleted,
+test:crates/gui/farhelm-gui/src/settings/recipe_editor_tests.rs::a_saved_recipes_name_is_fixed
+
+### R-W34RE: When recipe edits take effect
+
+Base and package edits take effect only after the next snapshot build.
+
+enforced_by: test:crates/farhelm-helm/src/tensorlake/recipes_tests.rs::updates_write_the_spec_and_never_the_build_state,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::replacement_defers_recipe_edits_until_the_next_connection,
+review
+
+### R-BXNWF: Embedded tokens are dropped on upgrade
+
+This applies on upgrade from a release whose recipes embedded tokens.
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/recipes_tests.rs::schema_75_drops_embedded_tokens_and_preserves_recipe_and_build_state
+
+### R-Q2B1R: Older recipes are converted on upgrade
+
+Recipes that reused an image or snapshot become that base (image or snapshot) with no packages and no built snapshot.
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/recipes_tests.rs::schema_78_migrates_all_recipe_sources_without_changing_build_state
+
+### R-D499R: Converted recipes without a snapshot
+
+A converted recipe whose earlier build failed or was cut short keeps that failure and offers **Retry**, the same build.
+
+enforced_by: test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::snapshot_status_follows_the_build_state, review
+
+### R-FY4NE: Hosts from converted recipes keep working
+
+enforced_by: review
+
+### R-M2496: Recipe endpoints
+
+enforced_by: test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::endpoint_urls_and_credential_names_are_checked
+
+### R-CNNSD: The endpoint picker
+
+The picker offers None and endpoint-token names, None being an explicit choice, and keeps the selected name across URL
+changes. It points to Settings → Credentials for entering or replacing values. An unavailable draft choice stays visible
+until the user chooses another or None; it cannot be saved as a missing reference.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/recipes/draft_tests.rs::named_endpoint_selection_survives_origin_changes_and_can_be_removed,
+test:crates/gui/farhelm-gui/src/settings/recipe_credential_tests.rs::a_missing_choice_stays_visible_until_another_is_chosen,
+test:crates/gui/farhelm-gui/src/settings/recipe_credential_tests.rs::the_editor_says_where_credentials_are_added_and_that_it_keeps_names,
+test:crates/farhelm-helm/src/tensorlake/recipes_tests.rs::endpoint_references_survive_url_changes_and_track_replacements
+
+### R-Q5RRJ: Recipe tunnels
+
+enforced_by: test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::tunnels_are_checked, review
+
+### R-NHFCJ: Recipes hold credential names only
+
+Endpoint tokens belong to the credential catalog. Create and update refuse missing or wrong-kind credentials; deleting a
+credential a recipe uses is refused.
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/recipes_tests.rs::missing_and_wrong_kind_references_are_refused_atomically,
+test:crates/farhelm-helm/src/tensorlake/recipes_tests.rs::recipe_reference_admission_and_credential_delete_have_one_winner,
+test:crates/farhelm-helm/src/tensorlake/recipes_tests.rs::tokens_never_appear_in_replies,
+test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::delete_is_unavailable_while_a_recipe_uses_the_credential
+
+### R-XT92Q: Replacements reach hosts already using them
+
+This covers a named endpoint token, agent login or GitHub token. Pending recipe edits do not change a live connection's
+selections.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::route_replacement_covers_the_hook_publication_gap_and_reports_failures,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::replacement_defers_recipe_edits_until_the_next_connection
+
+### R-64NN4: Deliveries per host
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::codex_auth_success_is_durable_before_later_github_failure,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::unchanged_reconnect_uses_durable_stamps_without_remote_work
+
+### R-JP9V3: A failed delivery
+
+The sanitized reason shows in the host's details. The next connection or credential replacement retries; there is no
+periodic retry, timer or separate retry worker.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::backend_failures_leave_saved_values_and_safe_warnings,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::credential_delivery_warning_does_not_abort_tensorlake_setup,
+review
+
+### R-GS2BM: Saving a replacement answers in bounded time
+
+Saving a replacement commits its value first, then waits at most the helm's 20-second host reply bound, counted from the
+start of the save and including lock waits, rather than the SSH timeout. It reports
+`Saved; not delivered to <host>: <reason>` when delivery to a selected slot failed or could not start. A host still
+being delivered to when the bound passes is reported as not delivered because it did not answer in time, while its
+delivery carries on until it finishes or meets the SSH timeout and shows its outcome only in the host's warning.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::the_save_route_answers_at_the_reply_bound_while_a_host_is_held,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_stalled_host_is_reported_at_the_reply_bound_while_its_delivery_carries_on,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::replacement_deadline_includes_waiting_for_the_host_lock
+
+### R-T5PPV: Disconnecting cancels pending pushes
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::last_connection_lease_cancels_an_in_progress_push,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::an_old_lease_cannot_cancel_a_second_live_connection
+
+### R-7Y32C: What the recipe list shows
+
+Settings → Recipes owns the catalog and editor, per-place readiness and Rebuild. The list shows each recipe's name,
+supported providers, base, package count, tunnel count and build status per place, with a Rebuild action per place.
+
+enforced_by: test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::summaries_follow_the_mockup,
+test:crates/gui/farhelm-gui/src/settings/recipe_place_tests.rs::the_pushed_places_draw_a_line_per_container_place_with_its_hosts_name,
+test:crates/gui/farhelm-gui/src/settings/recipe_place_tests.rs::a_places_rebuild_is_accepted_under_the_recipes_key_and_the_push_shows_it_building
+
+### R-JGP9G: Which container hosts get a line
+
+- On a base shared by several providers, a container host gets a line once it can build there, has artifacts or a
+  recorded failure there, or has running or interrupted work there.
+- Container-only bases also show unavailable registered container hosts.
+- After a host is removed, its row stays only while work is active there or resources still need cleanup.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/recipe_place_tests.rs::the_pushed_places_draw_a_line_per_container_place_with_its_hosts_name,
+review
+
+### R-S3PE0: A disabled Rebuild says why
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/recipe_place_tests.rs::an_unavailable_place_explains_its_disabled_rebuild
+
+### R-T3ZJC: Tensorlake status has its own line
+
+It is shown separately from the per-place container lines.
+
+enforced_by: test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::the_snapshot_lines_are_named_by_their_place,
+review
+
+### R-S2K5X: A failed refresh
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::an_unreadable_catalog_keeps_the_rows_and_retry_loading_asks_again
+
+### R-4H0W7: Cards in Settings
+
+The Containers delete question opens inside the leftovers card.
+
+enforced_by: review
+
+### R-RK2HF: The editor's cards
+
+The software choices are a two-by-two grid. Each agent's mark precedes the mode and fields for its sign-in.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/recipe_editor_tests.rs::each_base_card_shows_its_fields_and_keeps_every_bases_text,
+review
+
+### R-KRYVV: Size is Tensorlake-only
+
+enforced_by: review
+
+### R-S9FHB: The Software block
+
+Ubuntu packages are offered for every base.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/recipe_editor_tests.rs::each_base_card_shows_its_fields_and_keeps_every_bases_text,
+test:crates/gui/farhelm-gui/src/settings/recipes/draft_tests.rs::all_bases_reopen_with_their_packages
+
+### R-XSY62: Custom base requirements
+
+Beyond R-3DFEJ (a snapshot build checks for systemd init first): the custom-base note in the editor lists the full set
+of requirements (systemd as init, passwordless sudo, Ubuntu or Debian with apt, bash, curl and git), and the build
+checks all of them first and stops naming the missing requirement.
+
+enforced_by: test:crates/farhelm-helm/src/tensorlake/build_script.rs::readiness_refuses_the_first_missing_requirement,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::base_requirement_failures_stop_before_installing_and_keep_the_old_snapshot,
+review
+
+### R-M1AFN: The editor's install help
+
+enforced_by: review
+
+### R-H6N07: Leaving the editor
+
+The editor replaces the list in place. Leaving it with unsaved changes by its own Back or Cancel asks whether to save,
+discard or keep editing. Closing Settings includes the recipe draft in the dialog's unsaved-changes question.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/recipe_editor_tests.rs::new_recipe_opens_the_editor_in_place_and_back_returns_to_the_list,
+test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::every_way_out_asks_first_and_keep_editing_stays,
+test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::a_close_from_another_section_shows_recipes_first
+
+### R-TCEW9: Delete in the footer
+
+Keep editing in either unsaved-changes question leaves an unanswered Delete confirmation open, and a Save that starts
+takes it away (R-2805S's exception).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::delete_asks_then_deletes_under_the_recipes_key,
+test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::keep_editing_keeps_an_unanswered_delete_question,
+test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::the_leave_questions_save_takes_an_unanswered_delete_question_away,
+test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::a_close_save_takes_an_unanswered_delete_question_away
+
+### R-KZRQX: Delete anyway
+
+The footer asks again and offers **Delete anyway**; the question warns that an image could still appear on the container
+host and need cleanup later.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::an_unconfirmed_recipe_capture_requires_delete_anyway
+
+### R-VZESP: The editor in Settings
+
+The editor opens scrolled to its top, with Back beside its title. Its actions sit in the pinned footer next to Close.
+While the delete question is open it replaces that footer row. Refusals and progress stay visible above the footer.
+Switching Settings sections hides the editor and its actions.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/recipe_editor_tests.rs::the_editor_opens_at_its_top_from_a_scrolled_list,
+test:crates/gui/farhelm-gui/src/settings/recipe_editor_tests.rs::switching_sections_hides_the_answers_and_keeps_the_open_editor,
+review
+
+### R-Y7AMH: The editor in Add host
+
+The editor's question rows go in Add host's own pinned footer.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/hosts/add/tensorlake_tests.rs::new_recipe_opens_the_editor_with_focus_in_name_and_pins_its_answers
+
+### R-XRPMG: The leave question and Tab order
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/recipe_editor_tests.rs::tab_from_the_editors_fields_reaches_its_pinned_cancel_then_save,
+review
+
+### R-NFSX3: A very short window
+
+Beyond R-45V35 (host dialogs scroll their whole card in a window too short for them): the recipe editor's framed card
+follows the same rule.
+
+enforced_by: review
+
+### R-3SH20: Built and prepared snapshots
+
+A prepared snapshot is the one new hosts or sessions start from.
+
+enforced_by: test:crates/farhelm-helm/src/tensorlake/build_tests.rs::ensure_snapshot_joins_a_build_and_then_reuses_it,
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::concurrent_consumers_join_and_fresh_reuse_creates_nothing
+
+### R-C9QCN: Snapshots, not templates
+
+enforced_by: review
+
+### R-VBYPY: Saving never builds; the list offers builds
+
+The recipe list offers **Build snapshot** while a recipe has none, **Rebuild snapshot** once it has one, and **Retry**
+after a build failed or was cut short by the helm stopping.
+
+Why: a build bills.
+
+enforced_by: test:crates/farhelm-helm/src/tensorlake/recipes_tests.rs::updates_write_the_spec_and_never_the_build_state,
+test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::snapshot_status_follows_the_build_state,
+test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::without_an_api_key_build_is_unavailable_and_says_why,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::the_build_route_refuses_what_it_cannot_build_and_joins_a_running_build
+
+### R-M56KF: Build state for every recipe
+
+Adds to R-ZK4YA (a build uses a billing builder sandbox from the recipe's base and size). Common ground: the list shows
+a running or interrupted build and pending cleanup for every recipe, and managed Ubuntu, Tensorlake image and snapshot
+bases all offer Build, Rebuild and Retry.
+
+open-question: I0650.19 says "Build, Rebuild and Retry are available for every base"; P0055.3 says "A container image
+reference and login user support Podman only", and P0074.2 makes the row promise nothing for a base Tensorlake cannot
+run. Today the recipe list offers no build for a container base and warns that the base cannot run on Tensorlake
+(`container_bases_explain_their_provider_and_offer_no_tensorlake_build` in
+`crates/gui/farhelm-gui/src/settings/recipe_tests.rs`), and the helm refuses one before any Tensorlake work. Does "every
+base" include container bases? The other side is R-88WM4. Old precedence, not a resolution: under I0001.2 (now R-STXSN)
+the product spec governs observable behavior, which favours P0055.3 and P0074.2 (no Tensorlake build for a container
+base).
+
+enforced_by: test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::snapshot_status_follows_the_build_state,
+test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::container_bases_explain_their_provider_and_offer_no_tensorlake_build,
+review
+
+### R-045QW: One build per recipe
+
+enforced_by: test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_second_start_joins_the_running_build,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::the_build_route_refuses_what_it_cannot_build_and_joins_a_running_build,
+review
+
+### R-ZK4YA: What a build does
+
+A build creates a builder sandbox named `farhelm-build-<helm tag>-<recipe>` from the recipe's base at the recipe's size;
+it bills while it runs. The build then, in order:
+
+1. refuses to go on unless systemd is the sandbox's init, passwordless sudo works, apt is available, and bash, curl and
+   git exist, naming the first missing requirement;
+2. installs the recipe's packages with apt;
+3. installs Claude Code and Codex with their official installers, each downloaded completely over HTTPS before it runs;
+4. links both onto every default `PATH`;
+5. empties /etc/machine-id so each host gets its own;
+6. takes a filesystem snapshot and waits until Tensorlake reports it completed;
+7. records it;
+8. terminates the builder and deletes the builder's other snapshots.
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_build_records_its_snapshot_and_leaves_nothing_else_billing,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::builder_names_fit_tensorlakes_rules_and_stay_out_of_the_harness_namespace,
+test:crates/farhelm-helm/src/tensorlake/build_script.rs::readiness_refuses_the_first_missing_requirement,
+test:crates/farhelm-helm/src/tensorlake/build_script.rs::agents_come_from_downloaded_official_installers,
+test:crates/farhelm-helm/src/tensorlake/build_script.rs::readiness_requires_systemd_and_preparation_empties_the_machine_id,
+review
+
+### R-1927H: Build progress and outcome on the row
+
+enforced_by: test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::snapshot_status_follows_the_build_state,
+test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::build_status_is_tagged_and_steps_are_numbered_in_order
+
+### R-1Q83D: Out-of-date warnings
+
+Why: a host cannot start from a snapshot larger than its disk.
+
+enforced_by: test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::snapshot_status_follows_the_build_state
+
+### R-9JRSS: Rebuilds replace safely
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_rebuild_deletes_the_old_snapshot_only_after_recording_the_new_one
+
+### R-ZT96Z: A failed build
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_failed_step_cleans_up_and_keeps_the_previous_snapshot
+
+### R-0JKHE: Everything billed is recorded first
+
+Whatever a failed deletion or a helm stopping mid-build leaves behind is therefore deleted by the next build or by
+deleting the recipe.
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::recovery_sweeps_a_recorded_builder_and_keeps_recorded_snapshots,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_retired_snapshot_that_cannot_be_deleted_stays_listed_and_is_retried,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_builder_found_by_name_is_recorded_before_it_is_terminated,
+review
+
+### R-8T4SM: A base change keeps the snapshot
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::switching_to_an_image_keeps_the_snapshot_until_rebuilt,
+test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::base_changes_keep_the_snapshot_and_build_actions
+
+### R-9ANMT: Farhelm's own snapshots are not bases
+
+This covers any recipe's current or retired snapshot.
+
+Known gap: a snapshot a builder took that no recipe records yet (the helm stopped between taking and recording it) can
+be selected as a base, and the next sweep of that builder then deletes it (R-6982A).
+
+Why: Farhelm deletes those snapshots when their recipe moves on.
+
+enforced_by: test:crates/farhelm-helm/src/tensorlake/build_tests.rs::reusing_a_snapshot_farhelm_built_is_refused
+
+### R-YTTP7: What establishes ownership of a builder
+
+A sandbox matching a recipe's build name is recovered (adopted) only from an outstanding create request. A build start
+without either an outstanding create request or a recorded sandbox ID does not establish ownership.
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_new_build_leaves_an_unrequested_same_name_sandbox_untouched,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::an_unreadable_create_reply_adopts_the_builder_by_name,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::sweeping_a_saved_builder_does_not_adopt_a_different_name_occupant,
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::interrupted_preparation_requires_pending_create_for_name_recovery
+
+### R-EVWJS: An unrelated sandbox at the build name
+
+The sandbox stays hidden from **Sandboxes not on this helm** while the recipe exists, so it must finish or be removed in
+Tensorlake before a retry can build.
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_new_build_leaves_an_unrequested_same_name_sandbox_untouched,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::deleting_an_interrupted_start_leaves_an_unrequested_builder_untouched,
+review
+
+### R-JDKE0: Lost ownership records
+
+Known gap: ordinary write durability is kept, with no extra durability measures, so a legacy row or a power loss that
+loses both the recorded builder ID and the pending-create marker leaves the occupying sandbox needing the same explicit
+cleanup in Tensorlake before a retry can build.
+
+enforced_by: review
+
+### R-G6YCY: Deleting a recipe cleans up first
+
+Deleting a recipe cancels its running build and deletes its builder and snapshots first. If Tensorlake refuses any of
+that, or a build sandbox Farhelm asked for in the last 15 minutes may still appear, the recipe stays, with the reason,
+so a retry finishes the job.
+
+enforced_by: test:crates/farhelm-helm/src/tensorlake/build_tests.rs::deleting_during_a_build_cancels_it_and_cleans_up,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_pending_create_with_nothing_under_its_name_settles_only_after_the_window,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::the_store_refuses_to_forget_a_recipe_with_billed_resources
+
+### R-KF51V: A slow recipe deletion
+
+A deletion still going after 20 seconds (such as one waiting for a build sandbox Tensorlake has not finished creating)
+says it carries on. The recipe leaves the list once it is deleted. If the deletion then fails, the recipe stays, its
+reason reaches only the helm's log, and deleting it again shows why.
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_delete_waiting_for_a_create_answers_at_the_reply_bound_and_finishes_after,
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_delete_that_fails_after_its_reply_keeps_the_recipe_and_logs_why,
+test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::a_delete_that_carries_on_closes_the_editor_and_the_row_says_so
+
+### R-6ZTX0: No saves or builds during a deletion
+
+The helm refuses the recipe's save and Build with 409 while the deletion runs.
+
+Why: so a save cannot be accepted and then lost with the row.
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/build_tests.rs::a_delete_waiting_for_a_create_answers_at_the_reply_bound_and_finishes_after,
+review
+
+### R-E4J94: What preparation adds
+
+Before installing the supervisor, preparation uses passwordless sudo to start the login manager and enable lingering for
+the sandbox user; ordinary setup recovery on an existing sandbox still does this before inspection.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/snapshot_preparer.rs::installation_keeps_the_linger_established_by_sandbox_preparation,
+review
+
+### R-B3VGA: The preparer sandbox
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::preparation_uses_source_disk_and_replacement_retains_current_snapshots,
+review
+
+### R-11K9E: No supervisor state in a prepared snapshot
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/tensorlake_backend.rs::snapshot_cleanup_preserves_boot_install_and_removes_whole_state,
+test:crates/farhelm-helm/src/provisioning/tensorlake_backend.rs::snapshot_cleanup_refuses_unverified_state_or_boot,
+test:crates/farhelm-helm/src/provisioning/tensorlake_backend.rs::snapshot_cleanup_refuses_dangling_state_link,
+test:crates/farhelm-helm/src/provisioning/snapshot_preparer.rs::failed_verification_returns_no_install_facts, review
+
+### R-FBT5C: Each host gets its own identity
+
+The prepared snapshot carries no supervisor state, so each host started from it creates its own supervisor identity.
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::copied_state_failure_prevents_checkpoint_and_keeps_previous_record,
+review
+
+### R-R541Y: When a prepared snapshot is stale
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::freshness_has_exactly_three_reasons_and_a_strict_age_boundary
+
+### R-17BB3: Lazy preparation
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::concurrent_consumers_join_and_fresh_reuse_creates_nothing,
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::an_older_waiter_joins_renewal_already_started_by_another_waiter
+
+### R-N4FQN: Nothing prepares ahead of use
+
+enforced_by: review
+
+### R-TE2SD: Preparation replaces safely
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::preparation_uses_source_disk_and_replacement_retains_current_snapshots,
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::every_preparation_ownership_record_requires_cleanup
+
+### R-YT976: Preparation cleanup
+
+A failed or interrupted cleanup keeps ownership recorded for a later preparation or recipe deletion to finish.
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::recipe_deletion_cancels_preparation_and_cleans_both_roles,
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::failed_preparer_record_leaves_pending_ownership_for_delete
+
+### R-VY8PB: A failed preparation
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::copied_state_failure_prevents_checkpoint_and_keeps_previous_record,
+review
+
+### R-P2A7C: Preparation status on the row
+
+The recipe row shows preparation below its built-snapshot status:
+
+- **Ready for new hosts and sessions** with age, Farhelm version and the 24-hour policy, in the positive tone;
+- a pulsing current phase and step count while preparing;
+- the reason when stale;
+- the failed phase, or an interrupted attempt, with the explanation that the next new host or session retries.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/recipe_place_tests.rs::prepared_status_reports_all_phases_and_lazy_recovery,
+test:crates/gui/farhelm-gui/src/settings/recipe_place_tests.rs::prepared_status_explains_each_helm_stale_reason,
+test:crates/gui/farhelm-gui/src/settings/recipe_place_tests.rs::a_running_preparation_pulses_until_the_section_is_hidden
+
+### R-VSMGA: No promise where the base cannot run
+
+No new host or session there can start from such a recipe.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/recipe_place_tests.rs::a_recipe_the_place_cannot_run_is_never_promised_a_preparation
+
+### R-B47CD: Readiness as last checked
+
+The helm checks freshness before every reuse, regardless of what the row shows.
+
+Why: the displayed age can advance without a new helm read.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/recipe_place_tests.rs::prepared_status_keeps_readiness_last_checked_and_ages_display_only,
+test:crates/farhelm-helm/src/tensorlake/prepared_tests.rs::freshness_has_exactly_three_reasons_and_a_strict_age_boundary
+
+### R-HXMHF: The Sandboxes not on this helm list
+
+The list holds sandboxes whose names begin with `farhelm-host-`, `farhelm-sess-`, `farhelm-build-` or `farhelm-prepare-`
+and that no host, recipe build or recipe preparation on this helm owns. Unregistered sandbox-session leftovers are
+discoverable there by their reserved prefix. A session-owned host left after an interrupted launch or a refused cleanup
+is not listed there: with its host row it stays visible and manageable in Hosts, with no session membership evidence
+needed.
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/orphans.rs::list_excludes_local_owners_and_harness_and_marks_other_helms,
+test:crates/farhelm-helm/src/tensorlake/orphans.rs::only_product_names_have_creator_tags, review
+
+### R-JMSXK: What the list never shows
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/orphans.rs::list_excludes_local_owners_and_harness_and_marks_other_helms
+
+### R-PQ18N: What each listed sandbox shows
+
+enforced_by: test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::rows_show_their_state_and_cleanup,
+test:crates/farhelm-helm/src/tensorlake/orphans.rs::list_excludes_local_owners_and_harness_and_marks_other_helms
+
+### R-AGMPB: Deleting an unowned sandbox
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::delete_asks_sends_the_sandbox_and_reads_the_list_again,
+test:crates/farhelm-helm/src/tensorlake/orphans.rs::deletion_sweeps_only_its_source_and_refuses_non_farhelm_names
+
+### R-7JSJ7: Cleanup is only on request
+
+Only the user's Delete or Retry cleanup cleans one up.
+
+enforced_by: review
+
+### R-JGA4K: Unfinished cleanup
+
+Accepted gap: the cleanup's state is not kept across a helm restart.
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/orphans.rs::unfinished_cleanup_is_listed_and_retried_after_the_sandbox_is_gone,
+test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::rows_show_their_state_and_cleanup
+
+### R-DNXCK: A cleanup belongs to its API key
+
+enforced_by:
+test:crates/farhelm-helm/src/tensorlake/orphans.rs::unfinished_cleanup_is_listed_and_retried_after_the_sandbox_is_gone,
+review
+
+### R-R0GSG: The section with a saved key
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::a_saved_key_reads_the_list_which_says_when_it_found_none
+
+### R-NQXPW: Reading the list
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::a_saved_key_reads_the_list_which_says_when_it_found_none
+
+### R-XAR5F: When discovery fails
+
+A sandbox being cleaned up appears once, with its cleanup state, and its row goes away when cleanup finishes even if
+discovery is still unavailable.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::discovery_failure_keeps_discoveries_and_reconciles_cleanup,
+test:crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.rs::a_failed_read_keeps_the_rows_and_a_refresh_recovers

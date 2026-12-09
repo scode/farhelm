@@ -1,0 +1,1017 @@
++++
+kind = "area"
+scope = "Managed checkouts: concept and destination control, working-copy root and post-clone command, exact-path preview and naming, GitHub clone via repo cache, spares, recovery after interruption, repository suggestions, ownership limits, power-loss allowance"
++++
+
+# Managed checkouts
+
+A managed checkout is a repository clone Farhelm makes for a session. This part covers choosing one in the launcher,
+where checkouts go and what runs in them, the exact-path preview and naming, the clone through the host's repository
+cache, ready checkouts prepared ahead of time (spares), recovery after an interrupted create, repository suggestions,
+and what Farhelm owns and does not defend. What happens after the last session leaves a checkout (the trash) is in the
+checkouts-trash part.
+
+## Summary
+
+**The concept**
+
+- R-CHMWY: A managed checkout is a repository clone Farhelm made for a session, as opposed to an ordinary directory the
+  user supplied; "managed checkout" is its user-facing name.
+- R-XZFKC: Interfaces do not assume GitHub is the only repository source: wherever a repository is selected or
+  requested, its source is explicit (such as `gh:` or `--gh`).
+- R-A06K5: A checkout request creates no branch or worktree workflow, and later session operations do not infer one.
+
+**Checkout marks**
+
+- R-DCGP6: Rows with a current checkout association show a branch glyph and the repository instead of the directory;
+  compact rows put the glyph after the name.
+- R-P3HF5: The checkout mark's tooltip names the repository and actual path; on an ordinary host it says the directory
+  moves to the trash when its last session is deleted.
+- R-HBSSH: On a session-owned sandbox or container, the checkout tooltip explains permanent removal on Delete.
+- R-9P5YP: The session view shows the checkout mark beside its directory.
+- R-ANVG2: Sessions using another session's checkout (or its subdirectories) carry the mark too; requesting a checkout
+  at launch does not establish current membership.
+
+**Choosing a checkout in the launcher**
+
+- R-XAFRE: The launcher and template editor share one segmented destination control: folder (folder glyph) or managed
+  checkout (branch glyph).
+- R-A5CD9: Selecting managed checkout reveals a repository field and explains the directory's lifetime.
+- R-9T3AG: Empty, invalid or unselected repository input cannot launch, and never falls back to a previous folder.
+- R-R5P4D: Choosing a repository suggestion, or `gh:owner/repo` in the composer, explicitly requests a new checkout on
+  the selected host, for both launch kinds.
+- R-CPPQK: Selecting a folder or editing the ordinary directory returns to an existing-directory launch without changing
+  the agent choice.
+- R-KBF6F: In managed-checkout mode the Folder line shows the preview's effective path read-only, or a pending or error
+  state while no path is available.
+- R-RQJD1: The folder segment deliberately leaves checkout mode and restores the prior editable path, Browse and recent
+  folders.
+- R-H68JG: Typing into the checkout path cannot turn a managed checkout into an existing-folder launch.
+
+**Clone, Replace with and the command line**
+
+- R-KEN4X: Clone of a managed-checkout session starts on a new checkout of that repository, preferring current
+  association over launch provenance; subdirectory sources clone to the top level.
+- R-ZBF54: Clone of other sessions and plain Replace start from the source's actual directory; such a Clone needs an
+  explicit repository, saved setup or template to use a checkout.
+- R-J31VM: Replace with keeps the source's directory and cannot choose a managed checkout; when the directory is in one,
+  the launcher marks and names it and says the replacement keeps working in it.
+- R-06X43: For a session on an ordinary host, `farhelm agent clone` keeps its existing-directory behavior; whether that
+  also holds for sandbox and container sessions is undecided (open question).
+
+**Checkout folder and post-clone command**
+
+- R-5NQ1W: The helm owns the working-copy root and optional post-clone command, set globally with per-host overrides.
+- R-04S18: A session's own sandbox or container uses its configured checkout folder (home as fallback) with no setup
+  needed; installed hosts need a configured folder.
+- R-CNYS2: Default folder and all-hosts post-clone command are set in Settings → Checkouts or the CLI; per-host folders
+  in host settings; per-host post-clone overrides are CLI-only.
+- R-78J8P: The default checkout folder is resolved at launch, never copied into a host when it is added.
+- R-GG4C8: Checkout Settings save each field explicitly, show a refusal's reason, clear on all-whitespace save (the
+  command keeps all other spacing and newlines), show a disabled command as empty, and never rewrite stored values on
+  open.
+- R-8AK1X: Configuration replies the GUI reads may hold the default folder, a host's own folder and the all-hosts
+  command, never per-host command overrides.
+- R-1NYXP: A missing checkout root and its parents are created on the target host at the first checkout with the
+  ordinary umask; configuration and preview create nothing.
+- R-B9MTB: Root paths: symlink ancestors resolve canonically; unresolved `..` in a missing suffix, dangling symlinks and
+  a resolution changed since preview are refused; `~` expands on the host.
+- R-6ZYVA: Clearing a per-host override restores inheritance; an empty post-clone override explicitly disables the
+  inherited command.
+- R-M0BRM: Checkout configuration changes affect new attempts only, not an already accepted attempt or its retries.
+
+**Setting up the folder from the launcher**
+
+- R-HMS9P: When the installed host has no checkout folder in effect, the managed-checkout destination offers an
+  explicit-save folder field that sets the default.
+- R-V8TGG: A refused launcher folder save discards the edit and reloads the stored folder.
+- R-S17GV: A successful save, or a reload finding a different folder, rechecks setup and refreshes the preview in place;
+  a refusal stays visible even if the field goes away.
+- R-395MX: Selecting a repository before folder setup does not hide the setup field.
+- R-HFWQP: A host with its own checkout folder keeps it and is never offered launcher folder setup.
+- R-PDMY7: The template editor keeps its ordinary destination control, without the folder setup field.
+
+**Preview and naming**
+
+- R-2FHV4: Before Launch is available, the composer shows the exact host and path of a managed checkout (exceptions:
+  R-Q2JT9, R-97RXT, R-K1GXQ).
+- R-Q2JT9: On a verified host that offers Resume, a fresh GitHub checkout says the folder is picked when the host is
+  ready; one press wakes it, previews and creates. Without a verified installation, Folder explains why no checkout can
+  be created; an already-read recent checkout setup survives the installation suspending (details).
+- R-97RXT: Marking a template ⚡ or giving it a number key is consent to its managed-checkout destination: it previews
+  and launches without showing the path first.
+- R-K1GXQ: A recipe-target launch's recipe, place, repository and naming are accepted up front; after connecting, the
+  helm previews on the new installation without a second confirmation.
+- R-XQPXE: A recipe-target destination conflict before acceptance fails the launch, cleans up the environment and shows
+  "Not launched."; on an existing host a lost race re-shows New.
+- R-QHP63: If a managed-checkout preview failure ends a launch's wake preparation, the launcher reopens with a refusal
+  alert giving the preview's reason.
+- R-0BJ2W: A recipe-target launch validates the display title and first checkout directory name before starting the
+  environment.
+- R-7WKAX: A checkout preview creates no directory and reserves nothing.
+- R-784JA: An unnamed checkout gets the lowest free positive `repo-N` as directory and title; naming it after quick
+  launch changes only the title.
+- R-E5V41: An explicit title keeps its display spelling while the path is `repo-` plus its lowercase ASCII slug
+  (details).
+- R-K7H20: Empty slugs, components over 200 bytes, and paths too long to archive later are refused (limits in detail).
+- R-GMNHA: Existing files, directories and symlinks all occupy a checkout name.
+- R-3AJV4: If another create wins the displayed path, Launch reports the conflict and re-previews, never auto-submitting
+  or picking another directory; typed and fixed names get no suffix.
+- R-M7QSN: A template base name takes its first free candidate from the base through `-2` to `-50`; past the cap the
+  conflict shows, and a lost race needs another Launch click.
+- R-YVWZJ: Clone into the source's repository defaults an untouched copied title to `<title>-clone`, then the lowest
+  free `-clone-N` (N ≥ 2); editing the name disables suffixes.
+- R-42FHY: Clone into a different repository, or of a source with no repository, ignores an untouched copied title, and
+  an empty source title stays unnamed: the session gets the lowest free `repo-N`.
+- R-W6DDZ: Whenever a checkout launch is unnamed, the name field shows the `repo-N` it will get as placeholder text.
+- R-6F4CH: In Clone, choosing an existing folder again restores the source's directory and title; choosing the source
+  repository again restores the default name unless edited.
+
+**The repository and the clone**
+
+- R-V4HG8: Repository input is a GitHub owner/repository pair with a fixed grammar (no URL, branch or shell fragment);
+  identity is lowercase (grammar in detail).
+- R-TJCEE: The clone uses the constructed HTTPS GitHub URL with the target user's ordinary credentials.
+- R-V7A8S: On the ordinary clone path, the clone stage refreshes a per-host repository cache under the supervisor's
+  state directory, then clones from GitHub using it; caches unused over 30 days go at startup.
+- R-BH3YR: Concurrent checkouts of the same repository take turns on the cache.
+- R-T14D8: Every checkout is independent: its origin stays the GitHub URL and removing the cache cannot break it.
+- R-HQ05T: A cache failure fails the clone stage with the cache path in the error; there is no fallback to cloning
+  without the cache.
+- R-20EX4: Cache refresh, clone, configured post-clone command and agent run in that order in the session terminal; a
+  failed stage stops later stages and keeps partial content.
+- R-JVGRK: A checkout never runs a post-clone command that was not configured in Farhelm's checkout settings.
+- R-EFW47: Farhelm disables automatic Git gc and maintenance for the Git commands a launch waits on; this command-local
+  policy does not change the user's later Git commands or the configured post-clone command.
+- R-B63VS: An explicit GitHub checkout request authorizes the cache refresh, clone and configured post-clone command, or
+  updating an earlier independent clone.
+
+**Ready checkouts (spares)**
+
+- R-EPYQH: With Keep a checkout ready for faster launches on (default), a managed-checkout create may take a complete
+  independent clone prepared earlier for that repository and host.
+- R-YM25R: Spares live in the reserved hidden `<checkout root>/.farhelm-spares/<owner>/<repository>`; checkout naming
+  treats that name as occupied.
+- R-JC0B6: Each create freezes the spare switch and checkout root together with its post-clone command.
+- R-P0G71: Taking a spare keeps the allocated directory's identity, fetches visibly in the terminal, moves the contents
+  in and fast-forwards; the terminal says an earlier checkout is being updated.
+- R-ENNYF: With a spare, the post-clone command and agent still run only at launch in the final directory; any trust
+  edit belongs to that agent's launch.
+- R-DJZYG: A spare-based checkout visibly differs from a fresh clone: reflog, `FETCH_HEAD`/`ORIG_HEAD`, older file
+  times, stale objects (known gap).
+- R-N2WX2: For a spare, Git hooks and checkout filters ran at build time elsewhere; at launch they run only for the
+  update, with `post-merge` not `post-checkout` (known gap).
+- R-W02AG: A spare-based checkout keeps the GitHub origin and has no dependency on the cache.
+- R-KTMR7: An empty, unexpected or structurally unusable spare falls back to the ordinary cache-and-clone path before
+  any content moves.
+- R-303V6: A spare whose upstream branch was deleted, rewound or rewritten past the spare's commit falls back to the
+  ordinary clone; Git 2.48 and later also detects a changed default branch, while older take-capable Git keeps its
+  clone-time default branch if it still exists upstream (accepted gap in detail).
+- R-SKGAD: Git below the spare take's required capabilities uses the ordinary clone.
+- R-VVXAA: A failed spare fetch fails the clone stage visibly, without another clone or credential prompt.
+- R-DZ855: A spare take failing after any entry has moved keeps the partial content and refuses automatic repetition.
+- R-4PYXC: After each new managed-checkout launch's clone stage ends (even on clone failure), the supervisor makes one
+  background cache and spare attempt, spares on or off.
+- R-PG6DD: With the switch on, a checkout request also authorizes one low-priority spare build for repositories already
+  requested on that host.
+- R-7PAXE: The background attempt runs in the user's login shell with no terminal or credential prompts, at low CPU
+  priority, with a deadline of about ten minutes.
+- R-ZDHZA: In background spare builds, ordinary Git hooks and filters run; Farhelm's post-clone command, trust edit and
+  agent do not.
+- R-3FFNQ: When a spare is needed, the background attempt's cache refresh consolidates accumulated packs before cloning,
+  otherwise it only consolidates the cache; that cleanup runs under the cache lock, so a later launch of that repository
+  can wait for it (known gap).
+- R-YVD31: A background attempt's failure is logged; a failed build leaves no spare, so a later launch clones normally.
+- R-EXM5Q: One live supervisor builds one spare at a time per host; same-repository requests coalesce, and there is no
+  automatic retry after failure.
+- R-BWWFN: A spare becomes available only as a complete clone, and concurrent launches can take it only once.
+- R-9D6XX: Turning spares off affects future creates: each repository's spare is discarded after its next clone stage on
+  that host; a create at another root discards the old root's spare first.
+- R-DGW4M: Accepted creates and their retries keep their frozen spare and root choices.
+- R-348NA: Startup removes leftover building and claimed spare directories except claims in a live clone stage; spares
+  are evicted with their caches after more than 30 days unused.
+- R-RAE6N: Spare discard renames owned content to private trash names and uses identity-checked confined removal that
+  never follows symlinks or crosses mounts.
+
+**Checkout settings**
+
+- R-QRFJF: Settings' Checkouts section holds the saved **Default checkout folder**, a monospace multi-line post-clone
+  command, and the default-on **Keep a checkout ready for faster launches** switch.
+- R-A4C2C: The ready-checkout switch's help explains its costs and caveats (disk, promptless preparation, file times,
+  hooks, discard) and links the full caveats.
+- R-YW714: The folder and post-clone command help explain where and when each applies (details).
+
+**Interrupted and failed creates**
+
+- R-T6ZVQ: Once a checkout is allocated, failures keep the session and its checkout association for inspection and
+  Delete.
+- R-TNJT3: A completed checkout preparation lets ordinary Restart run without repeating the clone or post-clone command.
+- R-9MZ90: Interrupted, missing, corrupt or ambiguous checkout preparation refuses automatic repetition.
+- R-QE606: Retrying an accepted create with its original key reconciles the original allocation and configuration, even
+  after a helm restart or configuration edit.
+- R-RAZTM: Authenticated reconciliation returns the accepted result or a refusal that blocks the key from allocating for
+  24 hours, after which it re-validates as new.
+- R-PHCN9: An interruption after the directory was made but before its identity was recorded leaves ownership
+  unestablished: recovery keeps a visible error session and never adopts or prepares the directory.
+- R-TA5D5: Explicit Delete may retire such an unresolved session; the directory stays untouched, and Delete's result
+  says so and names the preserved path.
+
+**Repository suggestions**
+
+- R-WX9YP: Only successful user-initiated managed-checkout launches add new repository suggestions.
+- R-4F17H: The helm shares repository history across all destinations, newest first, including new environments and
+  offline hosts; removing a host keeps its repositories.
+- R-B4VPF: The launcher filters repository history as you type and always offers a valid manually entered pair.
+- R-4X34Q: Repository suggestions neither scan host folders nor search GitHub.
+- R-5HJ9N: A saved repository setup remembers repository intent and agent choices; using it previews and creates a new
+  checkout, never reopening its prior directory.
+- R-DB50D: Fresh checkout creates do not add their paths to ordinary folder history; an explicit existing-directory
+  launch still can.
+
+**Delete**
+
+- R-05NVN: Last-reference Delete moves the checkout directory intact; it does not inspect, reset or clean its repository
+  state.
+
+**What Farhelm owns, and what it does not defend**
+
+- R-CAKMB: Farhelm has dedicated ownership of its managed checkouts, checkout roots, `.farhelm-trash` and
+  `.farhelm-spares` (and anything in it once its parent is a checkout root).
+- R-NCW8M: Out-of-band manipulation of Farhelm-owned checkout paths (snapshot restores, kernel-level overrides, uncommon
+  filesystems such as FAT) is unsupported and not detected (accepted).
+- R-469DZ: The foreign-replacement guard protects ordinary replacement (folder removed and recreated, re-clone);
+  replacing inside its check-then-move window is out of band.
+- R-AT4SS: The guard does not extend inside `.farhelm-spares`: anything there Farhelm did not put there is out of band
+  and may be adopted and deleted (accepted).
+- R-K281D: The checkout out-of-band acceptance does not extend to the state directory or installation, nor weaken
+  installer checksums, uninstall's app-bundle refusal, or symlink and canonical-path rules.
+- R-QQNRA: Ordinary reboots and remounts on supported filesystems such as btrfs, NFS and overlayfs remain supported for
+  managed checkouts.
+- R-DAM8Y: A working-copy root writable by other local accounts is unsupported; keeping it user-only is the user's job,
+  and Farhelm does not check owner or mode (accepted).
+- R-CNXHS: A checkout root reachable from more than one host is unsupported: one host can archive and delete a checkout
+  another host's session uses; Farhelm does not detect it (accepted).
+
+## Rules
+
+### R-CHMWY: What a managed checkout is
+
+enforced_by: review
+
+### R-XZFKC: The repository source is explicit
+
+Examples are the launcher's `gh:` prefix and the command line's `--gh` flag.
+
+enforced_by: review
+
+### R-A06K5: No branch or worktree workflow
+
+enforced_by: review
+
+### R-DCGP6: The checkout glyph on rows
+
+enforced_by: review
+
+### R-P3HF5: The checkout mark's tooltip
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/details_tests.rs::the_checkout_mark_names_the_repository_and_explains_the_checkout,
+review
+
+### R-HBSSH: Environment checkouts
+
+Beyond R-0KDNY (a sandbox's checkout tooltip explains sandbox destruction): when the session runs on its own sandbox or
+container, the checkout tooltip explains that the checkout is permanently removed on Delete, instead of the ordinary
+host's move to the trash.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/details_tests.rs::the_checkout_mark_explains_an_environments_checkout
+
+### R-9P5YP: The mark in the session view
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/details_tests.rs::the_checkout_mark_names_the_repository_and_explains_the_checkout
+
+### R-ANVG2: The mark follows current association
+
+The mark follows current association, not launch provenance.
+
+enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::directory_browse_reports_canonical_managed_membership,
+review
+
+### R-XAFRE: One destination control
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::the_destination_switch_keeps_the_folder_and_typed_text_never_chooses,
+review
+
+### R-A5CD9: The repository field
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::managed_checkout_hides_the_folder_until_a_repository_is_chosen,
+review
+
+### R-9T3AG: No launch without a repository
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_checkout_launches_only_with_a_repository_and_a_current_preview,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_gh_query_holds_launch_until_a_repository_is_chosen
+
+### R-R5P4D: Choosing a repository requests a checkout
+
+The launch kinds are agent and command.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::gh_search_offers_recent_repositories_and_a_valid_typed_pair,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_checkout_create_carries_its_preview, review
+
+### R-CPPQK: Back to a folder
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_picked_folder_ends_checkout_mode_and_each_choice_counts
+
+### R-KBF6F: The read-only Folder line
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_refused_preview_says_why_and_shows_no_path,
+review
+
+### R-RQJD1: The folder segment leaves checkout mode
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::the_destination_switch_keeps_the_folder_and_typed_text_never_chooses
+
+### R-H68JG: Typing never changes the destination kind
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::the_destination_switch_keeps_the_folder_and_typed_text_never_chooses
+
+### R-KEN4X: Clone of a checkout session
+
+This includes sessions opened in an existing checkout and replacements of the session that created it.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_clone_of_a_managed_checkout_starts_on_its_repository_named_clone,
+review
+
+### R-ZBF54: Clone of other sessions
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::clone_prefills_the_sources_host_folder_title_and_launch, review
+
+### R-J31VM: Replace with and a checkout
+
+Replace with keeps the source's directory and cannot choose a managed checkout (the sessions-lifecycle part). When that
+directory is in a managed checkout, a checkout mark and a line below Folder name the checkout and say that the
+replacement keeps working in it with its changes.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_explains_the_sources_checkout_under_folder,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_of_an_unmanaged_source_has_no_checkout_hint,
+test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_does_not_promise_a_repointed_checkout_folder
+
+### R-06X43: `farhelm agent clone` and checkouts
+
+Common ground: for a session on an ordinary host, `farhelm agent clone` starts in the source's existing directory and
+does not adopt the GUI's managed-checkout Clone rule (R-KEN4X).
+
+open-question: P0168.9 says, unqualified, "`farhelm agent clone` keeps its existing-directory behavior." P0525.5 says
+"`farhelm agent clone` of a sandbox or container session takes no `--host` or `--cwd`; it targets the source's recipe at
+the source's place, with the source's launch and repository intent, never a copy of its disk." Probably a difference of
+scope (ordinary hosts against environment sessions), but P0168.9 does not say so. Today the helm sends an ordinary clone
+with the source's launch and directory, and handles an environment session's clone separately, targeting the source's
+recipe (`clone_environment_for_agent` in `crates/farhelm-helm/src/agent_requests.rs`). Is P0168.9 limited to
+ordinary-host sessions? The other side is R-PQX7A (see also R-4M20R).
+
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::clone_sends_the_source_launch_verbatim, review
+
+### R-5NQ1W: The helm owns the checkout settings
+
+enforced_by: test:crates/farhelm-helm/src/checkout_config.rs::checkout_host_overrides_win_per_field_while_null_inherits
+
+### R-04S18: Environment checkouts need no setup
+
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_recipe_checkout_uses_its_environment_home_without_setup,
+test:crates/farhelm-helm/src/sessions_tests.rs::create_with_valid_github_repo_without_a_root_points_to_settings
+
+### R-CNYS2: Where the settings are made
+
+The default checkout folder and the all-hosts post-clone command can be set or cleared under **Checkouts** in Settings
+or with the command line. Each host's settings offers its own checkout folder. Per-host post-clone overrides remain
+command-line only (`farhelm helm checkout-config --host`).
+
+enforced_by: test:crates/gui/farhelm-gui/src/settings/tests.rs::one_checkout_save_writes_both_changed_fields_in_order,
+test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::the_checkouts_section_sits_between_appearance_and_permissions_on_every_host,
+test:crates/farhelm-helm/src/checkout_config.rs::get_separates_override_from_default_and_hides_hooks, review
+
+### R-78J8P: The default is resolved at launch
+
+enforced_by: test:crates/farhelm-helm/src/checkout_config.rs::get_separates_override_from_default_and_hides_hooks,
+test:crates/farhelm-helm/src/checkout_config.rs::checkout_host_overrides_win_per_field_while_null_inherits
+
+### R-GG4C8: Saving checkout settings
+
+Saving an all-whitespace field clears it. The command field keeps all other spacing and newlines. An explicitly disabled
+command displays as an empty field, but opening Settings never rewrites any stored value.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/tests.rs::the_folder_saves_an_edited_draft_trimmed_and_reads_it_back,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::the_post_clone_command_keeps_its_spacing_and_only_all_whitespace_clears_it,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::a_refused_folder_discards_its_draft_and_keeps_the_reason_across_sections,
+review
+
+### R-8AK1X: The GUI never sees per-host commands
+
+The GUI's configuration routes expose only the all-hosts post-clone command.
+
+enforced_by: test:crates/farhelm-helm/src/checkout_config.rs::get_separates_override_from_default_and_hides_hooks,
+test:crates/farhelm-helm/src/checkout_config.rs::states_round_trip_without_exposing_or_changing_host_overrides
+
+### R-1NYXP: Creating the root
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::missing_checkout_roots_are_empty_until_create_and_resolve_symlink_ancestors,
+test:crates/farhelm-supervisor/src/service/core.rs::a_fresh_checkout_creates_exactly_one_directory_and_replays, review
+
+### R-B9MTB: Resolving the root path
+
+Existing symlink ancestors resolve to their canonical directory, while an unresolved `..` in a missing suffix and
+dangling symlinks are refused. A root whose resolution changed since preview is refused. `~` expands on the target host,
+using the supervisor's captured home.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::missing_checkout_roots_are_empty_until_create_and_resolve_symlink_ancestors,
+test:crates/farhelm-supervisor/src/service/core.rs::missing_checkout_roots_refuse_ambiguous_paths_reserved_names_and_changed_binding,
+test:crates/farhelm-supervisor/src/service/core.rs::tilde_expansion_covers_every_form
+
+### R-6ZYVA: Clearing against emptying an override
+
+A cleared setting inherits from the global value; an empty post-clone override (as opposed to a cleared one) disables
+the inherited command.
+
+enforced_by: test:crates/farhelm-helm/src/checkout_config.rs::checkout_empty_post_clone_override_disables_a_global_hook,
+test:crates/farhelm-helm/src/checkout_config.rs::checkout_host_overrides_win_per_field_while_null_inherits
+
+### R-M0BRM: Changes apply to new attempts
+
+enforced_by: review
+
+### R-HMS9P: Folder setup in the launcher
+
+The field is the same explicit-save field as in Settings. It explains that it sets the default for hosts without their
+own folder, which can be changed later in Settings → Checkouts or overridden in each host's settings.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_host_without_a_checkout_folder_offers_the_setup_inline
+
+### R-V8TGG: A refused launcher save
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_stale_inline_checkout_save_refreshes_the_preview_and_keeps_the_refusal,
+review
+
+### R-S17GV: After a launcher save
+
+The launcher is not reopened.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_stale_inline_checkout_save_refreshes_the_preview_and_keeps_the_refusal,
+review
+
+### R-395MX: The setup field stays
+
+enforced_by: review
+
+### R-HFWQP: Hosts with their own folder
+
+enforced_by: review
+
+### R-PDMY7: No setup field in the template editor
+
+enforced_by: review
+
+### R-2FHV4: The exact path before Launch
+
+The exceptions are fresh GitHub checkouts on a verified host that offers Resume (R-Q2JT9), direct template launching
+(R-97RXT) and recipe-target environment launches (R-K1GXQ).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_chosen_repository_is_previewed_before_it_launches,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_checkout_launches_only_with_a_repository_and_a_current_preview
+
+### R-Q2JT9: Checkouts on a host that offers Resume
+
+The composer says the folder is picked automatically when the host is ready, or named after the session when a name is
+supplied. One press wakes the host, obtains a fresh preview and creates the session. If the resumable host has no
+verified installation, Folder explains why a checkout cannot be created. An already-read recent checkout setup stays
+available in the command pane when that installation suspends while the launcher is open.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::recent_checkout_enter_wakes_the_verified_host_before_previewing,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::an_unverified_suspended_host_cannot_allocate_a_checkout,
+review
+
+### R-97RXT: Direct template launches consent to the destination
+
+This includes a template combined in a quick-launch sequence. Such a launch obtains the same exact preview.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_quick_launch_into_a_checkout_waits_for_its_preview_out_of_sight
+
+### R-K1GXQ: Recipe-target launches
+
+The user accepts the recipe, place, repository and naming policy before the environment exists. After connecting, the
+helm obtains the ordinary exact preview on that new installation and uses the existing admission rules. It never borrows
+another host's preview, and never relaxes accepted-preview admission for ordinary installed-host launches.
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::a_recipe_checkout_binds_its_new_machine_preview_before_one_create,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_preview_from_another_installation_is_refused
+
+### R-XQPXE: A recipe target's destination conflict
+
+For a recipe target, a destination conflict before session acceptance is a failed launch: Farhelm cleans up the new
+environment and shows **Not launched.** with the conflict, rather than offering a preview for the destroyed host. On an
+existing host, a lost race reveals New with the conflict and a new preview, rather than submitting again.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_lost_race_takes_a_new_preview_and_sends_nothing, review
+
+### R-QHP63: A preview failure during wake preparation
+
+This is the resumable-host path of R-Q2JT9.
+
+enforced_by: review
+
+### R-0BJ2W: Recipe-target names are checked first
+
+enforced_by: review
+
+### R-7WKAX: Preview reserves nothing
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::missing_checkout_roots_are_empty_until_create_and_resolve_symlink_ancestors,
+review
+
+### R-784JA: Unnamed checkouts
+
+The checkout keeps its original `repo-N` directory name when the session is named after quick launch.
+
+enforced_by: test:crates/farhelm-proto/src/github_checkout.rs::numbered_name_fills_lowest_gap, review
+
+### R-E5V41: Named checkouts
+
+An explicit title at creation keeps its printable display spelling, while the checkout path uses `repo-` followed by its
+lowercase ASCII slug; runs of characters outside letters and digits become hyphens. A title already starting with
+`repo-` does not repeat that prefix.
+
+enforced_by: test:crates/farhelm-proto/src/github_checkout.rs::titled_names_follow_the_naming_rule,
+test:crates/farhelm-proto/src/github_checkout.rs::leading_punctuation_trims_to_a_single_hyphen,
+test:crates/farhelm-proto/src/github_checkout.rs::dotted_repo_name_avoids_doubled_prefix
+
+### R-K7H20: Name and path limits
+
+A checkout path too long to archive later is refused: the archive location adds up to 65 bytes to it, and the whole must
+stay within the system's path limit, 4096 bytes on Linux and 1024 on macOS.
+
+enforced_by: test:crates/farhelm-proto/src/github_checkout.rs::prefix_only_title_is_refused,
+test:crates/farhelm-proto/src/github_checkout.rs::over_200_byte_component_is_refused,
+test:crates/farhelm-supervisor/src/service/core.rs::a_checkout_path_too_long_to_archive_is_refused_at_preview
+
+### R-GMNHA: What occupies a name
+
+enforced_by:
+test:crates/farhelm-supervisor/src/working_copies.rs::allocate_conflicts_on_occupied_target_names_in_every_shape
+
+### R-3AJV4: A lost race
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_lost_race_takes_a_new_preview_and_sends_nothing,
+test:crates/farhelm-proto/src/github_checkout.rs::explicit_occupied_name_is_refused_not_suffixed
+
+### R-M7QSN: Template base names
+
+A lost-race base-name launch obtains a new preview and may advance to a later candidate.
+
+enforced_by:
+test:crates/farhelm-proto/src/github_checkout.rs::checkout_name_sequence_is_bounded_and_freezes_for_reconciliation,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_taken_default_name_moves_on_and_an_exact_one_stays
+
+### R-YVWZJ: Clone's default name
+
+The copied title must be untouched and nonempty. The name field shows the effective name, and preview and launch use it
+alike. Changing hosts or repositories restarts the suffix search. A lost-race launch re-previews and may advance the
+default name, but still needs another click on Launch for the newly shown path.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_clone_of_a_managed_checkout_starts_on_its_repository_named_clone,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_taken_clone_name_is_previewed_again_with_the_next_suffix
+
+### R-42FHY: When Clone's title is ignored
+
+Such a Clone ignores an untouched copied title.
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_checkout_ignores_an_untouched_copied_title,
+test:crates/farhelm-proto/src/github_checkout.rs::empty_title_behaves_like_absent
+
+### R-W6DDZ: The placeholder name
+
+enforced_by: review
+
+### R-6F4CH: Switching back in Clone
+
+Clone's default name is `<source title>-clone` (R-YVWZJ).
+
+enforced_by: review
+
+### R-V4HG8: The repository grammar
+
+The owner has 1–39 ASCII letters, digits or hyphens, starts and ends alphanumeric, and has no consecutive hyphens. The
+repository has 1–100 ASCII letters, digits, underscores, dots or hyphens, excluding `.` and `..`.
+
+enforced_by: test:crates/farhelm-proto/src/github_checkout.rs::valid_identifier_is_lowercased_and_yields_clone_url,
+test:crates/farhelm-proto/src/github_checkout.rs::length_edges,
+test:crates/farhelm-proto/src/github_checkout.rs::malformed_classes,
+test:crates/farhelm-proto/src/github_checkout.rs::refused_identifiers_yield_no_url
+
+### R-TJCEE: The clone URL and credentials
+
+The URL is built from the validated pair, and Farhelm manages no credentials for it.
+
+enforced_by: test:crates/farhelm-proto/src/github_checkout.rs::valid_identifier_is_lowercased_and_yields_clone_url,
+review
+
+### R-V7A8S: The repository cache
+
+On the ordinary clone path, the clone stage first creates or refreshes the host's cache of that repository's branches
+and tags, then clones from GitHub using its cached objects. The cache is always used on this path. It is removed at
+supervisor startup after more than 30 days without a successful checkout.
+
+enforced_by: test:crates/farhelm-supervisor/src/repo_cache.rs::stale_cache_is_removed_but_lock_survives,
+test:crates/farhelm-supervisor/src/repo_cache.rs::fresh_cache_is_retained,
+test:crates/farhelm-supervisor/src/launch.rs::d2_real_git_clones_with_a_commit_graph_in_the_cache
+
+### R-BH3YR: Checkouts take turns on the cache
+
+They are serialized per repository on one host, not run in parallel.
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::concurrent_checkouts_serialize_cache_fetch_and_copy,
+test:crates/farhelm-supervisor/src/launch.rs::d4_second_concurrent_launch_waits_for_the_lock
+
+### R-T14D8: Checkouts are independent of the cache
+
+enforced_by: review
+
+### R-HQ05T: No fallback past a cache failure
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::cache_git_failure_has_no_plain_clone_fallback
+
+### R-20EX4: Stages run visibly, in order
+
+A failed stage prevents the later stages and keeps partial content.
+
+Why: so progress, authentication prompts and failures are visible.
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::d1_fake_git_hook_agent_run_in_order_with_exact_argv,
+test:crates/farhelm-supervisor/src/launch.rs::d3_git_nonzero_exit_records_failed_clone_and_keeps_the_partial_checkout
+
+### R-JVGRK: Only a configured command runs
+
+Requesting a checkout is not permission to run a post-clone command: only one configured in Farhelm's checkout settings
+runs.
+
+enforced_by: review
+
+### R-EFW47: No automatic Git cleanup while a launch waits
+
+The commands are the cache refresh, clone, spare fetch and fast-forward that a launch waits on. This is a command-local
+policy: it changes neither the user's later Git commands nor the configured post-clone command.
+
+enforced_by: review
+
+### R-B63VS: What a checkout request authorizes
+
+Beyond R-V7A8S and R-20EX4 (the cache refresh, clone and configured post-clone command): the request authorizes those
+steps, or the update of a spare (R-P0G71).
+
+enforced_by: review
+
+### R-EPYQH: Taking a ready checkout
+
+A spare is used instead of cloning.
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::spare_take_unchanged_avoids_cache_and_preserves_identity,
+test:crates/farhelm-helm/src/checkout_config.rs::spare_schema_upgrade_defaults_on_and_preserves_a_saved_opt_out
+
+### R-YM25R: Where spares live
+
+enforced_by:
+test:crates/farhelm-supervisor/src/working_copies.rs::infrastructure_names_are_occupied_even_before_they_exist
+
+### R-JC0B6: Each create freezes its spare choices
+
+Later configuration changes do not affect the create.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::spare_builder_frozen_gate_replay_and_restart_keep_later_policy,
+review
+
+### R-P0G71: How a spare is taken
+
+Taking a spare keeps the newly allocated directory's identity, fetches from GitHub visibly in the session terminal,
+moves the spare's contents into that directory, then fast-forwards there.
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::spare_take_unchanged_avoids_cache_and_preserves_identity,
+test:crates/farhelm-supervisor/src/launch.rs::spare_take_updates_refs_filters_and_hooks_in_final_folder, review
+
+### R-ENNYF: Launch work stays at launch
+
+Nothing of the launch's own work runs at spare build time.
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::spare_take_updates_refs_filters_and_hooks_in_final_folder,
+review
+
+### R-DJZYG: A spare-based checkout looks prepared earlier
+
+Such a checkout is a clone made earlier and then updated: its reflog records that clone and update, `FETCH_HEAD` and
+`ORIG_HEAD` exist, unchanged files keep older modification times, and objects from branches deleted upstream can remain
+until Git's own cleanup.
+
+enforced_by: review
+
+### R-N2WX2: Hooks and filters for a spare
+
+The filters include Git LFS and process filters.
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::spare_take_updates_refs_filters_and_hooks_in_final_folder
+
+### R-W02AG: A spare-based checkout is independent
+
+Beyond R-T14D8 (every checkout is independent of the cache): this holds for a checkout made from a spare too.
+
+enforced_by: test:crates/farhelm/tests/spare_builder.rs::spare_builder_cli_real_clone_scrubs_after_login_and_dissociates
+
+### R-KTMR7: Unusable spares fall back
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::spare_take_off_old_unknown_and_empty_decline,
+test:crates/farhelm-supervisor/src/launch.rs::spare_take_refuses_unsupported_git_layouts_before_fetch
+
+### R-303V6: Upstream changes fall back
+
+Accepted gap: with Git older than 2.48, a changed upstream default branch is not noticed for a spare whose old default
+branch still exists.
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::spare_take_deleted_branch_falls_back_to_real_clone,
+test:crates/farhelm-supervisor/src/launch.rs::spare_take_rewound_branch_falls_back_to_real_clone,
+test:crates/farhelm-supervisor/src/launch.rs::spare_take_default_branch_change_obeys_git_capability
+
+### R-SKGAD: Old Git falls back
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::spare_take_off_old_unknown_and_empty_decline
+
+### R-VVXAA: A failed spare fetch
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::spare_take_fetch_failure_never_clones_or_runs_later_steps
+
+### R-DZ855: A failure after the move began
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::spare_take_rename_failure_boundary_retains_partial_checkout,
+test:crates/farhelm-supervisor/src/launch.rs::spare_take_interrupted_claim_is_not_restarted
+
+### R-4PYXC: One background attempt per clone stage
+
+The attempt runs whether or not a spare was taken.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/spare_builder.rs::clone_gate_includes_failed_clone_without_promoting_other_failures
+
+### R-PG6DD: The spare build a request authorizes
+
+Beyond R-7PAXE (how the background attempt runs): with the default-on switch, an explicit GitHub checkout request also
+authorizes one spare build for repositories the user has already requested on that host. Its failure is logged and
+leaves the ordinary visible clone available.
+
+enforced_by: review
+
+### R-7PAXE: How the background attempt runs
+
+enforced_by:
+test:crates/farhelm/tests/spare_builder.rs::spare_builder_guard_deadline_precedes_clone_and_kills_rc_descendants,
+test:crates/farhelm/tests/spare_builder.rs::spare_builder_password_required_fails_without_prompting_or_completion,
+review
+
+### R-ZDHZA: What runs in a background build
+
+No Farhelm post-clone command, trust operation or agent runs in a spare. Ordinary Git hooks and checkout filters remain
+the user's Git policy and run.
+
+enforced_by: review
+
+### R-3FFNQ: Cleanup can delay a launch
+
+Known gap: a later launch of the same repository may wait for background cleanup.
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::d2_real_git_consolidates_accumulated_cache_packs, review
+
+### R-YVD31: A failed build
+
+enforced_by: review
+
+### R-EXM5Q: One build at a time
+
+Pending or running requests for the same repository coalesce.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::spare_builder_worker_serializes_repositories_and_scrubs_spawn,
+test:crates/farhelm-supervisor/src/service/spare_builder.rs::coalescing_preserves_one_attempt_and_replaces_changed_policy_gate
+
+### R-BWWFN: Spares are complete and taken once
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::spare_take_concurrent_launches_have_one_winner,
+test:crates/farhelm-supervisor/src/spare_checkouts.rs::producer_records_before_publication_and_skips_occupied_slot
+
+### R-9D6XX: Turning spares off
+
+The switch is the global Keep-a-checkout-ready switch. The background attempt discards the spare instead of building
+one.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::spare_builder_disabled_spares_wait_for_clone_before_cleanup
+
+### R-DGW4M: Frozen choices survive setting changes
+
+The frozen choices are the spare switch and the checkout root, whatever the current setting.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::spare_builder_frozen_gate_replay_and_restart_keep_later_policy
+
+### R-348NA: Startup cleanup and eviction
+
+enforced_by: test:crates/farhelm-supervisor/src/spare_checkouts.rs::live_claim_survives_but_dead_generation_is_cleaned,
+test:crates/farhelm-supervisor/src/spare_checkouts.rs::cache_eviction_and_spare_retention_share_the_same_observation
+
+### R-RAE6N: Discarding a spare
+
+enforced_by: test:crates/farhelm-supervisor/src/spare_checkouts.rs::confined_spare_removal_keeps_mount_contents
+
+### R-QRFJF: The Checkouts section
+
+The post-clone command field sits below the folder, with the switch (R-EPYQH).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/tests.rs::the_spare_switch_saves_through_its_route_and_a_refusal_restores_it,
+review
+
+### R-A4C2C: The ready-checkout switch's help
+
+The help explains one extra checkout's disk space per repository and host, promptless login-shell preparation, earlier
+file times and Git hooks and filters, and discard on the next create or after 30 days unused. It links the full
+earlier-clone caveats (R-DJZYG, R-N2WX2).
+
+enforced_by: review
+
+### R-YW714: Folder and command help
+
+The folder's help explains expansion on each host, first-use folder creation, and that the default applies to hosts
+without their own folder, set in each host's settings. The command's help explains that it runs in each new checkout on
+its host, after cloning and before the agent starts, that changes affect future checkouts only, and that command-line
+host overrides keep their command.
+
+enforced_by: review
+
+### R-T6ZVQ: Failed creates keep the session
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::a_host_start_failure_after_allocation_retains_the_error_session_and_ownership
+
+### R-TNJT3: Restart after a completed preparation
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::d3_ready_restart_skips_clone_and_hook
+
+### R-9MZ90: No automatic repetition
+
+Farhelm refuses to repeat a preparation automatically when it was interrupted or its record is missing, corrupt or
+ambiguous.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/launch.rs::d3_clone_started_restart_is_refused_without_rerunning_anything,
+test:crates/farhelm-supervisor/src/launch.rs::d3_corrupt_state_file_fails_closed,
+test:crates/farhelm-supervisor/src/launch.rs::d3_absent_state_file_fails_closed,
+test:crates/farhelm-supervisor/src/launch.rs::d4_killed_shim_never_repeats_the_hook_or_spawns_the_agent
+
+### R-QE606: Retrying an accepted create
+
+The key is the create's original idempotency key.
+
+enforced_by: test:crates/farhelm/tests/e2e/create_idempotency.rs::a_completed_keyed_create_replays_after_a_reboot,
+test:crates/farhelm-supervisor/src/service/core.rs::a_fresh_checkout_creates_exactly_one_directory_and_replays, review
+
+### R-RAZTM: Reconciliation and its refusal
+
+enforced_by: review
+
+### R-PHCN9: An unestablished directory is never adopted
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/core.rs::an_ambiguous_planned_checkout_never_adopts_a_foreign_directory
+
+### R-TA5D5: Deleting an unresolved session
+
+The directory stays for manual inspection, and Delete's result names it as the not-archived notice does (R-74JV4).
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/teardown.rs::deleting_an_unresolved_plan_names_and_preserves_the_unknown_path
+
+### R-WX9YP: Which launches add suggestions
+
+Agent-requested or failed launches add none.
+
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::only_user_checkouts_teach_global_repository_history
+
+### R-4F17H: One shared repository history
+
+enforced_by:
+test:crates/farhelm-helm/src/store.rs::global_checkout_repository_history_uses_new_admissions_and_survives_host_removal,
+test:crates/farhelm-helm/src/sessions_tests.rs::github_repository_rest_preserves_recents_offline
+
+### R-B4VPF: Filtering suggestions
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::a_valid_typed_pair_is_always_the_first_suggestion,
+test:crates/gui/farhelm-gui/src/launcher/checkout_tests.rs::repository_history_loads_on_open_and_enter_picks_a_filtered_match
+
+### R-4X34Q: Suggestions come only from history
+
+enforced_by: review
+
+### R-5HJ9N: Saved repository setups
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/recents_view_tests.rs::a_checkout_setup_chooses_its_repository,
+review
+
+### R-DB50D: Checkout paths stay out of folder history
+
+enforced_by: review
+
+### R-05NVN: Delete leaves the repository alone
+
+Beyond R-08S7B (the final reference moves the checkout into the trash): the move takes the directory intact, without
+inspecting, resetting or cleaning its repository state.
+
+enforced_by: review
+
+### R-CAKMB: Dedicated ownership
+
+Farhelm owns the reserved spare container and anything already in it as soon as its parent serves as a checkout root,
+including when that root defaults to the sandbox home.
+
+enforced_by: review
+
+### R-NCW8M: Out-of-band manipulation
+
+Farhelm adds no complexity to detect or defend against these changes.
+
+enforced_by: review
+
+### R-469DZ: The foreign-replacement guard
+
+Replacing a folder inside the guard's check-then-move window is unsupported.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/working_copies.rs::archive_move_fails_closed_on_a_foreign_object_at_the_source,
+review
+
+### R-AT4SS: Nothing in the spare container is protected
+
+Anything in that container that Farhelm did not put there, including a spare or building folder removed and recreated,
+is out of band, and Farhelm may adopt it and delete it. For example, a launch can take a replaced spare as its own, and
+startup cleanup then deletes what the launch left behind. Everywhere else the guard applies as stated (R-469DZ).
+
+enforced_by: review
+
+### R-K281D: The limits of the acceptance
+
+The ownership checks that still apply are installer checksum matching, uninstall refusing unknown app-bundle entries,
+and the symlink and canonical-path rules.
+
+enforced_by: review
+
+### R-QQNRA: Reboots and remounts stay supported
+
+R-W0T59 is the identity rule that makes this hold.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/working_copies.rs::a_changed_device_number_with_matching_birth_time_is_the_same_folder
+
+### R-DAM8Y: A root other accounts can write to
+
+Examples are a group-shared folder or a sticky, `/tmp`-style directory. The user keeps the root, and so its checkouts
+and the trash inside it, where only the user can write. The ownership and archive promises of this part and the
+checkouts-trash part assume no other account can create, replace, or take over entries in the root.
+
+enforced_by: review
+
+### R-CNXHS: A root shared between hosts
+
+An example is a network mount that two hosts both see. Each host's supervisor knows only its own sessions.
+
+enforced_by: review

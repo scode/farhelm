@@ -1,0 +1,479 @@
++++
+kind = "spanning"
+scope = "Printed file paths become download links: detection and joining, hover disclosure, save/open/copy gestures, Cmd-click file types and warnings, no quarantine, power-loss allowance for downloads"
++++
+
+# File links
+
+This part is the promise that a file path printed in a session's terminal can be fetched from the session's host to the
+user's machine. It spans the terminal's path recognition, the desktop app's hover and click handling, the helm's
+transfers and its opening of saved files, the supervisor's file reads and the Settings field for file types to open: any
+of them can break it. Program hyperlinks and web addresses are in the terminal-links part.
+
+## Summary
+
+**Which printed paths become links**
+
+- R-0XTTT: File paths printed in terminal output can be downloaded from the session's host, including the local host.
+- R-57YR9: Absolute, `~/`, and relative paths with a slash or extension count as file paths; plain words, version
+  numbers and scheme-bearing text do not.
+- R-N67K8: Diagnostic line/column suffixes and trailing punctuation are excluded from paths; relative paths resolve
+  against the session's directory, not the shell's later one.
+- R-7RD79: A printed path never includes a cell a program's hyperlink owns (any scheme, even concealed), and such a cell
+  is never skipped when joining a cut path.
+- R-017WP: Program hyperlinks are limited to http and https; any other scheme (`file://` included) is inert, yet keeps
+  its cells from being read as a URL or path, so only printed paths reach the file check and transfer.
+- R-9DENH: File path detection does not support file names containing whitespace (accepted gap).
+- R-1TGWM: A path cut by a program's line break links to the joined path from either half under strict conditions, for
+  one isolated row pair only (conditions in detail).
+
+**Hover and disclosure**
+
+- R-F53V8: Hover checks a path silently; only a downloadable file gets an underline, pointing hand and a disclosure of
+  host, full resolved path and size.
+- R-HDDB6: Each file hover checks afresh; a redraw under a resting pointer on the same text, target and position is not
+  a new hover; leaving cancels it.
+- R-PEJ30: The file hover shows icon and bright name, host and directory, then decimal size and hints, with a
+  size-colored stripe (colors in detail).
+- R-FAC96: Only eligible desktop files (R-EDXZZ, R-E25N5) show the open hint; files reported at most 10 MB show the copy
+  hint, larger ones "too large to copy contents" (exceptions in detail).
+- R-KBW56: File disclosures and transfer messages make presentation-unsafe characters visible, distinguish literal
+  escape notation, and preserve repeated spaces.
+- R-7NSYZ: File names differing only by leading/trailing or Unicode spaces or lookalike letters are not guaranteed to
+  render differently (accepted gap).
+
+**When a click counts**
+
+- R-M5XPE: A file transfer needs a press while the disclosure is painted and fully visible and a release on the same
+  unchanged link; a redraw that changes the link text, or a cover observed at press or release, blocks it (details in
+  detail; known gap: display-only surfaces, R-3EVZS).
+- R-FAJVX: A click on a file whose disclosure painted but is clipped or covered is refused with an explanation of how to
+  move the pointer or enlarge the window.
+- R-Y1J1E: A refused link's explanation may cover the top of an approval card while the pointer stays; the card stays
+  keyboard-answerable (accepted gap).
+
+**What a click does**
+
+- R-N7S0F: A plain click on a file link only downloads.
+- R-XRKHP: Downloadable files must be readable regular files of at most 100 MB, including while transferring;
+  directories are refused.
+- R-M10FN: The desktop app saves into Downloads under a unique name, shows where, and leaves no partial file on failure
+  (except a crash or force-quit mid-transfer).
+- R-9XT34: Download status shows at the top of that terminal: success fades after a few seconds; a failure stays until
+  the next click or download there.
+- R-EDXZZ: Desktop Cmd-click (Ctrl-click elsewhere) also opens the saved file when its final extension is in the helm's
+  shared list and still matches the extension disclosed at hover (defaults and conditions in detail).
+- R-3RJ9Q: Desktop Shift-Cmd-click (Shift-Ctrl-click elsewhere) copies the file's contents to the clipboard instead,
+  saving and opening nothing.
+- R-S05N7: A contents copy reads at most 10 MB and accepts only UTF-8 text without NUL or, on macOS, signature-checked
+  images; which image formats it may put on the clipboard (a fixed list, or the user's list of types to open) is
+  undecided (open question).
+- R-NY7J3: Copy status reads "Copying…", then "Copied to clipboard" (fades) or "Copy failed:" with a reason (stays until
+  next click); a clipped-disclosure copy says it cannot copy.
+- R-4NRBB: The desktop app deliberately does not set the macOS quarantine flag on files it downloads.
+
+**File types to open with Cmd-click**
+
+- R-BTDV3: Desktop apps' **File types to open with Cmd-click** (Ctrl-click off macOS) defaults to a listed set; an empty
+  list disables opening (default in detail).
+- R-6ZMAP: The desktop settings show a prominent warning beside the open-types field for listed types outside md, txt,
+  json, log and the default image types (wording in detail).
+- R-66G6T: The file-types field warns once per listed type outside the safe set (HTML-like and unknown types
+  differently), following the draft as typed; a refused save changes nothing.
+
+**Trust across the host boundary**
+
+- R-6NG78: Any file the session's account can read is in reach, within existing shell authority; the hover discloses the
+  agent-provided target before an explicit click.
+- R-MCW64: Only the helm can ask the supervisor for file reads.
+- R-XH6XQ: Clicking a disclosed terminal file path (what counts as a click: R-M5XPE) transfers that file from the
+  session's host; the click authorizes the transfer, including for agent-controlled files.
+- R-TYWK4: Only an explicit Cmd-click (Ctrl-click off macOS) in the desktop app opens a completed save with the default
+  app; a plain click never does.
+- R-E25N5: The helm opens a saved file only when its final extension (ASCII case-insensitive) is on the shared list and
+  matches the extension shown at hover; an empty list opens nothing, and any listed type, HTML included, can open.
+- R-6WGM2: A copy-contents click is the same cross-host transfer into the clipboard: no file saved, nothing opened, only
+  text or (macOS) a listed raster image; which image formats it may put on the clipboard (a fixed list, or the user's
+  list of types to open) is undecided (open question).
+
+**Power loss**
+
+- R-45469: Terminal file downloads and managed checkouts need not survive power loss or a system crash, even right after
+  reporting success (accepted).
+- R-4884P: The power-loss exemption covers only terminal downloads and managed checkouts, not release or provisioning
+  downloads; attachments keep their own best-effort rule.
+- R-5Z6TC: The power-loss exemption does not weaken the prohibitions on database corruption, bricking an installation or
+  similar lasting damage.
+- R-5BT61: Only critical state (for example, the installer's installation and the helm's and supervisors' own SQLite
+  databases) may carry a power-loss durability requirement, under existing contracts; the exemption adds none.
+
+## Rules
+
+### R-0XTTT: Printed paths can be downloaded
+
+enforced_by: test:crates/farhelm/tests/e2e/file_downloads.rs::stat_and_credit_paced_download_use_the_session_host,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_click_saves_into_downloads_and_the_line_says_where
+
+### R-57YR9: What counts as a file path
+
+Absolute and `~/` paths, and relative paths containing a slash or a file extension, count; plain words, version numbers
+and plain scheme-bearing text do not.
+
+enforced_by:
+test:crates/gui/farhelm-grid-model/tests/paths.rs::paths_exclude_diagnostic_locations_prose_punctuation_urls_and_versions,
+test:crates/gui/farhelm-grid-model/tests/paths.rs::version_spellings_stay_out_including_a_long_near_match
+
+### R-N67K8: Suffixes, punctuation and the base directory
+
+enforced_by:
+test:crates/gui/farhelm-grid-model/tests/paths.rs::paths_exclude_diagnostic_locations_prose_punctuation_urls_and_versions,
+test:crates/farhelm-supervisor/src/service/downloads.rs::paths_use_session_cwd_and_captured_home
+
+### R-7RD79: Hyperlink cells are never part of a path
+
+A printed path never includes a cell that a program's hyperlink owns, whatever its scheme and even where conceal hides
+it, and such a cell is never skipped as padding or indentation when a cut path is joined.
+
+enforced_by:
+test:crates/gui/farhelm-grid-model/tests/paths.rs::a_concealed_program_link_keeps_ownership_over_a_printed_path,
+test:crates/gui/farhelm-grid-model/tests/paths.rs::a_hyperlinks_space_is_never_padding_or_indentation_for_a_cut,
+test:crates/gui/farhelm-grid-model/tests/paths.rs::plain_text_before_a_hyperlink_never_borrows_its_label_as_a_path
+
+### R-017WP: Only http and https hyperlinks are live
+
+Program (OSC 8) hyperlink schemes are explicitly limited to http and https. A hyperlink with any other scheme, `file://`
+included, is inert: it gets no pointer, underline, hover, display, file check or click, and with mouse reporting on, a
+press on it reaches the program as a press on plain text does. Its cells stay the hyperlink's, so its text is not taken
+for a printed URL or path either. Only printed paths reach the file check and transfer path: to offer a file for
+download, a program prints its path.
+
+enforced_by: test:crates/gui/farhelm-grid-model/tests/paths.rs::program_hyperlinks_name_no_file_whatever_their_scheme,
+test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_hyperlink_that_is_not_a_web_address_is_inert
+
+### R-9DENH: No whitespace in file names
+
+Accepted gap: detection does not try to support file names that contain whitespace.
+
+enforced_by: review
+
+### R-1TGWM: A path cut by a program's line break
+
+A deliberate exception to conservative recognition. A path cut by a program's line break links to the joined path from
+either half when all of these hold:
+
+- the head row ends in an unclosed path-like token, and padding after it is ignored;
+- the next row starts with its continuation (indentation is ignored);
+- that continuation would not fit in the head row's remaining columns after allowing up to four columns for a TUI's
+  right margin;
+- both the head's final token and the joined token meet the ordinary path rules, so a plain word cannot donate a head.
+
+The exception covers one isolated pair of rows, not chains of hard breaks. Ordinary terminal wraps still join as before.
+
+enforced_by:
+test:crates/gui/farhelm-grid-model/tests/paths.rs::a_path_cut_near_the_right_edge_joins_through_a_soft_wrap_and_a_program_break,
+test:crates/gui/farhelm-grid-model/tests/paths.rs::cut_paths_keep_delimiters_column_limits_and_the_two_row_boundary,
+test:crates/gui/farhelm-grid-model/tests/paths.rs::a_plain_word_cannot_donate_a_head_to_a_cut_path,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::both_halves_of_a_cut_path_check_and_save_the_whole_file
+
+### R-F53V8: A silent check, then a disclosure
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_hover_is_silent_until_the_host_confirms_the_file_is_ready,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::unsuccessful_file_checks_stay_silent_and_admit_nothing,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::the_pointing_hand_waits_for_a_ready_check_on_a_printed_path
+
+### R-HDDB6: Each hover checks afresh
+
+enforced_by: test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::each_hover_checks_afresh_and_leaving_cancels,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_rewrite_under_the_pointer_withdraws_the_check_only_when_the_paths_text_changes
+
+### R-PEJ30: The file hover's layout
+
+The hover uses a file icon and bright name, the host and full directory on a second line, and decimal size with the
+action hints on a third. A left stripe and size color show:
+
+- under 1 MB: green;
+- 1–10 MB: blue stripe with a neutral size;
+- 10–100 MB: amber.
+
+A file with an unknown size uses a neutral stripe.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::sizes_and_tiers_use_decimal_boundaries_including_the_exact_limit,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::icons_distinguish_documents_pdfs_images_and_archives, review
+
+### R-FAC96: The open and copy hints
+
+Only an eligible desktop file (one the helm would open: R-EDXZZ, R-E25N5) has the opening hint, which advertises the
+platform modifier. A file whose size the host reported as at most 10 MB has the copy hint ("⇧⌘-click to copy contents",
+"Shift-Ctrl-click to copy contents" elsewhere), and a larger one says "too large to copy contents" in its place; neither
+applies to an image on Linux. A file of unknown size has neither the copy hint nor the too-large text.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::hints_offer_opening_only_where_the_helm_does_with_the_platforms_modifier,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::the_copy_hint_appears_only_where_a_copy_can_be_attempted,
+test:crates/farhelm-helm/src/downloads.rs::stat_exposes_open_hint_only_with_native_capability
+
+### R-KBW56: Unsafe characters in file names are shown
+
+File disclosures and transfer messages make presentation-unsafe characters visible, distinguish literal escape notation
+from escaped characters, and preserve repeated spaces.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_hosts_file_name_with_format_characters_is_shown_with_them_visible,
+review
+
+### R-7NSYZ: Lookalike file names
+
+Accepted gap: file disclosures and transfer messages do not guarantee that names differing only by leading or trailing
+spaces, other Unicode spaces, or lookalike letters render differently.
+
+Why: a trailing space only makes a file less openable, and in the usual case the program that could plant such a name
+can already write the file it imitates.
+
+enforced_by: review
+
+### R-M5XPE: The press and release that authorize a transfer
+
+A click before the disclosure paints does nothing. To transfer or open the file, the user presses while that hover's
+disclosure is painted and fully visible, then releases on the same link before the disclosure is replaced. The link text
+must stay unchanged from hover. The press closes the card. A partial redraw that changes the link text withdraws
+transfer and opening permission even if the terminal library retains its old target. A cover over the disclosure from
+another Farhelm surface, such as an approval card or tunnel-error notice, blocks the click if observed at press or
+release.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_click_before_the_answer_has_painted_stays_silent,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::an_answer_landing_between_press_and_release_leaves_the_click_silent,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_replacement_file_check_cannot_inherit_a_press,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_click_right_after_output_changed_the_path_is_judged_on_the_new_text,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_covered_file_panel_refuses_the_transfer_even_if_the_press_dismisses_the_cover
+
+### R-FAJVX: A clipped or covered disclosure refuses the click
+
+The refusal's visible explanation says how to move the pointer or enlarge the window and hover again.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_click_whose_file_details_are_not_fully_visible_is_refused,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_file_panel_held_back_over_its_pointer_explains_the_refusal
+
+### R-Y1J1E: A refusal may cover an approval card
+
+Accepted gap: while the pointer stays on a refused link, its explanation may cover the top of an approval card,
+including its heading and the requesting session and host. The card stays answerable from the keyboard meanwhile; the
+cover ends when the pointer leaves the link.
+
+enforced_by: review
+
+### R-N7S0F: A plain click only downloads
+
+A plain click saves the file; it does not open or copy it.
+
+enforced_by: test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::each_click_chord_names_exactly_one_action,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_click_saves_into_downloads_and_the_line_says_where
+
+### R-XRKHP: Which files can be fetched
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/downloads.rs::stat_checks_kind_readability_size_and_symlink_target,
+test:crates/farhelm-supervisor/src/service/downloads.rs::credit_paces_read_and_growth_past_limit_fails,
+test:crates/farhelm/tests/e2e/file_downloads.rs::oversized_file_refusals_preserve_the_shared_connection
+
+### R-M10FN: Saving into Downloads
+
+The desktop app saves into Downloads under a unique name and shows where it went, with no partial file after failure or
+interruption.
+
+Accepted gap: a crash or force-quit mid-transfer can leave its partial file behind.
+
+enforced_by: test:crates/farhelm-helm/src/downloads.rs::desktop_save_uses_unique_names_and_cleans_a_failed_transfer,
+test:crates/farhelm-helm/src/downloads.rs::cancelled_desktop_save_removes_staging_and_aborts_the_host,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_click_saves_into_downloads_and_the_line_says_where, review
+
+### R-9XT34: Download status
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_success_fades_and_a_failure_stays_until_the_next_press_or_download
+
+### R-EDXZZ: Cmd-click opens listed file types
+
+In the desktop app, Cmd-click on macOS (Ctrl-click elsewhere) also opens the completed save with the default app when
+the saved file's final extension is in the helm's shared list (R-BTDV3), case-insensitively. The list defaults to .md,
+.txt, .json and the common image types .png, .jpg, .jpeg, .gif, .webp, .bmp and .avif, and the saved file must still
+have the same final extension as the path disclosed at hover. Other types are saved without opening; an opening failure
+leaves the save successful and says why it was not opened.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::the_modifier_click_opens_only_what_the_helm_offered,
+test:crates/farhelm-helm/src/downloads.rs::only_listed_final_extensions_may_open,
+test:crates/farhelm-helm/src/downloads.rs::native_open_uses_only_published_allowlisted_save_and_preserves_failures
+
+### R-3RJ9Q: Shift-Cmd-click copies the contents
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_copy_click_puts_the_contents_on_the_clipboard_without_saving
+
+### R-S05N7: What a contents copy accepts
+
+Common ground: a copy reads at most 10 MB (10,000,000 bytes), and only an explicit list of contents reaches the
+clipboard: valid UTF-8 text with no NUL byte (SVG included), and on macOS an image of a listed raster format. A file
+named as a listed image whose contents are not that image is refused, never copied as text, and anything else is refused
+with a reason. A file the hover measured over 10 MB is refused before anything is read, and so is an image on Linux.
+
+Accepted gap: Linux copies text only for now; images are refused there.
+
+open-question: P0365.20 says "on macOS a .png, .jpg, .jpeg, .webp, .gif, .bmp, .tif, .tiff or .ico image whose contents
+begin with that format's signature"; P0638.4 says a copy "puts on the clipboard only text or, on macOS, an image of a
+listed raster format", and the only list in that unit is the user-chosen list of file types to open (default .png, .jpg,
+.jpeg, .gif, .webp, .bmp, .avif). Read that way, the two disagree on .avif, .tif, .tiff and .ico and on whether the
+user's list governs copying. Today the code copies the fixed list of P0365.20 with a signature check, independent of the
+user's list, and refuses AVIF (`crates/gui/farhelm-gui/src/terminal/files/copy.rs`). Which image formats may a copy put
+on the macOS clipboard? The other side is R-6WGM2. Old precedence, not a resolution: P0638.4 is in the old
+maintainer-confirmed decisions section and P0365.20 is not, which favours P0638.4's wording, though that wording does
+not itself say which list it means.
+
+enforced_by: test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::only_text_and_listed_images_reach_the_clipboard,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::hopeless_copies_are_refused_before_reading,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_file_the_hover_measured_over_the_cap_is_refused_before_reading,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::images_copy_on_a_mac_and_are_refused_before_reading_on_linux,
+test:crates/farhelm-helm-client/src/transfers/tests.rs::download_bytes_reads_exactly_the_cap_and_refuses_one_byte_more
+
+### R-NY7J3: Copy status
+
+A copy's status says "Copying…", then "Copied to clipboard", which fades like a save's success, or "Copy failed:" with
+the reason, which stays until the next click. "Copied" means Farhelm handed the contents to the system clipboard, which
+stays best-effort. A copy refused for a clipped or covered disclosure says it cannot copy.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_copy_refused_for_a_clipped_display_says_it_could_not_copy,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_copy_refused_for_a_held_back_display_says_it_could_not_copy,
+review
+
+### R-4NRBB: No quarantine flag
+
+Files the desktop app saves do not carry the "downloaded from the internet" prompt a browser save would carry.
+
+enforced_by: review
+
+### R-BTDV3: The file types field
+
+In every desktop app, the **Terminal** section of Settings has a free-form, comma-separated **File types to open with
+Cmd-click** field (Ctrl-click outside macOS). It defaults to `md, txt, json, png, jpg, jpeg, gif, webp, bmp, avif`;
+saving an empty list disables opening while downloads still save. The field requires an explicit, acknowledged save, but
+its value lives in the helm's shared preference row.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/file_types_tests.rs::the_field_shows_the_default_then_follows_a_pushed_list,
+test:crates/gui/farhelm-gui/src/settings/file_types_tests.rs::an_empty_field_saves_an_empty_list,
+test:crates/gui/farhelm-gui/src/settings/file_types_tests.rs::enter_never_saves,
+test:crates/farhelm-proto/src/open_extensions.rs::default_types_are_safe_and_svg_is_not
+
+### R-6ZMAP: The open-types warnings
+
+In the desktop settings dialog, listed types outside `md`, `txt`, `json`, `log` and the default list's image types
+(.png, .jpg, .jpeg, .gif, .webp, .bmp, .avif) get a prominent warning beside the field:
+
+- for HTML-like types, the warning explains that an agent-written page can run scripts in the browser, open web
+  addresses outside Farhelm's link permissions, and send cross-site requests to services on the user's machine,
+  including localhost on other ports; those requests may carry the service's cookies even though the page cannot read
+  them directly;
+- for other unrecognized types, it explains that Farhelm does not restrict the default app's handling of the file and
+  that opening an agent-written file may run code.
+
+enforced_by: test:crates/gui/farhelm-gui/src/settings/file_types_tests.rs::a_safe_draft_has_no_warnings,
+test:crates/gui/farhelm-gui/src/settings/file_types_tests.rs::the_html_family_gets_the_browser_warning, review
+
+### R-66G6T: Warnings follow the draft
+
+Beyond R-6ZMAP (which types are warned about, and the words): the dialog shows one warning beside the field for each
+listed type that needs one, HTML-like types with the browser-specific warning and all other unrecognized types with the
+generic one. The warnings follow the draft as typed, including when another entry is malformed. A refused save leaves
+the draft and the current helm policy unchanged and shows the reason inline.
+
+enforced_by: test:crates/gui/farhelm-gui/src/settings/file_types_tests.rs::an_unsafe_draft_warns_once_per_type,
+test:crates/gui/farhelm-gui/src/settings/file_types_tests.rs::repeated_safe_types_do_not_hide_a_later_warning,
+test:crates/gui/farhelm-gui/src/settings/file_types_tests.rs::a_refused_save_keeps_the_draft_and_shows_the_helms_words,
+review
+
+### R-6NG78: Reach is the session's own authority
+
+This is the trust boundary for file reads: the transfer reaches nothing the session's shell could not already read.
+
+enforced_by: review
+
+### R-MCW64: Only the helm asks for file reads
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/handlers.rs::restricted_dispatch_refuses_an_off_list_message_and_any_create,
+review
+
+### R-XH6XQ: The click authorizes the transfer
+
+Beyond R-F53V8 (the hover shows host, resolved path and size before a click can download): clicking a disclosed file
+path transfers that file from the session's host to the user's machine. Any file the session's Unix account can read is
+in reach. The click authorizes this transfer across the host boundary, including for agent-controlled files.
+
+enforced_by: test:crates/farhelm/tests/e2e/file_downloads.rs::stat_and_credit_paced_download_use_the_session_host,
+review
+
+### R-TYWK4: Opening needs an explicit gesture
+
+Beyond R-EDXZZ (which saves open): only an explicit Cmd-click in the desktop app (Ctrl-click on non-macOS desktop
+builds) also opens the completed local save with the default app; a plain click only downloads.
+
+enforced_by: test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::each_click_chord_names_exactly_one_action,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::the_modifier_click_opens_only_what_the_helm_offered
+
+### R-E25N5: The helm decides what opens
+
+Beyond R-EDXZZ (the shared list, its default and the final-extension match): the helm makes the check, ignoring ASCII
+case, against a shared user-chosen list (default .md, .txt, .json, .png, .jpg, .jpeg, .gif, .webp, .bmp and .avif). An
+empty list opens nothing; any listed type can open, including HTML if the user adds it.
+
+enforced_by: test:crates/farhelm-helm/src/downloads.rs::only_listed_final_extensions_may_open,
+test:crates/farhelm-proto/src/open_extensions.rs::distinguishes_unset_empty_and_invalid_storage
+
+### R-6WGM2: A copy is the same transfer
+
+Beyond R-3RJ9Q (Shift-Cmd-click, or Shift-Ctrl-click off macOS, copies instead of saving or opening). Common ground: a
+copy-contents click is the same transfer across the host boundary, with the bytes delivered to the local clipboard
+instead: it saves no file, opens nothing, and puts on the clipboard only text or, on macOS, an image of a listed raster
+format.
+
+open-question: P0638.4 says a copy "puts on the clipboard only text or, on macOS, an image of a listed raster format",
+and the only list in that unit is the user-chosen list of file types to open (default .png, .jpg, .jpeg, .gif, .webp,
+.bmp, .avif); P0365.20 gives its own fixed list, "a .png, .jpg, .jpeg, .webp, .gif, .bmp, .tif, .tiff or .ico image
+whose contents begin with that format's signature". Today the code copies that fixed list, independent of the user's
+list, and refuses AVIF. Does the user's list govern which images a copy accepts? The other side is R-S05N7. Old
+precedence, not a resolution: P0638.4 is in the old maintainer-confirmed decisions section and P0365.20 is not, which
+favours P0638.4's wording, though that wording does not itself say which list it means.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_copy_click_puts_the_contents_on_the_clipboard_without_saving,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::only_text_and_listed_images_reach_the_clipboard
+
+### R-45469: Downloads and checkouts need not survive power loss
+
+Accepted (confirmed by the maintainer on 2026-10-14): files saved by downloading a file path from a session's terminal,
+and managed checkouts, are not required to survive a power loss or system crash, including immediately after an
+operation reports success. The checkouts part relies on this rule for checkouts.
+
+enforced_by: review
+
+### R-4884P: What the exemption covers
+
+Release and provisioning downloads are not covered, and attachments keep their own best-effort rule in the attachments
+part.
+
+enforced_by: review
+
+### R-5Z6TC: What the exemption does not weaken
+
+enforced_by: review
+
+### R-5BT61: Critical state keeps its existing contracts
+
+Critical state is, for example, the installation the installer writes and the helm's and supervisors' own SQLite
+databases. It may be held to a power-loss durability requirement only under its existing contracts.
+
+enforced_by: review

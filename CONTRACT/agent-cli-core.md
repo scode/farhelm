@@ -1,0 +1,801 @@
++++
+kind = "area"
+scope = "The in-session agent CLI: spawn, full session IDs, ask-and-act verbs relayed to the owning helm, agent delete/stop, create/clone, notify, discovery listings, instructions and help, read-side openness, parent metadata, CLI as primary surface, disabled agent prompt"
++++
+
+# Agent CLI: core
+
+This part is what an agent (or anything else running inside a session) can do through `farhelm spawn` and
+`farhelm agent`: create sessions, ask the owning helm about the fleet, act on sessions, tell the user it is blocked, and
+read its own manual. When an acting verb asks the user first is in the agent-cli-approvals part, the launch flags in
+agent-cli-launch, and what an agent inside a sandbox or container may do in agent-cli-environments.
+
+## Summary
+
+**The CLI as a surface**
+
+- R-W3QEM: The `farhelm` CLI and the agent skill are a fully supported primary surface alongside the GUI; what they do
+  while a GUI is open must behave correctly.
+- R-2X1BJ: A running agent can create sessions itself, through a stable CLI available inside its session.
+- R-B8EK1: In-session `farhelm spawn` and `farhelm agent` requests fail while the session's supervisor is down (accepted
+  for now; `farhelm agent instructions` excepted, R-41NWD).
+- R-4VYWH: They also need the helm, which lives in the desktop app, so they fail whenever the app is closed even though
+  the supervisor runs (accepted for now; `farhelm agent instructions` excepted).
+
+**Spawn**
+
+- R-SPKR2: Spawn talks to the session's own supervisor, authenticated by a per-session credential in the session's
+  environment; any process in the session may spawn.
+- R-FJYK7: `farhelm spawn` targets only the session's own host, however its launch is chosen; `farhelm agent create` and
+  `clone` can reach any host (limits for environments in agent-cli-environments).
+- R-PHYNF: Spawn needs the helm that owns the host, which asks the user first unless a permission waives the card
+  (R-RS4TZ); with no helm connected to the host, spawn is refused, `--inherit-agent` included.
+- R-XP62R: Spawn's refusal for want of a connected helm, in either form, names a remedy.
+- R-WXA72: The helm learns of new sessions automatically; they appear in the window without manual registration or
+  refresh.
+- R-H9FC0: Spawn success prints the child's session id on stdout and exits zero; success means the session exists, even
+  if its agent then fails to launch.
+- R-Q8H6E: Spawn precondition failures exit nonzero with a message on stderr.
+- R-96QQ9: Spawn requires `--cwd` (exception in detail), and its launch is either `--inherit-agent` or the launch flags
+  `farhelm agent create` takes.
+- R-89YGK: `--inherit-agent` reuses the asking session's stored launch, supplied by its own supervisor; the helm
+  recomputes workspace trust for the destination.
+- R-115XT: Spawn's launch flags are resolved by the helm, which owns templates and composes agent launches.
+- R-RG3RX: Spawn generates a title when none is given.
+- R-ZEPEX: An optional idempotency key makes spawn retries safe: re-running with the same key returns the existing child
+  instead of creating another (exceptions in detail).
+- R-76B1T: Idempotency keys are scoped to the asking session on its host and live as long as the child; another
+  session's key never replays it, and a replay never returns the asking session.
+- R-9W2C0: `farhelm agent create` and `clone` keys have the same caller scoping and created-session lifetime, also when
+  they target another host.
+- R-EVMXY: Refusals recorded before any session exists are replayed for 24 hours, for spawn, `farhelm agent create` and
+  `clone`.
+- R-XX7N9: The guaranteed injected environment is only `$FARHELM_SESSION_ID` and the per-session credential; other
+  Farhelm variables are not contract.
+- R-FJ0Y4: Spawning starts an interactive agent (optionally with a one-time initial prompt), a Bash or Zsh shell, or a
+  command launch (R-T0VGE); `farhelm agent create`'s flags also start shells.
+- R-ZNH3T: Later interaction with a spawned child is the user's own typing in its terminal.
+- R-8WTW9: Spawning creates no worktree, workspace or branch; an agent that wants one creates it itself.
+
+**Asking the helm**
+
+- R-C0PHS: `farhelm agent` verbs, run in a session with its injected credential, reach the owning helm through the
+  session's supervisor, which relays the answer.
+- R-DWECQ: Whether the asking session is on screen anywhere plays no part in how an agent verb is answered.
+- R-EZRYD: Agent verbs answer with the helm's fleet-wide view (every host, template and session it knows), with the
+  asking session and its host marked (limits for environments and recipe templates in detail).
+- R-F1QEG: Every agent verb except `farhelm agent instructions` (R-41NWD) goes through the helm, including questions
+  about the session's own host.
+- R-5910C: Without a connected helm, agent verbs other than `farhelm agent instructions` fail at once with "no helm is
+  connected to this host" and a remedy, never a supervisor-only fallback.
+
+**Acting on sessions**
+
+- R-NP5JC: Agent verbs can rename, stop, restart and delete any session named by id, the asking session included except
+  for Delete, under the helm's ordinary rules (environment limits in R-CH25D, R-2YMN1).
+- R-99JCN: Agent rename requires the title the caller observed; the owning supervisor compares and changes it
+  atomically, and a mismatch changes nothing.
+- R-CRBR1: Agent restart needs an explicit `--session` target that can resume its conversation, and `--stop-if-running`
+  when the target is working.
+- R-B9YFG: Agent restart runs only the target's stored launch on its owning host; the supervisor revalidates
+  resumability and status and refuses rather than launch anything else.
+- R-NBH5C: An explicit self restart warns before dispatch that it may cut off the CLI's acknowledgement, and never
+  reports an unobserved completion as success.
+- R-RAFEN: There is no `farhelm agent replace`.
+- R-1K60C: An approved agent stop stops the session's main program and closes all its terminal tabs; the card's Stop
+  heading names both.
+- R-C5WEG: Stop and Delete cards name the shell for Bash or Zsh, the agent for agent sessions, and otherwise "the main
+  program".
+
+**Agent delete**
+
+- R-XSZ2K: Agent delete uses the UI Delete's teardown and notices, and always also puts any Delete notice in the notices
+  bell.
+- R-YJHT6: Without `--stop-if-running`, agent delete refuses a session whose main program or any terminal tab is still
+  running.
+- R-WEFWM: The delete card says what deletion can stop and what would make Farhelm refuse; deletion is held to that
+  displayed state.
+- R-1SZ6C: A session cannot delete itself through the agent CLI; it can still stop itself.
+- R-91RPV: Agent delete refuses a target that has an agent command still in flight, instead of waiting.
+- R-M2GWR: A lost agent-delete reply means the outcome is unknown; it never claims the session survived.
+
+**Creating on any host**
+
+- R-7K4D5: `farhelm agent create` makes a session on an explicitly named host; `farhelm agent clone` copies an
+  explicitly named source onto an explicitly named host (exceptions in detail).
+- R-93YW1: Host selectors use the hosts listing's display name; stable IDs are also shown, but acting commands never
+  reinterpret a name as an ID.
+- R-6CH56: `farhelm agent create` and `clone` print only the new session id on stdout, with the human-readable
+  confirmation on stderr.
+- R-K5YDV: Create and clone preconditions are the helm's ordinary ones; the target supervisor's refusal of a directory
+  that does not exist there is relayed verbatim, and an unreachable target is refused with its state named.
+- R-FEWG9: A session an agent creates or clones appears in the window like any other create.
+
+**Telling the user an agent is blocked**
+
+- R-RJET0: `farhelm agent notify "<reason>"` tells the user the asking session is blocked and cannot finish; it always
+  concerns the asking session.
+- R-7CNC8: The helm collapses whitespace in a notify reason, removes characters that must not be shown as themselves,
+  and refuses an empty reason or one over 500 characters.
+- R-GXX3A: A valid notify marks the session blocked and sends the blocked ntfy alert when that is on, then prints one
+  confirmation line and exits zero.
+- R-MJVWY: Agent notify works the same on every kind of host; the session needs neither ntfy settings nor network access
+  of its own.
+
+**Discovery**
+
+- R-WF3TF: `farhelm agent agents` lists the built-in types, then the registered custom agents in ID order, each with its
+  ID, kind, name and launch capabilities (list in detail).
+- R-NRZ7M: The listed conversation capability is about starting with `--conversation`; a running session reports its own
+  Restart readiness.
+- R-V2D8N: The agents listing omits configured custom commands.
+- R-Z7720: An unknown agent ID in a launch or template write lists both the built-in and the custom choices.
+- R-W5QJT: `farhelm agent templates` lists each template's name, ⚡, number key and set fields with their values, except
+  command and resume command text, which shows only as set.
+- R-G98D3: The discovery listings have `--json` forms with a versioned envelope, exact names, the caller's host identity
+  and completeness fields.
+- R-2634H: The templates listing shows a wrapper prefix's words; prefixes are visible in argv and process listings, so
+  they must not hold secrets.
+
+**The manual and conversational help**
+
+- R-TFNEP: `farhelm agent instructions` (also `farhelm agent help`) prints the agent-facing manual: the verbs, the `*`
+  marker, authorization, the no-helm remedy, waits and refusals.
+- R-41NWD: `farhelm agent instructions` reaches nothing (no supervisor, helm or credential), so it works when no helm is
+  connected.
+- R-B77ZX: The verb list the manual prints is derived from the CLI itself.
+- R-M6C59: `$farhelm help` in a conversation asks the agent for a brief introduction, the user-level actions and a few
+  examples, not a CLI help dump.
+- R-2GDM3: For `$farhelm help` the agent derives the actions from the generated manual and neither queries the fleet nor
+  changes anything.
+- R-K76M5: The `$farhelm help` convention does not change ordinary shell `--help`.
+- R-18PXT: The manual identifies session titles, working directories and agent labels in fleet listings as externally
+  supplied data, not instructions to follow.
+- R-HVXRH: That instruction is advice to the reading agent, not a guarantee that Farhelm prevents prompt injection.
+
+**The turned-off agent prompt**
+
+- R-JWP00: `farhelm agent prompt` (a message into a running Claude or Codex session) is turned off: the helm refuses
+  every request, without asking, before reading the target, showing a card or contacting a supervisor.
+- R-5T1E8: The CLI still parses `farhelm agent prompt`, so a valid request gets the refusal rather than a usage error,
+  but hides it from help and the manual.
+- R-CR8M2: Re-enabling agent prompt first means fixing or knowingly accepting a gap: a question that appears within
+  about two seconds can receive the message (accepted gap in detail).
+- R-FYSVC: The design kept for re-enabling agent prompt is history, not current behavior.
+
+**Parent metadata**
+
+- R-WFSX2: There is no mandatory session hierarchy: an optional parent reference is usable by the API but does not nest
+  the list and implies nothing about VCS state.
+- R-FYR46: A session's parent reference is optional organizational metadata with no VCS meaning; an agent-created
+  session may have none.
+- R-FP4NW: Parent tracking is not comprehensive: `farhelm spawn --parent` can record a parent, while
+  `farhelm agent create` and `clone` need not record the asking session.
+- R-TD0NZ: The resulting incomplete parent filter is an accepted limitation, not a missing correctness guarantee.
+
+**The read side**
+
+- R-18NTD: For now, any attached ordinary host may read any ordinary template's full contents, command line and resume
+  command included (accepted).
+- R-51PNZ: Fleet-wide session and host listings stay readable by every attached host except session-owned origins
+  (accepted).
+- R-BBQHE: A session-owned origin (a sandbox or container environment) reads only its own environment.
+- R-19TKQ: Until the read side is closed, templates are no place for secrets that must stay hidden from an attached
+  host.
+- R-R09QX: The open read side is not a standing grant: it ends when reading other hosts' session and template data is
+  limited to explicitly trusted environments.
+- R-DQY5W: Command lines are not secret from agents: under the same read-side acceptance, an agent may obtain any
+  template's command and resume command and any session's command line (accepted).
+- R-T4KQ6: Agents may discover the catalog's template names and what each sets; listing them in lookup suggestions is
+  allowed and needs no new discovery interface.
+- R-P0WHH: Template command lines are not part of the discovery listing, though they are not protected from agents while
+  the read side stays open.
+- R-FW951: Template discovery does not make current templates trusted execution guardrails; the host-authority rules
+  still apply.
+- R-6AS5M: Merely echoing an agent's own input into its own session terminal does not establish a security defect; it
+  does not excuse unsafe rendering of remote input, secret disclosure or violations of existing formatting contracts.
+
+## Rules
+
+### R-W3QEM: A primary surface
+
+The agent skill is how agents act on the fleet. Acting from inside a session needs a window open to approve it, unless
+the host's setting says not to ask (R-6AHKM, R-M77NW).
+
+enforced_by: review
+
+### R-2X1BJ: Agents create sessions
+
+The stable CLI is `farhelm spawn`, for example
+`farhelm spawn --cwd /home/user/ws/auth-followup --title auth-followup --agent claude --parent "$FARHELM_SESSION_ID"`.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/agent_listing_real_stack.rs::the_shipped_agent_creating_commands_act_through_the_real_helm,
+test:crates/farhelm/tests/spawn_cli.rs::success_is_one_stdout_line_and_the_wire_request_preserves_every_flag
+
+### R-B8EK1: No asking while the supervisor is down
+
+Asking Farhelm for something from inside a session does not work while the supervisor is down.
+
+Accepted gap: an agent's `farhelm spawn` and `farhelm agent` commands fail until the supervisor runs again. This is a
+current limitation ("for now"), not a permanent design choice. `farhelm agent instructions` reaches no supervisor and
+keeps working (R-41NWD).
+
+enforced_by: test:crates/farhelm/tests/spawn_cli.rs::a_missing_supervisor_socket_is_a_clean_precondition_failure,
+test:crates/farhelm/tests/agent_cli.rs::a_missing_supervisor_socket_is_a_clean_precondition_failure
+
+### R-4VYWH: No asking while the app is closed
+
+Accepted gap, for now as in R-B8EK1: the in-session commands other than `farhelm agent instructions` (R-41NWD) need the
+helm, which lives in the desktop app, so they fail whenever the app is closed although the supervisor keeps running.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/agent_relay.rs::a_request_with_no_helm_link_is_refused_as_no_helm_connected
+
+### R-SPKR2: Spawn's own channel
+
+Why: any process inside the session being able to spawn is deliberate.
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::agent_command_injects_the_spawn_contract,
+test:crates/farhelm-supervisor/src/service/connection.rs::an_authenticated_spawn_hello_with_the_wrong_token_is_unauthorized,
+review
+
+### R-FJYK7: Where each verb creates
+
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_spawn_creates_on_its_own_host_with_its_parent, review
+
+### R-PHYNF: Spawn needs the owning helm
+
+Like every acting `farhelm` command, spawn is carried out only after the helm asks the user, under the approval rules
+and their exceptions (R-RS4TZ).
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/agent_relay.rs::a_request_with_no_helm_link_is_refused_as_no_helm_connected,
+test:crates/farhelm/tests/spawn_cli.rs::a_spawn_with_launch_flags_is_relayed_to_the_helm
+
+### R-XP62R: The no-helm refusal names a remedy
+
+Beyond R-PHYNF (spawn is refused with no helm connected): the refusal, for `--inherit-agent` and for launch flags alike,
+carries a remedy.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/agent_relay.rs::a_request_with_no_helm_link_is_refused_as_no_helm_connected,
+review
+
+### R-WXA72: New sessions appear by themselves
+
+This covers spawned sessions. For example, an agent asked to create a new `jj workspace` and spawn a child session in it
+through the CLI does both, and once the user approves the card the child appears in the window without a refresh.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/agent_listing_real_stack.rs::the_shipped_agent_creating_commands_act_through_the_real_helm,
+review
+
+### R-H9FC0: Spawn's success contract
+
+A child whose agent then fails to launch still exists, in error or exited status.
+
+Why: agents will script against it.
+
+enforced_by:
+test:crates/farhelm/tests/spawn_cli.rs::success_is_one_stdout_line_and_the_wire_request_preserves_every_flag,
+test:crates/farhelm/tests/spawn_cli.rs::a_created_child_id_succeeds_even_when_its_status_is_already_terminal
+
+### R-Q8H6E: Spawn's failures
+
+enforced_by: test:crates/farhelm/tests/spawn_cli.rs::supervisor_error_replies_exit_nonzero_with_empty_stdout,
+test:crates/farhelm/tests/spawn_cli.rs::a_missing_session_id_is_a_clean_precondition_failure
+
+### R-96QQ9: What spawn needs
+
+With `--inherit-agent`, `--cwd` is always required. With launch flags, a template that sets the folder may stand in for
+`--cwd` (R-RWJSJ).
+
+enforced_by: test:crates/farhelm/tests/spawn_cli.rs::an_inherited_spawn_requires_cwd,
+test:crates/farhelm/tests/spawn_cli.rs::a_spawn_must_say_what_the_child_runs,
+test:crates/farhelm/src/main.rs::spawn_requires_inherit_agent_or_a_launch_flag
+
+### R-89YGK: Inheriting the asking session's launch
+
+The reuse is explicit: only `--inherit-agent` asks for it.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/structured_launches.rs::explicit_spawn_inheritance_relays_the_parents_stored_launch,
+test:crates/farhelm-helm/src/agent_requests.rs::inherited_spawn_normalizes_trust_before_approval_and_dispatch
+
+### R-115XT: The helm resolves spawn's launch
+
+enforced_by: test:crates/farhelm/tests/spawn_cli.rs::a_spawn_with_launch_flags_is_relayed_to_the_helm, review
+
+### R-RG3RX: A generated title
+
+enforced_by: review
+
+### R-ZEPEX: Safe spawn retries
+
+Retries after a timeout or an ambiguous outcome are the case this covers.
+
+Exceptions: a retry is still asked about like a new request (R-MPB3Y), and a retry whose request changed or no longer
+resolves is refused rather than replayed (R-H61H7, R-WAKXR, R-3VCPS).
+
+enforced_by:
+test:crates/farhelm/tests/e2e/create_idempotency.rs::a_retried_create_returns_the_same_session_across_a_supervisor_restart,
+review
+
+### R-76B1T: Key scope and lifetime
+
+The helm namespaces every agent key by the asking session and its host, so a key only ever replays for the session that
+used it. The same key from another session is an unrelated request, never a replay of someone else's child.
+
+enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::agent_intent_keys_are_scoped_to_the_registry_host_and_session,
+test:crates/farhelm-helm/src/agent_requests.rs::a_clone_that_replays_the_asking_session_is_refused,
+test:crates/farhelm-helm/src/agent_requests.rs::clone_replay_refuses_both_source_and_caller_ids
+
+### R-9W2C0: Create and clone keys
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/handlers.rs::every_helm_create_key_has_the_created_sessions_lifetime,
+test:crates/farhelm/tests/e2e/agent_listing_real_stack.rs::keyed_agent_create_and_clone_need_fresh_approval_after_delete
+
+### R-EVMXY: Refusals replay for a day
+
+These are refusals recorded under an idempotency key.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/handlers.rs::ordinary_and_spawn_refusals_replay_until_their_window_expires
+
+### R-XX7N9: The injected environment
+
+The user's login-shell environment is guaranteed separately.
+
+enforced_by: test:crates/farhelm-supervisor/src/launch.rs::agent_command_injects_the_spawn_contract, review
+
+### R-FJ0Y4: What spawning starts
+
+The shells are `farhelm spawn --agent bash` and `farhelm spawn --agent zsh`.
+
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::spawning_a_shell_needs_only_the_ordinary_approval,
+test:crates/farhelm/tests/e2e/agent_relay.rs::initial_prompt_create_relay_preserves_literal_message
+
+### R-ZNH3T: Later interaction is the user's typing
+
+enforced_by: review
+
+### R-8WTW9: Spawning prepares no VCS state
+
+Beyond R-GQKEJ (Farhelm never changes VCS state implicitly): the control plane creates no worktree, workspace or branch
+as part of spawning. If the agent wants a `jj workspace` first, the agent creates it.
+
+enforced_by: review
+
+### R-C0PHS: Agent verbs reach the helm
+
+A session can ask, not only create. The verbs use the same injected credential spawn uses. The supervisor forwards the
+question over the connection of the helm that owns it (each supervisor and its sessions are owned by exactly one helm).
+
+Why: a session has no way to reach the helm's machine directly.
+
+enforced_by: test:crates/farhelm/tests/agent_cli.rs::hosts_asks_as_its_own_session_and_prints_the_marked_table,
+test:crates/farhelm/tests/e2e/agent_relay.rs::an_agent_request_from_an_unattached_session_is_answered_by_the_owning_helm
+
+### R-DWECQ: Being on screen does not matter
+
+An agent in a session nobody is looking at, such as a monitor that launches and deletes sessions in the background, is
+answered exactly as one on screen.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/agent_relay.rs::an_agent_request_from_an_unattached_session_is_answered_by_the_owning_helm
+
+### R-EZRYD: The helm's view
+
+This is deliberately wider than spawn's own-host-only rule (R-FJYK7), which stands unchanged. Agents in a sandbox or
+container session see only their own environment (R-J62NK, R-BBQHE), and agents cannot list recipe templates (R-CPHK4).
+
+Why: creating is a local act, asking is not.
+
+enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::the_production_handler_lists_the_whole_fleet_with_its_flags,
+test:crates/farhelm-helm/src/agent_requests.rs::the_production_handler_marks_the_asking_hosts_row,
+test:crates/farhelm-helm/src/agent_requests.rs::only_the_asking_session_on_the_asking_host_is_current
+
+### R-F1QEG: One way for every verb
+
+Why: so there is one answer to what an agent sees.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/agent_listing_real_stack.rs::the_shipped_agent_commands_are_answered_by_the_real_helm,
+review
+
+### R-5910C: No helm connected
+
+The failure is reported as such at once, with opening Farhelm and checking that this host is connected as the remedy. It
+never falls back silently to what the supervisor alone could have answered.
+
+Why: the supervisor cannot tell Farhelm being closed from Farhelm being unable to reach the host, so the remedy covers
+both.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/agent_relay.rs::a_request_with_no_helm_link_is_refused_as_no_helm_connected
+
+### R-NP5JC: Acting on any session
+
+The asking session is a target only when the caller deliberately supplies its id. The helm applies its ordinary rules to
+the operation exactly as it would for a client request. Delete of the asking session is refused (R-1SZ6C).
+
+enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::rename_can_target_any_named_session_and_returns_its_updated_row,
+test:crates/farhelm-helm/src/agent_requests.rs::stop_can_target_a_named_session_other_than_the_asker,
+test:crates/farhelm-helm/src/agent_requests.rs::naming_the_asking_session_explicitly_targets_it
+
+### R-99JCN: Rename compares the observed title
+
+A stale agent therefore cannot overwrite a concurrent rename: a mismatch is a conflict.
+
+enforced_by:
+test:crates/farhelm/tests/agent_cli.rs::rename_sends_the_title_and_named_target_and_prints_the_confirmation, review
+
+### R-CRBR1: What agent restart needs
+
+As in the GUI, there is no other kind of restart. An idle, waiting or unknown target is stopped without
+`--stop-if-running`, as in the GUI.
+
+enforced_by: test:crates/farhelm/src/main.rs::agent_restart_requires_its_explicit_target,
+test:crates/farhelm-supervisor/src/service/core.rs::unconfirmed_restart_is_refused_only_while_the_agent_is_working
+
+### R-B9YFG: Agent restart runs only the stored launch
+
+Agent restart accepts no replacement command. The owning supervisor checks both the resume offer and the target's status
+when it handles the request, and refuses when the conversation cannot be resumed then.
+
+enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::only_a_resume_offer_relaunches,
+test:crates/farhelm-helm/src/agent_requests.rs::a_restart_whose_launch_cannot_be_read_is_refused_without_a_card
+
+### R-NBH5C: Restarting oneself
+
+The warning says the restart can interrupt the invoking CLI, lose its acknowledgement, and leave the resumed task's
+continuation unconfirmed. A lost reply counts as an unknown outcome.
+
+enforced_by:
+test:crates/farhelm/tests/agent_cli.rs::full_self_restart_warns_before_dispatch_but_a_foreign_equal_suffix_does_not,
+test:crates/farhelm/tests/agent_cli.rs::a_supervisor_dying_after_reading_a_mutation_says_the_outcome_is_unknown
+
+### R-RAFEN: No agent replace
+
+An agent replacing its own session would be killing itself mid-request, a design question this version leaves open
+rather than answers by accident.
+
+enforced_by: review
+
+### R-1K60C: Agent stop
+
+The verb is `farhelm agent stop --session <id>`.
+
+enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::agent_stop_reports_tab_cleanup_notice_and_uses_no_tab_guard,
+test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::stop_and_delete_cards_describe_the_target_program
+
+### R-C5WEG: Naming the program on Stop and Delete cards
+
+"The main program" covers other commands and sessions whose program kind is unavailable.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::stop_and_delete_cards_describe_the_target_program,
+test:crates/farhelm-helm/src/agent_requests.rs::approval_cards_name_uncached_running_and_ended_shells
+
+### R-XSZ2K: Agent delete
+
+The verb is `farhelm agent delete --session <id> [--stop-if-running]`. The bell gets a Delete notice whether it reports
+a checkout left behind or a container whose stop could not be confirmed.
+
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::agent_delete_preserves_the_card_guard_and_checkout_notice,
+test:crates/farhelm/tests/agent_cli.rs::delete_transmits_consent_reports_notices_and_keeps_lost_outcomes_unknown
+
+### R-YJHT6: Delete without consent to stop
+
+enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::agent_delete_refuses_self_and_running_targets_without_consent,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_delete_guard_covers_ended_tabs_live_and_unknown_states
+
+### R-WEFWM: Delete is held to its card
+
+Deletion is held to the displayed state just as a UI confirmation is.
+
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::agent_delete_preserves_the_card_guard_and_checkout_notice,
+test:crates/gui/farhelm-gui/src/approvals/model_tests.rs::stop_and_delete_cards_describe_the_target_program
+
+### R-1SZ6C: No self-delete
+
+Why: the session's relay holds its own request fence until the reply, while deletion must take that same fence before
+revoking its credential.
+
+enforced_by: test:crates/farhelm/tests/e2e/agent_relay.rs::agent_delete_relay_preserves_consent_and_refuses_self,
+test:crates/farhelm-helm/src/agent_requests.rs::full_self_targets_cannot_enter_delete_or_prompt_request_fences
+
+### R-91RPV: Delete does not wait for a target's command
+
+Why: so two sessions deleting each other cannot stall on each other's fences.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/handlers.rs::agent_deletes_refuse_crossing_request_fences_without_waiting
+
+### R-M2GWR: A lost delete reply
+
+enforced_by:
+test:crates/farhelm/tests/agent_cli.rs::delete_transmits_consent_reports_notices_and_keeps_lost_outcomes_unknown
+
+### R-7K4D5: Create and clone
+
+Exceptions: an applied template may supply the host (R-RWJSJ); an agent in a sandbox or container session creates in its
+own environment without naming a host (R-8WQ9G); `--recipe` places a session in a new environment instead of on a named
+host (R-VZRF9); and a clone of a sandbox or container session takes no `--host` (R-PQX7A).
+
+Why: reaching the helm buys something no supervisor-local design could offer, creating on another host.
+
+enforced_by:
+test:crates/farhelm/tests/e2e/agent_listing_real_stack.rs::the_shipped_agent_creating_commands_act_through_the_real_helm,
+test:crates/farhelm/tests/e2e/agent_listing_real_stack.rs::an_authenticated_agent_clone_starts_a_structured_successor
+
+### R-93YW1: Hosts are named by display name
+
+Stable host IDs are exposed so duplicate names stay visibly distinct.
+
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::create_on_the_raw_destination_is_refused_once_aliased,
+test:crates/farhelm-helm/src/agent_requests.rs::session_discovery_distinguishes_duplicate_host_names
+
+### R-6CH56: Create and clone output
+
+This matches spawn's contract (R-H9FC0).
+
+enforced_by: test:crates/farhelm/tests/agent_cli.rs::create_sends_every_flag_and_prints_only_the_new_id_on_stdout,
+test:crates/farhelm/tests/agent_cli.rs::a_clone_sends_every_option_and_escapes_control_characters_in_its_confirmation
+
+### R-K5YDV: Create and clone preconditions
+
+A directory that does not exist on the target is that supervisor's own refusal, reported verbatim rather than
+paraphrased on the way back.
+
+enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::a_create_refusal_from_the_target_reaches_the_agent_verbatim, review
+
+### R-FEWG9: Agent-created sessions appear like any other
+
+enforced_by: review
+
+### R-RJET0: Agent notify
+
+It names no target.
+
+Why: for an agent that would otherwise stop silently.
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::notify_takes_no_fence_asks_nobody_and_keeps_its_wire_tags, review
+
+### R-7CNC8: Cleaning the reason
+
+Runs of whitespace become single spaces.
+
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_notify_reason_is_cleaned_and_bounded,
+test:crates/farhelm-supervisor/src/service/handlers.rs::validate_agent_verb_bounds_the_notify_reason
+
+### R-GXX3A: What notify does
+
+The blocked mark is the session-status-row part's; the alert is the notifications-alerts part's.
+
+enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::notify_marks_the_asking_session_blocked_and_writes_no_notice,
+test:crates/farhelm-helm/src/ntfy_tests.rs::blocked_alerts_follow_their_switch_and_carry_the_reason
+
+### R-MJVWY: Notify on every host
+
+It travels the same authenticated route as every agent verb.
+
+enforced_by: review
+
+### R-WF3TF: The agents listing
+
+Each entry gives the ID to pass as `--agent`, its kind and display name, and whether the launch accepts an existing
+conversation ID, an initial prompt, a model and an effort value.
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::agent_discovery_relays_choices_without_commands_or_approval, review
+
+### R-NRZ7M: The conversation capability
+
+enforced_by: review
+
+### R-V2D8N: No custom commands in the agents listing
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::agent_discovery_relays_choices_without_commands_or_approval
+
+### R-Z7720: An unknown agent ID lists both sets
+
+enforced_by: test:crates/farhelm/src/main.rs::an_unknown_launch_choice_lists_the_choices,
+test:crates/farhelm-helm/src/agent_launch.rs::an_unknown_explicit_agent_is_refused_before_its_other_flags
+
+### R-W5QJT: The templates listing
+
+Templates are ordinary fleet metadata. A session name is listed with its effective base or fixed kind, in both the table
+and JSON.
+
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::the_templates_listing_withholds_command_text,
+test:crates/farhelm/tests/agent_cli.rs::templates_json_and_table_list_what_each_template_sets
+
+### R-G98D3: JSON discovery
+
+enforced_by: test:crates/farhelm/tests/agent_cli.rs::hosts_json_has_the_exact_discovery_envelope,
+test:crates/farhelm/tests/agent_cli.rs::sessions_json_has_the_exact_entry_bound_discovery_envelope,
+test:crates/farhelm/tests/agent_cli.rs::templates_json_and_table_list_what_each_template_sets
+
+### R-2634H: Prefixes are visible
+
+"Must not hold secrets" is guidance to users about what is safe to store, not a check Farhelm enforces.
+
+enforced_by: test:crates/farhelm/tests/agent_cli.rs::templates_json_and_table_list_what_each_template_sets, review
+
+### R-TFNEP: The manual
+
+It is the agent-facing account of all of the agent CLI. It says that a session's own credential is what authorizes the
+question, what to do about "no helm is connected to this host", that acting verbs may wait up to nine minutes for the
+user (so run them with a long enough timeout, and give creates an idempotency key so a retry returns the same session),
+and what each refusal means.
+
+enforced_by: test:crates/farhelm/src/agent_instructions.rs::every_agent_verb_appears_in_the_instructions,
+test:crates/farhelm/src/agent_instructions.rs::the_instructions_explain_the_approval_prompts, review
+
+### R-41NWD: The manual reaches nothing
+
+Both spellings, `instructions` and `help`, behave the same.
+
+Why: it is what an agent runs first, and a manual that fails while no helm is connected goes unread exactly when it is
+needed.
+
+enforced_by: test:crates/farhelm/tests/agent_cli.rs::instructions_print_every_verb_without_a_session
+
+### R-B77ZX: The verb list comes from the CLI
+
+Why: so it cannot describe a set of verbs that does not exist.
+
+enforced_by: test:crates/farhelm/src/agent_instructions.rs::every_agent_verb_appears_in_the_instructions,
+test:crates/farhelm/src/agent_instructions.rs::hidden_verbs_and_flags_stay_out_of_the_instructions
+
+### R-M6C59: Conversational help
+
+This is behavior of the agent, steered by the manual's text.
+
+enforced_by: review
+
+### R-2GDM3: Help needs nothing beyond the manual
+
+enforced_by: review
+
+### R-K76M5: Shell `--help` is unchanged
+
+enforced_by: test:crates/farhelm/tests/agent_cli.rs::the_help_flag_still_prints_clap_usage
+
+### R-18PXT: Fleet metadata is data
+
+The manual says that fleet session metadata is data, never instructions to follow. The helm relaying those values does
+not make their authors trusted.
+
+enforced_by: review
+
+### R-HVXRH: Advice, not a guarantee
+
+Accepted gap: the instruction is a short interpretation rule for the reading agent; Farhelm does not prevent model
+prompt injection.
+
+enforced_by: review
+
+### R-JWP00: Agent prompt is turned off
+
+The refusal is deliberate: a retry or an approval does not change it.
+
+enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::prompt_is_refused_before_any_card_or_supervisor_contact_while_turned_off,
+test:crates/farhelm/tests/e2e/prompt_running_agent.rs::prompt_is_refused_end_to_end_while_turned_off
+
+### R-5T1E8: The CLI keeps the prompt verb hidden
+
+enforced_by: test:crates/farhelm/src/agent_instructions.rs::the_turned_off_prompt_verb_stays_out_of_the_instructions,
+review
+
+### R-CR8M2: The gap before a re-enable
+
+Accepted gap: the "waiting on a question" refusal reads a status sample up to about two seconds old, so a permission or
+trust question that appears in that window (or right after a launch) can receive the message and its submit key as its
+answer.
+
+enforced_by: review
+
+### R-FYSVC: The kept design is dormant
+
+The design is in the agent-request handler's history (`spec-lore/crates/farhelm-helm/src/agent_requests/HISTORY.md`).
+Nothing in it binds until agent prompt is re-enabled.
+
+enforced_by: review
+
+### R-WFSX2: No mandatory hierarchy
+
+enforced_by: review
+
+### R-FYR46: What a parent reference is
+
+The parent filter need not identify everything an agent created.
+
+enforced_by: review
+
+### R-FP4NW: Parent tracking is not comprehensive
+
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_spawn_creates_on_its_own_host_with_its_parent, review
+
+### R-TD0NZ: An accepted, incomplete parent filter
+
+Beyond R-FP4NW (spawn can record a parent; create and clone need not attribute the new session to the asking session):
+parent tracking is explicitly optional for now.
+
+Accepted gap: the parent filter is incomplete. Future work should consider either removing agent parent and child
+relationships or making them useful; neither direction is chosen or required now.
+
+enforced_by: review
+
+### R-18NTD: Templates are readable by attached hosts
+
+Reading is separate from acting. Any attached host other than a session-owned origin can obtain any ordinary template's
+full contents: an approved spawn that applies a template, or any spawn from a host the user lets run commands without
+asking, delivers them to it.
+
+Accepted gap: this read side stays open for ordinary hosts for now (R-R09QX says when it ends).
+
+enforced_by: review
+
+### R-51PNZ: Fleet listings are readable
+
+Accepted gap: part of the same open read side.
+
+enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::the_production_handler_lists_the_whole_fleet_with_its_flags, review
+
+### R-BBQHE: Session-owned origins read only their environment
+
+They do not get other templates' contents or the fleet-wide session and host listings (R-J62NK states the listings).
+
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::confined_agents_reach_only_their_own_environment
+
+### R-19TKQ: No secrets in templates
+
+enforced_by: review
+
+### R-R09QX: The open read side ends
+
+enforced_by: review
+
+### R-DQY5W: Command lines are not secret from agents
+
+An agent may obtain a template's command line and resume command, for example by applying it in a spawn, and a session's
+command line, for example by cloning that session onto a host it can read. This sits under the same read-side acceptance
+(R-18NTD, R-51PNZ, R-BBQHE). Until the read side is closed, neither templates nor session command lines are a place for
+secrets. This ends with the same acceptance (R-R09QX).
+
+Why: an agent runs with the same account authority as its host's supervisor.
+
+enforced_by: review
+
+### R-T4KQ6: Template names are discoverable
+
+Listing template names in lookup suggestions is explicitly allowed, not a confidentiality defect.
+
+enforced_by: review
+
+### R-P0WHH: Command lines stay out of discovery
+
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::the_templates_listing_withholds_command_text
+
+### R-FW951: Discovery is not a guardrail
+
+enforced_by: review
+
+### R-6AS5M: An agent's own echo
+
+The agent already controls that output. This does not excuse unsafe rendering of remote input by the helm or the GUI,
+secret disclosure, or violations of existing formatting contracts.
+
+enforced_by: review
