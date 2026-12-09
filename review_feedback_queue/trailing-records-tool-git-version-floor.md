@@ -47,11 +47,11 @@ the records repo". That message is misleading, since the transport is fine. The 
 and "Host files" says the API token lives "only on the maintainer's own host", so the backup host is whichever machine
 the maintainer uses; neither file names a git floor. Synthesis check (turn 2): the repository supports git well below
 2.41 elsewhere. crates/farhelm-supervisor/src/launch.rs:2182-2185 (tip) keeps a workaround "once Git 2.55 is Farhelm's
-minimum", and SPEC.md:2033 / SPEC_impl.md:3881 describe behavior on Git older than 2.48. No doc pins the maintainer's
-host to a recent git. Verify: on git 2.39, `git fetch --porcelain` prints `error: unknown option 'porcelain'`. Fix:
-document git >= 2.41 and check `git --version` up front with a clear message, or drop --porcelain and detect the refused
-non-fast-forward another way, for example by matching the `! [rejected] ... (non-fast-forward)` stderr line under the
-LC_ALL=C the tool already forces.
+minimum", and R-303V6 / R-8DTSD describe behavior on Git older than 2.48. No doc pins the maintainer's host to a recent
+git. Verify: on git 2.39, `git fetch --porcelain` prints `error: unknown option 'porcelain'`. Fix: document git >= 2.41
+and check `git --version` up front with a clear message, or drop --porcelain and detect the refused non-fast-forward
+another way, for example by matching the `! [rejected] ... (non-fast-forward)` stderr line under the LC_ALL=C the tool
+already forces.
 
 Suggested bucket: other. This is maintainer tooling that fails loudly (non-zero exit plus notification) and loses no
 data. It would move up only if the maintainer's backup host is known to run old git and the failure went unnoticed.

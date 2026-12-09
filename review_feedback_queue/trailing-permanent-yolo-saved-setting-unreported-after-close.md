@@ -43,12 +43,12 @@ All line numbers are against 7bef64a6c4.
   `let _ = launcher.update(...)` on the `WeakEntity`. On a dropped launcher this does nothing, so `yolo_setting_saved`
   is never set or drawn anywhere.
 
-This commit adds the spec promise (SPEC.md, the YOLO paragraph under Creation): "once the host has saved the setting, it
-says that the host now starts YOLO sessions without asking, beside any newer question or refusal, until the next edit or
-launch". The existing test docstring (`launcher/yolo_tests.rs`, `the_launcher_holds_still_while_stop_asking_is_out`)
-gives the reason for the hold: "closing the launcher would let the write change the host's setting with nothing left to
-report it". The hold covers that case only until the first edit. The commit's own test edits the name during the write
-and keeps the launcher open, so it never exercises the close.
+This commit adds the spec promise (now R-Y0FQK): "once the host has saved the setting, it says that the host now starts
+YOLO sessions without asking, beside any newer question or refusal, until the next edit or launch". The existing test
+docstring (`launcher/yolo_tests.rs`, `the_launcher_holds_still_while_stop_asking_is_out`) gives the reason for the hold:
+"closing the launcher would let the write change the host's setting with nothing left to report it". The hold covers
+that case only until the first edit. The commit's own test edits the name during the write and keeps the launcher open,
+so it never exercises the close.
 
 How to verify: extend `the_launcher_holds_still_while_stop_asking_is_out`: after the name edit, press Escape (or click
 Close), then reply 200 to the write. Today the launcher closes and no surface mentions the saved setting.

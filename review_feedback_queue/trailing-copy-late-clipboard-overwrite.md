@@ -14,14 +14,14 @@ then pastes the file instead of what they copied last, and the only hint is a fa
 FileLinks::copy (copy.rs, around lines 170-205 at the tip) spawns a task that awaits Transfers::download_bytes and then,
 in FileLinks::read, calls cx.write_to_clipboard unconditionally. The only supersession rule is between file copies: a
 new copy replaces `copying`, which drops the earlier read (module and method docs: "Only the latest copy may reach the
-clipboard"). Nothing records that some other clipboard write happened after the click. SPEC.md "Terminal experience"
-states that every completed terminal selection re-copies, so an ordinary drag-select during a slow read is itself a
-later clipboard write that the file then clobbers. SPEC.md's file-path bullet says only that a copy says "Copying…" then
-"Copied to clipboard"; it neither accepts nor rules out the stale overwrite. The best-effort clipboard rule covers the
-OS losing writes, not Farhelm reordering its own. Verify by reading copy.rs `copy`/`read` and the selection copy path:
-no clipboard-generation or 'newer write' check exists. A fix could abandon an in-flight copy when the app itself writes
-the clipboard (a shared generation counter that every clipboard write bumps, checked before the late write), or at least
-on the next terminal selection copy or press; the status line would then say the copy was superseded.
+clipboard"). Nothing records that some other clipboard write happened after the click. R-TASG4 states that every
+completed terminal selection re-copies, so an ordinary drag-select during a slow read is itself a later clipboard write
+that the file then clobbers. R-NY7J3, the file-path copy rule, says only that a copy says "Copying…" then "Copied to
+clipboard"; it neither accepts nor rules out the stale overwrite. The best-effort clipboard rule covers the OS losing
+writes, not Farhelm reordering its own. Verify by reading copy.rs `copy`/`read` and the selection copy path: no
+clipboard-generation or 'newer write' check exists. A fix could abandon an in-flight copy when the app itself writes the
+clipboard (a shared generation counter that every clipboard write bumps, checked before the late write), or at least on
+the next terminal selection copy or press; the status line would then say the copy was superseded.
 
 ### Triage notes
 

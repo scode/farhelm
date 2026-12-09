@@ -22,8 +22,8 @@ reproduced.
 
 ### Recording notes
 
-Reviewer's suggested bucket kept. SPEC.md's YOLO paragraph limits the wake carry-over to the one-time answer, which
-covers the missing wake but not the silent, misleading close. No other coverage source covers it.
+Reviewer's suggested bucket kept. R-M95NG limits the wake carry-over to the one-time answer, which covers the missing
+wake but not the silent, misleading close. No other coverage source covers it.
 
 ### Reviewer record
 
@@ -40,7 +40,7 @@ needs `HostStateView::Connected`. A suspended host gives `None` both in the fram
 the press, so `current` is false. At e8a1719744 the stale branch is `attempt.succeeded(cx); return;`: the question
 closes with no write, no launch and no note. At the tip, `stale_permanent_answer(.., false, ..)` (tip lines 356-387)
 finds the target still matches and `refusal(cx)` is `None`, because `host_refusal` accepts a host that `can_wake`
-(request.rs:455-461). So it shows "The launch changed...". SPEC.md (Starting sessions, YOLO paragraph) says the
+(request.rs:455-461). So it shows "The launch changed...". R-W3WBW (once the Starting sessions YOLO paragraph) says the
 permanent answer "first sets the host to start YOLO sessions without asking ... and then retries with the override; if
 changing that setting fails, nothing is started and the confirmation stays up with the reason". Here the write is never
 tried, and the question closes without a correct reason. The commit's spec text gives only the one-time answer the wake
@@ -58,5 +58,5 @@ Confidence: confirmed (source-established for both the reviewed commit and the t
 
 proposed_drop: none
 
-possible_cover: SPEC.md YOLO paragraph limits the wake carry-over to the one-time answer; that covers the absent wake
-but not the silent or misleading closure.
+possible_cover: R-M95NG limits the wake carry-over to the one-time answer; that covers the absent wake but not the
+silent or misleading closure.

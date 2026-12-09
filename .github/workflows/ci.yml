@@ -107,7 +107,7 @@ jobs:
             --output-root "$RUNNER_TEMP/test-run-evidence" \
             -- python3 scripts/test-uninstall.py --binary target/debug/farhelm --installer scripts/install.sh
       # The terminal host's real-pty tests: its pty, process and socket
-      # behavior is what every later release relies on (its SPEC.md), and
+      # behavior is what every later release relies on (crates/terminal-host/SPEC.md), and
       # macOS's pty and peer-credential calls differ from Linux's. A step of
       # its own, after the uninstall gate, so that a host failure can never
       # keep that gate from running; and it runs whatever the step before
@@ -439,6 +439,16 @@ jobs:
         run: |
           python3 scripts/check-agents-md.py --self-test
           python3 scripts/check-agents-md.py
+      # The module spec tree's structural checks ride here for the same
+      # reason: a spec change is a docs-only change to the `changes` gate,
+      # and the rule-ID citations they resolve live in code and docs alike.
+      # Landing runs the same check as a gate, since CI runs only on
+      # demand. Seconds, stdlib Python only; the self-test builds throwaway
+      # git repositories, so it needs only git on the runner.
+      - name: Check the module spec tree
+        run: |
+          python3 -B scripts/test-spec-for.py
+          python3 -B scripts/spec-for check
 
   # The dependency policy in deny.toml: every crate's license must be on its
   # allowlist (no GPL, AGPL or LGPL reaching the tree through some new
@@ -466,7 +476,7 @@ jobs:
           printf '%s\n' "$deny_dir" >> "$GITHUB_PATH"
       - run: cargo-deny --locked check licenses sources
       # GUI crates never depend on the helm, and framework-free GUI crates
-      # never on GPUI (SPEC_impl.md, "GUI architecture"). Like cargo-deny it
+      # never on GPUI (R-C3KTG, R-Q6PFX). Like cargo-deny it
       # only reads `cargo metadata`, so it shares this compile-free job.
       - name: Check the GUI crate layering
         run: |

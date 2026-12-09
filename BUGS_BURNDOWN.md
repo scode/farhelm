@@ -42,12 +42,13 @@ exactly once, at create).
 - `~user` forms: reject with a clear message naming the supported forms (`~` and `~/path`). Expanding other users' homes
   is a separate feature nobody asked for.
 - A bare `~` must expand to home itself, not `home/`; `~foo` (no slash) is a `~user` form, not `~` + garbage.
-- Amend SPEC.md's working-directory rule (SPEC.md:141, "named by an absolute path") in the same PR: `~` and `~/path`
-  accepted, expanded once at creation against the target host's home, expanded absolute path stored, `~user` refused.
+- Amend the product spec's working-directory rule (now R-JH3ZF, "named by an absolute path") in the same PR: `~` and
+  `~/path` accepted, expanded once at creation against the target host's home, expanded absolute path stored, `~user`
+  refused.
 
 Tests: cwd validation coverage lives around `crates/farhelm/tests/e2e/session_lifecycle.rs:1100`. Add: `~` and `~/sub`
 accepted with the stored cwd expanded (visible via session info), `~otheruser` rejected, plain relative paths still
-rejected. The CLI `farhelm spawn --cwd` path (SPEC.md:382) flows through the same create handler and gets this for free.
+rejected. The CLI `farhelm spawn --cwd` path (R-96QQ9) flows through the same create handler and gets this for free.
 
 ## 2. Default the new-session working directory to `~`
 
@@ -59,8 +60,8 @@ different directory matters.
 Fix sketch: prefill the working-directory input in `CreateSessionForm` (`crates/farhelm-ui/src/list.rs:2007`) with `~`
 instead of empty — confirmed with the user (interviewed 2026-08-13) over the blank-means-`~` placeholder alternative:
 the field visibly contains `~`, and what is sent is always what is shown. This keeps the supervisor's contract
-unchanged: cwd is always explicit, and issue 1's expansion makes `~` valid. Mention the default in SPEC.md's creation
-section alongside issue 1's amendment.
+unchanged: cwd is always explicit, and issue 1's expansion makes `~` valid. Mention the default in the product spec's
+creation section (now R-FB2G4) alongside issue 1's amendment.
 
 Two consumers of the form assume the field starts empty and need auditing in the same change:
 
@@ -101,15 +102,15 @@ The current behavior is deliberate and specified, not an accident:
 ### Spec conflict — resolved by user decision 2026-08-13
 
 PLAN_M4.md explicitly chose the current behavior ("a shell that starts and later exits is just a dead pane … established
-tabs have no error-vs-exited story to tell", PLAN_M4.md:68; same at :158), and SPEC.md calls close "the whole per-tab
-operation set in v1" (SPEC.md:206). Two tests pin it:
+tabs have no error-vs-exited story to tell", PLAN_M4.md:68; same at :158), and the product spec then called close "the
+whole per-tab operation set in v1". Two tests pin it:
 
 - `crates/farhelm/tests/e2e/tab_lifecycle_edges.rs:91` (`a_tab_whose_shell_exited_stays_listed_replayable_and_closable`)
 - `e2e/tests/terminal.spec.ts:7364` ("a tab whose shell exits stays listed with its scrollback readable")
 
 The user's directive overrides that stance: a tab whose process exits should be reaped automatically. The fix must amend
-SPEC.md's tab lifecycle wording and rewrite both pinning tests to assert auto-removal instead. PLAN_M4.md is a
-historical build-order doc; leave it alone.
+the product spec's tab lifecycle wording (now R-X6VMT) and rewrite both pinning tests to assert auto-removal instead.
+PLAN_M4.md is a historical build-order doc; leave it alone.
 
 NOTE the accepted tradeoff, so nobody relitigates it mid-fix: auto-close discards the dead pane's scrollback. A command
 that prints output and exits takes its output with it. That is what the user wants for tabs (the agent pane keeps its
@@ -239,8 +240,8 @@ fan-out contract, the cross-pane write gate (`ops::PaneGate`), and selection rec
 (`pr/sidebar-toggles`) collapsed the hosts panel and filter bar behind on-demand toggles with the always-visible compact
 host strip and the SPEC amendments. The final PR (`pr/session-autoselect`) added auto-select (remembered last-selected
 via localStorage, newest-created fallback, attach-on-select, empty-fleet-only placeholder), removed the titlebar rename
-(the row menu is the one rename surface) and the back button, amended SPEC.md's takeover language, and migrated the
-remaining Playwright/desktop-smoke coverage.
+(the row menu is the one rename surface) and the back button, amended the product spec's takeover language, and migrated
+the remaining Playwright/desktop-smoke coverage.
 
 What the user wants: a left sidebar that always shows the session/agent list, with the entire right-hand side being the
 terminal area for the selected session. The tab strip ("agent | Terminal 1 | + terminal") moves to the top of the right
@@ -280,8 +281,8 @@ Key structures:
 These were put to the user directly; treat them as settled:
 
 - Sidebar contents: session rows plus a new-session button ONLY. The hosts panel and the filter bar open on demand
-  (toggle), not permanently stacked in the sidebar. This deliberately relaxes SPEC.md:215-225's "per-host connection
-  state always visible" to a compact indicator — amend SPEC.md accordingly as part of the change.
+  (toggle), not permanently stacked in the sidebar. This deliberately relaxes the product spec's "per-host connection
+  state always visible" to a compact indicator — amend the spec accordingly as part of the change.
 - Sidebar row shows: title, status badge, host, working directory (truncate from the left), and invocation. NOT the
   profile badge. Rows stack vertically rather than squeeze horizontally.
 - Sidebar width: fixed (no drag handle, no persistence, no collapse). Pick a width that fits the row contents above
@@ -294,14 +295,14 @@ These were put to the user directly; treat them as settled:
   triage review (each could reasonably go another way; revisit with the user if they look wrong in practice):
   - "Most recently active" means: the client's own last-selected session, persisted client-side (localStorage, keyed by
     helm identity), falling back to the newest-created non-archived session. SUPERSEDED: the selection (and the sort
-    order) now live in the helm as one preference shared by every client (SPEC.md, Session list); nothing is persisted
+    order) now live in the helm as one preference shared by every client (R-0D2WF, R-6B2BH); nothing is persisted
     client-side any more. `SessionInfo` carries no last-activity timestamp, and inventing a server-side one is out of
     scope for this redesign.
-  - Auto-selection ATTACHES, exactly as clicking the row would. SPEC.md's "takeover is deliberate" rule is satisfied by
-    the user's deliberate act of opening the client — the interviewed decision ("most recently active opens
+  - Auto-selection ATTACHES, exactly as clicking the row would. The "takeover is deliberate" rule (now R-09JCZ) is
+    satisfied by the user's deliberate act of opening the client — the interviewed decision ("most recently active opens
     automatically") already implies a live terminal on launch. Consequence to be aware of: opening a second client
-    silently takes the terminal over and the first shows its usual detached banner. Amend SPEC.md's takeover/opening
-    language to say app-open counts as opening the auto-selected session.
+    silently takes the terminal over and the first shows its usual detached banner. Amend the product spec's
+    takeover/opening language (now R-SXBM3) to say app-open counts as opening the auto-selected session.
   - Selection reconciliation: deleting or archiving the selected session, or filtering it out, clears the selection and
     re-runs the auto-select rule (next eligible session, else the empty placeholder). Note this changes today's behavior
     where a detail-view 404 deliberately preserves the displayed session.
@@ -332,18 +333,18 @@ These were put to the user directly; treat them as settled:
   documented at list.rs:445-450 and :495-502 — no longer true when both are mounted. Both views' feed readers
   (list.rs:965, session_view.rs:789) being live at once is supported by design (feed.rs:278) but doubles reads per
   notification; fine, just expected.
-- Create-host default comes back: once the create form and a selected session coexist, SPEC.md's rule that creation
-  defaults to the host of the currently open session applies again. Today's code always defaults to the local host
+- Create-host default comes back: once the create form and a selected session coexist, the rule that creation defaults
+  to the host of the currently open session (now R-8X97J) applies again. Today's code always defaults to the local host
   BECAUSE the two views were mutually exclusive — lib.rs:775-790 documents exactly that reasoning and the plumbing that
   was removed. Restore it: pass the selected session's host into the create surface (`default_create_host` or its
   successor), update that doc, and test with a local and a remote selection.
 
 ### Docs and tests that pin the current layout
 
-- Docs to amend: ALL DONE across the stack — lib.rs/list.rs/session_view.rs/feed.rs rewritten in the shell PR; SPEC.md's
-  per-host-visibility language amended in BOTH places (Session list and Errors and diagnostics) in the toggles PR; the
-  "opening a session"/takeover language and the on-demand filter lifecycle amended in the auto-select PR. PLAN_M2.md
-  references are historical; leave them.
+- Docs to amend: ALL DONE across the stack — lib.rs/list.rs/session_view.rs/feed.rs rewritten in the shell PR; the
+  product spec's per-host-visibility language amended in BOTH places (Session list and Errors and diagnostics) in the
+  toggles PR; the "opening a session"/takeover language and the on-demand filter lifecycle amended in the auto-select
+  PR. PLAN_M2.md references are historical; leave them.
 - Playwright: heavy breakage, budget for it. ~18 uses of `.session-row-open` + 70 of `.session-row` in terminal.spec.ts
   alone (helpers `rowByTitle` :310, `sharedSessionRow` :363); ~20 uses of `.back-button` which the redesign deletes (its
   disabled-while-busy assertion at archive.spec.ts:289 needs a new home or removal); back-to-list assertions

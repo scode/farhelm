@@ -17,17 +17,17 @@ commit. On a refusal met while waiting, `close_settled` (editing.rs:1060-1093) c
 settings.rs:1276-1279, and by the Tensorlake section's receipt, editing.rs:1047-1053), then `scroll_to_close_refusal`
 (editing.rs:836-845). `reveal_save_failure` (editing.rs:821-832) calls `show(section)` when another page is shown, and
 `show` resets the page scroll to the top (settings.rs:986-990). `scroll_to_close_refusal` only acts for Notifications
-(the ntfy refusal or a failed Send test). Form refusals are pinned just above the footer (SPEC_impl.md "Settings puts
-the ... actions in the dialog footer and pins refusals and progress just above the actions"), so they stay visible, but
-a switch's failure line sits under the switch inside the scrolling body (Tensorlake: tensorlake.rs:247-260; the dialog's
-switches via `choices::group`; Checkouts' spare via `checkouts::spare`, `SPARE_ERROR_ID`). Waiting for switch saves is
-new in this commit (before it, a close went on and dropped the switch's error, per the old SPEC.md text in the diff), so
-this is a route the commit added. Evidence that a switch can sit below the fold:
-`the_tallest_sections_last_line_clears_the_footer_scrolled_to_the_end` (settings/tests.rs:5120-5148) establishes as its
-premise that in a 560-pixel window Checkouts' last line, the spare switch's documentation link, starts below the body's
-visible part. The spare switch's failure line is drawn after that link (checkouts.rs:110-118: switch, link row, then
-`configured::failure(SPARE_ERROR_ID, ...)`), so it lies lower still; and the Tensorlake creation switch sits below the
-experimental warning and the key form. The tests the commit added
+(the ntfy refusal or a failed Send test). Form refusals are pinned just above the footer (R-A0269, in the old spec's
+words: "Settings puts the ... actions in the dialog footer and pins refusals and progress just above the actions"), so
+they stay visible, but a switch's failure line sits under the switch inside the scrolling body (Tensorlake:
+tensorlake.rs:247-260; the dialog's switches via `choices::group`; Checkouts' spare via `checkouts::spare`,
+`SPARE_ERROR_ID`). Waiting for switch saves is new in this commit (before it, a close went on and dropped the switch's
+error, per the old spec text in the diff), so this is a route the commit added. Evidence that a switch can sit below the
+fold: `the_tallest_sections_last_line_clears_the_footer_scrolled_to_the_end` (settings/tests.rs:5120-5148) establishes
+as its premise that in a 560-pixel window Checkouts' last line, the spare switch's documentation link, starts below the
+body's visible part. The spare switch's failure line is drawn after that link (checkouts.rs:110-118: switch, link row,
+then `configured::failure(SPARE_ERROR_ID, ...)`), so it lies lower still; and the Tensorlake creation switch sits below
+the experimental warning and the key form. The tests the commit added
 (`a_refused_switch_save_keeps_a_waiting_close_open_on_its_page`, `a_close_waits_for_either_tunnel_save`, tests.rs) use
 the default 1600x1000 window and check `drawn(error_id)`, which does not show the line is visible. Fix: generalize
 `scroll_to_close_refusal` so the revealed refusal is scrolled into view for every switch's page (the ntfy mechanism,
@@ -105,9 +105,9 @@ show both the top of the overview and the credential list's Add button, the over
 and the "Saved; not delivered to ..." lines at the top are out of view. Settings has stayed open with no visible reason
 until you scroll up.
 
-SPEC.md, "Settings" (around line 2781): "A credential replacement that missed hosts while Settings was closing keeps it
-open on the Credentials overview, where those hosts are listed." show_delivery_reports (editing.rs:854-862) says it
-stays "on the top of the Credentials overview" and resets page_scroll to 0. But the save's Done completion first runs
+R-MBG7X (in the old spec's words): "A credential replacement that missed hosts while Settings was closing keeps it open
+on the Credentials overview, where those hosts are listed." show_delivery_reports (editing.rs:854-862) says it stays "on
+the top of the Credentials overview" and resets page_scroll to 0. But the save's Done completion first runs
 Credentials::close_editor (credentials.rs:410-427), which calls focus::focus_after_editor_close(&self.add[group], mark,
 None, ...) (focus.rs:617-632). For a save that Close and Save sent, the mark is taken inside Editor::save
 (editor.rs:316) during the loop's dispatch, after the confirm press, so has_moved_on is false and the move goes ahead.

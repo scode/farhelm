@@ -19,7 +19,7 @@ reproduced.
 
 ### Recording notes
 
-Reviewer's suggested bucket kept. SPEC.md's "Global chords stay inactive" sentence covers the inertness, not the hint.
+Reviewer's suggested bucket kept. R-Y8HCE's "Global chords stay inactive" sentence covers the inertness, not the hint.
 No coverage source covers it.
 
 ### Reviewer record
@@ -31,13 +31,13 @@ with NEW_SESSION_SHORTCUT_NAME.map(|name| key_chip(name, palette.on_fill, palett
 Some("⌘N") on macOS (actions.rs:233-237 at tip). 6814a9be66 routes the dialog through the same render_at, so the dialog
 draws the same chip. Cmd+N dispatches NewSession to main_view.rs:327-329 (tip), which calls session_list::open_new;
 launcher/entry.rs open_with (tip line ~138) refuses when layers::focus_layer_open(window, cx), which is true while
-Welcome is open. SPEC.md "Welcome dialog" (tip ~5162-5164) also states "Global chords stay inactive." So the hint
-promises an action the dialog cannot take. In the launcher-style dialogs this group restyled (What's new's Got it,
-rename's Save, the launcher's Launch), a key chip on a button names a key that activates that button inside the dialog,
-so users reasonably read ⌘N the same way. Verify by source as above, or on a Mac by opening Help > Welcome and pressing
-⌘N. Fix: draw the chip only in the pane (render_at with dialog None), or show the Enter chip in the dialog, since focus
-starts on Start a session and Enter activates it. Alternatively, have the dialog handle NewSession by closing itself and
-opening New, like its Start button, though that departs from the spec's 'Global chords stay inactive'.
+Welcome is open. R-Y8HCE (the Welcome dialog) also states "Global chords stay inactive." So the hint promises an action
+the dialog cannot take. In the launcher-style dialogs this group restyled (What's new's Got it, rename's Save, the
+launcher's Launch), a key chip on a button names a key that activates that button inside the dialog, so users reasonably
+read ⌘N the same way. Verify by source as above, or on a Mac by opening Help > Welcome and pressing ⌘N. Fix: draw the
+chip only in the pane (render_at with dialog None), or show the Enter chip in the dialog, since focus starts on Start a
+session and Enter activates it. Alternatively, have the dialog handle NewSession by closing itself and opening New, like
+its Start button, though that departs from the spec's 'Global chords stay inactive'.
 
 Suggested bucket: other — misleading hint text with no data, security or workflow loss; the user can still click or
 press Enter.

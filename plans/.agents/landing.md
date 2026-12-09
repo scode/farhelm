@@ -1,9 +1,9 @@
 # Landing
 
-The landing monitor: starting and resuming, a landing round with its cross-plan review, blocking or stopping a landing,
-answering blocks on the maintainer's behalf, and waiting between rounds. The landing monitor reads it before reading its
-log, and again at every round boundary (`plans/AGENTS.md`, "Flows and reading lists"). The release plan X flow cites its
-flags.
+The landing monitor: starting and resuming, a landing round with its cross-plan review and each plan's spec-compliance
+review, blocking or stopping a landing, answering blocks on the maintainer's behalf, and waiting between rounds. The
+landing monitor reads it before reading its log, and again at every round boundary (`plans/AGENTS.md`, "Flows and
+reading lists"). The release plan X flow cites its flags.
 
 ## Landing: "monitor for complete plans", "land the complete plans"
 
@@ -135,11 +135,12 @@ anyway. Stop it before starting the watcher between rounds.
 Before anything merges, review on purpose what has landed on main since each complete plan's stack was based, and what
 is about to land together: the diffs, not the titles, read against each other. Look for interactions that produce no
 textual conflict: something one change renamed or repurposed that another relies on, a contract a new caller assumes
-that another change altered, a new caller of changed code, a changed invariant, lock or ordering, a SPEC.md or
-SPEC_impl.md amendment that another change now contradicts. `.agents/careful-rebase.md` lists the kinds; apply them
-across the whole set, not one stack at a time. Have a fresh-context sub-agent do the same review independently and
-reconcile any disagreement. Fix what is obvious as part of the landing; a conflict that needs a design decision blocks
-the plan it concerns (the paragraph after the numbered list in this section), and the round goes on with the others.
+that another change altered, a new caller of changed code, a changed invariant, lock or ordering, a rule change in a
+spec file that another change now contradicts. `.agents/careful-rebase.md` lists the kinds; apply them across the whole
+set, not one stack at a time. Have a fresh-context sub-agent do the same review independently, giving it the
+`scripts/spec-for --diff` commands its reading list names (`plans/AGENTS.md`, "Flows and reading lists"), and reconcile
+any disagreement. Fix what is obvious as part of the landing; a conflict that needs a design decision blocks the plan it
+concerns (the paragraph after the numbered list in this section), and the round goes on with the others.
 `landing.py bases`, `stack` and `diffs` (in `scripts/plans-landing/`) prepare the review's inputs: each plan's base and
 what main gained since, the round's plans stacked in queue order with their conflicts listed, and the diffs (written to
 the round's scratch directory, `--scratch`).
@@ -156,11 +157,21 @@ Then, for each `[complete]` plan in queue order:
    step per `.agents/careful-rebase.md`, whether or not the rebase reported a conflict; likewise when each bumped the
    wire protocol version, move this plan's bumps past main's latest number per the same file, judging from the plan's
    diff before the rebase. Main has moved since the review before step 1 if an earlier plan just landed; check what that
-   plan changed against this one again.
+   plan changed against this one again. Then have the spec-compliance review run on the rebased stack
+   (`.agents/spec-compliance-review.md`), focused on what main gained since the stack's base and on the round's other
+   plans: give it the stack's pre-rebase base, the rebased range and the ranges of the round's other plans, as git
+   commit ids, with the plan's goal file and its `## Spec compliance` section. An incomplete outcome is never landed on:
+   supply or fix what it names and run the review again, or block the plan (the paragraph after this list) when that
+   cannot be done as part of the landing. Fix a "fix in this work" finding as part of the landing when the fix is
+   obvious. One that needs a design decision, and any finding tagged as needing the maintainer, blocks the plan (the
+   paragraph after this list); `plans/.agents/landing.md`, "Answering blocks", then handles that block like any other.
 3. Confirm no PR in the stack touches `plans/`.
-4. Run the checks the rebase calls for, per `AGENTS.md`, "Tests and validation", and `.agents/validation.md`. When the
-   maintainer has asked for boats, the SSH test worker or Tensorlake in this flow, run the slow suites there per
-   `.agents/boat.md`, `.agents/test-worker.md` or `.agents/tensorlake.md`, within the budget the maintainer gave.
+4. Run the checks the rebase calls for, per `AGENTS.md`, "Tests and validation", and `.agents/validation.md`. Whatever
+   else they are, they include `python3 -B scripts/spec-for check` on the rebased stack's tip, as a gate: nothing merges
+   while it reports an error. Fix an error the rebase caused as part of the landing; one that needs a design decision
+   blocks the plan like a failing check without an obvious fix. When the maintainer has asked for boats, the SSH test
+   worker or Tensorlake in this flow, run the slow suites there per `.agents/boat.md`, `.agents/test-worker.md` or
+   `.agents/tensorlake.md`, within the budget the maintainer gave.
 5. Land the stack bottom-up per `jjstack`, marking each PR ready as it lands, and record each merged PR in the monitor
    log. Before each merge, run `queue status` and confirm the line still carries your claim id; if it does not, the
    maintainer released it, so stop landing that plan and treat it as released (`plans/.agents/landing.md`, "Starting and

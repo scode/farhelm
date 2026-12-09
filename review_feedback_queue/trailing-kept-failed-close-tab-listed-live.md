@@ -31,7 +31,8 @@ Provenance: trailing review through `dbb153ec`, group g04 (tab close retry; Stop
   really run. The new arm adds it for a host confirmed ended, and the comment's "hidden" is false on this path.
 
 Fix: on the `(Ok, Err)` arm, record that the host is confirmed ended so `finished()` reads true (or filter out
-`end_failed` tabs whose end succeeded), and correct the comment; or keep it listed deliberately and say so in SPEC.md.
+`end_failed` tabs whose end succeeded), and correct the comment; or keep it listed deliberately and say so in the spec
+(`CONTRACT/terminal-tabs.md`).
 
 Unverified premises: that a user-closed tab's Shutdown can fail to confirm while the verified signal succeeds and the
 sweep after it then fails too (a compound, rare condition), and what attaching to the aborted runtime shows (not

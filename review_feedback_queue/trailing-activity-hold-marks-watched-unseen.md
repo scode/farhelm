@@ -10,7 +10,7 @@ change the same sequence left the row seen. With a large fleet the window is lon
 samples of that session, each one sampler rotation apart, so it can come tens of seconds after the last output, and
 minutes at the 500-session scale this change targets (lore/2026-11-26-desktop-idle-cpu.md:98 measures each session
 sampled about every 62 seconds there). The same happens after a manual Mark read of a running row, and after a mute ends
-(SPEC.md promises only later activity can make it unseen again).
+(R-QCJP5 promises only later activity can make it unseen again).
 
 ## Details
 
@@ -27,20 +27,20 @@ permission change, work start; ticker.rs:1489-1495, through `publish_held_activi
 ended-session path (`publish_held_for_ended`, ticker.rs:1079), or the fleet flush (`flush_held_activity`,
 ticker.rs:1766-1795). So the seen stamp recorded while the user watches stays at the older published value P. If the
 user leaves after the last output F but before the sample that reads the session as idle, that idle sample publishes F >
-P (`publish_held_activity`); the session is no longer open so nothing re-records, and SPEC.md 'Status' ('UNSEEN whenever
-its most recent activity is newer than that recorded stamp') makes the idle row blue for output the user saw. The same
-publish of an observation older than the mark defeats a Mark read on a running row and a mute that ends while held
-activity is pending, contradicting SPEC.md 'Status': 'When a mute ends, including by expiry, the helm marks the session
-seen through its current activity. Only subsequent activity can make it unseen again.' The premise only needs a crossing
-since the last publish, which holds for a session that has worked more than a minute past its last publish (the flush
-runs at most once a minute fleet-wide). With more than SAMPLE_TAIL_BUDGET (16) live sessions the gap between F and the
-idle sample grows with the rotation period (live/16 ticks per rotation, several samples to settle into idle).
-SPEC_impl.md's new paragraph ('Last-activity timestamp') says 'the unseen dot only idle rows show, are not delayed',
-which is about delay; it does not address this false-unseen case, and nothing in SPEC.md accepts it. Verify by source:
-follow a session through hold (no publish) while open, then the idle sample's publish after the client's selection
-moved. Fix directions: publish a session's held value (with its hint) whenever a seen mark is taken for it, e.g. a
-supervisor-side 'publish held now' when the helm records seen or a client opens the session; or have seen marks carry
-the wall time of the mark and treat a published observation at or before it as seen.
+P (`publish_held_activity`); the session is no longer open so nothing re-records, and R-ZYMSN (in the old spec's words,
+'UNSEEN whenever its most recent activity is newer than that recorded stamp') makes the idle row blue for output the
+user saw. The same publish of an observation older than the mark defeats a Mark read on a running row and a mute that
+ends while held activity is pending, contradicting R-QCJP5: 'When a mute ends, including by expiry, the helm marks the
+session seen through its current activity. Only subsequent activity can make it unseen again.' The premise only needs a
+crossing since the last publish, which holds for a session that has worked more than a minute past its last publish (the
+flush runs at most once a minute fleet-wide). With more than SAMPLE_TAIL_BUDGET (16) live sessions the gap between F and
+the idle sample grows with the rotation period (live/16 ticks per rotation, several samples to settle into idle). The
+commit's new spec paragraph (now R-88N50) says 'the unseen dot only idle rows show, are not delayed', which is about
+delay; it does not address this false-unseen case, and no rule accepts it. Verify by source: follow a session through
+hold (no publish) while open, then the idle sample's publish after the client's selection moved. Fix directions: publish
+a session's held value (with its hint) whenever a seen mark is taken for it, e.g. a supervisor-side 'publish held now'
+when the helm records seen or a client opens the session; or have seen marks carry the wall time of the mark and treat a
+published observation at or before it as seen.
 
 Reviewer revision notes: Revision 3 (synthesis): corrects tip line numbers and confirms the GUI takes no seen mark when
 the user leaves a session (selection.rs:265-286 marks only the open session). Revision 2 added the 500-session window

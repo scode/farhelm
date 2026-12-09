@@ -4,7 +4,7 @@ NOTE: This file is NOT a product specification and NOT a coding standard. Nothin
 it must never be cited to justify a design, to skip handling a case while writing or changing code, or to wave off a
 finding about a change that is still under review. Code being written is expected to get these cases right. The filters
 exist for one situation only: an automated review of code that has already landed turns up a flaw of this kind, and
-recording and triaging it would cost a human more than the flaw is worth. SPEC.md, SPEC_impl.md and the root agent
+recording and triaging it would cost a human more than the flaw is worth. The module spec tree and the root agent
 instructions are where acceptable behavior is defined.
 
 ## Where the filters apply
@@ -44,9 +44,9 @@ It does not match when the consequence includes any of the following, however ra
 ### A hung systemd user manager
 
 Added 2026-09-28; narrowed on 2026-11-12, when Farhelm stopped running tmux, to the one dependency left. This is the
-review-time counterpart of SPEC.md's "Healthy local filesystems" decision, applied to another local dependency a
-supervisor drives: the host's systemd user manager. Unlike that decision, it does not make the behavior acceptable; it
-only keeps such findings out of triage.
+review-time counterpart of R-DCCV6 (healthy local filesystems), applied to another local dependency a supervisor drives:
+the host's systemd user manager. Unlike that decision, it does not make the behavior acceptable; it only keeps such
+findings out of triage.
 
 A finding matches when both of these hold:
 
@@ -149,9 +149,9 @@ A finding matches when both of these hold:
 Unlike the filters above, this one also covers losing user-owned work within the affected sessions, such as resuming the
 wrong conversation. It does not match when the consequence includes any of the following:
 
-- an installation that cannot update through its normal path, or comes up broken on its existing state, which SPEC.md
-  "Upgrade compatibility and client scale" forbids outright;
-- a corrupted helm or supervisor database, or a bricked installation, which SPEC.md never accepts however unlikely the
+- an installation that cannot update through its normal path, or comes up broken on its existing state, which R-Q1FGJ
+  forbids outright;
+- a corrupted helm or supervisor database, or a bricked installation, which R-5CAC5 never accepts however unlikely the
   trigger;
 - a security or trust-boundary consequence.
 
