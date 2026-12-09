@@ -61,7 +61,7 @@ run the one keystroke interceptor.
 - R-895Y0: Both do nothing once the user has moved on; `focus_in_layer` also refuses once focus left the dialog.
 - R-FZ5CF: A move to a control not drawn yet waits as the window's one pending move until a frame draws it.
 - R-RW94D: Any other focus move drops the pending move, and area code never schedules a focus move on a frame itself
-  (exception in detail).
+  (exception in detail); an action may name where recovery goes for one frame, via `focus::recover_in_layer_to`.
 - R-MGT79: Area code never defers a focus move with `window.defer`; it calls `focus::focus_in_layer` from the action,
   which waits for the frame.
 - R-60DWB: A dialog or menu opened from a button does not focus that button first; closing returns focus to where it was
@@ -177,8 +177,19 @@ closing with focus returned, so a newer move wins. Area code never schedules a f
 Exception: a dialog closed before its first frame keeps the pending move, harmlessly, since its target is never drawn
 elsewhere.
 
+An action that may remove the control holding focus, in a dialog whose rule sends focus somewhere other than the closest
+remaining control (R-KR9GC; the launcher's template shortcuts send it to the search, R-ESBSE), says so from the action
+with the coordinator's `focus::recover_in_layer_to`; the coordinator, not area code, waits for the next frame, and
+recovery in that frame goes to the named control unless the user has moved on since the action (R-8E0C9). The preference
+ends with that frame, and the moves that drop the pending move drop it too.
+
 enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::a_newer_focus_move_replaces_a_waiting_one,
-test:crates/gui/farhelm-gui/src/focus_tests.rs::a_waiting_focus_in_layer_survives_recovery_from_a_control_that_vanished
+test:crates/gui/farhelm-gui/src/focus_tests.rs::a_waiting_focus_in_layer_survives_recovery_from_a_control_that_vanished,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::recovery_in_the_next_frame_goes_to_the_preferred_control,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::a_recovery_preference_speaks_only_for_the_next_frame,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::a_recovery_preference_is_refused_once_the_user_moved_on,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::a_recovery_preference_is_dropped_by_a_newer_focus_move,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::a_recovery_preference_is_dropped_when_its_layer_closes_and_reopens
 
 ### R-MGT79: No deferred focus moves
 

@@ -3233,6 +3233,185 @@ fn a_waiting_focus_in_layer_survives_recovery_from_a_control_that_vanished(
     );
 }
 
+// ---- Where recovery goes for one frame ------------------------------------------------------------------------------
+
+/// Open a [`LayerContent`] dialog with its far `target` drawn, put focus on `near` (beside `start`, so `start` is the
+/// closest control once `near` goes), and ask that recovery go to `target` ([`focus::recover_in_layer_to`]). Returns
+/// the dialog and the mark the preference was asked for. Nothing is drawn after the ask: the next frame is the test's.
+fn near_focused_preferring_target(
+    cx: &mut TestAppContext,
+) -> (&mut VisualTestContext, LayerDialog, Mark) {
+    let (cx, dialog) = open_layer_dialog_with(cx, true);
+    let mark = cx.update(|_, cx| Mark::take(cx));
+    move_in_layer(cx, &dialog.near, mark);
+    assert!(
+        focused(cx, &dialog.near),
+        "the premise: the near control holds focus"
+    );
+    let (preferred, mark) = (dialog.target.clone(), cx.update(|_, cx| Mark::take(cx)));
+    cx.update(move |window, cx| focus::recover_in_layer_to(&preferred, &mark, window, cx));
+    (cx, dialog, mark)
+}
+
+/// R-RW94D's recovery preference: an action that removes the focused control inside a dialog whose rule names where
+/// focus goes then (the launcher's template shortcuts name its search box) states it with
+/// [`focus::recover_in_layer_to`], and the coordinator, not area code, waits for the frame that shows whether the
+/// control went. Without it, recovery goes to the closest
+/// remaining control (R-KR9GC). Specified: with focus on the near control and recovery preferring the far target, a
+/// frame that stops drawing the near control leaves focus on the target, scrolled into view, not on the start control
+/// beside it.
+#[gpui::test]
+fn recovery_in_the_next_frame_goes_to_the_preferred_control(cx: &mut TestAppContext) {
+    let (cx, dialog, _) = near_focused_preferring_target(cx);
+    dialog.near_shown.set(false);
+    redraw(cx);
+    assert!(
+        cx.debug_bounds("near").is_none(),
+        "the premise: the near control is no longer drawn"
+    );
+    assert!(
+        focused(cx, &dialog.target),
+        "recovery went to the preferred control, not the closest one"
+    );
+    assert!(
+        shows_whole(cx, "target", "tall-body"),
+        "and scrolled it into view, as any recovery the app causes does"
+    );
+}
+
+/// The preference speaks only for the frame that draws the action's result: an action whose control survives that
+/// frame leaves nothing behind, so a control that goes later, for another reason, recovers to the closest control as
+/// any control does (R-KR9GC), rather than jumping to a place an old action named. Specified: with recovery preferring
+/// the far target, a frame that still draws the near control keeps focus there; a later frame that stops drawing it
+/// sends focus to the start control beside it.
+#[gpui::test]
+fn a_recovery_preference_speaks_only_for_the_next_frame(cx: &mut TestAppContext) {
+    let (cx, dialog, _) = near_focused_preferring_target(cx);
+    redraw(cx);
+    assert!(
+        focused(cx, &dialog.near),
+        "the near control survived the next frame and kept focus"
+    );
+    dialog.near_shown.set(false);
+    redraw(cx);
+    assert!(
+        focused(cx, &dialog.start),
+        "a control removed by a later frame recovered to the closest control"
+    );
+}
+
+/// R-8E0C9: a key or click after the action and before the frame that shows its result means the user moved on, and
+/// focus is then where the general rule puts it, as for any late move ([`focus::focus_in_layer`] refuses the same
+/// way). Specified: with recovery preferring the far target, a key press dispatched before the next frame, and that
+/// frame no longer drawing the near control, focus goes to the start control beside it.
+#[gpui::test]
+fn a_recovery_preference_is_refused_once_the_user_moved_on(cx: &mut TestAppContext) {
+    let (cx, dialog, mark) = near_focused_preferring_target(cx);
+    // Dispatched inside one update, so no frame is drawn between the ask and the press.
+    let moved_on = cx.update(move |window, cx| {
+        window.dispatch_keystroke(gpui::Keystroke::parse("x").expect("a keystroke"), cx);
+        focus::has_moved_on(&mark, cx)
+    });
+    assert!(
+        moved_on,
+        "the premise: the key press before the frame counts as moving on"
+    );
+    assert!(
+        focused(cx, &dialog.near),
+        "the premise: the key press left focus on the near control"
+    );
+    dialog.near_shown.set(false);
+    redraw(cx);
+    assert!(
+        focused(cx, &dialog.start),
+        "recovery went to the closest control, not the preferred one"
+    );
+}
+
+/// R-RW94D: the moves that drop the pending move drop the recovery preference too, so a newer move the app makes wins
+/// over an older action's preference just as it wins over an older pending move. Specified: with recovery preferring
+/// the far target, a [`focus::focus_in_layer`] move for a fresh mark before the next frame (to the near control, so
+/// focus stays where the frame then removes it) leaves the next frame's recovery to the start control beside it.
+#[gpui::test]
+fn a_recovery_preference_is_dropped_by_a_newer_focus_move(cx: &mut TestAppContext) {
+    let (cx, dialog, _) = near_focused_preferring_target(cx);
+    let near = dialog.near.clone();
+    // In one update, so no frame is drawn between the preference and the newer move.
+    cx.update(move |window, cx| {
+        let fresh = Mark::take(cx);
+        focus::focus_in_layer(&near, &fresh, window, cx);
+    });
+    assert!(
+        focused(cx, &dialog.near),
+        "the premise: the newer move left focus on the near control"
+    );
+    dialog.near_shown.set(false);
+    redraw(cx);
+    assert!(
+        focused(cx, &dialog.start),
+        "recovery went to the closest control, not the preferred one"
+    );
+}
+
+/// R-RW94D: a layer closing drops the recovery preference asked in it, as it drops the pending move, and a layer
+/// opening is a focus move that drops it too. Without that, a dialog closed and opened again before the next frame
+/// (with the same container and controls, so nothing else tells them apart) would inherit a preference an action in
+/// the closed one asked for. Specified: with recovery preferring the far target, the dialog closed and reopened on the
+/// same container and controls, starting on the near control, with the near control no longer shown, all before the
+/// next frame, focus goes to the start control beside the near one once that frame is drawn.
+///
+/// NOTE: the near control is hidden inside the same update as the close and reopening. Those mark the window dirty, so
+/// the test context draws a frame as the update returns; were the near control still shown then, that frame would end
+/// the preference without any recovery, and the test would pass whether or not the close and opening drop it.
+#[gpui::test]
+fn a_recovery_preference_is_dropped_when_its_layer_closes_and_reopens(cx: &mut TestAppContext) {
+    let (cx, dialog, _) = near_focused_preferring_target(cx);
+    let content = LayerContent {
+        start: dialog.start.clone(),
+        near: dialog.near.clone(),
+        target: dialog.target.clone(),
+        near_shown: dialog.near_shown.clone(),
+        target_shown: dialog.target_shown.clone(),
+    };
+    let (closing, first, near_shown) = (dialog.id, dialog.near.clone(), dialog.near_shown.clone());
+    // In one update, so no frame is drawn between the preference, the close and the reopening.
+    let reopened = cx.update(move |window, cx| {
+        let container = layers::top_container(window, cx).expect("the dialog's container");
+        near_shown.set(false);
+        layers::close(closing, window, cx);
+        let view = cx.new(|_| content);
+        let mark = Mark::take(cx);
+        layers::open_dialog(
+            Dialog {
+                view: view.into(),
+                container,
+                start: first,
+                subject: None,
+                main_action: None,
+                keeps_focus_on_empty_click: true,
+                returns_to: focus::ReturnTo::Opener,
+                on_dismiss: None,
+                placement: layers::DialogPlacement::Centered,
+                dismiss_on_outside_press: false,
+            },
+            &mark,
+            window,
+            cx,
+        )
+        .is_some()
+    });
+    assert!(reopened, "the premise: the dialog reopened");
+    redraw(cx);
+    assert!(
+        cx.debug_bounds("near").is_none(),
+        "the premise: the near control is no longer drawn"
+    );
+    assert!(
+        focused(cx, &dialog.start),
+        "recovery went to the closest control, not the preferred one"
+    );
+}
+
 // ---- A dialog naming its return target -------------------------------------------------------------------------------
 
 /// Open a dialog of one "named-start" button that starts there and names `control` as where closing returns focus

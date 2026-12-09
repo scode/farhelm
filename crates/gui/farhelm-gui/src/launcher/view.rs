@@ -516,9 +516,11 @@ fn read_catalog(launcher: WeakEntity<Launcher>, cx: &mut App) -> bool {
                 std::mem::take(&mut launcher.waiting_batches)
             })
             .unwrap_or_default();
-        for (window, batch) in waited {
+        for (window, batch, chosen) in waited {
             let _ = cx.update_window(window, |_, window, cx| {
-                let _ = launcher.update(cx, |launcher, cx| launcher.apply_now(batch, window, cx));
+                let _ = launcher.update(cx, |launcher, cx| {
+                    launcher.apply_now(batch, chosen, window, cx)
+                });
             });
         }
         if let Some(launcher) = launcher.upgrade() {
@@ -704,11 +706,12 @@ pub(crate) struct Launcher {
     /// When a quick launch's banner goes on its own ([`BANNER_SHOWS_FOR`] after its templates applied). Dropped with
     /// the launcher; an edit that takes the banner away first leaves it to find nothing to clear.
     banner_expiry: Option<ticker::Deadline>,
-    /// Template batches that arrived while the catalog read was out, with the window each was pressed in, applied in
-    /// order once it answers ([`Launcher::apply_batch`]). A plain queue, with no fence: the read answers once, and a
-    /// reset drops the launcher with it. A press of Launch that sends its create drops what is still waiting, since those
-    /// batches spoke of the draft just launched and must not edit it while its create is out.
-    waiting_batches: Vec<(AnyWindowHandle, Batch)>,
+    /// Template batches that arrived while the catalog read was out, with the window each was pressed in and the mark
+    /// taken as it was pressed, applied in order once it answers ([`Launcher::apply_batch`]). A plain queue, with no
+    /// fence: the read answers once, and a reset drops the launcher with it. A press of Launch that sends its create
+    /// drops what is still waiting, since those batches spoke of the draft just launched and must not edit it while its
+    /// create is out.
+    waiting_batches: Vec<(AnyWindowHandle, Batch, Mark)>,
     /// A quick launch's second half, set by [`prepare_unseen`] and run once both reads have answered ([`after_reads`],
     /// `prepared`): kept here rather than in a callback so the launch slot stays the hidden launcher's only owner.
     pub(super) after_reads: Option<AfterReads>,
@@ -1079,10 +1082,11 @@ impl Launcher {
     ///
     /// An applied batch is an edit like any other: the text fields are put back in step with the draft, and the
     /// launcher says what the batch returned (its note, if any), not what it said before. A refused one changes nothing
-    /// but what it says. Focus stays where it is, so a press
-    /// never moves the user out of the field they are in; a control the edits remove hands focus on through the focus
-    /// coordinator, as any control that goes away does. Nothing happens while the YOLO question's host write is out or
-    /// Save as template is open. The panel saves the draft it captured when opened.
+    /// but what it says. Focus stays where it is, so a press never moves the user out of the field they are in; when
+    /// the edits remove the control that held focus, focus goes to the search box rather than to the focus
+    /// coordinator's closest remaining control (R-ESBSE, R-VYHXV; the coordinator decides that in the frame that draws
+    /// the edits, `focus::recover_in_layer_to`). Nothing happens while the YOLO question's host write is out or Save as
+    /// template is open. The panel saves the draft it captured when opened.
     ///
     /// While the catalog read is out the batch waits for it, behind any batch already waiting, since the template rules
     /// need the catalog (the old app held shortcut batches while its catalog loaded, too).
@@ -1095,16 +1099,26 @@ impl Launcher {
         if self.yolo_in_flight(cx) || self.save_panel.is_some() {
             return;
         }
+        // Taken as the user acts, before any wait: a key or click while the batch waits for the catalog is the user
+        // moving on, which a mark taken when the batch finally applies would not see.
+        let chosen = Mark::take(cx);
         if self.catalog.is_none() && self.catalog_error.is_none() {
             self.waiting_batches
-                .push((window.window_handle(), Box::new(edit)));
+                .push((window.window_handle(), Box::new(edit), chosen));
             return;
         }
-        self.apply_now(Box::new(edit), window, cx);
+        self.apply_now(Box::new(edit), chosen, window, cx);
     }
 
-    /// [`Launcher::apply_batch`] with the catalog answered.
-    fn apply_now(&mut self, edit: Batch, window: &mut Window, cx: &mut Context<Self>) {
+    /// [`Launcher::apply_batch`] with the catalog answered. `chosen` is the mark taken when the user pressed for the
+    /// batch, which decides whether its focus preference still holds (R-VYHXV).
+    fn apply_now(
+        &mut self,
+        edit: Batch,
+        chosen: Mark,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // What the agent choices said before the batch, for an escalation banner's Undo to put back.
         let notice_before = self.notice.clone();
         // An open YOLO question answers for the launch a press sends. A template that leaves that launch as it was just
@@ -1147,6 +1161,12 @@ impl Launcher {
                     self.schedule_banner_expiry(cx);
                 }
                 self.note = note;
+                // Only an applied batch edits the draft, so only it can remove the control holding focus, and when it
+                // does, focus goes to the search box (R-ESBSE, R-VYHXV). Whether it did is known once the next frame is
+                // drawn, which the coordinator judges. `chosen` was taken as the user pressed
+                // ([`Launcher::apply_batch`]), after the keystroke interceptor counted that press, so only a later key
+                // or click, including one while the batch waited for the catalog, refuses.
+                focus::recover_in_layer_to(&self.search.focus_handle(cx), &chosen, window, cx);
             }
             Err(refusal) => {
                 self.note = Some(Note::Refusal(refusal));

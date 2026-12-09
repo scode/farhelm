@@ -2219,6 +2219,47 @@ fn a_shortcut_clearing_the_yolo_question_keeps_focus_and_selection(cx: &mut Test
     assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
 }
 
+/// R-ESBSE and R-VYHXV: when a shortcut's edits remove the control that holds focus, "focus returns to the launcher's
+/// search, so typing continues there". Left to the coordinator's general recovery (R-KR9GC), focus would land on
+/// whichever launcher control was drawn closest to the removed one, a place the user never chose and that changes with
+/// the layout. Specified: `yolo-go`'s quick launch refused for YOLO brings the launcher back with its question, focus
+/// on the question's Cancel; key 1 (`partial`) applies the folder, which retires the question and so removes Cancel;
+/// focus is then in the launcher's search, whose text is still empty, and nothing launched.
+#[gpui::test]
+fn a_shortcut_removing_the_focused_control_moves_focus_to_the_search(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window(cx, None);
+    push(&mut helm, cx, with_yolo_go());
+    push(&mut helm, cx, bound(Some("yolo-go"), &[("1", "partial")]));
+    chord(cx);
+    let sent = creates(&mut helm, cx);
+    let [create] = &sent[..] else {
+        panic!("one create, not {}", sent.len());
+    };
+    refuse_for_yolo(&mut helm, cx, create.id);
+    // Checks focus on the question's Cancel, among the rest of the question.
+    the_yolo_question_is_up(cx);
+    number_key(cx, 1);
+    assert_eq!(
+        crate::launcher::view_tests::shown_draft(cx).folder.value(),
+        "/srv/partial",
+        "the template applied"
+    );
+    assert_eq!(
+        label(cx, "yolo-reason"),
+        None,
+        "the question, and its focused Cancel, went"
+    );
+    let (search_focused, search_text) =
+        crate::launcher::view_tests::shown_search_focus_and_text(cx);
+    assert!(
+        search_focused,
+        "focus went to the search, not to the control closest to Cancel (focused: {:?})",
+        focused_id(cx)
+    );
+    assert_eq!(search_text, "", "the search text was left alone");
+    assert!(creates(&mut helm, cx).is_empty(), "nothing was launched");
+}
+
 /// R-DBAH9: "Outside the launcher an unbound number key opens Templates with a binding hint", and a key bound to a name
 /// no template has is as unusable (the old dispatcher fell back to the hint for both). A key that did nothing would
 /// leave the user guessing how to give it a template. Specified: with 1 on `deleted` and 0 unbound, each key sends no
