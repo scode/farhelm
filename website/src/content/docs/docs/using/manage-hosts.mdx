@@ -132,7 +132,8 @@ started typing or clicking yet. Your answer is hidden until you choose **Show**.
 instead of a field. Your answers go straight to SSH; Farhelm never stores or logs them.
 
 A question you do not answer within two minutes expires. After that, or after you cancel or signing in fails, the row
-reads **Sign-in needed** and Farhelm waits for you to choose **Sign in** to try again. Unavailable sessions on that host
+reads **Sign-in needed** and Farhelm waits for you to choose **Sign in** to try again, even after you quit and open
+Farhelm again. Changing the host's destination or its **Tailscale host** setting also tries again. Unavailable sessions on that host
 say so on their card, with **Sign in** there too. To hear a chime when a host asks, keep **SSH sign-in** turned on under
 **Settings → Notifications**.
 

@@ -58,7 +58,8 @@ credentials live inside, with the host's home and checkout kept outside. Rootles
 leaves network access, CPU and memory use unrestricted.
 
 It will also cover Tensorlake's API, which the helm calls over HTTPS with your saved API key, Farhelm's own SSH key for
-those sandboxes, and the API key and agent endpoint tokens stored unencrypted on the helm's machine. A recipe's
-[tunnels to your side](/docs/using/tensorlake-sandboxes/#tunnels-to-your-side) let anything in the sandbox or container
-reach the configured services through the helm's machine. These tunnels use the host's existing connection, including
-your SSH configuration and **ProxyJump**.
+those sandboxes, and the API key, GitHub tokens and agent endpoint tokens stored unencrypted on the helm's machine.
+Farhelm never stores Claude Code or Codex subscription logins or sends them to your hosts; the only agent credentials it
+supplies are API endpoints. A recipe's [tunnels to your side](/docs/using/tensorlake-sandboxes/#tunnels-to-your-side)
+let anything in the sandbox or container reach the configured services through the helm's machine. These tunnels use the
+host's existing connection, including your SSH configuration and **ProxyJump**.

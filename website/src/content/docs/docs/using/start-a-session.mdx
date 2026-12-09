@@ -440,9 +440,10 @@ then quits shows exited. [Read the session list](/docs/using/session-list/) expl
 A launch on a suspended [sandbox](/docs/using/tensorlake-sandboxes/#suspend-and-resume) resumes it first, and a launch
 on a stopped container starts it first. The launcher closes, and a small status at the bottom of the window says the
 host is resuming or starting and that the session starts when it is ready; you can keep working meanwhile. This works
-the same for **Restart with**, **Replace with** and a [quick launch](/docs/using/launch-templates/#quick-launch). If the
-host cannot be resumed, is suspended again before it reconnects, or does not reconnect within about a minute, the
-launcher comes back with your choices and says the session was not launched.
+the same for **Restart with**, **Replace with** and a [quick launch](/docs/using/launch-templates/#quick-launch). If
+resuming or starting the host fails, the launcher comes back at once with your choices and the reason. It also comes
+back, saying the session did not start, if the host is suspended again before it reconnects or does not reconnect
+within about a minute.
 
 If the host does not answer within 20 seconds, the launcher comes back without **Not launched.** and says the request is
 still being carried out: the session may still start and appear in the session list. Your choices stay in the launcher.

@@ -25,7 +25,9 @@ Restart continues the conversation Farhelm is following for the session. When Fa
 conversation it can resume, because the agent cannot report one or none was captured, **Restart** is greyed out and
 hovering over it says why. Right after a launch that is usually just a wait: Farhelm captures a Codex or [Muse](/docs/agents/muse/) conversation once
 you submit your first prompt, a Pi or OMP conversation after the agent's first reply, a Claude conversation a few
-seconds after it starts, and a Goose conversation as soon as it starts. [Grok](/docs/agents/grok/#setup) and
+seconds after it starts, and a Goose conversation as soon as it starts. Claude saves nothing until your first prompt,
+so a Claude **Restart** before then starts Claude afresh in the same directory
+([Claude Code](/docs/agents/claude/#gotchas-and-quirks)). [Grok](/docs/agents/grok/#setup) and
 [Antigravity](/docs/agents/antigravity/#set-up-restart) report after your first prompt once Farhelm sets up their hooks.
 A [custom agent](/docs/agents/custom-agents/) can be restarted once it reports its conversation, if it is registered
 with both **Supports session resumption** and **Supports session reporting**.
@@ -118,10 +120,15 @@ started with `--rm` and keeps the others stopped. If Farhelm cannot confirm that
 **Restart** leaves shell tabs running, as does an agent exiting on its own. You can open another tab after Stop.
 
 To act on several sessions, [mark them in the session list](/docs/using/session-list/#mark-several-sessions) and use
-**Stop** or **Delete** in the bar above it. Only the marked sessions currently shown are included. If any needs a
+**Stop**, **Restart/Replace** or **Delete** in the bar above it. Only the marked sessions currently shown are included. If any needs a
 Stop or Delete confirmation, one question lists every included session with its status, host and what will happen; **Skip
 session confirmations** applies here too. Each host works through its sessions in turn, while other hosts can keep
 going. A failure stays on that session's row, and the marks clear when the run finishes.
+
+**Restart/Replace** shows only while every marked session has ended, as after a host reboot. It restarts each session
+whose conversation Farhelm can resume and replaces the rest, without asking first. A session whose Replace would end
+something that may still be running, such as an open shell tab, is left out with a note on its row, unless **Skip
+session confirmations** is on; its own **Replace** asks as usual.
 
 **Cmd+W** on a Mac, or **Ctrl+Shift+Backspace** on Linux, deletes the open session the same way as its Delete
 button, including the confirmation setting below. On a Mac that holds while you're viewing the session's main terminal;
@@ -152,7 +159,8 @@ which directory was left behind; Farhelm no longer manages it.
 
 When a host reboots, every session still running on it ends and shows as interrupted, and its terminal contents are
 gone. Farhelm does not start them again by itself; opening one shows a card in place of its terminal, with **Restart**
-when Farhelm can resume its conversation, and **Replace**, which starts the session over.
+when Farhelm can resume its conversation, and **Replace**, which starts the session over. To start several of them
+again at once, mark them and use **Restart/Replace** ([Stop or delete](#stop-or-delete)).
 
 The same kind of card appears when a session's terminal is gone for another reason: it ended outside Farhelm, for
 example when its container was stopped, or it never started. While the card shows, the session's shell tabs are hidden.

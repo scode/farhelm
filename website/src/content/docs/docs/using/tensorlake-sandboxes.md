@@ -205,7 +205,8 @@ missing SSH key that you create in Settings → **Tensorlake**. **Folder** is fi
 without **Browse** or recent directories; choose **Managed checkout** to clone a repository inside the sandbox instead.
 Below **Folder**, once Farhelm's SSH key exists, the launcher shows the command that registers that key with Tensorlake,
 with **Copy registration command**, because Farhelm cannot check whether you have run it. The **Agent** and **Command**
-tabs both work.
+tabs both work. Claude Code, Codex, Muse Code, Pi and Antigravity trust the sandbox's workspace by default
+([Workspace trust](/docs/using/start-a-session/#workspace-trust)).
 
 **Launch** first asks **Create a sandbox for this session?** under the launcher's buttons. The question names the recipe
 with its CPU, memory and disk, says what bills while the sandbox runs and while it is suspended, and links Tensorlake

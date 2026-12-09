@@ -178,9 +178,11 @@ output the line described below if passed `--announce`.
 The hook writes diagnostics to Farhelm's log. For Claude, Codex and Muse, `--announce` adds a line to stdout telling the
 agent that `$farhelm ...` in your message means the `farhelm agent` CLI and that `farhelm agent instructions` explains
 it. Those agents feed a `SessionStart` hook's plain-text stdout into the model's context, which is the whole delivery
-mechanism — nothing is written to disk and nothing reaches your terminal.
-[Approve what agents do](/docs/using/approve-agent-requests/) covers what an agent can do with that command, and
-`FARHELM_AGENT_INSTRUCTIONS` below turns the pointer off.
+mechanism — nothing is written to disk and nothing reaches your terminal. When **Ask agents to notify when blocked** is
+on in [Settings → Notifications](/docs/using/settings/#notifications), a second line asks the agent to run
+`farhelm agent notify` rather than stop silently when it is blocked. Goose, Pi and OMP get the same request with the
+pointer, through their reporters. [Approve what agents do](/docs/using/approve-agent-requests/) covers what an agent can
+do with that command, and `FARHELM_AGENT_INSTRUCTIONS` below turns the pointer and that request off.
 
 ## What you will see
 
@@ -256,11 +258,11 @@ if the variable were unset. An opt-out with a typo in it must not quietly become
 The variable applies when the supervisor starts an agent. A Codex session launched before you switched injection off
 keeps its bypass flag and keeps reporting across every `/new` until that session is restarted.
 
-Turning injection off also silences the instructions pointer for those launches, because every kind delivers the pointer
-through the same integration that reports identity. To keep identity capture and drop only the pointer, use
-`FARHELM_AGENT_INSTRUCTIONS` instead: `on` (the default, and what unset or empty means) or `off`, read once when the
-supervisor starts, same as above. Anything else warns, names what you wrote, and behaves as if it were unset — a switch
-whose off position removes a feature must not be flipped by a typo.
+Turning injection off also silences the instructions pointer, and the request to notify when blocked, for those
+launches, because every kind delivers them through the same integration that reports identity. To keep identity capture
+and drop only the pointer and that request, use `FARHELM_AGENT_INSTRUCTIONS` instead: `on` (the default, and what unset
+or empty means) or `off`, read once when the supervisor starts, same as above. Anything else warns, names what you
+wrote, and behaves as if it were unset — a switch whose off position removes a feature must not be flipped by a typo.
 
 Turning `FARHELM_AGENT_HOOKS` off prevents new conversations from being saved for a restart by Claude, Codex, Muse,
 Goose, Pi, and OMP. A session with no saved conversation cannot be restarted. Turning the switch off does not erase a

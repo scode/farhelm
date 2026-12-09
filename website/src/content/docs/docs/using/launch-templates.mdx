@@ -87,7 +87,8 @@ command. With **Don't switch**, it is judged as an agent launch.
 
 Choices the template leaves out use the defaults of **+** (New session), including the open session's destination and
 the [directory it starts in](/docs/using/start-a-session/#choose-where-it-runs), except that an open sandbox or container
-session does not make the quick launch start a new one like it. A template can start a fresh
+session does not make the quick launch start a new one like it: without a host from the template, it starts on the
+machine you are using. A template can start a fresh
 [managed checkout](/docs/using/start-a-session/#start-from-a-managed-checkout) this way too: marking it means you choose
 to create its new directory without first seeing the path. If Farhelm asks about YOLO or the launch
 [fails](/docs/using/start-a-session/#when-a-launch-fails), the session launcher opens with that setup and the question
