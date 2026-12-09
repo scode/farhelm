@@ -4,4 +4,4 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [in-flight f29d89] `remove-oauth-credential-shipping.md` — Remove OAuth / subscription credential shipping, add schema 107 migration, and record TOS human-in-the-loop spec rule
 - [complete] `fix-antigravity-effort-flag.md` — Update Antigravity Gemini model catalog, drift profile, and bare `--effort` caveat
-- [in-flight 64e08d] `drift-codex-no-daemon-isolation.md` — Isolate Codex `--no-daemon` in `base/codex` drift check against a private shared daemon
+- [complete] `drift-codex-no-daemon-isolation.md` — Isolate Codex `--no-daemon` in `base/codex` drift check against a private shared daemon
