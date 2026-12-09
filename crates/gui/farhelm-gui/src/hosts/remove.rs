@@ -19,12 +19,12 @@
 //!   and the permanent answer keep the question up while it runs ([`prompt::ask_fallible`]), every answer drawn busy,
 //!   as the old dialog stayed up through its request. A success needs nothing here: the pushed host list drops the row
 //!   before the helm's reply arrives, the question closes with its subject, and focus recovers as from any control that
-//!   goes (R-S0XCJ). A refusal stays inside the question: "Farhelm refused this action:" and the
-//!   helm's words under the body, in the prompt's amber, with focus moved to Cancel while it is still on the answer
-//!   pressed, as the old dialog's refusal did after every one (the parity file's deviation), and Remove pressed again
-//!   retries. The question shows it, so it is dropped from the store's record under the host's
-//!   key, and the row neither shows it again nor opens for it. A removal without asking has no question, so its refusal
-//!   is the store's record, which the Hosts panel shows under the host's row, opening it.
+//!   goes (R-S0XCJ). A refusal stays inside the question: "Farhelm refused this action:" and the helm's words under the
+//!   body, in the prompt's amber, with focus moved to Cancel unless the user has moved on since pressing the answer
+//!   (R-HJR7J), where the old dialog's refusal moved it after every one (the parity file's deviation), and Remove
+//!   pressed again retries. The question shows it, so it is dropped from the store's record under the host's key, and
+//!   the row neither shows it again nor opens for it. A removal without asking has no question, so its refusal is the
+//!   store's record, which the Hosts panel shows under the host's row, opening it.
 //! - **Not started.** A Remove refused before anything is sent says why, naming the host: the host's key already has
 //!   work in flight (the store's refusal, "Not started:" and the store's shared reason), or a session launch is in
 //!   flight ([`super::launch_in_flight`], shared with Add host, setup and Re-run). An answer on the question says it

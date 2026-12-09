@@ -2248,18 +2248,19 @@ fn ask_removal(
 /// stray press or an Escape while the removal was in flight would leave a refusal with nowhere to show, and one that
 /// let Escape through and then reopened would not be the question the user answered. After a refusal the old dialog
 /// sent focus to its Cancel, "so the refusal can be dismissed with Enter or Escape": with focus left on Remove, an
-/// Enter meant to dismiss would send the removal again. And one that stayed up after its removal succeeded would ask
-/// about a removal already done.
+/// Enter meant to dismiss would send the removal again. That move applies only while the user has not moved on since
+/// the answer (R-HJR7J); a user who pressed a key or clicked meanwhile keeps focus where it is, as this test's first
+/// refusal shows. And one that stayed up after its removal succeeded would ask about a removal already done.
 ///
 /// Specified, once for each way it ends (Enter, Escape, a dismissal through the layer manager (`layers::dismiss`, which
 /// any Close control routes through), and a retry that succeeds): Enter on the confirming answer runs its action once
 /// and leaves the question open, focus on that answer. While its attempt is in flight, a press on the veil, a press on
 /// the question's empty space, Escape and a dismissal run nothing and leave it open, focus still on the answer. When
-/// the attempt fails, the question stays open with the reason painted inside it (a host value in it escaped), and focus
-/// moves to Cancel. Tab back to the confirming answer and Enter retries, running the action again and clearing the
-/// reason. A retry that succeeds closes the question and returns focus to the opener; one that fails again leaves it
-/// open with focus on Cancel, and Enter, Escape or the dismissal then closes it, returning focus to the opener. Nothing
-/// else runs.
+/// the attempt fails, the question stays open with the reason painted inside it (a host value in it escaped), and,
+/// since those presses moved the user on, focus stays on the confirming answer. Enter there retries, running the
+/// action again and clearing the reason. A retry that succeeds closes the question and returns focus to the opener;
+/// one that fails again, with nothing pressed meanwhile, leaves it open with focus moved to Cancel, and Enter, Escape
+/// or the dismissal then closes it, returning focus to the opener. Nothing else runs.
 #[gpui::test]
 fn a_failing_confirming_answer_keeps_a_centered_question_up_with_the_reason(
     cx: &mut TestAppContext,
@@ -2322,15 +2323,14 @@ fn a_failing_confirming_answer_keeps_a_centered_question_up_with_the_reason(
                 .host(&host)
         };
         settle_attempt(cx, &attempts, Some(refusal()));
-        open_on(cx, "failed", "prompt-cancel");
+        // The presses above were input after the answer's own press: the user moved on, so the refusal leaves focus
+        // on the re-armed answer rather than moving it to Cancel (R-53Q3V).
+        open_on(cx, "failed after the user moved on", "prompt-confirm");
         assert!(
             reason_painted(cx),
             "{ending}: the reason is painted inside the question, its host value escaped; painted: {:?}",
             painted_in_question(cx)
         );
-        // Past the extra answer, back to the confirming one.
-        keys(cx, "tab tab");
-        open_on(cx, "the premise of the retry", "prompt-confirm");
         keys(cx, "enter");
         assert_eq!(*ran.borrow(), twice, "{ending}: Enter on it retried");
         open_on(cx, "retrying", "prompt-confirm");
@@ -2434,38 +2434,60 @@ fn focus_after_refusal(
     landed
 }
 
-/// Why this matters: R-V4P1S: a result that arrives after the user moved on must not move focus.
-/// A refusal of a centered question's attempt sends focus to Cancel (the old remove dialog's rule, so Enter does not
-/// send the refused action again), but a user who tabbed or clicked to another control while the helm took its time
-/// must keep their place. A press that acts on the question alone (its veil, its empty space, which keeps focus on the
-/// busy answer, an Escape it holds) leaves focus on the answer the refusal re-arms, so the move must still happen then,
-/// and must not after the user also moved focus first.
+/// Why this matters: a refusal is a result that arrives later, and R-8E0C9's moved-on test governs it like any other
+/// (R-HJR7J): it sends focus to Cancel (the old remove dialog's rule, so Enter does not send the refused action
+/// again) only for a user who has done nothing since pressing the answer. Any key press or click inside Farhelm in the
+/// meantime counts, including those the busy question takes itself (R-53Q3V): the maintainer chose this general rule
+/// on 2026-12-08 over judging by where focus happens to be when the refusal arrives, which took focus from a user who
+/// pressed the veil, the empty space or Escape, or who moved away and came back.
 ///
 /// Specified, under the Linux click rule: on the host remove confirmation's shape, Enter on the confirming answer
-/// starts an attempt, focus on it. With nothing pressed, or after a press on the veil, a press on the empty space or
-/// Escape (each leaving focus on the confirming answer), the refusal moves focus to Cancel. After Shift-Tab to the
-/// extra answer, a click on it, or Shift-Tab followed by a press on the veil or by Escape (each leaving focus on the
-/// extra answer), the refusal leaves focus on the extra answer.
+/// starts an attempt, focus on it. With nothing pressed, or only a lone modifier (which R-8E0C9 does not count as
+/// moving on), the refusal moves focus to Cancel. After a press on the veil, a press on the empty space or Escape (each
+/// leaving focus on the confirming answer), and after Shift-Tab and then Tab back to it, the refusal leaves focus on
+/// the confirming answer. After Shift-Tab to the extra answer, a click on it,
+/// or Shift-Tab followed by a press on the veil or by Escape (each leaving focus on the extra answer), the refusal
+/// leaves focus on the extra answer.
 #[gpui::test]
-fn a_refusal_moves_focus_to_cancel_only_while_focus_stayed_on_the_answer(cx: &mut TestAppContext) {
+fn a_refusal_moves_focus_to_cancel_only_while_the_user_has_not_moved_on(cx: &mut TestAppContext) {
     let (cx, _row) = open_row(cx);
     let shift_tab: Press = |cx| keys(cx, "shift-tab");
+    let tab: Press = |cx| keys(cx, "tab");
     let escape: Press = |cx| keys(cx, "escape");
     let click_extra: Press = |cx| click(cx, "prompt-alternative-0");
     let (on_confirm, on_extra) = ("prompt-confirm", "prompt-alternative-0");
-    let cases: [RefusalCase; 8] = [
+    // A modifier pressed and released alone arrives as modifier changes with no key-down.
+    let lone_shift: Press = |cx| {
+        let shift = gpui::Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        cx.simulate_modifiers_change(shift);
+        cx.simulate_modifiers_change(gpui::Modifiers::none());
+    };
+    let cases: [RefusalCase; 10] = [
         ("nothing pressed", vec![], "prompt-cancel"),
+        (
+            "a lone modifier",
+            vec![(lone_shift, on_confirm)],
+            "prompt-cancel",
+        ),
         (
             "a press on the veil",
             vec![(press_veil, on_confirm)],
-            "prompt-cancel",
+            on_confirm,
         ),
         (
             "a press on the empty space",
             vec![(press_empty_space, on_confirm)],
-            "prompt-cancel",
+            on_confirm,
         ),
-        ("Escape", vec![(escape, on_confirm)], "prompt-cancel"),
+        ("Escape", vec![(escape, on_confirm)], on_confirm),
+        (
+            "Shift-Tab, then Tab back",
+            vec![(shift_tab, on_extra), (tab, on_confirm)],
+            on_confirm,
+        ),
         ("Shift-Tab", vec![(shift_tab, on_extra)], on_extra),
         (
             "a click on the extra answer",
@@ -2493,14 +2515,17 @@ fn a_refusal_moves_focus_to_cancel_only_while_focus_stayed_on_the_answer(cx: &mu
 }
 
 /// Why this matters: under the macOS click rule a click focuses no control, so a click on another answer during the
-/// attempt leaves focus on the answer pressed, which the refusal re-arms; moving focus to Cancel is then what keeps
-/// Enter from sending the refused action again (R-VMEW7, R-HJR7J).
+/// attempt leaves focus on the answer pressed. It is still a click inside Farhelm, and R-53Q3V counts it as moving on:
+/// the refusal must not move focus, which a test judging by focus alone could not tell from a user who pressed
+/// nothing.
 ///
 /// Specified, under the macOS click rule: on the host remove confirmation's shape, Enter on the confirming answer
-/// starts an attempt; a click on the extra answer leaves focus on the confirming answer; the refusal moves focus to
-/// Cancel.
+/// starts an attempt; a click on the extra answer leaves focus on the confirming answer; the refusal leaves focus
+/// there.
 #[gpui::test]
-fn under_the_macos_click_rule_a_click_elsewhere_keeps_the_move_to_cancel(cx: &mut TestAppContext) {
+fn under_the_macos_click_rule_a_click_that_focuses_nothing_counts_as_moving_on(
+    cx: &mut TestAppContext,
+) {
     let (cx, _row) = open_row(cx);
     cx.update(|_, cx| focus::set_click_focuses_controls(false, cx));
     let click_extra: Press = |cx| click(cx, "prompt-alternative-0");
@@ -2511,7 +2536,7 @@ fn under_the_macos_click_rule_a_click_elsewhere_keeps_the_move_to_cancel(cx: &mu
             &[(click_extra, "prompt-confirm")]
         )
         .as_deref(),
-        Some("prompt-cancel")
+        Some("prompt-confirm")
     );
 }
 

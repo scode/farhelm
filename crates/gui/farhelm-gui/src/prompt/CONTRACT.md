@@ -87,9 +87,9 @@ never on what is current when the answer arrives.
 - R-TRBNN: The host remove confirmation stays up through its request and shows the helm's refusal.
 - R-VMEW7: Focus stays on the pressed answer during the attempt; a retry is a fresh press.
 - R-HJR7J: After a refusal a centered question moves focus to Cancel, inside the question, unless the user has moved on
-  by the product's test: any key press or click inside Farhelm since the answer was pressed (known gap).
+  by the product's test: any key press or click inside Farhelm since the answer was pressed.
 - R-53Q3V: Presses on the question itself, and on macOS a click that focuses nothing, count as moving on before a
-  refusal, so the refusal leaves focus where it is (known gap).
+  refusal, so the refusal leaves focus where it is.
 - R-X70QV: Fallible answers exist only on inline questions and centered ones with the empty-click rule.
 - R-JGR7C: An inline question's owner stays open while an attempt is unsettled.
 - R-PT006: A centered question still closes when its subject goes or the connection to the helm resets, mid-attempt too.
@@ -388,12 +388,9 @@ stays inside the question. Moving on here is the product's test (R-8E0C9): any k
 the answer was pressed, auto-repeat, lone modifiers, scrolling and pointer movement aside. Presses on the question
 itself count too (R-53Q3V).
 
-Known gap: the code moves focus to Cancel whenever focus is still on the answer the attempt started from when the
-refusal arrives, so only a press that moved focus elsewhere counts (R-R42A3).
-`a_refusal_moves_focus_to_cancel_only_while_focus_stayed_on_the_answer` pins that behavior and changes with the fix.
-
 enforced_by:
-test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_refusal_moves_focus_to_cancel_only_while_focus_stayed_on_the_answer
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_refusal_moves_focus_to_cancel_only_while_the_user_has_not_moved_on,
+test:crates/gui/farhelm-gui/src/hosts/remove/tests.rs::a_refusal_after_the_user_moved_on_leaves_focus_where_they_put_it
 
 ### R-53Q3V: Presses on the question count as moving on
 
@@ -402,12 +399,9 @@ and leaves focus on the answer pressed, which the refusal re-arms; under the mac
 during the attempt also leaves focus on the answer pressed. Each of these counts as moving on (R-8E0C9), so the refusal
 does not move focus to Cancel and focus stays on the re-armed answer.
 
-Known gap: the code still moves focus to Cancel after these presses (R-R42A3).
-`under_the_macos_click_rule_a_click_elsewhere_keeps_the_move_to_cancel`, and the veil, empty-space and Escape cases of
-`a_refusal_moves_focus_to_cancel_only_while_focus_stayed_on_the_answer`, pin that behavior and change with the fix.
-
 enforced_by:
-test:crates/gui/farhelm-gui/src/prompt_tests.rs::under_the_macos_click_rule_a_click_elsewhere_keeps_the_move_to_cancel
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::under_the_macos_click_rule_a_click_that_focuses_nothing_counts_as_moving_on,
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_refusal_moves_focus_to_cancel_only_while_the_user_has_not_moved_on
 
 ### R-X70QV: Where fallible answers may be
 
