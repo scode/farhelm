@@ -88,9 +88,13 @@ use subtle::ConstantTimeEq;
 /// step in `apply_schema`: version 2 (PLAN_M3.md item 2 — the durable
 /// last-known outcome and the boot id) is the first real migration this
 /// database has ever had, and the template every later one follows.
-/// Public because the supervisor's hello reports it and the helm's Update
-/// refuses a host whose reported schema is above this build's.
-pub const SCHEMA_VERSION: i64 = 40;
+///
+/// The number itself is [`farhelm_proto::SUPERVISOR_SCHEMA_VERSION`], so a
+/// bump edits the proto crate together with the migration step here. It
+/// lives there because the supervisor's hello reports it and the helm's
+/// Update refuses a host whose reported schema is above this build's, and the
+/// helm reads it without linking the supervisor (R-8F135).
+pub(crate) use farhelm_proto::SUPERVISOR_SCHEMA_VERSION as SCHEMA_VERSION;
 
 /// The supervisor remembers its owner even with no live helm connection.
 pub(crate) struct StoredHelmOwner {

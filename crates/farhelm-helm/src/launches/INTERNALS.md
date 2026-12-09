@@ -307,6 +307,7 @@ enforced_by: test:crates/farhelm-helm/src/launches.rs::workspace_trust_compiles_
 ### R-72T7N: Antigravity options stay before `--`
 
 enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::helm_shaped_launches_get_the_restart_the_helm_composed_for,
 test:crates/farhelm-helm/src/launches.rs::antigravity_custom_delimiter_keeps_both_conversation_selectors_in_options
 
 ### R-B6R2W: Editing a stored trust choice
@@ -335,7 +336,9 @@ Beyond R-HPYP7 (Cursor launches without conversation tracking or Resume): the st
 Generic integration kind, with no resume template or capture machinery, and has no separate effort flag. The UI keeps
 the Cursor harness in launch intent.
 
-enforced_by: test:crates/farhelm-helm/src/launches.rs::cursor_launches_preserve_intent_without_conversation_integration
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::helm_shaped_launches_get_the_restart_the_helm_composed_for,
+test:crates/farhelm-helm/src/launches.rs::cursor_launches_preserve_intent_without_conversation_integration
 
 ### R-KAHKF: Bash and Zsh
 
@@ -390,14 +393,17 @@ review
 
 Such launches derive the Muse kind from their saved harness and gain hooks at their next start.
 
-enforced_by: test:crates/farhelm-helm/src/launches.rs::older_muse_launches_keep_named_start_without_backfilling_resume
+enforced_by:
+test:crates/farhelm-supervisor/src/agent_kind/mod.rs::helm_shaped_launches_get_the_restart_the_helm_composed_for,
+test:crates/farhelm-helm/src/launches.rs::older_muse_launches_keep_named_start_without_backfilling_resume
 
 ### R-5JQT6: Validating and filling a named selector
 
 The named `conversation` is checked with the supervisor's existing ID and token checks, and the helm fills the existing
-ordinary resume templates through `fill_slots` (in `crates/farhelm-supervisor/src/agent_kind/mod.rs`).
+ordinary resume templates through `fill_slots` (in `crates/farhelm-proto/src/session_launch.rs`).
 
-enforced_by: test:crates/farhelm-helm/src/launches.rs::named_start_refuses_flag_and_placeholder_inputs,
+enforced_by: test:crates/farhelm-proto/src/session_launch.rs::a_named_selector_fills_whole_conversation_slots_only,
+test:crates/farhelm-helm/src/launches.rs::named_start_refuses_flag_and_placeholder_inputs,
 test:crates/farhelm-helm/src/launches.rs::named_start_uses_resume_argv_without_storing_the_selector
 
 ### R-DV4XK: Muse named starts

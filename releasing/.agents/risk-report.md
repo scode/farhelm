@@ -40,9 +40,12 @@ previous published release when that is a different one. Report the numbers eith
 for rev in vPREV BASE; do
   git show "$rev:crates/farhelm-helm/src/store.rs" | grep 'const SCHEMA_VERSION'
   git show "$rev:crates/farhelm-supervisor/src/store.rs" | grep 'const SCHEMA_VERSION'
-  git show "$rev:crates/farhelm-proto/src/lib.rs" | grep 'PROTOCOL_VERSION: u32'
+  git show "$rev:crates/farhelm-proto/src/lib.rs" | grep -E 'PROTOCOL_VERSION: u32|SUPERVISOR_SCHEMA_VERSION: i64'
 done
 ```
+
+The supervisor's number moved from its `store.rs` to `SUPERVISOR_SCHEMA_VERSION` in `crates/farhelm-proto/src/lib.rs`,
+so the helm can read it without linking the supervisor; a revision prints it from whichever of the two files holds it.
 
 The two schema versions are what actually block a downgrade. The helm and the supervisor each migrate their database
 forward when they open it, and each refuses to open a database whose version is newer than its own ("refusing to open it

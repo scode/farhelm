@@ -3895,7 +3895,7 @@ mod tests {
         let backend = FakeBackend::absent(root.path().to_path_buf());
         let service = service(&harness, backend.clone(), root.path());
         *service.helm_build_override.lock().unwrap() = Some("1.0.0".to_string());
-        let ours = farhelm_supervisor::store::SCHEMA_VERSION;
+        let ours = farhelm_proto::SUPERVISOR_SCHEMA_VERSION;
         let observe = |skewed: bool, database_schema: Option<i64>| {
             let (dial_farhelm, dial_state_dir) =
                 (root.path().join("farhelm"), Some(root.path().join("state")));
