@@ -44,8 +44,6 @@ cover the Muse and Pi trust switches too.
 - R-THQ98: The remembered Codex login survives switching to Endpoint or None, so returning to the same login does not
   overwrite Codex's refreshed file.
 - R-EPPK8: Switching away from Codex Subscription leaves auth.json on the host; signing out in Codex removes it.
-- R-FWND6: The Codex login editor explains that copies share a rotating refresh token (use one login per host),
-  recommends a proxy, and makes the user responsible for the provider's terms.
 
 **Workspace trust**
 
@@ -195,14 +193,6 @@ test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::codex_re
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::codex_none_cleans_legacy_endpoint_once_without_touching_auth,
 review
-
-### R-FWND6: The Codex login editor's warning
-
-When one copy of a login renews, the other copies cannot renew and need a fresh sign-in, so the editor says to use one
-login per host. It recommends a proxy or load balancer through an API endpoint for shared inference access and makes the
-user responsible for following the provider's terms of service.
-
-enforced_by: review
 
 ### R-83YSA: Codex, Muse and Pi trust switches
 

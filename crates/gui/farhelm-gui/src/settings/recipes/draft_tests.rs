@@ -187,80 +187,41 @@ fn named_endpoint_selection_survives_origin_changes_and_can_be_removed() {
     assert!(draft.to_save().unwrap().claude.is_none());
 }
 
-/// R-R7KJH: switching modes "keeps each mode's draft but saves only the selected choice". Missing subscription input is
-/// a local refusal, and reopening a saved login must not silently reactivate a hidden endpoint. Specified: Claude's
-/// endpoint opens in endpoint mode; subscription without a login is refused; with one, only the login is sent; None
-/// sends neither while both drafts stay; a recipe saved with a login reopens in subscription mode and saves it back.
+/// R-R7KJH: "switching between None and API endpoint retains the endpoint draft, but saving persists only the
+/// currently selected choice". Sending a hidden endpoint would point the agent somewhere the user switched away from;
+/// clearing the draft would lose what they typed. Specified: Claude's saved endpoint opens in endpoint mode and saves
+/// it; None sends no endpoint while the typed URL stays; switching back sends it again.
 #[test]
-fn claude_modes_keep_drafts_and_submit_only_the_selected_credentials() {
+fn claude_modes_keep_the_endpoint_draft_and_submit_only_the_selected_choice() {
     let mut draft = Draft::from_view(&saved_view());
     assert_eq!(draft.claude_mode, AgentMode::Endpoint);
-    draft.claude_mode = AgentMode::Subscription;
-    assert!(
-        draft
-            .to_save()
-            .err()
-            .unwrap()
-            .contains("choose a Claude login")
-    );
-    draft.claude_login_credential = "claude-work".into();
-    let save = draft.to_save().unwrap();
-    assert!(save.claude.is_none());
-    assert_eq!(save.claude_login_credential.as_deref(), Some("claude-work"));
+    assert!(draft.to_save().unwrap().claude.is_some());
     draft.claude_mode = AgentMode::None;
-    let save = draft.to_save().unwrap();
-    assert!(save.claude.is_none() && save.claude_login_credential.is_none());
+    assert!(draft.to_save().unwrap().claude.is_none());
     assert!(!draft.claude.base_url.is_empty());
-    assert_eq!(draft.claude_login_credential, "claude-work");
-    let mut view = saved_view();
-    view.claude = None;
-    view.claude_login_credential = Some("claude-work".into());
-    let reopened = Draft::from_view(&view);
-    assert_eq!(reopened.claude_mode, AgentMode::Subscription);
-    assert_eq!(
-        reopened.to_save().unwrap().claude_login_credential,
-        view.claude_login_credential
-    );
+    draft.claude_mode = AgentMode::Endpoint;
+    assert!(draft.to_save().unwrap().claude.is_some());
 }
 
-/// The same rule for Codex, whose empty mode-specific input must fail locally rather than silently save None.
-/// Specified: endpoint mode without a URL is refused; with one, only the endpoint is sent; subscription without a login
-/// is refused; with one, only the login; None sends neither while both drafts stay; a saved login reopens in
-/// subscription mode and saves back.
+/// The same rule for Codex, whose empty endpoint must fail locally rather than silently save None. Specified: endpoint
+/// mode without a URL is refused; with one, the endpoint is sent; None sends none while the draft stays; a recipe saved
+/// with a Codex endpoint reopens in API endpoint, and one saved without reopens in None.
 #[test]
-fn codex_modes_keep_drafts_and_submit_exclusive_selections() {
+fn codex_modes_keep_the_endpoint_draft_and_submit_only_the_selected_choice() {
     let mut draft = Draft::new_recipe();
     draft.codex_mode = AgentMode::Endpoint;
     assert!(draft.to_save().err().unwrap().contains("base URL"));
     draft.codex.base_url = "https://codex.example/v1".into();
     draft.codex.token_credential = "endpoint-work".into();
-    let save = draft.to_save().unwrap();
-    assert!(save.codex.is_some() && save.codex_login_credential.is_none());
-    draft.codex_mode = AgentMode::Subscription;
-    assert!(
-        draft
-            .to_save()
-            .err()
-            .unwrap()
-            .contains("choose a Codex login")
-    );
-    draft.codex_login_credential = "codex-work".into();
-    let save = draft.to_save().unwrap();
-    assert!(save.codex.is_none());
-    assert_eq!(save.codex_login_credential.as_deref(), Some("codex-work"));
+    assert!(draft.to_save().unwrap().codex.is_some());
     draft.codex_mode = AgentMode::None;
-    let save = draft.to_save().unwrap();
-    assert!(save.codex.is_none() && save.codex_login_credential.is_none());
+    assert!(draft.to_save().unwrap().codex.is_none());
     assert_eq!(draft.codex.base_url, "https://codex.example/v1");
-    assert_eq!(draft.codex_login_credential, "codex-work");
     let mut view = saved_view();
-    view.codex_login_credential = Some("codex-work".into());
-    let reopened = Draft::from_view(&view);
-    assert_eq!(reopened.codex_mode, AgentMode::Subscription);
-    assert_eq!(
-        reopened.to_save().unwrap().codex_login_credential,
-        view.codex_login_credential
-    );
+    assert!(view.codex.is_none(), "the fixture saves no Codex endpoint");
+    assert_eq!(Draft::from_view(&view).codex_mode, AgentMode::None);
+    view.codex = view.claude.clone();
+    assert_eq!(Draft::from_view(&view).codex_mode, AgentMode::Endpoint);
 }
 
 /// A new recipe may select and edit its container base; reopening support alone would leave the provider impossible to

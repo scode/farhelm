@@ -2,6 +2,14 @@
 
 Read before changing or removing a cited rule; nothing here is a current rule.
 
+## Credentials
+
+- 2026-12-08 (R-EDHH3): the Codex login file picker, which staged a chosen auth.json outside the text input, was removed
+  with agent subscription logins (Farhelm no longer stores or ships vendor OAuth or subscription credentials); source:
+  maintainer decision 2026-12-08, planning of remove-oauth-credential-shipping
+
+retired: R-EDHH3
+
 ## Leftover-sandbox list
 
 - 2026-11-15 (R-R2Y93): decided that a successful Tensorlake key Test reads nothing, whether the list was healthy or

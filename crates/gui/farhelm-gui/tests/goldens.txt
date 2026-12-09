@@ -384,8 +384,8 @@ linux/settings-containers--dark.png 302bed2b59cec3f0d98135ec12b64455db15c25e
 linux/settings-containers--light.png 53b853c53864c0571c138b980d393ab6edd9d560
 linux/settings-containers-question--dark.png 28df040f46911470b6c876bef7ca064505934b30
 linux/settings-containers-question--light.png 6fcd0713542235fd6161402149cb6d2303dad589
-linux/settings-credential-editor--dark.png 9f71491cd37427513b09ca21c22c2ebdaf0f631a
-linux/settings-credential-editor--light.png 8d095c73645b64661aaf0c8518bf2db8de779332
+linux/settings-credential-editor--dark.png 432877a831c818a326dbce965e4bed90f79c0bcd
+linux/settings-credential-editor--light.png 9f02af3f40b07006f0f054326d25c016c699dfee
 linux/settings-credentials--dark.png b4f092efa520c043ed8abcdedcac638545febbc5
 linux/settings-credentials--light.png eb3696ad173bf7f996e11abc6d1141569eaf0534
 linux/settings-credentials-key-conflict--dark.png 399b6d778ca677c21cbee2cd5aa0dd53d1d96558
@@ -430,10 +430,10 @@ linux/settings-recipe-editor-delete--dark.png 85e36e3ddf9778d2ce352c4b79fb6691f0
 linux/settings-recipe-editor-delete--light.png 38a4b40ee0682b4a73265a55d3ef939b18ad5d22
 linux/settings-recipe-editor-delete-anyway--dark.png fe7e5c79542bd0c92577ee4b9ba5f22d5f3facaf
 linux/settings-recipe-editor-delete-anyway--light.png 0d4e6c1ebc4cd44b7b89bb10562cd787a50a8637
-linux/settings-recipe-editor-end--dark.png d5ce256bf502c25d798f07b1d0c3c98b4048b0b9
-linux/settings-recipe-editor-end--light.png be2cc25b6e29ba7872ca56d592140d624062c876
-linux/settings-recipe-editor-middle--dark.png 778a4a5da4c55948a4cb78645d6e31f3f6d7d8ff
-linux/settings-recipe-editor-middle--light.png 67a2fa0f780a47cb08e5c2dddbe67b77d55790a0
+linux/settings-recipe-editor-end--dark.png c760303f48b41995e12e9a793b001e4b653c3883
+linux/settings-recipe-editor-end--light.png d2b8ad7d561369a4bfb6f9e9cc83dad980003d64
+linux/settings-recipe-editor-middle--dark.png 43a2b5704b5ac6384c6cba8714df5826a51acd83
+linux/settings-recipe-editor-middle--light.png f2915a5df7735401785df748d3925054e1d8ff9a
 linux/settings-recipes--dark.png acd7b6de9c1d4d6e295a30a42df3f8aa5e042df7
 linux/settings-recipes--light.png ff8d2a0633e2c9a1caf7d4726f974839f131a42e
 linux/settings-recipes-places--dark.png a597b9e7e0d5b5c31617cadcac77118da9306b6d

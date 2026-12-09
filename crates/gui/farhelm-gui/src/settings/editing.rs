@@ -17,7 +17,7 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use farhelm_proto::{credentials::CredentialKind, custom_agents::CustomAgent};
+use farhelm_proto::custom_agents::CustomAgent;
 use gpui::{
     App, Context, Div, Entity, EntityId, FocusHandle, ParentElement as _, Styled as _, Window, div,
     px,
@@ -200,7 +200,7 @@ enum EditVersion {
     Checkout((u64, u64)),
     Key((FocusHandle, u64)),
     Recipe(Box<recipes::draft::Draft>),
-    Credential((FocusHandle, u64, bool, String, CredentialKind)),
+    Credential((u64, String)),
     CustomAgent((CustomAgent, bool, bool)),
 }
 

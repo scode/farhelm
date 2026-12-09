@@ -16,7 +16,7 @@ sessions-restart part (R-KFY26, R-8DKG3). Muse shares Claude's positional attrib
 
 - R-7GQP7: Claude Code authenticates directly with a consumer subscription, unmodified.
 - R-BEPWX: On each host made from a recipe, Farhelm adds Claude Code's missing first-run setting to the default
-  ~/.claude.json once, in all three credential modes; existing choices win; R-AHMF8 allows this edit.
+  ~/.claude.json once, in both credential modes (None and API endpoint); existing choices win; R-AHMF8 allows this edit.
 - R-DJAXT: For disposable session hosts, setup also seeds the missing home-directory workspace trust entry for Claude;
   R-AHMF8 allows this edit.
 - R-3TB7V: On upgrade, Farhelm removes the three legacy keys from ~/.claude/settings.json once, and only when a previous
@@ -81,8 +81,8 @@ enforced_by: review
 
 ### R-BEPWX: Claude's first-run setting on recipe hosts
 
-The three credential modes are None, API endpoint and Subscription. Only the default config file is touched: a recipe
-that selects a different Claude config file can provide its own first-run choices there.
+The two credential modes are None and API endpoint. Only the default config file is touched: a recipe that selects a
+different Claude config file can provide its own first-run choices there.
 
 Why: this lets Claude skip its introductory setup when it has credentials.
 

@@ -1,6 +1,6 @@
 //! Tests of the recipe editor's credential choices over the helm client's fake: the catalog's read as the editor opens
-//! and its Retry, the GitHub token and each agent's mode, endpoint and login pickers, a missing choice kept visible,
-//! and Save sending the names chosen.
+//! and its Retry, the GitHub token and each agent's mode and endpoint pickers, a missing choice kept visible, and Save
+//! sending the names chosen.
 //!
 //! The editor is opened as in its own tests (`super::recipe_editor_tests`), whose helpers these share. The pickers sit
 //! below the dialog's fold, so they are reached the way a keyboard user reaches them: Tab, which scrolls each into view,
@@ -17,7 +17,7 @@ use super::recipe_editor_tests::{
 };
 use super::recipe_tests::{entry, idle};
 use super::recipes::draft::AgentMode;
-use super::tests::{available, drawn, fill, label_of, reach, sent};
+use super::tests::{available, drawn, fill, label_of, reach};
 use crate::test_support::{click, frame, keys, settle};
 
 /// A catalog entry as `GET /api/credentials` lists it: `name` of `kind`, used by no recipe.
@@ -26,15 +26,12 @@ fn credential(name: &str, kind: &str) -> Value {
             "revision": 1, "used_by": [] })
 }
 
-/// A catalog with one credential of every kind, and a second Claude login, so each picker's options show which kinds
-/// it offers.
+/// A catalog with a GitHub token and two endpoint tokens, so each picker's options show which kind it offers.
 fn catalog() -> Value {
     json!([
         credential("ci-token", "github_token"),
         credential("work-endpoint", "endpoint_token"),
-        credential("claude-work", "claude_login"),
-        credential("claude-home", "claude_login"),
-        credential("codex-work", "codex_login"),
+        credential("home-endpoint", "endpoint_token"),
     ])
 }
 
@@ -77,12 +74,11 @@ fn recipe(body: &Value) -> &Value {
     body.get("recipe").unwrap_or(body)
 }
 
-/// R-CZ971: "Recipes select API endpoint tokens, GitHub tokens and Claude or Codex subscription logins by name", and
-/// R-4GJDX: "Subscription requires a named login for that agent", so each picker must offer exactly its kind; the old
-/// spec checked the options ("None", then the names) and that a login picker admits only its own agent's logins.
-/// Specified: with the catalog read, the GitHub picker offers None and `ci-token`; choosing it, Claude's API endpoint
-/// with a base URL and `work-endpoint`, and Codex's Subscription, whose login picker offers None and `codex-work` only,
-/// then Save sends those names in the recipe, each agent's other mode empty.
+/// R-CZ971: recipes select API endpoint tokens and GitHub tokens by name, so each picker must offer exactly its kind;
+/// the old spec checked the options ("None", then the names). Specified: with the catalog read, the GitHub picker
+/// offers None and `ci-token`; choosing it, Claude's API endpoint with a base URL and `work-endpoint`, and Codex's API
+/// endpoint with a base URL and `home-endpoint`, whose token picker offers None and both endpoint tokens only, then Save
+/// sends those names in the recipe.
 #[gpui::test]
 fn each_picker_offers_its_kind_and_save_sends_the_names_chosen(cx: &mut TestAppContext) {
     let (mut helm, cx) = show(cx, Vec::new());
@@ -105,27 +101,22 @@ fn each_picker_offers_its_kind_and_save_sends_the_names_chosen(cx: &mut TestAppC
     );
     type_into(cx, "recipe-claude-url", "http://127.0.0.1:8080");
     open_list(cx, "recipe-claude-token");
-    assert_eq!(
-        options(cx),
-        [
-            "recipe-claude-token-option-",
-            "recipe-claude-token-option-work-endpoint"
-        ]
-    );
     click(cx, "recipe-claude-token-option-work-endpoint");
 
     reach(cx, "recipe-codex-mode-None");
-    keys(cx, "right right");
-    open_list(cx, "recipe-codex-login");
+    keys(cx, "right");
+    type_into(cx, "recipe-codex-url", "http://127.0.0.1:8081");
+    open_list(cx, "recipe-codex-token");
     assert_eq!(
         options(cx),
         [
-            "recipe-codex-login-option-",
-            "recipe-codex-login-option-codex-work"
+            "recipe-codex-token-option-",
+            "recipe-codex-token-option-work-endpoint",
+            "recipe-codex-token-option-home-endpoint"
         ],
-        "Codex's logins only"
+        "None, then the endpoint tokens only"
     );
-    click(cx, "recipe-codex-login-option-codex-work");
+    click(cx, "recipe-codex-token-option-home-endpoint");
 
     let body = save(&mut helm, cx);
     let recipe = recipe(&body);
@@ -134,55 +125,46 @@ fn each_picker_offers_its_kind_and_save_sends_the_names_chosen(cx: &mut TestAppC
         recipe["claude"],
         json!({ "base_url": "http://127.0.0.1:8080", "token_credential": "work-endpoint" })
     );
-    assert_eq!(recipe["claude_login_credential"], Value::Null);
-    assert_eq!(recipe["codex"], Value::Null);
-    assert_eq!(recipe["codex_login_credential"], json!("codex-work"));
+    assert_eq!(
+        recipe["codex"],
+        json!({ "base_url": "http://127.0.0.1:8081", "token_credential": "home-endpoint" })
+    );
 }
 
-/// R-R7KJH: switching modes "keeps each mode's draft but saves only the selected choice", so a user who looks at
-/// another mode and comes back finds what they typed; Subscription without a login is refused before anything is sent;
-/// and "Subscription requires a named login for that agent", which the old spec checked for Claude as for Codex.
-/// Specified: Edit on a recipe whose Claude endpoint names a token; Subscription hides the endpoint's fields and shows
-/// the login picker, which offers None and both Claude logins and nothing else; Save then sends nothing and says to
-/// choose a Claude login; back on API endpoint the base URL and the token are as loaded, and the draft holds both
-/// modes' fields throughout.
+/// R-R7KJH: "switching between None and API endpoint retains the endpoint draft, but saving persists only the currently
+/// selected choice", so a user who looks at None and comes back finds what they typed, and None never sends a hidden
+/// endpoint. Specified: Edit on a recipe whose Claude endpoint names a token; None hides the endpoint's fields while the
+/// draft still holds the base URL; back on API endpoint the fields show the token as loaded; None again, and Save sends
+/// no Claude endpoint.
 #[gpui::test]
-fn switching_an_agents_mode_keeps_each_modes_draft(cx: &mut TestAppContext) {
+fn switching_an_agents_mode_keeps_the_endpoint_draft(cx: &mut TestAppContext) {
     let (mut helm, cx) = show(cx, vec![with_credentials("rust-dev")]);
     open_editor_with(&mut helm, cx, "recipe-edit-rust-dev", catalog());
     assert_eq!(draft(cx).claude_mode, AgentMode::Endpoint, "the premise");
 
     reach(cx, "recipe-claude-mode-API endpoint");
-    keys(cx, "right");
+    keys(cx, "left");
     assert!(!drawn(cx, "recipe-claude-endpoint"));
-    open_list(cx, "recipe-claude-login");
-    assert_eq!(
-        options(cx),
-        [
-            "recipe-claude-login-option-",
-            "recipe-claude-login-option-claude-work",
-            "recipe-claude-login-option-claude-home"
-        ],
-        "Claude's logins only"
-    );
-    keys(cx, "escape");
-    assert!(options(cx).is_empty(), "Escape closed the list");
-    click(cx, "recipe-save");
-    assert_eq!(sent(&mut helm), [], "a local refusal sends nothing");
-    assert_eq!(
-        label_of(cx, "recipe-editor-error").as_deref(),
-        Some("Choose a Claude login in Subscription mode")
-    );
+    assert_eq!(draft(cx).claude_mode, AgentMode::None);
     assert_eq!(draft(cx).claude.base_url, "http://127.0.0.1:8080", "kept");
 
-    reach(cx, "recipe-claude-mode-Subscription");
-    keys(cx, "left");
+    reach(cx, "recipe-claude-mode-None");
+    keys(cx, "right");
     assert!(drawn(cx, "recipe-claude-endpoint"));
     assert_eq!(
         shown(cx, "recipe-claude-token").as_deref(),
         Some("work-endpoint")
     );
     assert_eq!(draft(cx).claude.token_credential, "work-endpoint");
+
+    reach(cx, "recipe-claude-mode-API endpoint");
+    keys(cx, "left");
+    let body = save(&mut helm, cx);
+    assert_eq!(
+        recipe(&body)["claude"],
+        Value::Null,
+        "None sends no endpoint"
+    );
 }
 
 /// R-CNNSD: "An unavailable draft choice stays visible until the user chooses another or None; it cannot be saved as a

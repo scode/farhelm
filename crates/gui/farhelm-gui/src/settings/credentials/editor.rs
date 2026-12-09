@@ -1,76 +1,34 @@
-//! One credential's editor, drawn in place of the Credentials overview: Back, the agent choice for a new agent login,
-//! Name, the write-only secret, the agent's help, the recipe-use line, the storage warning, and Delete, Cancel and
-//! Save.
+//! One credential's editor, drawn in place of the Credentials overview: Back, Name, the write-only token, the
+//! recipe-use line, the storage warning, and Delete, Cancel and Save.
 //!
 //! Ported from the old app's `CredentialEditor` (`credentials_settings.rs` at reference commit `24bc0580`), with its
-//! words; the rules are in the parent module's docs ([`super`]).
+//! words; the rules are in the parent module's docs ([`super`]). The old editor's agent login choice, its `auth.json`
+//! box and its file picker are gone with agent subscription logins.
 //!
-//! The answers and operation outcomes sit in Settings' pinned footer, even when a long login fills the page.
+//! The answers and operation outcomes sit in Settings' pinned footer.
 
 use farhelm_helm_client::Method;
-use farhelm_proto::credentials::{Credential, CredentialKind, check_secret};
+use farhelm_proto::credentials::{Credential, CredentialKind};
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, FontWeight, InteractiveElement as _,
-    IntoElement, ParentElement as _, PathPromptOptions, Render, Role,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, WeakEntity, Window, div, px,
+    IntoElement, ParentElement as _, Render, Role, StatefulInteractiveElement as _, Styled as _,
+    Subscription, WeakEntity, Window, div, px,
 };
 
 use super::super::choices;
 use super::{
-    Credentials, Group, delivery_failures, malformed, read_login, save_command, storage_warning,
-    usage,
+    Credentials, Group, delivery_failures, malformed, save_command, storage_warning, usage,
 };
-use crate::components::{
-    Button, HoverHelp, RadioGroup, RadioOption, TextInput, TextInputEvent, TextInputState, Tier,
-};
+use crate::components::{Button, HoverHelp, TextInput, TextInputEvent, TextInputState, Tier};
 use crate::drafts::DraftInput;
-use crate::focus::{self, Mark};
-use crate::host_text::{self, HostText};
+use crate::focus::Mark;
+use crate::host_text::HostText;
 use crate::operations::{NotStarted, OpKey, Outcome};
 use crate::session;
 use crate::theme;
 
 /// `.credential-editor`'s gap between its parts.
 const EDITOR_GAP: f32 = 12.;
-/// The Codex login box's starting rows, the old `<textarea rows="8">`.
-const LOGIN_ROWS: usize = 8;
-
-/// The agents an agent login can be for, in the old segments' order.
-const AGENTS: [(CredentialKind, farhelm_proto::LaunchHarness); 2] = [
-    (
-        CredentialKind::ClaudeLogin,
-        farhelm_proto::LaunchHarness::Claude,
-    ),
-    (
-        CredentialKind::CodexLogin,
-        farhelm_proto::LaunchHarness::Codex,
-    ),
-];
-
-/// A Codex login selected from disk. The editor paints only the basename and whether the login passes the helm's
-/// shape check. Save uses the same bytes that were checked, even if the file changes on disk.
-struct ChosenLogin {
-    filename: HostText,
-    contents: String,
-    validated: bool,
-}
-
-impl ChosenLogin {
-    /// Load once on the background executor. The shared check validates JSON shape without testing the account.
-    fn read(path: &std::path::Path) -> Result<Self, &'static str> {
-        let contents = read_login(path)?;
-        let filename = path
-            .file_name()
-            .ok_or("Could not read that login file.")?
-            .to_string_lossy();
-        let validated = check_secret(CredentialKind::CodexLogin, &contents).is_ok();
-        Ok(Self {
-            filename: HostText::from_host(filename.into_owned()),
-            contents,
-            validated,
-        })
-    }
-}
 
 /// One credential's editor (see the parent module's docs). A view of its own, dropped by Back, Cancel, a done save or
 /// delete, or the dialog closing. Back and Cancel are unavailable while a save or the Delete is out (R-32JTB:
@@ -85,24 +43,17 @@ pub(in crate::settings) struct Editor {
     /// The saved credential being replaced, or `None` for a new one.
     existing: Option<Credential>,
     name: TextInputState,
-    /// Text the user enters: a masked line for a token or a growing monospace box for a Codex paste.
+    /// The token the user enters, in a masked line.
     secret: DraftInput,
-    /// Replaces the paste box until Clear. The contents never enter a text field or its undo history.
-    chosen_login: Option<ChosenLogin>,
-    /// Why the last Save or Delete did not happen, or the last chosen file could not be read (the editor's own check or
-    /// the helm's refusal), with the secret as it stood then. Shown while the secret is unchanged ([`Editor::error`]),
-    /// so an edit of the secret drops it as the old editor's `oninput` did; an edit of the name drops it outright.
-    /// Replaced by the next Save, Delete or file choice.
+    /// Why the last Save or Delete did not happen (the editor's own check or the helm's refusal), with the secret as it
+    /// stood then. Shown while the secret is unchanged ([`Editor::error`]), so an edit of the secret drops it as the old
+    /// editor's `oninput` did; an edit of the name drops it outright. Replaced by the next Save or Delete.
     error: Option<(HostText, String)>,
     /// Whether the editor's Delete is out.
     deleting: bool,
-    /// The open file dialog and the read of the file chosen in it, for a Codex login; Choose file… is busy meanwhile.
-    /// Clear, an agent switch, Save and closing abandon the task. The paste box's edit revision fences the result, even
-    /// if the user returned to the original text.
-    choosing: Option<Task<()>>,
     /// The name field's edits, which drop the last error. The secret field has no such watch of the editor's own: a
     /// text field's state takes one subscription (`TextInputState::subscribe`), which the draft holds, and a second one
-    /// would never see an edit. The editor uses the draft's edit revision for file selection and its value for errors.
+    /// would never see an edit. The editor compares the draft's value for errors instead.
     _name_edits: Subscription,
 }
 
@@ -116,7 +67,7 @@ impl Editor {
     ) -> Self {
         let kind = existing
             .as_ref()
-            .map_or(group.words().new_kind, |credential| credential.kind);
+            .map_or(group.words().kind, |credential| credential.kind);
         let name = TextInputState::new(window, cx);
         if let Some(existing) = &existing {
             name.set_text(existing.name.clone(), window, cx);
@@ -133,47 +84,25 @@ impl Editor {
             parent,
             group,
             kind,
-            secret: Self::secret_input(kind, existing.is_some(), window, cx),
-            chosen_login: None,
+            secret: Self::secret_input(existing.is_some(), window, cx),
             existing,
             name,
             error: None,
             deleting: false,
-            choosing: None,
             _name_edits: name_edits,
         }
     }
 
-    /// An empty entry field with a placeholder that explains what a blank replacement means.
-    fn secret_input(
-        kind: CredentialKind,
-        replacing: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> DraftInput {
-        let (state, placeholder) = match kind {
-            CredentialKind::CodexLogin => (
-                TextInputState::new_growing(LOGIN_ROWS, window, cx),
-                if replacing {
-                    "Login saved; paste a new one to replace it"
-                } else {
-                    "Paste the contents of auth.json"
-                },
-            ),
-            CredentialKind::GithubToken
-            | CredentialKind::ClaudeLogin
-            | CredentialKind::EndpointToken => (
-                TextInputState::new_masked(window, cx),
-                if replacing {
-                    "Token saved; paste a new one to replace it"
-                } else {
-                    "Paste the token"
-                },
-            ),
+    /// An empty masked entry field with a placeholder that explains what a blank replacement means.
+    fn secret_input(replacing: bool, window: &mut Window, cx: &mut Context<Self>) -> DraftInput {
+        let state = TextInputState::new_masked(window, cx);
+        let placeholder = if replacing {
+            "Token saved; paste a new one to replace it"
+        } else {
+            "Paste the token"
         };
         state.set_placeholder(placeholder, window, cx);
-        // Enter saves nothing: the old editor's fields sat in no form, so Enter in its token field did nothing (and the
-        // Codex box takes Enter as a line break).
+        // Enter saves nothing: the old editor's fields sat in no form, so Enter in its token field did nothing.
         DraftInput::new(
             "",
             state,
@@ -184,12 +113,9 @@ impl Editor {
         )
     }
 
-    /// Save and its error line both use the active source of the draft, including when the paste box is hidden.
+    /// The token as typed, which Save sends and the error line compares against.
     fn secret_value(&self) -> &str {
-        match &self.chosen_login {
-            Some(login) => &login.contents,
-            None => self.secret.draft().value(),
-        }
+        self.secret.draft().value()
     }
 
     /// Record `words` as why the last action did not happen, against the secret as it stands now.
@@ -228,8 +154,7 @@ impl Editor {
         self.existing.is_some()
     }
 
-    /// Whether Save, Delete, Back, Cancel, the agent choice and Choose file take no press: while a save or the Delete is
-    /// out.
+    /// Whether Save, Delete, Back and Cancel take no press: while a save or the Delete is out.
     fn busy(&self) -> bool {
         self.secret.draft().is_saving() || self.deleting
     }
@@ -253,44 +178,21 @@ impl Editor {
         self.secret.input().clone()
     }
 
-    /// A new agent login switched agents: the secret starts again, empty, in the new agent's field.
-    fn choose_agent(&mut self, kind: CredentialKind, window: &mut Window, cx: &mut Context<Self>) {
-        if self.replacing() || self.busy() || kind == self.kind {
-            return;
-        }
-        self.kind = kind;
-        self.secret = Self::secret_input(kind, false, window, cx);
-        self.chosen_login = None;
-        self.choosing = None;
-        self.error = None;
-        cx.notify();
-    }
-
-    /// The stored secret is write-only. An existing credential's only edit is a replacement paste or selected file.
-    /// A new credential also has an editable name and agent choice.
+    /// The stored secret is write-only. An existing credential's only edit is a replacement paste; a new credential
+    /// also has an editable name.
     pub(in crate::settings) fn edit_state(&self, cx: &App) -> crate::settings::editing::EditState {
-        let dirty = !self.secret_value().is_empty()
-            || (!self.replacing()
-                && (!self.name(cx).is_empty() || self.kind != self.group.words().new_kind));
+        let dirty =
+            !self.secret_value().is_empty() || (!self.replacing() && !self.name(cx).is_empty());
         crate::settings::editing::EditState::of(
             self.secret.draft().is_saving(),
             !self.deleting && dirty,
         )
     }
 
-    /// File staging replaces the paste input, while clearing a file changes its source without replacing the input.
-    /// Compare both along with the destination and paste revision so no confirmation stores the secret bytes.
-    pub(in crate::settings) fn edit_revision(
-        &self,
-        cx: &App,
-    ) -> (FocusHandle, u64, bool, String, CredentialKind) {
-        (
-            self.secret.input().focus_handle(cx),
-            self.secret.edit_revision(),
-            self.chosen_login.is_some(),
-            self.name(cx),
-            self.kind,
-        )
+    /// The token's edit revision and the name it saves under, so a close question can tell a later edit apart
+    /// without holding the secret's bytes.
+    pub(in crate::settings) fn edit_revision(&self, cx: &App) -> (u64, String) {
+        (self.secret.edit_revision(), self.name(cx))
     }
 
     /// Save the named credential and report whether its own operation was admitted.
@@ -303,8 +205,6 @@ impl Editor {
         if self.busy() {
             return false;
         }
-        // Save fixes the draft being sent, including while the file picker is still waiting.
-        self.choosing = None;
         let secret = self.secret_value().to_owned();
         let name = self.name(cx);
         let kind = self.kind;
@@ -320,7 +220,6 @@ impl Editor {
             self,
             |editor| &mut editor.secret,
             &OpKey::credential(&name),
-            // Use the active value. The paste draft still owns the in-flight state for both sources.
             move |_| save_command(&saving, kind, replacing, &secret),
             window,
             cx,
@@ -410,73 +309,6 @@ impl Editor {
             Ok(()) => self.error = None,
             Err(not_started) => tracing::debug!(?not_started, "credential not saved"),
         }
-        cx.notify();
-    }
-
-    /// Choose file… stages a file without submitting it. A read failure leaves the active draft in place, and the
-    /// error is independent of the file's contents.
-    fn choose_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy() || self.choosing.is_some() {
-            return;
-        }
-        let chosen = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: None,
-        });
-        self.error = None;
-        let before = self.secret.edit_revision();
-        self.choosing = Some(cx.spawn_in(window, async move |editor, cx| {
-            // A cancelled or unavailable dialog leaves the active draft in place.
-            let path = match chosen.await {
-                Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                _ => None,
-            };
-            let read = match path {
-                Some(path) => Some(
-                    cx.background_executor()
-                        .spawn(async move { ChosenLogin::read(&path) })
-                        .await,
-                ),
-                None => None,
-            };
-            let _ = editor.update_in(cx, |editor, window, cx| {
-                // Choose file… is free again however the dialog ended.
-                editor.choosing = None;
-                let Some(read) = read else {
-                    cx.notify();
-                    return;
-                };
-                if editor.secret.edit_revision() != before {
-                    // Typed or pasted into while the file was chosen or read: the newer text wins.
-                    cx.notify();
-                    return;
-                }
-                match read {
-                    Ok(login) => {
-                        editor.secret =
-                            Self::secret_input(editor.kind, editor.replacing(), window, cx);
-                        editor.chosen_login = Some(login);
-                    }
-                    Err(problem) => editor.fail(HostText::from_host(problem)),
-                }
-                cx.notify();
-            });
-        }));
-        cx.notify();
-    }
-
-    /// Discard the selected file and restore the empty paste box, ready for keyboard input.
-    fn clear_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy() || self.chosen_login.take().is_none() {
-            return;
-        }
-        self.choosing = None;
-        self.error = None;
-        let mark = Mark::take(cx);
-        let target = self.secret.input().focus_handle(cx);
-        focus::focus_in_layer(&target, &mark, window, cx);
         cx.notify();
     }
 
@@ -605,21 +437,10 @@ impl Render for Editor {
         let weak = cx.weak_entity();
         let busy = self.busy();
         let replacing = self.replacing();
-        let codex = self.kind == CredentialKind::CodexLogin;
-        let label = match self.kind {
-            CredentialKind::GithubToken => "GitHub token",
-            CredentialKind::ClaudeLogin | CredentialKind::CodexLogin => "Agent login",
-            CredentialKind::EndpointToken => "Endpoint token",
-        };
+        let words = self.group.words();
         let title = match &self.existing {
-            Some(existing) => format!("{label}: {}", existing.name),
-            None => match self.kind {
-                CredentialKind::GithubToken => "New GitHub token".to_owned(),
-                CredentialKind::ClaudeLogin | CredentialKind::CodexLogin => {
-                    "New agent login".to_owned()
-                }
-                CredentialKind::EndpointToken => "New endpoint token".to_owned(),
-            },
+            Some(existing) => format!("{}: {}", words.label, existing.name),
+            None => words.new_title.to_owned(),
         };
         let in_use = self
             .existing
@@ -641,36 +462,6 @@ impl Render for Editor {
                 let _ = weak.update(cx, |editor, cx| editor.leave(window, cx));
             })
         };
-        // The agent choice, only for a new agent login: a saved one's kind is fixed.
-        let agent = (Group::of(self.kind) == Group::AGENT_LOGINS).then(|| {
-            let weak = weak.clone();
-            AGENTS
-                .into_iter()
-                .fold(
-                    RadioGroup::new(
-                        "credential-agent",
-                        "Agent",
-                        HoverHelp::tooltip("The agent this login is for"),
-                        Role::RadioGroup,
-                    ),
-                    |group, (kind, harness)| {
-                        let word = crate::harness::name(harness);
-                        group.option(
-                            RadioOption::new(
-                                word,
-                                HoverHelp::tooltip(format!("A {word} subscription login")),
-                                kind,
-                            )
-                            .icon(crate::harness::icon(crate::harness::glyph(harness))),
-                        )
-                    },
-                )
-                .chosen(Some(self.kind))
-                .disabled(replacing || busy)
-                .on_change(move |&kind, window, cx| {
-                    let _ = weak.update(cx, |editor, cx| editor.choose_agent(kind, window, cx));
-                })
-        });
         let name = choices::field_with_caption(
             "credential-name",
             TextInput::new(
@@ -688,95 +479,21 @@ impl Render for Editor {
                 palette,
             ),
         );
-        let secret = match &self.chosen_login {
-            Some(login) => {
-                let weak = weak.clone();
-                let validation = if login.validated {
-                    "Validated"
+        let secret = choices::field_with_caption(
+            "credential-secret",
+            TextInput::new(
+                "credential-secret",
+                self.secret.input(),
+                "Token",
+                HoverHelp::tooltip(if replacing {
+                    "Paste a new value to replace the saved one; leave it empty to keep it"
                 } else {
-                    "Invalid login file"
-                };
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .w_full()
-                    .min_w_0()
-                    .child(host_text::element(&login.filename).min_w_0().truncate())
-                    .child(crate::settings::editing::dot(false, palette))
-                    .child(choices::help(validation, cx))
-                    .child(
-                        Button::new(
-                            "credential-clear-file",
-                            "Clear",
-                            HoverHelp::tooltip("Discard this file and return to the paste box"),
-                            Role::Button,
-                        )
-                        .accessible_name("Clear chosen login file")
-                        .tier(Tier::Neutral)
-                        .busy(busy)
-                        .on_click(move |_, window, cx| {
-                            let _ = weak.update(cx, |editor, cx| editor.clear_file(window, cx));
-                        }),
-                    )
-            }
-            None => {
-                let label = if codex { "auth.json" } else { "Token" };
-                let secret = TextInput::new(
-                    "credential-secret",
-                    self.secret.input(),
-                    label,
-                    HoverHelp::tooltip(if replacing {
-                        "Paste a new value to replace the saved one; leave it empty to keep it"
-                    } else {
-                        "Paste the value to save; Farhelm never shows it again"
-                    }),
-                );
-                choices::field_with_caption(
-                    "credential-secret",
-                    if codex {
-                        secret.monospace()
-                    } else {
-                        secret.height(px(choices::FIELD_HEIGHT))
-                    },
-                    crate::settings::card::caption(label, !self.secret_value().is_empty(), palette),
-                )
-            }
-        };
-        let choose = codex.then(|| {
-            let weak = weak.clone();
-            div().flex().child(
-                Button::new(
-                    "credential-choose-file",
-                    "Choose file…",
-                    HoverHelp::tooltip(
-                        "Choose an auth.json file. Save submits the selected login.",
-                    ),
-                    Role::Button,
-                )
-                .accessible_name("Choose auth.json file")
-                .tier(Tier::Neutral)
-                .busy(busy || self.choosing.is_some())
-                .on_click(move |_, window, cx| {
-                    let _ = weak.update(cx, |editor, cx| editor.choose_file(window, cx));
+                    "Paste the value to save; Farhelm never shows it again"
                 }),
             )
-        });
-        let agent_help: Vec<&'static str> = match self.kind {
-            CredentialKind::CodexLogin => vec![
-                "On a machine with a browser, run codex login and sign in with ChatGPT, then paste or choose \
-                 ~/.codex/auth.json.",
-                "Use one ChatGPT login per host. Copies share a rotating refresh token: when one copy renews it, other \
-                 copies cannot renew and need a fresh sign-in. To share inference access, prefer a proxy or load \
-                 balancer through an API endpoint. You are responsible for keeping that use within your provider's \
-                 terms of service.",
-            ],
-            CredentialKind::ClaudeLogin => vec![
-                "Run claude setup-token on a machine where you can sign in to Claude, then paste the token it prints. \
-                 It starts with sk-ant-oat01- and lasts a year. You need a Pro, Max, Team or Enterprise plan.",
-            ],
-            CredentialKind::GithubToken | CredentialKind::EndpointToken => Vec::new(),
-        };
+            .height(px(choices::FIELD_HEIGHT)),
+            crate::settings::card::caption("Token", !self.secret_value().is_empty(), palette),
+        );
 
         div()
             .id("credential-editor")
@@ -808,18 +525,8 @@ impl Render for Editor {
             )
             .child(crate::settings::card::rows([
                 div().flex().flex_col().gap(px(EDITOR_GAP))
-                    .children(agent.map(|agent| {
-                        div().flex().flex_col().gap(px(4.))
-                            .child(crate::settings::editing::caption(
-                                "Agent",
-                                (!replacing && self.kind != self.group.words().new_kind).then_some(palette),
-                            ))
-                            .child(div().flex().child(agent))
-                    }))
                     .child(name)
                     .child(secret)
-                    .children(choose)
-                    .children(agent_help.into_iter().map(|help| choices::help(help, cx)))
                     .child(choices::help(usage(self.existing.as_ref()), cx)),
             ], cx))
             .child(storage_warning(

@@ -2241,7 +2241,7 @@
     },
     {
       "id": "app-settings-credentials",
-      "title": "Settings at Credentials on a helm with nothing saved: the Not encrypted on disk warning, the Tensorlake API key form and the first two empty lists (the third below the fold, as in the reference)",
+      "title": "Settings at Credentials on a helm with nothing saved: the Not encrypted on disk warning, the Tensorlake API key form and the empty GitHub token and API endpoint token lists (the reference also had a third list, agent subscription logins, which Farhelm no longer offers)",
       "reference": "settings-credentials",
       "mockup": false,
       "start": ["--sessions", "1", "--scripted-hosts"],
@@ -3167,7 +3167,7 @@
     },
     {
       "golden": "settings-credential-editor",
-      "title": "The new agent login editor with the Claude Code and Codex marks and a masked synthetic login token",
+      "title": "The new API endpoint token editor with a masked synthetic token",
       "reference": null
     },
     {
