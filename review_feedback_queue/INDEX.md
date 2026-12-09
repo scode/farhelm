@@ -31,6 +31,35 @@ consequences.
   session whose row shows a running agent and no shell tabs authorizes ending everything, so a tab opened after the row
   was drawn is ended unasked, with or without the Delete question; R-MSEN9 says such a Delete should be refused.
 
+- [`trailing-upgrade-leaves-claude-oauth-token-on-host.md`](trailing-upgrade-leaves-claude-oauth-token-on-host.md) —
+  After the upgrade that removed subscription logins, the Claude OAuth token Farhelm delivered can stay on a host and
+  keep reaching new Claude launches: a delivery whose success was never recorded is never rewritten, and a legacy
+  settings.json cleanup that keeps failing leaves it too.
+
+- [`trailing-podman-trust-stance-widened-to-all-hosts.md`](trailing-podman-trust-stance-widened-to-all-hosts.md) — The
+  migrated R-4H1R8 adds "This stance applies beyond Podman", so the spec now accepts product-wide that a hostile account
+  on a wrongly reached host may read what Farhelm sends it, credentials included; the old spec accepted that only for
+  Podman's cheap identity checks.
+
+- [`trailing-launch-spec-summary-denies-bearer-token.md`](trailing-launch-spec-summary-denies-bearer-token.md) — The
+  supervisor launch spec's summary (R-1N0VC) says the per-launch spec file carries no bearer, but every such file holds
+  the session's own token (R-SSCZG), so a reader could treat those files as harmless to print or copy.
+
+- [`trailing-refused-destructive-answer-enter-resends.md`](trailing-refused-destructive-answer-enter-resends.md) — When
+  a destructive question's request (Delete sandbox, container deletion, host Remove) is refused after the user tried to
+  back out with Escape, Close or a backdrop click, focus stays on the re-armed answer and the next Enter resends the
+  request; R-VMEW7's Why says the opposite and no rule accepts the resend.
+
+- [`trailing-mac-uninstall-mount-guard-off-when-mount-fails.md`](trailing-mac-uninstall-mount-guard-off-when-mount-fails.md)
+  — On a Mac, if `mount` fails during uninstall the mount guard reports no mounts and the lib directory is removed
+  without the nested-mount check; R-KKKEH's summary names only the ambiguous-name gap, and nothing accepts the
+  failed-read case, which Linux refuses (R-2JS9V).
+
+- [`trailing-reused-ssh-master-port-forwards-reason-unstated.md`](trailing-reused-ssh-master-port-forwards-reason-unstated.md)
+  — Right after an upgrade, a helm reopened within a minute can reuse the old build's shared ssh connection, whose port
+  forwards keep working until it closes; R-X13TX accepts this but gives no reason (the reason lives only in ssh.rs
+  docs).
+
 ## High priority: material UX degradation
 
 - [`trailing-recent-setup-wrapper-prefix-elided.md`](trailing-recent-setup-wrapper-prefix-elided.md) — Two Recent setups
@@ -56,6 +85,14 @@ consequences.
 - [`trailing-close-wait-reason-scrolled-off.md`](trailing-close-wait-reason-scrolled-off.md) — When Settings stays open
   because a close met a refused save or missed hosts, the page it shows can scroll to the top or bottom, leaving the
   reason off-screen, so Close seems to do nothing.
+
+- [`trailing-uninstall-stop-kills-hosts-summary-says-never.md`](trailing-uninstall-stop-kills-hosts-summary-says-never.md)
+  — R-VN3V4's summary says restarting or stopping the supervisor never kills terminal hosts and their sessions, but
+  uninstall's own stop kills them by design (R-69HF6, R-VFTYR, R-W9YGA); only the detail says so.
+
+- [`trailing-provisioning-run-cap-blocks-other-hosts.md`](trailing-provisioning-run-cap-blocks-other-hosts.md) — The
+  helm admits at most four provisioning runs fleet-wide (Setup, Update, Uninstall and new environment session launches),
+  so with four hosts updating, another host's Update or a new sandbox or container session waits, against R-AHFM9.
 
 ## Other: correctness, diagnostics, cleanup, or convenience
 
@@ -192,8 +229,8 @@ consequences.
   own menu.
 
 - [`trailing-marked-menu-metadata-steals-terminal-focus.md`](trailing-marked-menu-metadata-steals-terminal-focus.md) —
-  Pin, Mark read, Mute or Move to group from the right-press marked menu moves keyboard focus off the terminal to the
-  list's sort title.
+  Pin, Mark read, Mute or Move to group from the right-press marked menu, or on a Mac from the marked bar's ⋯, moves
+  keyboard focus off the terminal to the list's sort title.
 
 - [`trailing-copy-download-status-line-overwrite.md`](trailing-copy-download-status-line-overwrite.md) — A file copy's
   and a file save's status lines replace each other, so a copy failure can vanish when an earlier save finishes and a
@@ -285,3 +322,109 @@ consequences.
 - [`trailing-docs-shots-marks-left-after-failure.md`](trailing-docs-shots-marks-left-after-failure.md) — Maintainer
   tooling: a failed bulk Restart/Replace release-notes shot leaves sessions marked, so later shots can be captured with
   a stray marked bar.
+
+- [`trailing-blocked-mark-click-needs-mouse-reporting.md`](trailing-blocked-mark-click-needs-mouse-reporting.md) —
+  R-KAMR0 says clicking in a blocked session's terminal clears the red mark, but a plain click (no mouse reporting, as
+  in a shell or most agent TUIs) never does.
+
+- [`trailing-notify-abort-stores-mark-without-wake.md`](trailing-notify-abort-stores-mark-without-wake.md) — If the
+  helm's connection to a host is replaced while an agent reports it is blocked, the helm can record the blocked mark
+  without waking clients, and a retried report never wakes them either.
+
+- [`trailing-switch-before-row-update-sends-no-attention.md`](trailing-switch-before-row-update-sends-no-attention.md) —
+  Switching to a session in the moment after it started waiting or reported blocked, before the app's row shows it,
+  tells the helm nothing, so the mark stays and the pending ntfy alert is not withdrawn (R-8XZ82, R-KAMR0).
+
+- [`trailing-waiting-alert-attention-counted-from-listing.md`](trailing-waiting-alert-attention-counted-from-listing.md)
+  — R-Q43TG says attention counts from the moment the wait began, but the helm counts it only from when it processed the
+  first listing that showed the wait, up to about 30 s later on a busy host, so earlier input does not withdraw the
+  alert.
+
+- [`trailing-quiet-hours-search-result-lands-at-top.md`](trailing-quiet-hours-search-result-lands-at-top.md) — Opening a
+  Settings search result for the quiet-hours Start or End select shows Notifications scrolled to the top instead of at
+  the selects.
+
+- [`trailing-copy-skipped-claims-newer-copy-that-failed.md`](trailing-copy-skipped-claims-newer-copy-that-failed.md) —
+  When a second file-contents copy fails, the first one's "Copy skipped: something newer was copied" status claims a
+  copy that never reached the clipboard.
+
+- [`trailing-tab-close-reads-live-state.md`](trailing-tab-close-reads-live-state.md) — Tab close (strip, all-tabs list,
+  close chord) decides whether to ask from the live Skip session confirmations value, and on a Mac a Cmd+W aimed at a
+  shown shell tab can fall back to session Delete when the tab set went inert after the frame.
+
+- [`trailing-grid-decode-error-reconnects-forever.md`](trailing-grid-decode-error-reconnects-forever.md) — When a host's
+  terminal stream sends a message the app cannot decode, the terminal shows Reconnecting and re-probes forever (every
+  half second after any good output) instead of stopping on the stream-error band R-13JEK promises.
+
+- [`trailing-user-visible-text-errors.md`](trailing-user-visible-text-errors.md) — The fresh-install message says ? is
+  at the top of the sidebar (it is at the foot of the host rail), and the citation rewrite put rule IDs into
+  `farhelm supervisor --help` and `farhelm agent rename --help`.
+
+- [`trailing-drift-codex-server-outlives-killed-case.md`](trailing-drift-codex-server-outlives-killed-case.md) —
+  Maintainer tooling: the private Codex server's 720 s scope limit counts from the server's start, so a drift case
+  killed by its budget or Ctrl-C can leave it running for minutes, against its comment.
+
+- [`trailing-spec-for-tooling-gaps.md`](trailing-spec-for-tooling-gaps.md) — Maintainer tooling: spec-for rejects a
+  directory inside a mixed directory, its old-citation check lets frozen-path citations through, goldens.txt is marked
+  bookkeeping against its own rule, and three self-tests do not pin the guarantees they name.
+
+- [`trailing-boat-harness-comment-and-test-overclaims.md`](trailing-boat-harness-comment-and-test-overclaims.md) —
+  Maintainer tooling: the boat target-directory test claims to pin a refusal before anything is packed but only
+  exercises pure helpers, and reset.sh's header says it never touches /tmp/farhelm-tmp while it removes the checkout
+  tree there as root.
+
+- [`trailing-focus-return-change-loose-ends.md`](trailing-focus-return-change-loose-ends.md) — After R-DK175 made
+  closing return focus to where it was, several rules (R-RGF7Y, R-HHT6W), unstated exceptions (the Templates leave
+  question, the marked bar's bulk question, header-question Escape), comments and one test still assume the old
+  return-to-opener behavior.
+
+- [`trailing-stale-open-question-comments.md`](trailing-stale-open-question-comments.md) — Comments in goose.rs,
+  session_list.rs, session_pane.rs, armed_tests.rs and trash/cue.rs still call R-Y307A, R-R9CNH, R-CST41 and R-Z7E2H
+  open questions, which 542278a54 (#5199) settled.
+
+- [`trailing-citation-rewrite-misattributions.md`](trailing-citation-rewrite-misattributions.md) — The citation rewrite
+  b77af4809 left many comments citing a neighbouring rule that does not state the claim, or keeping the old root spec's
+  wording in quotation marks under a rule ID that does not contain it; plus a few other wrong or false comments.
+
+- [`trailing-module-manifests-under-declare.md`](trailing-module-manifests-under-declare.md) — Across the GUI, helm,
+  supervisor and proto modules, manifests omit modules their code calls and product parts their code implements (some
+  guarding credential, consent and session-identity promises), so `spec-for` does not route those rules to changes
+  there.
+
+- [`trailing-startup-sweep-approval-list-incomplete.md`](trailing-startup-sweep-approval-list-incomplete.md) — The root
+  rule R-7NVTN requires maintainer approval for start-up sweeps and inter-process locks and lists those approved so far,
+  but checkouts, trash and supervisor specs require more (reload's ending of superseded hosts among them) with no
+  recorded approval.
+
+- [`trailing-subscription-removal-docs-stale.md`](trailing-subscription-removal-docs-stale.md) — The GPUI parity
+  checklist and the text input's module docs still describe the removed agent-login editor and Subscription mode, and
+  cite deleted tests.
+
+- [`trailing-no-subscription-rule-unreconciled.md`](trailing-no-subscription-rule-unreconciled.md) — R-RCF9H says
+  Farhelm does not accept, store or deliver vendor OAuth or subscription logins, but R-DADGY/R-GWV9V keep a custom
+  base's logins in snapshots Farhelm builds, and the endpoint-token field accepts any token, including a pasted OAuth
+  token.
+
+- [`trailing-additive-protocol-rule-false-for-launch-types.md`](trailing-additive-protocol-rule-false-for-launch-types.md)
+  — R-GHG95/R-62WE3 let a new optional field join an already released protocol version because older same-version builds
+  ignore it, but the launch types decode strictly, so an older build would refuse it.
+
+- [`trailing-spec-text-product-parts.md`](trailing-spec-text-product-parts.md) — Root and product-part rules that
+  contradict the code or each other: summaries narrower or wider than their details, stale known gaps, missing
+  exceptions and wrong cross-references (about 21 items).
+
+- [`trailing-spec-text-supervisor-modules.md`](trailing-spec-text-supervisor-modules.md) — Supervisor module rules that
+  misstate the code or each other: incomplete lists (state directory, reload causes, undeletable sessions), stale
+  numbers, and summaries claiming more than the detail (about 14 items).
+
+- [`trailing-spec-text-helm-modules.md`](trailing-spec-text-helm-modules.md) — Helm module rules that misstate the code:
+  R-7D4YH's FULL-sync revocations omit the own-sessions grant, R-FZTH7 ignores the schema 107 migration, and closed
+  lists and descriptions in client, store and REST rules miss cases (about 7 items).
+
+- [`trailing-spec-text-gui-modules.md`](trailing-spec-text-gui-modules.md) — GUI module rules that misstate the code:
+  R-12H9H's closed list of waiting readers, R-VKBN0's create keys, R-BH250's template reread, R-AH1B8's Delete report,
+  R-RY5HT's key kinds and others (about 8 items).
+
+- [`trailing-spec-text-protocol-and-cli.md`](trailing-spec-text-protocol-and-cli.md) — Protocol and CLI rules that
+  misstate the code: R-FTXSA says every spawn waits for the user, R-7GRHV promises a refusal with no mechanism, R-DT3KE
+  omits the release mark's second job, and stale counts and pointers (about 7 items).
