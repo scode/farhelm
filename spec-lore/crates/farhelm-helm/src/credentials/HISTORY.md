@@ -9,3 +9,21 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   supervisors, a helm may retire the old settings keys during delivery; source: I0820.3
 - undated (R-7H2CQ, R-2SZX8): schema 75 added the strict `credentials` table; source: I0573.1
 - undated (R-FZTH7): schema 77 added the nullable `hosts.tensorlake_credential_delivery` column; source: I0576.1
+- 2026-12-08 (R-2V369, R-D8H7Z, R-45Z5G, R-GHMD9, R-EPBZ0, R-FPK9Y, R-3W8WF, R-NKVFJ, R-RACCN, R-Q15H7, R-Q6YPE,
+  R-FXK33, R-Z6EBN): schema 107 removed subscription logins (R-RCF9H, R-VRQS8): the catalog's Claude and Codex login
+  rows and recipe login names were deleted, `codex_auth` stamps dropped, Claude Subscription launch stamps reset and
+  Claude Subscription legacy stamps rewritten to Absent so the one-time legacy settings cleanup still runs; the recipe
+  login names (R-2V369) and the Codex auth slot with its lookup, seeding, read and exactly-once rules (R-D8H7Z, R-45Z5G,
+  R-GHMD9, R-EPBZ0) went, the slot order and record lost the Codex auth slot, the 64 KiB Codex login bound left R-FPK9Y,
+  and R-Q15H7 now says which Claude stamps authorize the legacy cleanup; source: maintainer decision 2026-12-08,
+  planning of remove-oauth-credential-shipping
+
+retired: R-2V369
+
+retired: R-D8H7Z
+
+retired: R-45Z5G
+
+retired: R-GHMD9
+
+retired: R-EPBZ0

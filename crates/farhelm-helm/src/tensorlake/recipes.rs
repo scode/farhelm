@@ -74,28 +74,6 @@ pub(crate) use crate::environment::recipes::{
 /// Name/kind admission belongs to the same transaction that saves the recipe;
 /// a separate catalog preflight would race deletion on another connection.
 fn check_credentials(conn: &Connection, spec: &StoredRecipe) -> anyhow::Result<Option<Refusal>> {
-    if let Some(name) = &spec.claude_login_credential
-        && !crate::credentials::has_kind(
-            conn,
-            name,
-            farhelm_proto::credentials::CredentialKind::ClaudeLogin,
-        )?
-    {
-        return Ok(Some(Refusal::Invalid(
-            "select an existing Claude login in Settings → Credentials".into(),
-        )));
-    }
-    if let Some(name) = &spec.codex_login_credential
-        && !crate::credentials::has_kind(
-            conn,
-            name,
-            farhelm_proto::credentials::CredentialKind::CodexLogin,
-        )?
-    {
-        return Ok(Some(Refusal::Invalid(
-            "select an existing Codex login in Settings → Credentials".into(),
-        )));
-    }
     if let Some(name) = &spec.github_token_credential
         && !crate::credentials::has_kind(
             conn,
@@ -802,8 +780,6 @@ pub(crate) mod tests_support {
             claude: None,
             codex: None,
             github_token_credential: None,
-            claude_login_credential: None,
-            codex_login_credential: None,
             tunnels: vec![],
         }
     }

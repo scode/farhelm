@@ -2,11 +2,10 @@
 kind: breaking
 ---
 
-Farhelm no longer stores or hands out Claude Code or Codex subscription logins. Settings → Credentials no longer has an
-agent subscription logins list, and a recipe's agent credentials can now only be None or API endpoint. If a recipe used
-Subscription, sign in to Claude Code or Codex yourself on the host, or switch the recipe to an API endpoint.
+Farhelm no longer stores Claude Code or Codex subscription logins or sends them to your hosts, Tensorlake sandboxes and containers. Settings → Credentials now holds only GitHub tokens and API endpoint tokens, and each agent in a recipe uses None or API endpoint. Upgrading removes saved logins and switches the recipes that used them to None, so you now sign in to Claude Code or Codex yourself on those hosts, or set the recipe to an API endpoint, which can still reach a proxy or load balancer on your side through the recipe's tunnels.
 
-Context for curation: the maintainer made this decision for terms-of-service reasons. This fragment was written for the
-settings half of the change; the follow-up PR in the same stack removes the logins from the helm, upgrades the helm
-database so saved logins and Subscription choices are dropped, and stops placing the stored Claude Code token on hosts.
-It is expected to rewrite this fragment to cover the whole change.
+Context for curation, on what the upgrade does: saved Claude Code and Codex login entries are deleted and removed from every recipe, whose affected agents switch to None; recipes' built snapshots are not rebuilt or changed. Connected hosts drop the Claude Code login Farhelm had set up for its sessions the next time they connect (sessions already running keep theirs until restarted). A Codex login file (`~/.codex/auth.json`) that Farhelm already wrote to a host stays there until the user signs out in Codex on that host. API endpoints and their tokens, GitHub tokens, the Tensorlake API key and recipe tunnels are unchanged. The docs' Tensorlake sandboxes page carries the same upgrade note.
+
+The maintainer made this change for terms-of-service reasons. This fragment covers the whole change: the Settings and recipe editor half and the follow-up that removes the logins from the helm, upgrades its database and stops sending them to hosts.
+
+The plan `remove-oauth-credential-shipping` carries a settled release note, which is the maintainer's own wording and should be used as the highlight in preference to this draft: "**Farhelm no longer stores or sends Claude Code or Codex subscription logins to remote environments.** Saved subscription logins are removed on upgrade and recipes using them switch to None; API endpoints, GitHub tokens, and recipe port forwarding stay as before, and any Codex login file already on a host remains until you sign out in Codex. The motivation for this change is to not take on any risk on behalf of the users with respect to the terms of service. Automatic tunneling is still supported, so if you are using an API endpoint or a load balancer, you can continue to get that set up automatically by Farhelm by configuring the appropriate ports."

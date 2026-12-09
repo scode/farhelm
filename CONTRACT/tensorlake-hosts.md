@@ -115,8 +115,7 @@ the environments-sandbox-sessions part.
   including in folded progress.
 - R-Q9K79: New hosts on every base use the snapshot path; reruns on existing hosts and Update keep the ordinary install
   path; interrupted creates recover their own saved facts (detail).
-- R-BZABV: Claude Code gets recipe authentication through Farhelm-launched processes; Codex gets the recipe API endpoint
-  at launch and a Subscription login from its usual auth.json.
+- R-BZABV: Claude Code and Codex get recipe API endpoint authentication through Farhelm-launched processes.
 - R-CVCVV: Credential delivery runs before each connection becomes usable and when a named token is replaced; updates
   rely on it; credential files are private from upload start.
 - R-DMMTA: A sandbox whose user-supplied base already holds Farhelm supervisor state is refused, and Farhelm never
@@ -479,9 +478,8 @@ test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::rerun_of_an_e
 ### R-BZABV: Recipe authentication for the two first-class agents
 
 enforced_by:
-test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::claude_subscription_setup_delivers_only_to_the_host_before_attach,
-test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::codex_subscription_and_none_enter_setup_without_an_endpoint,
-review
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::claude_endpoint_setup_delivers_only_to_the_host_before_attach,
+test:crates/farhelm-helm/src/provisioning/tensorlake_add_tests.rs::codex_none_enters_setup_without_an_endpoint, review
 
 ### R-CVCVV: When credentials are delivered
 

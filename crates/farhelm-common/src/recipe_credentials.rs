@@ -129,18 +129,20 @@ mod tests {
 
     /// Upgrading the supervisor must accept files written by the Claude-only helm. Codex's new descriptor and its
     /// token presence are checked together before the spawn can use either one.
+    ///
+    /// The Claude-only sample carries an API endpoint key, the kind of Claude entry the helm still writes.
     #[farhelm_testtrace::test]
     async fn codex_endpoint_and_token_are_one_snapshot() {
         let dir = tempfile::tempdir().unwrap();
         let path = host_file(dir.path());
         std::fs::write(
             &path,
-            br#"{"env":{"CLAUDE_CODE_OAUTH_TOKEN":"fixture-login"}}"#,
+            br#"{"env":{"ANTHROPIC_AUTH_TOKEN":"fixture-bearer"}}"#,
         )
         .unwrap();
         let old = RecipeCredentials::read(&path).await.unwrap();
         assert!(old.codex_endpoint.is_none());
-        assert_eq!(old.env["CLAUDE_CODE_OAUTH_TOKEN"], "fixture-login");
+        assert_eq!(old.env["ANTHROPIC_AUTH_TOKEN"], "fixture-bearer");
 
         for has_token in [false, true] {
             let mut snapshot = RecipeCredentials {

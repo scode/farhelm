@@ -15,10 +15,9 @@ the one-time legacy settings cleanup and the onboarding seed edit a host's agent
 **The delivery record and its slots**
 
 - R-Q6YPE: The delivery record holds the known home and per-slot stamps (legacy cleanup and launch environment per
-  agent, Codex auth, GitHub token) identifying name, revision and creation UUID (list in detail).
+  agent, GitHub token) identifying name, revision and creation UUID (list in detail).
 - R-0FYHC: Each delivered file's stamp commits before the next file is attempted; unknown slots retry.
-- R-FXK33: Delivery reconciles the combined launch environment, then Codex auth, then GitHub, resolving each name at its
-  own slot.
+- R-FXK33: Delivery reconciles the combined launch environment, then GitHub, resolving each name at its own slot.
 - R-210AQ: A successful GitHub stamp implies helper setup succeeded, so ordinary token replacements do not rerun it.
 - R-HR7TV: Delivery-record writes require the same host entry identity and environment binding.
 
@@ -37,7 +36,7 @@ the one-time legacy settings cleanup and the onboarding seed edit a host's agent
 - R-D2WRD: Codex cleanup removes only a `farhelm` `model_provider` selection and that provider's
   `experimental_bearer_token`, preserving the table, other keys and comments.
 - R-C4P1G: A missing or already clean settings file settles the legacy cleanup.
-- R-Z6EBN: Codex cleanup runs after a compatible connection, in None and Subscription modes too.
+- R-Z6EBN: Codex cleanup runs after a compatible connection, in None mode too.
 - R-RW2DS: A successful legacy cleanup commits Cleared before the snapshot upload, so an upload retry preserves later
   settings edits.
 - R-XSVRY: A helm may retire its earlier Claude settings-file credential keys during delivery, because the hello refuses
@@ -60,12 +59,12 @@ enforced_by: review
 ### R-Q6YPE: What the delivery record holds
 
 The record holds the known absolute home, separate legacy cleanup and launch-environment stamps for Claude and Codex,
-plus stamps for Codex auth and the GitHub token. Endpoint stamps include the URL and, if a token is selected, its name,
-revision and creation UUID. A Claude subscription stamp uses its name, revision and creation UUID.
+plus a stamp for the GitHub token. Endpoint stamps include the URL and, if a token is selected, its name, revision and
+creation UUID.
 
 enforced_by:
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::container_connections_resolve_shared_recipe_selections_and_delivery_records,
-test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::recreated_claude_login_replaces_the_previous_subscription_stamp,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::recreated_endpoint_names_do_not_match_a_previous_delivery,
 review
 
 ### R-0FYHC: Stamps commit file by file
@@ -74,7 +73,6 @@ Beyond R-64NN4 (each host remembers successes per setting, and a later failure d
 successful file's stamp commits before the next file is attempted. Unknown slots retry.
 
 enforced_by:
-test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::codex_auth_success_is_durable_before_later_github_failure,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::github_without_gh_keeps_the_file_and_retries_only_the_unfinished_slot
 
 ### R-FXK33: Slot order

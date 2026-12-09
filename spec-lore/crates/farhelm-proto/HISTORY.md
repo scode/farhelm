@@ -58,6 +58,10 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
   Ubuntu base with their packages and current snapshot preserved, leaving `state_json` byte-for-byte unchanged, which is
   why built snapshot records without a base persist. Old image and snapshot sources became the corresponding base with
   empty packages and no built snapshot; their existing hosts were unchanged; source: I0647.4, I0647.5, I0647.6
+- 2026-12-08 (R-T1DS6): schema 107 removed the recipe login names `claude_login_credential` and `codex_login_credential`
+  and the `claude_login` / `codex_login` credential kinds with subscription logins (R-RCF9H, R-VRQS8); like schema 76's
+  token fields, request decoding now refuses them; source: maintainer decision 2026-12-08, planning of
+  remove-oauth-credential-shipping
 
 ## Rationale under review
 

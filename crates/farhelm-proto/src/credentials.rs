@@ -9,12 +9,15 @@ use serde::{Deserialize, Serialize};
 /// The consumer fixes a credential's interpretation for its entire lifetime.
 /// Names are globally unique, so a recipe cannot silently start using another
 /// kind when someone replaces a value under the same name.
+///
+/// There is deliberately no kind for a vendor OAuth token or consumer
+/// subscription login (the former `claude_login` and `codex_login`; R-RCF9H),
+/// and decoding either name fails rather than mapping to some other kind
+/// (R-T1DS6).
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum CredentialKind {
     GithubToken,
-    ClaudeLogin,
-    CodexLogin,
     EndpointToken,
 }
 
@@ -65,26 +68,63 @@ pub struct SavedCredential {
     pub delivery_failures: Vec<DeliveryFailure>,
 }
 
-/// Authentication files are intentionally opaque beyond being bounded objects.
-/// Vendor-added fields must survive a paste or upload without a Farhelm update.
-pub const CODEX_LOGIN_CAP: usize = 64 * 1024;
-
 /// Validate a replacement without returning any part of its contents in errors.
 /// Surrounding whitespace is a copy/paste artifact and is removed before use.
+///
+/// Both kinds are single-line tokens today and share one check, but the match
+/// stays exhaustive so a future kind with its own format has to decide here
+/// rather than inheriting the token rules silently.
 pub fn check_secret(kind: CredentialKind, secret: &str) -> Result<(), &'static str> {
     let secret = secret.trim();
     if secret.is_empty() {
         return Err("a credential value is required");
     }
-    if kind == CredentialKind::CodexLogin {
-        if secret.len() > CODEX_LOGIN_CAP {
-            return Err("a Codex login must be a JSON object of at most 64 KiB");
+    match kind {
+        CredentialKind::GithubToken | CredentialKind::EndpointToken => {
+            crate::tensorlake::recipes::check_token(secret)
         }
-        match serde_json::from_str::<serde_json::Value>(secret) {
-            Ok(value) if value.is_object() => Ok(()),
-            _ => Err("a Codex login must be a JSON object of at most 64 KiB"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Removed subscription-login kinds must not decode.
+    ///
+    /// Why it matters: a stale client or script that still sends one of the
+    /// old kinds must get a clean refusal, not have the login stored under some
+    /// other kind (which would put an OAuth token back in the catalog).
+    /// Specified: decoding `"claude_login"` or `"codex_login"` as a
+    /// [`CredentialKind`], alone or inside a [`CreateCredential`], is an error,
+    /// while the two remaining kinds still decode.
+    #[test]
+    fn removed_login_kinds_do_not_decode() {
+        assert!(
+            serde_json::from_value::<CreateCredential>(
+                serde_json::json!({"name": "work", "kind": "endpoint_token", "secret": "s"})
+            )
+            .is_ok(),
+            "premise: the same create request decodes with a kept kind"
+        );
+        for kind in ["claude_login", "codex_login"] {
+            assert!(
+                serde_json::from_value::<CredentialKind>(serde_json::json!(kind)).is_err(),
+                "{kind} decoded as a credential kind"
+            );
+            let create = serde_json::json!({"name": "work", "kind": kind, "secret": "s"});
+            assert!(
+                serde_json::from_value::<CreateCredential>(create).is_err(),
+                "a {kind} create request decoded"
+            );
         }
-    } else {
-        crate::tensorlake::recipes::check_token(secret)
+        assert_eq!(
+            serde_json::from_value::<CredentialKind>(serde_json::json!("github_token")).unwrap(),
+            CredentialKind::GithubToken
+        );
+        assert_eq!(
+            serde_json::from_value::<CredentialKind>(serde_json::json!("endpoint_token")).unwrap(),
+            CredentialKind::EndpointToken
+        );
     }
 }

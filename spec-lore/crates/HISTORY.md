@@ -3,6 +3,13 @@
 History behind the rules of the `crates/` module and the shared contracts under `crates/SHARED/`. Read before changing
 or removing a cited rule; nothing here is a current rule.
 
+## Agent credentials
+
+- 2026-12-08 (R-ZCNA5): the agent-credentials file stopped carrying a Claude subscription login as
+  `CLAUDE_CODE_OAUTH_TOKEN` when Farhelm removed subscription logins (R-RCF9H); the file format and the supervisor are
+  unchanged, only the keys the helm writes narrowed; source: maintainer decision 2026-12-08, planning of
+  remove-oauth-credential-shipping
+
 ## Agent relay
 
 - undated (R-3Y589, R-5910C, R-96PYD, R-J8027, R-PKF9T): protocol 73 changed how the supervisor picks the helm

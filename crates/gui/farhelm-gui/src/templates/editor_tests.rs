@@ -810,8 +810,7 @@ fn an_unknown_host_identity_is_kept_as_retained(cx: &mut TestAppContext) {
 fn recipe(name: &str, base: Value) -> KeyedEntry {
     let value = json!({
         "name": name, "size": {"cpus": 2, "memory_gb": 4, "disk_gb": 20}, "base": base, "packages": [],
-        "claude": null, "codex": null, "claude_login_credential": null, "codex_login_credential": null,
-        "github_token_credential": null, "tunnels": [], "snapshot": null, "build": {"state": "idle"},
+        "claude": null, "codex": null, "github_token_credential": null, "tunnels": [], "snapshot": null, "build": {"state": "idle"},
         "prepared": null, "preparation": {"state": "idle"}, "cleanup_pending": false,
     });
     KeyedEntry {

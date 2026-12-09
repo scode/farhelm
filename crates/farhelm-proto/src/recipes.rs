@@ -158,10 +158,12 @@ pub struct EndpointSave {
 
 /// Everything a recipe save sets apart from the name.
 ///
-/// Each agent selects its endpoint or its named subscription login, never
-/// both. Neither means explicit None: Claude clears its three managed env
-/// keys, while Codex clears only Farhelm's provider selection/token and keeps
-/// its auth.json. Values belong to Settings → Credentials; recipes carry names.
+/// Each agent either selects an API endpoint or is None: Claude's None clears
+/// its managed env keys, while Codex's clears only Farhelm's provider
+/// selection/token. There is no subscription-login selection, and the strict
+/// decoder refuses the former `claude_login_credential` and
+/// `codex_login_credential` fields like any other unknown field. Values belong
+/// to Settings → Credentials; recipes carry names.
 ///
 /// Unknown fields are refused at every level, nested size, base, tunnel and
 /// endpoint included: a field a newer client sets and this helm would silently
@@ -178,13 +180,6 @@ pub struct RecipeSave {
     pub packages: Vec<String>,
     pub claude: Option<EndpointSave>,
     pub codex: Option<EndpointSave>,
-    /// Claude's None mode clears its three managed authentication keys;
-    /// Subscription selects a saved setup-token without changing onboarding.
-    pub claude_login_credential: Option<String>,
-    /// Subscription and API endpoint selection are mutually exclusive. Both
-    /// absent asks Farhelm to clear only its Codex provider selection/token;
-    /// the host's auth.json remains Codex's after a successful delivery.
-    pub codex_login_credential: Option<String>,
     /// A catalog identity, never the token. None removes Farhelm's managed
     /// token file at the next setup/connection without clearing user gh auth.
     pub github_token_credential: Option<String>,
@@ -208,8 +203,6 @@ mod strict {
         packages: Vec<String>,
         claude: Option<super::EndpointSave>,
         codex: Option<super::EndpointSave>,
-        claude_login_credential: Option<String>,
-        codex_login_credential: Option<String>,
         github_token_credential: Option<String>,
         tunnels: Vec<Tunnel>,
     }
@@ -277,8 +270,6 @@ mod strict {
                 packages: save.packages,
                 claude: save.claude,
                 codex: save.codex,
-                claude_login_credential: save.claude_login_credential,
-                codex_login_credential: save.codex_login_credential,
                 github_token_credential: save.github_token_credential,
                 tunnels: save
                     .tunnels
@@ -326,8 +317,6 @@ pub struct RecipeView {
     pub packages: Vec<String>,
     pub claude: Option<EndpointView>,
     pub codex: Option<EndpointView>,
-    pub claude_login_credential: Option<String>,
-    pub codex_login_credential: Option<String>,
     pub github_token_credential: Option<String>,
     pub tunnels: Vec<Tunnel>,
     /// The built software layer. Base or package edits keep it until an explicit
@@ -819,20 +808,6 @@ pub fn check_recipe(recipe: &RecipeSave) -> Result<(), String> {
             check_recipe_name(name)
                 .map_err(|_| format!("{agent}: select a valid endpoint credential name"))?;
         }
-    }
-    if recipe.claude.is_some() && recipe.claude_login_credential.is_some() {
-        return Err("Claude: select either an API endpoint or a subscription login".into());
-    }
-    if let Some(name) = recipe.claude_login_credential.as_deref() {
-        check_recipe_name(name)
-            .map_err(|_| "Claude: select a valid login credential name".to_string())?;
-    }
-    if recipe.codex.is_some() && recipe.codex_login_credential.is_some() {
-        return Err("Codex: select either an API endpoint or a subscription login".into());
-    }
-    if let Some(name) = recipe.codex_login_credential.as_deref() {
-        check_recipe_name(name)
-            .map_err(|_| "Codex: select a valid login credential name".to_string())?;
     }
     if let Some(name) = recipe.github_token_credential.as_deref() {
         check_recipe_name(name).map_err(|_| "select a valid GitHub credential name".to_string())?;

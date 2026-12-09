@@ -1,7 +1,7 @@
 //! Settings → Credentials: the helm's catalog of named secrets (GitHub tokens and API endpoint tokens) in two lists,
 //! each credential edited in place with a write-only secret, and the Tensorlake API key form above them.
 //!
-//! Agent subscription logins are not offered here (R-8C32M, R-C0211), so the catalog holds only the two token kinds.
+//! The catalog holds only the two token kinds (R-8C32M): Farhelm stores no agent subscription logins (R-RCF9H).
 //!
 //! `CONTRACT/environments-credentials.md` (the Credentials section) and R-52Y2H (the credential catalog stores values
 //! unencrypted); `crates/farhelm-helm/src/credentials/CONTRACT.md`. Ported from the old app's `CredentialsSettings` and
@@ -235,13 +235,11 @@ impl Group {
     /// The API endpoint tokens' list.
     const ENDPOINT_TOKENS: Group = Group(1);
 
-    /// The list a credential of `kind` is in. The helm's catalog may still answer with a retired agent login kind until
-    /// the helm stops knowing them; such a row has no list and is not shown.
-    fn of(kind: CredentialKind) -> Option<Group> {
+    /// The list a credential of `kind` is in. Every kind has exactly one list.
+    fn of(kind: CredentialKind) -> Group {
         match kind {
-            CredentialKind::GithubToken => Some(Group(0)),
-            CredentialKind::EndpointToken => Some(Group::ENDPOINT_TOKENS),
-            CredentialKind::ClaudeLogin | CredentialKind::CodexLogin => None,
+            CredentialKind::GithubToken => Group(0),
+            CredentialKind::EndpointToken => Group::ENDPOINT_TOKENS,
         }
     }
 
@@ -468,7 +466,7 @@ impl Credentials {
             .catalog
             .iter()
             .flatten()
-            .filter(|credential| Group::of(credential.kind) == Some(group))
+            .filter(|credential| Group::of(credential.kind) == group)
             .collect();
         let none = (loaded && listed.is_empty()).then(|| choices::help("None saved.", cx));
         let zone = local_time::zone(cx);

@@ -58,8 +58,7 @@ A custom base must boot systemd, allow the login user to use sudo without a pass
 include bash, curl and git. Farhelm checks those requirements and adds the packages you choose, Claude Code and Codex.
 It may pull a missing base image on the container host. CPU, memory and disk size choices apply only to Tensorlake.
 
-Recipes also choose
-[API endpoints, subscription logins and tunnels](/docs/using/tensorlake-sandboxes/#agent-api-endpoints), and a
+Recipes also choose [API endpoints and tunnels](/docs/using/tensorlake-sandboxes/#agent-api-endpoints), and a
 [GitHub token for private checkouts](/docs/using/tensorlake-sandboxes/#managed-checkouts). Save named credentials in
 **Settings → Credentials** first. These settings work for containers as well as sandboxes. The recipe supplies the
 container's login user, endpoints and credentials.

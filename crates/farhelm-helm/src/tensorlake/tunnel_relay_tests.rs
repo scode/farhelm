@@ -395,8 +395,6 @@ impl RecipeFixture {
             },
             claude: None,
             codex: None,
-            claude_login_credential: None,
-            codex_login_credential: None,
             github_token_credential: None,
             tunnels,
         };

@@ -372,7 +372,7 @@ pub struct FolderHistoryEntry {
 /// history and the ladder future migrations extend. Crate-visible so tests
 /// that migrate an older database can assert it lands on the current version
 /// without pinning a number every later schema change would break.
-pub(crate) const SCHEMA_VERSION: i64 = 106;
+pub(crate) const SCHEMA_VERSION: i64 = 107;
 
 /// The host row owns its pending destruction record, so forgetting the host also clears the seal.
 const ADD_ENVIRONMENT_SEAL: &str = "ALTER TABLE hosts ADD COLUMN environment_sealed_at INTEGER;";
@@ -428,6 +428,67 @@ const CREDENTIALS_SCHEMA: &str = "CREATE TABLE credentials (
     updated_at INTEGER NOT NULL,
     revision INTEGER NOT NULL CHECK (revision > 0)
 ) STRICT;";
+
+/// Schema 107, the upgrade R-VRQS8 promises once subscription logins went (R-RCF9H): this step removes every trace of
+/// Claude Code setup-tokens and Codex `auth.json` logins that would otherwise keep a login in the catalog, keep it
+/// selected by a recipe, or fail to decode in a delivery record whose stamp enum lost its `Subscription` variant.
+/// Saved logins are deleted, not migrated anywhere.
+///
+/// The three parts, each limited to rows that still carry a removed key or stamp, so a row without one keeps its exact
+/// bytes. A schema 106 helm wrote the removed recipe and delivery-record keys even when their value was null, so in
+/// practice every recipe and delivery record it wrote loses those keys; rows written without them keep their bytes:
+///
+/// 1. `credentials`: `kind` holds the serde-encoded kind, a JSON string including its quotes, so the removed kinds are
+///    matched as `'"claude_login"'` and `'"codex_login"'`.
+/// 2. `tensorlake_recipes.spec_json`: strip the two login selections, which leaves an agent with no endpoint in None
+///    mode. `state_json` is never touched: it owns snapshots and billed Tensorlake resources.
+/// 3. `hosts.tensorlake_credential_delivery` (see the delivery record in `provisioning::credential_delivery`):
+///    - `$.claude_environment` / `$.codex_environment` `Subscription` stamps become null (unknown), so the next
+///      connection rewrites the launch credentials file, which drops `CLAUDE_CODE_OAUTH_TOKEN`.
+///    - `$.claude` `Subscription` becomes `"Absent"`, which still authorizes the one-time cleanup of Farhelm's old keys
+///      in `~/.claude/settings.json` (R-Q15H7, R-3TB7V). `$.codex` gets the same rewrite only defensively (the stamp
+///      type allowed a Codex Subscription stamp even though delivery recorded Codex logins in `$.codex_auth`); an
+///      Absent Codex stamp leaves Codex's settings alone (R-Q15H7).
+///    - `$.codex_auth` (the last delivered Codex login) is dropped. Nothing deletes the `~/.codex/auth.json` it
+///      describes (R-VRQS8).
+///
+/// Malformed JSON in either column is left exactly as it was (the `json_valid` guards), for the existing sanitized
+/// read refusals rather than a helm that cannot open. Replaying the step over already migrated rows changes nothing,
+/// which version-only rewind fixtures rely on.
+const REMOVE_SUBSCRIPTION_LOGINS: &str = r#"
+    DELETE FROM credentials WHERE kind IN ('"claude_login"', '"codex_login"');
+    UPDATE tensorlake_recipes
+    SET spec_json = json_remove(spec_json, '$.claude_login_credential', '$.codex_login_credential')
+    WHERE CASE WHEN json_valid(spec_json)
+        THEN json_type(spec_json, '$.claude_login_credential') IS NOT NULL
+            OR json_type(spec_json, '$.codex_login_credential') IS NOT NULL
+        ELSE 0 END;
+    UPDATE hosts
+    SET tensorlake_credential_delivery = json_set(tensorlake_credential_delivery, '$.claude_environment', NULL)
+    WHERE CASE WHEN json_valid(tensorlake_credential_delivery)
+        THEN json_type(tensorlake_credential_delivery, '$.claude_environment.Subscription') IS NOT NULL
+        ELSE 0 END;
+    UPDATE hosts
+    SET tensorlake_credential_delivery = json_set(tensorlake_credential_delivery, '$.codex_environment', NULL)
+    WHERE CASE WHEN json_valid(tensorlake_credential_delivery)
+        THEN json_type(tensorlake_credential_delivery, '$.codex_environment.Subscription') IS NOT NULL
+        ELSE 0 END;
+    UPDATE hosts
+    SET tensorlake_credential_delivery = json_set(tensorlake_credential_delivery, '$.claude', 'Absent')
+    WHERE CASE WHEN json_valid(tensorlake_credential_delivery)
+        THEN json_type(tensorlake_credential_delivery, '$.claude.Subscription') IS NOT NULL
+        ELSE 0 END;
+    UPDATE hosts
+    SET tensorlake_credential_delivery = json_set(tensorlake_credential_delivery, '$.codex', 'Absent')
+    WHERE CASE WHEN json_valid(tensorlake_credential_delivery)
+        THEN json_type(tensorlake_credential_delivery, '$.codex.Subscription') IS NOT NULL
+        ELSE 0 END;
+    UPDATE hosts
+    SET tensorlake_credential_delivery = json_remove(tensorlake_credential_delivery, '$.codex_auth')
+    WHERE CASE WHEN json_valid(tensorlake_credential_delivery)
+        THEN json_type(tensorlake_credential_delivery, '$.codex_auth') IS NOT NULL
+        ELSE 0 END;
+"#;
 
 /// Schema 72's columns on `hosts`, in the order the migration appends them,
 /// each with the exact definition text the fresh-create DDL in
@@ -2965,6 +3026,10 @@ pub struct HelmStore {
 ///   notices schema 104 admitted, which the step deletes.
 /// - 106: `hosts.sign_in_needed`, the "Sign-in needed" freeze (R-MX1T3) that used to live only in the running host
 ///   actor, so a restarted helm keeps the host waiting for Sign in. Existing hosts upgrade unfrozen.
+/// - 107: subscription logins removed (R-VRQS8). Deletes the `claude_login` and `codex_login` catalog rows, strips the
+///   two login selections from recipe definitions, and rewrites host delivery records so the next connection takes the
+///   Claude OAuth token out of the launch credentials file and still runs the legacy `~/.claude/settings.json` cleanup,
+///   while forgetting (never removing) a delivered Codex `auth.json`. See [`REMOVE_SUBSCRIPTION_LOGINS`].
 fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<()> {
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -3318,7 +3383,7 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
               -- Must equal SCHEMA_VERSION exactly — see the Rust comment
               -- above this whole `execute_batch` call for what goes wrong
               -- when the two drift.
-              PRAGMA user_version = 106;",
+              PRAGMA user_version = 107;",
             announcement_schema = crate::announcements::SCHEMA,
             notice_schema = crate::notices::SCHEMA,
             custom_agents_schema = crate::custom_agents::SCHEMA,
@@ -5401,6 +5466,14 @@ fn apply_schema(conn: &mut Connection, creation_build: &str) -> anyhow::Result<(
         tx.execute_batch("PRAGMA user_version = 106;")
             .context("migrating helm.db to schema version 106")?;
         version = 106;
+    }
+    if version == 106 {
+        // Inside the schema transaction, so a failure leaves every row and the version as they were.
+        tx.execute_batch(REMOVE_SUBSCRIPTION_LOGINS)
+            .context("removing subscription logins")?;
+        tx.execute_batch("PRAGMA user_version = 107;")
+            .context("migrating helm.db to schema version 107")?;
+        version = 107;
     }
     if version == SCHEMA_VERSION {
         // Nothing to change; commit the otherwise-empty transaction to

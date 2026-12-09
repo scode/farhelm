@@ -45,8 +45,8 @@ Tensorlake hosts in the tensorlake-hosts part.
 - R-Q5RRJ: A recipe tunnel makes an environment loopback port reach a host and port as seen from the helm's machine.
 - R-NHFCJ: Recipes store only credential names (tokens live in the credential catalog); missing or wrong-kind
   credentials and deleting an in-use credential are refused.
-- R-XT92Q: Replacing a named token or login pushes it to hosts already using it (including connections being acquired);
-  others get it before their next connection is usable.
+- R-XT92Q: Replacing a named token pushes it to hosts already using it (including connections being acquired); others
+  get it before their next connection is usable.
 - R-64NN4: Each host serializes credential deliveries and remembers successes per setting: unchanged reconnects do no
   file work, and a later failure does not undo an earlier success.
 - R-JP9V3: A failed credential delivery leaves the connection usable, turns the host's status and mark amber with a
@@ -301,8 +301,7 @@ test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::delete_is_unavaila
 
 ### R-XT92Q: Replacements reach hosts already using them
 
-This covers a named endpoint token, agent login or GitHub token. Pending recipe edits do not change a live connection's
-selections.
+This covers a named endpoint token or GitHub token. Pending recipe edits do not change a live connection's selections.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::route_replacement_covers_the_hook_publication_gap_and_reports_failures,
@@ -311,7 +310,7 @@ test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::replacem
 ### R-64NN4: Deliveries per host
 
 enforced_by:
-test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::codex_auth_success_is_durable_before_later_github_failure,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::github_without_gh_keeps_the_file_and_retries_only_the_unfinished_slot,
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::unchanged_reconnect_uses_durable_stamps_without_remote_work
 
 ### R-JP9V3: A failed delivery

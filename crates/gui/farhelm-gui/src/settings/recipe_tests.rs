@@ -53,8 +53,6 @@ pub(super) fn view(base: RecipeBase, tunnels: usize) -> RecipeView {
         packages: Vec::new(),
         claude: None,
         codex: None,
-        claude_login_credential: None,
-        codex_login_credential: None,
         github_token_credential: None,
         tunnels: (0..tunnels)
             .map(|n| Tunnel {
@@ -408,7 +406,7 @@ pub(super) fn entry(name: &str, build: Value, snapshot: Value) -> Value {
         "base": { "kind": "tensorlake_ubuntu" },
         "packages": ["jq"],
         "claude": null, "codex": null,
-        "claude_login_credential": null, "codex_login_credential": null, "github_token_credential": null,
+        "github_token_credential": null,
         "tunnels": [],
         "snapshot": snapshot,
         "build": build,

@@ -763,6 +763,28 @@ retired: R-M5WZD
 
 retired: R-FWND6
 
+- 2026-12-08 (R-RCF9H, R-VRQS8, R-C0211, R-AMAJ9, R-B45ZG, R-ZTN67, R-THQ98, R-EPPK8, R-CZ971, R-JGYNP, R-52Y2H,
+  R-8SJ0X, R-JABXZ, R-XT92Q, R-BZABV, R-CEJ97): the helm half of the same decision; the maintainer asked for an explicit
+  rule that Farhelm does not ship OAuth credentials on the user's behalf for terms-of-service reasons without a decision
+  made with a human in the loop, which became R-RCF9H in the global part; schema 107 deletes saved Claude and Codex
+  logins, strips them from recipes and rewrites delivery stamps (R-VRQS8), so the Codex login delivery promises
+  (R-B45ZG, R-ZTN67, R-THQ98, R-EPPK8), the agent-login validation (R-C0211) and the vendor-owned login file gap
+  (R-AMAJ9, whose remaining case, a Codex auth.json already on a host, R-VRQS8 now states) went, and the other rules
+  dropped their logins and Subscription wording; R-CEJ97's summary was reconciled per R-4DGJ9 (its 2026-09-07 wording
+  listed logins); source: maintainer decision 2026-12-08, planning of remove-oauth-credential-shipping
+
+retired: R-C0211
+
+retired: R-AMAJ9
+
+retired: R-B45ZG
+
+retired: R-ZTN67
+
+retired: R-THQ98
+
+retired: R-EPPK8
+
 ## Agent CLI
 
 - 2026-09-28 (R-DQY5W): the maintainer confirmed that command lines are not secret from agents under the read-side

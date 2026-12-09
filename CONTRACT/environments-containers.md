@@ -24,8 +24,8 @@ credentials in the environments-credentials part.
 - R-GMYWK: A container's managed checkout is cloned inside it (default checkout folder, else home); folder destinations
   use its home without Browse or recents.
 - R-R6CE3: The launcher says that deleting a container's last session removes the container and its files.
-- R-CEJ97: Inside a container, credentials, logins, tunnels, updates, hooks, capture, attachments, tabs, links and
-  downloads use the ordinary supervisor paths (list in detail).
+- R-CEJ97: Inside a container, credentials, tunnels, updates, hooks, capture, attachments, tabs, links and downloads use
+  the ordinary supervisor paths (list in detail).
 - R-0Y8GN: Container sessions' tabs, file links and downloads use the ordinary supervisor rules, applied inside their
   container.
 - R-GCBXV: For localhost tunnels a container is remote even on the helm's machine, and loopback means the container's
@@ -205,9 +205,9 @@ enforced_by: review
 
 ### R-CEJ97: Ordinary supervisor paths inside the container
 
-Credentials, subscription logins, recipe tunnels, updates, hooks, conversation capture, attachments, terminal tabs, file
-links and downloads use the ordinary supervisor paths inside the container. Readable files anywhere in that account's
-container filesystem are available under the ordinary file-read rules, against the in-container supervisor.
+Credentials, recipe tunnels, updates, hooks, conversation capture, attachments, terminal tabs, file links and downloads
+use the ordinary supervisor paths inside the container. Readable files anywhere in that account's container filesystem
+are available under the ordinary file-read rules, against the in-container supervisor.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::container_connections_resolve_shared_recipe_selections_and_delivery_records,

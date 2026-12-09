@@ -68,10 +68,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 ## Immediate
 
-- **Remove support for shipping OAuth credentials onto hosts.** Remove any support for shipping OAuth credentials onto
-  hosts. For TOS reasons. For now, the only kind of support for automatic authentication setup we provide is the port
-  forwarding when the user uses an API. Plan: `plans/queue/remove-oauth-credential-shipping.md`.
-
 ## Plan follow-ups
 
 - **Review the two-lane desktop channel before moving more commands.** Check how the shared queue limit, per-lane
@@ -341,10 +337,13 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 #### Wave 5 — Credentials (completes v1)
 
-- **Codex Subscription rotating refresh-token conflict across concurrent sandboxes (and broader sandbox credentials).**
-  Launching multiple per-session sandboxes from a recipe using Codex Subscription copies the same `auth.json` into each
-  sandbox, so the first to rotate its refresh token invalidates the others. Keep in v1 as the final wave (credentials
-  are a separate track; Waves 0–4 focus on sandboxes working smoothly with an API endpoint / load balancer).
+- **API forwarding and tunnel setup for sandbox agents (and broader sandbox credentials).** Farhelm no longer ships
+  OAuth or subscription credentials onto hosts, so the only automatic agent authentication it sets up is a recipe API
+  endpoint, typically reaching a proxy or load balancer on the helm's side through a recipe tunnel. Today the user wires
+  that up by hand in the recipe editor: the agent's base URL, a named endpoint token from Credentials, and a matching
+  row under Tunnels to your side. Make that path straightforward to set up for recipes shared by many concurrent
+  sandboxes. Keep in v1 as the final wave (credentials are a separate track; Waves 0–4 focus on sandboxes working
+  smoothly with an API endpoint / load balancer).
 
 ### v2
 

@@ -27,7 +27,6 @@ use tokio::time::{Instant, timeout_at};
 const PUSH_CONCURRENCY: usize = 4;
 const STORAGE: &str = "could not read or record the host's credential delivery state";
 const TIMED_OUT: &str = "credential delivery did not finish within the SSH timeout";
-const CODEX_LOGIN_LOOKUP: &str = "could not resolve the recipe's Codex login";
 
 /// The reason a replacement's reply gives a host still being delivered to
 /// when the reply was due (see [`CredentialDelivery::push`]). It says where
@@ -45,8 +44,6 @@ fn still_delivering() -> String {
 pub(crate) struct Bindings {
     claude: Option<StoredEndpoint>,
     codex: Option<StoredEndpoint>,
-    claude_login_credential: Option<String>,
-    codex_login_credential: Option<String>,
     github_token_credential: Option<String>,
 }
 
@@ -60,31 +57,21 @@ impl Bindings {
         Self {
             claude: recipe.claude.clone(),
             codex: recipe.codex.clone(),
-            claude_login_credential: recipe.claude_login_credential.clone(),
-            codex_login_credential: recipe.codex_login_credential.clone(),
             github_token_credential: recipe.github_token_credential.clone(),
         }
     }
 
     /// A replacement must not activate another recipe's pending selection edit.
     fn uses(&self, name: &str) -> bool {
-        self.uses_github(name)
-            || self.uses_claude(name)
-            || self.uses_codex_login(name)
-            || self.uses_codex_endpoint(name)
+        self.uses_github(name) || self.uses_claude(name) || self.uses_codex_endpoint(name)
     }
 
-    /// A Codex endpoint cleanup warning belongs to its endpoint token, not a Subscription seed.
+    /// A Codex endpoint cleanup warning belongs to its endpoint token.
     fn uses_codex_endpoint(&self, name: &str) -> bool {
         self.codex
             .as_ref()
             .and_then(|endpoint| endpoint.token_credential.as_deref())
             == Some(name)
-    }
-
-    /// Subscription login writes the separate auth.json file.
-    fn uses_codex_login(&self, name: &str) -> bool {
-        self.codex_login_credential.as_deref() == Some(name)
     }
 
     /// A GitHub replacement must reach the token and helper step, which runs last.
@@ -94,17 +81,22 @@ impl Bindings {
 
     /// Pending Claude cleanup affects a push only if Claude needs that value.
     fn uses_claude(&self, name: &str) -> bool {
-        self.claude_login_credential.as_deref() == Some(name)
-            || self
-                .claude
-                .as_ref()
-                .and_then(|endpoint| endpoint.token_credential.as_deref())
-                == Some(name)
+        self.claude
+            .as_ref()
+            .and_then(|endpoint| endpoint.token_credential.as_deref())
+            == Some(name)
     }
 }
 
 /// Explicit modes distinguish completed cleanup from older no-work records.
 /// A stamp identifies the credential revision without retaining its value.
+///
+/// Serialized with serde's default external tagging (`"Absent"`,
+/// `{"Endpoint":{...}}`), which the schema 107 migration matches in SQL. That
+/// migration rewrote every stamp of the removed `Subscription` variant, so a
+/// record holding one would no longer decode. `Absent` appears only in legacy
+/// stamps (an older Farhelm's, or one schema 107 rewrote); current delivery
+/// never writes it.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 enum EndpointStamp {
     Absent,
@@ -112,11 +104,6 @@ enum EndpointStamp {
     Endpoint {
         base_url: String,
         credential: Option<(String, u64, String)>,
-    },
-    Subscription {
-        name: String,
-        revision: u64,
-        incarnation: String,
     },
 }
 
@@ -135,6 +122,10 @@ enum GithubStamp {
 
 /// Only successful slots are durable. Outer None is unknown, so a partial
 /// failure retries unfinished work without forgetting another slot's success.
+///
+/// Decoding ignores unknown fields, so a record that still carries the
+/// `codex_auth` stamp of a removed Codex login reads fine; schema 107 drops
+/// that field anyway.
 #[derive(Default, Deserialize, Serialize)]
 struct Record {
     home: Option<PathBuf>,
@@ -151,9 +142,6 @@ struct Record {
     /// Legacy settings ownership remains separate from successful endpoint file delivery.
     codex: Option<EndpointStamp>,
     codex_environment: Option<EndpointStamp>,
-    /// Codex refreshes this file itself. Leaving subscription mode must retain
-    /// its last successful seed, or returning would overwrite refreshed bytes.
-    codex_auth: Option<(String, u64, String)>,
     github: Option<GithubStamp>,
 }
 
@@ -170,16 +158,12 @@ struct DeliveryWarnings {
     claude: Option<String>,
     /// Codex's reason, read the same way as `claude`.
     codex: Option<String>,
-    /// The separate Codex login lookup failed too. Only recorded when `lookup_aborted`; otherwise that failure ends
-    /// the pass as a hard error.
-    codex_login_lookup_failed: bool,
 }
 
 /// The first delivery slot a hard failure leaves unfinished. Earlier slots may already have written their credentials.
 #[derive(Debug)]
 enum UnfinishedFrom {
     LaunchEnvironment,
-    CodexLogin,
     Github,
 }
 
@@ -220,7 +204,7 @@ impl DeliveryError {
 impl DeliveryWarnings {
     /// Host details and setup errors can report all affected slots from one pass.
     fn message(&self) -> Option<String> {
-        match (&self.claude_onboarding, self.message_for(true, true, true)) {
+        match (&self.claude_onboarding, self.message_for(true, true)) {
             (Some(onboarding), Some(credentials)) => Some(format!("{onboarding}. {credentials}")),
             (Some(onboarding), None) => Some(onboarding.clone()),
             (None, credentials) => credentials,
@@ -228,11 +212,10 @@ impl DeliveryWarnings {
     }
 
     /// The host and save reply share wording, but a save selects only the slots it needed.
-    fn message_for(&self, claude: bool, codex: bool, codex_login: bool) -> Option<String> {
+    fn message_for(&self, claude: bool, codex: bool) -> Option<String> {
         let mut reasons = [
             self.claude.as_deref().filter(|_| claude),
             self.codex.as_deref().filter(|_| codex),
-            (codex_login && self.codex_login_lookup_failed).then_some(CODEX_LOGIN_LOOKUP),
         ]
         .into_iter()
         .flatten();
@@ -245,19 +228,10 @@ impl DeliveryWarnings {
     }
 
     /// A push for either entry depends on publication of the whole file if a lookup fails.
-    /// A Codex login push depends only on its own warning, and a GitHub push depends on its own slot.
-    fn push_failure(
-        &self,
-        uses_claude: bool,
-        uses_codex: bool,
-        uses_codex_login: bool,
-    ) -> Option<String> {
+    /// A GitHub push depends on its own slot.
+    fn push_failure(&self, uses_claude: bool, uses_codex: bool) -> Option<String> {
         let shared_blocked = self.lookup_aborted && (uses_claude || uses_codex);
-        self.message_for(
-            shared_blocked || uses_claude,
-            shared_blocked || uses_codex,
-            uses_codex_login,
-        )
+        self.message_for(shared_blocked || uses_claude, shared_blocked || uses_codex)
     }
 }
 
@@ -306,8 +280,6 @@ impl LegacySettings {
 /// Secret-bearing values exist only while a serialized operation uses them.
 struct Slot {
     endpoint: Option<ResolvedEndpoint>,
-    /// Claude's setup-token supplies the environment in Subscription mode.
-    subscription: Option<String>,
     stamp: EndpointStamp,
 }
 
@@ -743,21 +715,19 @@ impl CredentialDelivery {
                 };
                 let uses_claude = bindings.uses_claude(name);
                 let uses_codex = bindings.uses_codex_endpoint(name);
-                let uses_codex_login = bindings.uses_codex_login(name);
                 let uses_github = bindings.uses_github(name);
                 match self
                     .apply(&row, Ok(bindings), None, DeliveryPhase::Connected, deadline, guard)
                     .await
                 {
                     Ok(warnings) => {
-                        let failure = warnings.push_failure(uses_claude, uses_codex, uses_codex_login);
+                        let failure = warnings.push_failure(uses_claude, uses_codex);
                         (warnings.message(), failure)
                     }
                     Err(error) => {
-                        let earlier = error.warnings.push_failure(uses_claude, uses_codex, uses_codex_login);
+                        let earlier = error.warnings.push_failure(uses_claude, uses_codex);
                         let blocked = match error.unfinished_from {
                             UnfinishedFrom::LaunchEnvironment => true,
-                            UnfinishedFrom::CodexLogin => uses_codex_login || uses_github,
                             UnfinishedFrom::Github => uses_github,
                         };
                         let failure = if blocked { Some(error.with_warning(earlier)) } else { earlier };
@@ -799,7 +769,7 @@ impl CredentialDelivery {
     /// Resolve revisions under the host lock and record each successful file
     /// before attempting the next. Settled steps avoid further SSH.
     /// A lookup or legacy cleanup warning can leave launch credentials pending
-    /// while independent Codex login and GitHub deliveries finish.
+    /// while the independent GitHub delivery finishes.
     async fn apply(
         &self,
         row: &HostRow,
@@ -865,11 +835,7 @@ impl CredentialDelivery {
         };
         let bindings = bindings.map_err(delivery_failure)?;
         // Endpoint values are resolved inside the same lease and lock as the snapshot they replace.
-        let claude = if let Some(login) = bindings.claude_login_credential {
-            self.resolve_claude_login(login).await
-        } else {
-            self.resolve_endpoint(bindings.claude, "Claude").await
-        };
+        let claude = self.resolve_endpoint(bindings.claude, "Claude").await;
         let codex = match phase {
             DeliveryPhase::Setup => None,
             DeliveryPhase::Connected => Some(self.resolve_endpoint(bindings.codex, "Codex").await),
@@ -879,30 +845,20 @@ impl CredentialDelivery {
             .await
             .map_err(delivery_failure)?;
         warnings.claude_onboarding = claude_onboarding;
-        guard = next_guard;
-        let later_result = async {
-            if let Some(name) = bindings.codex_login_credential {
-                guard = self
-                    .apply_codex_login(row, &target, &mut record, name, guard, &mut warnings)
-                    .await
-                    .map_err(|reason| (reason, UnfinishedFrom::CodexLogin))?;
-            }
-            self.apply_github_token(
+        match self
+            .apply_github_token(
                 row,
                 &target,
                 &mut record,
                 bindings.github_token_credential,
-                guard,
+                next_guard,
             )
             .await
-            .map_err(|reason| (reason, UnfinishedFrom::Github))
-        }
-        .await;
-        match later_result {
+        {
             Ok(()) => Ok(warnings),
-            Err((reason, unfinished_from)) => Err(DeliveryError {
+            Err(reason) => Err(DeliveryError {
                 reason,
-                unfinished_from,
+                unfinished_from: UnfinishedFrom::Github,
                 warnings,
             }),
         }
@@ -936,82 +892,6 @@ impl CredentialDelivery {
             super::agent_endpoints::seed_claude_onboarding(bytes, trust_home)
         })
         .await
-    }
-
-    /// Seed a selected login independently of the launch credentials. Once a launch lookup has stalled that file,
-    /// a failed login lookup also leaves its slot pending so the pass can still reach GitHub under the same host
-    /// lock. Without a stalled launch file, a failed login lookup is a hard error that ends the pass, as before.
-    async fn apply_codex_login(
-        &self,
-        row: &HostRow,
-        target: &ProvisioningTarget,
-        record: &mut Record,
-        name: String,
-        mut guard: OwnedMutexGuard<()>,
-        warnings: &mut DeliveryWarnings,
-    ) -> Result<OwnedMutexGuard<()>, String> {
-        let lookup = name.clone();
-        let result = self
-            .store
-            .conn()
-            .call("resolve Codex login", move |conn| {
-                crate::credentials::secret(
-                    conn,
-                    &lookup,
-                    farhelm_proto::credentials::CredentialKind::CodexLogin,
-                )?
-                .ok_or_else(|| anyhow::anyhow!("Codex login no longer exists"))
-            })
-            .await;
-        let (auth, revision, incarnation) = match result {
-            Ok(login) => login,
-            Err(_) if warnings.lookup_aborted => {
-                warnings.codex_login_lookup_failed = true;
-                return Ok(guard);
-            }
-            Err(_) => return Err(CODEX_LOGIN_LOOKUP.into()),
-        };
-        let stamp = (name, revision, incarnation);
-        if record.codex_auth.as_ref() == Some(&stamp) {
-            return Ok(guard);
-        }
-        if record.home.is_none() {
-            record.home = Some(self.settings_home(target).await?);
-            guard = self.write_record(row, record, guard).await?;
-        }
-        // Never read auth.json: Codex owns its refreshed contents. The last delivered stamp alone authorizes a
-        // replacement.
-        let directory = record
-            .home
-            .as_ref()
-            .ok_or("the host has no known home directory")?
-            .join(".codex");
-        let path = directory.join("auth.json");
-        let backend = self
-            .backend
-            .as_ref()
-            .ok_or("credential delivery is unavailable")?;
-        backend
-            .ensure_directories(
-                target,
-                &[DirectorySpec {
-                    path: directory,
-                    mode: 0o700,
-                    shared: true,
-                }],
-            )
-            .await
-            .map_err(|error| {
-                error.redacted_reason("could not prepare the Codex login directory")
-            })?;
-        let temporary =
-            path.with_file_name(format!(".auth.json.farhelm-tmp-{}", uuid::Uuid::new_v4()));
-        backend
-            .install_bytes(target, auth.as_bytes(), &path, &temporary, 0o600)
-            .await
-            .map_err(|error| error.redacted_reason("could not install the Codex login"))?;
-        record.codex_auth = Some(stamp);
-        self.write_record(row, record, guard).await
     }
 
     /// Resolve GitHub last so a stale selection here cannot withhold earlier slot deliveries or their stamps.
@@ -1114,8 +994,7 @@ impl CredentialDelivery {
             return Ok((guard, DeliveryWarnings::default()));
         }
         let mut warnings = DeliveryWarnings::default();
-        let mut credentials =
-            super::agent_endpoints::claude_environment(claude.endpoint, claude.subscription);
+        let mut credentials = super::agent_endpoints::claude_environment(claude.endpoint);
         let mut claude_stamp = Some(claude.stamp);
         let mut codex_stamp = codex.map(|slot| {
             super::agent_endpoints::add_codex_endpoint(&mut credentials, slot.endpoint);
@@ -1262,7 +1141,7 @@ impl CredentialDelivery {
         Ok((guard, None))
     }
 
-    /// Recover the login home for vendor-owned settings or a Subscription seed.
+    /// Recover the login home for vendor-owned settings.
     async fn settings_home(&self, target: &ProvisioningTarget) -> Result<PathBuf, String> {
         let backend = self
             .backend
@@ -1375,7 +1254,6 @@ impl CredentialDelivery {
         let Some(endpoint) = endpoint else {
             return Ok(Slot {
                 endpoint: None,
-                subscription: None,
                 stamp: EndpointStamp::Cleared,
             });
         };
@@ -1394,36 +1272,6 @@ impl CredentialDelivery {
                 credential,
             },
             endpoint: Some(resolved),
-            subscription: None,
-        })
-    }
-
-    /// Bind the setup-token to its catalog incarnation and revision under the
-    /// host lock. Replacement uses the same connection lease and durable-file
-    /// boundary as endpoints, never a cached secret or a separate agent home.
-    async fn resolve_claude_login(&self, name: String) -> Result<Slot, String> {
-        let lookup = name.clone();
-        let (token, revision, incarnation) = self
-            .store
-            .conn()
-            .call("resolve Claude login", move |conn| {
-                crate::credentials::secret(
-                    conn,
-                    &lookup,
-                    farhelm_proto::credentials::CredentialKind::ClaudeLogin,
-                )?
-                .ok_or_else(|| anyhow::anyhow!("Claude login no longer exists"))
-            })
-            .await
-            .map_err(|_| "could not resolve the recipe's Claude login")?;
-        Ok(Slot {
-            endpoint: None,
-            subscription: Some(token),
-            stamp: EndpointStamp::Subscription {
-                name,
-                revision,
-                incarnation,
-            },
         })
     }
 

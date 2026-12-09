@@ -63,8 +63,7 @@ environments-recipes and tensorlake-hosts parts and the harness-claude and harne
   write's own immediate transaction.
 - R-TD045: Credential decoder and database diagnostics never reach responses or logs; secret-bearing request types have
   no Debug, and the GUI and UI channel's generic commands omit request bodies from Debug.
-- R-FPK9Y: Tokens are at most 4096 visible ASCII bytes, a Codex login must be a JSON object of at most 64 KiB (vendor
-  fields kept), and credential requests are capped at 512 KiB.
+- R-FPK9Y: Tokens are at most 4096 visible ASCII bytes, and credential requests are capped at 512 KiB.
 
 **Recipe references**
 
@@ -72,8 +71,6 @@ environments-recipes and tensorlake-hosts parts and the harness-claude and harne
   the delete's immediate transaction.
 - R-3W8WF: Recipe create and update check each credential's existence and required kind inside their own immediate write
   transactions; saving a recipe reads credential metadata only.
-- R-2V369: Recipes may name a Claude and a Codex login credential, each mutually exclusive with that agent's endpoint;
-  neither present means None.
 
 **Saving a replacement**
 
@@ -117,25 +114,17 @@ environments-recipes and tensorlake-hosts parts and the harness-claude and harne
 **Warnings**
 
 - R-NKVFJ: If either agent's launch-credential lookup fails, delivery leaves the combined file, both launch stamps and
-  both legacy settings files alone, reports each failure by agent, and continues to Codex auth and GitHub.
-- R-D8H7Z: A failed Codex auth lookup ends the pass before GitHub, unless a launch lookup also failed on that pass, in
-  which case GitHub can still finish.
-- R-RACCN: Host details report earlier launch-lookup and cleanup warnings alongside a failure that stops the Codex login
-  or GitHub step.
+  both legacy settings files alone, reports each failure by agent, and continues to GitHub.
+- R-RACCN: Host details report earlier launch-lookup and cleanup warnings alongside a failure that stops the GitHub
+  step.
 - R-6X9Q3: Delivery warnings are ordered by attempt, so an older timeout never replaces a newer result.
 - R-B3HPR: Delivery warning changes invalidate the host feed and show in host details, rail color and attention grouping
   regardless of connection phase.
 - R-JS8RW: Read and parse failures of agent settings omit file contents and parser details, so tokens stay out of
   progress.
 
-**Codex auth and GitHub**
+**GitHub**
 
-- R-45Z5G: Codex auth is written to the host's ordinary .codex/auth.json through the private stdin uploader only when
-  the selected name, revision or creation UUID changed; its stamp survives Endpoint, None and reconnects.
-- R-GHMD9: Delivery never reads auth.json, tests no remote ownership marker, and creates no separate agent home or retry
-  task.
-- R-EPBZ0: Codex auth delivery is not exactly-once: a remote success with a lost response, or a crash before the local
-  stamp, stays ambiguous (known gap).
 - R-GEKT5: Without a previous successful GitHub stamp, delivery runs `gh auth setup-git --force --hostname github.com`;
   a missing gh is a fixed warning, and a failure leaves the slot unknown or at its previous stamp.
 - R-AE7P0: Selecting None for GitHub edits no Git configuration; there is no helper journal or credential cache.
@@ -143,7 +132,8 @@ environments-recipes and tensorlake-hosts parts and the harness-claude and harne
 **Legacy settings cleanup**
 
 - R-Q15H7: Before the launch snapshot is published, a legacy stamp authorizes clearing that agent's old Farhelm settings
-  keys; for Codex only an Endpoint stamp counts, and an Absent stamp leaves settings alone.
+  keys: for Claude any stamp other than Cleared counts, while for Codex only an Endpoint stamp counts and an Absent
+  stamp leaves settings alone.
 - R-CN0ND: A host with no legacy stamp records Cleared directly, preserving its image settings.
 - R-5QXB1: A failed legacy cleanup keeps its stamp for retry and withholds that agent's entry; the other agent and
   GitHub still proceed, and the warning names the agent.
@@ -182,7 +172,7 @@ Beyond R-4G1V6 (an empty replacement keeps the saved value): replacements increm
 timestamp second, and blank saves keep the existing row. Overflow refuses the replacement without changing the value.
 
 enforced_by: test:/crates/farhelm-helm/src/credentials_tests.rs::replacement_keeps_identity_and_blank_keeps_revision,
-test:/crates/farhelm-helm/src/credentials_tests.rs::codex_accepts_opaque_objects_and_revision_overflow_is_safe
+test:/crates/farhelm-helm/src/credentials_tests.rs::token_bounds_and_revision_overflow_leave_the_value_unchanged
 
 ### R-2SZX8: The hidden creation identity
 
@@ -223,12 +213,10 @@ test:/crates/farhelm-proto/src/ui_channel.rs::command_debug_omits_the_request_bo
 
 ### R-FPK9Y: Secret bounds
 
-Beyond R-C0211 (a Codex login is validated only as a JSON object of at most 64 KiB): tokens reuse the visible-ASCII
-4096-byte bound. Codex accepts only a JSON object of at most 64 KiB and preserves vendor fields. The 512 KiB request cap
-leaves room for the JSON escaping of the bounded pasted file.
+Tokens reuse the visible-ASCII 4096-byte bound, and a credential request body is capped at 512 KiB.
 
 enforced_by:
-test:/crates/farhelm-helm/src/credentials_tests.rs::codex_accepts_opaque_objects_and_revision_overflow_is_safe,
+test:/crates/farhelm-helm/src/credentials_tests.rs::token_bounds_and_revision_overflow_leave_the_value_unchanged,
 test:/crates/farhelm-helm/src/credentials_tests.rs::authentication_and_body_limit_refuse_without_echoing_contents,
 review
 
@@ -244,19 +232,12 @@ review
 ### R-3W8WF: Recipes check their credentials transactionally
 
 Beyond R-NHFCJ (recipes refuse missing or wrong-kind credentials): both recipe create and update check existence and the
-required endpoint-token, Claude-login, Codex-login or GitHub-token kind inside their own immediate write transactions,
-which excludes a competing delete even across independent SQLite connections. Saving a recipe checks metadata alone.
+required endpoint-token or GitHub-token kind inside their own immediate write transactions, which excludes a competing
+delete even across independent SQLite connections. Saving a recipe checks metadata alone.
 
 enforced_by:
 test:/crates/farhelm-helm/src/tensorlake/recipes_tests.rs::recipe_reference_admission_and_credential_delete_have_one_winner,
 review
-
-### R-2V369: Recipe login names
-
-Recipes persist optional `claude_login_credential` and `codex_login_credential` names, each mutually exclusive with that
-agent's optional endpoint. Neither present means None.
-
-enforced_by: review
 
 ### R-KZ4DG: Delivery after saving cannot be abandoned
 
@@ -293,8 +274,7 @@ save reports only failures affecting its selected slots, including an earlier fa
 
 enforced_by:
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::endpoint_lookup_failures_preserve_the_shared_file_and_fail_dependent_pushes,
-test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_github_save_reports_the_codex_login_failure_that_blocked_it,
-test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::delivered_codex_login_save_leaves_other_failures_in_host_details
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_github_save_reports_the_launch_credentials_failure_that_blocked_it
 
 ### R-HK5RP: Delivery converges at three points
 
@@ -324,7 +304,7 @@ enforced_by: review
 ### R-AY2M8: A setup-time Claude lookup failure
 
 enforced_by:
-test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::claude_lookup_failure_allows_codex_login_rotation_and_reports_a_setup_notice
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::claude_lookup_failure_leaves_github_available_and_reports_a_setup_notice
 
 ### R-FZTH7: The delivery record belongs to delivery
 
@@ -375,27 +355,16 @@ enforced_by: review
 
 Beyond R-JGYNP (the host keeps both agents' last delivered launch credentials and warns per affected agent): when either
 agent's selected launch credential lookup fails, delivery leaves the combined file, both launch stamps and both legacy
-settings files alone. It reports each failed lookup by agent and continues with the separate Codex auth and GitHub
-slots.
+settings files alone. It reports each failed lookup by agent and continues with the separate GitHub slot.
 
 enforced_by:
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::endpoint_lookup_failures_preserve_the_shared_file_and_fail_dependent_pushes,
-test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::claude_lookup_failure_allows_codex_login_rotation_and_reports_a_setup_notice
-
-### R-D8H7Z: A failed Codex auth lookup
-
-If the Codex auth lookup also fails on a pass where a launch lookup failed, it is reported too and the GitHub slot can
-still finish; without a failed launch lookup, a failed Codex auth lookup still ends the pass before GitHub.
-
-enforced_by:
-test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::claude_lookup_failure_allows_codex_login_rotation_and_reports_a_setup_notice,
-test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::a_github_save_reports_the_codex_login_failure_that_blocked_it,
-review
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::claude_lookup_failure_leaves_github_available_and_reports_a_setup_notice
 
 ### R-RACCN: Host details keep earlier warnings
 
 enforced_by:
-test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::delivered_codex_login_save_leaves_other_failures_in_host_details,
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::endpoint_lookup_failures_preserve_the_shared_file_and_fail_dependent_pushes,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::stamped_claude_cleanup_gates_only_its_launch_environment
 
 ### R-6X9Q3: Warnings are ordered by attempt
@@ -416,32 +385,6 @@ enforced_by:
 test:/crates/farhelm-helm/src/provisioning/agent_endpoints.rs::incompatible_codex_documents_fail_without_echoing_contents,
 test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::backend_failures_leave_saved_values_and_safe_warnings
 
-### R-45Z5G: Codex auth is seeded only on change
-
-Beyond R-B45ZG and R-THQ98 (the login is written only when it differs from the last successful delivery, and that memory
-survives switching to Endpoint or None): the comparison covers the selected name, revision and creation UUID, so a
-deleted and recreated name counts as a change. Codex auth goes through the private stdin uploader into the ordinary
-.codex/auth.json. Its stamp commits before GitHub and is retained across Endpoint and None. Neither a reconnect nor a
-later-slot failure can cause an unchanged seed to overwrite Codex's refreshed file.
-
-enforced_by:
-test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::codex_refresh_survives_reconnect_and_mode_changes_until_replacement,
-test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::recreated_codex_login_is_delivered_after_none_preserved_the_old_seed,
-test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::codex_auth_success_is_durable_before_later_github_failure
-
-### R-GHMD9: Delivery never reads Codex's auth file
-
-Beyond R-ZTN67 (after delivery Codex owns and refreshes auth.json, and Farhelm never reads it): delivery also tests no
-remote ownership marker and creates no separate agent home or retry task.
-
-enforced_by: review
-
-### R-EPBZ0: Codex auth is not exactly-once
-
-Known gap: a remote success with a lost response, or a process crash before the local stamp commits, remains ambiguous.
-
-enforced_by: review
-
 ### R-GEKT5: First GitHub delivery sets up gh
 
 The command is token-free. A missing gh is a fixed warning after the token file is installed, and failure leaves the
@@ -461,7 +404,9 @@ review
 
 Beyond R-XM628 and R-3TB7V (an earlier Farhelm delivery's stamp authorizes one cleanup of Farhelm's old entries in the
 agent's settings): before publishing the snapshot, a legacy stamp authorizes clearing the old Farhelm keys for that
-agent. For Codex, only an Endpoint stamp records a settings write. An old Absent stamp leaves settings alone.
+agent. For Claude, any stamp other than Cleared counts (Absent or Endpoint, including stamps the schema 107 upgrade
+rewrote from the removed Subscription mode). For Codex, only an Endpoint stamp records a settings write, and an old
+Absent stamp leaves Codex settings alone.
 
 Why: otherwise an old Claude settings URL can take precedence and receive the new token, and an old Codex settings
 bearer can survive a provider override that omits a bearer.
@@ -474,7 +419,7 @@ test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::codex_n
 ### R-CN0ND: No legacy stamp, nothing to clean
 
 enforced_by:
-test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::claude_subscription_reconciles_modes_replacements_and_reconnects
+test:/crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::claude_modes_reconcile_without_touching_unstamped_settings
 
 ### R-5QXB1: A failed legacy cleanup
 

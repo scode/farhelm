@@ -1,14 +1,15 @@
 +++
 kind = "area"
-scope = "Named credentials catalog and delivery to recipe hosts: per-agent None/API endpoint/Subscription, GitHub token and gh helper, removal and failure reporting, credentials never reach the preparer, agent credentials stay on agent hosts"
+scope = "Named credentials catalog and delivery to recipe hosts: per-agent None/API endpoint, GitHub token and gh helper, removal and failure reporting, credentials never reach the preparer, agent credentials stay on agent hosts"
 +++
 
 # Environment credentials
 
 This part covers the named credential catalog in Settings → Credentials and how an environment recipe's credential
 choices reach the hosts made from it. Recipes themselves, and when delivery runs and how it reports a late host, are in
-the environments-recipes part; what each harness does with a delivered credential (Codex's endpoint provider and
-auth.json, Claude's settings files) is in its harness part.
+the environments-recipes part; what each harness does with a delivered credential (Codex's endpoint provider, Claude's
+settings files) is in its harness part. Farhelm does not store or ship vendor OAuth or consumer subscription credentials
+(R-RCF9H in the global part); the only agent credentials it supplies are API endpoints.
 
 ## Summary
 
@@ -20,8 +21,6 @@ auth.json, Claude's settings files) is in its harness part.
   nor can a saved credential's kind.
 - R-RW2E7: Editing a credential opens in place with Back, Name, a write-only secret field, Delete, Cancel and Save.
 - R-N95H3: The credential editor keeps its fields in one card.
-- R-C0211: The helm accepts agent logins over its API, though Settings does not offer them: Claude Code (a
-  `claude setup-token` token) or Codex (an auth.json, validated only as a JSON object of at most 64 KiB).
 - R-4G1V6: An empty credential replacement keeps the saved value, and Settings never returns a saved secret.
 - R-87W6Z: A failed credential save keeps the draft and shows its reason; closing Settings counts the credential draft
   as unsaved.
@@ -70,9 +69,10 @@ auth.json, Claude's settings files) is in its harness part.
 
 - R-42X20: Removing a credential from Farhelm is best effort: connected hosts reconcile Farhelm-managed credential files
   at their next connection.
-- R-AMAJ9: Vendor-owned login files, including a delivered Codex login, follow the vendor's own sign-out rules, not
-  Farhelm's removal (known gap).
 - R-76Y51: A leaked credential must still be revoked with the vendor even after removing it from Farhelm.
+- R-VRQS8: Upgrading drops saved Claude and Codex login entries and strips them from recipes (switching those agents to
+  None without changing snapshots); connected hosts clear Farhelm-managed Claude OAuth tokens on next connect, while any
+  previously delivered Codex auth.json stays on the host until signed out in Codex.
 
 **Where credentials live and who owns them**
 
@@ -86,8 +86,8 @@ auth.json, Claude's settings files) is in its harness part.
   configuration give undefined results (known gap).
 - R-T0N58: Credentials in image and user settings belong to the image or user: an unstamped Codex bearer, custom headers
   and helpers stay in place.
-- R-JABXZ: Farhelm delivers none of its agent logins, endpoint credentials, GitHub tokens, gh Git configuration or
-  tunnels to the snapshot preparer; they are applied per host.
+- R-JABXZ: Farhelm delivers none of its endpoint credentials, GitHub tokens, gh Git configuration or tunnels to the
+  snapshot preparer; they are applied per host.
 - R-DADGY: A custom base's existing authentication is preserved and may be inherited by hosts for agents whose recipe
   choice is None; the base author is responsible (accepted).
 
@@ -119,14 +119,6 @@ test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::back_and_cancel_di
 ### R-N95H3: The credential editor's card
 
 enforced_by: review
-
-### R-C0211: Agent logins
-
-Settings does not create, list or edit agent logins. The helm accepts them over its API: Claude takes the token from
-`claude setup-token`, and Codex an auth.json, validated only as a JSON object of at most 64 KiB.
-
-enforced_by:
-test:crates/farhelm-helm/src/credentials_tests.rs::codex_accepts_opaque_objects_and_revision_overflow_is_safe, review
 
 ### R-4G1V6: Secrets are write-only
 
@@ -202,8 +194,8 @@ test:crates/gui/farhelm-gui/src/settings/recipes/draft_tests.rs::claude_modes_ke
 
 ### R-CZ971: Recipes refer to credentials by name
 
-Recipes select API endpoint tokens, GitHub tokens and Claude or Codex subscription logins by name; setup, connection and
-replacement delivery resolve the current saved values.
+Recipes select API endpoint tokens and GitHub tokens by name; setup, connection and replacement delivery resolve the
+current saved values.
 
 enforced_by:
 test:crates/farhelm-helm/src/tensorlake/recipes_tests.rs::endpoint_references_survive_url_changes_and_track_replacements,
@@ -245,11 +237,11 @@ enforced_by: review
 
 If Farhelm cannot read either Claude's or Codex's recipe credential, the host keeps both agents' last delivered launch
 credentials. The host warning names each affected agent, and a replacement for those launch credentials reports that
-delivery failed. Separate Codex login and GitHub token updates can still reach the host.
+delivery failed. Separate GitHub token updates can still reach the host.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::endpoint_lookup_failures_preserve_the_shared_file_and_fail_dependent_pushes,
-test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::claude_lookup_failure_allows_codex_login_rotation_and_reports_a_setup_notice
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::claude_lookup_failure_leaves_github_available_and_reports_a_setup_notice
 
 ### R-865TB: The GitHub token file
 
@@ -307,18 +299,20 @@ Farhelm-managed credential files at its next connection, subject to the delivery
 
 enforced_by: review
 
-### R-AMAJ9: Vendor-owned login files
-
-Removing the credential from Farhelm does not necessarily remove a vendor-owned login file; it follows the vendor's own
-sign-out rules. A delivered Codex login is one example.
-
-enforced_by: review
-
 ### R-76Y51: Revoke leaked credentials with the vendor
 
 Removal from Farhelm is best effort (R-42X20).
 
 enforced_by: review
+
+### R-VRQS8: Upgrading drops saved agent logins
+
+The upgrade deletes the login entries rather than keeping data Farhelm does not deliver (R-RCF9H). A Codex auth.json a
+host already received belongs to Codex: removing it is not among the configuration edits R-AHMF8 allows.
+
+enforced_by:
+test:crates/farhelm-helm/src/credentials_tests.rs::schema_107_drops_subscription_logins_and_preserves_everything_else,
+test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::schema_107_upgrade_clears_subscription_delivery_on_next_connect
 
 ### R-F1MV9: Agent credentials stay on the agent's host
 
@@ -328,9 +322,9 @@ enforced_by: review
 
 ### R-52Y2H: The credential catalog
 
-The Settings credential catalog is an explicit exception to R-F1MV9: the helm stores logins and tokens the user enters
-there, unencrypted, and never returns their saved values. For environment recipes it sends selected values only to those
-hosts, into their usual configuration or Farhelm's own state there.
+The Settings credential catalog is an explicit exception to R-F1MV9: the helm stores tokens the user enters there,
+unencrypted, and never returns their saved values. For environment recipes it sends selected values only to those hosts,
+into Farhelm's own state there.
 
 enforced_by: test:crates/farhelm-helm/src/credentials_tests.rs::routes_never_return_secrets_and_refuse_identity_changes,
 review
@@ -344,9 +338,9 @@ enforced_by: review
 
 ### R-8SJ0X: Two owners for one agent's credentials
 
-For each agent, credentials belong either to Farhelm (API endpoint or Subscription) or to the base image and host
-(None). When Farhelm supplies credentials, credentials for that agent already present in the image or host configuration
-give undefined results; Farhelm does not reconcile the two.
+For each agent, credentials belong either to Farhelm (API endpoint) or to the base image and host (None). When Farhelm
+supplies credentials, credentials for that agent already present in the image or host configuration give undefined
+results; Farhelm does not reconcile the two.
 
 enforced_by: review
 
@@ -363,10 +357,10 @@ test:crates/farhelm-helm/src/provisioning/agent_endpoints.rs::codex_cleanup_keep
 
 ### R-JABXZ: Nothing reaches the preparer
 
-Farhelm delivers none of its own agent logins, endpoint credentials, GitHub tokens, gh Git configuration or tunnels to
-the preparer sandbox: preparation invokes no credential delivery or gh setup and creates no tunnels. Credentials and
-tunnels selected in Farhelm stay per-host connection and setup work, applied separately to each host and never baked
-into the prepared snapshot.
+Farhelm delivers none of its own endpoint credentials, GitHub tokens, gh Git configuration or tunnels to the preparer
+sandbox: preparation invokes no credential delivery or gh setup and creates no tunnels. Credentials and tunnels selected
+in Farhelm stay per-host connection and setup work, applied separately to each host and never baked into the prepared
+snapshot.
 
 enforced_by: review
 

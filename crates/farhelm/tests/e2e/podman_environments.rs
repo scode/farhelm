@@ -1044,8 +1044,7 @@ impl Fixture {
                     "size":{"cpus":1,"memory_gb":1,"disk_gb":10}, "packages":["python3"],
                     "claude":{"base_url":ENDPOINT,"token_credential":self.recipe},
                     "codex":{"base_url":CODEX_ENDPOINT,"token_credential":self.recipe},
-                    "claude_login_credential":null,
-                    "codex_login_credential":null,"github_token_credential":null,"tunnels":[]}
+                    "github_token_credential":null,"tunnels":[]}
             }),
         )
         .await;

@@ -15,9 +15,6 @@ use std::task::{Context, Waker};
 const FIRST: &str = "fictional-first-endpoint-token";
 const SECOND: &str = "fictional-replacement-endpoint-token";
 const THIRD: &str = "fictional-third-endpoint-token";
-const CODEX_FIRST: &str =
-    r#"{"tokens":{"refresh_token":"fictional-codex-seed"},"vendor_field":true}"#;
-const CODEX_REFRESHED: &str = r#"{"tokens":{"refresh_token":"fictional-codex-refreshed"}}"#;
 
 /// A broken first-run document must leave the current credentials usable.
 /// Reconnection retries the seed once the user repairs the file, then leaves later edits alone.
@@ -98,7 +95,7 @@ async fn claude_onboarding_retries_without_interrupting_credentials() {
 #[farhelm_testtrace::test]
 async fn disposable_claude_onboarding_adds_only_the_home_trust_key() {
     let mut f = Fixture::new(false).await;
-    f.select_claude(None, false).await;
+    f.select_claude(false).await;
     let sandbox = "sandbox-fixture";
     let id = f
         .store
@@ -506,26 +503,12 @@ impl Fixture {
         ))
     }
 
-    /// Seed only the catalog. The host file must be created by actual delivery,
-    /// so the test cannot accidentally prove its own fixture write instead.
-    async fn codex_credential(&self) {
-        self.store
-            .create_credential(CreateCredential {
-                name: "codex-work".into(),
-                kind: CredentialKind::CodexLogin,
-                secret: CODEX_FIRST.into(),
-            })
-            .await
-            .unwrap();
-    }
-
-    /// Change only Codex's selected mode, keeping the endpoint and optional
-    /// GitHub slot available to exercise earlier/later partial successes.
-    async fn select_codex(&self, login: bool, api_endpoint: bool, github: bool) {
+    /// Change only Codex's endpoint selection, keeping Claude's endpoint and an
+    /// optional GitHub slot available to exercise earlier/later partial successes.
+    async fn select_codex(&self, api_endpoint: bool, github: bool) {
         let mut recipe = crate::tensorlake::recipes::tests_support::save();
         recipe.claude = Some(endpoint("https://first.example/v1", "work"));
         recipe.codex = api_endpoint.then(|| endpoint("https://codex.example/v1", "work"));
-        recipe.codex_login_credential = login.then(|| "codex-work".into());
         recipe.github_token_credential = github.then(|| "git-work".into());
         self.store
             .update_tensorlake_recipe("recipe".into(), recipe)
@@ -536,47 +519,35 @@ impl Fixture {
 
     /// Use real catalog admission and recipe writes so delivery's frozen
     /// binding can distinguish a pending mode edit from a value replacement.
-    async fn select_claude(&self, login: Option<&str>, api_endpoint: bool) {
+    async fn select_claude(&self, api_endpoint: bool) {
         let mut recipe = crate::tensorlake::recipes::tests_support::save();
         recipe.claude = api_endpoint.then(|| endpoint("https://first.example/v1", "work"));
-        recipe.claude_login_credential = login.map(str::to_owned);
         self.store
             .update_tensorlake_recipe("recipe".into(), recipe)
             .await
             .unwrap()
             .unwrap();
     }
-
-    /// The fake value lives only in the catalog until delivery writes the
-    /// ordinary settings file. No fixture preinstalls the expected token.
-    async fn claude_credential(&self, value: &str) {
-        let saved = self
-            .store
-            .create_credential(CreateCredential {
-                name: "claude-work".into(),
-                kind: CredentialKind::ClaudeLogin,
-                secret: value.into(),
-            })
-            .await
-            .unwrap();
-        assert_eq!(saved.revision, 1);
-    }
 }
 
-/// A mode edit waits for connection, while a saved value replacement reaches
-/// the current connection. Image settings without a legacy stamp survive
-/// every mode, and unchanged reconnects skip remote work.
+/// Why it matters: without a legacy stamp Farhelm never wrote the host's Claude
+/// settings, so they belong to the image or the user and must survive every
+/// credential mode, while the launch credentials file follows the recipe.
+/// Specified: with no legacy stamp, `~/.claude/settings.json` keeps its exact
+/// bytes through API endpoint and None modes, even when it carries the keys a
+/// stamped cleanup would remove. A replacement of the selected endpoint token
+/// reaches the current connection, the durable record never holds the value,
+/// and an unchanged reconnect after a helm restart does no transport work.
+/// Switching to None removes the launch credentials file on the next
+/// connection, and switching back writes the endpoint again.
 #[farhelm_testtrace::test]
-async fn claude_subscription_reconciles_modes_replacements_and_reconnects() {
-    const LOGIN: &str = "sk-ant-oat01-fictional-claude-first";
-    const REPLACED: &str = "sk-ant-oat01-fictional-claude-second";
+async fn claude_modes_reconcile_without_touching_unstamped_settings() {
     let f = Fixture::new(false).await;
-    f.claude_credential(LOGIN).await;
     let settings_path = f.home.join(".claude/settings.json");
     tokio::fs::create_dir(settings_path.parent().unwrap())
         .await
         .unwrap();
-    let image_settings = br#"{"permissions":{"allow":["Read"]},"env":{"KEEP":"personal","CLAUDE_CODE_OAUTH_TOKEN":"image-token"}}"#;
+    let image_settings = br#"{"permissions":{"allow":["Read"]},"env":{"KEEP":"personal","ANTHROPIC_BASE_URL":"https://image.example","CLAUDE_CODE_OAUTH_TOKEN":"image-token"}}"#;
     tokio::fs::write(&settings_path, image_settings)
         .await
         .unwrap();
@@ -586,31 +557,18 @@ async fn claude_subscription_reconciles_modes_replacements_and_reconnects() {
             .await
             .unwrap()
             .claude
-            .is_none()
+            .is_none(),
+        "premise: no earlier Farhelm stamped this host's Claude settings"
     );
     let lease = f.connected().await;
-    f.select_claude(Some("claude-work"), false).await;
-    let before = f.operations();
-    assert!(
-        f.delivery
-            .push("claude-work", past_the_ssh_budget(), &f.events)
-            .await
-            .is_empty()
-    );
-    assert_eq!(f.operations(), before, "recipe edits remain deferred");
-    assert!(!f.claude().await.contains(LOGIN));
-    drop(lease);
-    let lease = f.delivery.enter(&f.row);
-    f.delivery.connect(&f.row, &f.events).await;
-    assert_eq!(f.delivery.warning(f.row.id), None);
-    let settings: serde_json::Value = serde_json::from_str(&f.claude().await).unwrap();
-    assert_eq!(settings["env"]["CLAUDE_CODE_OAUTH_TOKEN"], LOGIN);
-    assert!(settings["env"].get("ANTHROPIC_BASE_URL").is_none());
-    assert!(settings["env"].get("ANTHROPIC_AUTH_TOKEN").is_none());
-    assert_eq!(
-        settings["env"],
-        serde_json::json!({"CLAUDE_CODE_OAUTH_TOKEN": LOGIN})
-    );
+    let endpoint_env = |token: &str| {
+        serde_json::json!({
+            "ANTHROPIC_BASE_URL": "https://first.example/v1",
+            "ANTHROPIC_AUTH_TOKEN": token,
+        })
+    };
+    let credentials: serde_json::Value = serde_json::from_str(&f.claude().await).unwrap();
+    assert_eq!(credentials["env"], endpoint_env(FIRST));
     assert_eq!(
         tokio::fs::read(&settings_path).await.unwrap(),
         image_settings
@@ -630,16 +588,17 @@ async fn claude_subscription_reconciles_modes_replacements_and_reconnects() {
             & 0o777,
         0o600
     );
-    f.replace("claude-work", REPLACED).await;
+    f.replace("work", SECOND).await;
     assert!(
         f.delivery
-            .push("claude-work", past_the_ssh_budget(), &f.events)
+            .push("work", past_the_ssh_budget(), &f.events)
             .await
             .is_empty()
     );
-    assert!(f.claude().await.contains(REPLACED) && !f.claude().await.contains(LOGIN));
+    let credentials: serde_json::Value = serde_json::from_str(&f.claude().await).unwrap();
+    assert_eq!(credentials["env"], endpoint_env(SECOND));
     let record = f.delivery.read_record(&f.row).await.unwrap();
-    assert!(!serde_json::to_string(&record).unwrap().contains(REPLACED));
+    assert!(!serde_json::to_string(&record).unwrap().contains(SECOND));
     drop(lease);
     let restarted = CredentialDelivery::new(f.store.clone(), f.backend.clone());
     let lease = restarted.enter(&f.row);
@@ -652,20 +611,14 @@ async fn claude_subscription_reconciles_modes_replacements_and_reconnects() {
         "unchanged reconnect performs no transport work"
     );
     drop(lease);
-    for endpoint in [true, false] {
-        f.select_claude(None, endpoint).await;
+    for endpoint in [false, true] {
+        f.select_claude(endpoint).await;
         let lease = restarted.enter(&f.row);
         restarted.connect(&f.row, &f.events).await;
         assert_eq!(restarted.warning(f.row.id), None);
         if endpoint {
             let credentials: serde_json::Value = serde_json::from_str(&f.claude().await).unwrap();
-            assert_eq!(
-                credentials["env"],
-                serde_json::json!({
-                    "ANTHROPIC_BASE_URL": "https://first.example/v1",
-                    "ANTHROPIC_AUTH_TOKEN": FIRST,
-                })
-            );
+            assert_eq!(credentials["env"], endpoint_env(SECOND));
         } else {
             assert!(!f.claude_path().exists());
         }
@@ -675,6 +628,174 @@ async fn claude_subscription_reconciles_modes_replacements_and_reconnects() {
         );
         drop(lease);
     }
+}
+
+/// Why it matters: upgrading removes subscription logins from the helm, but a
+/// host that already received one still holds it; the upgrade promise is that
+/// the next connection takes the Claude OAuth token out of Farhelm's own
+/// files without touching the Codex login file that Codex now owns.
+/// Specified: a schema 106 database whose host was delivered a Claude
+/// subscription (launch and legacy stamps), a Codex login (`codex_auth`) and a
+/// Codex API endpoint is reopened, which runs the schema 107 upgrade. The
+/// recipe then selects no Claude credentials, the login catalog rows are gone,
+/// and the record reads with the Claude launch stamp unknown and the legacy
+/// stamp Absent. The next connection leaves no `CLAUDE_CODE_OAUTH_TOKEN` in
+/// the launch credentials file while keeping the Codex endpoint and its token,
+/// removes Farhelm's old keys from `~/.claude/settings.json` while keeping the
+/// user's, leaves `~/.codex/auth.json` byte for byte, and records a settled
+/// state that a further connection does no transport work for.
+#[farhelm_testtrace::test]
+async fn schema_107_upgrade_clears_subscription_delivery_on_next_connect() {
+    const OAUTH: &str = "sk-ant-oat01-fictional-legacy-login";
+    const CODEX_AUTH: &str = r#"{"tokens":{"refresh_token":"fictional-codex-refreshed"}}"#;
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("helm.db");
+    let store = HelmStore::open(&path).await.unwrap();
+    let mut f = Fixture::with_store(root, store, true).await;
+    f.admit().await;
+
+    // Plant what a schema 106 helm left behind: login rows, a recipe in Claude
+    // Subscription mode beside a Codex endpoint, and the host's stamps.
+    let work = f.stamp("work", 1).await;
+    let record = serde_json::json!({
+        "home": f.home,
+        "claude": {"Subscription": {"name": "claude-work", "revision": 1, "incarnation": "fixture-claude"}},
+        "claude_environment": {"Subscription": {"name": "claude-work", "revision": 1, "incarnation": "fixture-claude"}},
+        "claude_onboarding_seeded": true,
+        "codex": "Cleared",
+        "codex_environment": {"Endpoint": {"base_url": "https://codex.example/v1", "credential": work}},
+        "codex_auth": ["codex-work", 1, "fixture-codex"],
+        "github": "Absent",
+    })
+    .to_string();
+    let host = f.row.id;
+    f.store
+        .conn()
+        .call("plant schema 106 subscription state", move |conn| {
+            conn.execute_batch(
+                r#"INSERT INTO credentials (name, kind, secret, created_at, updated_at, revision, incarnation)
+                   VALUES ('claude-work', '"claude_login"', 'sk-ant-oat01-fictional-legacy-login', 1, 1, 1, 'fixture-claude'),
+                          ('codex-work', '"codex_login"', '{"tokens":{}}', 1, 1, 1, 'fixture-codex');
+                   UPDATE tensorlake_recipes
+                   SET spec_json = json_set(spec_json, '$.claude', NULL,
+                       '$.claude_login_credential', 'claude-work', '$.codex_login_credential', NULL)
+                   WHERE name = 'recipe';"#,
+            )?;
+            conn.execute(
+                "UPDATE hosts SET tensorlake_credential_delivery = ?1 WHERE id = ?2",
+                rusqlite::params![record, host],
+            )?;
+            conn.execute_batch("PRAGMA user_version = 106;")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let legacy_launch = serde_json::json!({
+        "env": {"CLAUDE_CODE_OAUTH_TOKEN": OAUTH, (CODEX_ENDPOINT_TOKEN_ENV): FIRST},
+        "codex_endpoint": {"base_url": "https://codex.example/v1", "has_token": true},
+    });
+    tokio::fs::create_dir_all(f.claude_path().parent().unwrap())
+        .await
+        .unwrap();
+    tokio::fs::write(f.claude_path(), legacy_launch.to_string())
+        .await
+        .unwrap();
+    let settings = f.home.join(".claude/settings.json");
+    tokio::fs::create_dir(settings.parent().unwrap())
+        .await
+        .unwrap();
+    tokio::fs::write(
+        &settings,
+        serde_json::json!({"theme": "dark", "env": {"KEEP": "yes", "CLAUDE_CODE_OAUTH_TOKEN": OAUTH}})
+            .to_string(),
+    )
+    .await
+    .unwrap();
+    let auth = f.home.join(".codex/auth.json");
+    tokio::fs::create_dir(auth.parent().unwrap()).await.unwrap();
+    tokio::fs::write(&auth, CODEX_AUTH).await.unwrap();
+
+    // Reopening runs the upgrade; delivery then reads only the migrated store.
+    let Fixture {
+        _root,
+        home,
+        store,
+        row,
+        backend,
+        delivery,
+        events,
+    } = f;
+    drop((store, delivery));
+    let store = HelmStore::open(&path).await.unwrap();
+    let version: i64 = store
+        .conn()
+        .call("upgraded schema version", |conn| {
+            Ok(conn.query_row("PRAGMA user_version", [], |row| row.get(0))?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(version, crate::store::SCHEMA_VERSION);
+    let delivery = CredentialDelivery::new(store.clone(), backend.clone());
+    let f = Fixture {
+        _root,
+        home,
+        store,
+        row,
+        backend,
+        delivery,
+        events,
+    };
+    assert_eq!(
+        f.store
+            .credentials()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|credential| credential.name)
+            .collect::<Vec<_>>(),
+        vec!["work"]
+    );
+    let bindings = f.delivery.read_bindings(&f.row).await.unwrap();
+    assert!(bindings.claude.is_none() && bindings.codex.is_some());
+    let migrated = f.delivery.read_record(&f.row).await.unwrap();
+    assert_eq!(migrated.claude, Some(EndpointStamp::Absent));
+    assert_eq!(migrated.claude_environment, None);
+    assert!(
+        serde_json::from_slice::<RecipeCredentials>(
+            &tokio::fs::read(f.claude_path()).await.unwrap()
+        )
+        .unwrap()
+        .env
+        .contains_key("CLAUDE_CODE_OAUTH_TOKEN"),
+        "premise: the host still holds the delivered Claude login"
+    );
+
+    let _lease = f.delivery.enter(&f.row);
+    f.delivery.connect(&f.row, &f.events).await;
+    assert_eq!(f.delivery.warning(f.row.id), None);
+    let snapshot = f.snapshot().await;
+    assert_eq!(
+        snapshot.env,
+        [(CODEX_ENDPOINT_TOKEN_ENV.to_owned(), FIRST.to_owned())].into()
+    );
+    assert_eq!(
+        snapshot.codex_endpoint.unwrap().base_url,
+        "https://codex.example/v1"
+    );
+    let cleaned: serde_json::Value =
+        serde_json::from_slice(&tokio::fs::read(&settings).await.unwrap()).unwrap();
+    assert_eq!(
+        cleaned,
+        serde_json::json!({"theme": "dark", "env": {"KEEP": "yes"}})
+    );
+    assert_eq!(tokio::fs::read_to_string(&auth).await.unwrap(), CODEX_AUTH);
+    let record = f.delivery.read_record(&f.row).await.unwrap();
+    assert_eq!(record.claude, Some(EndpointStamp::Cleared));
+    assert_eq!(record.claude_environment, Some(EndpointStamp::Cleared));
+    assert!(!serde_json::to_string(&record).unwrap().contains(OAUTH));
+    let before = f.operations();
+    f.delivery.connect(&f.row, &f.events).await;
+    assert_eq!(f.operations(), before, "the upgraded host has settled");
 }
 
 /// A legacy URL can override the launch environment, so a failed cleanup
@@ -688,7 +809,7 @@ async fn stamped_claude_cleanup_gates_only_its_launch_environment() {
     let both = format!("{PENDING}. GitHub CLI (gh) is missing; private clones need gh installed");
     let f = Fixture::new(true).await;
     f.github_credential().await;
-    f.select_codex(false, true, true).await;
+    f.select_codex(true, true).await;
     let settings = f.home.join(".claude/settings.json");
     tokio::fs::create_dir(settings.parent().unwrap())
         .await
@@ -786,229 +907,6 @@ async fn stamped_claude_cleanup_gates_only_its_launch_environment() {
     assert_eq!(env["ANTHROPIC_BASE_URL"], "https://first.example/v1");
     assert_eq!(env[CODEX_ENDPOINT_TOKEN_ENV], THIRD);
     assert_eq!(tokio::fs::read(&settings).await.unwrap(), user_edit);
-}
-
-/// A deleted name can be recreated at revision1. A completed None mode must
-/// not let its old subscription stamp suppress the new incarnation's value.
-#[farhelm_testtrace::test]
-async fn recreated_claude_login_is_delivered_after_none() {
-    let f = Fixture::new(false).await;
-    f.claude_credential("fictional-first-claude").await;
-    f.select_claude(Some("claude-work"), false).await;
-    let lease = f.delivery.enter(&f.row);
-    f.delivery.connect(&f.row, &f.events).await;
-    assert_eq!(f.delivery.warning(f.row.id), None);
-    let first = f.stamp("claude-work", 1).await;
-    drop(lease);
-    f.select_claude(None, false).await;
-    let lease = f.delivery.enter(&f.row);
-    f.delivery.connect(&f.row, &f.events).await;
-    assert_eq!(f.delivery.warning(f.row.id), None);
-    assert!(!f.claude_path().exists());
-    drop(lease);
-    f.store
-        .delete_credential("claude-work".into())
-        .await
-        .unwrap();
-    f.claude_credential("fictional-recreated-claude").await;
-    assert_ne!(f.stamp("claude-work", 1).await, first);
-    f.select_claude(Some("claude-work"), false).await;
-    let _lease = f.delivery.enter(&f.row);
-    f.delivery.connect(&f.row, &f.events).await;
-    assert_eq!(f.delivery.warning(f.row.id), None);
-    assert!(f.claude().await.contains("fictional-recreated-claude"));
-    assert!(!f.claude().await.contains("fictional-first-claude"));
-}
-
-/// Reusing a login's name and revision must deliver its new value even when
-/// the last successful delivery still identifies the deleted login.
-#[farhelm_testtrace::test]
-async fn recreated_claude_login_replaces_the_previous_subscription_stamp() {
-    let f = Fixture::new(false).await;
-    f.claude_credential("fictional-first-claude").await;
-    f.select_claude(Some("claude-work"), false).await;
-    let lease = f.delivery.enter(&f.row);
-    f.delivery.connect(&f.row, &f.events).await;
-    let previous = f
-        .delivery
-        .read_record(&f.row)
-        .await
-        .unwrap()
-        .claude_environment;
-    assert!(matches!(
-        &previous,
-        Some(EndpointStamp::Subscription { name, revision: 1, .. }) if name == "claude-work"
-    ));
-    drop(lease);
-
-    // Release the catalog reference without delivering the intermediate mode.
-    f.select_claude(None, false).await;
-    f.store
-        .delete_credential("claude-work".into())
-        .await
-        .unwrap();
-    f.claude_credential("fictional-recreated-claude").await;
-    f.select_claude(Some("claude-work"), false).await;
-    let carried = f
-        .delivery
-        .read_record(&f.row)
-        .await
-        .unwrap()
-        .claude_environment;
-    assert_eq!(carried, previous);
-
-    let _lease = f.delivery.enter(&f.row);
-    f.delivery.connect(&f.row, &f.events).await;
-    assert!(f.claude().await.contains("fictional-recreated-claude"));
-}
-
-/// Codex owns refreshed auth bytes after the initial seed. Durable revision
-/// memory must survive a helm restart and switches through Endpoint and None;
-/// only an explicitly replaced catalog value authorizes a fresh auth write.
-#[farhelm_testtrace::test]
-async fn codex_refresh_survives_reconnect_and_mode_changes_until_replacement() {
-    let f = Fixture::new(false).await;
-    f.codex_credential().await;
-    f.select_codex(true, false, false).await;
-    let lease = f.connected().await;
-    let auth = f.home.join(".codex/auth.json");
-    assert_eq!(std::fs::read_to_string(&auth).unwrap(), CODEX_FIRST);
-    assert_eq!(
-        std::fs::metadata(&auth).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
-    assert!(
-        !f.home.join(".codex/config.toml").exists(),
-        "absent clean config stays absent"
-    );
-    std::fs::write(&auth, CODEX_REFRESHED).unwrap();
-    drop(lease);
-    let delivery = CredentialDelivery::new(f.store.clone(), f.backend.clone());
-    let _lease = delivery.enter(&f.row);
-    let before = f.operations();
-    delivery.connect(&f.row, &f.events).await;
-    assert_eq!(
-        f.operations(),
-        before,
-        "persisted seed and cleared config require no SSH"
-    );
-    for (login, endpoint) in [(false, true), (false, false), (true, false)] {
-        f.select_codex(login, endpoint, false).await;
-        delivery.connect(&f.row, &f.events).await;
-        assert_eq!(delivery.warning(f.row.id), None);
-        assert_eq!(std::fs::read_to_string(&auth).unwrap(), CODEX_REFRESHED);
-        assert_eq!(
-            delivery.read_record(&f.row).await.unwrap().codex_auth,
-            Some(f.stamp("codex-work", 1).await)
-        );
-    }
-    assert!(!f.home.join(".codex/config.toml").exists());
-    assert!(f.snapshot().await.codex_endpoint.is_none());
-    let replacement = r#"{"new_vendor_shape":{"opaque":"fictional-new-login"}}"#;
-    f.replace("codex-work", replacement).await;
-    assert!(
-        delivery
-            .push("codex-work", past_the_ssh_budget(), &f.events)
-            .await
-            .is_empty()
-    );
-    assert_eq!(std::fs::read_to_string(&auth).unwrap(), replacement);
-    assert_eq!(
-        delivery.read_record(&f.row).await.unwrap().codex_auth,
-        Some(f.stamp("codex-work", 2).await)
-    );
-    let record = serde_json::to_string(&delivery.read_record(&f.row).await.unwrap()).unwrap();
-    assert!(
-        !record.contains("fictional"),
-        "only names, revisions and creation identities are durable"
-    );
-}
-
-/// Leaving Subscription preserves refreshed bytes and its successful stamp.
-/// Deleting and recreating that name at revision1 is a different login, so
-/// returning afterwards must seed the new value rather than skip delivery.
-#[farhelm_testtrace::test]
-async fn recreated_codex_login_is_delivered_after_none_preserved_the_old_seed() {
-    let f = Fixture::new(false).await;
-    f.codex_credential().await;
-    f.select_codex(true, false, false).await;
-    let _lease = f.connected().await;
-    let auth = f.home.join(".codex/auth.json");
-    assert_eq!(std::fs::read_to_string(&auth).unwrap(), CODEX_FIRST);
-    let first = f.stamp("codex-work", 1).await;
-    std::fs::write(&auth, CODEX_REFRESHED).unwrap();
-    f.select_codex(false, false, false).await;
-    f.delivery.connect(&f.row, &f.events).await;
-    assert_eq!(f.delivery.warning(f.row.id), None);
-    assert_eq!(std::fs::read_to_string(&auth).unwrap(), CODEX_REFRESHED);
-    assert_eq!(
-        f.delivery.read_record(&f.row).await.unwrap().codex_auth,
-        Some(first.clone())
-    );
-    f.store
-        .delete_credential("codex-work".into())
-        .await
-        .unwrap();
-    let value = r#"{"opaque":"fictional-recreated-codex-login"}"#;
-    let saved = f
-        .store
-        .create_credential(CreateCredential {
-            name: "codex-work".into(),
-            kind: CredentialKind::CodexLogin,
-            secret: value.into(),
-        })
-        .await
-        .unwrap();
-    assert_eq!(saved.revision, 1);
-    let next = f.stamp("codex-work", 1).await;
-    assert_ne!(first.2, next.2);
-    f.select_codex(true, false, false).await;
-    f.delivery.connect(&f.row, &f.events).await;
-    assert_eq!(f.delivery.warning(f.row.id), None);
-    assert_eq!(std::fs::read_to_string(&auth).unwrap(), value);
-    assert_eq!(
-        f.delivery.read_record(&f.row).await.unwrap().codex_auth,
-        Some(next)
-    );
-    let before = f.operations();
-    f.delivery.connect(&f.row, &f.events).await;
-    assert_eq!(f.operations(), before);
-}
-
-/// A later helper failure cannot erase an already committed Codex seed stamp.
-/// Retry must leave a refreshed file alone even though the overall connect
-/// originally warned; otherwise gh installation would silently undo a login.
-#[farhelm_testtrace::test]
-async fn codex_auth_success_is_durable_before_later_github_failure() {
-    let f = Fixture::new(false).await;
-    f.codex_credential().await;
-    f.github_credential().await;
-    f.select_codex(true, false, true).await;
-    f.backend.github_cli.store(false, Ordering::SeqCst);
-    let _lease = f.delivery.enter(&f.row);
-    f.delivery.connect(&f.row, &f.events).await;
-    let auth = f.home.join(".codex/auth.json");
-    assert_eq!(std::fs::read_to_string(&auth).unwrap(), CODEX_FIRST);
-    let record = f.delivery.read_record(&f.row).await.unwrap();
-    assert_eq!(record.codex_auth, Some(f.stamp("codex-work", 1).await));
-    assert!(record.github.is_none());
-    assert!(
-        f.delivery
-            .warning(f.row.id)
-            .unwrap()
-            .contains("private clones need gh")
-    );
-    std::fs::write(&auth, CODEX_REFRESHED).unwrap();
-    f.backend.github_cli.store(true, Ordering::SeqCst);
-    let before = f.operations().len();
-    f.delivery.connect(&f.row, &f.events).await;
-    assert_eq!(f.delivery.warning(f.row.id), None);
-    assert_eq!(std::fs::read_to_string(&auth).unwrap(), CODEX_REFRESHED);
-    assert!(
-        !f.operations()[before..]
-            .iter()
-            .any(|operation| operation == "read-agent-settings")
-    );
 }
 
 /// Explicit None must clear previously delivered settings once, while preserving manually selected providers,
@@ -1502,22 +1400,21 @@ async fn endpoint_lookup_failures_preserve_the_shared_file_and_fail_dependent_pu
     }
 }
 
-/// A failed Claude subscription lookup must not take Claude's credentials off the host
-/// or hold back the separately stored ones: its last launch environment stays in place,
-/// a valid Codex login can still rotate, and a missing login still leaves GitHub
-/// available. Setup reports the failed Claude lookup to its caller, which shows it on
-/// the setup step.
+/// Why it matters: a failed Claude lookup must not take Claude's credentials
+/// off the host or hold back the separately stored GitHub token, and setup has
+/// to surface the failure on its step instead of reporting success.
+/// Specified: after the Claude endpoint token a live connection still selects
+/// is deleted, a GitHub replacement is delivered and its save reports nothing,
+/// while the host warning names the failed Claude lookup; setup with the
+/// confirmed recipe fails with that same reason; the launch credentials file
+/// and both launch stamps stay as last delivered.
 #[farhelm_testtrace::test]
-async fn claude_lookup_failure_allows_codex_login_rotation_and_reports_a_setup_notice() {
-    const CLAUDE_LOGIN: &str = "sk-ant-oat01-fictional-claude-first";
-    const WARNING: &str = "could not resolve the recipe's Claude login";
+async fn claude_lookup_failure_leaves_github_available_and_reports_a_setup_notice() {
+    const WARNING: &str = "could not resolve the recipe's Claude endpoint credential";
     let f = Fixture::new(false).await;
-    f.claude_credential(CLAUDE_LOGIN).await;
-    f.codex_credential().await;
     f.github_credential().await;
     let mut recipe = crate::tensorlake::recipes::tests_support::save();
-    recipe.claude_login_credential = Some("claude-work".into());
-    recipe.codex_login_credential = Some("codex-work".into());
+    recipe.claude = Some(endpoint("https://first.example/v1", "work"));
     recipe.github_token_credential = Some("git-work".into());
     let confirmed = f
         .store
@@ -1525,62 +1422,23 @@ async fn claude_lookup_failure_allows_codex_login_rotation_and_reports_a_setup_n
         .await
         .unwrap()
         .unwrap();
-    let _lease = f.delivery.enter(&f.row);
-    f.delivery.connect(&f.row, &f.events).await;
-    assert_eq!(f.delivery.warning(f.row.id), None);
-    assert_eq!(
-        f.snapshot().await.env["CLAUDE_CODE_OAUTH_TOKEN"],
-        CLAUDE_LOGIN
-    );
+    let _lease = f.connected().await;
+    assert_eq!(f.snapshot().await.env["ANTHROPIC_AUTH_TOKEN"], FIRST);
     let prior = tokio::fs::read(f.claude_path()).await.unwrap();
     let before = f.delivery.read_record(&f.row).await.unwrap();
-    let auth = f.home.join(".codex/auth.json");
-    assert_eq!(tokio::fs::read_to_string(&auth).await.unwrap(), CODEX_FIRST);
     assert_eq!(
         tokio::fs::read_to_string(f.github_path()).await.unwrap(),
         "fictional-github-first"
     );
 
-    recipe.claude_login_credential = None;
-    f.store
-        .update_tensorlake_recipe("recipe".into(), recipe.clone())
-        .await
-        .unwrap()
-        .unwrap();
-    f.store
-        .delete_credential("claude-work".into())
-        .await
-        .unwrap();
-    f.replace("codex-work", CODEX_REFRESHED).await;
-    let failures = f
-        .delivery
-        .push("codex-work", past_the_ssh_budget(), &f.events)
-        .await;
-    assert!(failures.is_empty());
-    assert_eq!(
-        tokio::fs::read_to_string(&auth).await.unwrap(),
-        CODEX_REFRESHED
-    );
-    assert_eq!(f.delivery.warning(f.row.id).as_deref(), Some(WARNING));
-    let delivered_login = f.stamp("codex-work", 2).await;
-
-    assert_eq!(
-        f.delivery
-            .setup(&f.row, &confirmed, &f.home, &f.events)
-            .await
-            .unwrap_err(),
-        WARNING
-    );
-    recipe.codex_login_credential = None;
+    // An edit can release a name in the catalog while a connected host still uses that selection.
+    recipe.claude = None;
     f.store
         .update_tensorlake_recipe("recipe".into(), recipe)
         .await
         .unwrap()
         .unwrap();
-    f.store
-        .delete_credential("codex-work".into())
-        .await
-        .unwrap();
+    f.store.delete_credential("work".into()).await.unwrap();
     f.replace("git-work", "fictional-github-second").await;
     let failures = f
         .delivery
@@ -1591,85 +1449,39 @@ async fn claude_lookup_failure_allows_codex_login_rotation_and_reports_a_setup_n
         tokio::fs::read_to_string(f.github_path()).await.unwrap(),
         "fictional-github-second"
     );
-    let both = format!("{WARNING}. could not resolve the recipe's Codex login");
-    assert_eq!(f.delivery.warning(f.row.id).as_deref(), Some(both.as_str()));
+    assert_eq!(f.delivery.warning(f.row.id).as_deref(), Some(WARNING));
+
     assert_eq!(
-        tokio::fs::read_to_string(&auth).await.unwrap(),
-        CODEX_REFRESHED
+        f.delivery
+            .setup(&f.row, &confirmed, &f.home, &f.events)
+            .await
+            .unwrap_err(),
+        WARNING
     );
     assert_eq!(tokio::fs::read(f.claude_path()).await.unwrap(), prior);
     let after = f.delivery.read_record(&f.row).await.unwrap();
     assert_eq!(after.claude_environment, before.claude_environment);
     assert_eq!(after.codex_environment, before.codex_environment);
-    assert_eq!(after.codex_auth, Some(delivered_login));
 }
 
-/// A Codex login can reach its file even when a shared launch lookup and the later GitHub lookup fail.
-/// The save confirms delivery of the login, and host details report both other failures.
+/// Why it matters: a GitHub save whose delivery never ran must not be reported
+/// as delivered just because the GitHub slot itself had nothing wrong with it.
+/// Specified: when installing the launch credentials file fails during a
+/// GitHub replacement's pass, the pass stops before the GitHub slot, the save
+/// reports that failure for the host, and the GitHub token file keeps its
+/// previous value.
 #[farhelm_testtrace::test]
-async fn delivered_codex_login_save_leaves_other_failures_in_host_details() {
+async fn a_github_save_reports_the_launch_credentials_failure_that_blocked_it() {
     let f = Fixture::new(false).await;
-    f.codex_credential().await;
     f.github_credential().await;
-    f.select_codex(true, false, true).await;
-    let _lease = f.connected().await;
-    let before = tokio::fs::read(f.claude_path()).await.unwrap();
-    let auth = f.home.join(".codex/auth.json");
-    assert_eq!(tokio::fs::read_to_string(&auth).await.unwrap(), CODEX_FIRST);
-    assert_eq!(
-        tokio::fs::read_to_string(f.github_path()).await.unwrap(),
-        "fictional-github-first"
-    );
-
-    let mut recipe = crate::tensorlake::recipes::tests_support::save();
-    recipe.codex_login_credential = Some("codex-work".into());
-    f.store
-        .update_tensorlake_recipe("recipe".into(), recipe)
-        .await
-        .unwrap()
-        .unwrap();
-    f.store.delete_credential("work".into()).await.unwrap();
-    f.store.delete_credential("git-work".into()).await.unwrap();
-    f.replace("codex-work", CODEX_REFRESHED).await;
-    let failures = f
-        .delivery
-        .push("codex-work", past_the_ssh_budget(), &f.events)
-        .await;
-
-    assert!(failures.is_empty());
-    assert_eq!(
-        f.delivery.warning(f.row.id).as_deref(),
-        Some(
-            "could not resolve the recipe's Claude endpoint credential. could not resolve the recipe's GitHub credential"
-        )
-    );
-    assert_eq!(
-        tokio::fs::read_to_string(&auth).await.unwrap(),
-        CODEX_REFRESHED
-    );
-    assert_eq!(
-        f.delivery.read_record(&f.row).await.unwrap().codex_auth,
-        Some(f.stamp("codex-work", 2).await)
-    );
-    assert_eq!(tokio::fs::read(f.claude_path()).await.unwrap(), before);
-}
-
-/// A GitHub save must still report a failure when an earlier Codex login error stops the pass before its turn.
-#[farhelm_testtrace::test]
-async fn a_github_save_reports_the_codex_login_failure_that_blocked_it() {
-    let f = Fixture::new(false).await;
-    f.codex_credential().await;
-    f.github_credential().await;
-    f.select_codex(true, false, true).await;
+    f.select_github(Some("git-work")).await;
     let _lease = f.connected().await;
     let before = tokio::fs::read(f.github_path()).await.unwrap();
-    assert_eq!(f.delivery.warning(f.row.id), None);
 
-    f.select_codex(false, false, true).await;
-    f.store
-        .delete_credential("codex-work".into())
-        .await
-        .unwrap();
+    // A committed endpoint replacement this host has not received yet makes
+    // the next pass rewrite the launch credentials file before GitHub's turn.
+    f.replace("work", SECOND).await;
+    *f.backend.fail.lock().unwrap() = Some("wrote-agent-credentials".into());
     f.replace("git-work", "fictional-github-second").await;
     let failures = f
         .delivery
@@ -1678,9 +1490,10 @@ async fn a_github_save_reports_the_codex_login_failure_that_blocked_it() {
     assert_eq!(failures.len(), 1);
     assert_eq!(
         failures[0].reason,
-        "could not resolve the recipe's Codex login"
+        "could not install the managed launch credentials"
     );
     assert_eq!(tokio::fs::read(f.github_path()).await.unwrap(), before);
+    assert!(f.claude().await.contains(FIRST));
 }
 
 /// Distinct URLs and names let the edit-timing test distinguish a binding
@@ -2074,7 +1887,7 @@ async fn an_old_lease_cannot_cancel_a_second_live_connection() {
 async fn codex_cleanup_failure_preserves_the_claude_slot() {
     let f = Fixture::new(true).await;
     f.github_credential().await;
-    f.select_codex(false, true, true).await;
+    f.select_codex(true, true).await;
     f.stamp_legacy_codex().await;
     tokio::fs::create_dir(f.home.join(".codex")).await.unwrap();
     let codex = f.home.join(".codex/config.toml");

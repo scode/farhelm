@@ -209,9 +209,6 @@ impl Draft {
             packages: parse_packages(&self.packages),
             claude,
             codex,
-            // Recipes no longer name agent logins; the field goes once the helm stops knowing it.
-            claude_login_credential: None,
-            codex_login_credential: None,
             github_token_credential: (!self.github_token_credential.is_empty())
                 .then(|| self.github_token_credential.clone()),
             tunnels,

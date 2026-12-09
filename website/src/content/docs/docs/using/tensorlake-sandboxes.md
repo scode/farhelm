@@ -48,21 +48,19 @@ key**. Both places show whether a key is saved; neither shows its value again.
 
 ## Save named credentials
 
-Settings → **Credentials** has lists for GitHub tokens, agent subscription logins and API endpoint tokens. Each has a
-name you choose, fixed once saved. **Edit** replaces its value while keeping that name. A blank replacement keeps the
-saved value. If you close Settings with a value typed but not saved, Settings asks whether to save it first.
+Settings → **Credentials** has lists for GitHub tokens and API endpoint tokens. Each has a name you choose, fixed once
+saved. **Edit** replaces its value while keeping that name. A blank replacement keeps the saved value. If you close
+Settings with a value typed but not saved, Settings asks whether to save it first.
 
 **Not encrypted on disk:** Farhelm stores these values in plain text on the machine running the helm. Anyone who can
 read its state directory can read them. Farhelm never shows a saved value again.
 
-For Claude Code, save the token printed by `claude setup-token`. For Codex, run `codex login` on a machine with a
-browser, sign in with ChatGPT, then paste or choose `~/.codex/auth.json`. Recipes select these logins, named API
-endpoint tokens and GitHub tokens as described below.
+Recipes select named API endpoint tokens and GitHub tokens as described below.
 
-Use one ChatGPT login per host. Copies share a rotating refresh token: when one copy renews, other copies cannot renew
-and need a fresh sign-in. [Codex's authentication guidance](https://learn.chatgpt.com/docs/auth/ci-cd-auth) explains
-this ownership. To share inference access, prefer a proxy or load balancer through an API endpoint. You are responsible
-for keeping that use within your provider's terms of service.
+Farhelm does not store or send Claude Code or Codex subscription logins. To use a subscription on a host, sign in to
+Claude Code or Codex yourself in a terminal there. To set agents up automatically, point them at an
+[API endpoint](#agent-api-endpoints), such as a proxy or load balancer reached through a
+[tunnel](#tunnels-to-your-side). You are responsible for keeping that use within your provider's terms of service.
 
 ## Make a recipe
 
@@ -132,14 +130,15 @@ in the recipes.
 
 :::
 
-For Claude Code, choose **Subscription** and select the setup-token you saved in Credentials, or choose **API endpoint**
-to supply your own endpoint. A new Farhelm session or terminal on that host gets the recipe's Claude credentials. Use
-**Restart** on an existing session to pick up a replacement. Claude started outside a Farhelm terminal uses that shell's
-own credentials. Claude settings already in the recipe's base image, such as a base URL in `~/.claude/settings.json`,
-take precedence over the recipe, and Claude would then send the recipe's token to that URL; choose **None** for such an
-image. Choose **None** to use credentials already set up on the host. On a new host made from a recipe, Claude can go
-straight to the session once it has credentials and uses its default config file. Farhelm preserves any first-run
-choices already set in the image.
+Each agent's choice is **None** or **API endpoint**. With **None**, Farhelm sets nothing up for that agent's sign-in: it
+uses credentials already set up on the host, such as a login you made there yourself or settings in the base image.
+
+For Claude Code **API endpoint**, a new Farhelm session or terminal on that host gets the recipe's Claude credentials.
+Use **Restart** on an existing session to pick up a replacement. Claude started outside a Farhelm terminal uses that
+shell's own credentials. Claude settings already in the recipe's base image, such as a base URL in
+`~/.claude/settings.json`, take precedence over the recipe, and Claude would then send the recipe's token to that URL;
+choose **None** for such an image. On a new host made from a recipe, Claude can go straight to the session once it has
+credentials and uses its default config file. Farhelm preserves any first-run choices already set in the image.
 
 For Codex **API endpoint**, Farhelm supplies the endpoint whenever it starts or resumes a Codex session. Use **Restart**
 to pick up a replacement in a running session. Typing `codex` in a terminal tab uses that shell's usual Codex settings.
@@ -148,12 +147,14 @@ recorded that delivery. If your base image already sets a token on the `farhelm`
 recipe's URL even when the recipe's token picker says **None**. To use the image's own configuration, choose **None** as
 the Codex mode.
 
-For a ChatGPT login, choose Codex **Subscription** and select the login you saved in Credentials. Farhelm writes it to
-the host's usual `~/.codex/auth.json` and leaves Codex's refreshed file alone until you replace that saved login. Recipe
-selection changes take effect at the next connection or setup; replacing the saved login sends it to hosts already using
-it, with the same delivery warnings as endpoint tokens.
+:::caution[Subscription logins after upgrading]
 
-Switching away from **Subscription** leaves `auth.json` on the host. Sign out in Codex on that host to remove it.
+Earlier releases could save Claude Code and Codex subscription logins and send them to hosts. Upgrading removes those
+saved logins, and recipes that used them switch to **None**. Hosts drop the Claude Code login Farhelm had set up for
+them when they next connect; sessions already running keep it until you use **Restart** or start a new session. A Codex
+login Farhelm already wrote to a host stays there until you sign out in Codex on that host.
+
+:::
 
 ### Tunnels to your side
 

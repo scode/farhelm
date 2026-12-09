@@ -5,9 +5,10 @@ scope = "Codex: flags, report pinning and ancestor correction, /clear confirmati
 
 # Codex
 
-Codex's launch behavior, credentials, workspace trust and the Codex-specific rules of conversation tracking. Codex's
-Guarded flags are listed with every harness's in R-ANTM3 (the launch-agent-options part). R-83YSA, R-ZED3J and R-C8CGS
-cover the Muse and Pi trust switches too.
+Codex's launch behavior, credentials, workspace trust and the Codex-specific rules of conversation tracking. Farhelm
+supplies Codex only API endpoint credentials, never a subscription login (R-RCF9H in the global part). Codex's Guarded
+flags are listed with every harness's in R-ANTM3 (the launch-agent-options part). R-83YSA, R-ZED3J and R-C8CGS cover the
+Muse and Pi trust switches too.
 
 ## Summary
 
@@ -38,12 +39,6 @@ cover the Muse and Pi trust switches too.
   ~/.codex/config.toml; afterwards delivery leaves that file alone; R-AHMF8 allows this cleanup.
 - R-0ZXXC: A tokenless Codex endpoint sends no Authorization header on a clean host or one whose only previous bearer
   was Farhelm's (not promised otherwise).
-- R-B45ZG: Codex Subscription writes the selected login atomically to ~/.codex/auth.json (mode 0600), only when its name
-  or revision differs from the last successful delivery.
-- R-ZTN67: After delivery, Codex owns and refreshes auth.json; Farhelm never reads it.
-- R-THQ98: The remembered Codex login survives switching to Endpoint or None, so returning to the same login does not
-  overwrite Codex's refreshed file.
-- R-EPPK8: Switching away from Codex Subscription leaves auth.json on the host; signing out in Codex removes it.
 
 **Workspace trust**
 
@@ -169,30 +164,6 @@ test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::codex_ab
 Accepted gap: a host that had some other bearer configured is not covered.
 
 enforced_by: review
-
-### R-B45ZG: Delivering the Codex login
-
-The file is the host's usual ~/.codex/auth.json.
-
-enforced_by:
-test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::codex_refresh_survives_reconnect_and_mode_changes_until_replacement,
-test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::recreated_codex_login_is_delivered_after_none_preserved_the_old_seed,
-review
-
-### R-ZTN67: Codex owns auth.json after delivery
-
-enforced_by: review
-
-### R-THQ98: The remembered login survives mode switches
-
-enforced_by:
-test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::codex_refresh_survives_reconnect_and_mode_changes_until_replacement
-
-### R-EPPK8: auth.json stays until sign-out
-
-enforced_by:
-test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::codex_none_cleans_legacy_endpoint_once_without_touching_auth,
-review
 
 ### R-83YSA: Codex, Muse and Pi trust switches
 
