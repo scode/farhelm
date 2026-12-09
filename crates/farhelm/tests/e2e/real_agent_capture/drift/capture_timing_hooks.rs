@@ -420,7 +420,8 @@ async fn restart_before_prompt<'a>(
     }
     // The restarted process must be the start command. 2.1.332 exits on `--resume` of an unknown id, which `ready`
     // catches, but a later Claude that started a new conversation there instead would pass every other check here.
-    check_child_lacks_words(&term, &["--resume", &reported_runtime_identity(stored)])?;
+    check_child_lacks_words(&term, &["--resume", &reported_runtime_identity(stored)])
+        .map_err(|error| error.context("the restarted CLI resumed rather than starting fresh"))?;
     startup_capture(env, &mut term, id, log, Some(stored)).await?;
     Ok(term)
 }
@@ -539,21 +540,6 @@ async fn wait_for_disabled_reply(
         }
         pace().await;
     }
-}
-
-/// The owned CLI child's command line holds none of `words` as a whole argument. Like [`check_child_words`], the
-/// child is revalidated around the read and the command line stays out of the error.
-fn check_child_lacks_words(term: &Terminal<'_>, words: &[&str]) -> anyhow::Result<()> {
-    let bytes = read_child_proc(term, "cmdline")?;
-    for word in words {
-        anyhow::ensure!(
-            !bytes
-                .split(|byte| *byte == 0)
-                .any(|entry| entry == word.as_bytes()),
-            "the restarted CLI child was given {word:?}: it resumed rather than starting fresh"
-        );
-    }
-    Ok(())
 }
 
 /// No callback should write a report in this private supervisor. A missing log is the normal case; I/O failures

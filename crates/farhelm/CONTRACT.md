@@ -1,6 +1,6 @@
 +++
 summary = "The multi-call farhelm binary: CLI conventions, the hidden internal namespace (incl. internal stdio), supervisor run, licenses; and the whole-system e2e tests (isolation, real hosts, opt-in drift tests)."
-depends = ["crates/farhelm-helm","crates/farhelm-proto","crates/farhelm-supervisor","crates/farhelm-terminal-emulator","crates/terminal-host"]
+depends = ["crates/farhelm-helm","crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-terminal-emulator","crates/terminal-host"]
 implements = ["agent-cli-core","install-local","durability-and-upgrades","hosts-connection","harness-custom","checkouts"]
 mixed = ["crates/farhelm/src","crates/farhelm/tests/cli_support","crates/farhelm/tests/terminal_host_support"]
 

@@ -116,7 +116,17 @@ fn profile(kind: LaunchHarness) -> Option<Harness> {
             "codex",
             Some("gpt-6-luna"),
             Some(LaunchEffort::Low),
-            &["openai codex", "›"][..],
+            // The footer's context segment ("GPT-6-Luna low · <dir> · Context 0% used", 0.172.0) is drawn only once
+            // the composer is live. The banner and the `›` are not enough: 0.172.0's "Folder access" dialog selects
+            // with `› 1. Trust and continue`, and its input hint can paint before that dialog appears. The segment
+            // was missing from a private home holding only a dummy API key, so the `base` case's private-home
+            // probes wait on their own cue (`base::codex_probe_ready`).
+            //
+            // "use existing model" ends the wait on Codex's model retirement notice, which draws no footer and stands
+            // in front of the composer until its user answers. The startup wait must hand that screen back so that
+            // the model-selection category reports it as COULD NOT RUN (`model_selection::startup_interruption`)
+            // instead of timing out; the `›` cue used to match it. The phrase appears in no trust or folder dialog.
+            &[" · context ", "use existing model"][..],
             Some(HookWitness::CommittedIdentity {
                 resumed_generation: None,
             }),
@@ -880,6 +890,27 @@ fn check_child_words(term: &Terminal<'_>, file: &str, words: &[&str]) -> anyhow:
     Ok(())
 }
 
+/// The owned CLI child's command line holds none of `words` as a whole argument. Like [`check_child_words`], the
+/// child is revalidated around the read and the command line stays out of the error, which names only the word: a
+/// launch command can carry a session credential.
+fn check_child_lacks_words(term: &Terminal<'_>, words: &[&str]) -> anyhow::Result<()> {
+    let bytes = read_child_proc(term, "cmdline")?;
+    match first_whole_word(&bytes, words) {
+        None => Ok(()),
+        Some(word) => Err(anyhow::anyhow!("the owned CLI child was given {word:?}")),
+    }
+}
+
+/// The first of `words` that is a whole entry of NUL-separated `bytes` (a `/proc/<pid>/cmdline`), or `None` when
+/// none is. A word only counts as a whole argument: `-c` does not match `--config` or `-cfoo`.
+fn first_whole_word<'w>(bytes: &[u8], words: &[&'w str]) -> Option<&'w str> {
+    words.iter().copied().find(|word| {
+        bytes
+            .split(|byte| *byte == 0)
+            .any(|entry| entry == word.as_bytes())
+    })
+}
+
 /// What an agent's hook prints back to the agent as its protocol answer, which the agent must consume without
 /// rendering. The text prompts these cases send never ask for it, so seeing it on screen means it leaked.
 #[warn(clippy::wildcard_enum_match_arm)]
@@ -1078,6 +1109,13 @@ impl SessionCleanup {
 }
 
 impl DriftEnv<'_> {
+    /// The same supervisor, cleanup accounting and private configuration, with sessions created in `work` instead of
+    /// the fixture's own workspace. For a case that needs several fresh workspaces in one supervisor; `work` must
+    /// outlive the sessions, which the fixture's workspace guarantees for a directory inside it.
+    fn in_work<'w>(&'w self, work: &'w Path) -> DriftEnv<'w> {
+        DriftEnv { work, ..*self }
+    }
+
     /// Start with the category's one-time extras and delete the session after its checks, even on failed attachment
     /// or startup. Hook setup always targets the private copy for agents with global hook files.
     async fn with_session<T>(
@@ -1746,5 +1784,21 @@ mod tests {
         assert_eq!(acknowledged_reports(log).count(), 1);
         assert!(expected.saw_reply("RECALL-FH78C1E9AF"));
         assert!(!expected.saw_report(log, Some(&argv), "original"));
+    }
+
+    /// The `--no-daemon` probe's verdict rests on what the CLI was not given: an argument that could keep Codex off its
+    /// shared server as a side effect would make a pass meaningless. Specified: a word matches only a whole
+    /// NUL-separated argument, so `-c` finds `-c` but not `--config` or `-cfoo`; the first listed word present is the
+    /// one reported; an empty command line matches nothing.
+    #[farhelm_testtrace::test]
+    fn a_forbidden_word_matches_only_a_whole_argument() {
+        let cmdline = b"codex\0--no-daemon\0--config\0-cfoo\0";
+        assert_eq!(first_whole_word(cmdline, &["-c"]), None);
+        assert_eq!(
+            first_whole_word(cmdline, &["-c", "--config", "--no-daemon"]),
+            Some("--config")
+        );
+        assert_eq!(first_whole_word(b"codex\0-c\0x=1\0", &["-c"]), Some("-c"));
+        assert_eq!(first_whole_word(b"", &["-c"]), None);
     }
 }
