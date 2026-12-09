@@ -1,12 +1,7 @@
 +++
-summary = "supervisor.db: schema ladder and downgrade fence, durability policy, host identity, create/checkout reservations and their frozen fingerprint encodings; the SQLite plumbing the helm also uses."
-depends = ["crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/checkouts"]
+summary = "supervisor.db: schema ladder and downgrade fence, durability policy, host identity, create/checkout reservations and their frozen fingerprint encodings, over the SQLite plumbing in farhelm-common."
+depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/checkouts"]
 implements = ["durability-and-upgrades","session-creation","sessions-lifecycle","agent-cli-core","environments-sandbox-sessions","sessions-restart","notifications-notices","session-status-row","sessions-delete","agent-cli-launch","checkouts"]
-
-[[owns]]
-path = "crates/farhelm-supervisor/src/db.rs"
-tag = "move"
-reason = "SQLite plumbing shared with the helm store; into src/store/ (or a small shared crate, follow-up 12)"
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/store.rs"
@@ -198,7 +193,7 @@ enforced_by: test:crates/farhelm-supervisor/src/store.rs::host_identity_mint_is_
 test:crates/farhelm-supervisor/src/store.rs::host_identity_failed_mint_restores_normal_without_publishing,
 test:crates/farhelm-supervisor/src/store.rs::host_identity_refuses_mint_when_full_sync_is_unavailable,
 test:crates/farhelm-supervisor/src/store.rs::host_identity_is_minted_once_and_stable_across_reopen,
-test:crates/farhelm-supervisor/src/db.rs::full_sync_uses_extra_for_rollback_and_restores_previous_mode
+test:crates/farhelm-common/src/db.rs::full_sync_uses_extra_for_rollback_and_restores_previous_mode
 
 ### R-7E0PW: macOS stops at the drive cache
 

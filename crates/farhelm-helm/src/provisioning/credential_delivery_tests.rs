@@ -4,9 +4,9 @@
 
 use super::*;
 use crate::provisioning::tests::FakeBackend;
+use farhelm_common::recipe_credentials::CODEX_ENDPOINT_TOKEN_ENV;
 use farhelm_proto::credentials::{CreateCredential, CredentialKind, SaveCredential};
 use farhelm_proto::tensorlake::recipes::EndpointSave;
-use farhelm_supervisor::recipe_credentials::CODEX_ENDPOINT_TOKEN_ENV;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::Ordering;
@@ -445,7 +445,7 @@ impl Fixture {
 
     /// Use the consumer's filename contract to observe the exact delivery.
     fn claude_path(&self) -> PathBuf {
-        farhelm_supervisor::recipe_credentials::host_file(Path::new(
+        farhelm_common::recipe_credentials::host_file(Path::new(
             self.row.remote_state_dir.as_deref().unwrap(),
         ))
     }
@@ -501,7 +501,7 @@ impl Fixture {
 
     /// The same supervisor-owned destination used by real host spawning.
     fn github_path(&self) -> PathBuf {
-        farhelm_supervisor::github_token::host_file(Path::new(
+        farhelm_common::github_token::host_file(Path::new(
             self.row.remote_state_dir.as_deref().unwrap(),
         ))
     }
@@ -1835,7 +1835,7 @@ impl Fixture {
         let lease = self.delivery.enter(&row);
         self.delivery.connect(&row, &self.events).await;
         assert_eq!(self.delivery.warning(row.id), None);
-        let credentials = farhelm_supervisor::recipe_credentials::host_file(&state);
+        let credentials = farhelm_common::recipe_credentials::host_file(&state);
         assert!(
             tokio::fs::read_to_string(&credentials)
                 .await

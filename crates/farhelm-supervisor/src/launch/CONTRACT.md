@@ -1,22 +1,12 @@
 +++
 summary = "Starting a session's program: $SHELL -l -i -c, the exec shim and its preparation states (clone, hook, agent), launch specs/sentinels/waypoints, launch-failure classification, session environment and secrets delivery."
-depends = ["crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/store"]
+depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/checkouts","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service","crates/farhelm-supervisor/src/store"]
 implements = ["session-creation","launcher-flow","sessions-lifecycle","checkouts","environments-sandbox-sessions","environments-containers","environments-credentials","agent-cli-core","sessions-restart","harness-goose","harness-pi","harness-omp","open-url-and-tunnels","terminal-core","session-status-row"]
-
-[[owns]]
-path = "crates/farhelm-supervisor/src/github_token.rs"
-tag = "move"
-reason = "GitHub token into the child env via the host's stdin spec only; to src/launch/"
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/launch.rs"
 tag = "permanent"
 reason = "module file beside its directory"
-
-[[owns]]
-path = "crates/farhelm-supervisor/src/recipe_credentials.rs"
-tag = "move"
-reason = "one credential snapshot per spawn into the child env; to src/launch/"
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/service/launch_artifacts.rs"
@@ -364,12 +354,12 @@ enforced_by: review
 
 ### R-SQYV8: One credentials snapshot per spawn
 
-enforced_by: test:crates/farhelm-supervisor/src/recipe_credentials.rs::codex_endpoint_and_token_are_one_snapshot
+enforced_by: test:crates/farhelm-common/src/recipe_credentials.rs::codex_endpoint_and_token_are_one_snapshot
 
 ### R-FXQYA: A missing or malformed credentials file
 
-enforced_by:
-test:crates/farhelm-supervisor/src/recipe_credentials.rs::malformed_recipe_credentials_do_not_leak_the_file, review
+enforced_by: test:crates/farhelm-common/src/recipe_credentials.rs::malformed_recipe_credentials_do_not_leak_the_file,
+review
 
 ### R-BCPHA: BROWSER for the agent
 

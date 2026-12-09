@@ -234,7 +234,7 @@ enforced_by: review
 Farhelm stores the launch credential variables in a private file in the host's supervisor state directory. It reads that
 file for each new process it starts, including terminal tabs and Restart.
 
-enforced_by: test:crates/farhelm-supervisor/src/recipe_credentials.rs::codex_endpoint_and_token_are_one_snapshot,
+enforced_by: test:crates/farhelm-common/src/recipe_credentials.rs::codex_endpoint_and_token_are_one_snapshot,
 test:crates/farhelm/tests/e2e/host_creates.rs::codex_recipe_endpoint_follows_start_and_resume_without_serializing_the_bearer,
 review
 
@@ -265,7 +265,7 @@ relaunch, injecting `GH_TOKEN` before the login shell, so managed checkout clone
 
 enforced_by: test:crates/farhelm/tests/e2e/host_creates.rs::managed_github_token_is_fresh_for_agents_tabs_and_restart,
 test:crates/farhelm/tests/e2e/github_checkouts.rs::a_host_checkout_clone_receives_the_managed_github_token,
-test:crates/farhelm-supervisor/src/github_token.rs::each_injection_reads_the_current_file_and_preserves_unmanaged_environment
+test:crates/farhelm-common/src/github_token.rs::each_injection_reads_the_current_file_and_preserves_unmanaged_environment
 
 ### R-YR3Z7: The GitHub token stays out of launches and command lines
 

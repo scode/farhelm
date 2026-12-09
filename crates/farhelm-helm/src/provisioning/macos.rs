@@ -181,7 +181,7 @@ pub(super) fn stop_script(
         "farhelm={}\ndata={}\nhosts=$data/{}\nchanged=no\n",
         shell_path(farhelm_program)?,
         shell_path(state_dir)?,
-        farhelm_supervisor::hosts::HOSTS_DIR_NAME,
+        farhelm_common::terminal_hosts::HOSTS_DIR_NAME,
     ));
     script.push_str(&bootout_job_sh());
     script.push_str(

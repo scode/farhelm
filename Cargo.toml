@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
   "crates/farhelm",
+  "crates/farhelm-common",
   "crates/farhelm-desktop",
   "crates/farhelm-fixtures",
   "crates/farhelm-helm",
@@ -51,6 +52,7 @@ exclude = [
 # consumers must reach that support through dev-dependencies only.
 default-members = [
   "crates/farhelm",
+  "crates/farhelm-common",
   "crates/farhelm-helm",
   "crates/farhelm-helm-client",
   "crates/farhelm-proto",
@@ -236,6 +238,7 @@ unicode-segmentation = "1.13"
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 
+farhelm-common = { path = "crates/farhelm-common" }
 farhelm-grid-model = { path = "crates/gui/farhelm-grid-model" }
 farhelm-gui = { path = "crates/gui/farhelm-gui" }
 farhelm-helm = { path = "crates/farhelm-helm" }

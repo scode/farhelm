@@ -10,9 +10,9 @@ use crate::{AppState, DownloadGuard, http_error};
 use axum::extract::{Path as AxPath, State};
 use axum::response::IntoResponse;
 use axum::{Json, body::Body};
+use farhelm_common::files::{RealFs, StagedStream};
 use farhelm_proto::file_transfers::{DownloadReply, FileRequest, FileStat};
 use farhelm_proto::open_extensions::OpenExtensions;
-use farhelm_supervisor::files::{RealFs, StagedStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 

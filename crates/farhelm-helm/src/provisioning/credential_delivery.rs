@@ -10,8 +10,8 @@ use super::plan::{DirectorySpec, ProvisioningTarget};
 use crate::feed::FleetEvents;
 use crate::store::{HelmStore, HostId, HostRow};
 use crate::tensorlake::recipes::{ResolvedEndpoint, StoredEndpoint, StoredRecipe};
+use farhelm_common::recipe_credentials::{self, RecipeCredentials};
 use farhelm_proto::credentials::DeliveryFailure;
-use farhelm_supervisor::recipe_credentials::{self, RecipeCredentials};
 use futures_util::{StreamExt, stream};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -1031,7 +1031,7 @@ impl CredentialDelivery {
                 .map(Path::new)
                 .filter(|path| path.is_absolute())
                 .ok_or("the host has no absolute supervisor state directory")?;
-            let path = farhelm_supervisor::github_token::host_file(state_dir);
+            let path = farhelm_common::github_token::host_file(state_dir);
             let backend = self
                 .backend
                 .as_ref()

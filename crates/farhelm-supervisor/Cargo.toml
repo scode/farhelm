@@ -23,6 +23,9 @@ test-seams = []
 [dependencies]
 anyhow.workspace = true
 base64.workspace = true
+# The local plumbing the helm shares (state directory, private files, SQLite,
+# credential files, the socket dial); re-exported at its old paths in `lib.rs`.
+farhelm-common.workspace = true
 farhelm-proto.workspace = true
 # The emulator of each terminal that runs in a terminal host
 # (`hosts::terminal`), whose modes `grid_input` also encodes viewer input

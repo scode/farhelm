@@ -42,3 +42,7 @@ or removing a cited rule; nothing here is a current rule.
 - 2026-12-08 (R-8F135): the maintainer decided that tests may keep a dev-dependency from the helm on the supervisor when
   they run the supervisor's own runtime in-process; only the non-test link is debt; source: maintainer decision
   2026-12-08
+- 2026-12-08 (R-8F135): the test dev-dependency allowance was read to cover the helm unit test that pins the session
+  markers the supervisor unit strips (`crates/farhelm-helm/src/units.rs`), which the planning survey for removing the
+  non-test link listed under that decision, so the rule now names tests that pin names the supervisor owns; the
+  maintainer has not confirmed that reading; source: D3 planning survey 2026-12-08

@@ -395,7 +395,7 @@ test:crates/gui/farhelm-gui/src/host_text.rs::look_alike_values_are_different_va
 
 ### R-2CQ24: Permission practice
 
-enforced_by: test:crates/farhelm-supervisor/src/files.rs::write_private_file_is_0600_and_never_overwrites, review
+enforced_by: test:crates/farhelm-common/src/files.rs::write_private_file_is_0600_and_never_overwrites, review
 
 ### R-Y02XN: No defence in depth against a broad umask
 

@@ -701,10 +701,14 @@ systemd or SSH substrate ran.
   the same Linux packages. CI's `clippy` job runs both.
 - `python3 -B scripts/check-crate-layering.py` and `python3 -B scripts/test-check-crate-layering.py` — from
   `cargo metadata --all-features`, fails when a crate under `crates/gui/` reaches `farhelm-helm` or `farhelm-supervisor`
-  through normal or build dependencies, when one other than the GPUI app crates the script names reaches GPUI or GPUI
-  Kit, or when the manifest of a GUI crate, `farhelm-desktop` or `farhelm-helm-client` does not deny clippy's
-  `unwrap_used` and `expect_used`. Seconds, nothing compiled. Run it when a manifest under `crates/gui/`, either of
-  those two crates' manifests, or `Cargo.lock` changes. CI's `deny` job runs both.
+  through normal or build dependencies, when the helm reaches the supervisor or the supervisor the helm that way
+  (R-8F135; the helm's dev-dependency on the supervisor does not count), when `farhelm-common` reaches any other
+  workspace crate (R-MVW53), when one of those three crates is no longer a workspace member, when a crate other than the
+  GPUI app crates the script names reaches GPUI or GPUI Kit, or when the manifest of a GUI crate, `farhelm-desktop` or
+  `farhelm-helm-client` does not deny clippy's `unwrap_used` and `expect_used`. Seconds, nothing compiled. Run it when a
+  manifest under `crates/gui/`, the manifest of `farhelm-desktop`, `farhelm-helm-client`, `farhelm-helm`,
+  `farhelm-supervisor` or `farhelm-common`, the workspace `Cargo.toml`, or `Cargo.lock` changes. CI's `deny` job runs
+  both.
 - `python3 scripts/record-test-run.py --kind development --selection 'GPUI app goldens' --concurrency 'up to four renderer processes' -- python3 scripts/check-gui-goldens.py`
   — the GPUI app's screenshot goldens (`crates/gui/farhelm-gui/src/goldens/`): every component, the dialog frame and the
   layer manager's overlays (a tooltip, a popover, the prompt over its veil), the keyboard focus ring, host-supplied text

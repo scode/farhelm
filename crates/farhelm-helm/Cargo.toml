@@ -24,8 +24,9 @@ async-trait.workspace = true
 axum.workspace = true
 base64.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["std"] }
+# What the helm shares with the supervisor without linking it (R-8F135).
+farhelm-common.workspace = true
 farhelm-proto.workspace = true
-farhelm-supervisor.workspace = true
 flate2.workspace = true
 # `async-await` provides `futures_util::poll!`. The Tailscale mode edit polls its route write lock once to queue
 # the writer before retiring an automatic sign-in check, and the SSH sign-in tests use it to observe an attachment
@@ -58,6 +59,12 @@ url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+# Test-only, and only for tests that run the supervisor's own runtime in-process: a
+# real supervisor serving a connection (the manager and Tensorlake tunnel tests),
+# real terminal hosts started and stopped (the uninstall tests), and the session
+# markers the supervisor unit must strip. R-8F135 forbids any other link, and
+# `scripts/check-crate-layering.py` refuses one through normal or build dependencies.
+farhelm-supervisor.workspace = true
 # Test-owned capture carries the wrapped test's dispatcher into its Tokio
 # runtime, including worker and blocking threads, without a subscriber shared
 # by concurrently running tests.

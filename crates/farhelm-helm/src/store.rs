@@ -2669,7 +2669,7 @@ pub enum FirstContactOutcome {
 /// runtime for the duration of one write.
 #[derive(Clone, Debug)]
 pub struct HelmStore {
-    conn: farhelm_supervisor::db::Db,
+    conn: farhelm_common::db::Db,
     /// The schema version this handle opened at, which an offline open may
     /// leave below [`SCHEMA_VERSION`].
     #[cfg_attr(
@@ -5802,7 +5802,7 @@ impl HelmStore {
     /// failures in tests. Release the mutex before awaiting store work:
     /// its blocking tasks acquire the same mutex.
     #[cfg(test)]
-    pub(crate) fn connection_for_test(&self) -> farhelm_supervisor::db::Db {
+    pub(crate) fn connection_for_test(&self) -> farhelm_common::db::Db {
         self.conn.clone()
     }
 
@@ -5822,7 +5822,7 @@ impl HelmStore {
     /// passed on an agent's command line, exactly like the supervisor's own
     /// launch specs — rests on the state directory's `0700` mode, which
     /// every caller of this function is required to have already
-    /// established (`farhelm_supervisor::ensure_private_dir`, already
+    /// established (`farhelm_common::ensure_private_dir`, already
     /// called for this same directory by `lib.rs` today). The
     /// `set_permissions` call below narrows the file's own mode as a repair
     /// for whatever the ambient umask left behind, not as the actual
@@ -5860,7 +5860,7 @@ impl HelmStore {
     /// that own their own tables' SQL — `checkout_config` writes its config
     /// tables beside the methods here without this file having to grow a
     /// pass-through method for each.
-    pub(crate) fn conn(&self) -> farhelm_supervisor::db::Db {
+    pub(crate) fn conn(&self) -> farhelm_common::db::Db {
         self.conn.clone()
     }
 
@@ -5935,7 +5935,7 @@ impl HelmStore {
                 };
                 let conn = Connection::open_with_flags(&path, flags)
                     .with_context(|| format!("opening helm database {}", path.display()))?;
-                conn.busy_timeout(farhelm_supervisor::db::BUSY_TIMEOUT)
+                conn.busy_timeout(farhelm_common::db::BUSY_TIMEOUT)
                     .context("setting sqlite busy timeout")?;
                 // Per-connection like every other open of this schema; the
                 // override table's ON DELETE CASCADE depends on it.
@@ -5959,7 +5959,7 @@ impl HelmStore {
             .await
             .context("helm store open task panicked")??;
         Ok(HelmStore {
-            conn: farhelm_supervisor::db::Db::new(conn, "helm db"),
+            conn: farhelm_common::db::Db::new(conn, "helm db"),
             schema_version,
             ntfy_waiting: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(waiting)),
             blocked,
@@ -5981,8 +5981,8 @@ impl HelmStore {
             // feature this module wants regardless) and why
             // `SQLITE_OPEN_NO_MUTEX` is correct (this module already
             // serializes every access through its own `Mutex`).
-            let mut conn = farhelm_supervisor::db::open_private(&path, "helm database")?;
-            farhelm_supervisor::db::configure_durability(&conn, "helm database", creation_build.is_some())?;
+            let mut conn = farhelm_common::db::open_private(&path, "helm database")?;
+            farhelm_common::db::configure_durability(&conn, "helm database", creation_build.is_some())?;
             // Not durable in the database file — SQLite enforces foreign
             // keys only when a connection has asked for it, so every open
             // must set this pragma itself. See the module docs'
@@ -5994,7 +5994,7 @@ impl HelmStore {
             let schema_version = if let Some(build) = creation_build {
                 apply_schema(&mut conn, build)?;
                 ensure_local_row(&conn)?;
-                farhelm_supervisor::db::maintain_on_owning_open(&conn, "helm database");
+                farhelm_common::db::maintain_on_owning_open(&conn, "helm database");
                 SCHEMA_VERSION
             } else {
                 let version = conn
@@ -6015,7 +6015,7 @@ impl HelmStore {
         .await
         .context("helm store open task panicked")??;
         Ok(HelmStore {
-            conn: farhelm_supervisor::db::Db::new(conn, "helm db"),
+            conn: farhelm_common::db::Db::new(conn, "helm db"),
             schema_version,
             ntfy_waiting: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(waiting)),
             blocked,

@@ -323,7 +323,7 @@ impl HostTransport for SystemTransport {
             let access = self.access(host).await?;
             match &access {
                 HostAccess::Local => {
-                    let stream = farhelm_supervisor::service::connect(&self.state_dir)
+                    let stream = farhelm_common::supervisor_socket::connect(&self.state_dir)
                         .await
                         .map_err(classify_local_dial)?;
                     let (r, w) = tokio::io::split(stream);
@@ -974,7 +974,7 @@ fn log_process_line(host: HostId, destination: &str, line: &SshStderrLine, relay
 /// [`LocalSupervisorNotRunning`], leaving every other failure untouched.
 ///
 /// The two `io::ErrorKind`s below are the same pair
-/// `farhelm_supervisor::service::connect` itself keys its "no supervisor"
+/// `farhelm_common::supervisor_socket::connect` itself keys its "no supervisor"
 /// message off — nothing is listening on the socket, or there is no socket
 /// file at all. That duplication is deliberate and narrow: this side needs
 /// the answer as a TYPE (a state-machine input), that side needs it as prose

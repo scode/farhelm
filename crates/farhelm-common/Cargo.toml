@@ -1,0 +1,38 @@
+[package]
+name = "farhelm-common"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Local-machine plumbing the helm and the supervisor share: state directories, private files, SQLite, credential files"
+
+# A library linked into the helm and the supervisor, never an artifact of its
+# own; see `farhelm-helm/Cargo.toml` for why every non-shipping member says so
+# explicitly.
+[package.metadata.dist]
+dist = false
+
+# A crate of its own because the helm needs this code and may not link the
+# supervisor outside tests (R-8F135, `crates/INTERNALS.md`). It depends on no
+# other Farhelm crate, so neither side reaches the other through it.
+
+[dependencies]
+anyhow.workspace = true
+libc.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+# The streaming-write measurement's fixture directory comes from the swept
+# test-state family, so a killed run cannot leave its large file behind.
+farhelm-teststate.workspace = true
+# Per-test capture owns each test's dispatcher and Tokio runtime without
+# installing a subscriber shared by concurrently running tests.
+farhelm-testtrace.workspace = true
+# Quotes the re-exec'd test binary's path for the hostile-umask child's shell.
+shell-words.workspace = true
+tempfile.workspace = true

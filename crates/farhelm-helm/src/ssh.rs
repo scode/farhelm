@@ -339,7 +339,7 @@ impl SshAccess {
 /// The UTF-8 requirement enforced below is specific to this ssh path; the
 /// local host's unix-socket transport keeps native `OsString` state paths
 /// and still tolerates non-UTF-8 homes (see
-/// `farhelm_supervisor::default_state_dir`), so a helm with no ssh rows
+/// `farhelm_common::default_state_dir`), so a helm with no ssh rows
 /// never meets this requirement at all.
 pub(crate) fn ssh_base_args(
     dest: &str,

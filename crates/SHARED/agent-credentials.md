@@ -1,5 +1,5 @@
 +++
-participants = ["crates/farhelm-helm/src/credentials","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/checkouts","crates/farhelm-proto"]
+participants = ["crates/farhelm-common","crates/farhelm-helm/src/credentials","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/checkouts","crates/farhelm-proto"]
 parts = ["environments-credentials"]
 +++
 
@@ -35,7 +35,7 @@ reads them at spawn. Which credentials a user can pick, and where, is the enviro
 ### R-Q5FB2: One private agent-credentials file
 
 The private stdin uploader atomically replaces one mode-0600 `agent-credentials` file in the supervisor's state
-directory. The JSON is bounded to 1 MiB (`MAX_FILE_BYTES` in `crates/farhelm-supervisor/src/recipe_credentials.rs`).
+directory. The JSON is bounded to 1 MiB (`MAX_FILE_BYTES` in `crates/farhelm-common/src/recipe_credentials.rs`).
 
 enforced_by: review
 
@@ -46,7 +46,7 @@ enforced_by: review
 - Codex API endpoint supplies `codex_endpoint` (the base URL and whether the bearer is present) and, if a bearer is
   selected, the bearer in the `env` map as `FARHELM_CODEX_ENDPOINT_TOKEN`.
 
-enforced_by: test:crates/farhelm-supervisor/src/recipe_credentials.rs::codex_endpoint_and_token_are_one_snapshot, review
+enforced_by: test:crates/farhelm-common/src/recipe_credentials.rs::codex_endpoint_and_token_are_one_snapshot, review
 
 ### R-WPGZ2: The extended format waits for a protocol-87 supervisor
 
@@ -56,7 +56,7 @@ path.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::tokenless_codex_waits_for_hello_and_keeps_unstamped_settings,
-test:crates/farhelm-supervisor/src/recipe_credentials.rs::codex_endpoint_and_token_are_one_snapshot, review
+test:crates/farhelm-common/src/recipe_credentials.rs::codex_endpoint_and_token_are_one_snapshot, review
 
 ### R-5XH5Y: An empty snapshot removes the file
 
@@ -77,8 +77,8 @@ The supervisor's reader is path-injected. It trims the value and rejects an empt
 unreadable file with fixed errors; a missing file (NotFound) keeps the ordinary child environment.
 
 enforced_by:
-test:crates/farhelm-supervisor/src/github_token.rs::each_injection_reads_the_current_file_and_preserves_unmanaged_environment,
-test:crates/farhelm-supervisor/src/github_token.rs::invalid_values_refuse_without_contents_or_partial_environment_changes
+test:crates/farhelm-common/src/github_token.rs::each_injection_reads_the_current_file_and_preserves_unmanaged_environment,
+test:crates/farhelm-common/src/github_token.rs::invalid_values_refuse_without_contents_or_partial_environment_changes
 
 ### R-7TQEK: The token stays out of launch descriptions
 

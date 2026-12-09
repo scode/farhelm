@@ -53,7 +53,8 @@ enforced_by: test:crates/farhelm-helm/src/store.rs::open_selects_durability_by_o
 
 ### R-CEPQG: The journal size limit
 
-The limit is the same as the supervisor's (`JOURNAL_SIZE_LIMIT` in `crates/farhelm-supervisor/src/db.rs`).
+Both programs take the limit from one shared constant (`JOURNAL_SIZE_LIMIT` in `crates/farhelm-common/src/db.rs`), so it
+cannot drift between them.
 
 enforced_by: review
 

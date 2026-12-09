@@ -148,7 +148,7 @@ test:crates/farhelm-supervisor/src/agent_kind/mod.rs::codex_recipe_endpoint_is_i
 
 ### R-QRTWV: The Codex endpoint's bearer
 
-enforced_by: test:crates/farhelm-supervisor/src/recipe_credentials.rs::codex_endpoint_and_token_are_one_snapshot,
+enforced_by: test:crates/farhelm-common/src/recipe_credentials.rs::codex_endpoint_and_token_are_one_snapshot,
 test:crates/farhelm/tests/e2e/host_creates.rs::codex_recipe_endpoint_follows_start_and_resume_without_serializing_the_bearer,
 review
 

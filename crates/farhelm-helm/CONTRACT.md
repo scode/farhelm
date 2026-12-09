@@ -1,7 +1,7 @@
 +++
 summary = "The helm control plane embedded in the desktop app: its one HTTP client, the loopback guard and device auth, router-owned accepted actions and bounded replies, the fleet invalidation feed, the build stamp, the supervisor-to-HTTP error mapping, the feedback route; INTERNALS holds how its ~25 children fit together."
-depends = ["crates/farhelm-proto","crates/farhelm-supervisor"]
-wire_depends = ["website"]
+depends = ["crates/farhelm-common","crates/farhelm-proto"]
+wire_depends = ["crates/farhelm-supervisor","website"]
 implements = ["helm-connection","durability-and-upgrades","security","destructive-consent","notifications-alerts","feedback-announcements-help","sessions-lifecycle","hosts-connection"]
 mixed = ["crates/farhelm-helm/src","crates/farhelm-helm/src/ssh","crates/farhelm-helm/src/ssh_sign_in","crates/farhelm-helm/tests/fixtures/release","crates/farhelm-helm/tests/fixtures/release/variants/legacy-signature","crates/farhelm-helm/tests/fixtures/release/variants/other-version","crates/farhelm-helm/tests/fixtures/release/variants/two-member","crates/farhelm-helm/tests/fixtures/release/variants/without-linux-aarch64","crates/farhelm-helm/units"]
 

@@ -1438,7 +1438,7 @@ async fn serve_with_ready(
     let state_dir = args.state_dir.clone();
     // 0700: this directory holds helm.db, the ownership lock, and ssh
     // ControlMaster sockets. Each grants the user's authority when reached.
-    farhelm_supervisor::ensure_private_dir(&state_dir).await?;
+    farhelm_common::ensure_private_dir(&state_dir).await?;
 
     // Bind before creating anything durable, so a bind failure leaves
     // nothing behind to strand on a retry.

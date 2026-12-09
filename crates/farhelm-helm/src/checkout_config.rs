@@ -1737,7 +1737,7 @@ pub async fn checkout_config_cli(
 ) -> anyhow::Result<String> {
     let state_dir = match state_dir {
         Some(dir) => dir,
-        None => farhelm_supervisor::default_state_dir()?,
+        None => farhelm_common::default_state_dir()?,
     };
     let db_path = state_dir.join("helm.db");
     let read_only = matches!(action, CheckoutConfigAction::Show);

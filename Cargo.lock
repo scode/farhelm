@@ -1950,6 +1950,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "farhelm-common"
+version = "0.0.0-unreleased"
+dependencies = [
+ "anyhow",
+ "farhelm-teststate",
+ "farhelm-testtrace",
+ "libc",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "shell-words",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "farhelm-desktop"
 version = "0.0.0-unreleased"
 dependencies = [
@@ -2055,6 +2073,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "chrono",
+ "farhelm-common",
  "farhelm-proto",
  "farhelm-supervisor",
  "farhelm-testtrace",
@@ -2138,6 +2157,7 @@ version = "0.0.0-unreleased"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "farhelm-common",
  "farhelm-proto",
  "farhelm-terminal-emulator",
  "farhelm-teststate",

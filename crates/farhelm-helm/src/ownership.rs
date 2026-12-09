@@ -71,7 +71,7 @@ async fn claim_serving_ownership_observed(
     state_dir: &Path,
     on_busy: impl Fn(),
 ) -> anyhow::Result<OwnershipLock> {
-    farhelm_supervisor::ensure_private_dir(state_dir).await?;
+    farhelm_common::ensure_private_dir(state_dir).await?;
     let deadline = tokio::time::Instant::now() + SERVING_CLAIM_WAIT;
     loop {
         match acquire_ownership(state_dir.to_path_buf()).await {

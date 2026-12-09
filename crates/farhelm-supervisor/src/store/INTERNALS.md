@@ -1,20 +1,12 @@
 # Supervisor store: internals
 
-Rules for changing the supervisor's database code: the connection and journal settings, the migration steps that still
-run when an old database is opened, how a session row records its agent terminal, and what a pending create row keeps.
-The SQLite plumbing in `crates/farhelm-supervisor/src/db.rs` is shared with the helm's store, so its journal and sync
-rules hold for both databases; the schema, its migrations and the rows are in `crates/farhelm-supervisor/src/store.rs`.
+Rules for changing the supervisor's database code: the migration steps that still run when an old database is opened,
+how a session row records its agent terminal, and what a pending create row keeps. The schema, its migrations and the
+rows are in `crates/farhelm-supervisor/src/store.rs`. The connection and journal settings are the SQLite plumbing in
+`crates/farhelm-common/src/db.rs`, which serves the helm's store too; their rules are in
+`crates/farhelm-common/INTERNALS.md`.
 
 ## Summary
-
-**Connections and the journal**
-
-- R-N3DE3: An open holding the state-directory claim tries to convert the database to WAL before schema work; a failure,
-  or a result other than `wal`, warns and continues in the current mode, and the next owning open tries again.
-- R-4J8YK: Every ordinary read-write connection reads the actual journal mode and sets `synchronous=NORMAL` only under
-  WAL, otherwise keeping FULL.
-- R-A0A44: Shared read-write opens set a 6 MiB WAL journal limit; owning opens run SQLite's planner maintenance and log
-  sizes; orderly stop tries a truncating checkpoint, waiting at most 250 ms for locks.
 
 **Migration steps that still run**
 
@@ -51,31 +43,6 @@ rules hold for both databases; the schema, its migrations and the rows are in `c
   same choice.
 
 ## Rules
-
-### R-N3DE3: Converting to WAL
-
-The conversion is attempted before schema work, only by an open holding the state-directory claim.
-
-enforced_by: test:crates/farhelm-supervisor/src/db.rs::owning_open_uses_wal_normal_and_preserves_existing_rows,
-test:crates/farhelm-supervisor/src/db.rs::busy_wal_conversion_warns_and_keeps_rollback_full,
-test:crates/farhelm-supervisor/src/db.rs::unchanged_journal_mode_warns_and_keeps_full,
-test:crates/farhelm-supervisor/src/store.rs::open_selects_durability_without_converting_for_a_non_owner
-
-### R-4J8YK: Sync follows the actual journal mode
-
-enforced_by: test:crates/farhelm-supervisor/src/db.rs::owning_open_uses_wal_normal_and_preserves_existing_rows,
-test:crates/farhelm-supervisor/src/db.rs::non_owning_open_keeps_rollback_full,
-test:crates/farhelm-supervisor/src/db.rs::unchanged_journal_mode_warns_and_keeps_full
-
-### R-A0A44: Journal size, maintenance and the stop checkpoint
-
-SQLite applies the 6 MiB journal size limit when it rewinds the WAL. Owning opens run `PRAGMA optimize` after schema
-setup and log page, free-page and WAL sizes. On orderly stop the supervisor attempts a truncating WAL checkpoint after
-its writers drain, with a 250 ms wait for SQLite locks. The numbers bound disk use and stop time.
-
-enforced_by: test:crates/farhelm-supervisor/src/db.rs::shared_read_write_opens_set_the_journal_limit,
-test:crates/farhelm-supervisor/src/db.rs::owning_maintenance_analyzes_an_unseen_table_and_logs_sizes,
-test:crates/farhelm-supervisor/src/db.rs::stop_checkpoint_tolerates_a_reader_and_truncates_after_it_leaves
 
 ### R-401EN: Schema 34 refuses a tmux name it would not derive
 
