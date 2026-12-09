@@ -83,7 +83,8 @@ The host defaults to the one you used last. Recipes that cannot run there show w
 Choose a **Managed checkout** to clone a GitHub repository inside the new container. **Folder** is fixed to the
 container user's home directory. Directory browsing and recent host directories are unavailable for this destination.
 The checkout and home live inside the container, with the host's checkout and home kept outside. The **Agent** and
-**Command** tabs both work.
+**Command** tabs both work. Claude Code, Codex, Muse Code, Pi and Antigravity trust the container's workspace by default
+([Workspace trust](/docs/using/start-a-session/#workspace-trust)).
 
 Launch progress shows preparation when needed, container creation, starting Farhelm inside it, then the ordinary session
 launch. A failed initial launch attempts to remove its new environment. Failed cleanup or an interrupted launch remains
@@ -126,7 +127,9 @@ asks ([New sandboxes and containers](/docs/using/approve-agent-requests/#new-san
 At creation, the container inherits proxy variables from its host's **systemd user manager environment**, as shown by
 `systemctl --user show-environment`. Set them in that manager to configure these defaults. Farhelm disables Podman's
 implicit HTTP-proxy inheritance and puts the manager's values into the container user's `environment.d`, so its services
-and sessions get the same settings. Later host changes apply to new containers.
+and sessions get the same settings. Later host changes apply to new containers. The images Farhelm builds for a recipe
+do not keep the proxy settings of the host they were built on; an image built by an earlier release keeps them, proxy
+passwords included, until you **Rebuild** the recipe on that host.
 
 Rootless Podman supplies the containment. Farhelm keeps the host's checkout, home and Farhelm socket outside the
 container. Internet, LAN, tailnet and cloud metadata addresses remain reachable. Farhelm leaves network access, CPU and

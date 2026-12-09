@@ -37,7 +37,7 @@ button or Cmd+Q.
 
 <Screenshot
   name="work-in-a-session/tabs"
-  alt="The tab strip with the Agent tab and the new-terminal button (+) after the tabs explained."
+  alt="The tab strip with the Agent tab and the new-terminal button (+) at the strip's right end explained."
 />
 
 Each shell tab is named **Terminal 1**, **Terminal 2**, and so on, and runs on the same host as the agent, in the
@@ -49,9 +49,14 @@ When the tab you're viewing closes, Farhelm shows the nearest open tab to its le
 there is none. Farhelm remembers what you were viewing when you switch sessions. If that tab closes while you're away,
 or its host reports that it cannot be opened, the session opens on its main terminal. A tab that cannot be opened stays
 in the tab strip; choose it to see why, with a **Reconnect** button to try again.
-Stopping or deleting the session closes it, and deleting a session with shell tabs open always asks first. Closing a tab yourself asks you to confirm first, since it ends whatever is running in it; press Enter
+Stopping or deleting the session closes it, and deleting a session with shell tabs open always asks first. A tab's close button (×) shows at its left end while you point at it. Closing a tab yourself asks you to confirm first, since it ends whatever is running in it; press Enter
 to confirm, or **Cancel** to keep it open. You can skip that question with
 [Skip session confirmations](/docs/using/stop-restart-resume/#stop-or-delete) under **Sessions** in settings.
+
+When more shell tabs are open than fit, the **Agent** tab stays at the left end of the strip and **+** at the right, and
+only the shell tabs between them scroll. The strip then fades where tabs are hidden and shows back and forward buttons to
+scroll, and a ⌄ button, **All tabs**, that lists every tab so you can show or close any of them. However you choose a tab, the
+strip scrolls it into view.
 
 The magnifier **−** and **+** buttons at the top right change the terminal's text size, with the current size in points
 between them. Cmd+Shift+minus and Cmd+Shift+plus do the same on macOS; on Linux use Ctrl+Shift. The
@@ -117,7 +122,8 @@ was saved but could not be opened. See the
 without saving anything to Downloads. It works for files up to 10 MB that are text, or, on a Mac, PNG, JPEG, WebP,
 GIF, BMP, TIFF or ICO images, which arrive in the clipboard as images. Anything else, such as a PDF, an archive or a file
 whose contents don't match its image extension, is refused, and the message at the top of the terminal says why. On
-Linux, only text can be copied for now. The hover shows the copy hint for files that fit.
+Linux, only text can be copied for now. The hover shows the copy hint for files that fit, and says when a file is too
+large to copy.
 
 Paths can start with `/` or `~/`, contain a slash, or end in a file extension, such as `report.pdf`. A relative path uses
 the directory the session started in; it can miss after a shell changes directory. A path that a program breaks onto

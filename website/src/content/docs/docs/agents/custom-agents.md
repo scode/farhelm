@@ -73,8 +73,8 @@ optional `--model` and `--effort` flags, templates, Clone, and Replace.
 ## Using a custom agent
 
 Once registered, your custom agent appears in its own group in the session launcher's **Agent** tab (between the
-built-in agents and **Shells**), in launch templates, in **Clone**, **Replace with**, and **Restart with**, in
-`farhelm agent create --agent <id>` and `farhelm spawn --agent <id>`, and as a declared agent on the launcher's
+built-in agents and the Bash and Zsh shells), in launch templates, in **Clone**, **Replace with**, and **Restart with**,
+in `farhelm agent create --agent <id>` and `farhelm spawn --agent <id>`, and as a declared agent on the launcher's
 **Command** tab.
 
 From inside a Farhelm session, run `farhelm agent agents` to find the ID to pass to `--agent`. The list shows the
@@ -83,7 +83,8 @@ configured commands are omitted from both outputs.
 
 - **Model and effort**: both fields accept free-text strings using lowercase letters, digits, hyphens, and underscores
   (`[a-z0-9_-]`). Leave either blank to omit its flag and let your agent use its own default. Farhelm does not check
-  model or effort names against a catalog.
+  model or effort names against a catalog. On the command line, a value that starts with a hyphen goes after `=`, as in
+  `--effort=-fast`.
 - **Permissions**: custom agents have no permission mode switch in this version and always count as **YOLO**. Hosts that
   ask before starting YOLO sessions will still ask for confirmation, and on those hosts an agent cannot start a custom
   agent at all ([Approve what agents do](/docs/using/approve-agent-requests/#yolo-sessions-and-custom-commands)).

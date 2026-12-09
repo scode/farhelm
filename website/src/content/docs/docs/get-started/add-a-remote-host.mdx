@@ -44,11 +44,13 @@ Choose **+** (Add host) on the navigation rail, the column of icons down the lef
 While Farhelm checks the destination over ssh, **Add** reads **Checking…**. The dialog also takes an optional alias:
 the name Farhelm shows for the host instead of its destination, everywhere except the host's details. You can change
 it later in the host's settings. An agent in one of your sessions can also ask to add a host. Its request waits as a
-card, and **Open add dialog** on it opens this same dialog with the agent's destination and alias filled in
+card, and **Open add dialog** on it opens this same dialog with the agent's destination and alias filled in, and
+**Tailscale host** checked if the agent asked for it
 ([Approve what agents do](/docs/using/approve-agent-requests/#host-changes)).
 
 If you reach the host through Tailscale, turn on **Tailscale host** before choosing **Add**. Enter its Tailscale node
-name or IP address, with your SSH login if needed, such as `dev@build-box`. Tailscale must be running on your Mac,
+name, full Tailscale DNS name or IP address, with your SSH login if needed, such as `dev@build-box`. Tailscale must be
+running on your Mac,
 and the host must advertise the SSH key it uses. Farhelm uses those advertised keys to verify the connection. It
 connects straight to the host over your Tailscale network, so a jump host or proxy command in your ssh config for that
 name is not used; your SSH login and keys work as usual.
@@ -106,7 +108,8 @@ settings behind the gear at the foot of the navigation rail; [Manage hosts](/doc
   automatic updates can ask the same way before they start ([Sign in to a host](/docs/using/manage-hosts/#sign-in-to-a-host)). To silence the
   chime, turn off **SSH sign-in** under **Settings → Notifications**.
 - When a regular SSH connection fails, check that `ssh <destination> true` works in a terminal. For a Tailscale host,
-  check that Tailscale is running and the destination is a node name or IP on your Tailscale network.
+  check that Tailscale is running and the destination is a node name, full Tailscale DNS name or IP address on your
+  Tailscale network.
 - A Linux host without systemd's services for your user account cannot be set up automatically, and the dialog says so.
 - A Mac with the Farhelm desktop app installed cannot be set up, updated or uninstalled over SSH. If Farhelm is already
   running there, adding the host still uses it as it is. If a Mac lacks a command needed for setup, the dialog names the

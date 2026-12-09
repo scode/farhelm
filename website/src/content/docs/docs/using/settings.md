@@ -11,8 +11,9 @@ sidebar, opens Settings at **Sessions**. The section list groups its sections un
 apply.
 
 Switches outside forms save as soon as you change them. A dot beside a field or section marks an unsaved change. Use
-**Save** or **Discard** at the bottom of the dialog. Your drafts stay while you move between sections. If you close with
-changes left to save, Settings lists the affected forms and lets you save, discard or keep editing.
+**Save** or **Discard** at the bottom of the dialog. Your drafts stay while you move between sections. Closing first
+waits for a save, test or delete that is still running; if it fails, Settings stays open on that page with the reason.
+If you close with changes left to save, Settings lists the affected forms and lets you save, discard or keep editing.
 
 Type part of a section's name, a setting's name or its description in **Search** to look across Settings. While you
 search, the section list keeps only the sections with matches and shows how many each has. Click a result to jump to it,
@@ -55,8 +56,9 @@ you have already seen stay under **?** → **Announcements**.
 ## Credentials
 
 GitHub tokens and API endpoint tokens that recipes can use
-([Save named credentials](/docs/using/tensorlake-sandboxes/#save-named-credentials)). These are stored on the helm that
-shows you all your sessions. [The pieces](/docs/how-it-works/the-pieces/)
+([Save named credentials](/docs/using/tensorlake-sandboxes/#save-named-credentials)), and the **Tensorlake API key**,
+the same form as under [Tensorlake](#tensorlake). These are stored on the helm that shows you all your sessions.
+[The pieces](/docs/how-it-works/the-pieces/)
 
 ## App
 

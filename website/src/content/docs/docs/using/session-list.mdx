@@ -40,8 +40,8 @@ an access token; changing the server later clears the saved token when you save,
 [helm](/docs/how-it-works/the-pieces/), the program that shows you all your hosts' sessions.
 **Send test** uses the saved choices, including while alerts are switched off, and says whether it succeeded.
 When ready to receive automatic alerts, turn on **Enable ntfy alerts**, keep **Agent is waiting for an answer** on, and
-select **Save**. That switch says which agents Farhelm can tell are waiting for you; with other agents, sessions never
-show as waiting, so they never send this alert. A line beside **Send test** says when alerts are saved off or the form has
+select **Save**. That switch says which agents Farhelm can tell are waiting for you; with other agents, Farhelm cannot
+tell when they wait for an answer, so they never send this alert. A line beside **Send test** says when alerts are saved off or the form has
 unsaved changes: a test alert arriving only shows that the server and topic work. Turn on **Agent is blocked** as well to
 get an alert when an agent runs `farhelm agent notify` to say it cannot finish what you asked; its session shows as
 waiting in your session list either way ([What the statuses mean](#what-the-statuses-mean)).
@@ -129,8 +129,12 @@ list shows only its newest 500, and across all your hosts it shows at most 500. 
 bug caused it. The notice says **Resolved** once the list fits again.
 
 It also tells you when a Delete finished only after Farhelm stopped waiting for it, naming the host and, when one was
-left behind, the checkout's directory and why. If Farhelm could not read your login shell's `PATH` when it started, a
+left behind, the checkout's directory and why. A Delete an agent asked for gets a notice too whenever it left something
+behind: a checkout, or a container whose stop Farhelm could not confirm. If Farhelm could not read your login shell's `PATH` when it started, a
 notice says that programs it starts, such as ssh, used the `PATH` the app started with, and offers **Send feedback**.
+
+While **Check for announcements** is on ([Settings](/docs/using/settings/#notifications)), the bell also shows **New
+announcement** when the Farhelm project publishes one, and **Open Announcements** in it shows the announcement.
 
 ## What the statuses mean
 
@@ -220,10 +224,12 @@ session, and Escape puts back the marks you had before. Cmd-click on a Mac,
 or Ctrl-click on Linux, adds or removes a single mark without opening the session. Marked rows have a side marker and
 tint; the session you have open keeps its blue highlight.
 
-The bar at the top counts the marked sessions currently shown. **Stop** and **Delete** act on those sessions; see
-[Stop or delete](/docs/using/stop-restart-resume/#stop-or-delete) for what each keeps and when Stop or Delete asks you to confirm.
-Its ⋯ menu lets you [pin or unpin](/docs/using/session-list/#pin-a-session-to-the-top), mute or unmute, move sessions
-to a group, or mark them read or unread together. A host or status filter leaves hidden sessions out of the count and actions. Click ✕ to clear the marks,
+The bar at the top counts the marked sessions currently shown. **Stop** and **Delete** act on those sessions, and when
+every marked session has ended, after a host reboot for example, **Restart/Replace** starts them all again; see
+[Stop or delete](/docs/using/stop-restart-resume/#stop-or-delete) for what each does and when it asks you to confirm.
+The bar's ⋯ menu lets you [pin or unpin](/docs/using/session-list/#pin-a-session-to-the-top), mute or unmute, move sessions
+to a group, or mark them read or unread together. With two or more sessions marked, right-clicking one of them opens
+one menu with all of the bar's actions. A host or status filter leaves hidden sessions out of the count and actions. Click ✕ to clear the marks,
 press Escape while focus is in the list, or click a row normally to open it and clear them. Escape in the terminal
 still goes to the agent.
 
@@ -271,7 +277,8 @@ templates to the current draft instead; you decide when to press **Launch**.
   alt="A session's menu, opened from the row's three dots, with Rename and Mark read explained."
 />
 
-The `⋯` at the end of a row opens the session's menu. Clicking the blue dot does the same as **Mark read**. The rest of
+The `⋯` at the end of a row opens the session's menu; so does a right-click anywhere on the row, which opens it at
+the pointer. A right-click on a group's header opens that group's menu the same way. Clicking the blue dot does the same as **Mark read**. The rest of
 the menu pins the session, moves it to a group, mutes it, or clones, replaces, stops, or deletes it;
 [pinning](#pin-a-session-to-the-top), [groups](#group-sessions) and [muting](#mute-a-session) are covered below, and
 cloning, replacing, stopping and deleting in [Stop, restart, and resume](/docs/using/stop-restart-resume/).
