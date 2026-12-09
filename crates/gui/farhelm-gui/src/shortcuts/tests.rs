@@ -759,25 +759,26 @@ fn open_from_menu(cx: &mut VisualTestContext) {
 
 /// R-XAED1, R-N66ZJ: "Keyboard shortcuts is also available from the ? menu", and "Escape, Close or a click outside
 /// closes Keyboard shortcuts and restores the opener's focus (such as the terminal or ? button)". This runs under the
-/// macOS click rule, where the click that opened the menu left the button unfocused. NOTE: The menu's own close puts
-/// focus on the `?` button before the overview opens, so what held focus at the opening is that button too; this test
-/// cannot tell the dialog's named return target (`ReturnTo::Control`) from its ordinary one, only that focus ends on
-/// the button. The old dialog's body was a stop of its own named "Keyboard shortcuts" within the same Tab loop as
-/// Close, so a long table can be scrolled by keyboard. Specified: opened from the item, the overview starts on Close;
-/// Tab reaches the body's stop, named "Keyboard shortcuts", and Tab again returns to Close; then, opened afresh each
-/// time, a click on Close, Escape and a press on the veil outside each close it with focus on the `?` button.
+/// macOS click rule, where the click that opened the menu left the `?` button unfocused, so R-DK175 returns focus to
+/// where it was before that click: the menu's own close puts it back there before the overview opens, and the overview
+/// returns it there again. The old dialog's body was a stop of its own named "Keyboard shortcuts" within the same Tab
+/// loop as Close, so a long table can be scrolled by keyboard. Specified: opened from the item, the overview starts on
+/// Close; Tab reaches the body's stop, named "Keyboard shortcuts", and Tab again returns to Close; then, opened afresh
+/// each time, a click on Close, Escape and a press on the veil outside each close it with focus where it was before
+/// the click on the `?` button.
 #[gpui::test]
-fn the_menu_item_opens_the_overview_and_every_close_returns_to_the_help_button(
+fn the_menu_item_opens_the_overview_and_every_close_returns_focus_where_it_was(
     cx: &mut TestAppContext,
 ) {
     let main = open_main(cx, fleet(Preferences::default()));
     main.cx
         .update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
     test_support::check(main.cx);
+    let before = focused_id(main.cx);
     assert_ne!(
-        focused_id(main.cx).as_deref(),
+        before.as_deref(),
         Some(HELP_BUTTON),
-        "premise: focus is away from the ? button, so landing on it is the menu's and the overview's doing"
+        "premise: focus is away from the ? button"
     );
     open_from_menu(main.cx);
     assert_eq!(
@@ -806,6 +807,6 @@ fn the_menu_item_opens_the_overview_and_every_close_returns_to_the_help_button(
             }
         }
         assert!(!any_open(main.cx), "{how} closed the overview");
-        assert_eq!(focused_id(main.cx).as_deref(), Some(HELP_BUTTON), "{how}");
+        assert_eq!(focused_id(main.cx), before, "{how}");
     }
 }

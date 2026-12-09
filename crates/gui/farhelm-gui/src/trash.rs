@@ -480,7 +480,8 @@ impl TrashButton {
 
     /// Open the Trash dialog over everything else in `window`, measuring every connected host's trash as it opens,
     /// unless the user has moved on since `mark`, the window is inert, or it is open already. Closing it returns focus
-    /// to `returns_to`: the button's own press names the button.
+    /// as `returns_to` says: the button's own press names the button, which gets focus back only if it held focus as
+    /// the dialog opened (R-DK175).
     pub fn open(
         &mut self,
         returns_to: ReturnTo,

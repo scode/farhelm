@@ -452,9 +452,10 @@ fn a_right_press_on_a_marked_rows_button_while_it_asks_opens_nothing(cx: &mut Te
 // focus anywhere.
 
 /// Sessions a (running, one terminal tab, so its Stop asks) and b (running, so its Delete asks), both marked, with
-/// Skip session confirmations off, under the click rule `click_focuses`, and focus on a's ⋯ button (its menu opened and
-/// closed with Escape, which hands focus to the button under either rule); returns the fake, the window, and that
-/// button's id.
+/// Skip session confirmations off, under the click rule `click_focuses`, and focus on a's ⋯ button; returns the fake,
+/// the window, and that button's id. The premise is set up under Linux's click rule whatever `click_focuses` says: a
+/// click there focuses the ⋯, so its menu's Escape hands focus back to it (R-DK175), where under macOS's rule the menu
+/// would return focus to where it rested.
 ///
 /// Focus starts on a's ⋯ rather than wherever the window rested because the window rests on the open session's
 /// terminal, which is also where focus recovers when a control it should return to has gone: a test starting there
@@ -467,12 +468,13 @@ fn two_marked_asking(
         open_list(cx, snapshot(&[(session("a"), 1), (session("b"), 0)], false));
     requests(&mut fake);
     let resting = focused_id(cx);
-    cx.update(|_, cx| focus::set_click_focuses_controls(click_focuses, cx));
+    cx.update(|_, cx| focus::set_click_focuses_controls(true, cx));
     mark(cx, &["session-row-a", "session-row-b"]);
     requests(&mut fake);
     assert_eq!(count(cx).as_deref(), Some("2 marked"), "premise: two marks");
     test_support::click(cx, "session-menu-a");
     keys(cx, "escape");
+    cx.update(|_, cx| focus::set_click_focuses_controls(click_focuses, cx));
     let before = focused_id(cx);
     assert_eq!(
         before.as_deref(),
@@ -552,7 +554,8 @@ fn right_press_bulk_questions_return_focus_where_it_was_on_macos(cx: &mut TestAp
 /// When what held focus before the right press goes while the bulk question is open, Cancel cannot return there and
 /// must not fall back to the bar's ⋯ either: focus recovers to the open session's terminal or the window's other
 /// resting place (R-S0XCJ, R-C6Q1P), as for any control that vanishes. Specified: with a open, a (one tab)
-/// and b marked and c listed, focus on c's ⋯ button (its menu opened and closed with Escape), a right press on b and
+/// and b marked and c listed, focus on c's ⋯ button (its menu opened by a click and closed with Escape, under Linux's
+/// click rule so that the click focuses the button and the menu hands focus back to it), a right press on b and
 /// the marked menu's Stop ask; once the helm stops listing c, Cancel leaves focus where the window rested before any
 /// of this, not on the bar's ⋯. Under each click rule.
 fn a_right_press_question_whose_opener_went_recovers_focus(
@@ -572,12 +575,13 @@ fn a_right_press_question_whose_opener_went_recovers_focus(
         resting.is_some(),
         "premise: the window rests on some control"
     );
-    cx.update(|_, cx| focus::set_click_focuses_controls(click_focuses, cx));
+    cx.update(|_, cx| focus::set_click_focuses_controls(true, cx));
     mark(cx, &["session-row-a", "session-row-b"]);
     requests(&mut fake);
     assert_eq!(count(cx).as_deref(), Some("2 marked"), "premise: two marks");
     test_support::click(cx, "session-menu-c");
     keys(cx, "escape");
+    cx.update(|_, cx| focus::set_click_focuses_controls(click_focuses, cx));
     assert_eq!(
         focused_id(cx).as_deref(),
         Some("session-menu-c"),
@@ -627,11 +631,13 @@ fn a_right_press_question_whose_opener_went_recovers_focus_on_macos(cx: &mut Tes
 }
 
 /// Move to group's New group… returns focus, when the user backs out of it, to where the marked menu that offered it
-/// returns focus: where it was before the right press for a right press's menu, and the bar's ⋯ for the bar's own
-/// menu (whose click, on macOS, never focused the ⋯). Specified, under each click rule: with a and b marked and focus
-/// on a's ⋯ button, a right press on b, Move to group and New group… open the group name editor, and Escape closes it
-/// with both marks kept and focus back on a's ⋯ button, where it was before the press; the bar's ⋯, Move to group and
-/// New group… then open it again, and Escape puts focus on the bar's ⋯.
+/// returns focus, which R-DK175 makes where it was before that menu opened: before the right press for a right press's
+/// menu, and for the bar's own menu the bar's ⋯ only where the click on it focused it (Linux's click rule; on macOS
+/// the click leaves focus where it was). Unlike the bulk question (R-0Q647), the editor names no control of its own.
+/// Specified, under each click rule: with a and b marked and focus on a's ⋯ button, a right press on b, Move to group
+/// and New group… open the group name editor, and Escape closes it with both marks kept and focus back on a's ⋯
+/// button, where it was before the press; a click on the bar's ⋯, Move to group and New group… then open it again,
+/// and Escape puts focus on the bar's ⋯ under Linux's click rule and back on a's ⋯ button under macOS's.
 fn new_group_returns_focus_where_its_menu_does(cx: &mut TestAppContext, click_focuses: bool) {
     let (mut fake, cx, before) = two_marked_asking(cx, click_focuses);
     let at = on_row(cx, "b");
@@ -661,10 +667,15 @@ fn new_group_returns_focus_where_its_menu_does(cx: &mut TestAppContext, click_fo
     );
     keys(cx, "escape");
     assert!(!drawn(cx, "rename-field"));
+    let expected = if click_focuses {
+        Some(MENU_TOGGLE_ID.to_string())
+    } else {
+        before
+    };
     assert_eq!(
-        focused_id(cx).as_deref(),
-        Some(MENU_TOGGLE_ID),
-        "from the bar's ⋯: back on the ⋯"
+        focused_id(cx),
+        expected,
+        "from the bar's ⋯: on the ⋯ only if the click focused it"
     );
     assert_eq!(requests(&mut fake), [], "backing out sent nothing");
 }

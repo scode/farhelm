@@ -46,7 +46,8 @@ the shared stop's keys are tested in `components::tests::dialog`)
   `a_frame_too_tall_for_the_window_scrolls_as_a_whole`. The short and narrow sizes are dropped (above).
 - "the help menu sits below the gear and follows the menu conventions":
   `help_menu::tests::the_help_button_sits_below_the_gear_with_its_name_and_help`,
-  `the_menu_opens_beside_the_button_and_escape_returns_focus_to_it`, `a_second_press_on_the_button_closes_the_menu` and
+  `the_menu_opens_beside_the_button_and_escape_returns_focus_where_it_was`,
+  `a_second_press_on_the_button_closes_the_menu` and
   `the_items_keep_specs_order_with_the_update_check_and_the_linux_notices_last`, and end to end `gui-e2e-smoke.py`'s
   `test_45_the_help_menu_opens_and_returns_focus_to_the_button`. The arrow keys and Home and End are a deviation (below,
   "Menu keys").
@@ -329,7 +330,7 @@ the main view's ground) and the `?` menu's Keyboard shortcuts item. Replacing te
   `the_chord_does_nothing_over_a_menu_or_over_the_overview_itself` (the old case used New's launcher; the refusal is the
   same check for every dialog and menu).
 - "the Help item closes with Close, Escape or outside and restores its toggle":
-  `the_menu_item_opens_the_overview_and_every_close_returns_to_the_help_button`, which also walks Tab from Close to the
+  `the_menu_item_opens_the_overview_and_every_close_returns_focus_where_it_was`, which also walks Tab from Close to the
   body's own stop, "Keyboard shortcuts", and back; the item's place in the menu is
   `help_menu::tests::the_items_keep_specs_order_with_the_update_check_and_the_linux_notices_last`.
 - "the ${mac | non-Mac} overview rejects near chords, repeat and composition": near chords, an extra or a missing
@@ -384,8 +385,8 @@ unless named otherwise:
 - "Trash reads follow host epochs and coalesce independently": the Trash button's, in `trash/tests.rs`
   (`reads_follow_each_hosts_connection_and_trash_epoch_only`).
 - "rail Retry and Open Trash share the permanent guarded cleanup owner": `retry_now_follows_the_trashs_guards` and
-  `open_trash_opens_the_dialog_and_closing_it_returns_to_the_bell` (with host management shown, which hides the header's
-  Trash button too); the guard itself is
+  `open_trash_opens_the_dialog_and_closing_it_returns_focus_where_it_was` (with host management shown, which hides the
+  header's Trash button too); the guard itself is
   `trash::listing::tests::retry_needs_a_capable_listing_showing_the_checkout_stuck`. The Trash dialog is a layer of its
   own, which nothing that hides the header's button closes. The case's marking half, Open Trash and Retry now while
   marked sessions hide the button, is

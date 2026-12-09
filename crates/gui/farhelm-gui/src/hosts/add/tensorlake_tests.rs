@@ -268,6 +268,63 @@ fn without_a_key_the_body_opens_settings_and_reads_the_account_again_when_it_clo
     );
 }
 
+/// Why this matters: Settings opened from inside Add host is the one place a dialog's opening button sits in another
+/// dialog, where the focus coordinator moves no focus on the page's behalf. R-JAXZF and R-DK175 return focus to where
+/// it was before Settings opened, so to the "Open Settings → Tensorlake" button only when the button held focus then:
+/// on macOS the click leaves it unfocused, and focus goes back to the Add host control that held it, never out of Add
+/// host to the page.
+///
+/// Specified: with no key saved and focus on the sandbox tab, a click on "Open Settings → Tensorlake" opens Settings
+/// over Add host; Escape closes Settings with Add host still open and focus on the sandbox tab under macOS's click
+/// rule, and on the button under Linux's, which the click focused.
+#[gpui::test]
+fn closing_settings_opened_from_add_host_returns_focus_where_it_was_in_add_host(
+    cx: &mut TestAppContext,
+) {
+    let (mut helm, cx, _) = open_rail_with(cx, Vec::new());
+    open_dialog(cx);
+    let read = choose_tensorlake(cx, &mut helm);
+    helm.reply(read, 200, Some(account(false)));
+    cx.run_until_parked();
+    let before = focused_id(cx);
+    assert!(
+        before.is_some() && before.as_deref() != Some("add-tensorlake-open-settings"),
+        "the premise: focus is on another Add host control: {before:?}"
+    );
+    for click_focuses in [false, true] {
+        cx.update(|_, cx| crate::focus::set_click_focuses_controls(click_focuses, cx));
+        click(cx, "add-tensorlake-open-settings");
+        assert!(
+            shows(cx, "For every host on this helm"),
+            "the premise: Settings opened over Add host"
+        );
+        for command in helm.commands() {
+            let body = (command.path == "/api/tensorlake").then(|| account(false));
+            helm.reply(command.id, 200, body);
+        }
+        cx.run_until_parked();
+        keys(cx, "escape");
+        assert!(any_open(cx), "Add host is still open");
+        let expected = if click_focuses {
+            Some("add-tensorlake-open-settings".to_owned())
+        } else {
+            before.clone()
+        };
+        assert_eq!(
+            focused_id(cx),
+            expected,
+            "click rule focusing controls: {click_focuses}"
+        );
+        // Answer whatever the close sent, so the second round starts with nothing pending; which reads go out here is
+        // not this test's subject.
+        for command in helm.commands() {
+            let body = (command.path == "/api/tensorlake").then(|| account(false));
+            helm.reply(command.id, 200, body);
+        }
+        cx.run_until_parked();
+    }
+}
+
 /// Why this matters: a failed account read must say why and let the user try again, rather than leave the body
 /// loading for good or show a form whose key state is unknown.
 ///

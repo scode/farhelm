@@ -65,7 +65,7 @@ run the one keystroke interceptor.
 - R-MGT79: Area code never defers a focus move with `window.defer`; it calls `focus::focus_in_layer` from the action,
   which waits for the frame.
 - R-60DWB: A dialog or menu opened from a button does not focus that button first; closing returns focus to where it was
-  before the layer opened, the button only if it held focus then (known gap).
+  before the layer opened, the button only if it held focus then.
 - R-BW0PR: `focus::move_within_control` scrolls nothing.
 - R-4XB1H: A keyboard or app focus move scrolls opted-in containers around the control by the least distance.
 - R-7XZJY: Virtualized lists keep their own reveal.
@@ -195,13 +195,12 @@ Opening a dialog or menu from a button (a session row's menu toggle) does not fi
 focus to where it was before the layer opened (R-DK175): to the button if it held focus then, and otherwise to whatever
 held it, as on macOS, where a click leaves a button unfocused.
 
-Known gap: the opener names the button through `focus::ReturnTo::Control`, and closing focuses the named button even
-when it never held focus (`a_dialog_returns_focus_to_the_control_its_opener_names`; R-R42A3).
-
 Why: a focus move made first costs a whole-window refresh and is refused from inside another dialog.
 
-enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::a_menu_returns_focus_to_the_toggle_its_opener_names,
-test:crates/gui/farhelm-gui/src/focus_tests.rs::a_dialog_returns_focus_to_the_control_its_opener_names
+enforced_by:
+test:crates/gui/farhelm-gui/src/focus_tests.rs::a_menu_opened_by_a_click_that_focuses_nothing_returns_focus_where_it_was,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::a_menu_opened_by_a_click_that_focuses_its_toggle_returns_focus_to_the_toggle,
+test:crates/gui/farhelm-gui/src/focus_tests.rs::a_dialog_returns_focus_to_its_named_button_only_if_the_button_held_focus
 
 ### R-BW0PR: Moves inside a control scroll nothing
 

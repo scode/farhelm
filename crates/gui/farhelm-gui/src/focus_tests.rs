@@ -3294,19 +3294,23 @@ impl Render for InnerOpener {
     }
 }
 
-/// On macOS a click leaves a button unfocused, so a dialog a button opens would give focus back to whatever held it
-/// before the click; R-JAXZF returns it to the button ("focus returns to the control that opened it"),
-/// as the old app did by naming it. Openers used to focus the button first, which cost a whole-window refresh and was
-/// refused inside another dialog, where the coordinator moves no focus on the page's behalf. The opener names the
-/// button instead.
+/// R-DK175, as the spec tree settled it: closing returns focus to where it was before the dialog opened, "including
+/// those where clicking the button that opened it did not move focus to the button". On macOS a click leaves a button
+/// unfocused, so the button that opened a dialog is where focus was only when it held focus already; the old app's
+/// return to the button on every platform (`RETURN_FOCUS`) is gone. The opener still names its button
+/// ([`focus::ReturnTo::Control`]) rather than focusing it first, which would cost a whole-window refresh and is refused
+/// inside another dialog, so this pins that the name alone never pulls focus to a button that did not hold it.
 ///
-/// Specified, under macOS's click rule: with focus on another page control, a click on a page button that opens a
-/// dialog naming it leaves focus away from the button until the dialog opens, and Escape returns focus to the button.
-/// Inside an open dialog, a click on a button that opens a second dialog naming it leaves focus on the first dialog's
-/// start, and Escape on the second returns focus to that button. A dialog that names a page control while another
-/// dialog stays open below it gives focus back to what held it when it opened, inside the dialog below.
+/// Specified: on the page, under macOS's click rule, with focus on another page control, a click on a button that
+/// opens a dialog naming it leaves the button unfocused, and Escape returns focus to that other control; under Linux's
+/// rule the same click focuses the button, and Escape returns focus to the button. Inside an open dialog, a click on a
+/// button that opens a second dialog naming it gives focus back on Escape to the first dialog's control that held it
+/// under macOS's rule, and to that button under Linux's. A dialog that names a page control while another dialog stays
+/// open below it gives focus back to what held it when it opened, inside the dialog below.
 #[gpui::test]
-fn a_dialog_returns_focus_to_the_control_its_opener_names(cx: &mut TestAppContext) {
+fn a_dialog_returns_focus_to_its_named_button_only_if_the_button_held_focus(
+    cx: &mut TestAppContext,
+) {
     let elsewhere = cx.update(|cx| cx.focus_handle().tab_stop(true));
     let opener = cx.update(|cx| cx.focus_handle().tab_stop(true));
     let start = cx.update(|cx| cx.focus_handle().tab_stop(true));
@@ -3333,8 +3337,20 @@ fn a_dialog_returns_focus_to_the_control_its_opener_names(cx: &mut TestAppContex
     );
     keys(cx, "escape");
     assert!(
+        focused(cx, &elsewhere),
+        "under macOS's rule closing returned focus to what held it before the click, not to the button"
+    );
+
+    cx.update(|_, cx| focus::set_click_focuses_controls(true, cx));
+    click(cx, "opener");
+    assert!(
+        focused(cx, &start),
+        "the premise: the click opened the dialog with focus on its start"
+    );
+    keys(cx, "escape");
+    assert!(
         focused(cx, &opener),
-        "closing it returned focus to the button that opened it, which never held focus"
+        "under Linux's rule the click focused the button, so closing returned focus to it"
     );
 
     let (outer_start, inner, inner_start, container) =
@@ -3371,6 +3387,19 @@ fn a_dialog_returns_focus_to_the_control_its_opener_names(cx: &mut TestAppContex
         outer.is_some() && focused(cx, &outer_start),
         "the premise: the outer dialog opened on its start"
     );
+    cx.update(|_, cx| focus::set_click_focuses_controls(false, cx));
+    click(cx, "inner");
+    assert!(
+        focused(cx, &inner_start),
+        "the premise: the inner button's click opened the second dialog"
+    );
+    keys(cx, "escape");
+    assert!(
+        focused(cx, &outer_start),
+        "under macOS's rule closing the second dialog returned focus to the first dialog's control that held it"
+    );
+
+    cx.update(|_, cx| focus::set_click_focuses_controls(true, cx));
     click(cx, "inner");
     assert!(
         focused(cx, &inner_start),
@@ -3379,7 +3408,7 @@ fn a_dialog_returns_focus_to_the_control_its_opener_names(cx: &mut TestAppContex
     keys(cx, "escape");
     assert!(
         focused(cx, &inner),
-        "closing the second dialog returned focus to the button inside the first that opened it"
+        "under Linux's rule closing the second dialog returned focus to the button the click focused"
     );
 
     let named_page = opener.clone();
@@ -3394,6 +3423,50 @@ fn a_dialog_returns_focus_to_the_control_its_opener_names(cx: &mut TestAppContex
         focused(cx, &inner),
         "with the outer dialog still open, focus went back to its opener there, not to the page"
     );
+}
+
+/// R-DK175 when nothing held focus as a layer opened (a shortcut pressed with focus on the window itself): there is no
+/// "where it was" to go back to, and the button the opener names held no focus either, so closing must not land on
+/// it. Focus recovers as from a control that vanished: home, or the window's root when there is none. Both click rules,
+/// since no click is involved and the outcome must not depend on the platform.
+///
+/// Specified: with nothing focused, a dialog opened by the app naming a page button, under either click rule, leaves
+/// focus on the window's root (this scene sets no home) when Escape closes it, not on that button.
+#[gpui::test]
+fn a_layer_opened_while_nothing_held_focus_does_not_return_to_its_named_button(
+    cx: &mut TestAppContext,
+) {
+    let opener = cx.update(|cx| cx.focus_handle().tab_stop(true));
+    let start = cx.update(|cx| cx.focus_handle().tab_stop(true));
+    let (drawn_opener, drawn_start) = (opener.clone(), start.clone());
+    let cx = open(cx, move |_, _| {
+        div()
+            .child(naming_button("opener", &drawn_opener, &drawn_start))
+            .into_any_element()
+    });
+    for click_focuses in [false, true] {
+        cx.update(|_, cx| focus::set_click_focuses_controls(click_focuses, cx));
+        assert!(
+            !focused(cx, &opener) && !focused(cx, &start),
+            "the premise: no control holds focus (click rule focusing controls: {click_focuses})"
+        );
+        let (named, first) = (opener.clone(), start.clone());
+        let opened = cx.update(move |window, cx| open_naming(&named, &first, window, cx));
+        settle(cx);
+        assert!(
+            opened.is_some() && focused(cx, &start),
+            "the premise: the dialog opened on its start"
+        );
+        keys(cx, "escape");
+        let root = cx
+            .update(|window, cx| focus::root_handle(window, cx))
+            .expect("the scene has a root");
+        assert!(
+            focused(cx, &root) && !focused(cx, &opener),
+            "closing left focus on the root, not on the named button, which never held it (click rule focusing \
+             controls: {click_focuses})"
+        );
+    }
 }
 
 /// A feature may open a dialog and, in the same update, move focus to a control in it other than its start: Settings
@@ -3568,10 +3641,15 @@ struct ToggleScene<'a> {
     shown: Rc<Cell<bool>>,
 }
 
-/// Open a [`ToggleScene`] whose menu returns focus to the toggle when `names_toggle` ([`focus::ReturnTo::Control`]),
-/// and otherwise to what held focus when it opened ([`focus::ReturnTo::Opener`]), under macOS's click rule, where a
-/// click leaves the toggle unfocused. The toggle does not focus itself before opening, as the app's openers do not.
-fn toggle_scene(cx: &mut TestAppContext, names_toggle: bool) -> ToggleScene<'_> {
+/// Open a [`ToggleScene`] whose menu names the toggle when `names_toggle` ([`focus::ReturnTo::Control`]), and otherwise
+/// returns focus to what held it when it opened ([`focus::ReturnTo::Opener`]), with focus on the page control away
+/// from the toggle. `click_focuses` picks the click rule: Linux's (a click focuses the toggle) or macOS's (a click
+/// leaves it unfocused). The toggle does not focus itself before opening, as the app's openers do not.
+fn toggle_scene(
+    cx: &mut TestAppContext,
+    names_toggle: bool,
+    click_focuses: bool,
+) -> ToggleScene<'_> {
     let elsewhere = cx.update(|cx| cx.focus_handle().tab_stop(true));
     let toggle: Rc<RefCell<Option<WeakFocusHandle>>> = Rc::new(RefCell::new(None));
     let first = cx.update(|cx| cx.focus_handle().tab_stop(true));
@@ -3627,7 +3705,7 @@ fn toggle_scene(cx: &mut TestAppContext, names_toggle: bool) -> ToggleScene<'_> 
             )
             .into_any_element()
     });
-    cx.update(|_, cx| focus::set_click_focuses_controls(false, cx));
+    cx.update(|_, cx| focus::set_click_focuses_controls(click_focuses, cx));
     keys(cx, "tab");
     assert!(
         focused(cx, &elsewhere),
@@ -3666,29 +3744,28 @@ fn open_from_toggle(scene: &mut ToggleScene<'_>) {
     );
 }
 
-/// R-DK175: closing something the user opened returns focus to where it was before it opened, on every platform. On
+/// R-DK175 and R-60DWB for a menu: closing returns focus to where it was before the menu opened, on every platform. On
 /// macOS the click on a menu's toggle focuses nothing, so what held focus before the menu opened is whatever held it
-/// before the click, not the toggle; the menu names its toggle instead, as a dialog names its button. Openers used to
-/// focus the toggle first, which costs a whole-window refresh.
+/// before the click, and the toggle the menu names must not take focus it never had. Openers used to focus the toggle
+/// first, which costs a whole-window refresh; now they name it, and this pins that the name returns focus to the
+/// toggle only when the toggle held it.
 ///
 /// Specified, under macOS's click rule: with focus on another page control, a click on a toggle that opens a menu
-/// naming it leaves the toggle unfocused, and Escape returns focus to the toggle. From the same start, a click on the
-/// menu's item that closes it returns focus to the toggle too.
+/// naming it leaves the toggle unfocused, and Escape returns focus to that page control. From the same start, a click
+/// on the menu's item that closes it returns focus to that page control too. With focus moved to the toggle by Tab,
+/// Enter opens the menu and Escape returns focus to the toggle.
 #[gpui::test]
-fn a_menu_returns_focus_to_the_toggle_its_opener_names(cx: &mut TestAppContext) {
-    let mut scene = toggle_scene(cx, true);
+fn a_menu_opened_by_a_click_that_focuses_nothing_returns_focus_where_it_was(
+    cx: &mut TestAppContext,
+) {
+    let mut scene = toggle_scene(cx, true, false);
     open_from_toggle(&mut scene);
     keys(scene.cx, "escape");
     assert!(
-        toggle_focused(&mut scene),
-        "Escape returned focus to the toggle, which never held focus"
+        focused(scene.cx, &scene.elsewhere) && !toggle_focused(&mut scene),
+        "Escape returned focus to what held it before the click, not to the toggle"
     );
 
-    keys(scene.cx, "shift-tab");
-    assert!(
-        focused(scene.cx, &scene.elsewhere),
-        "the premise: focus is back on the page control away from the toggle"
-    );
     open_from_toggle(&mut scene);
     click(scene.cx, "menu-close");
     assert!(
@@ -3696,35 +3773,72 @@ fn a_menu_returns_focus_to_the_toggle_its_opener_names(cx: &mut TestAppContext) 
         "the premise: the item closed the menu"
     );
     assert!(
-        toggle_focused(&mut scene),
-        "the item that closed the menu returned focus to the toggle"
+        focused(scene.cx, &scene.elsewhere) && !toggle_focused(&mut scene),
+        "the item that closed the menu returned focus to what held it before the click"
     );
-}
 
-/// A named toggle can go while its menu is open (the toggle hidden, its anchor still drawn): focusing it would lose
-/// focus on the next frame and send it home, where R-DK175 returns it "to where it was before it opened".
-///
-/// Specified, under macOS's click rule: with focus on a page control, a menu opened from a toggle that names it, whose
-/// toggle then stops being drawn while the menu stays open, gives focus back to that page control on Escape.
-#[gpui::test]
-fn a_menu_naming_a_toggle_no_longer_drawn_returns_focus_to_its_opener(cx: &mut TestAppContext) {
-    let mut scene = toggle_scene(cx, true);
-    open_from_toggle(&mut scene);
-    scene.shown.set(false);
-    redraw(scene.cx);
+    keys(scene.cx, "tab");
     assert!(
-        scene.cx.debug_bounds("toggle").is_none() && menu_drawn(&mut scene),
-        "the premise: the toggle is no longer drawn and its menu is still open"
+        toggle_focused(&mut scene),
+        "the premise: Tab moved focus to the toggle"
+    );
+    keys(scene.cx, "enter");
+    assert!(
+        focused(scene.cx, &scene.first),
+        "the premise: Enter on the toggle opened its menu on its first item"
     );
     keys(scene.cx, "escape");
     assert!(
-        focused(scene.cx, &scene.elsewhere),
-        "closing returned focus to what held it before the menu opened"
+        toggle_focused(&mut scene),
+        "Escape returned focus to the toggle, which held it as the menu opened"
     );
 }
 
-/// The popovers that keep returning to their opener (a select's list, the template editor's key menu) must keep doing
-/// so: only a menu that names a control returns there.
+/// The other half of R-DK175's rule for a menu: under Linux's click rule the click on the toggle focuses it, so the
+/// toggle is where focus was before the menu opened, and closing must return there (as it did before the decision);
+/// the macOS fix must not have sent Linux back to the control before the toggle.
+///
+/// Specified, under Linux's click rule: with focus on another page control, a click on a toggle that opens a menu
+/// naming it focuses the toggle, and Escape returns focus to the toggle; a click on the menu's item that closes it
+/// returns focus to the toggle too.
+#[gpui::test]
+fn a_menu_opened_by_a_click_that_focuses_its_toggle_returns_focus_to_the_toggle(
+    cx: &mut TestAppContext,
+) {
+    let mut scene = toggle_scene(cx, true, true);
+    for close in ["escape", "menu-close"] {
+        // Each pass starts away from the toggle, so the toggle holding focus afterwards is the click's doing; after
+        // the first pass Shift-Tab takes focus back from the toggle to the page control before it.
+        if toggle_focused(&mut scene) {
+            keys(scene.cx, "shift-tab");
+        }
+        assert!(
+            focused(scene.cx, &scene.elsewhere),
+            "{close}: the premise: focus is on the other page control"
+        );
+        click(scene.cx, "toggle");
+        assert!(
+            focused(scene.cx, &scene.first),
+            "{close}: the premise: the click opened the menu on its first item"
+        );
+        if close == "escape" {
+            keys(scene.cx, "escape");
+        } else {
+            click(scene.cx, close);
+        }
+        assert!(
+            !menu_drawn(&mut scene),
+            "{close}: the premise: the menu closed"
+        );
+        assert!(
+            toggle_focused(&mut scene),
+            "{close} returned focus to the toggle the click focused"
+        );
+    }
+}
+
+/// The popovers that name no control (a select's list, a field's floating list) return to their opener, which after a
+/// macOS click on the toggle is whatever held focus before it.
 ///
 /// Specified, under macOS's click rule: with focus on a page control, a menu opened by a click on a toggle, returning
 /// to its opener, gives focus back to that page control on Escape, not to the toggle.
@@ -3732,7 +3846,7 @@ fn a_menu_naming_a_toggle_no_longer_drawn_returns_focus_to_its_opener(cx: &mut T
 fn a_menu_returning_to_its_opener_returns_to_what_held_focus_before_the_click(
     cx: &mut TestAppContext,
 ) {
-    let mut scene = toggle_scene(cx, false);
+    let mut scene = toggle_scene(cx, false, false);
     open_from_toggle(&mut scene);
     keys(scene.cx, "escape");
     assert!(
@@ -3755,7 +3869,7 @@ fn a_menu_returning_to_its_opener_returns_to_what_held_focus_before_the_click(
 /// the root when there is none, as in this scene), not on the toggle.
 #[gpui::test]
 fn a_menu_naming_a_vanished_toggle_that_was_its_opener_recovers_focus(cx: &mut TestAppContext) {
-    let mut scene = toggle_scene(cx, true);
+    let mut scene = toggle_scene(cx, true, false);
     keys(scene.cx, "tab");
     assert!(
         toggle_focused(&mut scene),

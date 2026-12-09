@@ -1595,23 +1595,47 @@ fn clone_and_the_split_carets_sit_in_the_old_order_with_the_old_words(cx: &mut T
 }
 
 /// R-TB8SP: "Split menus follow the app's shared keyboard rules: ... arrows and Home/End move between choices ...
-/// Escape or Tab closes the menu and returns focus to its caret", and the old caret opened its menu with Down and Up.
-/// Tab returning to the caret is these menus' own rule (every other menu keeps Tab inside), so the next Tab goes on to
-/// the row's next control as if the menu had never opened. Specified, under the Linux click rule: a click on Restart's
-/// caret opens the menu below it with focus on Restart, its header saying "Resume a conversation in this session", its
-/// choices named "Restart" and "Restart with…"; Down, Down, Up, Home and End move focus to the variant, the plain
-/// choice, the variant, the plain choice and the variant; Escape closes it with focus on the caret; Up on the closed
-/// caret opens it on the variant; Tab closes it with focus on the caret, and a second Tab moves to Replace; Shift+Tab
-/// comes back to the caret, Enter opens the menu on Restart, and Shift+Tab closes it with focus on the caret again.
-/// Nothing is sent throughout.
+/// Escape or Tab closes the menu and returns focus to where it was before the menu opened (R-DK175), to the caret only
+/// if it held focus then", and the old caret opened its menu with Down and Up. Tab closing the menu is these menus' own
+/// rule (every other menu keeps Tab inside), so the next Tab goes on from wherever focus went back to, as if the menu
+/// had never opened. Specified: under the macOS click rule, where the click that opens the menu never focuses the
+/// caret, Escape and then Tab each close a menu opened by a click on Restart's caret with focus back where it was
+/// before the click, never on the caret. Then under the Linux click rule: a click on Restart's caret opens the menu
+/// below it with focus on Restart, its header saying "Resume a conversation in this session", its choices named
+/// "Restart" and "Restart with…"; Down, Down, Up, Home and End move focus to the variant, the plain choice, the
+/// variant, the plain choice and the variant; Escape closes it with focus on the caret; Up on the closed caret opens it
+/// on the variant; Tab closes it with focus on the caret, and a second Tab moves to Replace; Shift+Tab comes back to
+/// the caret, Enter opens the menu on Restart, and Shift+Tab closes it with focus on the caret again. Nothing is sent
+/// throughout.
 #[gpui::test]
 fn a_caret_menu_walks_its_choices_and_escape_or_tab_returns_to_the_caret(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, snapshot_of(vec![entry(&session("a"), 0)], false));
-    cx.update(|_, cx| focus::set_click_focuses_controls(true, cx));
     pending(&mut fake);
     let plain = "session-header-restart-options-plain";
     let with = "session-header-restart-options-with";
 
+    // The macOS rule first: the click opens the menu without focusing the caret, so closing it goes back to whatever
+    // held focus before the click.
+    cx.update(|_, cx| focus::set_click_focuses_controls(false, cx));
+    for close in ["escape", "tab"] {
+        let before = focused_id(cx);
+        assert_ne!(
+            before.as_deref(),
+            Some(RESTART_CARET),
+            "the premise: focus is off the caret"
+        );
+        test_support::click(cx, RESTART_CARET);
+        assert_eq!(
+            focused_id(cx).as_deref(),
+            Some(plain),
+            "the premise: the menu opened ({close})"
+        );
+        test_support::keys(cx, close);
+        assert!(!any_layer(cx), "{close} closed the menu");
+        assert_eq!(focused_id(cx), before, "{close} under the macOS rule");
+    }
+
+    cx.update(|_, cx| focus::set_click_focuses_controls(true, cx));
     test_support::click(cx, RESTART_CARET);
     let caret = test_support::bounds(cx, RESTART_CARET);
     let menu = test_support::bounds(cx, "session-header-restart-options-menu");

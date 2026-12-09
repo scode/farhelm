@@ -11,12 +11,14 @@
 //!   and Escape close it.
 //! - **The history, from Help.** After this helm has shown at least one announcement, the `?` menu offers
 //!   Announcements, which opens the history ([`open_history`]): every shown announcement, newest shown first, as the
-//!   helm orders it. Reopening the history writes nothing, and closing it returns focus to the `?` button.
+//!   helm orders it. Reopening the history writes nothing, and closing it returns focus to where it was before Help
+//!   opened (R-Q3A03): the `?` button only if it held focus then.
 //! - **Read from the store when opened.** The dialog draws the list it was opened with, and later pushes do not change
 //!   it (why: [`AnnouncementsDialog`]). A later feed can raise a notice while the dialog is open. Its entries stay
 //!   pending for the next opening.
 //! - **On demand from the bell.** The notice and the pending queue arrive in separate pushes. [`read_pending`] takes a
-//!   fresh snapshot for Open Announcements. Closing records the displayed batch and returns focus to the bell.
+//!   fresh snapshot for Open Announcements. Closing records the displayed batch and returns focus as R-DK175 says
+//!   (the bell only if it held focus before the panel opened).
 //! - **The automatic batch, at window start and reset.** [`open_pending`] opens the pending entries, newest first, when
 //!   the window-start owner ([`crate::welcome::StartDialogs`]) checks the initial snapshot. An empty queue opens
 //!   nothing, and a queue the store does not hold (a failed
@@ -91,7 +93,7 @@ pub(crate) fn has_history(cx: &App) -> bool {
 }
 
 /// Open the history of shown announcements, from the `?` menu: newest shown first, writing nothing. `opener` is the `?`
-/// button, where closing returns focus (R-Q3A03: "Closing the history view returns focus to Help"); `mark` is the
+/// button, which closing returns focus to only when it held focus before Help opened (R-Q3A03, R-DK175); `mark` is the
 /// [`Mark`] taken in the menu item's click handler. Opens nothing when the history is empty, the user has moved on
 /// since `mark` or the window is inert. Returns the dialog's layer.
 pub fn open_history(

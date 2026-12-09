@@ -50,12 +50,13 @@
 //! the arrows move on leaves no second fill behind (R-9GM3R, "A menu has one highlight"; the old
 //! `menu-highlight.spec.ts`).
 //!
-//! A menu its button opened names the button as where closing returns focus ([`focus::ReturnTo::Control`]), so Escape
-//! and every command chosen from it leave focus on the button, also on macOS, where the click that opened the menu left
-//! the button unfocused (the old app named the button through `RETURN_FOCUS`). A context menu returns focus where it
-//! was instead, and so do the commands chosen from it ("Right-click" above); "leaves focus on the menu's button" below
-//! means the button's own menu. When the button is no longer drawn, focus goes back
-//! to what held it before the menu opened, or, when that was the button itself (a click focuses it on Linux), home.
+//! A menu its button opened names the button ([`focus::ReturnTo::Control`]), and Escape and every command chosen from
+//! it return focus to where it was before the menu opened (R-DK175, R-60DWB): to the button when the button held focus
+//! then (reached with Tab, or clicked on Linux), and to whatever held focus before the click on macOS, where a click
+//! leaves the button unfocused. The old app returned focus to the button on every platform (`RETURN_FOCUS`); the spec
+//! no longer does. A context menu returns focus where it was too, and so do the commands chosen from it ("Right-click"
+//! above). "Leaves focus on the menu's button" below means the button's own menu, opened while the button held focus.
+//! When the button held focus but is no longer drawn, focus goes home.
 //!
 //! Rename comes first, as in the old app. Choosing it closes the menu, which leaves focus on the menu's button, and
 //! opens the Rename editor ([`super::rename`]), which returns focus there when it closes. Its hover help names the
@@ -505,9 +506,9 @@ impl SessionList {
             delete_focus,
             scroll: ScrollHandle::new(),
         });
-        // From the ⋯ button, the button, not what held focus before: on macOS the click that opened the menu left the
-        // button unfocused, and R-60DWB returns focus to the button when the menu closes. A context menu has no
-        // opener of its own (a right press moves no focus), so it returns focus where it was.
+        // From the ⋯ button, the button is named: closing returns focus to it only when it held focus as the menu
+        // opened (R-60DWB), and the name tells the focus coordinator not to fall back to a button that went. A
+        // context menu has no opener of its own (a right press moves no focus), so it returns focus where it was.
         let returns_to = match opening {
             Opening::Button => focus::ReturnTo::Control(button),
             Opening::Context(_) => focus::ReturnTo::Opener,
@@ -532,10 +533,10 @@ impl SessionList {
         }
     }
 
-    /// Close `key`'s menu if it is still open, which returns focus where that menu sends it: to its button for a menu the
-    /// button opened (the menu names it, so on every platform), where it was before for a context menu (the module
-    /// docs, "Right-click"). What every command chosen from the menu does first, at acceptance rather than at a reply.
-    /// It closes the marked menu a right press on this row opened too, which is recorded as the row's menu.
+    /// Close `key`'s menu if it is still open, which returns focus where that menu sends it: where it was before the
+    /// menu opened, which is its button for a menu the button opened while holding focus (the module docs, and
+    /// "Right-click" for a context menu). What every command chosen from the menu does first, at acceptance rather than
+    /// at a reply. It closes the marked menu a right press on this row opened too, which is recorded as the row's menu.
     pub(super) fn close_menu(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let open = self
             .current
@@ -548,9 +549,8 @@ impl SessionList {
         }
     }
 
-    /// The menu's Rename was chosen at `mark`: close the menu, which returns focus where the menu sends it (its button,
-    /// or for a context menu where focus was before), then open the Rename editor, which returns focus there when it
-    /// closes.
+    /// The menu's Rename was chosen at `mark`: close the menu, which returns focus where the menu sends it (where it
+    /// was before the menu opened), then open the Rename editor, which returns focus there when it closes.
     fn rename_from_menu(
         &mut self,
         key: &str,
@@ -605,7 +605,7 @@ impl SessionList {
     }
 
     /// One of the menu's lifecycle commands was chosen at `mark`: close the menu, which returns focus where the menu
-    /// sends it (its button, or for a context menu where focus was before), then go on as `command` goes on for the row
+    /// sends it (where it was before the menu opened), then go on as `command` goes on for the row
     /// (its Replace, Stop or Delete), so any question opens from there and returns focus there.
     fn lifecycle_from_menu(
         &mut self,

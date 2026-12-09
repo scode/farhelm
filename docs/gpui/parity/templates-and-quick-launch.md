@@ -58,9 +58,9 @@ save with focus kept on it (`templates::save_tests::launch_sends_nothing_while_t
   temporary composition explanation", the list's half)
 - `templates::dialog_tests::the_key_menu_offers_every_key_and_moves_the_chosen_one` ("number keys move, follow rename,
   and stay freed after undo")
-- `templates::dialog_tests::escape_from_the_key_menu_returns_focus_to_its_button` (the same case)
-- `templates::dialog_tests::closing_returns_focus_to_the_templates_button` ("unsaved departures support keep editing,
-  discard and save before leaving", its closing)
+- `templates::dialog_tests::escape_from_the_key_menu_returns_focus_where_it_was` (the same case)
+- `templates::dialog_tests::closing_returns_focus_where_it_was_before_the_templates_button` ("unsaved departures support
+  keep editing, discard and save before leaving", its closing)
 - `templates::shortcuts_tests::a_rename_moves_only_the_old_names_key` ("number keys move, follow rename")
 - `templates::shortcuts_tests::a_bolt_click_writes_what_the_drawn_bolt_meant` (the same case)
 - `templates::shortcuts_tests::writes_patch_only_their_own_field` (the same case)
@@ -712,9 +712,10 @@ orchestrator.
   or the Templates button by name, whoever opened it. A Templates the ⚡ or a number key opens with a hint returns focus
   to what held it before it opened (usually the terminal), under R-DK175's general rule that closing something returns
   focus to where it was before it opened: a shortcut is a key press that moved no focus, and the GPUI dialog has no
-  handle on the sidebar's Templates button. Opened from the Templates button, it still returns focus to that button.
-  Tested by `templates::dialog_tests::closing_a_hint_opened_dialog_returns_focus_where_it_was` and
-  `closing_returns_focus_to_the_templates_button`.
+  handle on the sidebar's Templates button. Opened from the Templates button, it returns focus to that button only if
+  the button held focus as it opened (R-DK175), which a click gives it on Linux and never on macOS. Tested by
+  `templates::dialog_tests::closing_a_hint_opened_dialog_returns_focus_where_it_was` and
+  `closing_returns_focus_where_it_was_before_the_templates_button`.
 - **Host names in the Host select.** The select's options are the app's own words, so a host's name is shown as its
   escaped presentation (hidden characters as `<U+…>`) but is not direction-isolated from the words around it, as host
   text elsewhere is; the select has no host-text option labels yet.

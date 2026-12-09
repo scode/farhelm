@@ -58,18 +58,24 @@ fn menu(cx: &mut VisualTestContext) -> Bounds<Pixels> {
 
 /// R-NBDPZ: "Host actions open on demand from the row menu or the same menu on its rail avatar", and the old avatar
 /// opened it on a secondary click (the old `oncontextmenu`). Opening a host's actions must never choose it, or a look
-/// at a host's menu would narrow the list under the user. The menu opens beside the avatar's icon box, where the old one
-/// was anchored, and the avatar is its opener, so Escape returns focus there on every platform, which under macOS's
-/// click rule (a click focuses no button) only the explicit hand-over achieves. Specified, under that rule: a right
-/// press and release on the SSH host's avatar opens the host menu named "Host actions for dev@build-box.invalid" with
-/// focus on Retry, its left edge 10 pixels past the avatar's icon box (the beside placement's gap); nothing is sent and
-/// All stays pressed; Escape closes it with focus on the avatar.
+/// at a host's menu would narrow the list under the user. The menu opens beside the avatar's icon box, where the old
+/// one was anchored. A right press moves no focus (R-WRNKE), so the avatar never held it, and Escape returns focus to
+/// where it was before the press (R-DK175) rather than to the avatar the menu names. Specified, under macOS's click
+/// rule: a right press and release on the SSH host's avatar opens the host menu named "Host actions for
+/// dev@build-box.invalid" with focus on Retry, its left edge 10 pixels past the avatar's icon box (the beside
+/// placement's gap); nothing is sent and All stays pressed; Escape closes it with focus where it was before the press.
 #[gpui::test]
 fn a_secondary_click_on_an_avatar_opens_its_hosts_menu_beside_it(cx: &mut TestAppContext) {
     let (mut fake, cx) = open(cx, false);
     cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
     test_support::check(cx);
     let avatar = test_support::bounds(cx, "host-rail-host-2");
+    let before = focused_id(cx);
+    assert_ne!(
+        before.as_deref(),
+        Some("host-rail-host-2"),
+        "the premise: the avatar is unfocused before the press"
+    );
 
     secondary_click(cx, avatar.center());
     let nodes = frame(cx);
@@ -85,7 +91,7 @@ fn a_secondary_click_on_an_avatar_opens_its_hosts_menu_beside_it(cx: &mut TestAp
 
     keys(cx, "escape");
     assert!(!any_open(cx), "Escape closed the menu");
-    assert_eq!(focused_id(cx).as_deref(), Some("host-rail-host-2"));
+    assert_eq!(focused_id(cx), before);
 }
 
 /// The old avatar also opened its menu from the keyboard with Shift+F10, the platforms' context-menu chord, so a
@@ -118,11 +124,12 @@ fn shift_f10_on_a_focused_avatar_opens_its_menu(cx: &mut TestAppContext) {
     assert!(pressed(&frame(cx), "host-rail-host-2"), "still chosen");
 }
 
-/// R-S9E1X: expanded, "Badges, menus and actions keep their behavior", and the old sheet anchored the menu to the
-/// inner icon box ("Only the inner icon box anchors corner marks and host menus"), so the menu stays beside the mark
-/// rather than moving out past the 205-pixel row. Specified: with the rail stored expanded, a right press near the far
-/// end of the SSH host's row (beyond its names) opens its host menu, its left edge 10 pixels past the row's 40-pixel icon
-/// box, well inside the row; Escape returns focus to the avatar.
+/// R-S9E1X: expanded, "Badges, menus and actions keep their behavior", and the old sheet anchored the menu to the inner
+/// icon box ("Only the inner icon box anchors corner marks and host menus"), so the menu stays beside the mark rather
+/// than moving out past the 205-pixel row. Specified: with the rail stored expanded, a right press near the far end of
+/// the SSH host's row (beyond its names) opens its host menu, its left edge 10 pixels past the row's 40-pixel icon box,
+/// well inside the row; Escape returns focus to where it was before the right press, which focused nothing (R-WRNKE,
+/// R-DK175).
 #[gpui::test]
 fn the_expanded_rows_menu_opens_beside_its_icon_box(cx: &mut TestAppContext) {
     let (_fake, cx) = open(cx, true);
@@ -132,6 +139,7 @@ fn the_expanded_rows_menu_opens_beside_its_icon_box(cx: &mut TestAppContext) {
         px(205.),
         "the premise: the rail is expanded"
     );
+    let before = focused_id(cx);
     secondary_click(cx, point(row.right() - px(10.), row.center().y));
     assert_eq!(
         label(&frame(cx), "host-menu-items"),
@@ -139,7 +147,7 @@ fn the_expanded_rows_menu_opens_beside_its_icon_box(cx: &mut TestAppContext) {
     );
     assert_eq!(menu(cx).left(), row.left() + px(40. + 10.));
     keys(cx, "escape");
-    assert_eq!(focused_id(cx).as_deref(), Some("host-rail-host-2"));
+    assert_eq!(focused_id(cx), before);
 }
 
 /// A second secondary click on the same avatar while its menu is open must leave one menu, not stack a second over the

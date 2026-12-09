@@ -124,8 +124,10 @@ const ATTACHED_TERM_WIDTH: f32 = 104.;
 
 /// Open the dialog on top of everything else in `window`: the entry point for the Help menu's Send feedback.
 ///
-/// `opener` is the control closing returns focus to ([`ReturnTo::Control`]), also where the click that opened it left
-/// that control unfocused (macOS): from the Help menu, the `?` button, not the menu item, which goes with its popover.
+/// `opener` is the control that opened it ([`ReturnTo::Control`]): from the Help menu, the `?` button, not the menu
+/// item, which goes with its popover. Closing returns focus to where it was before the dialog opened (R-DK175), which
+/// is the `?` button only when the button held focus then; after a macOS click on it, focus goes back to whatever held
+/// it before the Help menu opened.
 /// `mark` is the [`Mark`] taken in the handler of the user's action; nothing opens when the user has moved on since or
 /// the window is inert. The contact starts as the remembered one in the pushed preferences, as they are now, with
 /// Re-use checked. Returns the dialog's layer, or `None` when nothing opened.

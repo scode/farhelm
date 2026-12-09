@@ -6728,38 +6728,41 @@ fn a_consent_change_during_the_first_read_reads_again(cx: &mut TestAppContext) {
 }
 
 /// R-SGXW9, R-Z7T07: "The pill's list offers a close per listener and Close all", and "Escape closes the tunnel list
-/// and returns focus to the pill". Specified: pressing the pill draws the list with focus inside it; Escape closes it
-/// and focus is on the pill.
+/// and returns focus as R-DK175 says (the pill if it held focus)". Both click rules run because only Linux's has the
+/// click on the pill focus it. Specified: pressing the pill draws the list with focus inside it, on Close all; Escape
+/// closes it, with focus back where it was before the press under macOS's click rule, and on the pill under Linux's.
 #[gpui::test]
-fn the_pill_opens_its_list_and_escape_returns_focus_to_the_pill(cx: &mut TestAppContext) {
+fn the_pill_opens_its_list_and_escape_returns_focus_where_it_was(cx: &mut TestAppContext) {
     let mut h = remote_harness(cx);
     h.attach_showing("hello");
     h.answer_listing(&[("t1", 54321, 5173)]);
-    // As on a Mac, where a click leaves a button unfocused: the list must return focus to the pill itself, not to
-    // whatever held it before.
-    h.cx.update(|_, cx| focus::set_click_focuses_controls(false, cx));
-    click(h.cx, tunnels::PILL_ID);
-    settle(h.cx);
-    assert!(
-        h.cx.debug_bounds(tunnels::LIST_ID).is_some(),
-        "the list opens"
-    );
-    assert_eq!(
-        test_support::focused_id(h.cx).as_deref(),
-        Some(tunnels::CLOSE_ALL_ID),
-        "with focus on Close all"
-    );
-    keys(h.cx, "escape");
-    settle(h.cx);
-    assert!(
-        h.cx.debug_bounds(tunnels::LIST_ID).is_none(),
-        "Escape closes it"
-    );
-    assert_eq!(
-        test_support::focused_id(h.cx).as_deref(),
-        Some(tunnels::PILL_ID),
-        "and focus is back on the pill"
-    );
+    let before = test_support::focused_id(h.cx);
+    assert_ne!(before.as_deref(), Some(tunnels::PILL_ID), "the premise");
+    for (click_focuses, expected) in [(false, before), (true, Some(tunnels::PILL_ID.to_string()))] {
+        h.cx.update(|_, cx| focus::set_click_focuses_controls(click_focuses, cx));
+        click(h.cx, tunnels::PILL_ID);
+        settle(h.cx);
+        assert!(
+            h.cx.debug_bounds(tunnels::LIST_ID).is_some(),
+            "the list opens"
+        );
+        assert_eq!(
+            test_support::focused_id(h.cx).as_deref(),
+            Some(tunnels::CLOSE_ALL_ID),
+            "with focus on Close all"
+        );
+        keys(h.cx, "escape");
+        settle(h.cx);
+        assert!(
+            h.cx.debug_bounds(tunnels::LIST_ID).is_none(),
+            "Escape closes it"
+        );
+        assert_eq!(
+            test_support::focused_id(h.cx),
+            expected,
+            "focus is back where it was (click focuses: {click_focuses})"
+        );
+    }
 }
 
 /// R-Z7T07: "Tab moves through its controls, and leaving the list closes it without reclaiming focus", where a menu

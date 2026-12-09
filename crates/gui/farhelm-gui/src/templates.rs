@@ -179,9 +179,10 @@ pub fn number_key_name(key: &str) -> String {
     }
 }
 
-/// Open the Templates dialog for the list header's Templates button. `opener` is the button's focus handle, where
-/// closing returns focus on every platform (on macOS a click leaves the button unfocused), and `mark` the [`Mark`] taken
-/// in the button's click handler. Nothing opens when the user has moved on since, or while the window is inert.
+/// Open the Templates dialog for the list header's Templates button. `opener` is the button's focus handle, which
+/// closing returns focus to only when the button held focus as the dialog opened (R-DK175; after a macOS click, which
+/// leaves it unfocused, focus goes back to what held it before), and `mark` the [`Mark`] taken in the button's click
+/// handler. Nothing opens when the user has moved on since, or while the window is inert.
 pub fn open(
     opener: &FocusHandle,
     mark: &Mark,

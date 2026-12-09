@@ -247,6 +247,24 @@ class Smoke(unittest.TestCase):
         self.assertEqual(result.returncode, 0, f"`{' '.join(args)}` failed:\n{result.stdout}{result.stderr}")
         return result.stdout
 
+    def focused(self) -> str:
+        """What holds focus now, as the bridge's `get focus` names it: role, name and the source line that built it.
+        It carries no `@e` ref, which can differ between two readings, so two readings of the same control compare
+        equal. It reads `nothing is focused` when nothing does."""
+        return self.ok("get", "focus").strip()
+
+    def assert_focus_returned(self, before: str, button: str, what: str) -> None:
+        """Assert that closing what a click on a button opened put focus back where R-DK175 says: "where it was before
+        it opened". The platforms' click rules (R-WRNKE) make that different places. A Mac click focuses no button, so
+        focus goes back to `before`, what [`focused`] read just before the click. A Linux click focuses the button it
+        presses, so focus goes back to that button, `button` being a regex for its focused `snapshot -i` line. A step
+        that opens something with a right press, which focuses nothing on either platform, compares with `before`
+        itself instead."""
+        if sys.platform == "darwin":
+            self.assertEqual(self.focused(), before, f"{what}: focus is back where it was before the click")
+        else:
+            self.assertRegex(self.ok("snapshot", "-i"), button, f"{what}: focus is back on the button clicked")
+
     def test_01_the_list_shows_every_seeded_session(self) -> None:
         """The list is where every other step starts, and it is fed by the helm's push over the UI channel, not by
         anything this test seeds into the app. Specified: the helm lists the three seeded sessions, and the window
@@ -670,13 +688,15 @@ class Smoke(unittest.TestCase):
 
     def test_39_the_rail_foot_toggles_hosts_and_opens_settings(self) -> None:
         """The host rail's foot holds the app's ways into host management and Settings, and both hand focus back the way
-        the rules say: Hosts "keeps focus" (R-Q4HRN) as it swaps the session list for host management, and "Escape and
-        either close control return focus to the gear" (R-JAXZF), which "always opens sessions and focuses its first
-        switch" (R-7GS15). The step seeds and touches no session: both are the helm's, not a session's. Specified: a
-        click on Hosts shows the panel named "Host management" with Hosts focused, and a second click hides it with
-        Hosts still focused; then, with Settings not open, a click on the gear opens it with its first switch, Skip
-        session confirmations, focused, and Escape closes it with focus on the gear. The panel's name and the dialog's
-        summary are the oracles for shown and gone, since only the shown panel and the open dialog draw them."""
+        the rules say: Hosts "keeps focus" (R-Q4HRN) as it swaps the session list for host management, and closing
+        Settings returns focus to the gear "only when it held focus before the opening" (R-JAXZF), which "always opens
+        sessions and focuses its first switch" (R-7GS15). The step seeds and touches no session: both are the helm's,
+        not a session's. Specified: a click on Hosts shows the panel named "Host management" with Hosts focused, and a
+        second click hides it with Hosts still focused; then, with Settings not open, a click on the gear opens it with
+        its first switch, Skip session confirmations, focused, and Escape closes it with focus back where it was before
+        the click: on the gear on Linux, whose click focused it, and on whatever held focus before the click on a Mac,
+        whose click focuses no button. The panel's name and the dialog's summary are the oracles for shown and gone,
+        since only the shown panel and the open dialog draw them."""
         self.assertNotIn(HOSTS_PANEL, self.ok("snapshot"), "premise: Sessions shows")
         self.ok("click", "id:hosts-panel-toggle")
         eventually(lambda: HOSTS_PANEL in self.ok("snapshot"), "the Hosts panel showing")
@@ -686,6 +706,7 @@ class Smoke(unittest.TestCase):
         self.assertRegex(self.ok("snapshot", "-i"), r'button "Hosts" \[focused\]', "focus is still on Hosts")
 
         self.assertNotIn(SETTINGS_SUMMARY, self.ok("snapshot"), "premise: Settings is not open")
+        before = self.focused()
         self.ok("click", "id:app-settings-toggle")
         self.ok("wait", "--text", SETTINGS_SUMMARY)
         self.assertRegex(
@@ -695,7 +716,7 @@ class Smoke(unittest.TestCase):
         )
         self.ok("press", "escape")
         self.ok("wait", "--gone", SETTINGS_SUMMARY)
-        self.assertRegex(self.ok("snapshot", "-i"), r'button "Settings" \[focused\]', "focus is back on the gear")
+        self.assert_focus_returned(before, r'button "Settings" \[focused\]', "Escape on Settings")
 
     # ---- The settings-and-hosts area's scripted host setup (40), on a host of its own --------------------------------
 
@@ -761,14 +782,16 @@ class Smoke(unittest.TestCase):
         back the way R-DK175 says ("Closing something the user opened returns focus to where it was before it
         opened"). The step seeds and touches no session, types nothing and so sends no probe, leaving the host registry
         as it found it. Specified: with the dialog not open, a click on Add host opens it, and Escape closes it with
-        focus on Add host. The dialog's summary is the oracle for open and closed, since only the open dialog draws
-        it."""
+        focus back where it was before the click: on Add host on Linux, whose click focused it, and on whatever held
+        focus before the click on a Mac, whose click focuses no button. The dialog's summary is the oracle for open and
+        closed, since only the open dialog draws it."""
         self.assertNotIn(ADD_HOST_SUMMARY, self.ok("snapshot"), "premise: the Add host dialog is not open")
+        before = self.focused()
         self.ok("click", "id:host-rail-add")
         self.ok("wait", "--text", ADD_HOST_SUMMARY)
         self.ok("press", "escape")
         self.ok("wait", "--gone", ADD_HOST_SUMMARY)
-        self.assertRegex(self.ok("snapshot", "-i"), r'button "Add host" \[focused\]', "focus is back on Add host")
+        self.assert_focus_returned(before, r'button "Add host" \[focused\]', "Escape on Add host")
 
     # ---- The settings-and-hosts area's setup progress, failure and rerun (43), on a host of its own -----------------
 
@@ -944,7 +967,9 @@ class Smoke(unittest.TestCase):
         three fake SSH hosts of its own through the helm's API (made-up `.example` destinations, which the helm lists
         as unreachable), touches no session, and leaves "Remove hosts without asking" as it found it. Specified: once
         the Hosts panel draws all three rows, with the preference off, a host's menu Remove opens the question and
-        Cancel closes it with the host still listed and focus on its row's menu toggle; Remove on the question makes the
+        Cancel closes it with the host still listed and focus back where it was before the click on its row's menu
+        toggle (R-DK175): on the toggle on Linux, whose click focused it, and on whatever held focus before the click on
+        a Mac, whose click focuses no button; Remove on the question makes the
         helm stop listing it; "Remove, don't ask again" makes the helm stop listing the second and store the preference
         on; and then the third's menu Remove opens no question and the helm stops listing it. The question's explanation
         is the oracle for open and closed, since only the open question draws it. Hosts the step added and did not
@@ -975,15 +1000,14 @@ class Smoke(unittest.TestCase):
             )
             first, second, third = ids
 
+            before = self.focused()
             remove_from_menu(first)
             self.ok("wait", "--text", REMOVE_EXPLANATION)
             self.ok("click", "id:prompt-cancel")
             self.ok("wait", "--gone", REMOVE_EXPLANATION)
             self.assertIn(first, listed(), "Cancel kept the host")
-            self.assertRegex(
-                self.ok("snapshot", "-i"),
-                rf'button "Host actions for {re.escape(names[0])}" \[focused\]',
-                "focus is back on the row's menu toggle",
+            self.assert_focus_returned(
+                before, rf'button "Host actions for {re.escape(names[0])}" \[focused\]', "Cancel on the question"
             )
 
             remove_from_menu(first)
@@ -1028,12 +1052,15 @@ class Smoke(unittest.TestCase):
     # ---- The other-dialogs area's Help menu (45) --------------------------------------------------------------------
 
     def test_45_the_help_menu_opens_and_returns_focus_to_the_button(self) -> None:
-        """The rail's Help button opens the current menu. Send feedback starts focused and Escape returns to Help.
+        """The rail's Help button opens the current menu. Send feedback starts focused, and Escape returns focus where
+        it was before the click (R-DK175): to Help on Linux, whose click focused it, and to whatever held focus before
+        the click on a Mac, whose click focuses no button.
 
         The menu's summary is the open and close oracle. Check that the removed SSH commands have no entry,
         since sign-in questions now appear with the host that asks them.
         """
         self.assertNotIn(HELP_MENU_SUMMARY, self.ok("snapshot"), "premise: the Help menu is not open")
+        before = self.focused()
         self.ok("click", "id:app-help-toggle")
         self.ok("wait", "--text", HELP_MENU_SUMMARY)
         self.assertRegex(
@@ -1042,7 +1069,7 @@ class Smoke(unittest.TestCase):
         self.assertNotIn("SSH needs 2FA?", self.ok("snapshot", "-i"))
         self.ok("press", "escape")
         self.ok("wait", "--gone", HELP_MENU_SUMMARY)
-        self.assertRegex(self.ok("snapshot", "-i"), r'button "Help" \[focused\]', "focus is back on the ? button")
+        self.assert_focus_returned(before, r'button "Help" \[focused\]', "Escape on the Help menu")
 
     # ---- The session list's order menu (46), on sessions of its own --------------------------------------------------
 
@@ -1127,12 +1154,14 @@ class Smoke(unittest.TestCase):
             ("created", "Newest created", "id:session-order-created"),
             ("title", "Title A–Z", "id:session-order-title"),
         ):
+            before = self.focused()
             self.ok("click", "id:session-order")
             self.ok("wait", "--text", "Order and density, shared by every client")
             self.ok("click", item)
             self.ok("wait", "--gone", "Order and density, shared by every client")
             eventually(lambda: stored() == word, f"the helm storing {word}")
-            self.assertRegex(self.ok("snapshot", "-i"), rf'button "Sort: {label}" \[focused\]', "the title names it")
+            self.assertIn(f'button "Sort: {label}"', self.ok("snapshot", "-i"), "the title names it")
+            self.assert_focus_returned(before, rf'button "Sort: {label}" \[focused\]', f"choosing {label}")
             eventually(shows(word), f"the window drawing the sessions in the helm's {word} order")
 
         self.ok("click", "id:session-order")
@@ -1240,13 +1269,16 @@ class Smoke(unittest.TestCase):
 
     def test_48_send_feedback_opens_from_the_help_menu_and_cancel_returns_to_the_button(self) -> None:
         """Send feedback is the Help menu's first item (R-QDVED), and its dialog is how a user reaches the maintainer
-        privately; closing it, like every dialog the menu opens, hands focus back to the "?" button. The step seeds and
+        privately; closing it, like every dialog the menu opens, hands focus back where it was before the click on the
+        "?" button (R-DK175): to that button on Linux, whose click focused it, and to whatever held focus before the
+        click on a Mac, whose click focuses no button. The step seeds and
         touches no session, never presses Send and opens no link, so nothing leaves the machine. Specified: choosing
         Send feedback from the menu opens the dialog without "Re-use for future feedback"; once a message and a
         contact are typed, the contact no longer blank, it appears (the snapshot shows no field's text, so Re-use is
-        the oracle that the contact took the typing); Cancel closes the dialog with focus on the "?" button. The
-        footer's note is the oracle for open and closed, since only the open dialog draws it."""
+        the oracle that the contact took the typing); Cancel closes the dialog with focus back where it was before the
+        click on "?". The footer's note is the oracle for open and closed, since only the open dialog draws it."""
         self.assertNotIn(FEEDBACK_NOTE, self.ok("snapshot"), "premise: the feedback dialog is not open")
+        before = self.focused()
         self.ok("click", "id:app-help-toggle")
         self.ok("wait", "--text", HELP_MENU_SUMMARY)
         self.ok("click", "id:help-menu-send-feedback")
@@ -1258,7 +1290,7 @@ class Smoke(unittest.TestCase):
         self.ok("wait", "--text", FEEDBACK_REUSE)
         self.ok("click", "id:feedback-cancel")
         self.ok("wait", "--gone", FEEDBACK_NOTE)
-        self.assertRegex(self.ok("snapshot", "-i"), r'button "Help" \[focused\]', "focus is back on the ? button")
+        self.assert_focus_returned(before, r'button "Help" \[focused\]', "Cancel on the feedback dialog")
 
     # ---- The other-dialogs area's Trash (49) ---------------------------------------------------------------------
 
@@ -1268,18 +1300,18 @@ class Smoke(unittest.TestCase):
         checkout (its sessions run in `/tmp`), so this step sees an empty trash and deletes nothing; it seeds and
         touches no session. Specified: with the dialog not open, a click on Trash opens it with focus on its footer
         Close and, once the local host's measured listing answers, the line saying the trash is empty on reachable
-        hosts; Escape closes it with focus back on the Trash button. The dialog's opening words are the oracle for
-        open and closed, since only the open dialog draws them."""
+        hosts; Escape closes it with focus back where it was before the click (R-DK175): on the Trash button on Linux,
+        whose click focused it, and on whatever held focus before the click on a Mac, whose click focuses no button.
+        The dialog's opening words are the oracle for open and closed, since only the open dialog draws them."""
         self.assertNotIn(TRASH_INTRO, self.ok("snapshot"), "premise: the Trash dialog is not open")
+        before = self.focused()
         self.ok("click", "id:checkout-trash-button")
         self.ok("wait", "--text", TRASH_INTRO)
         self.assertTrue(trash_close_focused(self.ok("snapshot", "-i")), "focus starts on the dialog's footer Close")
         self.ok("wait", "--text", "The trash is empty on reachable hosts.")
         self.ok("press", "escape")
         self.ok("wait", "--gone", TRASH_INTRO)
-        self.assertRegex(
-            self.ok("snapshot", "-i"), r'button "Checkout trash, [^"]*" \[focused\]', "focus is back on Trash"
-        )
+        self.assert_focus_returned(before, r'button "Checkout trash, [^"]*" \[focused\]', "Escape on Trash")
 
     # ---- The session view's hidden open session (50), on a session of its own ----------------------------------------
 
@@ -1428,9 +1460,12 @@ class Smoke(unittest.TestCase):
 
     def test_52_welcome_opens_from_help_and_escape_returns_to_the_button(self) -> None:
         """Welcome uses the same actions wherever it appears. Check the dialog instance by its control ID and verify
-        that Escape returns focus to Help. The helm's legacy seen preference must stay untouched."""
+        that Escape returns focus where it was before the click on Help (R-DK175): to Help on Linux, whose click
+        focused it, and to whatever held focus before the click on a Mac, whose click focuses no button. The helm's
+        legacy seen preference must stay untouched."""
         self.assertNotIn('dialog "Welcome to Farhelm"', self.ok("snapshot"))
         seen = gui_agent.helm_request(RUN, "GET", "/api/preferences").get("welcome_seen")
+        before = self.focused()
         self.ok("click", "id:app-help-toggle")
         self.ok("wait", "--text", HELP_MENU_SUMMARY)
         self.ok("click", "id:help-menu-welcome")
@@ -1439,7 +1474,7 @@ class Smoke(unittest.TestCase):
         self.assertRegex(self.ok("snapshot", "-i"), r'button "Start a session" \[focused\]')
         self.ok("press", "escape")
         self.assertNotIn('dialog "Welcome to Farhelm"', self.ok("snapshot"))
-        self.assertRegex(self.ok("snapshot", "-i"), r'button "Help" \[focused\]')
+        self.assert_focus_returned(before, r'button "Help" \[focused\]', "Escape on Welcome")
         self.assertEqual(gui_agent.helm_request(RUN, "GET", "/api/preferences").get("welcome_seen"), seen)
 
     # ---- The settings-and-hosts area's host uninstall (61) ----------------------------------------------------------
@@ -1870,20 +1905,18 @@ class Smoke(unittest.TestCase):
         helm's pushed notices through the real helm. The bridge's fleet has no failed trash cleanup, so the panel this
         step sees is empty; it seeds and touches no session and marks nothing. Specified: with the panel not open, the
         bell is named "Notifications: 0 unread"; a click on it opens the panel, which says "No notifications"; Escape
-        closes it with focus back on the bell. The panel's summary is the oracle for open and closed, since only the
-        open panel draws it."""
+        closes it with focus back where it was before the click (R-DK175): on the bell on Linux, whose click focused
+        it, and on whatever held focus before the click on a Mac, whose click focuses no button. The panel's summary is
+        the oracle for open and closed, since only the open panel draws it."""
         self.assertNotIn(NOTICES_SUMMARY, self.ok("snapshot"), "premise: the notices panel is not open")
         self.assertIn('button "Notifications: 0 unread"', self.ok("snapshot", "-i"), "premise: the bell is quiet")
+        before = self.focused()
         self.ok("click", "id:rail-notices-toggle")
         self.ok("wait", "--text", NOTICES_SUMMARY)
         self.ok("wait", "--text", "No notifications")
         self.ok("press", "escape")
         self.ok("wait", "--gone", NOTICES_SUMMARY)
-        self.assertRegex(
-            self.ok("snapshot", "-i"),
-            r'button "Notifications: 0 unread" \[focused\]',
-            "focus is back on the bell",
-        )
+        self.assert_focus_returned(before, r'button "Notifications: 0 unread" \[focused\]', "Escape on the bell")
 
     # ---- The session list's pins (70), on two sessions of its own ----------------------------------------------
 
@@ -2049,8 +2082,11 @@ class Smoke(unittest.TestCase):
         Up at its last command, Delete, so Delete is one key away rather than a walk through the menu. This is the one
         smoke step that presses an arrow on a menu's toggle through the platform's real key path; the in-process tests
         cover Down and the menu's own keys. Specified, on a basic fake-agent session this step creates under a title of
-        its own and never opens: a click on its actions button opens its menu and Escape closes it with focus on the
-        button; Up then opens the menu with focus on Delete, and Escape returns focus to the button."""
+        its own and never opens: a click on its actions button opens its menu and Escape closes it with focus back where
+        it was before the click (R-DK175); on Linux, whose click focused the button, that is the button, and Up then
+        opens the menu with focus on Delete, and Escape returns focus to the button. A Mac click focuses no button and
+        the bridge has no other way to put focus on one, so on a Mac the step stops, skipped, once Escape has put focus
+        back where it was."""
         fixtures = json.loads((RUN / "run.json").read_text())["binaries"]["fixtures"]
         title = f"Row menu keys {uuid.uuid4().hex[:8]}"
         body = gui_agent.seed_body(0, gui_agent.SESSION_CWD, fixtures)
@@ -2059,11 +2095,14 @@ class Smoke(unittest.TestCase):
         self.ok("wait", "--text", title)
         button = rf'button "Session actions for {re.escape(title)}" \[focused\]'
 
+        before = self.focused()
         self.ok("click", f"text:Session actions for {title}")
         self.ok("wait", "--text", MENU_DESCRIPTION)
         self.ok("press", "escape")
         self.ok("wait", "--gone", MENU_DESCRIPTION)
-        self.assertRegex(self.ok("snapshot", "-i"), button, "premise: focus is on the row's actions button")
+        self.assert_focus_returned(before, button, "Escape on the row's menu")
+        if sys.platform == "darwin":
+            self.skipTest("a Mac click leaves no focus on the actions button for Up to start from")
         self.ok("press", "up")
         self.ok("wait", "--text", MENU_DESCRIPTION)
         self.assertRegex(self.ok("snapshot", "-i"), r'menuitem "Delete" \[focused\]', "Up opens on Delete")
@@ -2343,7 +2382,9 @@ class Smoke(unittest.TestCase):
         and touches no session and leaves the rail collapsed, as every other step finds it, also when it fails partway:
         its `finally` stores the rail collapsed again through the helm. Specified: with no host chosen and the rail
         collapsed, a right press on the local host's avatar opens its host menu (its Retry's description showing)
-        without choosing the host, and Escape closes it with focus back on the avatar; then, with the helm storing no
+        without choosing the host, and Escape closes it with focus back where it was before the press (R-DK175), which
+        is not the avatar on either platform, since a right press focuses no button (R-WRNKE); then, with the helm
+        storing no
         expansion, a click on "Expand navigation rail" makes the helm store `host_rail_open` true, the window paint the
         expanded foot's Collapse label and the control be named "Collapse navigation rail", and a click on it makes the
         helm store false and the label leave the window."""
@@ -2354,16 +2395,13 @@ class Smoke(unittest.TestCase):
         before = self.ok("snapshot")
         self.assertNotIn(LOCAL_CHIP, before, "premise: no host is chosen")
         self.assertNotIn("Collapse", before, "premise: the rail is collapsed")
+        focus_before = self.focused()
         self.ok("click", avatar, "--right")
         self.ok("wait", "--text", "Try the connection again")
         self.assertNotIn(LOCAL_CHIP, self.ok("snapshot"), "the right press chose no host")
         self.ok("press", "escape")
         self.ok("wait", "--gone", "Try the connection again")
-        self.assertRegex(
-            self.ok("snapshot", "-i"),
-            r'button "Local \(this machine\)[^"]*" \[focused\]',
-            "focus is back on the avatar",
-        )
+        self.assertEqual(self.focused(), focus_before, "focus is back where it was before the right press")
 
         def stored() -> bool | None:
             return gui_agent.helm_request(RUN, "GET", "/api/preferences").get("host_rail_open")

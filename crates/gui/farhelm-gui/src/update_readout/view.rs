@@ -549,7 +549,8 @@ fn marks(marks: Vec<ReadoutMark>, ink: theme::Token, warning_ink: theme::Token) 
         .collect()
 }
 
-/// Open the update menu beside `anchor`, focus on its first item, closing back to `opener` (the readout). `None` when
+/// Open the update menu beside `anchor`, focus on its first item, naming `opener` (the readout): closing returns focus
+/// to it only if it held focus as the menu opened (R-DK175). `None` when
 /// the user has moved on since `mark` or the anchor is not drawn.
 fn open_menu(
     anchor: Anchor,

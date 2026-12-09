@@ -36,7 +36,8 @@
 //!   closes the panel and opens the Trash dialog through its entry point ([`TrashButton::open`]) naming the bell as
 //!   where closing it returns focus.
 //! - **An announcement notice opens the pending batch.** The action closes the panel through its normal read-mark
-//!   path. The Announcements dialog returns focus to the bell.
+//!   path. The Announcements dialog names the bell, which gets focus back when it closes only if the bell held focus
+//!   before the panel opened (R-DK175).
 //!
 //! Host names, checkout names, repositories and reasons are host text, drawn through the host-text element.
 //!
@@ -240,7 +241,8 @@ impl NoticesButton {
         NoticesPanel::announcement_refused(view, Some(HostText::from_host(reason)), cx);
     }
 
-    /// Close the panel if it is still open, which returns focus to the bell.
+    /// Close the panel if it is still open, which returns focus where R-DK175 says (the bell, if it held focus as the
+    /// panel opened).
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(panel) = self.open_panel(window, cx) {
             layers::close(panel, window, cx);

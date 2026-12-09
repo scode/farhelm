@@ -96,7 +96,7 @@ notifications-alerts part; Delete's own notices are in the sessions-delete part.
 - R-8P5AM: **Retry now** asks for one cleanup attempt through existing checks; unavailable without a current connected
   listing showing that checkout stuck, or while a guarded operation blocks it.
 - R-J7ZH8: **Open Trash** opens the existing Trash dialog, even while host management is visible or sessions are marked;
-  closing it returns focus as R-DK175 says (the rail bell if it held focus; known gap).
+  closing it returns focus as R-DK175 says (the rail bell if it held focus).
 - R-B0B63: A trash cleanup notice keeps its identity and read state while the failure recurs; it never re-alerts just
   because Retry or a restart reports it again.
 - R-W86AT: Only a successful listing from a host able to report accepted cleanup can resolve a trash notice; a folder
@@ -107,7 +107,7 @@ notifications-alerts part; Delete's own notices are in the sessions-delete part.
 - R-7QMGA: A signed announcement feed that adds entries raises an unread app-wide **New announcement** notice; another
   delivery replaces it with a new unread one.
 - R-CNFDP: **Open Announcements** loads the pending batch and closes the popover; on read failure the popover stays open
-  with why; closing the dialog refocuses the bell.
+  with why; closing the dialog returns focus where it was before the bell's popover opened (R-DK175).
 - R-V68AV: The New announcement notice resolves when no announcements remain pending.
 
 **Session ceiling notices**
@@ -116,7 +116,7 @@ notifications-alerts part; Delete's own notices are in the sessions-delete part.
 - R-K6E7G: One app-wide notice appears when the unfiltered merged fleet holds more than 500 sessions and the list shows
   only 500; it can coexist with host notices.
 - R-B3WX3: Session ceiling notices explain the limit and offer **Send feedback**, which opens the feedback dialog and
-  returns focus as R-DK175 says when closed (the bell if it held focus; known gap).
+  returns focus as R-DK175 says when closed (the bell if it held focus).
 - R-C3EGT: A ceiling notice resolves when its list fits again; a retained notice that reopens keeps identity and read
   state; one cleared while resolved is raised anew.
 - R-FG2Z5: An older supervisor that does not identify its installation counts toward the merged fleet, but its own cut
@@ -412,7 +412,7 @@ test:crates/gui/farhelm-gui/src/trash/listing/tests.rs::retry_needs_a_capable_li
 ### R-J7ZH8: Open Trash
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::open_trash_opens_the_dialog_and_closing_it_returns_to_the_bell,
+test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::open_trash_opens_the_dialog_and_closing_it_returns_focus_where_it_was,
 test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::open_trash_and_retry_work_while_marks_hide_the_trash_button
 
 ### R-B0B63: A recurring trash failure stays quiet
@@ -433,7 +433,8 @@ enforced_by: review
 ### R-CNFDP: Open Announcements
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::network_announcements_open_from_the_bell_and_record_only_the_displayed_batch
+test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::network_announcements_open_from_the_bell_and_record_only_the_displayed_batch,
+test:crates/gui/farhelm-gui/src/rail_notices/tests.rs::closing_announcements_opened_from_the_bell_returns_focus_where_it_was_on_macos
 
 ### R-V68AV: The announcement notice resolves
 

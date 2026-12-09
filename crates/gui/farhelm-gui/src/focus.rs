@@ -19,8 +19,9 @@
 //!   action for the same reason. A fourth, [`move_within_control`], needs none and is the component layer's alone: it
 //!   carries focus inside the control whose arrow key is being handled (a radio group, for one).
 //! - **Home.** When nothing holds focus and no layer that holds focus is open, focus goes home, which R-S0XCJ and the
-//!   rules after it define: the selected session's terminal, New when there are no sessions, a stopped session's card
-//!   when the selected session has stopped. The views that own those set it: [`set_home`] in general, and
+//!   rules after it define: the selected session's terminal, Welcome's Start a session in the main pane when there are
+//!   no sessions (R-R9CNH; no home while it is disabled), a stopped session's card when the selected session has
+//!   stopped. The views that own those set it: [`set_home`] in general, and
 //!   [`choose_terminal`] when the user chooses a session (its terminal becomes home and takes focus). Only when none of
 //!   them is on screen does focus rest on the window's root view, which is not a tab stop, so a key press still starts
 //!   inside Farhelm's key context. "On screen" is literal: a home the frame on screen does not draw counts as none
@@ -30,7 +31,8 @@
 //!   so the ordinary home move transfers focus.
 //! - **The dialog stack's trap and restore**, together with the layer manager, which records who opened each layer and
 //!   what was focused at the time. Tab and Shift+Tab stay inside the topmost layer; closing a layer returns focus to
-//!   where it was before it opened, or home or a control its opener named instead ([`ReturnTo`]); when the focused
+//!   where it was before it opened (R-DK175), or home or a control its opener named instead ([`ReturnTo`]; the button
+//!   that opened it gets focus back only if it held focus then, which a macOS click never gives it); when the focused
 //!   control disappears inside a dialog or menu, focus moves to the closest remaining control there (by the controls'
 //!   last drawn positions), and to the layer itself only when no control is left. A menu traps Tab like a dialog
 //!   (R-KR9GC: "Inside a dialog or menu focus stays inside"). A popover that never takes focus (a list floating under
@@ -220,8 +222,8 @@ const CLOSING_REPEAT: Duration = Duration::from_millis(500);
 /// - A close after which a layer opens ([`enter_layer`]), such as a menu item opening its question: the new layer starts
 ///   where the next press is meant to go.
 /// - Tab or Shift+Tab out of a session header's caret menu ([`layers::close_on_tab`]), which closes the menu and
-///   returns focus to its caret: the key is navigation that happens to close the menu, and R-TB8SP's caret rule means a
-///   second Tab to go on from the caret to the next control.
+///   returns focus where it was before the menu opened: the key is navigation that happens to close the menu, and
+///   R-TB8SP's caret rule means a second Tab to go on from there to the next control.
 ///
 /// Any other fresh key press or a click ends it.
 struct Closing {
@@ -675,7 +677,8 @@ fn in_layer(target: &FocusHandle, chosen: &Mark, window: &Window, cx: &App) -> I
 }
 
 /// The window's root view's focus handle: it contains every element drawn in the frame on screen, overlays included.
-fn root_handle(window: &Window, cx: &App) -> Option<FocusHandle> {
+/// Visible to the crate so tests can check that focus recovered onto the root itself.
+pub(crate) fn root_handle(window: &Window, cx: &App) -> Option<FocusHandle> {
     state(window, cx)?.read(cx).root.upgrade()
 }
 
@@ -1668,21 +1671,35 @@ pub enum ReturnTo {
     /// What held focus when the dialog opened: R-DK175, "Closing something the user opened returns focus to where it
     /// was before it opened". Every dialog but those below.
     Opener,
-    /// The control the opener names, however the dialog closes: the button that opened it (Settings' gear, Add host, a
-    /// session row's menu toggle), so that closing returns focus to that button on every platform. On macOS a click
-    /// leaves a button unfocused, so what held focus when the dialog opened is whatever held it before the click (the
-    /// terminal, say), not the button R-JAXZF returns focus to ("focus returns to the control that opened it"); the old
-    /// app named the return target explicitly for the same reason (`RETURN_FOCUS`). Naming it here, rather than
-    /// focusing the button before opening, costs no extra focus move, and works from inside another dialog, where the
-    /// coordinator moves no focus to a control on the page's behalf.
+    /// The button that opened the dialog (Settings' gear, Add host, a session row's menu toggle), named by its opener.
+    /// Closing still returns focus to where it was before the dialog opened (R-DK175, R-60DWB), so the button gets it
+    /// back only when it held focus then: reached with Tab, or clicked where a click focuses it (Linux). On macOS a
+    /// click leaves a button unfocused, and closing returns focus to whatever held it before the click (the terminal,
+    /// say), exactly as [`ReturnTo::Opener`] would. The one other case that lands on the button is focus resting on it
+    /// as the dialog closes, which only a popover that lets Tab through allows (Escape on the tunnel pill while its
+    /// list is open, [`crate::layers::Popover::tab_through`]): focus stays where it is.
     ///
-    /// The control only when it is drawn inside the topmost layer that holds focus once the dialog has closed, or on
-    /// the page when no such layer is left; otherwise it falls back to [`ReturnTo::Opener`]: when the opener named a
-    /// control on the page while another dialog stays open, or a control that went while the dialog was open (the gear
-    /// no longer drawn), whatever held focus before it opened is the closer match to R-DK175's "returns focus to where
-    /// it was before it opened". When what held focus then is the named control itself (a click focused it, on
-    /// Linux), there is nothing to fall back to, and focus recovers as from a control that vanished.
+    /// The name exists for what else it carries. The layer manager reads it as a popover's place in the page's Tab
+    /// order (the tunnel list's pill) and as a submenu's trigger, and it tells this module which control must never
+    /// come back as the fallback: a named control that held focus as the dialog opened but is no longer drawn inside
+    /// the topmost layer that holds focus once the dialog has closed (or on the page, when no such layer is left), say
+    /// a row's ⋯ whose row went, makes focus recover as from a control that vanished, not land on a handle only the
+    /// name keeps alive. Nothing focuses the button before the dialog opens: that move would cost a whole-window
+    /// refresh, and the coordinator refuses it from inside another dialog.
+    ///
+    /// Until 2026-12 this returned focus to the button on every platform, as the old app did (`RETURN_FOCUS`); the
+    /// spec tree's decision on R-DK175 dropped that for macOS clicks.
     Control(FocusHandle),
+    /// The control the opener names, however the layer closes and whatever held focus when it opened, for a question
+    /// about a control other than the one that asked it: R-0Q647's bulk Stop and Delete question, which the marked
+    /// bar's own button asks but which returns focus to the bar's ⋯, and the Templates dialog's leave question, which
+    /// returns focus to the name field ([`crate::prompt::Question::returns_to`]). Not for a dialog or menu returning
+    /// focus to the button that opened it: that is [`ReturnTo::Control`].
+    ///
+    /// The control only when it is drawn inside the topmost layer that holds focus once the layer has closed, or on the
+    /// page when no such layer is left; otherwise it falls back to [`ReturnTo::Opener`], and when what held focus then
+    /// is the named control itself, focus recovers as from a control that vanished.
+    Always(FocusHandle),
     /// Home as it is when the dialog closes (the selected session's terminal), whatever held focus when it opened. For
     /// a dialog R-JV4T2 sends back to the terminal however it closes: the Rename editor opened with its shortcut, which
     /// may have been pressed while a row reached with Tab held focus.
@@ -1715,6 +1732,7 @@ pub(crate) fn return_to(
     if let Some(state) = state(window, cx) {
         state.update(cx, |state, _| state.pending = None);
     }
+    let opener = opener.and_then(WeakFocusHandle::upgrade);
     let (named, undrawn) = match target {
         // A home the frame on screen does not draw takes no focus (see [`drawn_home`]): focus waits on the root and
         // goes home with the frame that draws it ([`settle_home`]). Returning to the opener instead would leave focus
@@ -1724,9 +1742,17 @@ pub(crate) fn return_to(
             Some(_) => (resting_place(window, cx), None),
             None => (None, None),
         },
+        // R-DK175: the button that opened the layer is where focus was before it opened only if it held focus then.
+        // A macOS click focuses no button, so closing a layer opened that way returns to the opener, which is whatever
+        // held focus before the click. Focus resting on the button now (Escape on a tab-through popover's place) stays.
+        ReturnTo::Control(control)
+            if opener.as_ref() != Some(&control) && !control.is_focused(window) =>
+        {
+            (None, None)
+        }
         // `contains` reads the frame on screen, which still has the closed layer over the one below it. With no layer
         // left, the control must still be drawn on the page.
-        ReturnTo::Control(control)
+        ReturnTo::Control(control) | ReturnTo::Always(control)
             if match layers::top_container(window, cx) {
                 Some(top) => top.contains(&control, window),
                 None => is_drawn(&control, window, cx),
@@ -1734,7 +1760,7 @@ pub(crate) fn return_to(
         {
             (Some(control), None)
         }
-        ReturnTo::Control(control) => (None, Some(control)),
+        ReturnTo::Control(control) | ReturnTo::Always(control) => (None, Some(control)),
         // The layer manager turns `HomeOnEscape` into `Home` or `Opener` before it gets here; reaching here unturned,
         // it was not a dismissal.
         ReturnTo::Home | ReturnTo::Opener | ReturnTo::HomeOnEscape => (None, None),
@@ -1745,9 +1771,7 @@ pub(crate) fn return_to(
     // control that dies once the closed layer is dropped. GPUI reports focus lost only on a frame that goes from
     // drawing the focused element to not drawing it, and the frame on screen at the close may already lack it (a row's
     // removal closes its menu after the frame that drew neither), so nothing would report it.
-    let opener = opener
-        .and_then(WeakFocusHandle::upgrade)
-        .filter(|opener| undrawn.as_ref() != Some(opener));
+    let opener = opener.filter(|opener| undrawn.as_ref() != Some(opener));
     match named.or(opener) {
         // If it is no longer drawn but the frame on screen drew it, GPUI reports the focus as lost on the next frame and
         // [`recover`] runs then; a control the frame on screen already lacks is never reported, which is why the named

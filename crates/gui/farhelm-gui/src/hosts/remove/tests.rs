@@ -232,27 +232,50 @@ fn remove_asks_naming_the_host_its_destination_and_what_removal_keeps(cx: &mut T
     assert_eq!(sent(&mut helm), [], "nothing was sent before an answer");
 }
 
-/// Cancel keeps the host, and closing a question the user opened returns focus to where it was before (R-DK175): the
-/// row's menu toggle, on every platform. On macOS a click leaves the toggle unfocused, so this runs under that click
-/// rule, where only the menu's naming of its toggle puts focus there. Specified: under
-/// macOS's click rule, Cancel closes the question with nothing sent and focus on `build-box`'s toggle; Escape does the
-/// same after a second Remove.
+/// Cancel keeps the host, and closing a question the user opened returns focus to where it was before it opened
+/// (R-DK175): the row's menu toggle only where the click that opened the menu focused it. Both click rules run because
+/// the menu names its toggle either way, and only Linux's rule makes the toggle the place focus was. Specified: under
+/// macOS's click rule, Cancel closes the question with nothing sent and focus back where it was before the click on
+/// `build-box`'s toggle, and Escape does the same after a second Remove; under Linux's rule both leave focus on the
+/// toggle.
 #[gpui::test]
-fn cancel_sends_nothing_and_returns_focus_to_the_rows_toggle(cx: &mut TestAppContext) {
+fn cancel_sends_nothing_and_returns_focus_where_it_was(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_hosts(cx, vec![preferences(false)]);
-    cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
-    settle(cx);
-    press_remove(cx);
-    assert!(any_open(cx), "the premise: the question opened");
-    click(cx, "prompt-cancel");
-    assert!(!any_open(cx));
-    assert_eq!(focused_id(cx).as_deref(), Some("host-menu-toggle-2"));
+    for click_focuses in [false, true] {
+        cx.update(|_, cx| crate::focus::set_click_focuses_controls(click_focuses, cx));
+        settle(cx);
+        // Under Linux's rule the click on the toggle puts focus there; under macOS's focus stays where it was.
+        let before = focused_id(cx);
+        let expected = if click_focuses {
+            Some("host-menu-toggle-2".to_string())
+        } else {
+            before.clone()
+        };
+        assert_ne!(
+            before.as_deref(),
+            Some("host-menu-toggle-2"),
+            "the premise: the toggle is unfocused before the click"
+        );
+        press_remove(cx);
+        assert!(any_open(cx), "the premise: the question opened");
+        click(cx, "prompt-cancel");
+        assert!(!any_open(cx));
+        assert_eq!(
+            focused_id(cx),
+            expected,
+            "Cancel, click focuses: {click_focuses}"
+        );
 
-    press_remove(cx);
-    keys(cx, "escape");
-    assert!(!any_open(cx));
-    assert_eq!(focused_id(cx).as_deref(), Some("host-menu-toggle-2"));
-    assert_eq!(sent(&mut helm), []);
+        press_remove(cx);
+        keys(cx, "escape");
+        assert!(!any_open(cx));
+        assert_eq!(
+            focused_id(cx),
+            expected,
+            "Escape, click focuses: {click_focuses}"
+        );
+        assert_eq!(sent(&mut helm), []);
+    }
 }
 
 /// The question is frozen on the host it named, so it must go when that host does rather than linger over a row that is

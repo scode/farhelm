@@ -25,12 +25,11 @@
 //! Adopt, Settings, Uninstall, Remove and Delete are unavailable while the host has work in flight or a run going on.
 //!
 //! [`open_menu`] is the entry point. The Hosts panel's row toggle calls it, and so does the host rail's avatar menu,
-//! with its own anchor and focus handle. Focus goes back to that control on every platform, also where a click leaves a
-//! button unfocused (macOS), as the old app returned it there (R-DK175): the menu and the
-//! settings dialog opened from it both name the control as where their closing returns focus
-//! ([`focus::ReturnTo::Control`]), so nothing focuses it before the menu opens. When the control is no longer drawn,
-//! focus goes back to what held it before the menu opened, or, when that was the control itself (a click focuses it on
-//! Linux), home.
+//! with its own anchor and focus handle. The menu and the settings dialog opened from it both name that control
+//! ([`focus::ReturnTo::Control`]), and closing either returns focus to where it was before the menu opened (R-DK175):
+//! the control when it held focus then (reached with Tab, or clicked on Linux), and otherwise whatever held focus
+//! before the click, as on macOS, where a click leaves a button unfocused. Nothing focuses the control before the menu
+//! opens. When the control held focus but is no longer drawn, focus goes home.
 //!
 //! On a sandbox or container, Suspend or Resume shows after Retry, at its place in the old order
 //! ([`super::lifecycle`]). Down and Up on the closed row toggle open the menu on its first or last command, as the old
@@ -213,7 +212,8 @@ pub fn open_menu(
     });
     let layer = layers::open_popover(
         Popover::menu(menu.clone(), cx.focus_handle(), anchor, start)
-            // The toggle, not what held focus before: on macOS the click that opened the menu left it unfocused.
+            // Named as the menu's opening toggle: closing returns focus to it only if it held focus as the menu
+            // opened (R-DK175), and otherwise to what did, as after a macOS click.
             .returns_to(focus::ReturnTo::Control(opener.clone())),
         mark,
         window,

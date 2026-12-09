@@ -40,7 +40,8 @@
 //!   approval card's Tunnel and open ([`ask_consent_about`]), whose warning goes with the card's request.
 //!
 //! The list takes focus as it opens, on Close all. Tab and Shift-Tab walk its controls and go on out of it, which closes
-//! it without moving focus back; Escape closes it and returns focus to the pill (R-Z7T07).
+//! it without moving focus back; Escape closes it and returns focus to where it was before the list opened (R-Z7T07,
+//! R-DK175): to the pill if the pill held focus then, or if focus is on the pill as Escape is pressed.
 
 use farhelm_grid_model::tunnel_port;
 use farhelm_helm_client::{ApiPath, Method};
@@ -571,9 +572,9 @@ impl Tunnels {
         });
         self.list = layers::open_popover(
             Popover::menu(view, cx.focus_handle(), anchor, start)
-                // The pill, not what held focus before: a click on the pill leaves it unfocused on macOS, and R-Z7T07
-                // returns focus to the pill when Escape closes the list. Naming it also gives the list its place in the
-                // page's Tab order, right after the pill.
+                // Naming the pill gives the list its place in the page's Tab order, right after the pill. Escape
+                // still returns focus to where it was before the list opened (R-Z7T07): the pill only if it held focus
+                // then, or holds it now, after a Shift+Tab out of the list.
                 .returns_to(focus::ReturnTo::Control(self.pill_focus.clone()))
                 // R-Z7T07: "Tab moves through its controls, and leaving the list closes it without reclaiming focus",
                 // where a menu would hold Tab.

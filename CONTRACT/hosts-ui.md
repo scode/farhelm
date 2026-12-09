@@ -354,7 +354,7 @@ Hosts panel. Rail menus and host dialogs remain available over Sessions.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/hosts/tests.rs::a_run_keeps_its_clock_while_hosts_is_closed_and_a_reset_starts_it_over,
-test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::dialogs_from_an_avatars_menu_keep_sessions_and_return_to_the_avatar,
+test:crates/gui/farhelm-gui/src/hosts/menu/tests.rs::dialogs_from_an_avatars_menu_keep_sessions_and_return_focus_where_it_was,
 review
 
 ### R-TK8NV: Hosts never opens by itself
@@ -370,7 +370,8 @@ In Hosts, the host count, its unpersisted details switch and the secondary add a
 Update all (R-X1ZRS).
 
 enforced_by: test:crates/gui/farhelm-gui/src/hosts/tests.rs::the_heading_counts_the_hosts_the_helm_lists,
-test:crates/gui/farhelm-gui/src/hosts/tests.rs::the_headings_add_button_opens_add_host_and_gets_focus_back, review
+test:crates/gui/farhelm-gui/src/hosts/tests.rs::the_headings_add_button_opens_add_host_and_escape_returns_focus_where_it_was,
+review
 
 ### R-NBDPZ: Host rows and details
 

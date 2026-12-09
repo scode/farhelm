@@ -711,13 +711,14 @@ fn a_discovered_owner_requires_takeover_confirmation(cx: &mut TestAppContext) {
 
 /// R-5JEKM: a running supervisor is registered as it is. The dialog has nothing more to ask, and the new
 /// host shows in the pushed hosts list; leaving the dialog open would invite a second Add that the helm refuses as a
-/// duplicate. Run under macOS's click rule, where the click on Add host leaves it unfocused, so focus gets back to it
-/// only because the dialog names it as where closing returns focus (nothing focuses it before the dialog opens).
-/// Specified: a `discovered` reply closes the dialog and focus goes back to Add host, its opener.
+/// duplicate. Run under macOS's click rule, where the click on Add host leaves it unfocused: the dialog names Add host,
+/// but closing returns focus to where it was before the dialog opened (R-DK175), so not to Add host.
+/// Specified: a `discovered` reply closes the dialog and focus goes back to where it was before the click.
 #[gpui::test]
 fn a_discovered_host_closes_the_dialog(cx: &mut TestAppContext) {
     let (mut helm, cx, add) = open_rail(cx);
     cx.update(|_, cx| focus::set_click_focuses_controls(false, cx));
+    let before = focused_id(cx);
     open_dialog(cx);
     type_text(cx, "dev@newbox");
     click(cx, "add-host-submit");
@@ -730,8 +731,8 @@ fn a_discovered_host_closes_the_dialog(cx: &mut TestAppContext) {
     settle(cx);
     assert!(!any_open(cx), "the dialog closed");
     assert!(
-        focused(cx, &add),
-        "focus went back to Add host, which the click never focused"
+        !focused(cx, &add) && focused_id(cx) == before,
+        "focus went back where it was before the click, not to Add host, which the click never focused"
     );
     assert_eq!(probe_work(cx), None, "the key is free");
 }

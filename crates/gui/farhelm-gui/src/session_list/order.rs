@@ -33,9 +33,10 @@
 //! radio items with their descriptions, the one in force checked, then after a separator Compact, a checkbox item. A
 //! click opens it on its first item, and Down or Up on the closed title on its first or last (Compact); inside it the
 //! layer manager's Up and Down walk the items, and Home and End (the menu's own keys) go to the first and last. Escape
-//! closes it and focus goes back to the title, which the menu names as its return target ([`focus::ReturnTo::Control`]),
-//! so the same happens on macOS, where the click that opened it left the title unfocused. Choosing closes it the same
-//! way, so focus stays on the title under its new name.
+//! closes it and focus goes back to where it was before the menu opened (R-DK175): the title, which the menu names
+//! ([`focus::ReturnTo::Control`]), when the title held focus then, and on macOS, where the click that opened it left
+//! the title unfocused, whatever held focus before the click. Choosing closes it the same way, so a title that held
+//! focus keeps it under its new name.
 //!
 //! **Compact.** The menu's last item turns the helm-wide compact preference on or off (R-X215H: "a menu offering those
 //! and **Compact**"; the rows' side is `super::row`'s "Compact rows"). It is the order's write in every way that
@@ -304,8 +305,8 @@ impl SessionList {
             // sort menu closed on Tab; a parity deviation, since R-TB8SP names Tab closing a menu only for the session
             // view's caret menus.
             Popover::menu(view, cx.focus_handle(), anchor, start)
-                // The title, not what held focus before: on macOS the click that opened the menu left the title
-                // unfocused, and the old menu returned focus to the title when it closed.
+                // Named as the menu's opening control: closing returns focus to the title only if it held focus as
+                // the menu opened (R-DK175), and otherwise to what did, as after a macOS click.
                 .returns_to(focus::ReturnTo::Control(self.order_focus.clone())),
             &mark,
             window,
@@ -315,7 +316,8 @@ impl SessionList {
         cx.notify();
     }
 
-    /// The user chose `order` in the menu: close the menu, which returns focus to the title, then save the order
+    /// The user chose `order` in the menu: close the menu, which returns focus where it was before the menu opened
+    /// (the title, if it held focus then), then save the order
     /// unless it is the one shown already. A choice made while another preference write is in flight is shown at once
     /// and sent once it settles, and a refused save is logged and shows nothing (the module docs).
     fn choose_order(&mut self, order: Order, window: &mut Window, cx: &mut Context<Self>) {
@@ -343,9 +345,9 @@ impl SessionList {
         cx.notify();
     }
 
-    /// The user chose Compact in the menu: close the menu, which returns focus to the title, then save the opposite of
-    /// the density shown. As for an order, a choice made while another preference write is in flight waits for it,
-    /// and a refused save is logged and shows nothing (the module docs, "Compact").
+    /// The user chose Compact in the menu: close the menu, which returns focus where it was before the menu opened,
+    /// then save the opposite of the density shown. As for an order, a choice made while another preference write is
+    /// in flight waits for it, and a refused save is logged and shows nothing (the module docs, "Compact").
     fn choose_compact(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.order_state(cx);
         if let Some(menu) = state.read(cx).menu {

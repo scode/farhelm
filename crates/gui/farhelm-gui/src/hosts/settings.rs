@@ -42,7 +42,8 @@
 //!   row in the Hosts panel, as every refused work on a host does.
 //! - **Opening and closing.** [`open_settings`] is the entry point. Focus starts on the first Edit (the destination's,
 //!   or the alias's on a host without one), as the old dialog's did. Escape, the header's close control and Close close
-//!   it, and focus returns to the control it was opened from (the menu's toggle); a press outside does nothing. It closes
+//!   it, and focus returns to where it was before the dialog opened (R-DK175), which is the control it was opened from
+//!   (the menu's toggle) only when that control held focus; a press outside does nothing. It closes
 //!   by itself when the registry no longer lists the host. A save in flight goes on after it closed.
 //!
 //! NOTE: The old dialog disabled every control while any host write ran and while a field was open, the checkout folder
@@ -122,9 +123,10 @@ const CLOSE_HELP: &str = "Close: done with this host's settings";
 const APPEARANCE: &str = "host-settings-appearance";
 
 /// Open host `host`'s settings dialog on top of everything else in `window`: the entry point the host menu's Settings
-/// calls. `opener` is the control the user opened it from (the menu's toggle), which closing returns focus to on every
-/// platform ([`ReturnTo::Control`]), also where a click leaves a button unfocused (macOS), as the old dialog returned
-/// it to the row's ⋯ toggle. `mark` is the [`Mark`] taken in the handler of the user's action.
+/// calls. `opener` is the control the user opened it from (the menu's toggle), which the dialog names
+/// ([`ReturnTo::Control`]); closing returns focus to it only when it held focus as the dialog opened, and otherwise to
+/// what did (R-DK175), so after a macOS click on the toggle focus goes back to whatever held it before the menu opened.
+/// `mark` is the [`Mark`] taken in the handler of the user's action.
 ///
 /// Returns the dialog's layer, or `None` when nothing opened: the window is inert, the registry does not list the
 /// host, or the user moved on since `mark`.

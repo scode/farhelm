@@ -430,16 +430,18 @@ fn a_pending_stop_shows_beside_the_title_and_refuses_only_its_own_sessions_actio
 /// An unavailable command stays focusable (`components/menu_item.rs`), so a menu gone wholly unavailable under a
 /// pending request still takes its keys and Escape, but it must neither run nor wear the highlight's fill ([`lit`]),
 /// which would make it read as ready. The old `sidebar.spec.ts` "a reopened busy menu stays navigable while refusing to
-/// act" and `menu-highlight.spec.ts` "host menu hover transfers focus and disabled actions never fill or run" (reference
-/// commit `24bc0580`); the latter used the host menu's Update, and the item is one component every menu shares. Run
-/// under macOS's click rule, so focus is back on a's button only because the menu returns it there.
+/// act" and `menu-highlight.spec.ts` "host menu hover transfers focus and disabled actions never fill or run"
+/// (reference commit `24bc0580`); the latter used the host menu's Update, and the item is one component every menu
+/// shares. Run under macOS's click rule, where the click never focuses a's button, so the menu returns focus to where
+/// it was before the click (R-DK175).
 ///
 /// Specified, with b open: a's menu opens on Rename, which alone wears the fill (the premise that the fill is read at
-/// all); choosing Stop by a click closes the menu with focus on a's button and sends a's one Stop, left unanswered; a
-/// click opens the menu again on Rename, now with no fill anywhere; Down moves focus through Mark unread, Pin to top,
+/// all); choosing Stop by a click closes the menu with focus back where it was and sends a's one Stop, left unanswered;
+/// a click opens the menu again on Rename, now with no fill anywhere; Down moves focus through Mark unread, Pin to top,
 /// Clone, Replace with…, Replace and Stop, none of them filled; Enter on Stop leaves the menu open with focus on Stop;
 /// the pointer entering Replace moves focus there, still unfilled, and a click on it leaves the menu open and asks
-/// nothing; Home goes back to Rename; Escape closes the menu with focus on a's button; no other Stop or Replace is sent.
+/// nothing; Home goes back to Rename; Escape closes the menu with focus back where it was; no other Stop or Replace is
+/// sent.
 #[gpui::test]
 fn a_busy_menu_walks_its_unavailable_commands_without_filling_or_running_them(
     cx: &mut TestAppContext,
@@ -449,6 +451,8 @@ fn a_busy_menu_walks_its_unavailable_commands_without_filling_or_running_them(
     pending(&mut fake);
     cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
     let none: [&str; 0] = [];
+    let before = focused_id(cx);
+    assert_ne!(before.as_deref(), Some("session-menu-a"), "the premise");
 
     test_support::click(cx, "session-menu-a");
     assert_eq!(focused_id(cx).as_deref(), Some("session-menu-rename"));
@@ -463,7 +467,7 @@ fn a_busy_menu_walks_its_unavailable_commands_without_filling_or_running_them(
     };
     assert_eq!(path, "/api/sessions/a/stop");
     assert!(!any_layer(cx), "choosing Stop closed the menu");
-    assert_eq!(focused_id(cx).as_deref(), Some("session-menu-a"));
+    assert_eq!(focused_id(cx), before);
 
     test_support::click(cx, "session-menu-a");
     assert_eq!(
@@ -510,7 +514,7 @@ fn a_busy_menu_walks_its_unavailable_commands_without_filling_or_running_them(
     assert_eq!(focused_id(cx).as_deref(), Some("session-menu-rename"));
     test_support::keys(cx, "escape");
     assert!(!any_layer(cx));
-    assert_eq!(focused_id(cx).as_deref(), Some("session-menu-a"));
+    assert_eq!(focused_id(cx), before);
     assert!(
         fake.commands().iter().all(|command| !is_lifecycle(command)),
         "no other Stop or Replace was sent"

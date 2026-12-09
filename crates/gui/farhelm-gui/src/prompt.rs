@@ -591,14 +591,16 @@ impl<T: Clone + 'static> Question<T> {
         self
     }
 
-    /// Every close of the question (Cancel, Escape, any other dismissal, an answer, its subject going) returns focus
-    /// to `control` rather than to what held focus when it opened: the layer manager's [`ReturnTo::Control`], with its
+    /// Every close of the question (Cancel, Escape, any other dismissal, an answer, its subject going) returns focus to
+    /// `control` rather than to what held focus when it opened: the layer manager's [`ReturnTo::Always`], with its
     /// fallback when `control` is not drawn as the question closes (then focus goes back to what held it when the
-    /// question opened). For a question about a control other than the one that asked it: the bulk Stop and Delete
-    /// question the marked bar asks returns focus to the bar's ⋯, as the old one did, though its Stop or Delete button
-    /// asked it (the same question asked from a marked row's right-click menu names no control and returns to its
-    /// opener). Naming the control costs no focus move before the question opens, where focusing the control first is
-    /// one more visible move, and one the focus coordinator refuses once the user has moved on.
+    /// question opened). For a question about a control other than the one that asked it, so not the
+    /// [`ReturnTo::Control`] a dialog names its opening button with, which returns there only if the button held focus
+    /// (R-DK175): the bulk Stop and Delete question the marked bar asks returns focus to the bar's ⋯ (R-0Q647), as the
+    /// old one did, though its Stop or Delete button asked it (the same question asked from a marked row's right-click
+    /// menu names no control and returns to its opener). Naming the control costs no focus move before the question
+    /// opens, where focusing the control first is one more visible move, and one the focus coordinator refuses once the
+    /// user has moved on.
     ///
     /// An answer's own action may still move focus after the question has closed (the bulk question's Confirm sends it
     /// to the marked count). Not for an inline question, which returns focus to what held it inside its owner's dialog
@@ -608,7 +610,7 @@ impl<T: Clone + 'static> Question<T> {
             self.returns_to == ReturnTo::Opener,
             "Question::returns_to on a question that already returns focus elsewhere"
         );
-        self.returns_to = ReturnTo::Control(control);
+        self.returns_to = ReturnTo::Always(control);
         self
     }
 
@@ -661,7 +663,7 @@ impl<T: Clone + 'static> Question<T> {
             ),
             (
                 "Question::returns_to",
-                inline && matches!(self.returns_to, ReturnTo::Control(_)),
+                inline && matches!(self.returns_to, ReturnTo::Always(_)),
             ),
         ]
         .into_iter()

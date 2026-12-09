@@ -1087,14 +1087,14 @@ fn the_foot_holds_hosts_above_the_settings_gear_with_their_names_and_help(cx: &m
 }
 
 /// R-7GS15: "The gear always opens the Sessions section and focuses its first switch", and R-JAXZF: closing Settings
-/// returns focus to the gear. The Settings dialog's own tests open it from a stand-in button; this pins the real gear's
-/// wiring (its kept focus handle passed as the opener, its mark taken in the handler), under macOS's click rule, where
-/// the click leaves the gear unfocused and only the explicit hand-over brings focus back to it, and from the keyboard
-/// through the button's Enter. Specified: with focus away from the gear and a click that focuses no control, a click on
-/// the gear opens Settings with focus on its first switch, and Escape closes it with focus on the gear; Enter on the
-/// focused gear then opens it again the same way, and Escape again leaves focus on the gear.
+/// returns focus as R-DK175 says, to the gear only if it held focus as Settings opened. The Settings dialog's own tests
+/// open it from a stand-in button; this pins the real gear's wiring (its kept focus handle passed as the opener, its
+/// mark taken in the handler) under both click rules and from the keyboard through the button's Enter. Specified: with
+/// focus away from the gear, under macOS's click rule a click on the gear opens Settings with focus on its first
+/// switch, and Escape closes it with focus back where it was; under Linux's rule the same click and Escape leave focus
+/// on the gear; Enter on the focused gear then opens it again the same way, and Escape again leaves focus on the gear.
 #[gpui::test]
-fn the_gear_opens_settings_at_its_first_switch_and_escape_returns_to_the_gear(
+fn the_gear_opens_settings_at_its_first_switch_and_escape_returns_focus_where_it_was(
     cx: &mut TestAppContext,
 ) {
     let (mut fake, cx) = open_main(cx, snapshot());
@@ -1107,12 +1107,20 @@ fn the_gear_opens_settings_at_its_first_switch_and_escape_returns_to_the_gear(
         "the premise: focus is away from the gear"
     );
 
-    test_support::click(cx, GEAR);
-    assert!(any_open(cx), "the click opened Settings");
-    assert_eq!(focused_id(cx).as_deref(), Some(FIRST_SWITCH));
-    test_support::keys(cx, "escape");
-    assert!(!any_open(cx), "Escape closed Settings");
-    assert_eq!(focused_id(cx).as_deref(), Some(GEAR), "after the click");
+    let before = focused_id(cx);
+    for (click_focuses, expected) in [(false, before), (true, Some(GEAR.to_string()))] {
+        cx.update(|_, cx| crate::focus::set_click_focuses_controls(click_focuses, cx));
+        test_support::click(cx, GEAR);
+        assert!(any_open(cx), "the click opened Settings");
+        assert_eq!(focused_id(cx).as_deref(), Some(FIRST_SWITCH));
+        test_support::keys(cx, "escape");
+        assert!(!any_open(cx), "Escape closed Settings");
+        assert_eq!(
+            focused_id(cx),
+            expected,
+            "after the click (click focuses: {click_focuses})"
+        );
+    }
 
     test_support::keys(cx, "enter");
     assert!(any_open(cx), "Enter on the gear opened Settings");
@@ -1356,13 +1364,14 @@ fn add_host_is_the_rails_last_entry_with_its_name_help_and_role(cx: &mut TestApp
 }
 
 /// The Add host dialog's own tests open it from a stand-in button; this pins the real rail button's wiring: its kept
-/// focus handle passed as the opener and its mark taken in the handler. R-DK175: "closing something the user opened
-/// returns focus, on every platform", which under macOS's click rule (a click focuses no button) only the explicit
-/// hand-over to the opener achieves, so the test runs under that rule. Specified: with focus away from Add host, a
-/// click on it opens the Add host dialog and sends nothing (no probe before Add), and Escape closes it with focus on
+/// focus handle passed as the opener and its mark taken in the handler. R-DK175: closing something the user opened
+/// returns focus to where it was before it opened, on every platform, so the button gets focus back only where it held
+/// focus, which a click gives it under Linux's click rule and never under macOS's; the test runs both. Specified: with
+/// focus away from Add host, under macOS's click rule a click on it opens the Add host dialog and sends nothing (no
+/// probe before Add), and Escape closes it with focus back where it was; under Linux's rule the same leaves focus on
 /// Add host; Enter on the focused Add host opens it again, and Escape again leaves focus on Add host.
 #[gpui::test]
-fn add_host_opens_the_dialog_and_escape_returns_focus_to_it(cx: &mut TestAppContext) {
+fn add_host_opens_the_dialog_and_escape_returns_focus_where_it_was(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, snapshot());
     answer_everything(&mut fake);
     cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
@@ -1373,15 +1382,23 @@ fn add_host_opens_the_dialog_and_escape_returns_focus_to_it(cx: &mut TestAppCont
         "the premise: focus is away from Add host"
     );
 
-    test_support::click(cx, ADD_HOST);
-    assert!(
-        add_host_dialog_shown(cx),
-        "the click opened the Add host dialog"
-    );
-    assert_eq!(fake.commands(), [], "opening it sent nothing");
-    test_support::keys(cx, "escape");
-    assert!(!any_open(cx), "Escape closed the dialog");
-    assert_eq!(focused_id(cx).as_deref(), Some(ADD_HOST), "after the click");
+    let before = focused_id(cx);
+    for (click_focuses, expected) in [(false, before), (true, Some(ADD_HOST.to_string()))] {
+        cx.update(|_, cx| crate::focus::set_click_focuses_controls(click_focuses, cx));
+        test_support::click(cx, ADD_HOST);
+        assert!(
+            add_host_dialog_shown(cx),
+            "the click opened the Add host dialog"
+        );
+        assert_eq!(fake.commands(), [], "opening it sent nothing");
+        test_support::keys(cx, "escape");
+        assert!(!any_open(cx), "Escape closed the dialog");
+        assert_eq!(
+            focused_id(cx),
+            expected,
+            "after the click (click focuses: {click_focuses})"
+        );
+    }
 
     test_support::keys(cx, "enter");
     assert!(

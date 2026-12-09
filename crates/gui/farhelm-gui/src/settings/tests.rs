@@ -1226,42 +1226,59 @@ fn the_header_says_this_device_only_where_app_is_listed(cx: &mut TestAppContext)
     assert!(painted(cx).contains("For every host on this helm, and for this device"));
 }
 
-/// R-JAXZF: Escape and either close control return focus to the gear, which opened Settings, and the old app returned
-/// it there on every platform, also on macOS, where a click leaves a button unfocused, so focus would otherwise go back
-/// to whatever held it before (the terminal). Run under macOS's click rule for that reason. Specified: with a click
-/// that focuses no button, the gear's click leaves the gear unfocused, and nothing focuses it before Settings opens:
-/// Settings names it as where closing returns focus. Escape, the header's "Close settings" and the footer's Close each
-/// close the dialog and leave focus on the gear.
+/// R-JAXZF: when Settings closes, focus returns to where it was before Settings opened (R-DK175), so to the gear only
+/// when the gear held focus then. The old app returned focus to the gear on every platform; the spec dropped that for
+/// macOS, where a click leaves a button unfocused and focus belongs back where the user was (the terminal, say).
+/// Settings still names the gear, so this pins both outcomes of the same name. Specified: under macOS's click rule,
+/// with focus on the control before the gear, the gear's click leaves the gear unfocused, and Escape, the header's
+/// "Close settings" and the footer's Close each close the dialog with focus back on that control. Under Linux's click
+/// rule the gear's click focuses it, and each of the three closes the dialog with focus on the gear.
 #[gpui::test]
-fn escape_and_both_close_controls_return_focus_to_the_gear(cx: &mut TestAppContext) {
+fn escape_and_both_close_controls_return_focus_to_where_it_was_before_settings_opened(
+    cx: &mut TestAppContext,
+) {
     let (_helm, cx, gear) = open_rail(cx, &Preferences::default());
-    cx.update(|_, cx| focus::set_click_focuses_controls(false, cx));
     test_support::check(cx);
-    for close in ["escape", "settings-close", "settings-footer-close"] {
-        // Start each round with focus away from the gear, as after typing in a terminal: the control before it, which
-        // Tab reaches first from nothing focused and Shift+Tab from the gear.
-        let away = if focused(cx, &gear) {
-            "shift-tab"
-        } else {
-            "tab"
-        };
-        keys(cx, away);
-        assert_eq!(
-            focused_id(cx).as_deref(),
-            Some("elsewhere"),
-            "{close}: the premise: focus is away from the gear"
-        );
-        open_settings(cx);
-        if close == "escape" {
-            keys(cx, "escape");
-        } else {
-            click(cx, close);
+    for click_focuses in [false, true] {
+        cx.update(|_, cx| focus::set_click_focuses_controls(click_focuses, cx));
+        for close in ["escape", "settings-close", "settings-footer-close"] {
+            // Start each round with focus away from the gear, as after typing in a terminal: the control before it,
+            // which Tab reaches first from nothing focused and Shift+Tab from the gear.
+            let away = if focused(cx, &gear) {
+                "shift-tab"
+            } else if focused_id(cx).as_deref() == Some("elsewhere") {
+                ""
+            } else {
+                "tab"
+            };
+            if !away.is_empty() {
+                keys(cx, away);
+            }
+            assert_eq!(
+                focused_id(cx).as_deref(),
+                Some("elsewhere"),
+                "{close}: the premise: focus is away from the gear"
+            );
+            open_settings(cx);
+            if close == "escape" {
+                keys(cx, "escape");
+            } else {
+                click(cx, close);
+            }
+            assert!(!any_open(cx), "{close} closed Settings");
+            if click_focuses {
+                assert!(
+                    focused(cx, &gear),
+                    "{close} returned focus to the gear, which the click focused"
+                );
+            } else {
+                assert_eq!(
+                    focused_id(cx).as_deref(),
+                    Some("elsewhere"),
+                    "{close} returned focus to where it was before the click, not to the gear"
+                );
+            }
         }
-        assert!(!any_open(cx), "{close} closed Settings");
-        assert!(
-            focused(cx, &gear),
-            "{close} returned focus to the gear, which the click never focused"
-        );
     }
 }
 
@@ -3174,7 +3191,8 @@ fn the_hint_switches_are_the_shared_dismissals_inverted(cx: &mut TestAppContext)
 
 /// The trust hint opens Antigravity's own page and waits for its switch to become available before taking focus.
 /// The unread trust switch and the unreadable hook switch report no saved off value. A failed hook read must not
-/// interfere with trust's focus handoff. Escape returns focus to the opening button even if it started elsewhere.
+/// interfere with trust's focus handoff. Escape returns focus to where it was when Settings opened, not to the button
+/// it names, which did not hold focus then (R-DK175).
 #[gpui::test]
 fn the_trust_hint_entry_point_focuses_its_agents_switch_once_known(cx: &mut TestAppContext) {
     let (mut helm, cx, gear) = open_rail(cx, &Preferences::default());
@@ -3182,6 +3200,7 @@ fn the_trust_hint_entry_point_focuses_its_agents_switch_once_known(cx: &mut Test
         !focused(cx, &gear),
         "the premise: the opening button does not hold focus"
     );
+    let before = focused_id(cx);
     cx.update(|window, cx| {
         let mark = Mark::take(cx);
         super::open_at_agent_trust(TrustAgent::Antigravity, &gear, &mark, window, cx);
@@ -3235,9 +3254,10 @@ fn the_trust_hint_entry_point_focuses_its_agents_switch_once_known(cx: &mut Test
     );
     keys(cx, "escape");
     assert!(!any_open(cx), "the premise: Escape closed Settings");
-    assert!(
-        focused(cx, &gear),
-        "closing returned focus to the opening button, which nothing focused before Settings opened"
+    assert_eq!(
+        focused_id(cx),
+        before,
+        "closing returned focus where it was, not to the button, which nothing focused before Settings opened"
     );
 }
 

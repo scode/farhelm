@@ -54,8 +54,9 @@
 //!   dialog itself in the others ([`Dialog::keeps_focus_on_empty_click`]); a click on a menu's empty space keeps focus
 //!   on its item. Tab stays inside the topmost layer, dialog or menu alike (the focus coordinator walks GPUI's tab
 //!   order within [`trap`]), unless it is the popover below that lets Tab through. Closing any layer returns focus to
-//!   what held it when the layer opened, unless its opener named home or a control (the button that opened a dialog,
-//!   the toggle that opened a menu) instead ([`Dialog::returns_to`], [`Popover::returns_to`]). A press reaches a
+//!   what held it when the layer opened (R-DK175), unless its opener named home or a fixed control instead
+//!   ([`Dialog::returns_to`], [`Popover::returns_to`]); the button that opened a dialog or menu, named too, gets focus
+//!   back only when it is what held focus then (never after a macOS click). A press reaches a
 //!   dialog's empty-space rule only after the controls under it have handled it, and one that gave focus to a control
 //!   (a click into a text field) is not a press on empty space (the focus coordinator's [`focus::OnPress::Focus`]).
 //! - **A popover's card takes the pointer from what it covers.** It has no veil, so the page around it stays live, but
@@ -82,8 +83,9 @@
 //!   it to the controls around the toggle. Focus leaving it, by Tab or by a press elsewhere, closes it and returns no
 //!   focus; focus on its toggle is not leaving, and neither is keyboard focus moving into a layer opened above it (a
 //!   press inside such a layer is still a press outside the popover, which closes it and the layers opened from it).
-//!   It is R-Z7T07's tunnel list: "Escape closes the tunnel list and returns focus to the pill; Tab moves through
-//!   its controls, and leaving the list closes it without reclaiming focus", and the old list closed on the pill's
+//!   It is R-Z7T07's tunnel list: Escape closes it and returns focus as R-DK175 says (to the pill if the pill held
+//!   focus before the list opened), "Tab moves through its controls, and leaving the list closes it without reclaiming
+//!   focus", and the old list closed on the pill's
 //!   `focusout` once focus was outside both the pill and the list. It holds focus, so it is the topmost layer that
 //!   holds focus for recovery and the menu highlight, and it counts for [`focus_layer_open`] (which says why).
 //!   [`tab_through`] says how its place in Tab order is kept, since GPUI paints every overlay, and so orders its
@@ -730,8 +732,9 @@ pub struct Dialog {
     pub keeps_focus_on_empty_click: bool,
     /// Where focus goes when the dialog closes with focus inside it: [`focus::ReturnTo::Opener`] (what held focus when
     /// it opened) for every dialog R-DK175 does not send elsewhere, and [`focus::ReturnTo::Control`] with the button's
-    /// handle for a dialog a button opens, so closing returns to that button also where a click leaves it unfocused
-    /// (macOS). An opener names the button here rather than focusing it before opening.
+    /// handle for a dialog a button opens, which returns focus to that button only when it held focus as the dialog
+    /// opened (on macOS a click leaves it unfocused, and focus goes back to what held it before the click). An opener
+    /// names the button here rather than focusing it before opening.
     pub returns_to: focus::ReturnTo,
     /// What the dialog does when the user dismisses it, asked on every dismissal: Escape, wherever focus is inside the
     /// dialog, the dialog itself included; a press outside a dialog opened with [`Dialog::dismiss_on_outside_press`];
@@ -786,18 +789,18 @@ pub struct Popover {
     /// Where focus goes when it closes with focus inside it, under the same rules as [`Dialog::returns_to`]:
     /// [`focus::ReturnTo::Opener`] (what held focus when it opened) for a popover opened from the control that keeps
     /// focus (a select's list, a field's floating list), and [`focus::ReturnTo::Control`] with the toggle's handle for
-    /// a menu a toggle button opens (a session row's ⋯), so Escape or a chosen item returns focus to the toggle also
-    /// where the click that opened the menu left the toggle unfocused (macOS). A named control that is no longer drawn,
-    /// or that sits outside another layer that still holds focus, falls back to the opener, as for a dialog, and focus
-    /// recovers (home, on the page) when the opener was that control itself and it is gone. A popover that never takes
+    /// a menu a toggle button opens (a session row's ⋯). Escape or a chosen item then returns focus to the toggle only
+    /// when the toggle held focus as the menu opened, and otherwise to what did (after a macOS click, whatever held
+    /// focus before it). A toggle that held focus but is no longer drawn, or that sits outside another layer that
+    /// still holds focus, makes focus recover (home, on the page) rather than land on it. A popover that never takes
     /// focus ([`Popover::start`] `None`) returns none, so this is never used for one.
     pub returns_to: focus::ReturnTo,
     /// Whether Tab and Shift+Tab stay inside it while it holds focus: `true` for a menu or a select's list (R-KR9GC:
     /// "Inside a dialog or menu focus stays inside"), and every popover but the one below.
     ///
     /// `false` for a list of ordinary controls opened from a toggle that sits in the page's Tab order like the toggle
-    /// itself, as R-Z7T07 has the terminal's tunnel pill and its list: "Escape closes the tunnel list and returns focus
-    /// to the pill; Tab moves through its controls, and leaving the list closes it without reclaiming focus". Such a
+    /// itself, as R-Z7T07 has the terminal's tunnel pill and its list: "Tab moves through its controls, and leaving the
+    /// list closes it without reclaiming focus". Such a
     /// popover still takes focus when it opens (its start), and Escape still returns focus where `returns_to` says, but
     /// Tab and Shift+Tab walk its controls in place of a trap and go on out of it, and focus leaving it closes it with
     /// no focus returned (the module docs, "A popover may let Tab through"). It needs `returns_to` naming its toggle
@@ -822,8 +825,9 @@ impl Popover {
     ///
     /// Those defaults are the shape every focus-taking popover starts from, and the one R-KR9GC asks of a menu ("Inside
     /// a dialog or menu focus stays inside"). A menu a toggle button opens names the toggle with
-    /// [`Popover::returns_to`], since on macOS the click that opened it left the toggle unfocused; a list that sits in
-    /// the page's Tab order after its toggle adds [`Popover::tab_through`].
+    /// [`Popover::returns_to`] ([`focus::ReturnTo::Control`], which still returns focus to the toggle only when the
+    /// toggle held it as the menu opened); a list that sits in the page's Tab order after its toggle adds
+    /// [`Popover::tab_through`], for which the name is that place.
     pub fn menu(
         view: impl Into<AnyView>,
         container: FocusHandle,
@@ -860,8 +864,9 @@ impl Popover {
         }
     }
 
-    /// Return focus to `returns_to` instead of the opener when the popover closes with focus inside it, under the rules
-    /// the field of the same name documents: usually [`focus::ReturnTo::Control`] naming the toggle that opened it.
+    /// Return focus as `returns_to` says when the popover closes with focus inside it, under the rules the field of the
+    /// same name documents: usually [`focus::ReturnTo::Control`] naming the toggle that opened it, which still sends
+    /// focus back to the opener unless the toggle held focus as the popover opened.
     /// Unused for a popover that never takes focus.
     pub fn returns_to(mut self, returns_to: focus::ReturnTo) -> Self {
         self.returns_to = returns_to;
@@ -1468,9 +1473,10 @@ pub fn close(id: LayerId, window: &mut Window, cx: &mut App) {
     close_as(id, CloseCause::Closed, window, cx);
 }
 
-/// Close the menu `id` because Tab or Shift+Tab left it, for a menu whose own rule sends Tab back to its toggle rather
-/// than keeping it inside (R-TB8SP for the session header's caret menus: "Escape or Tab closes the menu and returns
-/// focus to its caret"). A held Tab stops at the caret. The next fresh Tab moves to the next control.
+/// Close the menu `id` because Tab or Shift+Tab left it, for a menu whose own rule has Tab close it rather than stay
+/// inside (R-TB8SP for the session header's caret menus: "Escape or Tab closes the menu and returns focus to where it
+/// was before the menu opened"). A held Tab stops where focus went back to. The next fresh Tab moves to the next
+/// control.
 pub fn close_on_tab(id: LayerId, window: &mut Window, cx: &mut App) {
     close_as(id, CloseCause::TabbedOut, window, cx);
 }

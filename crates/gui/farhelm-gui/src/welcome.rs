@@ -36,8 +36,9 @@ const INTRODUCTION: &str = "One window for every coding agent you run, on your M
                             to. Each agent keeps running on its machine when you close the window, and you pick it up \
                             where it was.";
 
-/// Open Welcome after Help closes. Escape and Close return to the Help button. The same button receives focus
-/// when the user closes Add host or Send feedback after opening either from Welcome.
+/// Open Welcome after Help closes, naming the Help button. Escape and Close return focus to where it was before Help
+/// opened (R-Y8HCE): the Help button only if it held focus then. Add host and Send feedback opened from Welcome name
+/// the same button and return focus the same way (R-B54V2).
 pub fn open(
     opener: &FocusHandle,
     mark: &Mark,

@@ -22,8 +22,9 @@
 //! The rail's entries scroll on their own, and a focus move the keyboard or the app makes onto an entry below or above
 //! the rail's fold scrolls it into view: the scrolling part is a focus coordinator scroll region
 //! ([`focus::scroll_region`]). A press on All, an avatar or Add host scrolls nothing, as in a browser. The Add host
-//! dialog names Add host as the control its closing returns focus to (`focus::ReturnTo::Control`), and that return is
-//! an app's focus move, so a half-hidden Add host is scrolled into view when the dialog closes.
+//! dialog names Add host as its opening button (`focus::ReturnTo::Control`), and when Add host held focus as the dialog
+//! opened, the return to it is an app's focus move, so a half-hidden Add host is scrolled into view when the dialog
+//! closes.
 //!
 //! Choosing is a query, not a filter the window applies: a press (or Space or Enter) on All or an avatar sends the UI
 //! channel's session query with the host chosen and the status in force, and the helm then serves only that host's
@@ -38,8 +39,8 @@
 //! Sessions (R-84SW3: "All or a host avatar returns to Sessions"), and while the panel shows, the rail's chosen entry
 //! wears a quieter look so the filled Hosts control marks the view on screen. Whether the panel shows belongs to the UI
 //! session, like the choice. The gear opens the Settings dialog ([`crate::settings::open`]) with itself as the opener,
-//! so that Escape and either close control bring focus back to it (R-JAXZF: focus returns to the control that
-//! opened Settings).
+//! so that Escape and either close control bring focus back to it when it held focus as Settings opened (R-JAXZF:
+//! focus returns to where it was before Settings opened).
 //!
 //! The foot is drawn by the list after its own column rather than inside the rail, as the old app placed its
 //! `.host-rail-footer` after the sidebar's content: GPUI's Tab order follows the order controls are drawn in, and the
@@ -797,7 +798,7 @@ fn add_host(handle: &FocusHandle, expanded: bool, palette: &Palette) -> AnyEleme
 }
 
 /// The foot's controls the list keeps for the window's life: Hosts' and the gear's focus handles (Hosts keeps focus
-/// when it toggles, and Settings gives focus back to the gear when it closes), and the notices bell and the `?` Help
+/// when it toggles, and Settings can give focus back to the gear when it closes), and the notices bell and the `?` Help
 /// button, views of their own areas.
 pub(super) struct FootParts<'a> {
     pub(super) hosts_focus: &'a FocusHandle,

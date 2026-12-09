@@ -169,14 +169,13 @@ fn a_second_press_on_the_toggle_closes_its_menu(cx: &mut TestAppContext) {
     assert!(!any_open(cx), "the second press closed it");
 }
 
-/// Why this matters: R-DK175: closing something the user opened returns focus, on every platform, including those
-/// where clicking the button that opened it did not move focus to the button. On macOS a click leaves the toggle
-/// unfocused, so the menu must still give focus back to it, which it does by naming the toggle as its return target
-/// rather than focusing it before opening. Specified: under macOS's
-/// click rule, with focus away from `build-box`'s toggle, a click on the toggle opens its menu and Escape closes it
-/// with focus on the toggle.
+/// Why this matters: R-DK175: closing something the user opened returns focus to where it was before it opened, on
+/// every platform, including those where clicking the button that opened it did not move focus to the button. On macOS
+/// a click leaves the toggle unfocused, so the menu, which names the toggle, must not hand focus to it. Specified:
+/// under macOS's click rule, with focus away from `build-box`'s toggle, a click on the toggle opens its menu and Escape
+/// closes it with focus back where it was before the click.
 #[gpui::test]
-fn escape_on_the_menu_returns_focus_to_its_toggle_under_the_macos_click_rule(
+fn escape_on_the_menu_returns_focus_where_it_was_under_the_macos_click_rule(
     cx: &mut TestAppContext,
 ) {
     let (_helm, _, cx) = open_panel_in_column(cx, vec![hosts(&reference_hosts())]);
@@ -188,11 +187,12 @@ fn escape_on_the_menu_returns_focus_to_its_toggle_under_the_macos_click_rule(
         Some("host-menu-toggle-2"),
         "the premise: the toggle is unfocused before the click"
     );
+    let before = focused_id(cx);
     click(cx, "host-menu-toggle-2");
     assert!(any_open(cx), "the premise: the menu opened");
     keys(cx, "escape");
     assert!(!any_open(cx));
-    assert_eq!(focused_id(cx).as_deref(), Some("host-menu-toggle-2"));
+    assert_eq!(focused_id(cx), before);
 }
 
 /// Why this matters: the helm refuses to update its own machine, which is updated by running the installer again, so
@@ -941,17 +941,20 @@ fn rerun_waits_for_its_changed_operation_to_be_shown(cx: &mut TestAppContext) {
 }
 
 /// Why this matters: the avatar's menu is how the rail reaches a host's actions while Sessions shows, and what they
-/// open must not swap the list for the Hosts panel under the user, and closing it must bring focus back to the avatar
-/// the user started from, not to a row toggle that is not drawn (the old "rail ${action} modal stays visible over
-/// Sessions and returns to its avatar", for setup, uninstall and a refused update). Specified, with Sessions shown:
-/// from `build-box`'s avatar, Re-run's probe answered with a plan opens the setup question, and its Cancel; from
-/// `gpu-1`'s, Uninstall's plan opens the uninstall question, and its Cancel; and Update's plan refused opens the host
-/// refusal dialog, and its Close: each leaves Sessions shown while open and after, and returns focus to the avatar. The
-/// same holds for Cancel on a removal asked from `gpu-1`'s avatar, which sends nothing at the ask or at the Cancel (the
-/// old "rail removal returns to its avatar on cancel and Hosts on success", its Cancel half; focus after a removal that
-/// went through is a recorded deviation).
+/// open must not swap the list for the Hosts panel under the user, and closing it must bring focus back to where the
+/// user was before the avatar's menu opened, never to a row toggle that is not drawn (the old "rail ${action} modal
+/// stays visible over Sessions and returns to its avatar", for setup, uninstall and a refused update; the old return to
+/// the avatar itself gave way to R-DK175, and the secondary click that opens the menu here focuses no button).
+/// Specified, with Sessions shown: from `build-box`'s avatar, Re-run's probe answered with a plan opens the setup
+/// question, and its Cancel; from `gpu-1`'s, Uninstall's plan opens the uninstall question, and its Cancel; and
+/// Update's plan refused opens the host refusal dialog, and its Close: each leaves Sessions shown while open and after,
+/// and returns focus to where it was before the secondary click. The same holds for Cancel on a removal asked from
+/// `gpu-1`'s avatar, which sends nothing at the ask or at the Cancel (the old "rail removal returns to its avatar on
+/// cancel and Hosts on success", its Cancel half; focus after a removal that went through is a recorded deviation).
 #[gpui::test]
-fn dialogs_from_an_avatars_menu_keep_sessions_and_return_to_the_avatar(cx: &mut TestAppContext) {
+fn dialogs_from_an_avatars_menu_keep_sessions_and_return_focus_where_it_was(
+    cx: &mut TestAppContext,
+) {
     let (mut fake, cx) = main_view(cx);
     assert!(!hosts_shown(cx), "the premise: Sessions shows");
     let plan = |uninstall: bool| {
@@ -983,6 +986,7 @@ fn dialogs_from_an_avatars_menu_keep_sessions_and_return_to_the_avatar(cx: &mut 
             ),
             other => unreachable!("no case for {other}"),
         };
+        let before = focused_id(cx);
         open_from_avatar(cx, avatar);
         click(cx, item);
         answer(&mut fake, path, status, Some(body));
@@ -993,12 +997,13 @@ fn dialogs_from_an_avatars_menu_keep_sessions_and_return_to_the_avatar(cx: &mut 
         assert!(!any_open(cx), "{item}: {close} closed it");
         assert!(!hosts_shown(cx), "{item}: Sessions still shows after");
         assert_eq!(
-            focused_id(cx).as_deref(),
-            Some(avatar),
-            "{item}: focus is back on the avatar"
+            focused_id(cx),
+            before,
+            "{item}: focus is back where it was before {avatar}'s menu opened"
         );
     }
 
+    let before = focused_id(cx);
     open_from_avatar(cx, "host-rail-host-3");
     click(cx, "host-menu-remove");
     assert!(any_open(cx), "the premise: the removal question opened");
@@ -1013,5 +1018,5 @@ fn dialogs_from_an_avatars_menu_keep_sessions_and_return_to_the_avatar(cx: &mut 
         !any_open(cx) && !hosts_shown(cx),
         "Cancel closed it over Sessions"
     );
-    assert_eq!(focused_id(cx).as_deref(), Some("host-rail-host-3"));
+    assert_eq!(focused_id(cx), before);
 }

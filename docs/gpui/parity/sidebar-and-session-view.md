@@ -348,7 +348,7 @@ partly: crates/gui/farhelm-gui/src/session_list/order/tests.rs
 `the_title_names_the_stored_order_and_follows_a_pushed_change` (`an unchosen client lists by activity` with the helm's
 own `a_channel_opens_in_the_stored_list_order_or_most_recent_activity` in crates/farhelm-helm/src/ui_channel_tests.rs;
 `a stored order this build does not know falls back to the default`),
-`a_click_opens_the_menu_on_its_first_order_and_escape_returns_to_the_title`,
+`a_click_opens_the_menu_on_its_first_order_and_escape_returns_focus_where_it_was`,
 `down_and_up_open_the_menu_at_either_end_and_home_and_end_walk_it` and
 `compact_is_a_checkbox_after_the_orders_checked_as_the_preference_is`
 (`the sort title exposes checked choices and keyboard menu semantics`, End and Up reaching Compact; its closing press on
@@ -409,11 +409,11 @@ partly: crates/gui/farhelm-gui/src/session_list/host_rail/tests.rs
 `tab_from_all_reaches_the_first_avatar_and_space_chooses_it` (with
 `clearing_the_filter_by_keyboard_or_click_focuses_all`, also the case's Tab from the status segments to the chip), for
 the rail's Add host and the keyboard below its fold `add_host_is_the_rails_last_entry_with_its_name_help_and_role`,
-`add_host_opens_the_dialog_and_escape_returns_focus_to_it` and
+`add_host_opens_the_dialog_and_escape_returns_focus_where_it_was` and
 `tab_scrolls_the_last_avatar_and_add_host_into_view_below_the_fold` (the old page's scroll-into-view of a focused
 entry), and for the foot's Hosts control and Settings gear
 `the_foot_holds_hosts_above_the_settings_gear_with_their_names_and_help`,
-`the_gear_opens_settings_at_its_first_switch_and_escape_returns_to_the_gear`,
+`the_gear_opens_settings_at_its_first_switch_and_escape_returns_focus_where_it_was`,
 `tab_reaches_the_foot_after_the_rail_and_the_lists_controls` and
 `a_long_host_list_scrolls_above_the_foot_which_stays_put` (the Settings half of "rail scrolling leaves settings and help
 reachable"; the Hosts swap's own tests are in the settings-and-hosts parity file, the `tests/hosts-panel.spec.ts` row);
@@ -450,7 +450,7 @@ host dialog's own cases are in the settings-and-hosts parity file.
 
 - `rail Help menu points at its footer button`: belongs to [Other dialogs](other-dialogs.md) (not yet listed there;
   raised 2026-11-16), whose Help menu is crates/gui/farhelm-gui/src/help_menu/tests.rs
-  `the_menu_opens_beside_the_button_and_escape_returns_focus_to_it`.
+  `the_menu_opens_beside_the_button_and_escape_returns_focus_where_it_was`.
 - `registry changes retain the selected host ID and rail entry`:
   `a_removed_chosen_host_keeps_a_pressed_inert_placeholder` and
   `a_registry_change_keeps_the_chosen_host_by_id_through_rename_reorder_and_return` (a rename and a reorder keeping the

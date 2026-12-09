@@ -541,26 +541,38 @@ fn every_row_is_an_item_of_the_hosts_list(cx: &mut TestAppContext) {
 }
 
 /// Why this matters: the heading's add button is the panel's own way to add a host, beside the host rail's Add host,
-/// and closing the dialog it opens must return focus to it on every platform (R-DK175), also on
-/// macOS, where the click leaves the button unfocused. Specified: the heading draws a button named "Add host"; under
-/// macOS's click rule a click on it opens the Add host dialog, and Escape closes it with focus on the button.
+/// and closing the dialog it opens must return focus to where it was before it opened on every platform (R-DK175):
+/// to the button where the click focused it, and not to it on macOS, where the click leaves the button unfocused.
+/// Specified: the heading draws a button named "Add host"; under macOS's click rule a click on it opens the Add host
+/// dialog, and Escape closes it with focus where it was before the click; under Linux's rule Escape leaves focus on
+/// the button.
 #[gpui::test]
-fn the_headings_add_button_opens_add_host_and_gets_focus_back(cx: &mut TestAppContext) {
+fn the_headings_add_button_opens_add_host_and_escape_returns_focus_where_it_was(
+    cx: &mut TestAppContext,
+) {
     let (_fake, _, cx) = open_panel(cx, vec![hosts(&reference_hosts())]);
-    cx.update(|_, cx| crate::focus::set_click_focuses_controls(false, cx));
     let nodes = frame(cx);
     assert_eq!(
         node(&nodes, "hosts-add").map(|node| (node.role, node.label.as_deref())),
         Some((Some(Role::Button), Some("Add host")))
     );
-    test_support::click(cx, "hosts-add");
-    assert!(
-        node(&frame(cx), "add-host").is_some(),
-        "the Add host dialog opened"
-    );
-    test_support::keys(cx, "escape");
-    assert!(node(&frame(cx), "add-host").is_none(), "Escape closed it");
-    assert_eq!(test_support::focused_id(cx).as_deref(), Some("hosts-add"));
+    let before = test_support::focused_id(cx);
+    assert_ne!(before.as_deref(), Some("hosts-add"), "the premise");
+    for (click_focuses, expected) in [(false, before), (true, Some("hosts-add".to_string()))] {
+        cx.update(|_, cx| crate::focus::set_click_focuses_controls(click_focuses, cx));
+        test_support::click(cx, "hosts-add");
+        assert!(
+            node(&frame(cx), "add-host").is_some(),
+            "the Add host dialog opened"
+        );
+        test_support::keys(cx, "escape");
+        assert!(node(&frame(cx), "add-host").is_none(), "Escape closed it");
+        assert_eq!(
+            test_support::focused_id(cx),
+            expected,
+            "click focuses: {click_focuses}"
+        );
+    }
 }
 
 // ---- Disclosure ----------------------------------------------------------------------------------------------------

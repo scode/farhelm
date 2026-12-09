@@ -2418,33 +2418,54 @@ fn the_all_tabs_list_lists_every_tab_and_shows_the_one_chosen(cx: &mut TestAppCo
     );
 }
 
-/// The list is a menu its button opens, so Escape must close it and give focus back to the button, as R-DK175 has every
-/// menu do, or a keyboard user would land somewhere else in the window. Specified: with twenty tabs and the main
-/// terminal shown, the all-tabs button's list open with focus on its main terminal's row (the premise: Escape starts
-/// inside the list), Escape closes it with focus on the all-tabs button.
+/// The list is a menu its button opens, so Escape must close it and give focus back where it was before the list
+/// opened, as R-DK175 has every menu do (R-CVYYR), or a keyboard user would land somewhere else in the window. Under
+/// the macOS click rule the click that opens the list never focuses the button, so focus goes back to whatever held it
+/// before; under the Linux rule the click focuses the button, so that is where it goes. Specified: with twenty tabs and
+/// the main terminal shown, under each click rule in turn (macOS first, so the Linux pass starts with focus off the
+/// button), a click on the all-tabs button opens its list with focus on its main terminal's row (the premise: Escape
+/// starts inside the list), and Escape closes it with focus where it was before the click under the macOS rule and
+/// on the all-tabs button under the Linux rule.
 #[gpui::test]
 fn escape_closes_the_all_tabs_list_with_focus_back_on_its_button(cx: &mut TestAppContext) {
     use super::{ALL_TABS_ID, ALL_TABS_MENU_ID};
     let ids = tab_ids(20);
     let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
     let window = open(cx, snapshot(&refs));
-    click(window.cx, ALL_TABS_ID);
-    assert!(
-        test_support::drawn(window.cx, ALL_TABS_MENU_ID),
-        "the premise: open"
-    );
-    assert_eq!(
-        test_support::focused_id(window.cx).as_deref(),
-        Some(super::ALL_TABS_AGENT_ID),
-        "the premise: focus is in the list, on the shown tab's row"
-    );
-    keys(window.cx, "escape");
-    test_support::redraw(window.cx);
-    assert!(!test_support::drawn(window.cx, ALL_TABS_MENU_ID), "closed");
-    assert_eq!(
-        test_support::focused_id(window.cx).as_deref(),
-        Some(ALL_TABS_ID)
-    );
+    for click_focuses in [false, true] {
+        window
+            .cx
+            .update(|_, cx| crate::focus::set_click_focuses_controls(click_focuses, cx));
+        let before = test_support::focused_id(window.cx);
+        assert_ne!(
+            before.as_deref(),
+            Some(ALL_TABS_ID),
+            "the premise: focus starts off the all-tabs button"
+        );
+        click(window.cx, ALL_TABS_ID);
+        assert!(
+            test_support::drawn(window.cx, ALL_TABS_MENU_ID),
+            "the premise: open"
+        );
+        assert_eq!(
+            test_support::focused_id(window.cx).as_deref(),
+            Some(super::ALL_TABS_AGENT_ID),
+            "the premise: focus is in the list, on the shown tab's row"
+        );
+        keys(window.cx, "escape");
+        test_support::redraw(window.cx);
+        assert!(!test_support::drawn(window.cx, ALL_TABS_MENU_ID), "closed");
+        let expected = if click_focuses {
+            Some(ALL_TABS_ID.to_owned())
+        } else {
+            before
+        };
+        assert_eq!(
+            test_support::focused_id(window.cx),
+            expected,
+            "click_focuses_controls = {click_focuses}"
+        );
+    }
 }
 
 /// A × in the all-tabs list closes a tab that may be scrolled far out of the strip, from a list that must go before the

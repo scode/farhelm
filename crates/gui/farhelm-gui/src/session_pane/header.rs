@@ -1353,8 +1353,8 @@ impl SessionPane {
         });
         let opened = layers::open_popover(
             Popover::menu(view, cx.focus_handle(), anchor, start)
-                // The caret, not what held focus before: on macOS the click that opened the menu left the caret
-                // unfocused, and R-TB8SP returns focus to the caret when the menu closes.
+                // Named as the menu's opening caret: closing returns focus to it only if it held focus as the menu
+                // opened (R-TB8SP, R-DK175), and otherwise to what did, as after a macOS click.
                 .returns_to(focus::ReturnTo::Control(caret)),
             &mark,
             window,
@@ -1364,7 +1364,7 @@ impl SessionPane {
         cx.notify();
     }
 
-    /// Close the caret menu if one is open, which returns focus to its caret.
+    /// Close the caret menu if one is open, which returns focus where it was before the menu opened (R-TB8SP).
     fn close_caret_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((_, layer)) = self.header.menu.take() {
             layers::close(layer, window, cx);
@@ -1372,11 +1372,11 @@ impl SessionPane {
         }
     }
 
-    /// A choice of `split`'s menu for `target` was activated at `mark`: close the menu, which returns
-    /// focus to the caret, then go on as the plain action's button goes on ([`SessionPane::act_from_header`], so the
-    /// same question hangs under the main part), or open the variant's launcher, which returns focus to the caret when
-    /// it closes (R-TB8SP: "Cancelling Restart with returns to that persistent caret"). Nothing happens when the open
-    /// session has changed.
+    /// A choice of `split`'s menu for `target` was activated at `mark`: close the menu, which returns focus where it
+    /// was before the menu opened (the caret, if it held focus then), then go on as the plain action's button goes on
+    /// ([`SessionPane::act_from_header`], so the same question hangs under the main part), or open the variant's
+    /// launcher, which returns focus to where the menu's close left it when it closes (R-TB8SP: "cancelling Restart
+    /// with returns focus the same way"). Nothing happens when the open session has changed.
     fn caret_choice(
         &mut self,
         split: Split,
@@ -1407,10 +1407,11 @@ impl SessionPane {
 ///
 /// An unavailable choice stays focusable, so its reason is reachable by keyboard, and does nothing when activated
 /// ([`MenuItem::disabled`]). Up and Down walk the two choices (the layer manager's menu context), Home and End go to
-/// the first and the last ([`home_end_keys`]), and Escape closes the menu with focus back on the caret, all as the old
-/// menu did. Tab closes it the same way, which R-TB8SP asks of these menus alone ("Escape or Tab closes the menu and
-/// returns focus to its caret"): the menu takes Tab's action itself, before the focus coordinator's trap would keep it
-/// inside, so it needs nothing from the layer manager.
+/// the first and the last ([`home_end_keys`]), and Escape closes the menu with focus back where it was before the menu
+/// opened (the caret, if it held focus then; R-DK175). Tab closes it the same way, which R-TB8SP asks of these menus
+/// alone ("Escape or Tab closes the menu and returns focus to where it was before the menu opened"): the menu takes
+/// Tab's action itself, before the focus coordinator's trap would keep it inside, so it needs nothing from the layer
+/// manager.
 pub(crate) struct CaretMenu {
     pane: WeakEntity<SessionPane>,
     key: String,
@@ -1524,8 +1525,8 @@ impl Render for CaretMenu {
         panel
             // Home and End, the old menu's: the layer manager's menu context binds only Up and Down.
             .on_key_down(home_end_keys(first, last))
-            // Tab and Shift+Tab close the menu with focus back on the caret (see the type's docs). Handled before the
-            // root's handler, which would walk the menu's choices.
+            // Tab and Shift+Tab close the menu with focus back where it was before it opened (see the type's docs).
+            // Handled before the root's handler, which would walk the menu's choices.
             .on_action(move |_: &FocusNext, window, cx| tab_out(&tabbed, window, cx))
             .on_action(move |_: &FocusPrevious, window, cx| tab_out(&shift_tabbed, window, cx))
             .child(MenuHeader::app(self.split.label(), summary))
@@ -1542,10 +1543,11 @@ impl Render for CaretMenu {
     }
 }
 
-/// Tab or Shift+Tab in `pane`'s open caret menu: close it, which returns focus to its caret, through the layer
-/// manager's Tab close ([`layers::close_on_tab`]), which swallows only the key's held repeats. Since the focus
-/// coordinator now swallows fresh presses only for Escape, a plain close or a dismissal would behave the same; the Tab
-/// close is kept so a second Tab still goes on from the caret to the next control, as R-TB8SP's caret rule means.
+/// Tab or Shift+Tab in `pane`'s open caret menu: close it, which returns focus where it was before the menu opened
+/// (R-TB8SP), through the layer manager's Tab close ([`layers::close_on_tab`]), which swallows only the key's held
+/// repeats. Since the focus coordinator now swallows fresh presses only for Escape, a plain close or a dismissal would
+/// behave the same; the Tab close is kept so a second Tab still goes on from where focus went back to, as R-TB8SP's
+/// caret rule means.
 fn tab_out(pane: &WeakEntity<SessionPane>, window: &mut Window, cx: &mut App) {
     let open = pane
         .upgrade()
