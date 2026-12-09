@@ -1144,6 +1144,7 @@ pub(crate) fn agent_kind_column(kind: farhelm_proto::AgentKind) -> &'static str 
         K::Omp => "omp",
         K::Grok => "grok",
         K::Antigravity => "antigravity",
+        K::AntigravityAcp => "antigravity-acp",
         K::Muse => "muse",
         K::Custom => "custom",
         K::Generic => "generic",
@@ -1171,6 +1172,7 @@ fn agent_kind_from_column(text: &str) -> anyhow::Result<farhelm_proto::AgentKind
         "omp" => K::Omp,
         "grok" => K::Grok,
         "antigravity" => K::Antigravity,
+        "antigravity-acp" => K::AntigravityAcp,
         "muse" => K::Muse,
         "custom" => K::Custom,
         "generic" => K::Generic,
@@ -15424,6 +15426,70 @@ mod tests {
             rows.iter()
                 .any(|row| row.id == "s1" && row.launch == launch)
         );
+    }
+
+    /// Why: one row that fails load-time validation fails the whole session load, and every new
+    /// built-in agent type reserves a word that may already be some user's custom agent ID
+    /// (`antigravity-acp` was the first). The reservation is a catalog-write rule; a stored
+    /// launch carries the custom type and the ID in separate fields and must keep loading.
+    ///
+    /// Specified: rows whose stored launch is a custom agent's agent launch, or a command launch
+    /// declaring that custom agent, with the ID `antigravity-acp`, load through `session` and
+    /// `load_all` unchanged.
+    #[farhelm_testtrace::test]
+    async fn a_custom_agent_row_whose_id_became_a_built_in_word_still_loads() {
+        let (dir, store) = fresh_store().await;
+        insert_running(&store, "agent-form").await;
+        insert_running(&store, "command-form").await;
+        let reserved = "antigravity-acp";
+        assert!(
+            farhelm_proto::custom_agents::validate_id(reserved).is_err(),
+            "premise: the ID is reserved for catalog writes"
+        );
+        let agent_form = farhelm_proto::SessionLaunch::Agent {
+            selection: farhelm_proto::LaunchSelection {
+                custom_agent: Some(reserved.into()),
+                permission_flags: None,
+                harness: farhelm_proto::LaunchHarness::Custom,
+                model: None,
+                effort: None,
+                permissions: Some(farhelm_proto::LaunchPermission::Yolo),
+                wrapper_prefix: None,
+                container: None,
+                workspace_trust: None,
+            },
+            start: vec!["acme-code".into(), "{farhelm_args}".into()],
+            resume: None,
+            custom_reporting: Some(false),
+        };
+        let command_form =
+            farhelm_proto::SessionLaunch::Command(farhelm_proto::session_launch::CommandLaunch {
+                custom_agent: Some(reserved.into()),
+                command: "acme-code {farhelm_args}".into(),
+                yolo: true,
+                agent: Some(farhelm_proto::LaunchHarness::Custom),
+                resume: None,
+            });
+        let conn = Connection::open(dir.path().join("supervisor.db")).unwrap();
+        for (id, launch) in [("agent-form", &agent_form), ("command-form", &command_form)] {
+            conn.execute(
+                "UPDATE sessions SET session_launch = ?1 WHERE id = ?2",
+                rusqlite::params![serde_json::to_string(launch).unwrap(), id],
+            )
+            .unwrap();
+        }
+        drop(conn);
+        assert_eq!(
+            store.session("agent-form").await.unwrap().unwrap().launch,
+            agent_form
+        );
+        let rows = store.load_all().await.expect("every row loads");
+        for (id, launch) in [("agent-form", &agent_form), ("command-form", &command_form)] {
+            assert!(
+                rows.iter().any(|row| row.id == id && row.launch == *launch),
+                "{id}"
+            );
+        }
     }
 
     /// A `{cwd}` element in an ARGUMENT slot — never `argv[0]` — is exactly

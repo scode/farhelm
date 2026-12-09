@@ -72,8 +72,8 @@ launch in the templates and templates-quick-launch parts; focus rules shared by 
   the harness can represent them; the Command tab offers none.
 - R-1EK0W: Bash and Zsh appear in a Shells group after the agent chips and in their own search group; typing `bash` or
   `zsh` preselects it, Enter picks it, a second Enter launches.
-- R-5N5HH: An exact family word in launcher search preselects its latest model (first matching harness if none chosen);
-  a word naming an agent and a family picks the agent when none is selected.
+- R-5N5HH: An exact family word in launcher search preselects its latest model (first matching owning harness if none
+  chosen); a word naming an agent and a family picks the agent when none is selected.
 - R-1BKS4: `name:foo` sets the whole value as the session name; `host:foo` filters hosts and `host:local` picks the
   helm-local host even if aliased; its default label is `Local (this machine)`.
 - R-CZ78B: Unmatched unlabelled search text offers one visible Set session name row; accepting it sets the name and
@@ -323,7 +323,9 @@ review
 
 When a word names both an agent and a model family, such as `grok`, typing it alone chooses that agent if none is
 selected, even while models are loading. With an agent selected, the word searches for models on that agent.
-`model:grok` explicitly searches for the model family.
+`model:grok` explicitly searches for the model family. An experimental variant that borrows another harness's catalog
+does not own its families: with no agent chosen, `neon` preselects Antigravity (TUI)'s model, never Antigravity (ACP)'s
+(R-98DHP).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::exact_family_words_preselect_current_models_without_reordering,

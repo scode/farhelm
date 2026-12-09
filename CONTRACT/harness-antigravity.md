@@ -1,53 +1,69 @@
 +++
 kind = "harness"
-scope = "Antigravity: model and effort choices, permission flags, waiting on trust question, trust via --settings, report admission and format fragility, opt-in hooks"
+scope = "Antigravity (TUI): model and effort choices, permission flags, waiting on trust question, trust via --settings, report admission and format fragility, opt-in hooks; experimental Antigravity (ACP): agy acp, protocol-applied choices, protocol waiting, capture and instructions"
 +++
 
 # Antigravity
 
-Antigravity's launch choices, workspace trust and the Antigravity-specific rules of conversation tracking. Hook setup
-(an opt-in shared with Grok) is in the agent-integration part, the Farhelm plugin folder's ownership in the harness-grok
-part (R-HR0F4), and the cross-harness Restart promises, including admission reading only the transcript's first record
-(R-JCVYT), in the sessions-restart part.
+Antigravity's launch choices, workspace trust and the Antigravity-specific rules of conversation tracking. Antigravity
+comes as two agent types: Antigravity (TUI), Farhelm's ordinary integration of the `agy` terminal interface, and the
+experimental Antigravity (ACP), which speaks the Agent Client Protocol (part `direct-agents`). Every rule outside the
+Antigravity (ACP) section is about Antigravity (TUI). Hook setup (an opt-in shared with Grok) is in the
+agent-integration part, the Farhelm plugin folder's ownership in the harness-grok part (R-HR0F4), and the cross-harness
+Restart promises, including admission reading only the transcript's first record (R-JCVYT), in the sessions-restart
+part.
 
 ## Summary
 
 **Launch choices**
 
-- R-EJJFQ: Antigravity runs the `agy` CLI; the launcher suggests three Gemini models (list in detail) and accepts
+- R-EJJFQ: Antigravity (TUI) runs the `agy` CLI; the launcher suggests three Gemini models (list in detail) and accepts
   literal custom IDs, carried by `--model` and `--effort`.
 - R-MM2GQ: All three Antigravity suggestions offer low, medium and high effort; Neon, Hydrogen and custom IDs also offer
   xhigh.
 - R-GSEYX: Passing `--effort` without an explicit `--model` relies on Antigravity's saved model and may trigger an
   upstream startup warning or a refusal when the saved model does not accept effort; choosing an explicit model avoids
   both (accepted gap).
-- R-BEGHB: Antigravity defaults to Guarded (`--mode auto`; Antigravity falls back to its default mode when auto is
+- R-BEGHB: Antigravity (TUI) defaults to Guarded (`--mode auto`; Antigravity falls back to its default mode when auto is
   unavailable); YOLO adds `--dangerously-skip-permissions`; Custom passes the user's flags.
-- R-Q3RE3: Antigravity initial prompts work for both fresh and named starts.
+- R-Q3RE3: Antigravity (TUI) initial prompts work for both fresh and named starts.
 - R-DN4FH: With an initial prompt, the supervisor appends one attached `--prompt-interactive=<prompt>` argument to a
-  fresh or named Antigravity start.
-- R-4HZX0: Antigravity reports Waiting while its workspace trust question is visible and uses generic activity status
-  otherwise.
+  fresh or named Antigravity (TUI) start.
+- R-4HZX0: Antigravity (TUI) reports Waiting while its workspace trust question is visible and uses generic activity
+  status otherwise.
 
 **Workspace trust**
 
-- R-RWNV7: Antigravity has its own off-by-default trust switch for hosts that follow Settings.
-- R-QVD9Y: Antigravity trust is a per-launch `--settings` naming the canonical working directory (else the submitted
-  path); it replaces the saved trust list for that process only.
+- R-RWNV7: Antigravity (TUI) has its own off-by-default trust switch for hosts that follow Settings.
+- R-QVD9Y: Antigravity (TUI) trust is a per-launch `--settings` naming the canonical working directory (else the
+  submitted path); it replaces the saved trust list for that process only.
 - R-QSBGB: Custom permission options supplying `--settings` or `--settings=...` count as a trust override for the
   best-effort check.
 - R-NGR72: Literal Command launches supply their own arguments; Farhelm adds no Antigravity trust argument to them.
 
 **Conversation tracking**
 
-- R-J9N9H: Antigravity admission also requires the named transcript's first record to be an explicit user input.
+- R-J9N9H: Antigravity (TUI) admission also requires the named transcript's first record to be an explicit user input.
 - R-4TKCD: A missing, unreadable, unrecognized or over-64 KiB Antigravity first record leaves capture unchanged; a later
   main-conversation `Stop` can capture; unverified Stops are acknowledged quietly.
 - R-3325K: If the Antigravity CLI changes its transcript format, all future reports can be refused without notification,
   leaving Restart on the last capture or unavailable (accepted).
-- R-RFJAV: Choosing an Antigravity conversation by ID still opens it directly.
+- R-RFJAV: Choosing an Antigravity (TUI) conversation by ID still opens it directly.
 - R-F9NYV: Farhelm's Antigravity hook always writes an empty JSON object and a newline to stdout, even when reporting
   fails.
+
+**Antigravity (ACP)**
+
+- R-GXK7M: Antigravity (ACP) is an experimental agent type that runs `agy acp`; it offers Antigravity (TUI)'s models and
+  efforts, which the supervisor applies over the protocol rather than as flags.
+- R-X38P6: Antigravity (ACP) defaults to Guarded, a protocol mode the supervisor sets; YOLO adds
+  `--dangerously-skip-permissions`; it offers no Custom permission flags; a Wrapper prefix is kept.
+- R-JE2Q9: An Antigravity (ACP) initial prompt is the session's first protocol turn, and `--conversation <ID>` opens
+  that conversation through the protocol's session resume or load.
+- R-CGZ9J: Antigravity (ACP) reports Waiting exactly while it asks a permission question over the protocol, and its
+  conversation is captured and resumed natively over the protocol.
+- R-C30Z4: Antigravity (ACP) receives Farhelm's instructions through `_meta.antigravity.systemPrompt.append`; it gets no
+  persistent hooks and no `--settings` trust, and Settings offers no switch for either.
 
 ## Rules
 
@@ -167,3 +183,41 @@ review
 enforced_by:
 test:crates/farhelm/tests/e2e/hook_identity.rs::antigravity_hook_writes_json_on_early_exit_and_write_failure,
 test:crates/farhelm/tests/e2e/hook_identity.rs::antigravity_hook_writes_json_after_a_stdin_timeout
+
+### R-GXK7M: `agy acp` and its shared models
+
+The wire and CLI word is `antigravity-acp` and the display name `Antigravity (ACP)`. Antigravity (TUI) stays the only
+agent type that owns the Gemini model IDs and families without a prefix (R-CYK8Y): choosing one of them alone picks
+Antigravity (TUI).
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::antigravity_acp_compiles_to_agy_acp_with_choices_as_launch_data,
+test:crates/farhelm-proto/src/launcher.rs::a_direct_variant_shares_its_drivers_models_without_owning_them,
+test:crates/farhelm-proto/src/launch.rs::antigravity_acp_borrows_antigravity_models_and_is_experimental
+
+### R-X38P6: Antigravity (ACP) permissions
+
+Guarded adds no flag: the supervisor sets the agent's protocol mode once the session starts. The agent's own permission
+questions arrive over the protocol and are answered in the session's surface.
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::antigravity_acp_compiles_to_agy_acp_with_choices_as_launch_data,
+review
+
+### R-JE2Q9: Initial prompts and named starts over the protocol
+
+Neither the prompt nor the conversation ID is a CLI argument, so neither needs quoting rules of its own.
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::antigravity_acp_compiles_to_agy_acp_with_choices_as_launch_data,
+review
+
+### R-CGZ9J: Waiting and capture over the protocol
+
+No screen reader is involved: a permission request is Waiting until it is answered or withdrawn.
+
+enforced_by: review
+
+### R-C30Z4: Instructions without hooks
+
+`FARHELM_AGENT_INSTRUCTIONS=off` withholds the instructions here too (R-ANJE2). Antigravity (ACP) needs no hook setup
+and no workspace-trust setup, and Settings offers neither for it.
+
+enforced_by: review

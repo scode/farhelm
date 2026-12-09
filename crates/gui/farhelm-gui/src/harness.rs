@@ -37,7 +37,9 @@ pub(crate) const fn glyph(harness: LaunchHarness) -> HarnessGlyph {
     match harness {
         LaunchHarness::Codex => HarnessGlyph::Codex,
         LaunchHarness::Claude => HarnessGlyph::Claude,
-        LaunchHarness::Antigravity => HarnessGlyph::Antigravity,
+        // The ACP variant is the same vendor's agent, so it draws the same mark; its experimental status is
+        // shown in words, never by a different picture.
+        LaunchHarness::Antigravity | LaunchHarness::AntigravityAcp => HarnessGlyph::Antigravity,
         LaunchHarness::Muse => HarnessGlyph::Muse,
         LaunchHarness::Cursor => HarnessGlyph::Cursor,
         LaunchHarness::Goose => HarnessGlyph::Goose,
@@ -58,7 +60,7 @@ pub(crate) const fn glyph(harness: LaunchHarness) -> HarnessGlyph {
 pub(crate) const fn kind_glyph(kind: AgentKind) -> HarnessGlyph {
     match kind {
         AgentKind::Claude => HarnessGlyph::Claude,
-        AgentKind::Antigravity => HarnessGlyph::Antigravity,
+        AgentKind::Antigravity | AgentKind::AntigravityAcp => HarnessGlyph::Antigravity,
         AgentKind::Codex => HarnessGlyph::Codex,
         AgentKind::Goose => HarnessGlyph::Goose,
         AgentKind::Pi => HarnessGlyph::Pi,
@@ -83,6 +85,7 @@ pub(crate) const fn settings_button_id(harness: LaunchHarness) -> &'static str {
         LaunchHarness::Codex => "settings-section-codex",
         LaunchHarness::Claude => "settings-section-claude",
         LaunchHarness::Antigravity => "settings-section-antigravity",
+        LaunchHarness::AntigravityAcp => "settings-section-antigravity-acp",
         LaunchHarness::Muse => "settings-section-muse",
         LaunchHarness::Cursor => "settings-section-cursor",
         LaunchHarness::Goose => "settings-section-goose",
@@ -116,6 +119,7 @@ pub(crate) const fn screen_yolo_mode(harness: LaunchHarness) -> Option<&'static 
         | LaunchHarness::Pi
         | LaunchHarness::Omp
         | LaunchHarness::Antigravity
+        | LaunchHarness::AntigravityAcp
         | LaunchHarness::OpenCode
         | LaunchHarness::Bash
         | LaunchHarness::Zsh

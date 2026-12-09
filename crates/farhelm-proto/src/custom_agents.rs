@@ -21,9 +21,25 @@ pub struct CustomAgent {
 }
 
 impl CustomAgent {
-    /// Validate a catalog write before its command or display name reaches another surface.
+    /// Validate a new registration before its command or display name reaches another surface.
+    ///
+    /// A create also refuses a reserved ID ([`validate_id`]), so no new registration can take a word the CLI selector
+    /// would read as a built-in agent type (R-8TTK1, R-7K330). An edit of an existing registration cannot change its ID
+    /// and uses [`CustomAgent::validate_saved`].
     pub fn validate(&self) -> Result<(), &'static str> {
         validate_id(&self.id)?;
+        self.validate_saved()
+    }
+
+    /// Validate a registration already in the catalog, before compiling a launch from it or saving an edit of it:
+    /// everything [`CustomAgent::validate`] checks except the reservation.
+    ///
+    /// A registration saved before a release reserved its ID (`antigravity-acp` became a built-in word) stays in the
+    /// catalog and still names one program; only the CLI selector cannot reach it any more (R-7K330). Refusing it here
+    /// would stop the launcher from starting, or the user from editing, an agent registered while its ID was valid,
+    /// which the reservation was never meant to do.
+    pub fn validate_saved(&self) -> Result<(), &'static str> {
+        validate_id_shape(&self.id)?;
         if self.display_name.trim().is_empty()
             || self.display_name.chars().any(is_presentation_unsafe)
         {
@@ -33,8 +49,29 @@ impl CustomAgent {
     }
 }
 
-/// Keep IDs usable as URL segments and unambiguous in the CLI harness selector.
+/// A custom agent ID a new registration or the CLI selector may use: [`validate_id_shape`] plus no built-in agent
+/// type's word and no reserved word (R-8TTK1, R-7K330).
+///
+/// The reservation keeps `--agent <word>` unambiguous, so it belongs to the places that create a registration or read
+/// the user's word. It is not a property of a stored launch, where the harness (`Custom`) and the ID travel in separate
+/// fields: every new built-in agent type reserves its word, and a session, template or registration saved while that
+/// word was a valid ID must keep loading. Those use [`validate_id_shape`].
 pub fn validate_id(id: &str) -> Result<(), &'static str> {
+    validate_id_shape(id)?;
+    if matches!(
+        id,
+        "command" | "custom" | "default" | "generic" | "none" | "shell"
+    ) || LaunchHarness::deserialize(value::StrDeserializer::<value::Error>::new(id)).is_ok()
+    {
+        return Err("this ID is reserved by Farhelm");
+    }
+    Ok(())
+}
+
+/// Whether `id` has a custom agent ID's shape, usable unchanged as a URL segment: at most 32 lowercase letters or
+/// digits, with hyphens only inside. It ignores the reservation ([`validate_id`]), because stored launches, templates
+/// and registrations must outlive a release that turns their ID into a built-in word.
+pub fn validate_id_shape(id: &str) -> Result<(), &'static str> {
     let alnum = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
     if id.len() > 32
         || !id.bytes().next().is_some_and(alnum)
@@ -42,13 +79,6 @@ pub fn validate_id(id: &str) -> Result<(), &'static str> {
         || !id.bytes().all(|b| alnum(b) || b == b'-')
     {
         return Err("use up to 32 lowercase letters or digits, with hyphens only within the ID");
-    }
-    if matches!(
-        id,
-        "command" | "custom" | "default" | "generic" | "none" | "shell"
-    ) || LaunchHarness::deserialize(value::StrDeserializer::<value::Error>::new(id)).is_ok()
-    {
-        return Err("this ID is reserved by Farhelm");
     }
     Ok(())
 }
@@ -110,6 +140,33 @@ mod tests {
             &"z".repeat(33),
         ] {
             assert!(validate_id(id).is_err(), "{id}: {CONTRACT}");
+        }
+    }
+
+    /// Why: every new built-in agent type reserves its word, and a user may already have a registration, sessions and
+    /// templates under it. The reservation must keep the CLI selector unambiguous without making that saved state
+    /// unloadable, as it once threatened to for `antigravity-acp`.
+    ///
+    /// Specified: a built-in or reserved word fails [`validate_id`] and a create ([`CustomAgent::validate`]),
+    /// but passes [`validate_id_shape`] and [`CustomAgent::validate_saved`]; a malformed ID fails all four.
+    #[farhelm_testtrace::test]
+    fn a_reserved_id_is_refused_for_writes_but_keeps_its_shape() {
+        let agent = |id: &str| CustomAgent {
+            id: id.into(),
+            display_name: "Acme".into(),
+            command: "acme-code".into(),
+            supports_resumption: true,
+            supports_reporting: false,
+        };
+        for id in ["antigravity-acp", "codex", "custom"] {
+            assert!(validate_id(id).is_err(), "{id}");
+            assert!(agent(id).validate().is_err(), "{id}");
+            assert_eq!(validate_id_shape(id), Ok(()), "{id}");
+            assert_eq!(agent(id).validate_saved(), Ok(()), "{id}");
+        }
+        for id in ["Acme", "-acme", ""] {
+            assert!(validate_id_shape(id).is_err(), "{id}");
+            assert!(agent(id).validate_saved().is_err(), "{id}");
         }
     }
 

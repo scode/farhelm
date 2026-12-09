@@ -58,6 +58,14 @@ crate::enum_with_all! {
         Grok,
         /// Antigravity CLI. Launch choices work with or without its manual hooks.
         Antigravity,
+        /// Experimental: Antigravity driven over the Agent Client Protocol (`agy acp`) instead of its terminal UI.
+        /// The session's main surface is a direct-agent stream rather than a terminal
+        /// ([`crate::AgentKind::stream_kind`]); the supervisor applies its model, effort and Guarded mode over the
+        /// protocol, so its compiled command carries none of them. Its user-typed and wire word is `antigravity-acp`,
+        /// which `custom_agents::validate_id` reserves against new custom agent IDs by trying this enum's decoder; a
+        /// custom agent registered under that ID before the reservation is covered by R-7K330.
+        #[serde(rename = "antigravity-acp")]
+        AntigravityAcp,
         /// An interactive Bash shell on the host's PATH.
         Bash,
         /// An interactive Zsh shell on the host's PATH.
@@ -102,6 +110,7 @@ impl LaunchHarness {
             Self::OpenCode => "OpenCode",
             Self::Grok => "Grok",
             Self::Antigravity => "Antigravity",
+            Self::AntigravityAcp => "Antigravity (ACP)",
             Self::Bash => "Bash",
             Self::Zsh => "Zsh",
             Self::Custom => "Custom agent",
@@ -122,6 +131,7 @@ impl LaunchHarness {
             | Self::OpenCode
             | Self::Grok
             | Self::Antigravity
+            | Self::AntigravityAcp
             | Self::Bash
             | Self::Zsh => false,
         }
@@ -142,7 +152,78 @@ impl LaunchHarness {
             | Self::OpenCode
             | Self::Grok
             | Self::Antigravity
+            | Self::AntigravityAcp
             | Self::Custom => false,
+        }
+    }
+
+    /// Whether this harness is an experimental integration. What each surface does with that is R-X7A0R's
+    /// (part `direct-agents`); this answer is the one place an integration is marked experimental.
+    pub const fn is_experimental(self) -> bool {
+        match self {
+            Self::AntigravityAcp => true,
+            Self::Cursor
+            | Self::Codex
+            | Self::Claude
+            | Self::Muse
+            | Self::Goose
+            | Self::Pi
+            | Self::Omp
+            | Self::OpenCode
+            | Self::Grok
+            | Self::Antigravity
+            | Self::Bash
+            | Self::Zsh
+            | Self::Custom => false,
+        }
+    }
+
+    /// Whose release-catalog rows supply this harness's model and effort choices.
+    ///
+    /// Every harness owns its own rows except an experimental direct-integration variant, which offers exactly the
+    /// models and efforts of the harness it drives (Antigravity (ACP) offers Antigravity's Gemini rows). The rows
+    /// keep naming that primary harness, so it stays the single owner of each model ID and family: a bare
+    /// `--model gemini-4-neon` or a family word still picks Antigravity (TUI), never the experimental variant
+    /// (R-CYK8Y). Wherever the question is "does this harness offer this model or effort", ask the row
+    /// ([`crate::launcher::LaunchCatalogModel::offered_by`]) rather than comparing its `harness` with this one.
+    pub const fn model_catalog(self) -> LaunchHarness {
+        match self {
+            Self::AntigravityAcp => Self::Antigravity,
+            Self::Cursor
+            | Self::Codex
+            | Self::Claude
+            | Self::Muse
+            | Self::Goose
+            | Self::Pi
+            | Self::Omp
+            | Self::OpenCode
+            | Self::Grok
+            | Self::Antigravity
+            | Self::Bash
+            | Self::Zsh
+            | Self::Custom => self,
+        }
+    }
+
+    /// Whether a command launch may declare this harness as the agent type it runs.
+    ///
+    /// A declared type buys that type's status reading, reporting and Restart for a command the user wrote. Shells
+    /// are refused because they are launch types of their own (R-8TXJ4), and a directly integrated harness because
+    /// its integration is a protocol Farhelm cannot speak to an arbitrary command line (R-YHNGN).
+    pub const fn declarable_by_command(self) -> bool {
+        match self {
+            Self::Bash | Self::Zsh | Self::AntigravityAcp => false,
+            Self::Cursor
+            | Self::Codex
+            | Self::Claude
+            | Self::Muse
+            | Self::Goose
+            | Self::Pi
+            | Self::Omp
+            | Self::OpenCode
+            | Self::Grok
+            | Self::Antigravity
+            | Self::Custom => true,
         }
     }
 
@@ -166,7 +247,8 @@ impl LaunchHarness {
             | LaunchHarness::Omp
             | LaunchHarness::OpenCode
             | LaunchHarness::Grok
-            | LaunchHarness::Antigravity => true,
+            | LaunchHarness::Antigravity
+            | LaunchHarness::AntigravityAcp => true,
         }
     }
 
@@ -175,8 +257,15 @@ impl LaunchHarness {
     /// cannot become agent options. OpenCode and Antigravity attach the
     /// value to a dedicated flag, so even a prompt of `--help` stays data.
     /// This must never be added to the session's reusable launch or resume argv.
+    ///
+    /// A direct-integration harness accepts an initial prompt ([`Self::supports_initial_prompt`]) but takes it as
+    /// the first protocol turn, never as an argument, so it is refused here: a caller that reaches this for one has
+    /// skipped the stream-kind dispatch and must not silently run the agent without the user's message.
     pub fn initial_prompt_arguments(self, prompt: &str) -> Result<Vec<String>, String> {
         match self {
+            LaunchHarness::AntigravityAcp => Err(
+                "Antigravity (ACP) takes its initial prompt as the first protocol turn, not as an argument".into(),
+            ),
             LaunchHarness::Goose => Err("Goose does not accept an initial prompt".into()),
             LaunchHarness::Pi => Err("Pi cannot accept an arbitrary literal initial prompt".into()),
             LaunchHarness::Custom => Err("a custom agent does not accept an initial prompt".into()),
@@ -255,6 +344,7 @@ impl LaunchHarness {
             LaunchHarness::Omp => AgentKind::Omp,
             LaunchHarness::Grok => AgentKind::Grok,
             LaunchHarness::Antigravity => AgentKind::Antigravity,
+            LaunchHarness::AntigravityAcp => AgentKind::AntigravityAcp,
             LaunchHarness::Custom => AgentKind::Custom,
         }
     }
@@ -278,6 +368,7 @@ impl LaunchHarness {
             | LaunchHarness::Omp
             | LaunchHarness::Grok
             | LaunchHarness::Antigravity
+            | LaunchHarness::AntigravityAcp
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
             | LaunchHarness::Custom => self.agent_kind(),
@@ -302,6 +393,7 @@ impl LaunchHarness {
             | LaunchHarness::Omp
             | LaunchHarness::OpenCode
             | LaunchHarness::Grok
+            | LaunchHarness::AntigravityAcp
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
             | LaunchHarness::Custom => false,
@@ -327,6 +419,7 @@ impl LaunchHarness {
             | LaunchHarness::Omp
             | LaunchHarness::OpenCode
             | LaunchHarness::Antigravity
+            | LaunchHarness::AntigravityAcp
             | LaunchHarness::Custom => true,
             LaunchHarness::Grok | LaunchHarness::Bash | LaunchHarness::Zsh => false,
         }
@@ -344,13 +437,16 @@ impl LaunchHarness {
     /// the helm refused it and the browser switched the harness to Codex. A
     /// value that already names a provider is returned unchanged; whether
     /// that provider is allowed is the helm's argv compiler's decision, not
-    /// this spelling's. Every other harness's catalog ids are exactly what
-    /// the user types.
+    /// this spelling's. A harness that borrows another's catalog rows
+    /// ([`Self::model_catalog`]) spells models the way its lender does, so the
+    /// borrower's text always meets the rows it is checked against. Every
+    /// other harness's catalog ids are exactly what the user types.
     pub fn catalog_model_id(self, model: &str) -> Cow<'_, str> {
         match self {
             LaunchHarness::OpenCode if !model.contains('/') => {
                 Cow::Owned(format!("opencode/{model}"))
             }
+            LaunchHarness::AntigravityAcp => self.model_catalog().catalog_model_id(model),
             LaunchHarness::OpenCode
             | LaunchHarness::Cursor
             | LaunchHarness::Codex
@@ -383,6 +479,7 @@ impl LaunchHarness {
             | LaunchHarness::Pi
             | LaunchHarness::Omp
             | LaunchHarness::Antigravity
+            | LaunchHarness::AntigravityAcp
             | LaunchHarness::Custom => true,
             LaunchHarness::Cursor
             | LaunchHarness::OpenCode
@@ -410,7 +507,8 @@ impl LaunchHarness {
             | LaunchHarness::Muse
             | LaunchHarness::Omp
             | LaunchHarness::Grok
-            | LaunchHarness::Antigravity => Some(LaunchPermission::Guarded),
+            | LaunchHarness::Antigravity
+            | LaunchHarness::AntigravityAcp => Some(LaunchPermission::Guarded),
         }
     }
 
@@ -482,8 +580,10 @@ impl LaunchHarness {
     ///
     /// These flags select the vendor's automatic guarded mode over a bypass
     /// default. They do not override allow rules, plugins or later mode
-    /// switches. Empty slices name harnesses without this offered mode; callers
-    /// must still validate the requested permission before compiling it.
+    /// switches. Empty slices name harnesses without this offered mode, and
+    /// Antigravity (ACP), whose Guarded is a protocol mode the supervisor sets
+    /// after the session starts rather than a flag; callers must still validate
+    /// the requested permission before compiling it.
     pub const fn guarded_flags(self) -> &'static [&'static str] {
         match self {
             LaunchHarness::Claude | LaunchHarness::Grok => &["--permission-mode", "auto"],
@@ -495,6 +595,7 @@ impl LaunchHarness {
             | LaunchHarness::Goose
             | LaunchHarness::Pi
             | LaunchHarness::OpenCode
+            | LaunchHarness::AntigravityAcp
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
             | LaunchHarness::Custom => &[],
@@ -513,6 +614,7 @@ impl LaunchHarness {
             | LaunchHarness::Codex
             | LaunchHarness::Grok
             | LaunchHarness::Antigravity
+            | LaunchHarness::AntigravityAcp
             | LaunchHarness::Goose
             | LaunchHarness::Pi
             | LaunchHarness::Omp
@@ -535,6 +637,7 @@ impl LaunchHarness {
             | LaunchHarness::Codex
             | LaunchHarness::Grok
             | LaunchHarness::Antigravity
+            | LaunchHarness::AntigravityAcp
             | LaunchHarness::Goose
             | LaunchHarness::Muse
             | LaunchHarness::Cursor
@@ -555,6 +658,7 @@ impl LaunchHarness {
             | LaunchHarness::Codex
             | LaunchHarness::Grok
             | LaunchHarness::Antigravity
+            | LaunchHarness::AntigravityAcp
             | LaunchHarness::Pi
             | LaunchHarness::Omp
             | LaunchHarness::Muse
@@ -611,6 +715,14 @@ impl LaunchHarness {
                 permission,
                 LaunchPermission::Yolo | LaunchPermission::Custom
             ),
+            // Guarded is a protocol mode and YOLO one flag; there is no Custom, because the supervisor owns the
+            // protocol mode a Custom flag set could contradict.
+            LaunchHarness::AntigravityAcp => {
+                matches!(
+                    permission,
+                    LaunchPermission::Yolo | LaunchPermission::Guarded
+                )
+            }
             LaunchHarness::Pi | LaunchHarness::OpenCode | LaunchHarness::Custom => {
                 matches!(permission, LaunchPermission::Yolo)
             }
@@ -1085,7 +1197,10 @@ mod tests {
                 "first\n\tsecond",
             ] {
                 let args = harness.initial_prompt_arguments(text);
-                if !harness.supports_initial_prompt(false) {
+                if !harness.supports_initial_prompt(false)
+                    || harness.agent_kind().stream_kind() == crate::StreamKind::DirectAgent
+                {
+                    // Unsupported, or delivered as the first protocol turn: either way never argv.
                     assert!(args.is_err());
                     continue;
                 }
@@ -1097,6 +1212,7 @@ mod tests {
                     super::LaunchHarness::Antigravity => {
                         assert_eq!(args, [format!("--prompt-interactive={text}")])
                     }
+                    super::LaunchHarness::AntigravityAcp => unreachable!(),
                     super::LaunchHarness::Goose
                     | super::LaunchHarness::Pi
                     | super::LaunchHarness::Bash
@@ -1297,6 +1413,13 @@ mod tests {
                 Some(LaunchPermission::Guarded),
                 false,
             ),
+            (
+                AntigravityAcp,
+                true,
+                true,
+                Some(LaunchPermission::Guarded),
+                false,
+            ),
             (Bash, false, false, None, false),
             (Zsh, false, false, None, false),
             (Custom, true, true, Some(LaunchPermission::Yolo), true),
@@ -1338,6 +1461,7 @@ mod tests {
             | LaunchHarness::OpenCode
             | LaunchHarness::Grok
             | LaunchHarness::Antigravity
+            | LaunchHarness::AntigravityAcp
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
             | LaunchHarness::Custom => {}
@@ -1357,6 +1481,7 @@ mod tests {
             (LaunchHarness::OpenCode, &[Yolo][..]),
             (LaunchHarness::Grok, &[Guarded, Yolo, Custom][..]),
             (LaunchHarness::Antigravity, &[Guarded, Yolo, Custom][..]),
+            (LaunchHarness::AntigravityAcp, &[Guarded, Yolo][..]),
             (LaunchHarness::Bash, &[][..]),
             (LaunchHarness::Zsh, &[][..]),
             (LaunchHarness::Custom, &[Yolo][..]),
@@ -1673,5 +1798,55 @@ mod tests {
                 serde_json::json!(permission.wire_word())
             );
         }
+    }
+
+    /// Why this matters: `antigravity-acp` is the word `farhelm agent --agent` takes and the
+    /// word a stored launch records, and it is reserved against custom agent IDs because that
+    /// reservation tries this very deserializer (R-8TTK1). A drift to serde's default
+    /// `antigravity_acp` would break every documented command line and free the documented
+    /// word for a custom agent to claim.
+    ///
+    /// Specification: Antigravity (ACP) serializes as `antigravity-acp`, decodes from it, is
+    /// refused as a custom agent ID, and displays as `Antigravity (ACP)`.
+    #[test]
+    fn antigravity_acp_has_its_hyphenated_wire_word() {
+        assert_eq!(
+            serde_json::to_value(LaunchHarness::AntigravityAcp).unwrap(),
+            serde_json::json!("antigravity-acp")
+        );
+        assert_eq!(
+            serde_json::from_value::<LaunchHarness>(serde_json::json!("antigravity-acp")).unwrap(),
+            LaunchHarness::AntigravityAcp
+        );
+        assert!(crate::custom_agents::validate_id("antigravity-acp").is_err());
+        assert_eq!(
+            LaunchHarness::AntigravityAcp.display_name(),
+            "Antigravity (ACP)"
+        );
+    }
+
+    /// Why this matters: the experimental direct integration must offer exactly the models and
+    /// efforts of the agent it drives, without becoming a second owner of them; a second owner
+    /// would make a bare `--model gemini-4-neon` ambiguous (R-CYK8Y).
+    ///
+    /// Specification: only Antigravity (ACP) borrows another harness's catalog rows, and it
+    /// borrows Antigravity's; only it is experimental; and no command launch may declare it,
+    /// a shell, or anything else that is not an ordinary agent type.
+    #[test]
+    fn antigravity_acp_borrows_antigravity_models_and_is_experimental() {
+        for &harness in LaunchHarness::ALL {
+            let borrowed = harness == LaunchHarness::AntigravityAcp;
+            assert_eq!(harness.model_catalog() != harness, borrowed, "{harness:?}");
+            assert_eq!(harness.is_experimental(), borrowed, "{harness:?}");
+            assert_eq!(
+                harness.declarable_by_command(),
+                !(borrowed || harness.is_shell()),
+                "{harness:?}"
+            );
+        }
+        assert_eq!(
+            LaunchHarness::AntigravityAcp.model_catalog(),
+            LaunchHarness::Antigravity
+        );
     }
 }

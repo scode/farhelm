@@ -654,14 +654,14 @@ fn welcome_links_open_their_destinations_and_keep_the_users_place(cx: &mut TestA
     );
 }
 
-/// The marks introduce every built-in agent in the launcher's order. Names stay available to a screen reader, even
-/// when the row shows only pictures.
+/// The marks introduce every built-in agent in the launcher's order, leaving out shells and experimental agents
+/// (R-TSY1J). Names stay available to a screen reader, even when the row shows only pictures.
 #[gpui::test]
 fn welcome_marks_name_the_built_in_agents_in_launcher_order(cx: &mut TestAppContext) {
     let fleet = open_main(cx, vec![listing(&[], &[])]);
     let expected = crate::launcher::HARNESS_PICKER_ORDER
         .into_iter()
-        .filter(|agent| !agent.is_shell())
+        .filter(|agent| !agent.is_shell() && !agent.is_experimental())
         .map(|agent| agent.display_name())
         .collect::<Vec<_>>();
     let nodes = frame(fleet.cx);
@@ -679,6 +679,20 @@ fn welcome_marks_name_the_built_in_agents_in_launcher_order(cx: &mut TestAppCont
         node(&nodes, "welcome-pane-marks").and_then(|group| group.label.as_deref()),
         Some(format!("Works with {}", expected.join(", ")).as_str()),
     );
+    // The expectation above repeats the pane's own filter, so check the exclusion against the agent list directly: an
+    // experimental agent is in the launcher's order, and no mark names it.
+    let experimental = crate::launcher::HARNESS_PICKER_ORDER
+        .into_iter()
+        .filter(|agent| agent.is_experimental())
+        .map(|agent| agent.display_name())
+        .collect::<Vec<_>>();
+    assert!(
+        !experimental.is_empty(),
+        "the premise: the launcher offers an experimental agent"
+    );
+    for name in experimental {
+        assert!(!names.contains(&name), "{name} has a Welcome mark");
+    }
 }
 
 /// Removing the last session closes the focused terminal and transfers focus to Start a session. This lets someone

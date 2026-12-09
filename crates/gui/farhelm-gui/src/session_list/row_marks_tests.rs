@@ -275,11 +275,14 @@ fn an_unplaced_row_draws_no_host_mark_and_keeps_its_slot(cx: &mut TestAppContext
 
 /// R-Z3TQ4: the agent mark comes from the launch, never from parsing the command. Every agent type must have its own
 /// mark, the one named for it (a swapped arm would mark Pi as OMP). Each built-in `LaunchHarness` maps to the glyph
-/// whose token is the harness's own wire name with its underscore dropped (`open_code` is the `opencode` mark).
+/// whose token is the harness's own wire name with its underscore dropped (`open_code` is the `opencode` mark). An
+/// experimental direct-integration variant is the same vendor's agent and draws the mark of the harness whose models it
+/// offers (`LaunchHarness::model_catalog`; Antigravity (ACP) draws the Antigravity mark), its experimental status
+/// being shown in words rather than by a picture of its own.
 #[test]
 fn every_agent_type_draws_the_mark_named_for_it() {
     for harness in LaunchHarness::BUILT_INS {
-        let wire = serde_json::to_value(harness).unwrap();
+        let wire = serde_json::to_value(harness.model_catalog()).unwrap();
         assert_eq!(
             harness::glyph(*harness).token(),
             wire.as_str().unwrap().replace('_', ""),

@@ -657,16 +657,17 @@ while read -r ignored; do :; done
             "open_code",
             "grok",
             "antigravity",
+            "antigravity-acp",
             "bash",
             "zsh",
             "acme-code"
         ]
     );
-    assert!(agents[..12].iter().all(|agent| agent["kind"] == "built_in"));
+    assert!(agents[..13].iter().all(|agent| agent["kind"] == "built_in"));
     assert_eq!(agents[1]["supports_named_conversation"], true);
     assert_eq!(agents[1]["supports_initial_prompt"], true);
     assert_eq!(
-        agents[12],
+        agents[13],
         serde_json::json!({
             "id": "acme-code", "kind": "custom", "display_name": "Acme Code",
             "supports_named_conversation": true, "supports_initial_prompt": false,

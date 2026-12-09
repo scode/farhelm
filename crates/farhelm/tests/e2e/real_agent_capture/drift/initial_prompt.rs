@@ -349,7 +349,7 @@ async fn untracked_selector(
             .await
             .map(Some),
         Cursor | Claude | Codex | Antigravity | Goose | Grok | Muse | Pi | Omp | Bash | Zsh
-        | Custom => Ok(None),
+        | Custom | AntigravityAcp => Ok(None),
     }
 }
 
@@ -365,7 +365,7 @@ async fn seed_named_prompt(
     let selector = match env.harness {
         Cursor => cursor_chat_id(env.work, profile.binary, true).await?,
         Claude | Codex | Antigravity | Goose | Grok | Muse | Pi | Omp | OpenCode | Bash | Zsh
-        | Custom => {
+        | Custom | AntigravityAcp => {
             return Err(DriftError::CouldNotRun(
                 "fresh prompt passed, but this CLI did not expose a conversation selector for the test workspace".into(),
             ));
@@ -416,7 +416,7 @@ fn initial_prompt_covers_every_builtin_harness_that_accepts_it() {
     let expected: Vec<_> = LaunchHarness::BUILT_INS
         .iter()
         .copied()
-        .filter(|harness| harness.supports_initial_prompt(false))
+        .filter(|&harness| drifts_in_a_terminal(harness) && harness.supports_initial_prompt(false))
         .collect();
     assert_eq!(HARNESSES.len(), expected.len());
     for harness in expected {

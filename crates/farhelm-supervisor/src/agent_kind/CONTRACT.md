@@ -1,7 +1,7 @@
 +++
 summary = "Everything pure the supervisor knows per agent harness: the kind seam and integration snapshot, argv/hook/locator grammar, record verification, screen readers (activity, permission footers, workspace trust), reporter assets, Claude workspace-trust edits, persistent hook files."
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/service/capture","crates/farhelm-terminal-emulator","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/store","crates/farhelm-common","crates/farhelm-supervisor/src/hosts","crates/farhelm-supervisor/src/grid","crates/farhelm-supervisor/src/service","crates/terminal-host","crates/farhelm-proto/src/grid"]
-implements = ["agent-integration","session-status-row","launch-agent-options","sessions-restart","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","session-creation","notifications-notices","notifications-alerts","environments-credentials"]
+implements = ["agent-integration","session-status-row","launch-agent-options","sessions-restart","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","session-creation","notifications-notices","notifications-alerts","environments-credentials","direct-agents"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/asset-js-tests/mock-child-process.mjs"

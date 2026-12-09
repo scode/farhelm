@@ -256,7 +256,9 @@ fn resolve_with(
             .agent
             .or(inherited)
             .is_some_and(LaunchHarness::uses_custom_catalog)
-            && farhelm_proto::custom_agents::validate_id(id).is_ok()
+            // Shape, not reservation: this asks whether the ID names a registration, and a registration saved
+            // before its ID became a built-in word is still one. The CLI selector already gave built-ins priority.
+            && farhelm_proto::custom_agents::validate_id_shape(id).is_ok()
             && !placement.custom_agents.iter().any(|agent| agent.id == *id)
         {
             return Err(crate::custom_agents::unknown_agent(

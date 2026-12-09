@@ -219,6 +219,63 @@ fn wrong_agent_refusal_names_a_sole_owner_without_listing_multiple_owners() {
     }
 }
 
+/// An agent type that borrows another's catalog offers those rows as its own, while the rows keep naming their one
+/// owner (R-98DHP, R-CYK8Y). Specified: with Antigravity (ACP) chosen the list holds Antigravity's Gemini rows under
+/// Antigravity (ACP), and show-all adds the other agents' rows without repeating them; the family word and the exact
+/// id both resolve to that row for Antigravity (ACP); with no agent chosen the same family word still names
+/// Antigravity, the owner. Why this matters: a row under the owner would switch the agent type when picked, and a
+/// lookup against the chosen type itself would leave Antigravity (ACP) with no models at all.
+#[test]
+fn a_borrowed_catalog_is_offered_as_the_borrowers_own() {
+    let catalog = vec![
+        LaunchCatalogModel {
+            id: "gemini-4-neon".into(),
+            family: "neon".into(),
+            latest: true,
+            harness: LaunchHarness::Antigravity,
+            efforts: vec![],
+        },
+        LaunchCatalogModel {
+            id: "codex-fast".into(),
+            family: "codex-fast".into(),
+            latest: true,
+            harness: LaunchHarness::Codex,
+            efforts: vec![],
+        },
+    ];
+    let acp = Some(LaunchHarness::AntigravityAcp);
+    let neon = model("gemini-4-neon", LaunchHarness::AntigravityAcp);
+    assert_eq!(
+        model_options(&catalog, acp, "", false),
+        [
+            ModelOption::HarnessDefault,
+            neon.clone(),
+            ModelOption::ShowAll
+        ]
+    );
+    assert_eq!(
+        model_options(&catalog, acp, "", true),
+        [
+            ModelOption::HarnessDefault,
+            model("codex-fast", LaunchHarness::Codex),
+            neon.clone(),
+            ModelOption::ShowAll,
+        ],
+        "show-all lists each row once, the borrowed one under the chosen type"
+    );
+    for typed in ["neon", "gemini-4-neon"] {
+        assert_eq!(
+            model_enter_target(&[], None, typed, &catalog, acp),
+            ModelEnterTarget::Option(neon.clone()),
+            "{typed}"
+        );
+    }
+    assert_eq!(
+        model_enter_target(&[], None, "neon", &catalog, None),
+        ModelEnterTarget::Option(model("gemini-4-neon", LaunchHarness::Antigravity))
+    );
+}
+
 /// OpenCode accepts a bare Zen model name as well as its `opencode/` spelling, and some bare names are also another
 /// agent's catalog ids; comparing the typed text made Enter treat an OpenCode draft's bare name as that other agent's
 /// model. Why this matters: OpenCode's own model would be refused. Specified: under OpenCode the bare spelling is

@@ -774,7 +774,8 @@ fn model_rows_follow_the_chosen_agent() {
 
 /// Every agent type stays discoverable by search, and `harness:` alone lists
 /// them in the launcher's order. An agent type missing from search could only be chosen by hand (old
-/// `scoped_and_unscoped_search_offer_omp`).
+/// `scoped_and_unscoped_search_offer_omp`). Typing "antigravity" offers both the TUI agent and its ACP variant,
+/// TUI first, since the variant's name begins with the same word.
 #[test]
 fn every_agent_type_is_discoverable() {
     let draft = Draft::agent(None);
@@ -790,7 +791,10 @@ fn every_agent_type_is_discoverable() {
     assert_eq!(draft.rows("grok"), vec![Row::Harness(LaunchHarness::Grok)]);
     assert_eq!(
         draft.rows("antigravity"),
-        vec![Row::Harness(LaunchHarness::Antigravity)]
+        vec![
+            Row::Harness(LaunchHarness::Antigravity),
+            Row::Harness(LaunchHarness::AntigravityAcp),
+        ]
     );
     assert_eq!(
         draft.rows("harness:open"),

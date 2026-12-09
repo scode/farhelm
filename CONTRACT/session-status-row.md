@@ -113,8 +113,9 @@ part; each harness's own status reading is in its harness part.
 - R-B8AVG: A blocked session gets no banner and no extra hover text; the agent's own terminal says what it needs.
 - R-3N5WK: The blocked mark leaves the supervisor-reported status unchanged, so Restart, prompt delivery and other
   status rules are unaffected.
-- R-KAMR0: The blocked mark clears when the user switches to the session or acts in its terminal, or when the session
-  stops, restarts, ends, is replaced, deleted or unlisted (details in detail).
+- R-KAMR0: The blocked mark clears when the user switches to the session or acts in its terminal (a directly integrated
+  agent's prompt, answer or cancel included), or when the session stops, restarts, ends, is replaced, deleted or
+  unlisted (details in detail).
 - R-F8MVJ: Blocked marks survive helm restarts; a host keeps at most as many marks as its session listing can show.
 - R-ECBZT: A supervisor-detected waiting status is separate from the blocked mark and clears only when the supervisor
   sees the question go.
@@ -554,11 +555,16 @@ The mark clears:
   button held and wheel scrolling do not count;
 - when the session stops, restarts, ends, is replaced or deleted, or no longer appears in its host's complete listing.
 
+For a directly integrated agent, sending a prompt, answering a permission question or cancelling the turn counts as
+typing into its terminal; changing its mode or a setting such as its model does not.
+
 Why: focus reports, buttonless pointer motion and wheel scrolling can reach a window the user is not using.
 
 enforced_by: test:crates/farhelm-helm/src/attention.rs::a_switch_clears_the_mark_and_an_interaction_does_not,
 test:crates/farhelm-helm/src/attention.rs::only_the_users_own_terminal_input_counts_as_attention,
+test:crates/farhelm-helm/src/attention.rs::only_acting_on_the_agent_counts_as_direct_attention,
 test:crates/farhelm-helm/src/attention.rs::terminal_input_clears_the_mark,
+test:crates/farhelm-helm/src/terminal.rs::a_direct_agent_attachments_prompt_clears_the_blocked_mark,
 test:crates/farhelm-helm/src/attention.rs::a_refresh_clears_the_marks_of_ended_and_vanished_sessions_only,
 test:crates/gui/farhelm-gui/src/session_list/blocked_tests.rs::no_attention_from_an_inactive_window_or_an_automatic_choice,
 review

@@ -2253,7 +2253,9 @@ impl Launcher {
         );
         fields.extend(self.changed_marker(Changed::Yolo, palette));
         // The declared agent type (old `.launch-command-agent`): which agent the command runs, if any, so Farhelm can
-        // track and resume it. Restart with holds it, so there it is not drawn; the footer still names it.
+        // track and resume it. Restart with holds it, so there it is not drawn; the footer still names it. The list
+        // offers only types a command may declare (R-NTGC2): create refuses the others (R-YHNGN), so offering one would
+        // only lead to a refusal after Launch.
         if !self.draft.holds(Field::AgentType) {
             let (on_agent, on_agent_enter) = (weak.clone(), weak.clone());
             let collections = self.store.read(cx).collections();
@@ -2267,7 +2269,7 @@ impl Launcher {
             .chain(
                 LaunchHarness::BUILT_INS
                     .iter()
-                    .filter(|harness| !harness.is_shell())
+                    .filter(|harness| harness.declarable_by_command())
                     .map(|harness| {
                         let label = harness_label(*harness);
                         SelectOption::new(
@@ -2333,7 +2335,8 @@ impl Launcher {
                     agent_select
                         .on_choose(move |value, window, cx| {
                             let agent = LaunchHarness::ALL.iter().copied().find(|harness| {
-                                !harness.is_shell() && harness_label(*harness) == value.as_ref()
+                                harness.declarable_by_command()
+                                    && harness_label(*harness) == value.as_ref()
                             });
                             let _ = on_agent.update(cx, |launcher, cx| {
                                 if let Some(id) = value.strip_prefix("custom:") {

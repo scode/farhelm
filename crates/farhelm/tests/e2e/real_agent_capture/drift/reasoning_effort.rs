@@ -46,9 +46,8 @@ async fn execute(harness: LaunchHarness) -> DriftResult {
     let profile = profile(harness).expect("an effort case must have a drift profile");
     let needs_openrouter = match harness {
         Goose | Pi | Omp => true,
-        Claude | Codex | Antigravity | Muse | Cursor | OpenCode | Grok | Bash | Zsh | Custom => {
-            false
-        }
+        Claude | Codex | Antigravity | Muse | Cursor | OpenCode | Grok | Bash | Zsh | Custom
+        | AntigravityAcp => false,
     };
     if needs_openrouter && std::env::var_os("OPENROUTER_API_KEY").is_none_or(|key| key.is_empty()) {
         return Err(DriftError::CouldNotRun(
@@ -216,7 +215,7 @@ fn effort_evidence(harness: LaunchHarness) -> EffortEvidence {
             ready: |screen| screen.lines().any(|line| line.trim() == ">"),
         },
         Claude | Codex | Antigravity | Muse | Pi | Omp | Cursor | OpenCode | Grok | Bash | Zsh
-        | Custom => EffortEvidence::Displayed,
+        | Custom | AntigravityAcp => EffortEvidence::Displayed,
     }
 }
 
@@ -228,7 +227,7 @@ fn effort_cols(harness: LaunchHarness) -> u16 {
     match harness {
         Muse => 180,
         Claude | Codex | Antigravity | Goose | Pi | Omp | Cursor | OpenCode | Grok | Bash | Zsh
-        | Custom => COLS,
+        | Custom | AntigravityAcp => COLS,
     }
 }
 
@@ -239,7 +238,7 @@ fn model_fallback_notice(harness: LaunchHarness) -> Option<&'static str> {
     match harness {
         Claude => Some("switched to opus"),
         Codex | Antigravity | Muse | Goose | Pi | Omp | Cursor | OpenCode | Grok | Bash | Zsh
-        | Custom => None,
+        | Custom | AntigravityAcp => None,
     }
 }
 
@@ -335,7 +334,7 @@ fn displayed_effort(harness: LaunchHarness, model: &str, screen: &str) -> Option
                 // OMP's ANSI renderer can place a theme glyph before the level word.
                 .split_whitespace()
                 .last()?,
-            Goose | Cursor | OpenCode | Grok | Bash | Zsh | Custom => return None,
+            Goose | Cursor | OpenCode | Grok | Bash | Zsh | Custom | AntigravityAcp => return None,
         };
         LaunchEffort::ALL
             .into_iter()
@@ -359,6 +358,10 @@ drift_cases! {
 fn effort_cases_cover_every_builtin_with_catalog_efforts() {
     let catalog = farhelm_helm::launcher_catalog();
     for &harness in LaunchHarness::BUILT_INS {
+        if !drifts_in_a_terminal(harness) {
+            assert!(!HARNESSES.contains(&harness), "{harness:?}");
+            continue;
+        }
         assert_eq!(
             HARNESSES.iter().filter(|&&case| case == harness).count(),
             usize::from(harness.offers_effort())

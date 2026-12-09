@@ -831,6 +831,80 @@ async fn attaching_a_terminal_tab_is_a_not_found_that_names_the_tab() {
     wait_for(&mut holder_rx, &mut holder_seen, "survived-the-tab", 15).await;
 }
 
+/// Spec: an `Attach` asking for a direct agent stream, sent to a session
+/// whose terminal another client holds, is answered `InvalidRequest` with
+/// the supervisor's "cannot run directly integrated agents yet" message, and
+/// the holder keeps its attachment: no detach notice, and its typing is
+/// still echoed back on its own channel.
+///
+/// Why: the protocol lets a helm ask for a direct agent stream before this
+/// supervisor can serve one. Answering it with the grid, or taking the
+/// terminal over first and refusing afterwards, would hand bytes to a reader
+/// that cannot decode them or detach whoever was watching the session. The
+/// raw peer is needed because `SupervisorClient` only ever asks for a grid.
+#[farhelm_testtrace::test]
+async fn a_direct_agent_attach_is_refused_without_detaching_the_holder() {
+    let h = harness().await;
+    let (session, _work) = basic_session(&h).await;
+    let (holder_chan, holder_rx_replay, mut holder_rx) = h
+        .client
+        .attach_terminal_live(
+            &session.id,
+            80,
+            24,
+            TerminalSelector::Agent,
+            "holding-lease",
+        )
+        .await
+        .expect("attach the agent terminal");
+    let mut holder_seen = holder_rx_replay;
+    wait_for(&mut holder_rx, &mut holder_seen, "FAKE-AGENT READY", 20).await;
+
+    let mut peer = RawPeer::connect(&h.sup).await;
+    peer.control(&ControlMsg::Attach {
+        req_id: 1,
+        session_id: session.id.clone(),
+        channel: 7,
+        cols: 80,
+        rows: 24,
+        terminal: TerminalSelector::Agent,
+        lease: "direct-agent-lease".to_string(),
+        if_unowned: false,
+        stream: farhelm_proto::StreamKind::DirectAgent,
+    })
+    .await;
+    let reply = peer.next_control(15).await;
+    let ControlMsg::Error {
+        req_id: 1,
+        kind: ErrorKind::InvalidRequest,
+        message,
+        ..
+    } = reply
+    else {
+        panic!("a direct agent attach must be refused as a bad request: {reply:?}");
+    };
+    assert!(
+        message.contains("cannot run directly integrated agents yet"),
+        "{message}"
+    );
+
+    let detached = drain_for(&mut holder_rx, &mut holder_seen, Duration::from_secs(1)).await;
+    assert_eq!(
+        detached, None,
+        "a refused direct agent attach detached the session's live attachment"
+    );
+    h.client
+        .send_keys(holder_chan, b"survived-the-direct-attach\r".to_vec())
+        .await;
+    wait_for(
+        &mut holder_rx,
+        &mut holder_seen,
+        "survived-the-direct-attach",
+        15,
+    )
+    .await;
+}
+
 /// A zero in either dimension is a request error before terminal takeover.
 /// The incumbent must still be able to type and keep its existing geometry.
 #[farhelm_testtrace::test]
@@ -916,6 +990,7 @@ async fn attachment_channels_must_be_nonzero_and_unique() {
             terminal: TerminalSelector::default(),
             lease: String::new(),
             if_unowned: false,
+            stream: farhelm_proto::StreamKind::Grid,
         })
         .await
         .unwrap();
@@ -938,6 +1013,7 @@ async fn attachment_channels_must_be_nonzero_and_unique() {
             terminal: TerminalSelector::default(),
             lease: String::new(),
             if_unowned: false,
+            stream: farhelm_proto::StreamKind::Grid,
         })
         .await
         .unwrap();
@@ -946,6 +1022,7 @@ async fn attachment_channels_must_be_nonzero_and_unique() {
         ControlMsg::Attached {
             req_id: 2,
             channel: 7,
+            ..
         }
     ));
 
@@ -959,6 +1036,7 @@ async fn attachment_channels_must_be_nonzero_and_unique() {
             terminal: TerminalSelector::default(),
             lease: String::new(),
             if_unowned: false,
+            stream: farhelm_proto::StreamKind::Grid,
         })
         .await
         .unwrap();
@@ -1067,6 +1145,7 @@ async fn a_peer_one_protocol_version_behind_is_refused_before_it_can_attach() {
             terminal: TerminalSelector::Agent,
             lease: "lease-from-an-old-peer".to_string(),
             if_unowned: true,
+            stream: farhelm_proto::StreamKind::Grid,
         })
         .await;
     let outcome = tokio::time::timeout(std::time::Duration::from_secs(10), async {

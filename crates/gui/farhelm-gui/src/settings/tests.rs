@@ -836,6 +836,85 @@ fn the_close_question_names_each_custom_agent_draft_and_stays_put(cx: &mut TestA
     assert_eq!(sent(&mut helm), []);
 }
 
+/// Why: `antigravity-acp` was a valid custom agent ID until it became a built-in agent type's word, and later built-in
+/// types reserve theirs the same way. The editor once checked every Save against the reservation, so such a
+/// registration could not be edited at all, while the helm accepts the edit (R-7K330).
+///
+/// Specified: an edit of a registration stored under a now-reserved ID sends its PUT; once the helm has deleted that
+/// registration, Register again (a create) is refused in the editor with the helm's reservation reason and sends
+/// nothing.
+#[gpui::test]
+fn a_registration_whose_id_became_a_built_in_word_saves_edits_but_is_not_registered_again(
+    cx: &mut TestAppContext,
+) {
+    let collection = Collection::CustomAgents;
+    let (mut helm, cx, _gear) = open_rail_with(
+        cx,
+        &Preferences::default(),
+        vec![CollectionState {
+            collection,
+            meta: meta(&[]),
+            entries: vec![],
+        }],
+    );
+    open_settings(cx);
+    helm.push(CollectionChanges {
+        collection,
+        meta: meta(&["antigravity-acp"]),
+        upsert: vec![KeyedEntry {
+            key: "antigravity-acp".into(),
+            value: json!({
+                "id": "antigravity-acp",
+                "display_name": "My ACP wrapper",
+                "command": "~/bin/acp-wrapper",
+                "supports_resumption": false,
+                "supports_reporting": false,
+            }),
+        }],
+        remove: vec![],
+    });
+    settle(cx);
+    click_nav(cx, "settings-section-custom-antigravity-acp");
+    assert_eq!(
+        heading(cx).as_deref(),
+        Some("My ACP wrapper"),
+        "the premise"
+    );
+    fill(cx, "custom-agent-command", "~/bin/acp-wrapper-v2");
+    click(cx, "custom-agent-save");
+    let (update, edited) =
+        one_command(&mut helm, Method::Put, "/api/custom-agents/antigravity-acp");
+    assert_eq!(edited["command"], "~/bin/acp-wrapper-v2");
+
+    // Deleted elsewhere before the reply: the draft stays, and its Save now registers the ID again.
+    helm.push(CollectionChanges {
+        collection,
+        meta: meta(&[]),
+        upsert: vec![],
+        remove: vec!["antigravity-acp".into()],
+    });
+    settle(cx);
+    helm.reply(
+        update,
+        404,
+        Some(json!({"error": "Custom agent is no longer registered"})),
+    );
+    settle(cx);
+    click_section(cx, Section::AddCustomAgent);
+    click_nav(cx, "settings-section-custom-antigravity-acp");
+    assert_eq!(
+        label(cx, "custom-agent-save").as_deref(),
+        Some("Register again"),
+        "the premise: the next Save is a create"
+    );
+    click(cx, "custom-agent-save");
+    assert_eq!(
+        label(cx, "custom-agent-error").as_deref(),
+        Some("this ID is reserved by Farhelm")
+    );
+    assert_eq!(sent(&mut helm), []);
+}
+
 /// R-G9KB0 and R-2JC9M: a control acts only on what it showed. The footer's Save sits in the same place on
 /// every page, so a pointer press started on one page's Save and released after the page changed would otherwise land
 /// on the next page's Save and send drafts the person never chose to save. Specified: with drafts on Checkouts and
@@ -943,6 +1022,7 @@ fn the_dialog_lists_only_the_sections_this_build_has(cx: &mut TestAppContext) {
             ("OpenCode".to_string(), Some(Toggled::False)),
             ("Grok".to_string(), Some(Toggled::False)),
             ("Antigravity".to_string(), Some(Toggled::False)),
+            ("Antigravity (ACP)".to_string(), Some(Toggled::False)),
             ("Custom agents".to_string(), None),
             ("+ Add custom agent".to_string(), Some(Toggled::False)),
         ]
@@ -990,6 +1070,7 @@ fn app_is_listed_under_general_while_the_desktop_updater_runs(cx: &mut TestAppCo
             "OpenCode",
             "Grok",
             "Antigravity",
+            "Antigravity (ACP)",
             "+ Add custom agent",
         ]
     );

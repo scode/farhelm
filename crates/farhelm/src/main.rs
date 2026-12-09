@@ -3938,6 +3938,45 @@ mod tests {
         );
     }
 
+    /// Why: the experimental Antigravity (ACP) agent type is reached from the command line only by its hyphenated
+    /// word (R-RH61W); if the word fell through to the custom-agent branch, a create would ask the helm for a
+    /// registration that cannot exist. Specified: `--agent antigravity-acp` on create becomes the Antigravity (ACP)
+    /// agent edit with no custom ID, alongside `--prompt` and `--conversation`, and the refusal for an unknown agent
+    /// names `antigravity-acp` among the built-in types.
+    #[farhelm_testtrace::test]
+    fn antigravity_acp_is_a_built_in_agent_word() {
+        let cli = Cli::try_parse_from([
+            "farhelm",
+            "agent",
+            "create",
+            "--host",
+            "h",
+            "--cwd",
+            "/w",
+            "--agent",
+            "antigravity-acp",
+            "--prompt",
+            "hello",
+            "--conversation",
+            "c-1",
+        ])
+        .expect("antigravity-acp parses as a built-in agent type");
+        let Cmd::Agent { command } = cli.command else {
+            panic!("an agent command");
+        };
+        let Some(farhelm_proto::AgentVerb::Create { edits, .. }) = command.verb() else {
+            panic!("a create verb");
+        };
+        assert_eq!(
+            edits.agent,
+            Some(farhelm_proto::LaunchHarness::AntigravityAcp)
+        );
+        assert_eq!(edits.custom_agent, None);
+
+        let refusal = parse_agent_type("Not An ID").expect_err("a display name is not an ID");
+        assert!(refusal.contains("antigravity-acp"), "{refusal}");
+    }
+
     /// The agent ID and effort compose with templates, while the start selector travels only on Create.
     #[farhelm_testtrace::test]
     fn custom_create_keeps_the_named_start_outside_template_edits() {

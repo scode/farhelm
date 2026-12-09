@@ -20,9 +20,9 @@ conversations are captured and resumed is the sessions-restart part.
 - R-H041Z: The generic reader reports running on changing text and idle after consecutive unchanged samples, and never
   reports waiting.
 - R-9PXZ6: Claude Code, Codex and Muse have dedicated readers of busy, at-rest and verified-dialog screens; Antigravity
-  recognizes only workspace trust (details in detail).
-- R-FN3KM: OMP and Grok use generic activity only; their and Antigravity's approval prompts show running/idle, never
-  waiting, by settled decision.
+  (TUI) recognizes only workspace trust (details in detail).
+- R-FN3KM: OMP and Grok use generic activity only; their and Antigravity (TUI)'s approval prompts show running/idle,
+  never waiting, by settled decision.
 - R-GK71Z: A status reader never creates lifecycle state.
 - R-4MQ7F: Wrong status must be cosmetic only: status detection never gates or delays the user's interaction with the
   terminal (one narrow exception: R-6Z7RJ).
@@ -48,20 +48,20 @@ conversations are captured and resumed is the sessions-restart part.
 **Vendor configuration and hook setup**
 
 - R-VPWKV: Farhelm-supplied integration must not make vendor configuration a condition of launching an agent.
-- R-KPPX6: Grok and Antigravity hook setup is a helm-wide per-agent opt-in, off by default; when on, the supervisor
-  installs or updates hooks before each start.
+- R-KPPX6: Grok and Antigravity (TUI) hook setup is a helm-wide per-agent opt-in, off by default; when on, the
+  supervisor installs or updates hooks before each start.
 - R-VH2PB: Installed hooks persist and run outside Farhelm, only answering the agent; turning setup off leaves them and
   names the path; both agents launch without them.
-- R-XCQ5R: Explicitly selecting Grok or Antigravity offers Set up and launch, Launch without, Don't ask again, once
-  settings confirm setup off and the offer on.
+- R-XCQ5R: Explicitly selecting Grok or Antigravity (TUI) offers Set up and launch, Launch without, Don't ask again,
+  once settings confirm setup off and the offer on.
 - R-MDAXG: Set up and launch saves the setting before launching; Launch without writes no setting and keeps the offer
   for the next launcher.
 - R-5BEXS: Both launch answers carry the displayed destination and stop/replace permission; an unavailable draft or
   changed destination needs a fresh press.
 - R-3D40R: Don't ask again saves the agent's shared dismissal and leaves the draft open.
 - R-0WHNW: The launcher explains the lasting change setup makes to the agent's configuration.
-- R-SF10P: A live Grok or Antigravity session whose launch did not request setup shows a nonmodal, focus-free hint above
-  the terminal while Restart awaits a conversation.
+- R-SF10P: A live Grok or Antigravity (TUI) session whose launch did not request setup shows a nonmodal, focus-free hint
+  above the terminal while Restart awaits a conversation.
 - R-DWXAQ: The hint opens Settings at the setup switch, saves the shared dismissal with Don't show again, or hides once
   with ×; Settings can restore both.
 - R-RNA6K: An accepted conversation ends the hint when Restart can resume it.
@@ -80,14 +80,15 @@ conversations are captured and resumed is the sessions-restart part.
 **The instructions pointer**
 
 - R-ANJE2: On a hooked launch the hook prints exactly one line for the agent (plus the blocked-agent instruction when
-  enabled) pointing at `farhelm agent`; nothing reaches the user's terminal or disk (exceptions: R-035YF, R-B7TTN).
+  enabled) pointing at `farhelm agent`, and a directly integrated agent gets the same in its system prompt; nothing
+  reaches the user's terminal or disk (exceptions: R-035YF, R-B7TTN).
 - R-035YF: The instructions pointer is on by default; `FARHELM_AGENT_INSTRUCTIONS=off` in the supervisor's environment
   removes it without affecting identity capture.
-- R-V10HW: A launch with no hook has no instructions pointer.
+- R-V10HW: A launch with no hook and no directly integrated system prompt has no instructions pointer.
 - R-ZJ8DX: The full agent instructions are printed only when `farhelm agent instructions` runs; a session that never
   mentions farhelm pays only the pointer line (and blocked instruction).
-- R-B7TTN: Farhelm's Grok and Antigravity hooks omit `--announce` and carry no instructions pointer, because they also
-  run outside Farhelm.
+- R-B7TTN: Farhelm's Grok and Antigravity (TUI) hooks omit `--announce` and carry no instructions pointer, because they
+  also run outside Farhelm.
 
 **The blocked-agent instruction**
 
@@ -96,7 +97,7 @@ conversations are captured and resumed is the sessions-restart part.
 - R-B8NGY: Settings saved before the ask-when-blocked switch existed keep asking exactly when they did: while ntfy
   alerts and their blocked switch were both on.
 - R-WZ1M0: While Ask agents to notify when blocked is on, sessions started or restarted afterwards get the blocked-agent
-  instruction after the pointer (Claude, Codex, Muse, Goose, Pi, OMP).
+  instruction after the pointer (Claude, Codex, Muse, Goose, Pi, OMP, Antigravity (ACP)).
 - R-MS2CB: The blocked-agent instruction asks an agent about to stop unfinished because it is blocked to run
   `farhelm agent notify` first instead of stopping silently; it is not a request to try harder.
 - R-ZVSZZ: "What counts as blocked" uses Farhelm's wording or the user's own; the stored choice is "Farhelm's" or
@@ -120,7 +121,8 @@ enforced_by: review
 
 ### R-H041Z: The generic reader
 
-Every agent without a dedicated reader uses it.
+Every raw-TUI agent without a dedicated reader uses it, counting changes alone. A directly integrated agent has no
+screen to read: it reports its activity over its protocol (part `direct-agents`).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::kinds_without_a_dedicated_reader_use_change_counting_alone,
@@ -133,7 +135,7 @@ The dedicated readers of Claude Code, Codex and Muse recognize what those agents
 input prompt at rest, and verified question dialogs, of which Muse's reader knows only workspace trust) and answer from
 that, so an idle agent's own redraws read idle. A screen they recognize as carrying no state (a menu the user opened)
 leaves the previous status in place, and a screen they do not recognize at all falls back to the generic reader
-(R-H041Z). Antigravity recognizes the workspace trust question and uses generic activity for other screens.
+(R-H041Z). Antigravity (TUI) recognizes the workspace trust question and uses generic activity for other screens.
 
 enforced_by: test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::claude_working_line_is_recognized_by_shape,
 test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::codex_composer_is_recognized_by_layout_not_content,
@@ -145,7 +147,8 @@ test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::antigravity_read
 
 This is a settled scope decision, not a reader waiting to be written.
 
-Accepted gap: the approval prompts of OMP, Grok and Antigravity never read as waiting.
+Accepted gap: the approval prompts of OMP, Grok and Antigravity (TUI) never read as waiting. Antigravity (ACP) asks for
+approval over its protocol, which reads as waiting exactly (R-E7RV8).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/agent_kind/screen_reader.rs::kinds_without_a_dedicated_reader_use_change_counting_alone,
@@ -230,7 +233,8 @@ review
 
 ### R-KPPX6: Opt-in hook setup for Grok and Antigravity
 
-Both agents can capture conversations through hooks in their own configuration. Each has its opt-in on its page under
+Both agents (Antigravity's TUI, not Antigravity (ACP), which reports its conversation over its protocol and needs no
+setup) can capture conversations through hooks in their own configuration. Each has its opt-in on its page under
 Settings → Agents. When it is on, the supervisor installs or updates Farhelm's hook files before each start of that
 agent on any host or in any Farhelm environment.
 
@@ -340,10 +344,12 @@ enforced_by: review
 This is Farhelm's own exception to R-EM332, deliberate rather than tolerated. On a launch that gets the hook, the hook
 prints exactly one line for the agent to read: that `$farhelm <request>` in the user's message means "use the
 `farhelm agent` CLI", and that `farhelm agent instructions` explains the rest. While agents are asked to notify when
-blocked, the blocked-agent instruction follows it (R-WZ1M0).
+blocked, the blocked-agent instruction follows it (R-WZ1M0). A directly integrated agent has no hook: the supervisor
+appends the same line, and the instruction when enabled, to the agent's system prompt over its protocol (part
+`direct-agents`), and `FARHELM_AGENT_INSTRUCTIONS=off` withholds both there too.
 
-Exceptions: `FARHELM_AGENT_INSTRUCTIONS=off` removes the line (R-035YF), and Farhelm's Grok and Antigravity hooks carry
-no pointer (R-B7TTN).
+Exceptions: `FARHELM_AGENT_INSTRUCTIONS=off` removes the line (R-035YF), and Farhelm's Grok and Antigravity (TUI) hooks
+carry no pointer (R-B7TTN).
 
 enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::an_announcing_hook_prints_exactly_the_pointer_line,
 test:crates/farhelm/src/hook.rs::announce_writes_one_line_and_nothing_else,
@@ -359,7 +365,7 @@ test:crates/farhelm-supervisor/src/agent_kind/mod.rs::agent_instructions_announc
 
 ### R-V10HW: No hook, no pointer
 
-There is nothing to print it.
+There is nothing to print it. A directly integrated agent's system prompt counts as delivery (R-ANJE2).
 
 enforced_by: review
 
@@ -378,7 +384,8 @@ enforced_by: test:crates/farhelm/src/hook.rs::antigravity_hook_response_ignores_
 The switch decides whether the agents Farhelm starts are asked to run `farhelm agent notify` instead of stopping
 silently (R-WZ1M0), and names those agents. While the **What counts as blocked** field is empty, Farhelm's own wording
 is shown read-only under it; **Reset to default** appears once the user has typed their own. It works with or without
-ntfy: a blocked session shows as waiting in the session list either way.
+ntfy: a blocked session shows as waiting in the session list either way. The named agents include Antigravity (ACP),
+whose instruction rides its system prompt (R-ANJE2).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/tests.rs::the_blocked_criteria_field_shows_the_default_and_resets_to_it,
@@ -393,8 +400,9 @@ test:crates/gui/farhelm-gui/src/settings/tests.rs::asking_agents_when_blocked_up
 ### R-WZ1M0: Who gets the blocked-agent instruction
 
 Beyond R-0QJFB (the switch, under Settings → Notifications → Blocked agents, with or without ntfy): the instruction is
-delivered after the pointer wherever the pointer is delivered, to Claude, Codex, Muse, Goose, Pi and OMP. The switch
-names these agents from the same list the supervisor's delivery is tested against.
+delivered after the pointer wherever the pointer is delivered, to Claude, Codex, Muse, Goose, Pi, OMP and Antigravity
+(ACP), which receives both in its system prompt. The switch names these agents from the same list the supervisor's
+delivery is tested against.
 
 enforced_by:
 test:crates/farhelm/tests/e2e/hook_identity.rs::extra_instructions_reach_the_injected_claude_start_hook_and_print_after_the_pointer,

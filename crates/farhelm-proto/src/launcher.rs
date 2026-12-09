@@ -44,6 +44,14 @@ pub struct LaunchCatalogModel {
 }
 
 impl LaunchCatalogModel {
+    /// Whether agent type `harness` offers this row: its own rows, or those of the type whose catalog it borrows
+    /// ([`LaunchHarness::model_catalog`], Antigravity (ACP) offering Antigravity's). The row's `harness` stays its one
+    /// owner either way (R-CYK8Y), so this is the question to ask wherever a chosen agent type meets a catalog row;
+    /// comparing `harness` directly would leave a borrowing type with no models.
+    pub fn offered_by(&self, harness: LaunchHarness) -> bool {
+        self.harness == harness.model_catalog()
+    }
+
     /// A family word selects only the current catalog row, even when the same family has older selectable IDs.
     pub fn matches_family_word(&self, query: &str) -> bool {
         self.latest && !self.family.is_empty() && self.family.eq_ignore_ascii_case(query)
@@ -94,16 +102,18 @@ pub const EFFORT_ORDER: &[LaunchEffort] = &[
 
 /// The efforts an agent type offers for `model`: that model's own list when
 /// the catalog knows it, otherwise every effort some catalog model of that
-/// agent type offers.
+/// agent type offers. An agent type that borrows another's catalog rows
+/// ([`LaunchHarness::model_catalog`]) reads that type's rows.
 pub fn compatible_efforts(
     harness: LaunchHarness,
     model: Option<&str>,
     catalog: &[LaunchCatalogModel],
 ) -> Vec<LaunchEffort> {
+    let rows = harness.model_catalog();
     if let Some(model) = model.map(|model| harness.catalog_model_id(model))
         && let Some(entry) = catalog
             .iter()
-            .find(|entry| entry.harness == harness && entry.id == model)
+            .find(|entry| entry.harness == rows && entry.id == model)
     {
         return entry.efforts.clone();
     }
@@ -114,7 +124,7 @@ pub fn compatible_efforts(
         .filter(|effort| {
             catalog
                 .iter()
-                .any(|entry| entry.harness == harness && entry.efforts.contains(effort))
+                .any(|entry| entry.harness == rows && entry.efforts.contains(effort))
         })
         .collect()
 }
@@ -195,16 +205,24 @@ pub fn reconcile_harness_selection(
     // spelling the chosen harness could already use as a custom ID. A caller
     // bringing a custom model from history names its new owner explicitly,
     // so the previous selection cannot claim the incoming spelling.
+    //
+    // Catalog rows name the agent type that owns them; an agent type that
+    // borrows another's rows (`LaunchHarness::model_catalog`, Antigravity
+    // (ACP) reading Antigravity's) is matched through that owner, so moving
+    // between the two keeps the model. The same holds for a custom model id:
+    // one typed on either of the pair is a model of the same CLI, so it moves
+    // with the switch and the destination becomes its owner (R-TZYXB).
+    let rows = harness.model_catalog();
+    let source_rows = source.model_catalog();
     let known_owners = selection.model.as_ref().map(|model| {
         let in_destination = harness.catalog_model_id(model);
         let in_source = source.catalog_model_id(model);
         catalog
             .iter()
             .filter(|candidate| {
-                (candidate.id == in_destination
-                    && (candidate.latest || candidate.harness == harness))
+                (candidate.id == in_destination && (candidate.latest || candidate.harness == rows))
                     || (model_owner != Some(harness)
-                        && candidate.harness == source
+                        && candidate.harness == source_rows
                         && candidate.id == in_source)
             })
             .map(|candidate| candidate.harness)
@@ -212,11 +230,11 @@ pub fn reconcile_harness_selection(
     });
     let known_is_owned = known_owners
         .as_ref()
-        .is_some_and(|owners| owners.contains(&harness));
+        .is_some_and(|owners| owners.contains(&rows));
     let owner = known_is_owned.then_some(harness).or(model_owner);
     let retained_owner = known_is_owned
         .then_some(harness)
-        .or((model_owner == Some(harness)).then_some(harness));
+        .or((model_owner.map(LaunchHarness::model_catalog) == Some(rows)).then_some(harness));
     if (known_owners
         .as_ref()
         .is_some_and(|owners| !owners.is_empty())
@@ -583,7 +601,9 @@ pub fn check_template_shape(template: &LaunchTemplate) -> Result<(), String> {
         check_initial_prompt(prompt)?;
     }
     if let Some(Some(id)) = &template.fields.custom_agent {
-        crate::custom_agents::validate_id(id).map_err(str::to_owned)?;
+        // Shape only: the template names the custom type separately, so the ID cannot be read as a built-in,
+        // and a template saved before a release reserved its ID must still load (`custom_agents::validate_id`).
+        crate::custom_agents::validate_id_shape(id).map_err(str::to_owned)?;
         if template
             .fields
             .agent
@@ -916,6 +936,18 @@ pub fn apply_template(
                     "Bash and Zsh are shell session types. Choose one on the Agent tab.".into(),
                 ));
             }
+            // The same refusal `CommandLaunch::validate` makes at create,
+            // made here so a template cannot leave the Command tab declaring
+            // an agent type no command launch may declare.
+            LauncherKind::Command if !agent.declarable_by_command() => {
+                return Err(refuse(
+                    "agent type",
+                    format!(
+                        "{} runs only as an agent launch. Choose it on the Agent tab.",
+                        agent.display_name()
+                    ),
+                ));
+            }
             LauncherKind::Command => {
                 next.command_agent = Some(agent);
                 if !agent.uses_custom_catalog() {
@@ -936,7 +968,8 @@ pub fn apply_template(
                     "select the custom agent type first".into(),
                 ));
             }
-            crate::custom_agents::validate_id(id)
+            // Shape only, as in `check_template_shape`: the harness is already the custom type.
+            crate::custom_agents::validate_id_shape(id)
                 .map_err(|reason| refuse("custom agent", reason.into()))?;
         }
         // Each registration defines its own model and effort strings, even though they share one harness.
@@ -1018,16 +1051,17 @@ pub fn apply_template(
                     if !harness.offers_model() {
                         return Err(refuse("model", format!("is not offered by {label}")));
                     }
-                    // Compared in this agent type's own spelling only, as the
-                    // launcher and the helm compare it: a bare OpenCode name
-                    // another type also lists is OpenCode's
-                    // (`LaunchHarness::catalog_model_id`).
+                    // Compared in the spelling of the catalog this agent type
+                    // offers (its own, or its lender's for a borrower such as
+                    // Antigravity (ACP)), as the launcher and the helm compare
+                    // it: a bare OpenCode name another type also lists is
+                    // OpenCode's (`LaunchHarness::catalog_model_id`).
                     let spelled = harness.catalog_model_id(model);
                     let mut known = context.catalog.iter().filter(|entry| entry.id == spelled);
                     if harness.uses_custom_catalog() {
                         crate::custom_agents::validate_model_or_effort(model)
                             .map_err(|reason| refuse("model", reason.into()))?;
-                    } else if !known.clone().any(|entry| entry.harness == harness)
+                    } else if !known.clone().any(|entry| entry.offered_by(harness))
                         && known.any(|entry| entry.latest)
                     {
                         return Err(refuse(
@@ -2858,6 +2892,137 @@ mod tests {
         )
         .unwrap();
         assert_eq!(applied.command, "echo 'first\nsecond'");
+    }
+
+    /// Why: Antigravity (ACP) offers exactly Antigravity's models and efforts without becoming a second owner of
+    /// them (R-TZYXB, R-CYK8Y). If its rows were checked against its own name, every Antigravity model would read as
+    /// another agent's and be cleared when switching between the two; if it owned rows, a bare Gemini model would
+    /// stop picking Antigravity. Specified: switching from Antigravity to Antigravity (ACP) keeps the model and its
+    /// effort, Antigravity (ACP) offers that model's efforts, and a model-only template with no agent chosen still
+    /// picks Antigravity.
+    #[test]
+    fn a_direct_variant_shares_its_drivers_models_without_owning_them() {
+        let catalog = vec![LaunchCatalogModel {
+            id: "gemini-4-neon".into(),
+            family: "neon".into(),
+            latest: true,
+            harness: LaunchHarness::Antigravity,
+            efforts: vec![LaunchEffort::Low, LaunchEffort::High],
+        }];
+        assert_eq!(
+            compatible_efforts(
+                LaunchHarness::AntigravityAcp,
+                Some("gemini-4-neon"),
+                &catalog
+            ),
+            vec![LaunchEffort::Low, LaunchEffort::High]
+        );
+        let tui = LaunchSelection {
+            harness: LaunchHarness::Antigravity,
+            model: Some("gemini-4-neon".into()),
+            effort: Some(LaunchEffort::High.into()),
+            permissions: None,
+            permission_flags: None,
+            wrapper_prefix: None,
+            container: None,
+            custom_agent: None,
+            workspace_trust: None,
+        };
+        let (acp, owner) = reconcile_harness_selection(
+            tui,
+            Some(LaunchHarness::Antigravity),
+            LaunchHarness::AntigravityAcp,
+            &catalog,
+        );
+        assert_eq!(acp.harness, LaunchHarness::AntigravityAcp);
+        assert_eq!(acp.model.as_deref(), Some("gemini-4-neon"));
+        assert_eq!(acp.effort, Some(LaunchEffort::High.into()));
+        assert_eq!(owner, Some(LaunchHarness::AntigravityAcp));
+
+        let ctx = context(&catalog, &[], false);
+        let neon = template(
+            "neon",
+            TemplateFields {
+                model: Some(Some("gemini-4-neon".into())),
+                ..TemplateFields::default()
+            },
+        );
+        let applied = apply_template(&LauncherState::default(), &neon, &ctx).unwrap();
+        assert_eq!(applied.harness, Some(LaunchHarness::Antigravity));
+    }
+
+    /// Why: R-TZYXB says a model survives a switch between an agent type that borrows a catalog and its lender
+    /// (Antigravity's two agent types), and a custom model id is as much the CLI's model as a catalog one; clearing it
+    /// on the switch would silently drop a model the user typed. Specified: a custom id typed on Antigravity (TUI)
+    /// survives the switch to Antigravity (ACP) and back, owned by whichever type holds it, while the same id typed on
+    /// an unrelated agent type is still cleared when moving to Antigravity (ACP).
+    #[test]
+    fn a_custom_model_survives_switching_between_a_direct_variant_and_its_driver() {
+        let catalog = vec![LaunchCatalogModel {
+            id: "gemini-4-neon".into(),
+            family: "neon".into(),
+            latest: true,
+            harness: LaunchHarness::Antigravity,
+            efforts: vec![LaunchEffort::Low, LaunchEffort::High],
+        }];
+        let selection = |harness| LaunchSelection {
+            harness,
+            model: Some("gemini-preview-x".into()),
+            effort: None,
+            permissions: None,
+            permission_flags: None,
+            wrapper_prefix: None,
+            container: None,
+            custom_agent: None,
+            workspace_trust: None,
+        };
+        assert!(
+            !catalog.iter().any(|row| row.id == "gemini-preview-x"),
+            "the premise: the model is a custom id"
+        );
+        let (acp, owner) = reconcile_harness_selection(
+            selection(LaunchHarness::Antigravity),
+            Some(LaunchHarness::Antigravity),
+            LaunchHarness::AntigravityAcp,
+            &catalog,
+        );
+        assert_eq!(acp.model.as_deref(), Some("gemini-preview-x"));
+        assert_eq!(owner, Some(LaunchHarness::AntigravityAcp));
+        let (tui, owner) =
+            reconcile_harness_selection(acp, owner, LaunchHarness::Antigravity, &catalog);
+        assert_eq!(tui.harness, LaunchHarness::Antigravity);
+        assert_eq!(tui.model.as_deref(), Some("gemini-preview-x"));
+        assert_eq!(owner, Some(LaunchHarness::Antigravity));
+
+        let (foreign, owner) = reconcile_harness_selection(
+            selection(LaunchHarness::Codex),
+            Some(LaunchHarness::Codex),
+            LaunchHarness::AntigravityAcp,
+            &catalog,
+        );
+        assert_eq!(foreign.model, None);
+        assert_eq!(owner, None);
+    }
+
+    /// Why: a command launch cannot declare a directly integrated agent (Farhelm would have to speak the agent's
+    /// protocol to whatever the user's command starts), and a template must not leave the Command tab in a state the
+    /// create would then refuse (R-Q9RWS). Specified: a Command-kind template declaring Antigravity (ACP) is refused
+    /// on the agent type field, naming the Agent tab.
+    #[test]
+    fn a_command_template_cannot_declare_a_direct_agent() {
+        let catalog = catalog();
+        let ctx = context(&catalog, &[], false);
+        let declared = template(
+            "acp-command",
+            TemplateFields {
+                kind: Some(LauncherKind::Command),
+                agent: Some(LaunchHarness::AntigravityAcp),
+                ..TemplateFields::default()
+            },
+        );
+        let refusal = apply_template(&LauncherState::default(), &declared, &ctx).unwrap_err();
+        assert_eq!(refusal.field, "agent type");
+        assert!(refusal.reason.contains("Agent tab"), "{}", refusal.reason);
     }
 }
 

@@ -77,26 +77,28 @@ async fn legacy_session() -> (Harness, SessionInfo, farhelm_teststate::TestDir) 
         serde_json::from_value::<SessionLaunch>(stored_launch.clone()).unwrap(),
         old_launch
     );
-    {
-        let conn = farhelm_supervisor::db::open_private_existing(
-            &h.state.path().join("supervisor.db"),
-            "retired container fixture",
-        )
-        .unwrap();
-        assert_eq!(
-            conn.execute(
-                "UPDATE sessions SET session_launch = ?1 WHERE id = ?2",
-                [
-                    serde_json::to_string(&stored_launch).unwrap(),
-                    session.id.clone()
-                ],
-            )
-            .unwrap(),
-            1
-        );
-    }
+    // The rewrite happens between the old supervisor's retirement and the new
+    // one's start, so no running supervisor holds the store while it changes.
+    let rewritten = (
+        serde_json::to_string(&stored_launch).unwrap(),
+        session.id.clone(),
+    );
     let h = h
         .restart_supervisor(|state| async move {
+            let conn = farhelm_supervisor::db::open_private_existing(
+                &state.join("supervisor.db"),
+                "retired container fixture",
+            )
+            .unwrap();
+            assert_eq!(
+                conn.execute(
+                    "UPDATE sessions SET session_launch = ?1 WHERE id = ?2",
+                    [rewritten.0, rewritten.1],
+                )
+                .unwrap(),
+                1
+            );
+            drop(conn);
             Supervisor::new_with_seams(
                 &state,
                 farhelm_bin().into(),

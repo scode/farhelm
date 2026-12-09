@@ -114,14 +114,21 @@ impl HelmStore {
 
     /// Apply a valid definition in one SQL statement. Create refuses an existing ID. Save refuses to recreate a
     /// deleted registration, so an open editor cannot put it back after another writer removes it.
+    ///
+    /// Only a create checks the ID's reservation (R-7K330). A save can only rewrite a row that already holds the ID
+    /// (the route refuses a body whose ID differs from the path, and the `UPDATE` matches nothing else), so it cannot
+    /// introduce a reserved word; it can only keep one a later release reserved, which must stay editable.
     pub(crate) async fn save_custom_agent(
         &self,
         agent: &CustomAgent,
         create: bool,
     ) -> anyhow::Result<()> {
-        agent
-            .validate()
-            .map_err(|reason| crate::sessions::invalid_request(reason.into()))?;
+        if create {
+            agent.validate()
+        } else {
+            agent.validate_saved()
+        }
+        .map_err(|reason| crate::sessions::invalid_request(reason.into()))?;
         let spec = serde_json::to_string(agent).context("encoding a custom agent")?;
         let id = agent.id.clone();
         let changed = self.conn()
@@ -425,6 +432,69 @@ mod tests {
         );
         assert_eq!(
             request(&h, "PUT", item, updated).await.0,
+            StatusCode::NOT_FOUND
+        );
+        assert!(h.store.custom_agents().await.unwrap().is_empty());
+    }
+
+    /// Why: `antigravity-acp` was a valid custom agent ID until it became a built-in agent type's word, and every
+    /// later built-in type reserves its word the same way. A user who registered such an ID must still be able to edit
+    /// that registration; refusing the save would leave delete-and-recreate as the only fix, and the recreate is
+    /// refused too (R-7K330).
+    ///
+    /// Specified: a registration stored under a now-reserved ID is listed, and a PUT that edits it succeeds and is what
+    /// the catalog then holds; a POST of that ID is refused as an invalid request both while the row exists (before the
+    /// conflict check) and after it is deleted, and a PUT after the delete still does not recreate it.
+    #[farhelm_testtrace::test]
+    async fn a_registration_whose_id_became_a_built_in_word_stays_editable() {
+        let h = rest_harness::idle_helm().await;
+        let catalog = "/api/custom-agents";
+        let item = "/api/custom-agents/antigravity-acp";
+        let saved = json!({"id":"antigravity-acp", "display_name":"My ACP wrapper", "command":"~/bin/acp-wrapper",
+            "supports_reporting":false, "supports_resumption":true});
+        // A catalog write can no longer create this row, so plant it the way an older release stored it.
+        {
+            let db = h.store.conn();
+            let conn = db.lock();
+            conn.execute(
+                "INSERT INTO custom_agents (id, spec_json, created_at, updated_at) VALUES (?1, ?2, 1, 1)",
+                rusqlite::params!["antigravity-acp", saved.to_string()],
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            request(&h, "GET", catalog, Value::Null).await,
+            (StatusCode::OK, json!({"custom_agents":[saved.clone()]})),
+            "premise: the older registration is in the catalog"
+        );
+
+        let mut edited = saved.clone();
+        edited["display_name"] = json!("My ACP wrapper, renamed");
+        edited["command"] = json!("~/bin/acp-wrapper-v2");
+        assert_eq!(
+            request(&h, "PUT", item, edited.clone()).await,
+            (StatusCode::OK, edited.clone())
+        );
+        assert_eq!(
+            request(&h, "GET", catalog, Value::Null).await.1,
+            json!({"custom_agents":[edited.clone()]})
+        );
+        assert_eq!(
+            request(&h, "POST", catalog, edited.clone()).await.0,
+            StatusCode::BAD_REQUEST,
+            "a create is refused for the reservation, not reported as a conflict"
+        );
+
+        assert_eq!(
+            request(&h, "DELETE", item, Value::Null).await.0,
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            request(&h, "POST", catalog, edited.clone()).await.0,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            request(&h, "PUT", item, edited).await.0,
             StatusCode::NOT_FOUND
         );
         assert!(h.store.custom_agents().await.unwrap().is_empty());

@@ -10,6 +10,10 @@
 //! that only another agent offers is said, not applied), while picking another agent's model from the full list
 //! switches the agent on purpose. Enter uses an explicitly highlighted row or the typed text. Typing an exact
 //! family word can highlight its current model. A partial filter leaves the highlight alone.
+//!
+//! An agent type that borrows another's catalog ([`LaunchHarness::model_catalog`]: Antigravity (ACP) offers
+//! Antigravity's Gemini rows) offers those rows as its own here. Its rows are listed under it, and picking one or
+//! naming its family keeps the chosen type, while the catalog row itself still names its one owner.
 
 use farhelm_proto::LaunchHarness;
 use farhelm_proto::launcher::LaunchCatalogModel;
@@ -46,11 +50,17 @@ impl ModelOption {
     }
 }
 
-impl From<&LaunchCatalogModel> for ModelOption {
-    fn from(model: &LaunchCatalogModel) -> Self {
+impl ModelOption {
+    /// The row for catalog `model` with `chosen` as the agent type. A chosen type that offers the model
+    /// ([`LaunchCatalogModel::offered_by`]) carries it, so picking the row keeps that type even when it only borrows
+    /// the model's owner's catalog. Any other row carries its owner, and picking it switches the agent type on purpose
+    /// (R-98DHP).
+    pub(crate) fn for_chosen(model: &LaunchCatalogModel, chosen: Option<LaunchHarness>) -> Self {
         Self::Model {
             id: model.id.clone(),
-            harness: model.harness,
+            harness: chosen
+                .filter(|&chosen| model.offered_by(chosen))
+                .unwrap_or(model.harness),
             latest: model.latest,
         }
     }
@@ -96,7 +106,8 @@ pub(crate) fn model_options(
         .into_iter()
         .filter(|owner| owner.offers_model())
     {
-        if !show_all && harness.is_some_and(|chosen| chosen != owner) {
+        // A borrowing agent type lists its lender's rows (and owns none, so its own turn in the order adds none).
+        if !show_all && harness.is_some_and(|chosen| chosen.model_catalog() != owner) {
             continue;
         }
         options.extend(
@@ -107,7 +118,7 @@ pub(crate) fn model_options(
                         && (model.id.to_ascii_lowercase().contains(&folded)
                             || model.matches_family_word(query))
                 })
-                .map(ModelOption::from),
+                .map(|model| ModelOption::for_chosen(model, harness)),
         );
     }
     options[1..].sort_by_key(ModelOption::is_older);
@@ -127,8 +138,11 @@ pub(super) fn family_target(
         .iter()
         .filter(|model| model.matches_family_word(query));
     if let Some(current) = harness {
-        if let Some(model) = latest.clone().find(|model| model.harness == current) {
-            return Some(ModelEnterTarget::Option(model.into()));
+        if let Some(model) = latest.clone().find(|model| model.offered_by(current)) {
+            return Some(ModelEnterTarget::Option(ModelOption::for_chosen(
+                model,
+                Some(current),
+            )));
         }
         let owners: Vec<_> = latest.map(|model| model.harness).collect();
         return (!owners.is_empty()).then(|| ModelEnterTarget::OwnedElsewhere {
@@ -139,7 +153,7 @@ pub(super) fn family_target(
     }
     let model = latest.next()?;
     Some(if latest.next().is_none() {
-        ModelEnterTarget::Option(model.into())
+        ModelEnterTarget::Option(ModelOption::for_chosen(model, None))
     } else {
         ModelEnterTarget::NeedsHarnessForFamily
     })
@@ -183,7 +197,7 @@ pub(crate) fn model_enter_target(
             .iter()
             .filter(|model| model.id.eq_ignore_ascii_case(&catalog_id))
             .collect();
-        return match owners.iter().find(|model| model.harness == current) {
+        return match owners.iter().find(|model| model.offered_by(current)) {
             // The agent type's other spelling of a known model, typed exactly: the typed text is the choice, as a
             // custom id's is, and every catalog check reads it through the same spelling.
             Some(known) if !known.id.eq_ignore_ascii_case(draft) && known.id == *catalog_id => {
@@ -193,7 +207,7 @@ pub(crate) fn model_enter_target(
                 }
             }
             // Any other match is the catalog row, its case included: the helm compares spellings exactly.
-            Some(known) => ModelEnterTarget::Option((*known).into()),
+            Some(known) => ModelEnterTarget::Option(ModelOption::for_chosen(known, Some(current))),
             None if owners.iter().any(|model| model.latest) => ModelEnterTarget::OwnedElsewhere {
                 id: draft.to_owned(),
                 chosen: current,
@@ -214,7 +228,7 @@ pub(crate) fn model_enter_target(
         .filter(|model| model.id.eq_ignore_ascii_case(draft))
         .collect();
     if let [owner] = owners.as_slice() {
-        return ModelEnterTarget::Option((*owner).into());
+        return ModelEnterTarget::Option(ModelOption::for_chosen(owner, None));
     }
     ModelEnterTarget::NeedsHarness(draft.to_owned())
 }

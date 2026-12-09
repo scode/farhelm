@@ -576,6 +576,16 @@ retired: R-ZP6WB
   stay available and bring back that waiting launcher with its draft and error, settling the question P0139 left
   unsettled (whether such a notice keeps New and other launches refused until opened); source: resolved on the
   maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment
+- 2026-12-08 (R-TSY1J): the maintainer approved leaving experimental directly integrated agents out of the empty-fleet
+  Welcome pane's agent marks; source: maintainer decision 2026-12-08, on the planning questions page of the
+  `directly-integrated-harnesses-acp` plan
+- 2026-12-10 (R-KAMR0): said in R-KAMR0's detail that for a directly integrated agent a prompt, a permission answer or a
+  cancel counts as typing into its terminal and a change of mode or setting does not, and pointed to it from the
+  summary, so that the product rule carries the clearing the maintainer approved on 2026-12-08 together with R-8XZ82;
+  before it, only the helm's module rules (R-X79PX, R-QFDQ8) said so, and a reader of R-KAMR0 alone would think that, of
+  what the user types or clicks in such a session, only a shell tab's input clears the mark; source: answered on the
+  maintainer's behalf 2026-12-10 by the plans landing monitor, on a block of the `directly-integrated-harnesses-acp`
+  plan
 
 ## Deleting sessions
 
@@ -820,6 +830,44 @@ retired: R-EPPK8
   like the checkout folder, wait for their own Save) and make Settings → Credentials name the SSH hosts that use a
   credential beside its recipes and keep its Delete unavailable while any of them does (R-8C32M, R-CQFT2); source:
   maintainer decision 2026-12-08, planning of ssh-host-credentials
+- 2026-12-08 (R-B9WN9, R-VVQ91, R-Y06B7, R-0T985): the maintainer approved experimental directly integrated harnesses,
+  starting with ACP, as a terminal-styled structured surface with a local prompt editor beside raw terminal mode, never
+  displacing it (message wrappers over raw PTY terminals stay a non-goal); a session's main surface became a main PTY
+  terminal or a direct-agent surface backed by an agent host, both owned by the supervisor; source: maintainer decision
+  2026-12-08, on the planning questions page of the `directly-integrated-harnesses-acp` plan
+- 2026-12-08 (R-GXK7M, R-X38P6, R-JE2Q9, R-CGZ9J, R-C30Z4, R-EJJFQ, R-BEGHB, R-4HZX0): the maintainer approved the
+  experimental Antigravity (ACP) agent type (`agy acp`) beside the existing integration, which became Antigravity (TUI):
+  Antigravity (TUI) stays the unprefixed owner of the Gemini models, Antigravity (ACP) applies model, effort and Guarded
+  over the protocol, keeps YOLO's flag and the wrapper prefix, takes no Custom flags, sends initial prompts and named
+  starts over the protocol, reports Waiting exactly from permission requests and gets Farhelm's instructions in its
+  system prompt instead of through hooks; source: maintainer decision 2026-12-08, on the planning questions page of the
+  `directly-integrated-harnesses-acp` plan
+- 2026-12-08 (R-ANJE2, R-V10HW, R-0QJFB, R-WZ1M0, R-H041Z, R-9PXZ6, R-FN3KM, R-KPPX6): the maintainer approved scoping
+  the screen-reader and hook-setup rules to Antigravity (TUI) and extending the instructions pointer and blocked-agent
+  instruction to a directly integrated agent's system prompt, honoring `FARHELM_AGENT_INSTRUCTIONS=off`; source:
+  maintainer decision 2026-12-08, on the planning questions page of the `directly-integrated-harnesses-acp` plan
+- 2026-12-08 (R-GGZXH, R-ANTM3, R-98DHP, R-PZTP9, R-0WA5C, R-5N5HH, R-26DT9, R-EA1D2, R-CYK8Y, R-YHNGN): the maintainer
+  approved eleven built-in agent types, Guarded compiling to a protocol mode where an agent speaks one, a borrowed model
+  catalog that does not make models shared, initial prompts over the protocol, and refusing a directly integrated agent
+  as a command launch's declared type; source: maintainer decision 2026-12-08, on the planning questions page of the
+  `directly-integrated-harnesses-acp` plan
+- 2026-12-08 (R-Q5K2X, R-QD59H, R-EKYNT, R-Y27QW, R-0Z8G0, R-TG9PR, R-1R3C6, R-0B625): the maintainer approved
+  protocol-level resume, named starts and initial prompts for directly integrated launches, with the wrapper prefix kept
+  and Restart with offered for a protocol-resumable launch; source: maintainer decision 2026-12-08, on the planning
+  questions page of the `directly-integrated-harnesses-acp` plan
+- 2026-12-08 (R-E7RV8, R-5TEBF, R-GY219, R-8XZ82): the maintainer approved that Antigravity (ACP) reports Waiting
+  generally and exactly through permission requests, and that acting on a direct agent (a prompt, a permission answer, a
+  cancel, or a key, click or scroll inside its waiting surface) counts as attention; source: maintainer decision
+  2026-12-08, on the planning questions page of the `directly-integrated-harnesses-acp` plan
+- 2026-12-08 (R-X7A0R, R-GB343, R-P2FZ3, R-N40W8, R-ATSYP, R-Z6HX9, R-TVR0D, R-RRTQ6, R-VVYHG, R-0HQSX): the maintainer
+  approved the product part `direct-agents` for experimental directly integrated harnesses; source: maintainer decision
+  2026-12-08, on the planning questions page of the `directly-integrated-harnesses-acp` plan
+- 2026-12-09 (R-YHNGN, R-NTGC2, R-GFBK1): the sentence that the launcher's Command tab and a command template's agent
+  field do not offer a directly integrated agent type, which review had added to R-YHNGN's detail beyond its approved
+  text, moved into the GUI launcher's and templates' module rules, leaving R-YHNGN as approved; on 2026-12-10 the clause
+  saying the refusal names the launcher's Agent tab, also beyond the approved text, was dropped; no rule carries it,
+  though the refusal text still names the tab; source: PR 2 of the `directly-integrated-harnesses-acp` plan, settled in
+  its review
 - 2026-12-09 (R-RCF9H, R-VRQS8): the maintainer approved refined wording for both rules. R-RCF9H now says agent vendor
   OAuth credentials, so that read alone it cannot be taken to forbid GitHub OAuth tokens (`gh auth token`), and cites
   the two tests that pin it beside review. R-VRQS8 now says that a failed helm credential lookup defers clearing the old
@@ -877,6 +925,13 @@ retired: R-A39DB
   ordinary hosts only, settling the open question between P0525.5, I0627.3 (the clone targets the source's recipe and
   place with its launch and repository intent) and P0168.9 (clone keeps its existing-directory behavior, unqualified);
   source: resolved on the maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment
+- 2026-12-10 (R-8TTK1, R-4R0NA, R-WF3TF, R-ZZXEG): decided that a custom agent registration saved before its ID became a
+  built-in agent type's word keeps loading, launching from the app and being editable, while `--agent` with that word
+  names the built-in type and the agents listing shows both; R-8TTK1 states the exception and R-4R0NA, R-WF3TF and
+  R-ZZXEG point to it; an agent taught to pass such an ID reaches the built-in type (R-ZZXEG's surfaced decision);
+  refusing such saved IDs would have stopped the supervisor loading any of that user's sessions; source: answered on the
+  maintainer's behalf 2026-12-10 by the plans landing monitor, on a block of the `directly-integrated-harnesses-acp`
+  plan
 
 ## Old terminals (tmux)
 

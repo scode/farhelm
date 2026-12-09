@@ -970,13 +970,15 @@ async fn an_ack_arrives_ahead_of_a_backlog_of_terminal_output() {
         terminal: TerminalSelector::Agent,
         lease: String::new(),
         if_unowned: false,
+        stream: farhelm_proto::StreamKind::Grid,
     })
     .await;
     assert!(matches!(
         peer.next_control(20).await,
         ControlMsg::Attached {
             req_id: 2,
-            channel: 1
+            channel: 1,
+            ..
         }
     ));
 
@@ -1267,6 +1269,7 @@ async fn a_finished_upload_channel_can_be_attached_as_a_terminal() {
         terminal: TerminalSelector::default(),
         lease: "after-upload".to_string(),
         if_unowned: false,
+        stream: farhelm_proto::StreamKind::Grid,
     };
     peer.control(&attach).await;
     let refused = peer.next_outcome(20).await;

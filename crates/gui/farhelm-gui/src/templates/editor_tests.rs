@@ -560,6 +560,40 @@ fn a_generic_custom_command_template_cannot_be_saved_on_the_agent_tab(cx: &mut T
     assert!(saves(&mut helm).is_empty());
 }
 
+/// A Command template's agent type lists exactly the built-in types a command may declare, so neither the shells nor
+/// a directly integrated agent such as Antigravity (ACP) (R-GFBK1). Why this matters: applying a command
+/// template that declares one is refused, so the editor must not offer to write it.
+#[gpui::test]
+fn a_command_templates_agent_type_offers_only_declarable_types(cx: &mut TestAppContext) {
+    let command = template(
+        "command",
+        TemplateFields {
+            kind: Some(LauncherKind::Command),
+            agent: Some(LaunchHarness::Codex),
+            command: Some("codex {farhelm_args}".into()),
+            ..TemplateFields::default()
+        },
+    );
+    let (mut helm, cx) = open_header(cx, &[command], None);
+    open_editor(&mut helm, "template-open-command", cx);
+    click(cx, "templates-agent");
+    assert!(
+        drawn(cx, "templates-agent-option-Codex"),
+        "the premise: the list is open"
+    );
+    for &harness in LaunchHarness::BUILT_INS {
+        let option = format!(
+            "templates-agent-option-{}",
+            crate::launcher::draft::harness_label(harness)
+        );
+        assert_eq!(
+            drawn(cx, &option),
+            harness.declarable_by_command(),
+            "{harness:?}"
+        );
+    }
+}
+
 /// An old No must stay visible until repaired. Adding Approvals to the repaired template offers the valid answer.
 #[gpui::test]
 fn a_custom_command_template_can_repair_its_old_yolo_answer(cx: &mut TestAppContext) {

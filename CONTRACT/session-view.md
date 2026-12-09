@@ -40,7 +40,8 @@ filters in the session-list part, and the terminal's own behavior in the termina
 **The empty pane**
 
 - R-H0KM3: When the session listing proves the fleet is empty, the main pane shows **Welcome to Farhelm**.
-- R-TSY1J: The welcome pane's agent marks follow the launcher's order, with a name for each supported agent.
+- R-TSY1J: The welcome pane's agent marks follow the launcher's order, with a name for each supported agent; an
+  experimental agent is left out.
 - R-07QD0: **Start a session** opens the same launcher as New and is disabled whenever New is unavailable.
 - R-RGF7Y: **Add a remote host** and **Send feedback** open their dialogs and get focus back when the dialog closes;
   **Read Get started** opens the first-session guide.
@@ -225,6 +226,9 @@ enforced_by: test:crates/gui/farhelm-gui/src/session_list/tests.rs::an_empty_fle
 test:crates/gui/farhelm-gui/src/session_list/tests.rs::only_a_complete_available_empty_listing_is_an_empty_fleet
 
 ### R-TSY1J: The welcome pane's agent marks
+
+The launcher still offers an experimental agent (R-X7A0R); the Welcome pane does not introduce it as one of the agents
+Farhelm works with.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/tests.rs::welcome_marks_name_the_built_in_agents_in_launcher_order

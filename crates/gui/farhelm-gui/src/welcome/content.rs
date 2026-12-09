@@ -186,10 +186,13 @@ impl WelcomeContent {
 }
 
 /// Introduce the built-in agents in launcher order. The marks wrap as a group if the pane is too narrow for the row.
+///
+/// Shells are launch types rather than agents, and an experimental agent is left out (R-TSY1J): the pane is a new
+/// user's first impression of what Farhelm works with, and an experimental integration is not offered there as one.
 fn marks(prefix: &str, palette: &theme::Palette) -> impl gpui::IntoElement + use<> {
     let agents = HARNESS_PICKER_ORDER
         .into_iter()
-        .filter(|agent| !agent.is_shell());
+        .filter(|agent| !agent.is_shell() && !agent.is_experimental());
     let names = agents
         .clone()
         .map(|agent| agent.display_name())

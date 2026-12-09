@@ -30,15 +30,15 @@ are the qualities Farhelm is built around.
 - R-S2AWK: A host is a machine that runs sessions (the desktop app's own machine and each remote Linux machine or Mac);
   every host runs a supervisor, at most one per user, and Farhelm operates entirely within one user account per host.
 - R-Y06B7: The supervisor is the per-host service that manages that host's sessions and nothing else (no UI, no
-  knowledge of other hosts); it is the authority on its sessions, sessions outlive it, and it outlives clients and the
-  helm (known gap in detail).
+  knowledge of other hosts); it is the authority on its sessions and owns their terminals and agent hosts, sessions
+  outlive it, and it outlives clients and the helm (known gap in detail).
 - R-D81RN: The user runs exactly one helm, the one embedded in the desktop app; it holds the host registry, connects
   directly to each supervisor, aggregates their sessions and serves the UI, but holds no authoritative session state.
 - R-GQR9N: A client is a UI surface attached to the helm (the desktop app's window); a helm accepts one UI at a time,
   and killing a client, or the helm itself, never affects a session.
-- R-VVQ91: A session has a working directory, a launch, a title, a main terminal and optional plain-shell tabs in the
-  same directory; its metadata is durable and lives with its supervisor; terminal output is stored only where that
-  directly helps the user.
+- R-VVQ91: A session has a working directory, a launch, a title, a main surface (a main PTY terminal, or a direct-agent
+  surface backed by an agent host) and optional plain-shell tabs in the same directory; its metadata is durable and
+  lives with its supervisor; terminal output is stored only where that directly helps the user.
 - R-DA25B: An environment is a disposable machine created for a session from a shared recipe (a Tensorlake sandbox or a
   rootless Podman container); it runs its own supervisor, has a session-owned host entry, and holds its checkout.
 
@@ -114,8 +114,9 @@ are the qualities Farhelm is built around.
 
 **Non-goals**
 
-- R-B9WN9: The non-goals listed in detail are out of scope for v1, not forever; structured agent protocols such as ACP
-  may come later but must never displace raw terminal mode.
+- R-B9WN9: The non-goals listed in detail are out of scope for v1, not forever; experimental directly integrated
+  harnesses (starting with ACP) provide a terminal-styled structured surface and local prompt editor alongside raw
+  terminal mode and must never displace it.
 
 ## Rules
 
@@ -161,7 +162,8 @@ enforced_by: review
 
 ### R-Y06B7: The supervisor
 
-It launches agents, owns their terminals, receives attachments and handles spawn requests. Session durability is in part
+It launches agents, owns their terminals and, for directly integrated agents, the agent hosts that run them (part
+`direct-agents`), receives attachments and handles spawn requests. Session durability is in part
 `durability-and-upgrades`. Supervisors outlive clients and the helm: under systemd on remote Linux hosts, under launchd
 on remote Macs, and on the desktop app's own machine (Mac or Linux) because the app starts its supervisor detached, so
 quitting the app leaves the supervisor running. The helm lives in the app and stops with it.
@@ -187,9 +189,11 @@ enforced_by: review
 
 ### R-VVQ91: Sessions
 
-The session is the unit of supervision; its main terminal runs its agent, shell or command. Its metadata (title, parent
-reference, stop annotations, captured conversation identity) survives helm loss and the host's re-registration. Stored
-output example: a bounded excerpt in a startup error.
+The session is the unit of supervision; its main surface runs its agent, shell or command. That surface is a main PTY
+terminal, or for an experimental directly integrated agent a direct-agent surface backed by an agent host (part
+`direct-agents`); either way the supervisor owns it and the session may have ordinary PTY shell tabs. Its metadata
+(title, parent reference, stop annotations, captured conversation identity) survives helm loss and the host's
+re-registration. Stored output example: a bounded excerpt in a startup error.
 
 enforced_by: review
 
@@ -372,10 +376,10 @@ test:crates/farhelm-helm/src/provisioning.rs::uninstall_inspection_refuses_home_
 
 ### R-0T985: The Unix account is the security boundary
 
-Trusted includes same-account processes that can reach Farhelm's terminal hosts (the processes that keep its terminals).
-Farhelm does not provide strong same-account isolation against deliberate interference with agents or those terminal
-hosts, and session credentials do not provide same-account containment. Container sessions have their own rootless
-Podman containment contract (part `environments-containers`).
+Trusted includes same-account processes that can reach Farhelm's terminal hosts (the processes that keep its terminals)
+and agent hosts. Farhelm does not provide strong same-account isolation against deliberate interference with agents or
+those terminal hosts and agent hosts, and session credentials do not provide same-account containment. Container
+sessions have their own rootless Podman containment contract (part `environments-containers`).
 
 The simple local guards work where identity is available: a session's agent terminal and its tabs are told apart by
 their terminal hosts' tags in tab discovery and destructive tab cleanup.
@@ -467,7 +471,8 @@ enforced_by: review
 - Desktop or operating-system notifications other than configured ntfy waiting and blocked alerts.
 - Terminal history persistence beyond what the live terminal retains; v1 leans on agent conversation resume instead (a
   durable history store is a possible future add-on).
-- A prompt composer or message-level abstraction over the terminal.
+- A prompt composer or message-level abstraction over a raw PTY terminal. A directly integrated harness's local prompt
+  editor (part `direct-agents`) is not one: it speaks the agent's own protocol and never wraps a raw terminal.
 - Multi-writer session sharing, or multiple concurrent helms.
 - A remote helm: the desktop app attaches only to the helm it embeds, so the window-to-helm edge needs no TLS, Tailscale
   integration or tunneling (automatic SSH transport for the helm-to-supervisor edge is in scope). R-5XZ9E puts TLS

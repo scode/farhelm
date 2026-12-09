@@ -82,7 +82,7 @@ use crate::{AppState, SupervisorClient, SupervisorError, TermEvent, TermStream};
 use axum::extract::{Path as AxPath, Query, State, WebSocketUpgrade, ws};
 use axum::response::IntoResponse;
 use farhelm_proto::terminal_socket::{TerminalClientMessage, TerminalServerMessage};
-use farhelm_proto::{ErrorKind, TerminalSelector};
+use farhelm_proto::{ErrorKind, StreamKind, TerminalSelector};
 use serde::Deserialize;
 use std::sync::Arc;
 use tracing::error;
@@ -197,6 +197,12 @@ pub(crate) struct TermQuery {
     /// reading the latter as empty, and collapsing them early would
     /// destroy exactly the distinction that refusal depends on.
     lease: Option<String>,
+    /// The stream the viewer reads (`?stream=grid` or `?stream=direct_agent`), forwarded to the supervisor in
+    /// `Attach`. Absent means the grid, which is what every viewer that predates directly integrated agents reads.
+    /// The supervisor refuses a stream that is not the terminal's own, so the helm need not know the session's kind
+    /// to route it (R-HJEGZ); it relays both streams' frames unread under the same lease, flow control and input bound
+    /// (R-4DZA6), and reads the stream only to judge input for attention (`crate::attention::terminal_input`).
+    stream: Option<StreamKind>,
 }
 
 /// Turn a `?tab=`/`?lease=` query pair into what `attach_terminal` wants,
@@ -287,7 +293,14 @@ async fn attach_from_query(
     let key = resolve_session_ref(state, session_id).await?;
     let (_claim, client) = route_active_session(state, &key).await?;
     let (channel, stream) = client
-        .attach_terminal(&key.session_id, q.cols, q.rows, terminal, lease)
+        .attach_terminal_stream(
+            &key.session_id,
+            q.cols,
+            q.rows,
+            terminal,
+            lease,
+            q.stream.unwrap_or(StreamKind::Grid),
+        )
         .await?;
     Ok((client, key, channel, stream))
 }
@@ -645,6 +658,9 @@ async fn serve_term(
     // Resizes belong to this attachment's original connection and bare wire ID.
     let session_id_inbound = key.session_id.clone();
     let state_inbound = Arc::clone(&state);
+    // The supervisor accepted exactly the stream asked for, so this says how
+    // to read every input frame on this attachment.
+    let stream_kind = q.stream.unwrap_or(StreamKind::Grid);
     let inbound = tokio::spawn(async move {
         while let Some(msg) = ws_rx.next().await {
             match msg {
@@ -667,7 +683,7 @@ async fn serve_term(
                     // session. Peeking at the frame leaves what the supervisor
                     // received untouched, and the hook never waits, so it
                     // cannot hold up the keystrokes queued behind this one.
-                    crate::attention::terminal_input(&state_inbound, &key, &bytes);
+                    crate::attention::terminal_input(&state_inbound, &key, stream_kind, &bytes);
                 }
                 #[cfg(test)]
                 Ok(ws::Message::Text(text)) if text.as_str() == TEST_PANIC_TEXT_MESSAGE => {
@@ -900,7 +916,12 @@ mod tests {
                 panic!("expected terminal admission");
             };
             assert_eq!(session_id, "sess-1");
-            peer.send(&ControlMsg::Attached { req_id, channel }).await;
+            peer.send(&ControlMsg::Attached {
+                req_id,
+                channel,
+                stream: farhelm_proto::StreamKind::Grid,
+            })
+            .await;
             peer.send_frame(&Frame::data(channel, b"ready".to_vec()))
                 .await;
             let ControlMsg::Resize {
@@ -1035,7 +1056,11 @@ mod tests {
                 panic!("expected Attach, got {request:?}");
             };
             writer
-                .write_control(&ControlMsg::Attached { req_id, channel })
+                .write_control(&ControlMsg::Attached {
+                    req_id,
+                    channel,
+                    stream: farhelm_proto::StreamKind::Grid,
+                })
                 .await
                 .expect("attach reply");
 
@@ -1475,7 +1500,11 @@ mod tests {
             panic!("expected an Attach, got {request:?}");
         };
         writer
-            .write_control(&ControlMsg::Attached { req_id, channel })
+            .write_control(&ControlMsg::Attached {
+                req_id,
+                channel,
+                stream: farhelm_proto::StreamKind::Grid,
+            })
             .await
             .unwrap();
         (reader, writer, channel)
@@ -1517,7 +1546,11 @@ mod tests {
                 .await
                 .unwrap();
             writer
-                .write_control(&ControlMsg::Attached { req_id, channel })
+                .write_control(&ControlMsg::Attached {
+                    req_id,
+                    channel,
+                    stream: farhelm_proto::StreamKind::Grid,
+                })
                 .await
                 .unwrap();
             (reader, writer)
@@ -1615,7 +1648,11 @@ mod tests {
                 .await
                 .unwrap();
             writer
-                .write_control(&ControlMsg::Attached { req_id, channel })
+                .write_control(&ControlMsg::Attached {
+                    req_id,
+                    channel,
+                    stream: farhelm_proto::StreamKind::Grid,
+                })
                 .await
                 .unwrap();
             writer
@@ -2125,12 +2162,15 @@ mod tests {
         }
     }
 
-    /// The three ways a WS attach's selector/lease resolve to an `Attach`
-    /// frame — neither param (the legacy pre-M4 reading), `?tab=` alone,
-    /// `?lease=` alone — share one assertion shape (the resolved
-    /// `terminal`/`lease` pair reaching the supervisor's `Attach`) and
-    /// differ only in the query string and the expected pair, so one
-    /// parameterized test replaces three near-identical ones.
+    /// The ways a WS attach's selector/lease/stream resolve to an `Attach`
+    /// frame — no param (the legacy pre-M4 reading, and a grid stream),
+    /// `?tab=` alone, `?lease=` alone, and `?stream=` naming either stream —
+    /// share one assertion shape (the resolved `terminal`/`lease`/`stream`
+    /// reaching the supervisor's `Attach`) and differ only in the query
+    /// string and the expected values, so one parameterized test replaces
+    /// near-identical ones. The stream cases matter because the helm never
+    /// reads the session's kind: the viewer's `?stream=` is the only thing
+    /// that tells the supervisor which stream to send (R-4DZA6).
     /// `term_ws_with_tab_and_lease_together_carries_both_on_one_attach`
     /// below is deliberately NOT folded in here: it is the one case whose
     /// entire point is that two fields combine on the SAME frame, which a
@@ -2140,17 +2180,37 @@ mod tests {
         use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
         use farhelm_proto::{ControlMsg, TerminalSelector};
 
-        let cases: [(&str, TerminalSelector, &str); 3] = [
-            ("", TerminalSelector::Agent, ""),
+        use farhelm_proto::StreamKind;
+
+        let cases: [(&str, TerminalSelector, &str, StreamKind); 5] = [
+            ("", TerminalSelector::Agent, "", StreamKind::Grid),
             (
                 "?tab=tab-1",
                 TerminalSelector::Tab { id: "tab-1".into() },
                 "",
+                StreamKind::Grid,
             ),
-            ("?lease=client-abc", TerminalSelector::Agent, "client-abc"),
+            (
+                "?lease=client-abc",
+                TerminalSelector::Agent,
+                "client-abc",
+                StreamKind::Grid,
+            ),
+            (
+                "?stream=grid",
+                TerminalSelector::Agent,
+                "",
+                StreamKind::Grid,
+            ),
+            (
+                "?stream=direct_agent",
+                TerminalSelector::Agent,
+                "",
+                StreamKind::DirectAgent,
+            ),
         ];
 
-        for (query, expected_terminal, expected_lease) in cases {
+        for (query, expected_terminal, expected_lease, expected_stream) in cases {
             let (client_side, peer_side) = tokio::io::duplex(64 * 1024);
             let peer = tokio::spawn(async move {
                 let (r, w) = tokio::io::split(peer_side);
@@ -2165,6 +2225,7 @@ mod tests {
                     channel,
                     terminal,
                     lease,
+                    stream,
                     ..
                 } = request
                 else {
@@ -2172,8 +2233,13 @@ mod tests {
                 };
                 assert_eq!(terminal, expected_terminal, "for query {query:?}");
                 assert_eq!(lease, expected_lease, "for query {query:?}");
+                assert_eq!(stream, expected_stream, "for query {query:?}");
                 writer
-                    .write_control(&ControlMsg::Attached { req_id, channel })
+                    .write_control(&ControlMsg::Attached {
+                        req_id,
+                        channel,
+                        stream,
+                    })
                     .await
                     .unwrap();
             });
@@ -2184,6 +2250,111 @@ mod tests {
             let (_ws, peer) = tokio::join!(connect_session(&harness, addr, &path), peer);
             peer.unwrap();
         }
+    }
+
+    /// A `?stream=direct_agent` attachment's input is judged as direct-agent
+    /// input for attention: a `send_prompt` frame typed into a blocked
+    /// session reaches the supervisor unchanged and clears the session's
+    /// blocked mark (R-8XZ82, R-QFDQ8). Why: the helm reads only an input's
+    /// `t` and must read it in the vocabulary the attachment negotiated; the
+    /// same frame read as grid input decodes as nothing and would leave the
+    /// user's answer to a blocked agent unnoticed.
+    #[farhelm_testtrace::test]
+    async fn a_direct_agent_attachments_prompt_clears_the_blocked_mark() {
+        use farhelm_proto::direct_agent::DirectAgentInput;
+        use farhelm_proto::io::{FrameReader, FrameWriter, handshake, parse_control};
+        use farhelm_proto::{ControlMsg, StreamKind};
+
+        let prompt = DirectAgentInput::SendPrompt {
+            text: "go on".into(),
+            attachments: vec![],
+        }
+        .encode()
+        .unwrap();
+        assert!(
+            serde_json::from_slice::<farhelm_proto::grid::GridInput>(&prompt).is_err(),
+            "the premise: read as grid input, the frame is nothing"
+        );
+        let forwarded = prompt.clone();
+        let (client_side, peer_side) = tokio::io::duplex(64 * 1024);
+        let peer = tokio::spawn(async move {
+            let (r, w) = tokio::io::split(peer_side);
+            let mut reader = FrameReader::new(r);
+            let mut writer = FrameWriter::new(w);
+            handshake(&mut reader, &mut writer, "supervisor")
+                .await
+                .unwrap();
+            let request = parse_control(&reader.read_frame().await.unwrap().unwrap()).unwrap();
+            let ControlMsg::Attach {
+                req_id,
+                channel,
+                stream,
+                ..
+            } = request
+            else {
+                panic!("expected Attach, got {request:?}");
+            };
+            assert_eq!(stream, StreamKind::DirectAgent);
+            writer
+                .write_control(&ControlMsg::Attached {
+                    req_id,
+                    channel,
+                    stream,
+                })
+                .await
+                .unwrap();
+            let input = tokio::time::timeout(Duration::from_secs(5), reader.read_frame())
+                .await
+                .expect("the prompt never reached the supervisor")
+                .unwrap()
+                .expect("the helm closed before forwarding the prompt");
+            assert_eq!(input.channel, channel);
+            assert_eq!(input.body, forwarded, "forwarded unread");
+            // Hold the connection open until the test is done with the attachment.
+            reader
+        });
+
+        let mut harness = rest_harness::spliced_helm(client_side).await;
+        let host = rest_harness::local_id(&harness.store).await;
+        let key = crate::store::SessionKey::new(host, "sess-1");
+        assert!(
+            harness
+                .store
+                .mark_blocked(&key)
+                .await
+                .unwrap()
+                .newly_blocked,
+            "the premise: the session is blocked"
+        );
+        let addr = harness.serve().await;
+        let mut ws = connect_session(
+            &harness,
+            addr,
+            "/api/sessions/sess-1/term?stream=direct_agent",
+        )
+        .await;
+        ws.send(2, &prompt).await;
+        let _reader = peer.await.unwrap();
+
+        let keys = [key.clone()];
+        let mut revisions = harness.manager.events().subscribe();
+        let cleared = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                revisions.borrow_and_update();
+                if harness
+                    .store
+                    .blocked_sessions(&keys)
+                    .await
+                    .unwrap()
+                    .is_empty()
+                {
+                    return;
+                }
+                revisions.changed().await.unwrap();
+            }
+        })
+        .await;
+        assert!(cleared.is_ok(), "the prompt never cleared the blocked mark");
     }
 
     /// `?tab=<id>&lease=<id>` together must carry BOTH fields onto the
@@ -2219,7 +2390,11 @@ mod tests {
             assert_eq!(terminal, TerminalSelector::Tab { id: "tab-1".into() });
             assert_eq!(lease, "client-abc");
             writer
-                .write_control(&ControlMsg::Attached { req_id, channel })
+                .write_control(&ControlMsg::Attached {
+                    req_id,
+                    channel,
+                    stream: farhelm_proto::StreamKind::Grid,
+                })
                 .await
                 .unwrap();
         });
@@ -2428,6 +2603,7 @@ mod tests {
             rows: default_rows(),
             tab: Some("some-tab".into()),
             lease: None,
+            stream: None,
         };
         let error =
             SupervisorError::helm(ErrorKind::Unavailable, "host is disconnected".to_owned());

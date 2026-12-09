@@ -3598,6 +3598,22 @@ pub(super) fn require_active_launch(launch: &SessionLaunch) -> Result<(), Reques
     Ok(())
 }
 
+/// Refuse to run a launch whose agent streams as a direct agent
+/// ([`farhelm_proto::StreamKind::DirectAgent`]): this supervisor has no
+/// protocol driver, so it would start a program whose standard streams
+/// nobody reads. Checked on every create and Restart, before anything is
+/// reserved, stopped or spawned. The refusal is `InvalidRequest` with one
+/// fixed message, so the helm and CLI can show it as it is.
+fn require_supported_stream(launch: &SessionLaunch) -> Result<(), RequestError> {
+    match launch.agent_kind().stream_kind() {
+        farhelm_proto::StreamKind::Grid => Ok(()),
+        farhelm_proto::StreamKind::DirectAgent => Err(RequestError::new(
+            ErrorKind::InvalidRequest,
+            crate::agent_kind::DIRECT_AGENTS_UNSUPPORTED,
+        )),
+    }
+}
+
 /// Hold Restart with's replacement launch to create's input checks, before
 /// the session is looked up or anything is stopped (R-VE4WN: the
 /// replacement launch is validated exactly as create validates it, before
@@ -3612,6 +3628,7 @@ pub(super) fn require_active_launch(launch: &SessionLaunch) -> Result<(), Reques
 fn validate_restart_with(launch: &SessionLaunch) -> Result<(), RequestError> {
     let invalid = |message: String| RequestError::new(ErrorKind::InvalidRequest, message);
     require_active_launch(launch)?;
+    require_supported_stream(launch)?;
     // Create's byte bound, applied to the one field Restart with changes:
     // the launch is stored on success and echoed in every listing, which
     // is the reply growth `CREATE_FIELD_CAP` exists to keep bounded.
@@ -3674,6 +3691,51 @@ mod container_restart_validation_tests {
         let error =
             super::validate_restart_with(&launch).expect_err("container restart must refuse");
         assert!(error.to_string().contains("retired"));
+    }
+
+    /// Why: until this supervisor has a protocol driver, starting a directly integrated agent would run `agy acp`
+    /// with nobody reading its standard streams: a session that looks alive and can never be used. The protocol
+    /// already lets a helm ask for one, so the supervisor must refuse it itself.
+    ///
+    /// Specified: a valid Antigravity (ACP) launch is refused by the stream check every create and Restart runs,
+    /// with `InvalidRequest` and the fixed "cannot run directly integrated agents yet" wording, and Restart with
+    /// refuses it before reading any session; a terminal agent's launch passes the same check.
+    #[test]
+    fn a_direct_agent_launch_is_refused_until_the_supervisor_can_run_it() {
+        let launch = |harness, start: &[&str]| farhelm_proto::SessionLaunch::Agent {
+            custom_reporting: None,
+            selection: farhelm_proto::LaunchSelection {
+                custom_agent: None,
+                harness,
+                model: None,
+                effort: None,
+                permissions: None,
+                permission_flags: None,
+                wrapper_prefix: None,
+                workspace_trust: None,
+                container: None,
+            },
+            start: start.iter().map(|word| (*word).to_string()).collect(),
+            resume: None,
+        };
+        let direct = launch(
+            farhelm_proto::LaunchHarness::AntigravityAcp,
+            &["agy", "acp"],
+        );
+        direct
+            .validate_new()
+            .expect("the launch itself is well formed");
+        let error = super::require_supported_stream(&direct).expect_err("no direct runtime yet");
+        assert_eq!(error.kind, super::ErrorKind::InvalidRequest);
+        assert_eq!(error.message, crate::agent_kind::DIRECT_AGENTS_UNSUPPORTED);
+        let error = super::validate_restart_with(&direct).expect_err("Restart with refuses too");
+        assert_eq!(error.message, crate::agent_kind::DIRECT_AGENTS_UNSUPPORTED);
+
+        let terminal = launch(
+            farhelm_proto::LaunchHarness::Claude,
+            &["agent", "{farhelm_args}"],
+        );
+        super::require_supported_stream(&terminal).expect("a terminal agent streams a grid");
     }
 }
 
@@ -7718,6 +7780,7 @@ impl Supervisor {
             | AgentKind::Pi
             | AgentKind::Grok
             | AgentKind::Antigravity
+            | AgentKind::AntigravityAcp
             | AgentKind::Muse
             | AgentKind::Custom
             | AgentKind::Generic => {}
@@ -7755,6 +7818,7 @@ impl Supervisor {
             | AgentKind::Goose
             | AgentKind::Muse
             | AgentKind::Antigravity
+            | AgentKind::AntigravityAcp
             | AgentKind::Custom
             | AgentKind::Generic => {}
         }
@@ -8971,6 +9035,7 @@ impl Supervisor {
         // Recovery callers share this gate with direct creates. An accepted
         // old reservation is no longer authority to launch the retired model.
         require_active_launch(&inputs.launch)?;
+        require_supported_stream(&inputs.launch)?;
         // `~` expansion lives at the head of `validate_create`, and its
         // reach is exactly validation's reach: a replay answers from the
         // reservation without expanding anything (expansion reads
@@ -9223,6 +9288,7 @@ impl Supervisor {
     /// spawn bundles alike.
     async fn validate_create(&self, inputs: CreateInputs<'_>) -> anyhow::Result<LaunchRequest> {
         require_active_launch(&inputs.launch)?;
+        require_supported_stream(&inputs.launch)?;
         let CreateInputs {
             setup_persistent_hooks,
             prompt,
@@ -12314,7 +12380,16 @@ impl Supervisor {
                 "cannot send a prompt: the target agent's bracketed paste mode is off",
             )
         };
-        let crate::agent_kind::PromptDelivery::Typed { submit } = delivery;
+        let submit = match delivery {
+            crate::agent_kind::PromptDelivery::Typed { submit } => submit,
+            crate::agent_kind::PromptDelivery::Direct => {
+                return Err(RequestError::new(
+                    ErrorKind::InvalidRequest,
+                    crate::agent_kind::DIRECT_AGENTS_UNSUPPORTED,
+                )
+                .into());
+            }
+        };
         let mut paste = Vec::with_capacity(prompt.len() + 12);
         paste.extend_from_slice(b"\x1b[200~");
         paste.extend_from_slice(prompt.as_bytes());
@@ -12591,6 +12666,7 @@ impl Supervisor {
             .into());
         };
         require_active_launch(&entry.info.launch)?;
+        require_supported_stream(&entry.info.launch)?;
         if let Some(expected) = &expected_launch
             && *expected != entry.info.launch
         {
@@ -16004,6 +16080,13 @@ impl Supervisor {
             AgentKind::Generic => Err(RequestError::new(
                 ErrorKind::Conflict,
                 "no conversation reporter is implemented for this session's agent kind",
+            )),
+            // A directly integrated agent's identity arrives over its
+            // protocol; a hook report claiming one is never admitted.
+            AgentKind::AntigravityAcp => Err(RequestError::new(
+                ErrorKind::Conflict,
+                "a directly integrated agent reports its conversation over its protocol, not \
+                 through a hook",
             )),
         }
     }
@@ -32052,6 +32135,7 @@ exit 1
             AgentKind::Omp => "omp",
             AgentKind::Grok => "grok",
             AgentKind::Antigravity => "antigravity",
+            AgentKind::AntigravityAcp => "agy",
             AgentKind::Muse => "muse",
             AgentKind::Custom => "custom",
             AgentKind::Generic => "agent",

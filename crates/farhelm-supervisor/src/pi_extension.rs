@@ -81,6 +81,7 @@ pub(crate) fn reporter_asset(kind: farhelm_proto::AgentKind) -> Option<VendorAss
         | AgentKind::Goose
         | AgentKind::Grok
         | AgentKind::Antigravity
+        | AgentKind::AntigravityAcp
         | AgentKind::Muse
         | AgentKind::Custom
         | AgentKind::Generic => None,

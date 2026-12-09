@@ -281,7 +281,8 @@ async fn check_without_capture(
         Cursor => Some(cursor_chat_id(env.work, profile.binary, false).await?),
         // OpenCode's ID is found after the seed turn, from its session list.
         OpenCode => None,
-        Claude | Codex | Antigravity | Muse | Goose | Pi | Omp | Grok | Bash | Zsh | Custom => {
+        Claude | Codex | Antigravity | Muse | Goose | Pi | Omp | Grok | Bash | Zsh | Custom
+        | AntigravityAcp => {
             return Err(anyhow::anyhow!(
                 "no way to find an uncaptured conversation for {:?}",
                 env.harness
@@ -400,7 +401,7 @@ fn named_conversation_covers_every_supporting_harness() {
     let offered: Vec<_> = LaunchHarness::BUILT_INS
         .iter()
         .copied()
-        .filter(|kind| kind.offers_named_conversation())
+        .filter(|&kind| drifts_in_a_terminal(kind) && kind.offers_named_conversation())
         .collect();
     assert_eq!(HARNESSES.len(), offered.len());
     for harness in offered {

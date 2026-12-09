@@ -94,9 +94,9 @@ Rules for changing the session cache, the list builder (`crates/farhelm-helm/src
 
 - R-WS4A4: The store's in-memory set of blocked keys is always a superset of the table, so clearing paths answer "not
   blocked" without SQLite; a failed seed read makes it answer "may be blocked".
-- R-QFDQ8: The terminal clearing path reads only frame tag and mouse fields and clears on its own per-session task (one
-  at a time, retry no sooner than 5 s after failure), so typing never waits on the database; the relay forwards the
-  frame unchanged (R-4DZA6).
+- R-QFDQ8: The terminal clearing path reads only frame tag and mouse fields (a direct-agent input's `t` tag alone) and
+  clears on its own per-session task (one at a time, retry no sooner than 5 s after failure), so typing never waits on
+  the database; the relay forwards the frame unchanged (R-4DZA6).
 - R-7GK73: Every blocked-mark removal ends in `attention::cleared_marks` (revision bump, blocked-alert withdrawal);
   host-entry removal cascades instead, so per-session state hung there must also drop with the host.
 - R-1CJ8X: Both attention kinds and each counted terminal input frame go to `Alerts::note_attention`, which withdraws
@@ -453,7 +453,13 @@ held do not. To tell them apart the path reads only the frame's tag and mouse fi
 forwards the frame whole and unchanged whatever the verdict (R-4DZA6). Each counted frame also goes to the ntfy sender's
 attention hook, which withdraws the session's held waiting and blocked alerts during their grace period (R-1CJ8X).
 
-enforced_by: test:crates/farhelm-helm/src/attention.rs::terminal_clears_run_one_at_a_time_and_space_out_retries
+On a direct-agent stream the path reads only the message's `t` tag, never the prompt text, permission answer or setting:
+`send_prompt`, `respond_permission` and `cancel_turn` count, `set_config_option` and `set_mode` do not, and an
+undecodable message does not. The verdict runs on the same non-blocking per-session path as a grid frame's.
+
+enforced_by: test:crates/farhelm-helm/src/attention.rs::terminal_clears_run_one_at_a_time_and_space_out_retries,
+test:crates/farhelm-helm/src/attention.rs::only_acting_on_the_agent_counts_as_direct_attention,
+test:crates/farhelm-helm/src/attention.rs::every_direct_agent_input_variant_has_a_known_tag
 
 ### R-7GK73: One exit for a blocked mark
 

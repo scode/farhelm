@@ -8,7 +8,7 @@
 //! hatch for a newer vendor ID.
 
 use farhelm_proto::{
-    SessionLaunch,
+    SessionLaunch, StreamKind,
     launch::{LaunchEffort, LaunchHarness, LaunchPermission, LaunchSelection},
     launcher::LaunchCatalogModel,
     session_launch::{CONVERSATION_PLACEHOLDER, FARHELM_ARGS_PLACEHOLDER},
@@ -493,6 +493,10 @@ pub(crate) fn normalize_selection(mut selection: LaunchSelection) -> LaunchSelec
 pub(crate) fn compile(selection: LaunchSelection) -> Result<SessionLaunch, String> {
     let selection = normalize_selection(selection);
     validate_selection(&selection)?;
+    match selection.harness.agent_kind().stream_kind() {
+        StreamKind::DirectAgent => return Ok(compile_direct(selection)),
+        StreamKind::Grid => {}
+    }
 
     // Preserve the raw prefix separately from the literal command it wraps,
     // including Goose's `env` launcher. Its word count is the supervisor's
@@ -555,6 +559,9 @@ pub(crate) fn compile(selection: LaunchSelection) -> Result<SessionLaunch, Strin
             | LaunchHarness::Custom => {
                 unreachable!("selection validated without a supported model")
             }
+            LaunchHarness::AntigravityAcp => {
+                unreachable!("a directly integrated agent composes in compile_direct")
+            }
         }
     }
     if let Some(effort) = &selection.effort {
@@ -583,6 +590,9 @@ pub(crate) fn compile(selection: LaunchSelection) -> Result<SessionLaunch, Strin
             | LaunchHarness::Custom => {
                 unreachable!("selection validated without a supported effort")
             }
+            LaunchHarness::AntigravityAcp => {
+                unreachable!("a directly integrated agent composes in compile_direct")
+            }
         }
     }
     // OMP carries its effective permission as one explicit approval-mode flag,
@@ -609,28 +619,10 @@ pub(crate) fn compile(selection: LaunchSelection) -> Result<SessionLaunch, Strin
                 .map(|flag| flag.to_string()),
         );
     }
-    if selection.permissions == Some(LaunchPermission::Yolo) {
-        let flag = match selection.harness {
-            LaunchHarness::Codex | LaunchHarness::Muse => Some("--yolo"),
-            LaunchHarness::Claude | LaunchHarness::Antigravity => {
-                Some("--dangerously-skip-permissions")
-            }
-            LaunchHarness::OpenCode => Some("--auto"),
-            LaunchHarness::Cursor => Some("--force"),
-            LaunchHarness::Grok => Some("--always-approve"),
-            // Goose encodes every mode in the environment above; Pi has no
-            // approval flag at all; OMP's own approval-mode arm above already
-            // wrote its flag.
-            LaunchHarness::Goose
-            | LaunchHarness::Pi
-            | LaunchHarness::Omp
-            | LaunchHarness::Bash
-            | LaunchHarness::Zsh
-            | LaunchHarness::Custom => None,
-        };
-        if let Some(flag) = flag {
-            argv.push(flag.to_string());
-        }
+    if selection.permissions == Some(LaunchPermission::Yolo)
+        && let Some(flag) = yolo_flag(selection.harness)
+    {
+        argv.push(flag.to_string());
     }
     if selection.permissions == Some(LaunchPermission::Custom) {
         // Keep user-authored words together so each harness's option boundary
@@ -674,6 +666,82 @@ pub(crate) fn compile(selection: LaunchSelection) -> Result<SessionLaunch, Strin
     })
 }
 
+/// Compose a directly integrated agent's launch: its program, its protocol
+/// subcommand and, for YOLO, its bypass flag, after any wrapper prefix.
+///
+/// Everything else the user chose travels as launch data rather than argv:
+/// the model and effort, Guarded's agent mode, an initial prompt and a named
+/// conversation are what the supervisor sends the agent in protocol messages
+/// once it starts (direct-agents). There is no `{farhelm_args}` and no resume
+/// command either: the protocol carries Farhelm's instructions, reporting and
+/// resume ([`SessionLaunch::resumable_without_cli_template`]). Guarded adds
+/// no flag, since the agent's protocol default asks before risky tools.
+fn compile_direct(selection: LaunchSelection) -> SessionLaunch {
+    let mut start = selection.wrapper_prefix.clone().unwrap_or_default();
+    start.push(program(selection.harness).to_string());
+    start.extend(
+        direct_protocol_arguments(selection.harness)
+            .iter()
+            .map(|word| (*word).to_string()),
+    );
+    if selection.permissions == Some(LaunchPermission::Yolo)
+        && let Some(flag) = yolo_flag(selection.harness)
+    {
+        start.push(flag.to_string());
+    }
+    SessionLaunch::Agent {
+        custom_reporting: None,
+        selection,
+        start,
+        resume: None,
+    }
+}
+
+/// The words after a directly integrated agent's program that make it speak
+/// its protocol on its standard streams, or none for a terminal agent.
+#[warn(clippy::wildcard_enum_match_arm)]
+fn direct_protocol_arguments(harness: LaunchHarness) -> &'static [&'static str] {
+    match harness {
+        LaunchHarness::AntigravityAcp => &["acp"],
+        LaunchHarness::Codex
+        | LaunchHarness::Claude
+        | LaunchHarness::Muse
+        | LaunchHarness::Cursor
+        | LaunchHarness::OpenCode
+        | LaunchHarness::Goose
+        | LaunchHarness::Pi
+        | LaunchHarness::Omp
+        | LaunchHarness::Grok
+        | LaunchHarness::Antigravity
+        | LaunchHarness::Bash
+        | LaunchHarness::Zsh
+        | LaunchHarness::Custom => &[],
+    }
+}
+
+/// The flag a YOLO launch adds to bypass the agent's own permission checks,
+/// or `None` where YOLO needs no flag: Goose encodes every mode in its
+/// environment, Pi has no approval flag at all, and OMP's approval-mode arm
+/// writes its own.
+#[warn(clippy::wildcard_enum_match_arm)]
+fn yolo_flag(harness: LaunchHarness) -> Option<&'static str> {
+    match harness {
+        LaunchHarness::Codex | LaunchHarness::Muse => Some("--yolo"),
+        LaunchHarness::Claude | LaunchHarness::Antigravity | LaunchHarness::AntigravityAcp => {
+            Some("--dangerously-skip-permissions")
+        }
+        LaunchHarness::OpenCode => Some("--auto"),
+        LaunchHarness::Cursor => Some("--force"),
+        LaunchHarness::Grok => Some("--always-approve"),
+        LaunchHarness::Goose
+        | LaunchHarness::Pi
+        | LaunchHarness::Omp
+        | LaunchHarness::Bash
+        | LaunchHarness::Zsh
+        | LaunchHarness::Custom => None,
+    }
+}
+
 /// Compile one registration snapshot. Existing sessions keep these argv and reporting capabilities
 /// even if the registry entry is later edited or deleted.
 /// See `website/src/content/docs/docs/agents/custom-agent-contract.md`, `## Contract changelog`,
@@ -689,7 +757,8 @@ pub(crate) fn compile_custom(
     {
         return Err("the launch must name the custom agent it uses".into());
     }
-    agent.validate()?;
+    // A saved registration, not a catalog write: one whose ID a later release reserved still launches.
+    agent.validate_saved()?;
     let mut selection = normalize_selection(selection);
     if selection.permissions != Some(LaunchPermission::Yolo) {
         return Err("custom agents use YOLO permissions".into());
@@ -762,6 +831,7 @@ pub(crate) fn workspace_trust_enabled(
         LaunchHarness::Pi => config.pi_trust,
         LaunchHarness::Antigravity => config.antigravity_trust,
         LaunchHarness::Cursor
+        | LaunchHarness::AntigravityAcp
         | LaunchHarness::Grok
         | LaunchHarness::Goose
         | LaunchHarness::OpenCode
@@ -782,6 +852,7 @@ pub(crate) fn workspace_trust_pins_approval_cwd(harness: LaunchHarness) -> bool 
         | LaunchHarness::Pi
         | LaunchHarness::Antigravity => true,
         LaunchHarness::Cursor
+        | LaunchHarness::AntigravityAcp
         | LaunchHarness::Goose
         | LaunchHarness::Grok
         | LaunchHarness::Omp
@@ -822,6 +893,7 @@ pub(crate) fn workspace_trust_blocked_by_selection(selection: &LaunchSelection) 
             false
         }
         LaunchHarness::Claude
+        | LaunchHarness::AntigravityAcp
         | LaunchHarness::Cursor
         | LaunchHarness::Goose
         | LaunchHarness::Grok
@@ -880,6 +952,7 @@ fn custom_positional_tail_len(selection: &LaunchSelection) -> usize {
                 .map_or(0, |terminator| words.len() - terminator)
         }
         LaunchHarness::Claude
+        | LaunchHarness::AntigravityAcp
         | LaunchHarness::Codex
         | LaunchHarness::Cursor
         | LaunchHarness::Goose
@@ -931,6 +1004,7 @@ fn workspace_trust_arguments(
             Some(false) | None => &[],
         },
         LaunchHarness::Claude
+        | LaunchHarness::AntigravityAcp
         | LaunchHarness::Cursor
         | LaunchHarness::Grok
         | LaunchHarness::Goose
@@ -1024,7 +1098,8 @@ pub(crate) fn with_workspace_trust(
 
 /// What an agent type's resume command adds to its start command to select
 /// the captured conversation, or `None` for an agent type Farhelm cannot
-/// resume (Cursor, OpenCode and the plain shells).
+/// resume from the command line: Cursor, OpenCode, the plain shells, and a
+/// directly integrated agent, which resumes through its protocol instead.
 ///
 /// These follow the start-command options. The compiler inserts them before
 /// any Custom positional tail so an end-of-options marker cannot turn the
@@ -1039,6 +1114,7 @@ fn resume_arguments(harness: LaunchHarness) -> Option<&'static [&'static str]> {
         LaunchHarness::Omp | LaunchHarness::Grok => Some(&["--resume", CONVERSATION_PLACEHOLDER]),
         LaunchHarness::Antigravity => Some(&["--conversation", CONVERSATION_PLACEHOLDER]),
         LaunchHarness::Cursor
+        | LaunchHarness::AntigravityAcp
         | LaunchHarness::OpenCode
         | LaunchHarness::Bash
         | LaunchHarness::Zsh
@@ -1064,6 +1140,14 @@ pub(crate) fn named_start(
         return Err("this agent does not offer a named conversation start".into());
     }
     farhelm_proto::conversation::validate_launch_conversation(selection.harness, &value)?;
+    // A directly integrated agent loads the conversation over its protocol:
+    // the start command stays as it is, and the selector travels beside it.
+    if launch.resumable_without_cli_template() {
+        return Ok(farhelm_proto::NamedConversationStart {
+            conversation: value,
+            argv: launch.start_argv()?,
+        });
+    }
     // The resume command exactly as the supervisor's integration snapshot
     // derives it (`IntegrationSnapshot::of`), so the helm offers the same
     // named start the supervisor would fill.
@@ -1082,6 +1166,7 @@ pub(crate) fn named_start(
             | LaunchHarness::Omp
             | LaunchHarness::Grok
             | LaunchHarness::Antigravity
+            | LaunchHarness::AntigravityAcp
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
             | LaunchHarness::Custom => {
@@ -1139,7 +1224,7 @@ fn program(harness: LaunchHarness) -> &'static str {
         LaunchHarness::Pi => "pi",
         LaunchHarness::Omp => "omp",
         LaunchHarness::Grok => "grok",
-        LaunchHarness::Antigravity => "agy",
+        LaunchHarness::Antigravity | LaunchHarness::AntigravityAcp => "agy",
         LaunchHarness::Bash => "bash",
         LaunchHarness::Zsh => "zsh",
         LaunchHarness::Custom => unreachable!("the built-in compiler has no catalog command"),
@@ -1197,10 +1282,12 @@ fn validate_selection(selection: &LaunchSelection) -> Result<(), String> {
         // can equal another harness's catalog id (`LaunchHarness::
         // catalog_model_id`). The messages below keep the text as typed.
         let catalog_id = selection.harness.catalog_model_id(model);
+        // A harness that borrows another's rows (`LaunchHarness::
+        // model_catalog`) is checked against those rows.
         let mut known = CATALOG.iter().filter(|entry| entry.id == catalog_id);
         if let Some(known) = known
             .clone()
-            .find(|entry| entry.harness == selection.harness)
+            .find(|entry| entry.harness == selection.harness.model_catalog())
         {
             if let Some(effort) = effort
                 && !known.efforts.contains(&effort)
@@ -1284,7 +1371,7 @@ fn harness_efforts(harness: LaunchHarness) -> &'static [LaunchEffort] {
         LaunchHarness::Grok | LaunchHarness::Bash | LaunchHarness::Zsh | LaunchHarness::Custom => {
             &[]
         }
-        LaunchHarness::Antigravity => ANTIGRAVITY_EFFORTS,
+        LaunchHarness::Antigravity | LaunchHarness::AntigravityAcp => ANTIGRAVITY_EFFORTS,
     }
 }
 
@@ -1293,6 +1380,9 @@ mod tests {
     /// A named start uses one literal selector and never changes saved choices.
     /// Pin every offering harness so a new resume form cannot silently make
     /// later Clone reuse the one-time conversation or widen ordinary Restart.
+    /// A directly integrated agent's selector never enters argv: its named
+    /// start keeps the start command and carries the selector for the
+    /// supervisor to open over the protocol.
     #[test]
     fn named_start_uses_resume_argv_without_storing_the_selector() {
         for harness in LaunchHarness::BUILT_INS {
@@ -1306,6 +1396,13 @@ mod tests {
             let named = named.unwrap();
             assert_eq!(launch, before);
             assert_eq!(named.conversation, "named-target");
+            match harness.agent_kind().stream_kind() {
+                StreamKind::Grid => {}
+                StreamKind::DirectAgent => {
+                    assert_eq!(named.argv, launch.start_argv().unwrap(), "{harness:?}");
+                    continue;
+                }
+            }
             assert_eq!(
                 named
                     .argv
@@ -1514,7 +1611,7 @@ mod tests {
     }
     use super::{CATALOG, normalize_selection};
     use farhelm_proto::{
-        AgentKind, SessionLaunch,
+        AgentKind, SessionLaunch, StreamKind,
         launch::{LaunchEffort, LaunchHarness, LaunchPermission, LaunchSelection},
         session_launch::{CONVERSATION_PLACEHOLDER, FARHELM_ARGS_PLACEHOLDER},
     };
@@ -1745,6 +1842,9 @@ mod tests {
     /// a resume command, which is the start command, that type's resume
     /// selector with `{conversation}`, then `{farhelm_args}`; Cursor and
     /// OpenCode get none. Every composed launch passes the launch rules.
+    /// Directly integrated agent types are skipped: they take no
+    /// `{farhelm_args}` and resume over their protocol
+    /// (`antigravity_acp_compiles_to_agy_acp_with_choices_as_launch_data`).
     ///
     /// Why: R-Q5K2X and R-DMGBE have Farhelm compose both commands from the
     /// same choices and Restart run the resume command as composed.
@@ -1754,6 +1854,10 @@ mod tests {
     #[farhelm_testtrace::test]
     fn every_agent_type_composes_start_and_resume_with_farhelm_args() {
         for harness in LaunchHarness::BUILT_INS.iter().copied() {
+            match harness.agent_kind().stream_kind() {
+                StreamKind::Grid => {}
+                StreamKind::DirectAgent => continue,
+            }
             let launch = super::compile(selection(harness)).expect("default compiles");
             launch
                 .validate_new()
@@ -1778,6 +1882,7 @@ mod tests {
                 | LaunchHarness::OpenCode
                 | LaunchHarness::Bash
                 | LaunchHarness::Zsh => None,
+                LaunchHarness::AntigravityAcp => unreachable!("direct agents are skipped above"),
                 LaunchHarness::Custom => unreachable!("only built-in choices are in this matrix"),
             };
             let expected = suffix.map(|suffix| {
@@ -1789,6 +1894,59 @@ mod tests {
             });
             assert_eq!(resume, &expected, "{harness:?}");
         }
+    }
+
+    /// Why: Antigravity (ACP) is the first agent type whose choices reach the
+    /// agent over its protocol rather than as CLI flags (R-DHX8N, R-5JQT6). If
+    /// the compiler wrote `--model` or a resume selector into its argv, `agy
+    /// acp` would either refuse them or apply them twice, and a
+    /// `{farhelm_args}` tail would hand a protocol speaker hook arguments it
+    /// cannot use.
+    ///
+    /// Specified: the launch is `agy acp`, after any wrapper prefix; YOLO adds
+    /// `--dangerously-skip-permissions` and Guarded adds nothing; model and
+    /// effort stay in the stored selection only; there is no resume command
+    /// and no `{farhelm_args}`, yet the launch counts as resumable and a named
+    /// start keeps the same argv (the conversation goes over the protocol).
+    #[farhelm_testtrace::test]
+    fn antigravity_acp_compiles_to_agy_acp_with_choices_as_launch_data() {
+        let guarded = super::compile(LaunchSelection {
+            model: Some("gemini-4-neon".into()),
+            effort: Some(LaunchEffort::High.into()),
+            permissions: Some(LaunchPermission::Guarded),
+            ..selection(LaunchHarness::AntigravityAcp)
+        })
+        .expect("a Guarded ACP launch compiles");
+        guarded
+            .validate_new()
+            .expect("a composed direct launch passes the rules");
+        assert_eq!(guarded.start_argv().unwrap(), ["agy", "acp"]);
+        assert_eq!(guarded.resume_argv().unwrap(), None);
+        assert!(guarded.has_resume());
+        let stored = guarded.agent_selection().unwrap();
+        assert_eq!(stored.model.as_deref(), Some("gemini-4-neon"));
+        assert_eq!(stored.effort, Some(LaunchEffort::High.into()));
+
+        let yolo = super::compile(LaunchSelection {
+            permissions: Some(LaunchPermission::Yolo),
+            wrapper_prefix: Some(vec!["with-proxy".into(), "--".into()]),
+            ..selection(LaunchHarness::AntigravityAcp)
+        })
+        .expect("a wrapped YOLO ACP launch compiles");
+        assert_eq!(
+            yolo.start_argv().unwrap(),
+            [
+                "with-proxy",
+                "--",
+                "agy",
+                "acp",
+                "--dangerously-skip-permissions"
+            ]
+        );
+
+        let named = super::named_start(&guarded, "conversation-1".into())
+            .expect("a direct launch starts a named conversation over its protocol");
+        assert_eq!(named.argv, ["agy", "acp"]);
     }
 
     /// Both shells resolve as bare PATH programs in the existing terminal.

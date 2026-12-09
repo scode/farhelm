@@ -296,7 +296,7 @@ impl Launcher {
                     .as_deref()
                     .unwrap_or_default()
                     .iter()
-                    .filter(|model| model.harness == harness)
+                    .filter(|model| model.offered_by(harness))
                     .count();
                 format!("{count} for {}", harness_label(harness))
             }

@@ -19,6 +19,9 @@ parts; the GUI launcher's own rules are the launcher parts.
   `--model`, `--effort`, `--permissions`, `--wrapper`; details in detail).
 - R-T0VGE: `--command` makes a command launch, optionally with `--agent <type>` as declared type and `--resume-command`
   to opt into Resume.
+- R-YHNGN: A command launch refuses a directly integrated agent type as its declared agent
+  (`--command ... --agent antigravity-acp`), as it refuses the shells (R-8TXJ4); such an agent runs only as an agent
+  launch.
 - R-3R2PJ: For a command launch, a custom agent declaration supplies the YOLO answer; otherwise `--yolo`, `--no-yolo` or
   a template does.
 - R-HVVWM: Templates apply first, in order, then the other flags act as further edits.
@@ -35,9 +38,9 @@ parts; the GUI launcher's own rules are the launcher parts.
 - R-BA5NJ: Removed selectors (`--profile`, `--profile-id`, `agent restart --mode`) are refused naming their replacement;
   an unknown `--agent` lists the agent types.
 - R-CYK8Y: A known model ID with a single owner supplies the agent type when none is chosen (current and older catalog
-  models).
-- R-4R0NA: `--agent` accepts a registered custom agent's ID; a command launch may declare `--agent custom` without a
-  registration.
+  models); a variant borrowing another agent type's catalog is not an owner (detail).
+- R-4R0NA: `--agent` accepts a registered custom agent's ID (except one a built-in type's word took over, R-8TTK1); a
+  command launch may declare `--agent custom` without a registration.
 - R-HQ0R3: `agent create` and ordinary `spawn` take `--conversation <ID>` for a one-time named start; commands, managed
   checkouts and inherited spawns refuse it.
 - R-1T5YZ: For a registered custom agent, the same `--resume <ID>` contract applies to a `--conversation` start and to
@@ -90,8 +93,8 @@ parts; the GUI launcher's own rules are the launcher parts.
 - R-EA1D2: An initial prompt is sent once at creation and kept out of the stored launch: Restart, Clone, Replace and
   recent setups never resend it; templates supply theirs each create.
 - R-83CE3: Command launches and inherited spawns refuse prompt flags.
-- R-26DT9: Initial prompts work for Claude, Antigravity, Codex, Cursor, Grok, Muse, OMP and OpenCode; Goose, Pi and
-  custom agents refuse them (Muse limit in detail).
+- R-26DT9: Initial prompts work for Claude, Antigravity (TUI), Antigravity (ACP), Codex, Cursor, Grok, Muse, OMP and
+  OpenCode; Goose, Pi and custom agents refuse them (Muse limit in detail).
 - R-2Q33Z: A create's or template's approval card shows the full escaped prompt in a scrollable block.
 - R-1K3Z6: Prompt-bearing create cards and template cards use a kind or fields an older UI cannot decode, so it cannot
   approve an unseen prompt.
@@ -175,6 +178,15 @@ test:crates/farhelm/tests/agent_cli.rs::create_sends_every_flag_and_prints_only_
 
 enforced_by: review
 
+### R-YHNGN: Command launches cannot declare a directly integrated agent
+
+A declared agent type promises that type's integration for the user's command, and a directly integrated agent's
+integration is its protocol, which Farhelm cannot speak to whatever an arbitrary command line starts. The create and a
+template declaring it on a command launch refuse it.
+
+enforced_by: test:crates/farhelm-proto/src/session_launch.rs::command_launches_refuse_direct_agents,
+test:crates/farhelm-proto/src/launcher.rs::a_command_template_cannot_declare_a_direct_agent
+
 ### R-3R2PJ: Where the YOLO answer comes from
 
 enforced_by: test:crates/farhelm-helm/src/agent_launch.rs::custom_agent_choices_follow_template_and_command_rules,
@@ -225,9 +237,11 @@ test:crates/farhelm/src/main.rs::an_unknown_launch_choice_lists_the_choices
 
 ### R-CYK8Y: A model can choose the agent type
 
-The model ID may come from a template or `--model`.
+The model ID may come from a template or `--model`. Antigravity (ACP) offers Antigravity (TUI)'s catalog without owning
+it, so `--model gemini-4-neon` alone still picks Antigravity (TUI) (R-GXK7M).
 
-enforced_by: review
+enforced_by: test:crates/farhelm-proto/src/launcher.rs::a_direct_variant_shares_its_drivers_models_without_owning_them,
+review
 
 ### R-4R0NA: Custom agents in `--agent`
 
@@ -369,8 +383,8 @@ enforced_by: test:crates/farhelm/tests/agent_cli.rs::initial_prompt_flags_refuse
 
 ### R-EA1D2: A prompt is sent once
 
-It is sent as literal command-line data at creation, including for a managed checkout, and stays separate from the
-stored launch.
+It is sent at creation, including for a managed checkout, and stays separate from the stored launch: as literal
+command-line data, or for a directly integrated agent as the session's first protocol turn (R-JE2Q9).
 
 enforced_by:
 test:crates/farhelm-helm/src/agent_launch.rs::initial_prompt_resolution_is_transient_and_explicit_flags_win, review

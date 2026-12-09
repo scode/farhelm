@@ -28,7 +28,7 @@
 
 use super::*;
 use farhelm_proto::{LaunchPermission, SessionStatus};
-use farhelm_supervisor::agent_kind::supports_prompt_delivery_for_test;
+use farhelm_supervisor::agent_kind::types_prompts_for_test;
 
 /// How long the composer gets, once idle, to report bracketed paste on. Both TUIs turn it on as they start, so this
 /// only absorbs sampling lag; a TUI that never turns it on fails here rather than at delivery.
@@ -745,13 +745,14 @@ drift_cases! {
 
 /// Why: the case list is written by hand, and a harness that gains a delivery route in the supervisor would otherwise
 /// ship with no live evidence that its TUI handles the paste and submit key. What: `HARNESSES` names exactly the
-/// built-in launch harnesses whose agent kind the supervisor delivers prompts to, each once.
+/// built-in launch harnesses whose agent kind the supervisor types prompts into, each once (a directly integrated
+/// agent takes prompts over its protocol, which this category does not check).
 #[farhelm_testtrace::test]
 fn prompt_delivery_covers_every_supported_harness() {
     let expected: Vec<_> = LaunchHarness::BUILT_INS
         .iter()
         .copied()
-        .filter(|harness| supports_prompt_delivery_for_test(harness.agent_kind()))
+        .filter(|harness| types_prompts_for_test(harness.agent_kind()))
         .collect();
     assert_eq!(
         HARNESSES.len(),

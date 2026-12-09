@@ -194,6 +194,9 @@ fn subagent_spec(harness: LaunchHarness) -> Option<SubagentSpec> {
         Cursor | OpenCode => return None,
         // Shells and custom agents have no vendor subagents; a custom agent's reporter owns its own children.
         Bash | Zsh | Custom => return None,
+        // A directly integrated agent reports its conversation over its own protocol, with no hooks, so a child it
+        // starts has no report to take the session over with.
+        AntigravityAcp => return None,
     })
 }
 
@@ -305,7 +308,7 @@ fn child_plan(harness: LaunchHarness, inputs: &ChildInputs<'_>) -> anyhow::Resul
             argv.extend(words(&["--effort", "low", "-p", inputs.prompt]));
             headless(argv, Vec::new())
         }
-        Goose | Pi | Cursor | OpenCode | Bash | Zsh | Custom => {
+        Goose | Pi | Cursor | OpenCode | Bash | Zsh | Custom | AntigravityAcp => {
             anyhow::bail!("{harness:?} has no subagent-rejection case")
         }
     })

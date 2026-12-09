@@ -45,7 +45,8 @@ fn modes(harness: LaunchHarness) -> Vec<Mode> {
         | LaunchHarness::OpenCode
         | LaunchHarness::Bash
         | LaunchHarness::Zsh
-        | LaunchHarness::Custom => return Vec::new(),
+        | LaunchHarness::Custom
+        | LaunchHarness::AntigravityAcp => return Vec::new(),
     };
     if reads_non_yolo_footer(harness) && harness.offers_permission(Guarded) {
         modes.push(choice(Guarded, harness.guarded_flags()));
@@ -65,7 +66,8 @@ fn modes(harness: LaunchHarness) -> Vec<Mode> {
             | LaunchHarness::OpenCode
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
-            | LaunchHarness::Custom => {
+            | LaunchHarness::Custom
+            | LaunchHarness::AntigravityAcp => {
                 unreachable!("a permission drift case must have explicit Custom words")
             }
         };
@@ -197,7 +199,7 @@ fn delimited_custom(harness: LaunchHarness) -> Option<DelimitedCustom> {
             selector: "--conversation",
         }),
         Claude | Codex | Muse | Grok | Omp | Goose | Cursor | Pi | OpenCode | Bash | Zsh
-        | Custom => None,
+        | Custom | AntigravityAcp => None,
     }
 }
 
@@ -374,7 +376,9 @@ fn permission_modes_cover_agents_with_permission_choices() {
     let expected: Vec<_> = LaunchHarness::BUILT_INS
         .iter()
         .copied()
-        .filter(|harness| !harness.is_shell() && !harness.offers_only_yolo())
+        .filter(|&harness| {
+            drifts_in_a_terminal(harness) && !harness.is_shell() && !harness.offers_only_yolo()
+        })
         .collect();
     assert_eq!(HARNESSES.len(), expected.len());
     for harness in expected {

@@ -120,6 +120,9 @@ pub mod custom_agents;
 // rustdoc resolve the module's links from this file, where its items are not
 // in scope.
 pub mod grid;
+// The direct-agent stream a directly integrated agent's attachment carries instead of a grid, and the input its viewer
+// sends back. Like `grid`, its docs are its own.
+pub mod direct_agent;
 /// Stable remote-host identity choices shared with the desktop app.
 pub mod host_appearance;
 /// The display-only short-name rule; callers retain raw text until rendering.
@@ -258,7 +261,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// remembered launcher defaults never travel here: the helm resolves them
 /// into a concrete launch bundle before it sends a create.
 ///
-/// `protocol_version_is_pinned_at_96` (renamed at every bump) and
+/// `protocol_version_is_pinned_at_97` (renamed at every bump) and
 /// `unknown_control_message_tag_fails_decode` below, plus the loop-level
 /// teardown test in the farhelm crate's e2e suite, pin the number and the
 /// fact that an unknown message tag is fatal rather than ignored.
@@ -269,7 +272,7 @@ pub const MAX_SESSION_ID_BYTES: usize = 1024;
 /// future bump records its reason in the commit that makes it, and in
 /// the module spec tree when it establishes a wire contract later readers
 /// need; this comment states only the rules in force.
-pub const PROTOCOL_VERSION: u32 = 96;
+pub const PROTOCOL_VERSION: u32 = 97;
 
 /// The supervisor database's current schema version: the one this build's
 /// supervisor creates, migrates older databases up to, and refuses to open
@@ -1126,7 +1129,8 @@ impl PersistentHookOptIns {
         match kind {
             AgentKind::Grok => self.grok,
             AgentKind::Antigravity => self.antigravity,
-            AgentKind::Claude
+            AgentKind::AntigravityAcp
+            | AgentKind::Claude
             | AgentKind::Codex
             | AgentKind::Goose
             | AgentKind::Pi
@@ -1780,6 +1784,13 @@ crate::enum_with_all! {
         Grok,
         /// Antigravity CLI with conversation reports from user-installed hooks.
         Antigravity,
+        /// Experimental: Antigravity driven over the Agent Client Protocol. Its main surface is a direct-agent stream
+        /// ([`AgentKind::stream_kind`]), and its conversation identity is the protocol's own session ID, captured
+        /// when the session starts rather than reported by a hook. Its wire word is `antigravity-acp`, the same
+        /// as its launch harness's, so the sessions listing's `agent` column (this kind's word) is a word `--agent`
+        /// accepts (R-7XYR0).
+        #[serde(rename = "antigravity-acp")]
+        AntigravityAcp,
         /// Muse Code, with per-launch hooks and positional conversation capture.
         Muse,
         /// A user-provided program that reports a conversation through the public wrapper contract.
@@ -1824,6 +1835,7 @@ impl AgentKind {
             | Self::Pi
             | Self::Omp
             | Self::Muse
+            | Self::AntigravityAcp
             | Self::Custom
             | Self::Generic => false,
         }
@@ -1833,10 +1845,20 @@ impl AgentKind {
     /// while agents are asked to notify when blocked, the blocked-agent instruction). The supervisor's test
     /// `instruction_delivery_follows_the_start_expansion` pins this against what each integration's start expansion
     /// actually carries, and Settings names the agents under "Ask agents to notify when blocked" from it.
+    ///
+    /// A direct-integration kind delivers them over its protocol (Antigravity (ACP) appends them to the agent's
+    /// system prompt) rather than in its start expansion, so that test exempts it by stream kind; the protocol
+    /// delivery is the supervisor's direct-agent runtime's to test.
     #[warn(clippy::wildcard_enum_match_arm)]
     pub const fn supports_instruction_injection(self) -> bool {
         match self {
-            Self::Claude | Self::Codex | Self::Goose | Self::Pi | Self::Omp | Self::Muse => true,
+            Self::Claude
+            | Self::Codex
+            | Self::Goose
+            | Self::Pi
+            | Self::Omp
+            | Self::Muse
+            | Self::AntigravityAcp => true,
             Self::Grok | Self::Antigravity | Self::Custom | Self::Generic => false,
         }
     }
@@ -1847,7 +1869,11 @@ impl AgentKind {
     #[warn(clippy::wildcard_enum_match_arm)]
     pub const fn waiting_alert_support(self) -> WaitingAlertSupport {
         match self {
-            Self::Claude | Self::Codex => WaitingAlertSupport::QuestionsAndApprovals,
+            // Antigravity (ACP)'s waits are the protocol's own permission requests, read exactly rather than from
+            // its screen.
+            Self::Claude | Self::Codex | Self::AntigravityAcp => {
+                WaitingAlertSupport::QuestionsAndApprovals
+            }
             Self::Muse | Self::Antigravity => WaitingAlertSupport::WorkspaceTrustOnly,
             Self::Goose | Self::Pi | Self::Omp | Self::Grok | Self::Custom | Self::Generic => {
                 WaitingAlertSupport::None
@@ -1878,6 +1904,7 @@ impl AgentKind {
             AgentKind::Omp => Some("OMP"),
             AgentKind::Grok => Some("Grok"),
             AgentKind::Antigravity => Some("Antigravity"),
+            AgentKind::AntigravityAcp => Some("Antigravity (ACP)"),
             AgentKind::Muse => Some("Muse"),
             AgentKind::Custom => Some("Custom agent"),
             AgentKind::Generic => None,
@@ -1912,6 +1939,8 @@ impl AgentKind {
             // The first reply is the normal save point for Pi and OMP.
             // OMP can also save a new conversation immediately on /new.
             AgentKind::Pi | AgentKind::Omp => Some(RestartReadiness::FirstReply),
+            // The protocol names the conversation when the session is created, before any prompt.
+            AgentKind::AntigravityAcp => Some(RestartReadiness::AtStart),
             // Both manual integrations report on the first prompt when the user installed hooks.
             AgentKind::Grok | AgentKind::Antigravity => self
                 .display_name()
@@ -1932,9 +1961,60 @@ impl AgentKind {
             AgentKind::Omp => "omp",
             AgentKind::Grok => "grok",
             AgentKind::Antigravity => "antigravity",
+            AgentKind::AntigravityAcp => "antigravity-acp",
             AgentKind::Muse => "muse",
             AgentKind::Custom => "custom",
             AgentKind::Generic => "generic",
+        }
+    }
+
+    /// What a session of this kind's main surface streams to its viewer: a terminal's grid, or a directly
+    /// integrated agent's structured events ([`crate::direct_agent`]).
+    ///
+    /// The one place the split between the two surfaces is decided, so a new agent kind gets its surface by
+    /// answering here (R-HJEGZ). An attach must ask for this stream ([`ControlMsg::Attach::stream`]), the helm
+    /// judges input by it, and a supervisor that cannot run a direct agent refuses every create, Restart and attach
+    /// that would need one. Shell tabs are always grids, whatever the session's kind.
+    #[warn(clippy::wildcard_enum_match_arm)]
+    pub const fn stream_kind(self) -> StreamKind {
+        match self {
+            AgentKind::AntigravityAcp => StreamKind::DirectAgent,
+            AgentKind::Claude
+            | AgentKind::Codex
+            | AgentKind::Goose
+            | AgentKind::Pi
+            | AgentKind::Omp
+            | AgentKind::Grok
+            | AgentKind::Antigravity
+            | AgentKind::Muse
+            | AgentKind::Custom
+            | AgentKind::Generic => StreamKind::Grid,
+        }
+    }
+}
+
+/// What an attachment's data channel carries.
+///
+/// One enum for both questions that need it: which stream an `Attach` asks for and an `Attached` confirms, and which
+/// stream a session's kind produces ([`AgentKind::stream_kind`]). Deliberately not a backend or protocol name: how the
+/// supervisor runs the agent (a terminal host, an agent host, which protocol driver) is the supervisor's own business,
+/// and nothing on the wire branches on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StreamKind {
+    /// A terminal's grid stream ([`grid`]): binary rows and JSON controls out, `GridInput` in.
+    Grid,
+    /// A directly integrated agent's event stream ([`direct_agent`]): JSON `DirectAgentOutput` out,
+    /// `DirectAgentInput` in. Experimental.
+    DirectAgent,
+}
+
+impl StreamKind {
+    /// The wire spelling (the serde `snake_case` name), for the terminal socket's `?stream=` query.
+    pub const fn word(self) -> &'static str {
+        match self {
+            StreamKind::Grid => "grid",
+            StreamKind::DirectAgent => "direct_agent",
         }
     }
 }
@@ -4404,13 +4484,22 @@ pub enum ControlMsg {
         /// reconnect after transport loss finds waiting for it.
         #[serde(default)]
         if_unowned: bool,
+        /// The stream the requester expects on `channel`, which must be the terminal's own (R-HJEGZ): the
+        /// session's kind's [`AgentKind::stream_kind`] for the agent's own terminal, and [`StreamKind::Grid`] for a
+        /// tab. Required: a peer of this protocol always knows which stream it decodes.
+        stream: StreamKind,
     },
-    /// Attach accepted; `channel` now carries the terminal's grid stream
-    /// ([`grid`]). Data frames on `channel` may arrive *before* this
+    /// Attach accepted; `channel` now carries the stream `stream` names: the terminal's grid stream ([`grid`]) or a
+    /// directly integrated agent's event stream ([`direct_agent`]). It echoes the attach's own `stream` (R-HJEGZ).
+    /// Data frames on `channel` may arrive *before* this
     /// reply is processed — the supervisor starts the replay as soon as
     /// the attachment is installed — so a client must have the channel
     /// registered before it sends `Attach`, not after it sees `Attached`.
-    Attached { req_id: u64, channel: u32 },
+    Attached {
+        req_id: u64,
+        channel: u32,
+        stream: StreamKind,
+    },
     /// Give up an attachment voluntarily. No reply, and no error if the
     /// channel was never attached or was already taken over: detach is
     /// idempotent so a client tearing down a closed terminal never has to
@@ -5357,6 +5446,7 @@ mod tests {
             terminal: TerminalSelector::default(),
             lease: String::new(),
             if_unowned: false,
+            stream: StreamKind::Grid,
         };
         let json = serde_json::to_value(&msg).unwrap();
         assert_eq!(
@@ -5371,28 +5461,43 @@ mod tests {
                 "terminal": { "kind": "agent" },
                 "lease": "",
                 "if_unowned": false,
+                "stream": "grid",
             })
         );
     }
 
     /// `Attached`'s exact JSON, in both directions.
     ///
-    /// Why: protocol 77 removed its `stream` field, since every attachment
-    /// streams a grid; a reply that grew a field again, or lost one, would
-    /// still round-trip in Rust while a peer of this protocol read it
-    /// differently. Spec: `Attached` is `type`, `req_id` and `channel` and
-    /// nothing else, and decodes from exactly that.
+    /// Why: protocol 77 removed a `stream` field when every attachment streamed a grid, and protocol 97 brought one
+    /// back with a different meaning, the stream kind ([`StreamKind`]) the reply confirms; a reply that grew another
+    /// field, lost this one, or spelled a kind differently would still round-trip in Rust while a peer of this
+    /// protocol read it differently. Spec: `Attached` is `type`, `req_id`, `channel` and `stream` (`grid` or
+    /// `direct_agent`) and nothing else, decodes from exactly that, and refuses a reply without `stream`.
     #[farhelm_testtrace::test]
     fn attached_json_shape_is_pinned() {
-        let attached = ControlMsg::Attached {
-            req_id: 4,
-            channel: 2,
-        };
-        let json = serde_json::json!({"type": "attached", "req_id": 4, "channel": 2});
-        assert_eq!(serde_json::to_value(&attached).unwrap(), json);
-        assert_eq!(
-            serde_json::from_value::<ControlMsg>(json).unwrap(),
-            attached
+        for (stream, word) in [
+            (StreamKind::Grid, "grid"),
+            (StreamKind::DirectAgent, "direct_agent"),
+        ] {
+            let attached = ControlMsg::Attached {
+                req_id: 4,
+                channel: 2,
+                stream,
+            };
+            let json =
+                serde_json::json!({"type": "attached", "req_id": 4, "channel": 2, "stream": word});
+            assert_eq!(serde_json::to_value(&attached).unwrap(), json);
+            assert_eq!(
+                serde_json::from_value::<ControlMsg>(json).unwrap(),
+                attached
+            );
+            assert_eq!(stream.word(), word);
+        }
+        assert!(
+            serde_json::from_value::<ControlMsg>(
+                serde_json::json!({"type": "attached", "req_id": 4, "channel": 2})
+            )
+            .is_err()
         );
     }
 
@@ -5418,6 +5523,7 @@ mod tests {
                     terminal: TerminalSelector::Agent,
                     lease: "client-abc".into(),
                     if_unowned: false,
+                    stream: StreamKind::DirectAgent,
                 },
                 serde_json::json!({
                     "type": "attach",
@@ -5429,6 +5535,7 @@ mod tests {
                     "terminal": { "kind": "agent" },
                     "lease": "client-abc",
                     "if_unowned": false,
+                    "stream": "direct_agent",
                 }),
             ),
             (
@@ -5441,6 +5548,7 @@ mod tests {
                     terminal: TerminalSelector::Tab { id: "t1".into() },
                     lease: "client-abc".into(),
                     if_unowned: true,
+                    stream: StreamKind::Grid,
                 },
                 serde_json::json!({
                     "type": "attach",
@@ -5452,6 +5560,7 @@ mod tests {
                     "terminal": { "kind": "tab", "id": "t1" },
                     "lease": "client-abc",
                     "if_unowned": true,
+                    "stream": "grid",
                 }),
             ),
         ] {
@@ -6233,6 +6342,7 @@ mod tests {
                     | AgentKind::Omp
                     | AgentKind::Grok
                     | AgentKind::Antigravity
+                    | AgentKind::AntigravityAcp
                     | AgentKind::Muse => {
                         panic!("reporting kind {kind:?} must declare its readiness")
                     }
@@ -6350,6 +6460,9 @@ mod tests {
     /// Version 96 adds the SyncCredentialFile request and its CredentialFileSynced, CredentialFileBehind and
     /// CredentialFileReplaced replies, which deliver an ordinary SSH host's managed credential files over the helm
     /// connection in the helm's order. Older supervisors cannot decode their tags.
+    /// Version 97 adds the experimental antigravity-acp agent kind, the required stream field on Attach and
+    /// Attached, and the direct_agent messages of a directly integrated agent's terminal. An older peer cannot decode
+    /// them and lacks the field.
     /// Pinning the value here makes an accidental re-bump (or a forgotten
     /// one, if a later change needed it) a loud test failure rather than
     /// a silent drift discovered only by two builds refusing to talk to each other.
@@ -6360,8 +6473,8 @@ mod tests {
     /// an edit per bump; this test and the literal-30 skew check below are
     /// the places the number itself is asserted.
     #[farhelm_testtrace::test]
-    fn protocol_version_is_pinned_at_96() {
-        assert_eq!(PROTOCOL_VERSION, 96);
+    fn protocol_version_is_pinned_at_97() {
+        assert_eq!(PROTOCOL_VERSION, 97);
     }
 
     /// Discovery is a read-only relay with a fixed reply tag and only the fields needed to choose
@@ -8487,6 +8600,7 @@ mod tests {
                     "future_field_inside_selector": "value from tomorrow",
                 },
                 "lease": "client-abc",
+                "stream": "grid",
             })
             .to_string()
             .into_bytes(),
@@ -8661,6 +8775,7 @@ mod tests {
             AgentKind::Omp,
             AgentKind::Grok,
             AgentKind::Antigravity,
+            AgentKind::AntigravityAcp,
             AgentKind::Muse,
             AgentKind::Custom,
             AgentKind::Generic,
@@ -8673,6 +8788,7 @@ mod tests {
                 AgentKind::Omp => "omp",
                 AgentKind::Grok => "grok",
                 AgentKind::Antigravity => "antigravity",
+                AgentKind::AntigravityAcp => "antigravity-acp",
                 AgentKind::Muse => "muse",
                 AgentKind::Custom => "custom",
                 AgentKind::Generic => "generic",
@@ -8681,6 +8797,8 @@ mod tests {
                 serde_json::to_value(kind).unwrap(),
                 serde_json::json!(expected)
             );
+            // The sessions listing prints `word()` (R-7XYR0), so it must be the serde spelling too.
+            assert_eq!(kind.word(), expected);
         }
 
         // `resume` keeps its earlier spelling on purpose: agents in running
@@ -10966,5 +11084,34 @@ mod tests {
             serde_json::from_value::<SessionReplaceReply>(wire).unwrap(),
             noted
         );
+    }
+
+    /// Why: the stream kind decides which surface a session gets and which runtime the supervisor runs it under, so
+    /// a terminal agent that streamed as a direct agent would lose its real terminal (R-B9WN9 keeps raw terminal mode
+    /// primary), and a direct agent that streamed as a grid would show nothing. Specified: exactly the directly
+    /// integrated kinds, today only Antigravity (ACP), stream as direct agents, every other kind streams as a grid,
+    /// and the wire words are `grid` and `direct_agent`. The direct kinds are named here rather than derived from
+    /// another property (such as being experimental), so that adding one is a deliberate edit of this list.
+    #[test]
+    fn only_directly_integrated_kinds_stream_as_direct_agents() {
+        const DIRECT: &[AgentKind] = &[AgentKind::AntigravityAcp];
+        for &kind in AgentKind::ALL {
+            let expected = if DIRECT.contains(&kind) {
+                StreamKind::DirectAgent
+            } else {
+                StreamKind::Grid
+            };
+            assert_eq!(kind.stream_kind(), expected, "{kind:?}");
+        }
+        for (stream, word) in [
+            (StreamKind::Grid, "grid"),
+            (StreamKind::DirectAgent, "direct_agent"),
+        ] {
+            assert_eq!(stream.word(), word);
+            assert_eq!(
+                serde_json::to_value(stream).unwrap(),
+                serde_json::json!(word)
+            );
+        }
     }
 }

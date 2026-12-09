@@ -28,8 +28,10 @@ styled runs. The format, its bounds and its golden fixtures are in `crates/farhe
 
 **What a grid stream is**
 
-- R-HJEGZ: Every terminal attachment's data channel carries a grid stream: rows of styled runs from the supervisor's
-  interpretation of the host terminal's output.
+- R-HJEGZ: A PTY terminal's attachment carries a grid stream on its data channel: rows of styled runs from the
+  supervisor's interpretation of the host terminal's output. A directly integrated agent's main surface carries the
+  direct-agent stream instead; `Attach` names the stream and the supervisor refuses one that is not the terminal's own
+  before it takes anything over.
 - R-D8EV6: The grid stream format is not permanent: it changes with ordinary protocol bumps, unlike the terminal host's
   protocol and snapshots.
 
@@ -61,13 +63,21 @@ styled runs. The format, its bounds and its golden fixtures are in `crates/farhe
 
 ## Rules
 
-### R-HJEGZ: Every attachment is a grid stream
+### R-HJEGZ: An attachment carries its terminal's own stream
 
-The terminal runs in a terminal host and the supervisor interprets its output. Since every attachment carries a grid
-stream, `Attach`, `Attached` and the client's terminal socket say nothing about stream kind, and `SessionInfo` and
-`TabInfo` report no terminal kind.
+A PTY terminal runs in a terminal host and the supervisor interprets its output; a directly integrated agent runs in an
+agent host and the supervisor speaks its protocol. `Attach` names the stream the viewer reads (`grid` or
+`direct_agent`), the client's terminal socket asks for it with `?stream=` (absent means the grid), and `Attached` echoes
+it. The stream is the terminal's, never the viewer's choice: a tab's is always the grid, and an agent terminal's is its
+agent kind's (`AgentKind::stream_kind`), so a mismatched attach is refused before it takes anything over. `SessionInfo`
+and `TabInfo` report no terminal kind. The direct-agent stream's format is in
+`crates/farhelm-proto/src/direct_agent/CONTRACT.md`.
 
 enforced_by: test:crates/farhelm-proto/src/lib.rs::attached_json_shape_is_pinned,
+test:crates/farhelm-proto/src/lib.rs::only_directly_integrated_kinds_stream_as_direct_agents,
+test:crates/farhelm-helm/src/client.rs::a_mismatched_attached_echo_releases_the_channel_upstream,
+test:crates/farhelm/tests/e2e/session_lifecycle.rs::a_direct_agent_attach_is_refused_without_detaching_the_holder,
+test:crates/farhelm/tests/e2e/structured_launches.rs::a_stored_direct_agent_session_refuses_a_plain_restart,
 test:crates/farhelm-proto/src/lib.rs::a_session_cached_with_terminal_kinds_still_decodes, review
 
 ### R-D8EV6: The format follows the protocol version

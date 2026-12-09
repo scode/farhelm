@@ -50,6 +50,12 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
 - 2026-12-08 (R-YRX91): protocol 96 added `SyncCredentialFile` and its `CredentialFileSynced` reply, which deliver an
   ordinary SSH host's managed credential files over the helm connection rather than a second SSH session; older
   supervisors cannot decode their tags; source: maintainer decision 2026-12-08, planning of ssh-host-credentials
+- 2026-12-08 (R-1RGP7, R-CWSC0, R-HJEGZ, R-MG4R6, R-W3HK1): protocol 97 added the experimental `antigravity-acp` launch
+  harness and agent kind, the required `stream` field on `Attach` and `Attached` (with `?stream=` on the helm's `/term`
+  WebSocket), and the `direct_agent` messages a directly integrated agent's terminal streams; a peer at 96 refuses the
+  new variants and lacks the field, so the bump is an ordinary incompatible change. Protocol-resumable launches add no
+  stored field: a launch's resumability is derived from its kind's stream, so every existing create fingerprint keeps
+  its bytes; source: PR 2 of the `directly-integrated-harnesses-acp` plan
 - 2026-12-10 (R-YRX91, R-4FXJF): before protocol 96 was released, `SyncCredentialFile` gained the helm's `order` and the
   `CredentialFileBehind` and `CredentialFileReplaced` replies, without another bump, so that a delivery the helm
   abandoned and the supervisor reads late (from a stalled old connection) cannot undo a newer one: the supervisor

@@ -1646,6 +1646,7 @@ async fn handle_attach(
     selector: TerminalSelector,
     lease: String,
     if_unowned: bool,
+    stream: farhelm_proto::StreamKind,
 ) {
     if cols == 0 || rows == 0 {
         reply_error(
@@ -1719,6 +1720,47 @@ async fn handle_attach(
     };
     if let Err(error) = require_active_launch(&entry.info.launch) {
         reply_error(tx, req_id, error.kind, error.message).await;
+        return;
+    }
+    // This build has no protocol driver, so it has no direct-agent stream
+    // to serve: an attach asking for one is refused with the same words as
+    // a create or Restart of such an agent, so `Attached.stream` always
+    // names the stream the client is actually sent. Refused before the
+    // takeover, like the mismatch below.
+    match stream {
+        farhelm_proto::StreamKind::Grid => {}
+        farhelm_proto::StreamKind::DirectAgent => {
+            reply_error(
+                tx,
+                req_id,
+                ErrorKind::InvalidRequest,
+                crate::agent_kind::DIRECT_AGENTS_UNSUPPORTED,
+            )
+            .await;
+            return;
+        }
+    }
+    // The stream an attachment carries is the session kind's, never the
+    // viewer's choice: a viewer that asked for the other one would read
+    // every frame in the wrong format. Refused here, before the takeover,
+    // so a mismatched attach costs the current client nothing. A tab is
+    // always a terminal and always streams as a grid.
+    let expected = match &terminal_id {
+        TerminalId::Agent => entry.snapshot.kind.stream_kind(),
+        TerminalId::Tab(_) => farhelm_proto::StreamKind::Grid,
+    };
+    if stream != expected {
+        reply_error(
+            tx,
+            req_id,
+            ErrorKind::InvalidRequest,
+            format!(
+                "this terminal streams as {}, not {}",
+                expected.word(),
+                stream.word()
+            ),
+        )
+        .await;
         return;
     }
     // Which terminal this attach is FOR, resolved once here and used for
@@ -1957,7 +1999,11 @@ async fn handle_attach(
     // any lock: it must precede the catch-up so the client's `attach()` can
     // return and its consumer can start draining, and it must not AWAIT
     // here, because `attachments` is held.
-    permit.send(reply_frame(&ControlMsg::Attached { req_id, channel }));
+    permit.send(reply_frame(&ControlMsg::Attached {
+        req_id,
+        channel,
+        stream,
+    }));
     let (pause_tx, pause_rx) = watch::channel(None);
     let (forwarder_shutdown, shutdown_rx) = watch::channel(false);
     let (input, input_failure) = super::grid_stream::HostAttach::new(terminal.clone());
@@ -3032,6 +3078,7 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
             terminal: selector,
             lease,
             if_unowned,
+            stream,
         } => {
             handle_attach(
                 sup,
@@ -3045,6 +3092,7 @@ pub(crate) async fn handle_control(sup: &Arc<Supervisor>, msg: ControlMsg, ctx: 
                 selector,
                 lease,
                 if_unowned,
+                stream,
             )
             .await
         }
@@ -7564,6 +7612,7 @@ mod tests {
                         terminal: TerminalSelector::default(),
                         lease: "stop-test".to_string(),
                         if_unowned: false,
+                        stream: farhelm_proto::StreamKind::Grid,
                     },
                     ConnectionCtx {
                         panics: &mpsc::channel(1).0,
@@ -7642,6 +7691,7 @@ mod tests {
                         },
                         lease: "timeout-test".to_string(),
                         if_unowned: false,
+                        stream: farhelm_proto::StreamKind::Grid,
                     },
                     ConnectionCtx {
                         panics: &mpsc::channel(1).0,
@@ -9850,6 +9900,111 @@ mod tests {
         );
     }
 
+    /// Why: this supervisor has no protocol driver yet, so a directly
+    /// integrated agent it started would run with nobody reading its
+    /// standard streams. The unit test beside `require_supported_stream`
+    /// proves the check; this one proves the create entry actually runs it
+    /// before anything durable happens. A keyed create matters most: a
+    /// refusal recorded against the key would replay this refusal to a
+    /// later supervisor that can run the agent.
+    ///
+    /// Specified: an Antigravity (ACP) create through the real
+    /// `CreateSession` handler, without a key and with one, in an existing
+    /// directory, is answered `InvalidRequest` with
+    /// `DIRECT_AGENTS_UNSUPPORTED`; afterwards the supervisor holds no
+    /// session, the store holds no row, and the key has no reservation.
+    #[farhelm_testtrace::test]
+    async fn a_direct_agent_create_is_refused_before_a_row_or_reservation() {
+        let state = StateDir::new();
+        let work = tempfile::tempdir().expect("workdir");
+        let sup = Supervisor::new_with_exe(state.path(), dummy_exe())
+            .await
+            .expect("supervisor");
+        let launch = farhelm_proto::SessionLaunch::Agent {
+            custom_reporting: None,
+            selection: LaunchSelection {
+                custom_agent: None,
+                harness: LaunchHarness::AntigravityAcp,
+                model: None,
+                effort: None,
+                permissions: None,
+                permission_flags: None,
+                wrapper_prefix: None,
+                workspace_trust: None,
+                container: None,
+            },
+            start: vec!["agy".into(), "acp".into()],
+            resume: None,
+        };
+        launch
+            .validate_new()
+            .expect("premise: the launch itself is well formed");
+        let (tx, mut rx) = mpsc::channel(CONNECTION_WRITER_QUEUE);
+        let mut channels = ConnectionChannels::default();
+        let mut tasks = tokio::task::JoinSet::new();
+        for (req_id, intent_key) in [(1u64, None), (2, Some("direct-agent-create".to_string()))] {
+            handle_control(
+                &sup,
+                ControlMsg::CreateSession {
+                    extra_instructions: None,
+                    setup_persistent_hooks: false,
+                    prompt: None,
+                    named_start: None,
+                    req_id,
+                    parent: None,
+                    inherit_agent: false,
+                    cwd: work.path().to_str().expect("utf-8 workdir").to_string(),
+                    launch: Some(launch.clone()),
+                    title: None,
+                    cols: 80,
+                    rows: 24,
+                    intent_key: intent_key.clone(),
+                    confirm_yolo: false,
+                    github_checkout: None,
+                    key_lives_with_session: false,
+                    request_fingerprint: None,
+                },
+                ConnectionCtx {
+                    panics: &mpsc::channel(1).0,
+                    tx: &tx,
+                    priority: &tx,
+                    channels: &mut channels,
+                    tasks: &mut tasks,
+                },
+            )
+            .await;
+            let decoded: ControlMsg =
+                serde_json::from_slice(&recv_create_reply(&mut rx).await.body).expect("decode");
+            let ControlMsg::Error {
+                req_id: replied,
+                kind,
+                message,
+                ..
+            } = decoded
+            else {
+                panic!("a direct agent create must be refused: {decoded:?}");
+            };
+            assert_eq!((replied, kind), (req_id, ErrorKind::InvalidRequest));
+            assert_eq!(message, crate::agent_kind::DIRECT_AGENTS_UNSUPPORTED);
+            if let Some(key) = &intent_key {
+                assert!(
+                    sup.store
+                        .reservation(key)
+                        .await
+                        .expect("read the key")
+                        .is_none(),
+                    "the refusal must not be recorded against the key, not even as a settled \
+                     failure"
+                );
+            }
+            assert!(sup.sessions.lock().await.is_empty());
+            assert!(
+                sup.store.load_all().await.expect("load").is_empty(),
+                "a refused create must store no session row"
+            );
+        }
+    }
+
     /// A command launch's resume command is bounded on BOTH axes, before it
     /// can reach the reservation row that stores a copy of it.
     ///
@@ -10480,6 +10635,7 @@ mod tests {
                 terminal: TerminalSelector::default(),
                 lease: "busy-host".into(),
                 if_unowned: false,
+                stream: farhelm_proto::StreamKind::Grid,
             })
             .await;
             let attached = self.reply(1).await;
@@ -10921,6 +11077,7 @@ mod tests {
                             terminal: TerminalSelector::Agent,
                             lease: "conformance-target".into(),
                             if_unowned: false,
+                            stream: farhelm_proto::StreamKind::Grid,
                         })
                         .await;
                         let attached = host.reply(10).await;

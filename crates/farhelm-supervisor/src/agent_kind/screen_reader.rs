@@ -84,6 +84,7 @@ pub(crate) fn status_line_yolo(harness: farhelm_proto::LaunchHarness, text: &str
         | LaunchHarness::Pi
         | LaunchHarness::Omp
         | LaunchHarness::Antigravity
+        | LaunchHarness::AntigravityAcp
         | LaunchHarness::OpenCode
         | LaunchHarness::Bash
         | LaunchHarness::Zsh
@@ -125,6 +126,7 @@ pub fn status_line_yolo_support_for_test(
         | LaunchHarness::Pi
         | LaunchHarness::Omp
         | LaunchHarness::Antigravity
+        | LaunchHarness::AntigravityAcp
         | LaunchHarness::OpenCode
         | LaunchHarness::Bash
         | LaunchHarness::Zsh
@@ -174,7 +176,14 @@ pub(crate) fn workspace_trust_prompt(
             | LaunchHarness::OpenCode,
         )
         | None => reader.trust_prompt(text),
-        Some(LaunchHarness::Bash | LaunchHarness::Zsh | LaunchHarness::Custom) => false,
+        // A directly integrated agent has no screen to read: its trust
+        // questions arrive as protocol events.
+        Some(
+            LaunchHarness::Bash
+            | LaunchHarness::Zsh
+            | LaunchHarness::Custom
+            | LaunchHarness::AntigravityAcp,
+        ) => false,
     }
 }
 
@@ -470,7 +479,10 @@ pub(crate) fn reader_for(kind: AgentKind) -> &'static dyn ScreenReader {
         AgentKind::Codex => &CodexReader,
         AgentKind::Muse => &MuseReader,
         AgentKind::Antigravity => &AntigravityReader,
-        AgentKind::Goose
+        // No screen reader: a directly integrated agent's status comes from
+        // its protocol, and the generic reader never sees a screen for it.
+        AgentKind::AntigravityAcp
+        | AgentKind::Goose
         | AgentKind::Pi
         | AgentKind::Omp
         | AgentKind::Grok
@@ -520,7 +532,8 @@ pub fn has_screen_rules_for_test(kind: AgentKind) -> bool {
 /// whose untrusted launches the drift tests expect to raise the session's trust flag.
 ///
 /// Mirrors [`workspace_trust_prompt`]'s dispatch rather than asking the kind's reader alone, since that dispatch is
-/// what the sampler runs: Muse has its own rule, plain shells and custom commands never carry the hint, and every other
+/// what the sampler runs: Muse has its own rule, plain shells, custom commands and directly integrated agents never
+/// carry the hint (a directly integrated agent has no screen; its questions arrive as protocol events), and every other
 /// harness goes through its kind's reader.
 #[cfg(any(test, feature = "test-seams"))]
 #[warn(clippy::wildcard_enum_match_arm)]
@@ -537,7 +550,10 @@ pub fn recognizes_trust_prompt_for_test(harness: farhelm_proto::LaunchHarness) -
         | LaunchHarness::Omp
         | LaunchHarness::Cursor
         | LaunchHarness::OpenCode => reader_for(harness.agent_kind()).has_trust_prompt_rules(),
-        LaunchHarness::Bash | LaunchHarness::Zsh | LaunchHarness::Custom => false,
+        LaunchHarness::Bash
+        | LaunchHarness::Zsh
+        | LaunchHarness::Custom
+        | LaunchHarness::AntigravityAcp => false,
     }
 }
 

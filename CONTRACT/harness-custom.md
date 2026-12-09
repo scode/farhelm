@@ -16,7 +16,8 @@ what custom integrations are written against.
 - R-X0YPF: Settings → **Custom agents** registers a user program for every host and environment of this helm, with an
   ID, a display name, one executable and switches for resumption and reporting.
 - R-8TTK1: A custom agent ID is lowercase letters or digits with internal hyphens, at most 32 characters, not a built-in
-  harness name or reserved word, and never changes.
+  harness name or reserved word, and never changes; one saved before its word became built-in is the exception in
+  detail.
 - R-VAHF4: A custom agent's command is a name on `PATH`, an absolute path or a path under ~/, without arguments or
   placeholders.
 
@@ -69,8 +70,13 @@ test:crates/farhelm-helm/src/custom_agents.rs::the_catalog_keeps_registration_id
 
 Saving an edit keeps the ID.
 
+A registration saved before its ID became a built-in agent type's word keeps loading, launching from the app and being
+editable; `--agent` with that word then names the built-in type, and the agents listing shows both.
+
 enforced_by: test:crates/farhelm-proto/src/custom_agents.rs::custom_ids_exclude_existing_cli_choices,
-test:crates/farhelm-helm/src/custom_agents.rs::the_catalog_keeps_registration_ids_stable, review
+test:crates/farhelm-helm/src/custom_agents.rs::the_catalog_keeps_registration_ids_stable,
+test:crates/farhelm-supervisor/src/store.rs::a_custom_agent_row_whose_id_became_a_built_in_word_still_loads,
+test:crates/farhelm-helm/src/custom_agents.rs::a_registration_whose_id_became_a_built_in_word_stays_editable, review
 
 ### R-VAHF4: The registered command
 

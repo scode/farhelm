@@ -1,0 +1,96 @@
++++
+summary = "Direct-agent stream format: how a directly integrated agent's session reaches its viewer as protocol-neutral events and what the viewer sends back; 't'-tagged JSON in both directions, decode bounds, the prompt size bound, attachments as host paths."
+depends = ["crates/farhelm-proto/src/grid"]
+implements = ["direct-agents","security","session-view"]
+
+[[owns]]
+path = "crates/farhelm-proto/src/direct_agent.rs"
+tag = "permanent"
+reason = "module file beside its directory"
++++
+
+# Direct-agent streams
+
+How a directly integrated agent's session reaches its viewer: the supervisor speaks the agent's protocol and sends what
+the agent does as `DirectAgentOutput` events; the viewer sends `DirectAgentInput` messages for what the user does. The
+types and their bounds are in `crates/farhelm-proto/src/direct_agent.rs`. Which attachments carry this stream rather
+than a grid is R-HJEGZ.
+
+## Summary
+
+**What the stream carries**
+
+- R-MG4R6: The stream is protocol-neutral: its events name no agent protocol or vendor, and a protocol driver in the
+  supervisor maps its protocol onto them.
+- R-W3HK1: Each message is one `t`-tagged JSON object in one data frame, in both directions; the format follows the
+  protocol version, like the grid's (R-D8EV6).
+- R-6A50T: An attach's catch-up is one snapshot of the session's state and most recent transcript, then live events with
+  nothing replayed between; a snapshot never nests another.
+
+**Decoding and bounds**
+
+- R-77XBE: Decoding is hardened as the grid's is (R-29ZYE): length before parsing, objects only, unknown `t` refused,
+  every identifier, label and list bounded; identifiers refuse control characters.
+- R-7KWMV: An output message is at most 1 MiB and an input message at most 64 KiB; an encoded prompt is held to 60 KiB,
+  strictly below the input ceiling (R-4DZA6).
+- R-MQ6EB: A prompt's attachments are at most 32 absolute host paths (from the upload pipeline), never file contents.
+
+## Rules
+
+### R-MG4R6: Protocol-neutral events
+
+The vocabulary is what agent protocols share: text and thought deltas, tool calls with a coarse kind and a diff or text
+body, a plan, permission requests with option IDs and labels, turns with a stop reason, the session's advertised modes,
+configuration options (model, effort and others) and commands, notices (checkout preparation, information, warnings,
+errors), an output gap, the user's prompt as sent, and the agent's exit. The experimental callout is the viewer's own,
+not an event.
+
+enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::every_output_variant_round_trips,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::every_output_variant_is_covered, review
+
+### R-W3HK1: Framing
+
+The helm relays every frame whole and unread, except that it reads an input message's `t` alone (R-QFDQ8). An unknown
+field is tolerated; an unknown `t` is not.
+
+enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::json_shape_is_pinned,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::unknown_fields_are_tolerated
+
+### R-6A50T: The catch-up snapshot
+
+The snapshot holds the advertised modes and choices, the plan, the turn in progress, every pending permission request,
+the prompts the supervisor accepted and holds until the agent is free, and the most recent transcript that fits, with a
+flag when earlier events were dropped. Every other event can appear in its transcript, so a viewer renders replayed and
+live events alike.
+
+A prompt's `UserPrompt` comes when the prompt goes to the agent, followed by its turn's `TurnStarted`; until then a held
+prompt is visible only in a snapshot's held prompts. A viewer whose prompt's fate a reconnect cut off therefore finds it
+either in the transcript or among the held prompts, and calls it unsent only when it is in neither (R-PXT0D).
+
+enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::snapshot_transcript_is_flat_and_bounded
+
+### R-77XBE: Hardened decode
+
+A permission request offers at least one option. Free text (prompts, replies, diffs, notices) is bounded by the message
+size alone, and is escaped by its renderer, never here (R-TVR0D).
+
+enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::malformed_messages_are_refused,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::identifiers_are_bounded,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::permission_options_are_bounded,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::output_size_is_bounded
+
+### R-7KWMV: Size bounds
+
+The prompt bound is measured on the encoded message, since escaping can multiply a prompt's length; the composer checks
+it before sending, so a prompt it accepted never ends the attachment at the helm's frame bound. The supervisor enforces
+the same bound on decode.
+
+enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::prompt_bound_is_below_the_frame_ceiling,
+test:crates/farhelm-proto/src/direct_agent/tests.rs::decode_holds_prompts_to_their_bound
+
+### R-MQ6EB: Attachments
+
+Each path is absolute, at most 4096 bytes, and holds no NUL or control character. Decoding checks only that shape; that
+a path came from the upload pipeline is the supervisor's to check, not the protocol's.
+
+enforced_by: test:crates/farhelm-proto/src/direct_agent/tests.rs::attachments_are_host_paths

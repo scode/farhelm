@@ -26,6 +26,7 @@ impl HookAgent {
             AgentKind::Grok => Some(Self::Grok),
             AgentKind::Antigravity => Some(Self::Antigravity),
             AgentKind::Claude
+            | AgentKind::AntigravityAcp
             | AgentKind::Codex
             | AgentKind::Goose
             | AgentKind::Pi

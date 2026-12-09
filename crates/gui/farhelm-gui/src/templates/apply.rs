@@ -592,7 +592,7 @@ fn replay(
                 let listed = context.catalog.is_some_and(|catalog| {
                     catalog
                         .iter()
-                        .any(|model| model.harness == harness && model.id == spelled)
+                        .any(|model| model.offered_by(harness) && model.id == spelled)
                 });
                 let edit = if listed {
                     draft.choose_catalog_model(harness, id, context.catalog, remembered(harness))

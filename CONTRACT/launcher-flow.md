@@ -547,10 +547,10 @@ test:crates/farhelm-helm/src/sessions_tests.rs::a_successful_structured_launch_r
 ### R-FEC0R: Trusted agent launches pin the canonical directory
 
 This applies when Farhelm applies automatic workspace trust to an agent's Create, Spawn or Clone of a Claude, Codex,
-Muse, Pi or Antigravity session in an existing directory: the helm asks the pinned target supervisor for the canonical
-directory, and the approval card and the launch use that same path, so retargeting the original alias (for example a
-symlink) cannot redirect the launch while it waits for Allow. Launches the user starts directly are not pinned this way;
-the supervisor admits their directory at launch as usual.
+Muse, Pi or Antigravity (TUI) session in an existing directory: the helm asks the pinned target supervisor for the
+canonical directory, and the approval card and the launch use that same path, so retargeting the original alias (for
+example a symlink) cannot redirect the launch while it waits for Allow. Launches the user starts directly are not pinned
+this way; the supervisor admits their directory at launch as usual.
 
 Why: retargeting the original alias cannot redirect the launch during the wait for Allow.
 

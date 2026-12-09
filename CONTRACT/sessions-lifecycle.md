@@ -73,8 +73,8 @@ the environments-sandbox-sessions and environments-containers parts.
   when they name its current value; their help says which field is fixed, and a pick that reaches one is refused.
 - R-RXD4A: The Restart with launcher shows current settings, marks edited fields, and keeps its primary action inactive
   until a setting changes or a conversation is entered.
-- R-0B625: An agent launch with a stored resume command offers Restart with even without a captured conversation, then
-  requiring a conversation (registration rules in detail).
+- R-0B625: An agent launch with a stored resume command, or a protocol-resumable direct launch, offers Restart with even
+  without a captured conversation, then requiring a conversation (registration rules in detail).
 - R-V600X: The Restart with action reads "Restart", or "Stop and restart" while the shown agent is working; the
   launcher's ordinary controls and rules apply.
 - R-6S5D7: Restart with stops a working agent only with confirmation on its action; a live agent in any other status is
@@ -346,12 +346,12 @@ review
 
 ### R-0B625: Restart with without a captured conversation
 
-For an agent launch with a stored resume command, Restart with is available even without a captured conversation; its
-conversation field is then required and explains why. A registered custom agent also needs a current registration that
-supports resumption. The editor can open on the saved resume command while the registration list is loading or
-unreadable: it keeps the required conversation field visible, explains the wait beside it, and holds Restart until it
-has a usable entry. A known deletion of the registration, or its loss of resumption, explains why Restart is unavailable
-and removes the conversation requirement.
+For an agent launch with a stored resume command, or a directly integrated agent's launch that resumes over its
+protocol, Restart with is available even without a captured conversation; its conversation field is then required and
+explains why. A registered custom agent also needs a current registration that supports resumption. The editor can open
+on the saved resume command while the registration list is loading or unreadable: it keeps the required conversation
+field visible, explains the wait beside it, and holds Restart until it has a usable entry. A known deletion of the
+registration, or its loss of resumption, explains why Restart is unavailable and removes the conversation requirement.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::unread_custom_registration_keeps_the_required_restart_conversation_visible,

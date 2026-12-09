@@ -175,7 +175,8 @@ fn render(agent: &Command) -> String {
          safety checks. Farhelm believes the statement and never\n\
          checks the command, so say it truthfully. On a command launch --agent TYPE declares\n\
          the agent type the command runs. Bash and Zsh are shell types and cannot be\n\
-         declared there. The command must then contain {farhelm_args} as one\n\
+         declared there, and neither can antigravity-acp, which runs only as an agent\n\
+         launch. The command must then contain {farhelm_args} as one\n\
          argument where Farhelm adds its own. --resume-command (needs --agent) is the command\n\
          that resumes a conversation, with {conversation} and {farhelm_args}; without one the\n\
          session cannot be restarted (--no-resume-command drops one a template set). An\n\
@@ -215,9 +216,10 @@ fn render(agent: &Command) -> String {
          mutually exclusive. The message is sent once, when the agent starts; Restart,\n\
          Clone and Replace do not send it again. Templates can set a prompt for every\n\
          launch using them, including template create/edit through these shared flags.\n\
-         Antigravity, Claude, Codex, Cursor, Grok, Muse, OMP and OpenCode accept initial prompts;\n\
-         Goose, Pi and custom commands do not. Muse cannot combine one with a named\n\
-         conversation. --inherit-agent refuses prompt flags; use an ordinary spawn.\n\
+         Antigravity, Antigravity (ACP), Claude, Codex, Cursor, Grok, Muse, OMP and OpenCode\n\
+         accept initial prompts; Goose, Pi and custom commands do not. Muse cannot combine\n\
+         one with a named conversation. --inherit-agent refuses prompt flags; use an\n\
+         ordinary spawn.\n\
          Newlines and tabs are allowed; other control characters are refused. The prompt\n\
          shares the 64 KiB launch budget. A create's approval card shows the full message.\n\
          \n\

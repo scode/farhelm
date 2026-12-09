@@ -1,6 +1,6 @@
 +++
 summary = "Launch vocabulary both sides must agree on exactly: LaunchSelection and LaunchHarness capability methods, SessionLaunch as one resolved value end to end, launcher template application and catalog families, command placeholder filling, conversation selectors, YOLO classification, custom-agent catalog entries."
-implements = ["launcher-composer","launch-agent-options","templates","session-creation","sessions-restart","agent-cli-launch","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","templates-quick-launch","durability-and-upgrades"]
+implements = ["launcher-composer","launch-agent-options","templates","session-creation","sessions-restart","agent-cli-launch","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","templates-quick-launch","durability-and-upgrades","direct-agents"]
 
 [[owns]]
 path = "crates/farhelm-proto/src/command_shell.rs"
@@ -62,6 +62,9 @@ rule here names the shared type or function every side uses, so no side keeps it
   legacy launch (list in detail).
 - R-Q543M: The helm resolves every create to a `SessionLaunch`; the supervisor validates it (refusing legacy), stores it
   whole, and every later operation reads that stored value, never re-deriving it.
+- R-CWSC0: A directly integrated agent's launch carries no `{farhelm_args}` or `{conversation}` and no resume command;
+  it resumes through its protocol, which is derived from its agent kind's stream and never stored, so existing create
+  fingerprints keep their bytes (R-KXF2K).
 - R-JQWJZ: An agent's create carries a `LaunchRequest`, which never holds composed argv.
 - R-CDEEH: The structured launch snapshot is declarative provenance, never a client-owned compiler input; old sessions
   without one stay without one.
@@ -83,7 +86,7 @@ rule here names the shared type or function every side uses, so no side keeps it
 - R-Q190K: Stored launches classify a missing or unsupported agent mode as YOLO for the host guard and the shield, even
   on older wire or cached rows.
 - R-50PZM: `LaunchHarness::guarded_flags` is the single source for both the compiled Guarded argv and the launcher's
-  help text.
+  help text; a directly integrated agent's Guarded is a protocol mode with no flags.
 - R-EQTSB: A Guarded resume copies the Guarded flags before its conversation selector, including before Codex's resume
   subcommand.
 - R-MWNX1: The helm's remembered permission discards a permission equal to the harness's omitted mode; explicit YOLO on
@@ -119,9 +122,11 @@ rule here names the shared type or function every side uses, so no side keeps it
 - R-53JY9: Choosing an agent type runs the shared `reconcile_harness_selection`, so a click, a search result and a
   template reconcile alike.
 - R-TZYXB: Model changes drop unsupported efforts; on an agent-type change a matching catalog entry keeps the model,
-  else the old type's custom model clears (list in detail).
-- R-Q9RWS: The fold refuses inapplicable fields, ownerless agent choices, reserved IDs, unsupported effort/permission,
-  fixed or unknown hosts; any refusal leaves the launcher unchanged (list in detail).
+  else the old type's custom model clears; a borrowed catalog is read but never owned, and a model survives a switch
+  between a borrower and its lender (list in detail).
+- R-Q9RWS: The fold refuses inapplicable fields, ownerless agent choices, model IDs the catalog reserves, unsupported
+  effort/permission, undeclarable command agents, fixed or unknown hosts; any refusal leaves the launcher unchanged
+  (list in detail).
 - R-1Z1R5: The helm's `farhelm spawn` keeps its strict host flag (no equal-value removal there).
 - R-M72RW: The eligibility fold lives in the protocol crate and also judges ⚡ marking, hints and agent writes; only the
   active kind counts (Agent needs an agent, including a registration ID for Custom; Command a nonblank command; no kind
@@ -137,6 +142,13 @@ rule here names the shared type or function every side uses, so no side keeps it
   treating it as custom, except an unlabelled exact agent name with no agent selected; a helm test pins that list.
 - R-YMH1Y: Desktop and CLI take a launch's YOLO answer from `effective_command_yolo`; a custom declaration supplies YOLO
   for its command without discarding the draft's explicit answer.
+
+**Custom agent IDs**
+
+- R-7K330: A custom agent ID's reservation (no built-in agent type's word, no reserved word) applies only where a
+  registration is created and where the agent CLI's `--agent` reads an ID; stored launches, templates and saved
+  registrations check only its shape, so one saved before its ID became a built-in word keeps loading, launching and
+  being editable, and `--agent` with that word names the built-in type (R-8TTK1's exception).
 
 ## Rules
 
@@ -158,6 +170,15 @@ snapshot capture uses (`IntegrationSnapshot::of`, the kind and resume argv, deri
 
 enforced_by: test:crates/farhelm-proto/src/session_launch.rs::legacy_is_refused_and_agent_commands_are_checked,
 test:crates/farhelm-proto/src/session_launch.rs::yolo_and_kind_come_from_the_launch, review
+
+### R-CWSC0: A direct agent's launch resumes over its protocol
+
+The composed launch has nothing for a CLI template to fill: the agent's instructions and its conversation travel in the
+protocol, so `validate_new` refuses either placeholder and any resume command on such a launch, and Restart and Restart
+with count it as having a resume path anyway. Restart still needs a conversation the session captured, and a run known
+to continue none cannot resume it. A PTY agent's launch keeps its placeholders and its resume command.
+
+enforced_by: test:crates/farhelm-proto/src/session_launch.rs::direct_agent_launches_resume_over_their_protocol, review
 
 ### R-JQWJZ: Agent creates carry a request
 
@@ -226,7 +247,11 @@ test:crates/farhelm-proto/src/yolo.rs::structured_selections_are_classified_by_p
 
 Why: so the compiled command and the help shown to the user cannot describe different flags.
 
-enforced_by: test:crates/farhelm-helm/src/launches.rs::guarded_modes_pin_fresh_and_resume_argv, review
+Antigravity (ACP)'s `guarded_flags` is empty: its Guarded is the agent's protocol mode, which the supervisor sets once
+the agent starts (R-X38P6).
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::guarded_modes_pin_fresh_and_resume_argv,
+test:crates/farhelm-helm/src/launches.rs::antigravity_acp_compiles_to_agy_acp_with_choices_as_launch_data, review
 
 ### R-EQTSB: Permission flags precede the resume selector
 
@@ -332,20 +357,25 @@ Beyond R-CYK8Y (a known model ID with a single owner supplies the agent type): s
 model does not offer. On a change of agent type, a matching destination catalog entry takes ownership of the model,
 including an older entry; otherwise a custom model owned by the old agent type is cleared. With no agent type chosen, a
 model only one agent type offers picks that type. Models are compared in the agent type's own catalog spelling, as the
-launcher and the helm's compiler compare them.
+launcher and the helm's compiler compare them. An agent type that borrows another's catalog rows
+(`LaunchHarness::model_catalog`: Antigravity (ACP) reads Antigravity (TUI)'s) is compared against those rows but never
+owns them, so a model alone still picks the lending type and a model survives a switch between the two.
 
 enforced_by: test:crates/farhelm-proto/src/launcher.rs::setting_a_model_reconciles_as_choosing_it_by_hand,
-test:crates/farhelm-proto/src/launcher.rs::older_catalog_models_pick_their_agent_for_templates_and_flags
+test:crates/farhelm-proto/src/launcher.rs::older_catalog_models_pick_their_agent_for_templates_and_flags,
+test:crates/farhelm-proto/src/launcher.rs::a_direct_variant_shares_its_drivers_models_without_owning_them,
+test:crates/farhelm-proto/src/launcher.rs::a_custom_model_survives_switching_between_a_direct_variant_and_its_driver
 
 ### R-Q9RWS: What the fold refuses
 
 Beyond R-94924: `apply_template` refuses a field that does not apply to the launch kind then active; an agent-launch
 choice with no agent type (other than the single-owner model case); an ID reserved by the model catalog; an effort or
-permission the agent type does not offer; a host the caller holds fixed; and a host no known install has (a host row in
-the identity-mismatch phase does not count, exactly as for the create default).
+permission the agent type does not offer; on the command kind, an agent type no command launch may declare (a shell, or
+a directly integrated agent such as Antigravity (ACP), R-YHNGN); a host the caller holds fixed; and a host no known
+install has (a host row in the identity-mismatch phase does not count, exactly as for the create default).
 
 enforced_by: test:crates/farhelm-proto/src/launcher.rs::a_field_that_does_not_apply_refuses_the_template_naming_it,
-review
+test:crates/farhelm-proto/src/launcher.rs::a_command_template_cannot_declare_a_direct_agent, review
 
 ### R-1Z1R5: Spawn's fixed host stays strict
 
@@ -400,3 +430,25 @@ Beyond R-3R2PJ (a custom agent declaration supplies the YOLO answer): the draft'
 later built-in command.
 
 enforced_by: review
+
+### R-7K330: The ID reservation guards new IDs only
+
+`custom_agents::validate_id` (the shape plus the reservation) guards creating a registration (`CustomAgent::validate`)
+and the agent CLI's `--agent`, which tries the built-in words first. Everything else that meets an ID checks only
+`validate_id_shape`: an edit of an existing registration and a launch compiled from one (`CustomAgent::validate_saved`),
+a stored session launch, and a template when it is saved or applied. An edit cannot introduce a reserved word, because
+it keeps the ID of the row it rewrites.
+
+Why: every new built-in agent type reserves its word, and a registration, session or template saved while that word was
+a valid custom ID must keep loading; one stored session row that fails validation fails the supervisor's whole session
+load.
+
+For such a registration, `--agent <word>` names the built-in type, so the agent CLI cannot reach it by its ID, and the
+agents listing can show a built-in row and a custom row with the same ID. R-8TTK1 states this as the product's
+exception, and R-4R0NA and R-WF3TF point to it.
+
+enforced_by: test:crates/farhelm-proto/src/custom_agents.rs::a_reserved_id_is_refused_for_writes_but_keeps_its_shape,
+test:crates/farhelm-proto/src/session_launch.rs::a_stored_custom_launch_keeps_an_id_a_later_built_in_reserved,
+test:crates/farhelm-supervisor/src/store.rs::a_custom_agent_row_whose_id_became_a_built_in_word_still_loads,
+test:crates/farhelm-helm/src/custom_agents.rs::a_registration_whose_id_became_a_built_in_word_stays_editable,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::a_registration_whose_id_became_a_built_in_word_saves_edits_but_is_not_registered_again
