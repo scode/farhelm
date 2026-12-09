@@ -94,3 +94,87 @@ agent-integration contracts was added. That was its one fix-in-this-work finding
 Every rule the plan listed complies, and so do the Codex launch rules routing had missed. Two routing limits were
 recorded with nothing to do now. The test files cannot be routed to the Codex product spec, and the systemd scope
 helper's dependency cannot be declared, so future reviews of these tests need those rules brought in by hand.
+
+### Landing
+
+#### What landed with it
+
+Since the executor started this plan from main, main gained one other change: the fix-antigravity-effort-flag plan
+(#5217, landed in the round just before this one), which updated Antigravity's model suggestions and edited the same
+real-agent drift test files for Antigravity's model. The two changes meet in those files but touch different agents, and
+the rebase applied cleanly. It was the only plan in this round.
+
+An independent reviewer and I read the change against main. We checked:
+
+- **The Antigravity change.** Its edits to the drift tests are all on Antigravity's side, and this plan's are all on
+  Codex's. Both survive the rebase intact.
+- **The new probe and its negative control.** The check (Farhelm's Codex launch with hooks off) and the control (exactly
+  that command line without `--no-daemon`) are sound. The control's shell command is traced into the private shared
+  server's own systemd scope, not just "outside the session".
+- **Cleanup.** The private server and its scope are stopped on success, failure and panic. The scope also ends itself
+  after 720 seconds, so a killed run cannot leave a server behind. The real `~/.codex` is never read or written, and the
+  scope's name is unique to the run.
+- **Code rules.** No new per-agent branching in shared code.
+
+The spec-compliance review came back clean. It agreed that the farhelm crate's manifest needed the two dependencies the
+plan added, so that reviews of the drift tests see the Codex launch rules.
+
+#### Fixes made while landing
+
+- **The model-selection drift test would have failed on Codex's model-retirement notice, instead of reporting that it
+  could not run.** The plan changed what the Codex drift tests wait for at startup, from Codex's banner or its `›`
+  prompt marker to the footer's "· Context" segment, which only appears once Codex's input box is live. That stops the
+  tests from treating Codex's folder trust question as the input box. But when Codex asks whether to switch away from a
+  model it is retiring, it shows no footer. The old `›` marker matched that question, and the model-selection test then
+  reported "could not run", because the question is the user's to answer. Under the plan's new wait it would have timed
+  out and failed instead. I added "use existing model", a phrase only that question shows, as a second thing the startup
+  wait accepts. That restores the earlier handling of that one screen without letting the trust question through. The
+  reviewer checked the fix: no trust or folder dialog contains the phrase, and an existing unit test checks that none of
+  Codex's startup cues appears in its folder dialog.
+- **A comment in the probe said `CODEX_HOME` points past "the fixture's mirror" of `~/.codex`.** Codex has no such
+  mirror in these tests. It now says that both sessions set `CODEX_HOME` to the private home.
+
+Worth knowing, from the review:
+
+- **The stricter startup wait now applies to every Codex drift category, and only the base case has run it live.** The
+  report already suggests one full Codex drift run (`--category all --harness codex`), which spends vendor turns. The
+  categories most likely to notice are the ones that wait for startup while something else covers the input box: a
+  restart under a rate-limit notice, or a launch whose first prompt is already running.
+- **The report, and the commit message now on main, call one of the two new manifest dependencies "the agent-integration
+  contract".** It is the contract of the supervisor's per-agent launch and recognition code, not the product spec's
+  agent-integration rules. The dependency itself is correct; only its name in the report and the commit message is
+  wrong.
+- **The live base case passed under the new startup wait with Codex signed in by API key, so the footer's context
+  segment does appear for an API-key login.** That makes the report's open question about API-key logins less likely to
+  matter. Only the private home with a dummy key lacked the segment.
+
+#### What the landing made untrue in the report
+
+Nothing the landing changed. The fix above restores behavior the report did not cover, and the report already misnamed
+one manifest dependency (see above).
+
+#### Checks
+
+These checks ran on the plan's PR rebased onto main (which by then included #5217), with the landing fix. Main after the
+merge is exactly that tree. The plan changes only the opt-in real-agent drift tests, their docs, one manifest and
+TODO.md. The builds and tests ran on the maintainer's SSH test worker, an arm64 (aarch64) Ubuntu machine, to keep them
+off the shared development host:
+
+- `cargo clippy -p farhelm --all-targets`, on the test worker, without `-D warnings` because one warning already on main
+  since #5120 (an unused method in the helm's notification settings) would fail that flag. That was the only warning,
+  before and after the landing fix.
+- The drift module's tests that need no real agent
+  (`cargo nextest run -p farhelm --test e2e -E 'test(/real_agent_capture::drift::/)'`), on the test worker: recorded run
+  429a1535-35ec-481f-a42f-1af5b3890bd4 before the landing fix and 9c29c0fb-4b20-400c-88a6-94cb9e5f0a7f after it, 74
+  passed each time.
+- `python3 -B scripts/spec-for check` (no errors), `cargo fmt --all -- --check`, the test-sleep check
+  (`scripts/check-test-sleeps.py`) and `dprint check` on the changed Markdown files, locally, before and after the fix:
+  passed.
+
+Reused: the executor's live Codex base drift case (`python3 -B scripts/run-harness-drift.py --harness codex`), run
+9fe77fec-ea31-44a8-b40c-7afc7c3e4874, passed on Codex 0.175.0. The landing fix only adds a startup cue for a screen that
+run did not see, so it still covers the path the case takes. The run also predates the rebase onto #5217, whose edits to
+the drift tests are all on Antigravity's side, so the Codex path it ran is unchanged. Skipped: any live drift run at
+landing, since those spend real vendor turns and upgrade the installed agent; the other Codex drift categories, which
+the plan did not run either (see above); and the workspace test battery, since nothing outside the opt-in drift tests
+changed.
