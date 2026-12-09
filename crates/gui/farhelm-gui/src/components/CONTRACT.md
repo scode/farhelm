@@ -1,7 +1,7 @@
 +++
 summary = "Components, host text and time: controls over GPUI Kit that require label, help and role; theme tokens as the only color source; dialog frames; the one owner of one-shot transitions; Kit confinement; host-supplied text as a type (one escaping element, direction isolation); the one ticker, shared clocks and clock text in the viewer's zone."
 depends = ["crates/farhelm-proto","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/layers","vendor"]
-implements = ["desktop-chrome-and-ui","keyboard-focus","security","session-status-row","terminal-links","launcher-composer","launch-agent-options","templates-quick-launch","session-view","sessions-lifecycle","templates"]
+implements = ["desktop-chrome-and-ui","keyboard-focus","security","session-status-row","terminal-links","launcher-composer","launch-agent-options","templates-quick-launch","session-view","sessions-lifecycle","templates","file-links"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/host_text.rs"

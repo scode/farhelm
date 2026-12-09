@@ -16,7 +16,7 @@ use std::time::Duration;
 use farhelm_grid_model::LinkKind;
 use farhelm_helm_client::fake::transfers::{FakeAnswer, FakeTransfer};
 use farhelm_helm_client::{OpenOutcome, SavedDownload};
-use farhelm_proto::grid::{GridInput, MouseEventKind};
+use farhelm_proto::grid::{GridInput, GridOutput, MouseEventKind};
 use farhelm_proto::ui_channel::{PREFERENCES_KEY, Preferences};
 use gpui::{
     Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Point,
@@ -1558,7 +1558,7 @@ fn a_copy_click_puts_the_contents_on_the_clipboard_without_saving(cx: &mut TestA
 /// Images copy as images on a Mac, where GPUI's clipboard takes them, and are refused at once on Linux, where it takes
 /// text only, so no bytes cross for a copy that cannot land; the chord is Shift-Ctrl there, and Shift-Cmd is not.
 /// Specified: on a Mac a checked `shot.png` holding a PNG copies as a PNG image; on Linux Shift-Ctrl on it reads
-/// nothing and says only text can be copied, while Shift-Ctrl on a text file copies it, and Shift-Cmd on that file
+/// nothing, counts no clipboard write (it cancels no copy pending elsewhere) and says only text can be copied, while Shift-Ctrl on a text file copies it, and Shift-Cmd on that file
 /// copies nothing.
 #[gpui::test]
 fn images_copy_on_a_mac_and_are_refused_before_reading_on_linux(cx: &mut TestAppContext) {
@@ -1584,8 +1584,14 @@ fn images_copy_on_a_mac_and_are_refused_before_reading_on_linux(cx: &mut TestApp
     let away = h.at_cell(40, 5);
     h.rest_on(away);
     h.checked(image, "shot.png", 16);
+    let writes = h.writes();
     h.click_with(image, copy_chord(Platform::Linux));
     assert_eq!(h.copied().len(), 1, "no new read for the image");
+    assert_eq!(
+        h.writes(),
+        writes,
+        "a refused copy cancels no copy pending elsewhere"
+    );
     assert_eq!(
         h.status().as_deref(),
         Some("Copy failed: only text can be copied here; images can be copied on macOS")
@@ -1635,9 +1641,174 @@ fn only_the_latest_copy_reaches_the_clipboard(cx: &mut TestAppContext) {
     assert_eq!(h.status().as_deref(), Some("Copied to clipboard"));
 }
 
+impl Files<'_> {
+    /// The app's count of its own clipboard writes, which a pending copy compares at its late write.
+    fn writes(&mut self) -> u64 {
+        self.cx
+            .update(|_, cx| crate::components::clipboard_writes(cx))
+    }
+
+    /// How many program clipboard writes (OSC 52, either target) the terminal has applied. A primary-selection write
+    /// leaves the clipboard alone, so only this shows that one arrived and was handled rather than dropped.
+    fn program_writes(&mut self) -> u64 {
+        let owner = self.owner.clone();
+        self.cx
+            .update(|_, cx| owner.read(cx).program_clipboard_writes())
+    }
+
+    /// Put `text` on the clipboard as another app would: no Farhelm write, so no pending copy is cancelled by it.
+    fn foreign_clipboard(&mut self, text: &str) {
+        self.cx
+            .write_to_clipboard(gpui::ClipboardItem::new_string(text.into()));
+    }
+
+    /// Start a copy of the checked file at `on` (premise: its read went out and the line says "Copying…"), with
+    /// another app's "before" on the clipboard, so a later write is seen to replace it. The pointer first leaves, so
+    /// the hover and its check are fresh whatever the previous step left.
+    fn start_copy(&mut self, on: Point<Pixels>, path: &str) {
+        let away = self.at_cell(40, 5);
+        self.rest_on(away);
+        self.checked(on, path, 9_000_000);
+        self.foreign_clipboard("before");
+        let reads = self.copied().len();
+        self.click_with(on, copy_chord(Platform::Mac));
+        assert_eq!(
+            self.copied().len(),
+            reads + 1,
+            "the premise: the read went out"
+        );
+        assert_eq!(self.status().as_deref(), Some("Copying…"));
+    }
+}
+
+/// R-1JGRX, "The newer copy wins": a contents copy reads for seconds, and whatever the user copies inside Farhelm
+/// meanwhile is what the next paste must give, not the file that arrives later. Without this, an ordinary selection
+/// made while a big remote file loads is silently overwritten and the user pastes the wrong thing.
+///
+/// Specified: with a copy's read in flight, each of these later clipboard writes cancels it: a completed selection in
+/// the terminal (R-TASG4), Cmd+C on a selection, a program's OSC 52 clipboard write (R-FARNY), and a write through the
+/// app's copy controls' write point (every copy button and click-to-copy field). When the read then arrives, the
+/// clipboard keeps the later write, the status line says "Copy skipped: something newer was copied" (R-NY7J3), and that
+/// line fades at five seconds like a success. A read that fails after a later write is skipped the same way. Starting a
+/// copy that reads itself moves the app's write count, which is how a copy pending in another terminal learns of a
+/// newer one.
+#[gpui::test]
+fn a_later_clipboard_write_in_the_app_cancels_a_pending_copy(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.on(Platform::Mac);
+    h.show(
+        vec![row(0, "big.log", false), row(1, "some other text", false)],
+        None,
+    );
+    let on = h.at_cell(2, 0);
+
+    for later in ["a selection", "Cmd+C", "OSC 52", "a copy control"] {
+        h.start_copy(on, "big.log");
+        match later {
+            "a selection" => {
+                let (from, to) = (h.at_cell(0, 1), h.at_cell(8, 1));
+                h.drag(from, to, Modifiers::none());
+            }
+            "Cmd+C" => {
+                h.cx.dispatch_action(crate::actions::SelectAllInTerminal);
+                settle(h.cx);
+                h.cx.dispatch_action(crate::actions::CopyTerminalSelection);
+                settle(h.cx);
+            }
+            "OSC 52" => {
+                let write: GridOutput = serde_json::from_value(serde_json::json!(
+                    {"t":"clipboard","target":"clipboard","text":"from the program","last":true}
+                ))
+                .unwrap();
+                h.fake().output(write);
+                settle(h.cx);
+            }
+            _ => h.cx.update(|_, cx| {
+                crate::components::write_clipboard(
+                    gpui::ClipboardItem::new_string("from a copy button".into()),
+                    cx,
+                )
+            }),
+        }
+        let copied = h.clipboard();
+        assert!(
+            copied.as_deref().is_some_and(|text| text != "before"),
+            "the premise: {later} wrote the clipboard"
+        );
+        h.read_back(Ok(b"big\n".to_vec()));
+        assert_eq!(h.clipboard(), copied, "{later} stays on the clipboard");
+        assert_eq!(h.status().as_deref(), Some(copy::SKIPPED), "{later}");
+        advance(h.cx, Duration::from_secs(5));
+        assert_eq!(h.status(), None, "the skipped line fades");
+    }
+
+    h.start_copy(on, "big.log");
+    h.cx.update(|_, cx| {
+        crate::components::write_clipboard(gpui::ClipboardItem::new_string("newer".into()), cx)
+    });
+    h.read_back(Err(TransferError::Refused {
+        status: 404,
+        message: "the file is no longer readable".into(),
+    }));
+    assert_eq!(
+        h.status().as_deref(),
+        Some(copy::SKIPPED),
+        "a failed read after a newer write is skipped, not reported"
+    );
+
+    let away = h.at_cell(40, 5);
+    h.rest_on(away);
+    h.checked(on, "big.log", 9_000_000);
+    let before = h.writes();
+    h.click_with(on, copy_chord(Platform::Mac));
+    assert_eq!(
+        h.writes(),
+        before + 1,
+        "starting a copy counts as a newer copy"
+    );
+}
+
+/// The other side of R-1JGRX: only a write after the click cancels a copy, and only one that replaces the clipboard, so
+/// a copy is not lost to a write it already followed, or to a program setting the primary selection, which leaves the
+/// clipboard alone (R-376YQ), or to a copy made in another app, which Farhelm cannot see. Specified: with a Farhelm write
+/// made before the click, a program's primary-selection write (OSC 52; premise: the terminal applied it) and another
+/// app's clipboard write during the read, the read's contents reach the clipboard and the line says "Copied to
+/// clipboard".
+#[gpui::test]
+fn a_copy_survives_writes_before_it_and_writes_that_leave_the_clipboard_alone(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    h.on(Platform::Mac);
+    h.show(vec![row(0, "big.log", false)], None);
+    let on = h.at_cell(2, 0);
+    h.cx.update(|_, cx| {
+        crate::components::write_clipboard(gpui::ClipboardItem::new_string("earlier".into()), cx)
+    });
+    h.start_copy(on, "big.log");
+    let primary: GridOutput = serde_json::from_value(
+        serde_json::json!({"t":"clipboard","target":"primary","text":"selected","last":true}),
+    )
+    .unwrap();
+    let applied = h.program_writes();
+    h.fake().output(primary);
+    settle(h.cx);
+    assert_eq!(
+        h.program_writes(),
+        applied + 1,
+        "the premise: the terminal applied the primary-selection write"
+    );
+    h.foreign_clipboard("another app's");
+    h.read_back(Ok(b"big\n".to_vec()));
+    assert_eq!(h.clipboard().as_deref(), Some("big\n"));
+    assert_eq!(h.status().as_deref(), Some("Copied to clipboard"));
+}
+
 /// A file the hover already measured over the cap cannot be copied, so the click says so at once instead of moving up
-/// to 10 MB to find out. Specified: a checked file of 10,000,001 bytes copied with the chord reads nothing and the line
-/// says "Copy failed: the file is larger than 10 MB".
+/// to 10 MB to find out. Such a click will never write the clipboard, so it must not cost a copy pending in another
+/// terminal its result either (R-1JGRX counts only a newer copy). Specified: a checked file of 10,000,001 bytes copied
+/// with the chord reads nothing, leaves the app's clipboard write count where it was, and the line says "Copy failed:
+/// the file is larger than 10 MB".
 #[gpui::test]
 fn a_file_the_hover_measured_over_the_cap_is_refused_before_reading(cx: &mut TestAppContext) {
     let mut h = harness(cx);
@@ -1645,8 +1816,14 @@ fn a_file_the_hover_measured_over_the_cap_is_refused_before_reading(cx: &mut Tes
     h.show(vec![row(0, "big.log", false)], None);
     let on = h.at_cell(2, 0);
     h.checked(on, "big.log", 10_000_001);
+    let writes = h.writes();
     h.click_with(on, copy_chord(Platform::Mac));
     assert_eq!(h.copied(), Vec::<(String, usize)>::new());
+    assert_eq!(
+        h.writes(),
+        writes,
+        "a refused copy cancels no copy pending elsewhere"
+    );
     assert_eq!(
         h.status().as_deref(),
         Some("Copy failed: the file is larger than 10 MB")

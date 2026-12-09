@@ -16,6 +16,22 @@
 //! success does), or "Copy failed: …" until the next press. "Copied" means Farhelm handed the contents to the system
 //! clipboard; whether the system kept them is outside Farhelm's control (R-3FK26's best-effort clipboard rule, which
 //! includes Wayland dropping a write from an unfocused window, and an empty text being no write at all there).
+//!
+//! ## The newer copy wins
+//!
+//! The read can take seconds, and the user may copy something else meanwhile: select text in a terminal, press Cmd+C,
+//! click a copy button, or a program may write the clipboard (OSC 52). The contents must not then land over that, or
+//! the next paste gives the file instead of what the user copied last (R-1JGRX). So a copy notes the app's count of its
+//! own clipboard writes when it starts ([`crate::components::clipboard_writes`]), and when its bytes arrive it writes
+//! only if the count has not moved; otherwise it puts nothing on the clipboard and the line says it was skipped
+//! ([`SKIPPED`], R-NY7J3). Starting a copy that will read counts as a write too, so a copy started in another terminal
+//! cancels this one, as a second copy in the same terminal always has. A click refused before any bytes move (a file the
+//! hover measured over the cap, an image on Linux) does not count: it will never write, so it must not cost another
+//! terminal its copy. Copies made in other apps are not counted and do not cancel one.
+//!
+//! The count decides only the order. The terminal still keeps one copy in flight ([`FileLinks::copy`]), because
+//! replacing it abandons the earlier read on the helm at once, which saves moving up to 10 MB nobody will use; a copy
+//! cancelled by any other write reads on to the end and then stands down.
 
 use farhelm_helm_client::TransferError;
 use farhelm_input_mapping::Platform;
@@ -23,11 +39,16 @@ use gpui::{ClipboardItem, Context, Image, ImageFormat};
 
 use super::download::{Leaves, SENTENCE_ID};
 use super::{FileLinks, failure, format_size};
+use crate::components;
 use crate::host_text::{HostSentence, HostText};
 
 /// The largest file a copy reads: 10 MB in decimal bytes, like the host's own download limit, so the hover's sizes and
 /// this cap use one unit. A clipboard is not where a bigger file belongs.
 pub(in crate::terminal) const COPY_MAX_BYTES: u64 = 10_000_000;
+
+/// What the status line says when a later clipboard write cancelled a copy whose read was still running (R-1JGRX). It
+/// fades as a success does: the user's later copy is on the clipboard, so nothing needs their attention.
+pub(super) const SKIPPED: &str = "Copy skipped: something newer was copied";
 
 /// Why an image cannot be copied on Linux, whether the hover's path or the read's says so.
 const LINUX_IMAGE_REFUSAL: &str = "only text can be copied here; images can be copied on macOS";
@@ -167,7 +188,10 @@ impl FileLinks {
     /// the file may have grown since. `platform` is the hover's, which decides whether images copy.
     ///
     /// Only the latest copy may reach the clipboard: starting one drops the copy still in flight, which abandons its
-    /// read, so a large file asked for first can never land over a small one asked for after it.
+    /// read, so a large file asked for first can never land over a small one asked for after it. Nor may a copy land
+    /// over any later clipboard write in the app (the module docs, "The newer copy wins"): starting one that will read
+    /// counts as such a write, which cancels a copy pending in another terminal, and the read's late write checks the
+    /// count. A copy refused here, before reading, counts nothing, since it will never write.
     pub(super) fn copy(
         &mut self,
         path: String,
@@ -184,6 +208,11 @@ impl FileLinks {
         let Some(transfers) = self.transfers.clone() else {
             return;
         };
+        // This copy will read and then write, so it is the newer copy now: counting it here, at the click, makes every
+        // copy still pending in another terminal stand down, as the same terminal's earlier copy does below. Only
+        // after that is the start noted, so this copy's own count never cancels it and only a later write does.
+        components::note_clipboard_write(cx);
+        let started = components::clipboard_writes(cx);
         // The cap fits `usize` on every platform the app builds for.
         let reading = transfers.download_bytes(&self.session, &path, COPY_MAX_BYTES as usize);
         // Replacing the task drops the earlier copy's, as dropping the file links drops this one: either abandons the
@@ -192,7 +221,7 @@ impl FileLinks {
             let read = reading.await;
             let _ = files.update(cx, |files, cx| {
                 files.copying = None;
-                files.read(&path, read, platform, cx);
+                files.read(&path, read, platform, started, cx);
             });
         }));
         self.show(
@@ -202,14 +231,25 @@ impl FileLinks {
         );
     }
 
-    /// A copy's read finished: put what it read on the clipboard, or say why not.
+    /// A copy's read finished: put what it read on the clipboard, or say why not. `started` is the app's clipboard
+    /// write count when the copy started; a count that moved since means a later write cancelled the copy, whatever
+    /// the read brought, a failure included: the user has copied something newer, so this copy's outcome no longer
+    /// matters to them.
     fn read(
         &mut self,
         path: &str,
         read: Result<Vec<u8>, TransferError>,
         platform: Platform,
+        started: u64,
         cx: &mut Context<Self>,
     ) {
+        if components::clipboard_writes(cx) != started {
+            return self.show(
+                HostSentence::new(SENTENCE_ID).text(SKIPPED),
+                Leaves::Fading,
+                cx,
+            );
+        }
         let bytes = match read {
             Ok(bytes) => bytes,
             Err(TransferError::TooLarge { .. }) => {
@@ -224,8 +264,11 @@ impl FileLinks {
             Ok(Clip::Image(image)) => ClipboardItem::new_image(&image),
             Err(reason) => return self.copy_failed(Reason::Ours(reason), cx),
         };
-        // Best effort, as every clipboard write in the app is (R-3FK26): GPUI reports no failure to report here.
-        cx.write_to_clipboard(item);
+        // Best effort, as every clipboard write in the app is (R-3FK26): GPUI reports no failure to report here. Counted
+        // like every app clipboard write (R-KB6F9). No pending copy needs this count today, since this copy's click
+        // already cancelled every copy started before it and any started after cancelled this one, but a write that
+        // skipped the count would be the bypass that rule forbids, and a later reader would have to prove it harmless.
+        components::write_clipboard(item, cx);
         self.show(
             HostSentence::new(SENTENCE_ID).text("Copied to clipboard"),
             Leaves::Fading,

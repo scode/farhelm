@@ -70,8 +70,7 @@ of them can break it. Program hyperlinks and web addresses are in the terminal-l
 - R-NY7J3: Copy status reads "Copying…", then "Copied to clipboard" (fades) or "Copy failed:" with a reason (stays until
   next click); a clipped-disclosure copy says it cannot copy, and a cancelled one that it was skipped (R-1JGRX).
 - R-1JGRX: Any later clipboard write inside Farhelm (a selection, a copy shortcut or button, a program's clipboard
-  write) cancels a pending contents copy; copies in other apps are not seen (known gap: only a later contents copy
-  cancels).
+  write) cancels a pending contents copy; copies in other apps are not seen.
 - R-4NRBB: The desktop app deliberately does not set the macOS quarantine flag on files it downloads.
 
 **File types to open with Cmd-click**
@@ -342,6 +341,7 @@ clipboard write says it was skipped (R-1JGRX).
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_copy_refused_for_a_clipped_display_says_it_could_not_copy,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_copy_refused_for_a_held_back_display_says_it_could_not_copy,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_later_clipboard_write_in_the_app_cancels_a_pending_copy,
 review
 
 ### R-1JGRX: The newer copy wins
@@ -353,12 +353,17 @@ in a terminal (R-TASG4), a copy shortcut, a copy button anywhere in the app, or 
 gives what the user copied last. Copies made in other apps are not seen, and a contents copy that finishes after one
 still replaces it.
 
-Known gap: the desktop app cancels a pending contents copy only for a later contents copy; the other writes above do not
-cancel it yet, so a slow read still overwrites them and reports "Copied to clipboard".
-
 Why: the last thing the user copied is what a paste should give, as everywhere else.
 
-enforced_by: test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::only_the_latest_copy_reaches_the_clipboard, review
+Coverage: the tests pin each kind of write the terminal makes, the copy controls' shared write and a text field's Copy
+and Cut; that no other code writes the clipboard without counting is review.
+
+enforced_by: test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::only_the_latest_copy_reaches_the_clipboard,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_later_clipboard_write_in_the_app_cancels_a_pending_copy,
+test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_copy_survives_writes_before_it_and_writes_that_leave_the_clipboard_alone,
+test:crates/gui/farhelm-gui/src/components/tests/copy_button.rs::a_copy_button_click_counts_as_a_clipboard_write,
+test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::a_fields_copy_and_cut_count_as_clipboard_writes_only_when_they_write,
+review
 
 ### R-4NRBB: No quarantine flag
 

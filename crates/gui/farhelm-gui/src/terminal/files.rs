@@ -81,6 +81,8 @@ pub(crate) struct FileLinks {
     /// The number the next save is started under.
     next_download: u64,
     /// The copy in flight, if any ([`copy`]). There is at most one: a new copy replaces it, which abandons its read.
+    /// Order against every other clipboard write in the app, other terminals' copies included, comes from the app's
+    /// write count instead ([`copy`]'s module docs, "The newer copy wins"); this slot only saves the abandoned read.
     copying: Option<Task<()>>,
 }
 

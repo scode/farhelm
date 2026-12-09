@@ -79,6 +79,7 @@ pub(crate) use command_surface::{
     command_icon_tile, command_row_content,
 };
 pub use command_well::{COMMAND_TEXT, CommandWell};
+pub(crate) use copy_button::{clipboard_writes, note_clipboard_write, write_clipboard};
 pub use copy_button::{copy_button, copy_button_then};
 pub use copy_field::{CONFIRMATION, COPIED, CopyFeedback, CopyField};
 pub use custom_flags::CustomFlags;
