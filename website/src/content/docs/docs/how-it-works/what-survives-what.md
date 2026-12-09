@@ -26,4 +26,9 @@ this Farhelm loses access to them until it takes the host back. And the exceptio
 connection to a [sandbox session](/docs/using/tensorlake-sandboxes/#give-each-session-its-own-sandbox) ends,
 Tensorlake's 30-minute idle timeout freezes its processes until the sandbox is resumed; and on Tensorlake's Usage
 Credits plan, a [sandbox host](/docs/using/tensorlake-sandboxes/#suspend-and-resume) suspends after 24 hours without a
-connection.
+connection. It will also cover [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) sessions: the agent runs
+on its host in a small Farhelm process of its own, so a turn keeps going, and an approval request keeps waiting, while
+the host's supervisor restarts or updates, while Farhelm is closed, and, for a session on a remote host, while your Mac
+sleeps or loses its connection to that host. That process keeps the transcript in memory, up to a limit: a gap notice
+marks output it could not keep while nothing read it, an approval request lost in such a gap is withdrawn with a notice,
+and a host reboot loses the transcript while **Restart** can still continue the conversation.

@@ -18,7 +18,7 @@ parts = ["launch-agent-options","session-creation","process-cleanup"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/antigravity.md"
-parts = ["harness-antigravity"]
+parts = ["harness-antigravity","direct-agents","sessions-restart","sessions-lifecycle"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/claude.md"
@@ -58,7 +58,7 @@ parts = ["harness-grok"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/index.mdx"
-parts = ["launch-agent-options","sessions-restart","agent-integration","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells"]
+parts = ["launch-agent-options","sessions-restart","agent-integration","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","direct-agents"]
 
 [[docs]]
 page = "website/src/content/docs/docs/agents/muse.md"
@@ -98,19 +98,19 @@ parts = ["hosts-provisioning","install-local"]
 
 [[docs]]
 page = "website/src/content/docs/docs/how-it-works/agent-hook-injection.md"
-parts = ["sessions-restart","agent-integration","agent-cli-core","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells"]
+parts = ["sessions-restart","agent-integration","agent-cli-core","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","direct-agents"]
 
 [[docs]]
 page = "website/src/content/docs/docs/how-it-works/security-model.md"
-parts = ["global","security"]
+parts = ["global","security","direct-agents"]
 
 [[docs]]
 page = "website/src/content/docs/docs/how-it-works/the-pieces.md"
-parts = ["global","hosts-supported-setup","helm-connection"]
+parts = ["global","hosts-supported-setup","helm-connection","direct-agents"]
 
 [[docs]]
 page = "website/src/content/docs/docs/how-it-works/what-survives-what.md"
-parts = ["global","durability-and-upgrades","host-operation-waits"]
+parts = ["global","durability-and-upgrades","host-operation-waits","direct-agents"]
 
 [[docs]]
 page = "website/src/content/docs/docs/index.mdx"
@@ -122,7 +122,7 @@ parts = ["launch-agent-options","open-url-and-tunnels","agent-cli-core","agent-c
 
 [[docs]]
 page = "website/src/content/docs/docs/using/keyboard-shortcuts.mdx"
-parts = ["launcher-composer","templates-quick-launch","terminal-core","terminal-tabs","keyboard-focus","desktop-chrome-and-ui","sessions-delete","destructive-consent","attachments"]
+parts = ["launcher-composer","templates-quick-launch","terminal-core","terminal-tabs","keyboard-focus","desktop-chrome-and-ui","sessions-delete","destructive-consent","attachments","direct-agents"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/launch-templates.mdx"
@@ -134,7 +134,7 @@ parts = ["hosts-connection","hosts-provisioning","hosts-ui","tensorlake-hosts","
 
 [[docs]]
 page = "website/src/content/docs/docs/using/new-terminals.md"
-parts = ["durability-and-upgrades","terminal-core"]
+parts = ["durability-and-upgrades","terminal-core","direct-agents"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/send-feedback.md"
@@ -142,19 +142,19 @@ parts = ["feedback-announcements-help"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/session-list.mdx"
-parts = ["hosts-ui","sessions-lifecycle","sessions-delete","checkouts-trash","session-list","session-status-row","notifications-alerts","notifications-notices","terminal-links","desktop-chrome-and-ui","templates-quick-launch"]
+parts = ["hosts-ui","sessions-lifecycle","sessions-delete","checkouts-trash","session-list","session-status-row","notifications-alerts","notifications-notices","terminal-links","desktop-chrome-and-ui","templates-quick-launch","direct-agents"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/settings.md"
-parts = ["tensorlake-hosts","environments-recipes","environments-credentials","environments-containers","app-updates","destructive-consent","checkouts","notifications-alerts","terminal-links","file-links","desktop-chrome-and-ui","settings-and-preferences"]
+parts = ["tensorlake-hosts","environments-recipes","environments-credentials","environments-containers","app-updates","destructive-consent","checkouts","notifications-alerts","terminal-links","file-links","desktop-chrome-and-ui","settings-and-preferences","direct-agents"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/start-a-session.mdx"
-parts = ["launcher-composer","launcher-flow","launch-agent-options","session-creation","checkouts"]
+parts = ["launcher-composer","launcher-flow","launch-agent-options","session-creation","checkouts","direct-agents"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/stop-restart-resume.mdx"
-parts = ["environments-sandbox-sessions","durability-and-upgrades","sessions-lifecycle","sessions-restart","sessions-delete","destructive-consent","process-cleanup","environments-containers","terminal-tabs"]
+parts = ["environments-sandbox-sessions","durability-and-upgrades","sessions-lifecycle","sessions-restart","sessions-delete","destructive-consent","process-cleanup","environments-containers","terminal-tabs","direct-agents","session-view"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/tensorlake-sandboxes.md"
@@ -166,7 +166,7 @@ parts = ["install-local","app-updates"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/work-in-a-session.mdx"
-parts = ["session-view","terminal-core","terminal-tabs","terminal-links","file-links","open-url-and-tunnels","attachments","helm-connection","sessions-delete","destructive-consent"]
+parts = ["session-view","terminal-core","terminal-tabs","terminal-links","file-links","open-url-and-tunnels","attachments","helm-connection","sessions-delete","destructive-consent","direct-agents"]
 
 [[bookkeeping]]
 path = "website/src/release-notes/"

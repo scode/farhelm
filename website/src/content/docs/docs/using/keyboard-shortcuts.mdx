@@ -78,7 +78,8 @@ example and what cancels a sequence.
 In Farhelm's text fields on Mac and Linux, Ctrl+F and Ctrl+B move forward and back by a character. Ctrl+N and Ctrl+P move
 down and up, including through a field's suggestions. Ctrl+A and Ctrl+E go to the start and end of the line. Ctrl+D and
 Ctrl+H delete forward and back, and Ctrl+K deletes to the end of the line. On Linux, this leaves text fields without a
-Select All shortcut. In a focused terminal, these keys go to your program.
+Select All shortcut. In a focused terminal, these keys go to your program. The prompt editor of an
+[Antigravity (ACP) session](#antigravity-acp-sessions) is a text field, so they edit there.
 
 In [Settings](/docs/using/settings/), Cmd+F on a Mac, or Ctrl+F on Linux outside a text field, moves to **Search**.
 
@@ -121,6 +122,40 @@ Ctrl+C go to the program.
 Paste via file upload puts your clipboard's text in a file on the session's host and types the file's path instead
 of the text ([Copy, paste, and links](/docs/using/work-in-a-session/#copy-paste-and-links)). It is the one terminal key
 the **Keyboard shortcuts** dialog lists.
+
+## Antigravity (ACP) sessions
+
+An [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) session has a prompt editor instead of an agent
+terminal ([Antigravity (ACP) sessions](/docs/using/work-in-a-session/#antigravity-acp-sessions)). These keys work while
+it has focus, on a Mac and on Linux alike:
+
+| Key | Action |
+| --- | --- |
+| Enter | Send the prompt, or queue it while the agent is working |
+| Shift+Enter | Start a new line |
+| Up on the first line, Down on the last | Step through the prompts you sent |
+| Escape, with the editor empty | Drop the last prompt in your queue, or with none there, cancel the agent's turn |
+| Ctrl+C | Clear what you typed; with the editor empty, cancel the agent's turn |
+| Shift+PageUp, Shift+PageDown | Page through the transcript |
+| Shift+Tab | Move to the transcript, where Up, Down, Page Up, Page Down, Space, Home and End scroll it |
+
+While the agent waits for your approval, these keys answer it:
+
+| Key | Action |
+| --- | --- |
+| `y`, `a`, `n` | Allow once, allow always, or reject, with the editor empty |
+| A choice's number | Pick that choice, with the editor empty |
+| Arrow keys, then Enter | Move to a choice and pick it, with the editor empty |
+| Option+number on a Mac, Alt+number on Linux | Pick that choice while you have a prompt half typed |
+
+The editor is a text field, so the [text editing keys](#editing-text) and the usual paste and
+[Paste via file upload](#terminal) keys work in it. On Linux, Ctrl+Shift+Backspace there edits your text rather than
+deleting the session; on a Mac, Cmd+W there deletes the session the same way as from a main terminal. As in other text
+fields, Cmd+X cuts there on a Mac, and Ctrl+Shift+X starts no launch sequence there on Linux. The text size keys under
+[Terminal](#terminal) change the transcript's text too, with or without a shell tab open.
+
+To copy transcript rows you selected again, press Cmd+C on a Mac while nothing is selected in the editor, or
+Ctrl+Shift+C on Linux, where Ctrl+C keeps its meaning above.
 
 ## Next
 

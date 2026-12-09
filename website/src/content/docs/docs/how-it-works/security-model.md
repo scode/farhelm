@@ -57,6 +57,13 @@ separate warning about cookies, local-network access and other programs using th
 credentials live inside, with the host's home and checkout kept outside. Rootless Podman supplies containment. Farhelm
 leaves network access, CPU and memory use unrestricted.
 
+It will also cover [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) sessions. A terminal shows what its
+program prints, but the transcript of such a session is Farhelm's own drawing of what the agent sent, so Farhelm shows
+invisible and direction-changing characters in it as visible escapes, as it does for other text from your hosts, in the
+agent's replies and changes as well as in its approval requests; a copy holds what was drawn. And Farhelm offers that
+agent no terminal and no file reading or writing through the protocol: the agent runs commands and edits files with its
+own tools under your account on the host, as it would in a terminal, and Farhelm adds no access of its own.
+
 It will also cover Tensorlake's API, which the helm calls over HTTPS with your saved API key, Farhelm's own SSH key for
 those sandboxes, and the API key, GitHub tokens and agent endpoint tokens stored unencrypted on the helm's machine.
 Farhelm never stores Claude Code or Codex subscription logins or sends them to your hosts; the only agent credentials it

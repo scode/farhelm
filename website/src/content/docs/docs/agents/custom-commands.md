@@ -40,7 +40,9 @@ too. A missing command prints Bash's error in the session's terminal and leaves 
   ([Approve what agents do](/docs/using/approve-agent-requests/#yolo-sessions-and-custom-commands)).
 - **Agent type**, optional: the agent the command ends up running. Leave it at **None** for anything that is not one of
   the agents Farhelm knows or you have registered. Choose **Custom** to declare an unregistered agent that reports its
-  own conversation.
+  own conversation. A command cannot declare the experimental
+  [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp): Farhelm talks to that agent through its protocol,
+  which it cannot do with whatever a command line starts, so start it from the launcher's **Agent** tab instead.
 - **Resume**, which appears once you declare an agent type, and the **Resume command** it reveals: how to start the
   command again on the same conversation, so the session can be restarted.
 

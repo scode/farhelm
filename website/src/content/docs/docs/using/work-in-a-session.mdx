@@ -9,6 +9,8 @@ import Screenshot from '../../../../components/Screenshot.astro';
 
 A session's terminal is the agent's own terminal: you type to the agent exactly as you would if you had started it in a
 terminal yourself, and everything it prints shows up here. Farhelm does not sit between you and the agent's prompts.
+The one exception is the experimental Antigravity (ACP), whose sessions show a transcript that Farhelm draws instead;
+[Antigravity (ACP) sessions](#antigravity-acp-sessions) covers working in one.
 
 ## Session details and actions
 
@@ -162,6 +164,103 @@ returns.
 This works for localhost names and loopback addresses, including a development server that listens only on IPv6. It
 does not forward browser-login callbacks automatically. When an agent asks to open a link, its
 [approval card](/docs/using/approve-agent-requests/#open-links-from-a-remote-session) offers the same tunnel action.
+
+## Antigravity (ACP) sessions
+
+A session of the experimental [Antigravity (ACP)](/docs/agents/antigravity/#antigravity-acp) has no agent terminal. In
+its place, on the **Agent** tab with its `exp` mark, Farhelm draws the agent's transcript in the terminal's colors and
+font, with a prompt editor at the bottom and a dim line under the editor that shows the agent's mode, how many prompts
+are queued, and `· exp`. The transcript's first line says that the integration is experimental. Shell tabs beside it are
+ordinary terminals, as in any other session. The transcript and the editor use the terminal text size, and the
+[text size keys](/docs/using/keyboard-shortcuts/#terminal) change it here too, with or without a shell tab open.
+
+Scrolling, selecting, copying, folding and editing your draft happen in Farhelm's window, so they never wait on the
+host.
+
+### The transcript
+
+Your prompts and the agent's replies show in order, the replies with their headings, emphasis and code blocks styled.
+What the agent does along the way shows as rows that fold. Running tools, edits and failures show open; finished reads
+and searches fold to one line with a short summary at the right; the agent's thinking folds to a dim preview. Click a
+row to open or fold it; it stays as you left it. A line pinned at the top shows the current turn, how long the agent has
+been working on it, and how far it is through its plan (`plan 2/5`).
+
+Scroll with the wheel, the scrollbar, or Shift+PageUp and Shift+PageDown from the prompt editor. The transcript is also
+a stop of its own, named **Transcript**, that Shift+Tab from the editor reaches; there Up, Down, Page Up, Page Down,
+Space, Home and End scroll it. At the bottom, the transcript follows new output. Scrolling up, even a little, stops that:
+new output no longer moves you, and a `↓ N new lines` pill counts the lines that arrived since you left the bottom, not
+rows you opened or folded. Scrolling back to the bottom, clicking the pill or sending a prompt follows again.
+
+Drag across rows to select them; whole rows are selected, and they are copied when you let go. Cmd+C on a Mac, while
+nothing is selected in the prompt editor, or Ctrl+Shift+C on Linux copies them again. A copy holds what the rows show: a
+folded row's summary, an open row's content, and none of the marks in the narrow column at the left.
+
+Web links and file paths in the transcript are clickable. A click on a web link opens the address as printed in your
+browser, whatever the link choices under **Terminal** in settings say, since those apply to terminals. A file path shows
+its card on hover once the host confirms it, and downloads, opens or copies
+[as it does in a terminal](#copy-paste-and-links). In the Mac app, hovering a `localhost` address in a remote session
+names the host and port and says that a click opens it on your Mac; a click before that hover has shown is refused,
+with the reason. The transcript offers no
+[tunnel](#open-a-remote-localhost-link) to the host: a Cmd-click opens the address on your Mac too. To tunnel to the
+service, Cmd-click its address in one of the session's shell tabs.
+
+The transcript is kept in memory on the host, up to a limit, so a very long session loses its oldest part. Output the
+host could not keep while nothing was reading it shows as a gap notice. Once the agent has ended, or after **Stop**, the
+transcript stays readable, with a line saying so where the prompt editor was.
+
+### Send prompts
+
+Type in the prompt editor and press Enter to send; Shift+Enter starts a new line. The editor is an ordinary text field,
+so the [text editing keys](/docs/using/keyboard-shortcuts/#editing-text) work in it. Up on its first line steps back
+through the prompts you sent, and Down on its last line brings you forward again, back to what you were typing. Your
+draft stays when you switch to another session and back.
+
+A prompt you send while the agent is working waits in a queue, marked `◌ queued`, and goes out by itself when the turn
+ends, oldest first. The one on its way shows `sending…`. If Farhelm cannot deliver it, for example because it cannot
+reach the agent's host, a warning says so, and the prompt stays `sending…`, with your queue behind it, until the session
+reconnects and Farhelm can tell whether the agent got it. After a start that failed (a Guarded launch Farhelm could not
+guard, a start that named a conversation the agent could not continue, or a
+[Restart that could not continue the conversation](/docs/using/stop-restart-resume/#restart-an-antigravity-acp-session)),
+the agent takes no prompts: one you send gets a warning and stays `sending…` until you restart the session. A prompt
+that reaches the agent while it is busy or still starting waits at the agent instead, marked `queued at the agent`. With
+the editor empty, Escape drops the last prompt in your queue, or, with nothing there, cancels the turn the agent is
+working on; prompts already queued at the agent stay. The Escape that closes a dialog does not also cancel the turn.
+Ctrl+C clears what you have typed, which Up brings back; with the editor empty it cancels the turn too.
+
+If the agent ends before your queued prompts went out, they are dropped, and a note names the first one that was never
+sent. A prompt queued at the agent that it can never take is dropped with a warning in the transcript.
+
+If the session's connection drops while a prompt is on its way, and once it is back Farhelm cannot tell whether the
+agent got it, Farhelm does not send it again by itself. It puts the prompt back in the editor with a note, or names it
+in the note if you have typed something new, and you decide whether to send it. When the whole window shows
+**Reconnecting to the helm…** instead, it starts over without your draft or the prompts you had not sent yet; the
+transcript shows what reached the agent.
+
+### Answer the agent's questions
+
+When the agent asks for your approval, its request is pinned in a bar above the prompt editor. The bar shows the exact
+command, path or change the agent asks about, in full, with the agent's choices below it, and the session shows as
+waiting in the [session list](/docs/using/session-list/#what-the-statuses-mean). These are the agent's own questions,
+not Farhelm's [approval cards](/docs/using/approve-agent-requests/).
+
+Click a choice, or, with the editor empty, press `y` to allow once, `a` to allow always, `n` to reject, a choice's
+number, or move with the arrow keys and press Enter. With a prompt half typed, those keys type as usual; Option and a
+choice's number (Alt on Linux) answers instead. The bar's hint says which keys apply. Keys do nothing for a moment after
+a request appears, so a key you were already pressing does not answer a question you have not read. Your answer is the
+choice the bar showed you, even if the agent has since changed its list. Once answered, the request leaves one line in
+the transcript.
+
+### Attach files and screenshots
+
+Paste or drop a file or a screenshot on the session, or use Paste via file upload, and Farhelm uploads it to the
+session's host [as it does for a terminal](#copy-paste-and-links). Instead of typing its path, it shows the file as a
+chip above the prompt editor. You can remove a chip until you send; the next prompt carries the files with it, up to 32
+of them, and Farhelm refuses more before uploading them. Typing goes on while a file uploads. Plain text you paste goes
+into the editor. While the session is not connected, Farhelm refuses an attachment and says so rather than dropping it.
+
+The rest of this page applies to these sessions too: the session's actions, shell tabs, and
+[what happens when the connection drops](#when-the-connection-drops). When the connection comes back, the transcript
+catches up on what it missed.
 
 ## When the connection drops
 

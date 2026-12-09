@@ -47,6 +47,8 @@ export const agents = [
     tip: { trust: 'An off-by-default setting can answer the question in any directory except your home directory and the directories above it, including the root directory, by editing Claude’s own settings file. Best effort, with caveats in Settings.', effort: 'Low to max.', resume: 'Available a few seconds after it starts.' } },
   { name: 'Antigravity', href: '/docs/agents/antigravity/', tier: 1, v: { launch: 'y', model: 'y', effort: 'y', perms: 'y', trust: 'p', status: 'p', waiting: 'p', blocked: 'n', resume: 'p', warn: 'p', farhelm: 'n' },
     tip: { trust: 'An off-by-default setting can skip the question for any directory when you start an Antigravity session.', status: 'Uses changes on the screen to tell when Antigravity is working or idle.', waiting: 'Workspace trust only. Answer approvals during a conversation in the terminal.', resume: 'Enable hook setup and submit a prompt. Restart follows the main conversation once Farhelm can verify its log.', warn: 'Warns if automatic setup fails or a session with setup goes without a report after its first prompt.' } },
+  { name: 'Antigravity (ACP)', href: '/docs/agents/antigravity/#antigravity-acp', head: 'Experimental: Antigravity in a session Farhelm draws itself, with a prompt editor, instead of its terminal.', tier: 1, v: { launch: 'y', model: 'y', effort: 'y', perms: 'p', trust: 'y', status: 'y', waiting: 'y', blocked: 'y', resume: 'y', warn: 'n', farhelm: 'y' },
+    tip: { model: "Antigravity's Gemini models, set through the agent's protocol.", effort: "Antigravity's efforts.", perms: 'Guarded or YOLO; no Custom flags.', trust: 'Needs no workspace-trust setup.', status: 'The agent reports when it is working or idle.', waiting: 'Exactly while the agent waits for you to answer its approval request.', resume: 'Available a moment after it starts, before your first prompt; Restart continues the conversation through the protocol and never starts a new one. Not offered when the agent cannot continue conversations.', warn: 'The conversation comes from the agent as it starts, with no hook that could go silent.', farhelm: "Farhelm's instructions reach it through the agent's own instructions rather than a hook." } },
   { name: 'Goose', href: '/docs/agents/goose/', tier: 1, v: { launch: 'y', model: 'y', effort: 'y', perms: 'y', trust: 'y', status: 'p', waiting: 'n', blocked: 'y', resume: 'y', warn: 'y', farhelm: 'y' },
     tip: { trust: 'Never asks, so there is nothing to answer.', perms: 'YOLO by default; also approve, smart approve, and chat.', status: basic, resume: 'Available as soon as it starts.' } },
   { name: 'OMP', href: '/docs/agents/omp/', tier: 1, v: { launch: 'y', model: 'y', effort: 'y', perms: 'y', trust: 'y', status: 'p', waiting: 'n', blocked: 'y', resume: 'y', warn: 'p', farhelm: 'y' },
@@ -118,9 +120,10 @@ Under **More options** on the session launcher's **Agent** tab, every agent here
 agent's command and runs it through those words; see [Agent wrappers](/docs/agents/agent-wrappers/) for the wrapper's
 requirements. The prefix does not change which permission mode you chose.
 
-Choose **Custom** to supply your own permission flags for Antigravity, Claude, Codex, Grok, Muse, Cursor or OMP. They replace
-Farhelm's permission flags; you are responsible for making sure they only change permissions. Farhelm does not check
-what they do, so the session gets the amber YOLO shield and hosts that ask before YOLO launches still ask.
+Choose **Custom** to supply your own permission flags for Antigravity, Claude, Codex, Grok, Muse, Cursor or OMP
+(Antigravity (ACP) does not offer it). They replace Farhelm's permission flags; you are responsible for making sure they
+only change permissions. Farhelm does not check what they do, so the session gets the amber YOLO shield and hosts that
+ask before YOLO launches still ask.
 
 The field accepts quotes and backslash escapes to group words, without expanding variables or running commands. Its
 preview shows the words passed to the agent. Templates save them; Clone, Replace with and Restart with let you edit
@@ -136,6 +139,7 @@ and keeps their saved commands.
 | --- | --- | --- |
 | Claude | Auto mode: its classifier approves or blocks actions | `--permission-mode auto` |
 | Antigravity | Auto mode: commands run in its sandbox and it evaluates requests to leave it; its default mode where your account or host lacks auto mode | `--mode auto` |
+| Antigravity (ACP) | The same modes as Antigravity, which Farhelm sets through the agent's protocol once it starts | None |
 | Codex | Sandboxed auto: workspace commands run in a sandbox; requests to leave it follow your approval policy | `-a on-request -s workspace-write` |
 | Grok | Auto-review: its classifier approves or blocks actions | `--permission-mode auto` |
 | Muse | Auto-review: its AI reviewer checks eligible actions, with a workspace sandbox | `--permission-profile :auto-review` |
@@ -159,9 +163,13 @@ late, and it still cannot see allow rules, hooks or managed settings. Once notic
 of that agent run, even if you switch back to asking first. This avoids showing a safer shield if a later switch to
 YOLO goes unnoticed. Restart, Replace or resume starts from the launch choice, as does restarting the host's
 [supervisor](/docs/how-it-works/the-pieces/). After a supervisor restart, the shield
-shows the launch choice until Farhelm sees the status line again. The shield never promises more protection than the
-launch choice. This changes only the display; Farhelm's confirmations and permission choices for new sessions still
-follow the launch.
+shows the launch choice until Farhelm sees the status line again. Antigravity (ACP) has no status line to read: the
+agent reports its mode to Farhelm, and a switch to a mode without checks turns the shield YOLO for the rest of the run.
+After a supervisor restart, the shield stays YOLO only while the agent is still in a mode without checks. A Guarded
+launch that Farhelm cannot put in an asking mode fails to start
+([Antigravity (ACP)](/docs/agents/antigravity/#start-an-antigravity-acp-session)). The shield never promises more
+protection than the launch choice. This changes only the display; Farhelm's confirmations and permission choices for
+new sessions still follow the launch.
 
 Older agent sessions with no recorded permission show the amber YOLO shield, and **Clone**, **Replace with** and
 **Restart with** of one start on **YOLO**; choose **Guarded** there for a guarded launch. If you confirm plain
