@@ -169,10 +169,10 @@ fn a_second_press_on_the_toggle_closes_its_menu(cx: &mut TestAppContext) {
     assert!(!any_open(cx), "the second press closed it");
 }
 
-/// Why this matters: SPEC.md, "Opening and closing": closing something the user opened returns focus to where it was
-/// before it opened, on every platform, including those where clicking the button that opened it did not move focus to
-/// the button. On macOS a click leaves the toggle unfocused, so the menu must still give focus back to it, which it
-/// does by naming the toggle as its return target rather than focusing it before opening. Specified: under macOS's
+/// Why this matters: R-DK175: closing something the user opened returns focus, on every platform, including those
+/// where clicking the button that opened it did not move focus to the button. On macOS a click leaves the toggle
+/// unfocused, so the menu must still give focus back to it, which it does by naming the toggle as its return target
+/// rather than focusing it before opening. Specified: under macOS's
 /// click rule, with focus away from `build-box`'s toggle, a click on the toggle opens its menu and Escape closes it
 /// with focus on the toggle.
 #[gpui::test]
@@ -234,9 +234,9 @@ fn the_local_hosts_greyed_update_says_why_and_sends_nothing(cx: &mut TestAppCont
     assert!(any_open(cx), "and the menu stayed open");
 }
 
-/// Why this matters: in the installed desktop app the local row's Update is the app's own update check (SPEC.md,
-/// "Session list": "there the local row always offers Update, and choosing it checks for a newer release and installs
-/// it"), one of the on-demand routes "Installation and updates" lists beside the version readout and the ? menu. It
+/// Why this matters: in the installed desktop app the local row's Update is the app's own update check (R-TSR6T:
+/// "in the installed desktop app the local row always offers Update, and choosing it checks for a newer release and
+/// installs it"), one of the on-demand routes R-A2W40 lists beside the version readout and the ? menu. It
 /// must reach the updater and never the helm, which refuses to update its own machine. Specified: with a fake updater
 /// kept as the app's, the local host's menu shows "Check for a newer Farhelm and install it" in place of the installer
 /// line, and Down from Retry, where focus starts, reaches Update; Enter on it asks the updater for one check, sends
@@ -342,8 +342,8 @@ fn settings_waits_for_the_hosts_own_work_in_flight(cx: &mut TestAppContext) {
     );
 }
 
-/// Why this matters: removing a Tensorlake sandbox's host deletes the sandbox, its files and its sessions (SPEC.md,
-/// "Topology": the panel calls that Delete sandbox, and it always asks), so the menu must not offer the ordinary Remove
+/// Why this matters: removing a Tensorlake sandbox's host deletes the sandbox, its files and its sessions (R-8ZHNE:
+/// the panel calls that Delete sandbox, and it always asks), so the menu must not offer the ordinary Remove
 /// beside or instead of it, whose question promises the host keeps running. Specified: a connected Tensorlake host's
 /// menu offers Settings and Delete sandbox, and neither Remove nor Uninstall.
 #[gpui::test]
@@ -363,7 +363,7 @@ fn a_sandbox_hosts_menu_offers_delete_sandbox_and_no_remove(cx: &mut TestAppCont
     assert!(node(&nodes, "host-menu-remove").is_none());
     assert!(
         node(&nodes, "host-menu-uninstall").is_none(),
-        "SPEC.md: the panel \"offers no Uninstall for these hosts\""
+        "R-8ZHNE: the panel offers no Uninstall for these hosts"
     );
 }
 
@@ -612,7 +612,7 @@ fn apply(push: Push, now: &mut Registry, helm: &mut FakeHelm, cx: &mut VisualTes
     }
 }
 
-/// Why this matters: SPEC.md, "Things changing underneath": "a focused row, or its open menu, moves with its session",
+/// Why this matters: R-ZQ9X6: "a focused row or its open menu moves with its session",
 /// and nothing closes a menu it did not open; a host's menu likewise goes only when its host does. The old app closed
 /// an open host menu whenever its toggle moved (`popover-host-movement.spec.ts` and
 /// `popover-expanded-host-movement.spec.ts` at reference commit `24bc0580`, inverted by that rule); each of their host

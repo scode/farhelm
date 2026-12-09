@@ -30,7 +30,7 @@ use crate::test_support::{
 };
 use crate::{layers, local_state};
 
-/// The chord on this platform (SPEC.md, "Desktop window chrome": Cmd+J on macOS, Ctrl+Shift+J on Linux).
+/// The chord on this platform (R-2F5EB: Cmd+J on macOS, Ctrl+Shift+J on Linux).
 const CHORD: &str = TEMPLATE_LIST_CHORD;
 
 /// The switcher's session read, which the template list must never send.
@@ -192,13 +192,13 @@ fn launched(main: &mut Main<'_>) -> String {
 
 // ---- Opening -------------------------------------------------------------------------------------------------------
 
-/// SPEC.md: "Cmd+J on macOS, Ctrl+Shift+J on Linux, opens a template-only list when no dialog is open. It follows the
-/// quick switcher's focus, Escape, loading and modal rules", and "Rows show the template name, summary and its ⚡ or
-/// number shortcut when assigned". A list that mixed in sessions or the New row would let Enter do something other
-/// than start a template. Specified: from a's live, focused terminal the chord opens the dialog named "Template
+/// R-2F5EB: Cmd+J on macOS, Ctrl+Shift+J on Linux "opens a template-only list when no dialog is open, following the
+/// quick switcher's focus, Escape, loading and modal rules", and R-42F0M: rows show the template name and summary, with
+/// the bolt or number chip when assigned. A list that mixed in sessions or the New row would let Enter do something
+/// other than start a template. Specified: from a's live, focused terminal the chord opens the dialog named "Template
 /// launcher" with focus in its field (named "Search templates", showing "Start a template") and sends no session read;
-/// it lists redeploy, deploy and partial under "Templates" in the helm's order, redeploy selected, with no session,
-/// New or Quick launch row. Help describes either starting a session or opening New. Deploy has the ⚡ mark and number key
+/// it lists redeploy, deploy and partial under "Templates" in the helm's order, redeploy selected, with no session, New
+/// or Quick launch row. Help describes either starting a session or opening New. Deploy has the ⚡ mark and number key
 /// 1, partial's number key 8 and an "opens New" tag, redeploy's neither. The empty field shows how to quick launch or use
 /// number keys, and the footer names Enter's action as "start".
 #[gpui::test]
@@ -283,7 +283,7 @@ fn the_chord_opens_the_template_list_from_a_terminal(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md: the chord "does nothing while any modal is open, including New, Clone, Replace with and hidden quick-launch
+/// R-4TAWW: the chord "does nothing while any modal is open, including New, Clone, Replace with and hidden quick-launch
 /// preparation, or before preferences finish loading". The old spec's second case: a list opened over a quick launch
 /// being prepared out of sight would take the keyboard from the launch about to start, or let the user start a second
 /// one. A dialog is refused by the switcher's shared gate (`a_partial_template_opens_new_with_its_choices_applied`
@@ -317,15 +317,15 @@ fn the_chord_does_nothing_during_a_hidden_preparation(cx: &mut TestAppContext) {
 // ---- Choosing and starting -----------------------------------------------------------------------------------------
 
 /// The old spec's first case: "The row shown as selected must be the one Enter starts, even when another saved name is
-/// listed first and both contain the typed query" (SPEC.md: "A name exactly equal to the trimmed query
-/// (case-sensitively) is highlighted over an earlier substring match, and Enter starts it; arrowing to another row
+/// listed first and both contain the typed query" (R-PZRJ5: "A template name exactly equal to the trimmed query
+/// (case-sensitive) is highlighted over an earlier substring match, and Enter starts it", and "Arrowing to another row
 /// changes that choice"). Typing a whole name is how a user starts a template without looking, so the exact name must
 /// win, and only the user's arrows may take that away. It also starts from an armed sequence, as the old case did: the
 /// sequence pill is not a modal, and the chord ends the sequence and still opens the list. Specified: with the prefix
-/// and `2` typed, the chord opens the list and the sequence is no longer armed; `deploy` lists redeploy then deploy with
-/// deploy selected; Up selects redeploy and Down deploy again; after Up, retyping the last letter selects deploy again;
-/// `Deploy`, which no name equals, selects redeploy; `deploy` again selects deploy; Enter closes the list and sends one
-/// create of deploy's command with no dialog open and focus back in a's terminal.
+/// and `2` typed, the chord opens the list and the sequence is no longer armed; `deploy` lists redeploy then deploy
+/// with deploy selected; Up selects redeploy and Down deploy again; after Up, retyping the last letter selects deploy
+/// again; `Deploy`, which no name equals, selects redeploy; `deploy` again selects deploy; Enter closes the list and
+/// sends one create of deploy's command with no dialog open and focus back in a's terminal.
 #[gpui::test]
 fn an_exact_name_is_started_over_an_earlier_match_until_the_arrows_move(cx: &mut TestAppContext) {
     let mut main = open_main(cx, fleet());
@@ -377,11 +377,11 @@ fn an_exact_name_is_started_over_an_earlier_match_until_the_arrows_move(cx: &mut
 }
 
 /// The old spec's third case, its first half: "An empty result must leave Enter inert; Escape still returns to the
-/// terminal", and SPEC.md's switcher rule that a press outside closes it the same way. Starting whatever happened to be
+/// terminal", and R-3Q5QY's switcher rule that a press outside closes it the same way. Starting whatever happened to be
 /// first would launch a template the user did not ask for. Specified: from a's focused terminal, `zzz` says "No
 /// templates match" with no row selected, and Enter leaves the list open and sends no create; Escape closes it with
-/// focus back in the terminal; opened again, a press on b's sidebar row, outside the card, closes it with focus back
-/// in the terminal and a still the open session.
+/// focus back in the terminal; opened again, a press on b's sidebar row, outside the card, closes it with focus back in
+/// the terminal and a still the open session.
 #[gpui::test]
 fn with_no_match_enter_does_nothing_and_escape_or_a_press_outside_closes(cx: &mut TestAppContext) {
     let mut main = open_main(cx, fleet());
@@ -419,12 +419,12 @@ fn with_no_match_enter_does_nothing_and_escape_or_a_press_outside_closes(cx: &mu
     );
 }
 
-/// The old spec's third case, its second half, and SPEC.md: "A partial template opens New with its choices applied",
-/// with the needs-more-choices banner, which for a list pick does not recommend the sequence prefix (SPEC.md,
-/// "Template number shortcuts": "The same banner accompanies an incomplete Cmd+J or quick-switcher pick, without
-/// recommending the sequence prefix"). Launching it would only be refused. Specified: `partial` and Enter close the
-/// list, send no create, and open New with focus inside it, the template's folder and the banner "partial needs more
-/// choices before it can launch. Complete it above." The chord then opens no list over New.
+/// The old spec's third case, its second half, and R-EYW5X: a partial template "opens New with its choices applied",
+/// with the needs-more-choices banner, which for a list pick does not recommend the sequence prefix (R-4FH5Z: "The
+/// banner for an incomplete Cmd+J or quick-switcher pick does not recommend the sequence prefix"). Launching it would
+/// only be refused. Specified: `partial` and Enter close the list, send no create, and open New with focus inside it,
+/// the template's folder and the banner "partial needs more choices before it can launch. Complete it above." The chord
+/// then opens no list over New.
 #[gpui::test]
 fn a_partial_template_opens_new_with_its_choices_applied(cx: &mut TestAppContext) {
     let mut main = open_main(cx, fleet());
@@ -453,11 +453,11 @@ fn a_partial_template_opens_new_with_its_choices_applied(cx: &mut TestAppContext
     assert!(!switcher_drawn(main.cx), "no list over New");
 }
 
-/// SPEC.md: "clicking a row does the same" as Enter, and "All or a host avatar returns to Sessions, as does an accepted
-/// quick-switcher pick or New handoff"; the old list's pick went through the list's New, which left the Hosts panel. A
-/// launch started from the panel would otherwise leave its new session out of sight. Specified: with the Hosts panel
-/// shown, a click on deploy's row (not the selected one) closes the list and sends one create of deploy's command, and
-/// the list's column shows in place of the panel.
+/// R-2ECM7: a click starts the clicked row as Enter does, and R-84SW3: "All or a host avatar returns to Sessions, as
+/// does an accepted quick-switcher pick or New handoff"; the old list's pick went through the list's New, which left
+/// the Hosts panel. A launch started from the panel would otherwise leave its new session out of sight. Specified: with
+/// the Hosts panel shown, a click on deploy's row (not the selected one) closes the list and sends one create of
+/// deploy's command, and the list's column shows in place of the panel.
 #[gpui::test]
 fn a_click_starts_the_clicked_template_and_leaves_the_hosts_panel(cx: &mut TestAppContext) {
     let mut main = open_main(cx, fleet());
@@ -480,11 +480,10 @@ fn a_click_starts_the_clicked_template_and_leaves_the_hosts_panel(cx: &mut TestA
 }
 
 /// The old spec's fourth case: "Enter must not give authority to a template captured before another window removed
-/// it" (SPEC.md: "A pick uses the template currently holding that name, including a template edited or recreated since
-/// the list opened; a name missing from the current catalog shows a preparation error in New"). The rows here follow
-/// the helm's pushes while the list is open and a pick launches unseen, so a choice kept by row, or worked out again on
-/// each frame, would start a template the user never chose. Specified, deploy's command pushed as `edited-cmd`
-/// throughout:
+/// it" (R-CD1K3: "A pick uses the template currently holding that name (even if edited or recreated since the list
+/// opened); a name gone from the catalog shows a preparation error in New"). The rows here follow the helm's pushes
+/// while the list is open and a pick launches unseen, so a choice kept by row, or worked out again on each frame, would
+/// start a template the user never chose. Specified, deploy's command pushed as `edited-cmd` throughout:
 ///
 /// - with deploy chosen by Down, a template pushed ahead of it leaves deploy chosen;
 /// - with `deploy` typed (redeploy also listed), a push deleting deploy leaves redeploy drawn and no row selected, and

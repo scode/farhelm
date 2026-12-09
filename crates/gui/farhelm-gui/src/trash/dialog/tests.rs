@@ -120,12 +120,13 @@ pub(crate) fn drop_host(helm: &mut FakeHelm, kept: &[HostView], gone: i64) {
     });
 }
 
-/// Why this matters: SPEC.md has the dialog measure sizes when it opens, start on footer Close and Tab through header
-/// close, the archive list, then the footer, and an entry's Delete is unavailable while its host's listing is not
-/// settled. Specified: pressing the button opens the dialog with focus on Close and one sized read per connected host
-/// (none for the unreachable one); while those reads are out every entry's Delete is unavailable, past the settle pause
-/// too, and once answered (and the rows have settled) they are available; Tab from Close goes to the footer's Delete
-/// all, then round to the header's close, the first host's "Delete all on", and its first entry's Delete.
+/// Why this matters: R-921RW and R-D9SQ8 have the dialog measure sizes when it opens, start on footer Close and Tab
+/// through header close, the archive list, then the footer, and an entry's Delete is unavailable while its host's
+/// listing is not settled. Specified: pressing the button opens the dialog with focus on Close and one sized read per
+/// connected host (none for the unreachable one); while those reads are out every entry's Delete is unavailable, past
+/// the settle pause too, and once answered (and the rows have settled) they are available; Tab from Close goes to the
+/// footer's Delete all, then round to the header's close, the first host's "Delete all on", and its first entry's
+/// Delete.
 #[gpui::test]
 fn opening_measures_each_reachable_host_and_starts_on_footer_close(cx: &mut TestAppContext) {
     let (mut helm, _, cx) = open_button(
@@ -180,12 +181,12 @@ fn opening_measures_each_reachable_host_and_starts_on_footer_close(cx: &mut Test
 }
 
 /// Why this matters: the dialog is where the user decides what to copy out before cleanup, so each archive must name
-/// its repository, archive time, size and folder, totals that miss a size must say they are partial, and an
-/// unreachable host must stay visible without offering anything (SPEC.md). Specified: the local host's card names it
-/// as the registry does, counts two checkouts with a partial size, and shows checkout `a`'s name, repository, archive
-/// time (to the minute in the viewer's local time, the app's zone pinned eight hours west of UTC here) and the folder
-/// it is in; the header's total covers the reachable hosts and says partial; `gpu-1`'s card says it
-/// is not reachable and has no Delete, its "Delete all on" unavailable; the local host's is named for it.
+/// its repository, archive time, size and folder, totals that miss a size must say they are partial, and an unreachable
+/// host must stay visible without offering anything (R-QVWQ1, R-DNR1S). Specified: the local host's card names it as
+/// the registry does, counts two checkouts with a partial size, and shows checkout `a`'s name, repository, archive time
+/// (to the minute in the viewer's local time, the app's zone pinned eight hours west of UTC here) and the folder it is
+/// in; the header's total covers the reachable hosts and says partial; `gpu-1`'s card says it is not reachable and has
+/// no Delete, its "Delete all on" unavailable; the local host's is named for it.
 #[gpui::test]
 fn each_host_card_shows_its_archives_and_an_unreachable_host_offers_nothing(
     cx: &mut TestAppContext,
@@ -256,8 +257,8 @@ fn an_empty_trash_says_so(cx: &mut TestAppContext) {
 /// Why this matters: an entry's own Delete removes one checkout at once and keeps the dialog open; the trash allows one
 /// delete of its own at a time but must not block the host's other actions; and a capable host's accepted row stays,
 /// marked removing, until a later listing confirms it gone, with the listing read again once the delete settles
-/// (SPEC.md). Specified: pressing `a`'s Delete sends one delete naming `a` on its host's connection and keeps the
-/// dialog open; while it is out (past the settle pause, so only the delete holds them) every entry's Delete is
+/// (R-1BFZ9, R-548ED). Specified: pressing `a`'s Delete sends one delete naming `a` on its host's connection and keeps
+/// the dialog open; while it is out (past the settle pause, so only the delete holds them) every entry's Delete is
 /// unavailable, both Close controls are not, the host's trash key is busy and its own key is not, and the can is over.
 /// The helm pushes the host's advanced trash epoch before it replies, as it does for an accepted delete, and that push
 /// reads the host once; the reply itself reads nothing more, and `a`'s row reads "Removing…", unavailable; a listing
@@ -385,12 +386,12 @@ fn a_late_delete_reply_keeps_the_newer_trash_listing(cx: &mut TestAppContext) {
     );
 }
 
-/// Why this matters: SPEC.md: "Close, header close and Escape remain available during that request", and a delete the
-/// helm took is work of the window's operation store, not of the dialog, so closing must not cancel it (the old "one
-/// trash entry deletes immediately and preserves neighbours", which dismissed the dialog with its request held).
-/// Specified: Escape closes the dialog while `a`'s delete is out, the can stays over while it runs, and its answer
-/// still reads the host again, without sizes now that the dialog is closed, and rights the can once that read says no
-/// removal is active.
+/// Why this matters: R-RDTK2: "Close, header close and Escape stay available during a trash delete request", and a
+/// delete the helm took is work of the window's operation store, not of the dialog, so closing must not cancel it (the
+/// old "one trash entry deletes immediately and preserves neighbours", which dismissed the dialog with its request
+/// held). Specified: Escape closes the dialog while `a`'s delete is out, the can stays over while it runs, and its
+/// answer still reads the host again, without sizes now that the dialog is closed, and rights the can once that read
+/// says no removal is active.
 #[gpui::test]
 fn closing_the_dialog_leaves_a_running_delete_to_finish(cx: &mut TestAppContext) {
     let (mut helm, button, cx) = opened(cx);
@@ -461,11 +462,11 @@ fn a_timed_out_delete_reads_nothing_until_the_trash_epoch_moves(cx: &mut TestApp
     );
 }
 
-/// Why this matters: SPEC.md: "Refusals the helm reports remain visible on the next dialog opening, and the trash
-/// button's tooltip tells the user to open the trash to see why", and a later delete of another checkout must not
-/// settle that refusal. Specified: a delete the helm answers with a timeout leaves a notice under the host saying the
-/// reply could not be confirmed, with the helm's words, and the button's help points into the dialog; Escape closes the
-/// dialog and returns focus to the button; reopened, the notice is still there; a successful delete of `b` keeps it.
+/// Why this matters: R-WC0GZ: "Trash refusals the helm reports stay visible on the next dialog opening, and the trash
+/// button's tooltip says to open the trash to see why", and a later delete of another checkout must not settle that
+/// refusal. Specified: a delete the helm answers with a timeout leaves a notice under the host saying the reply could
+/// not be confirmed, with the helm's words, and the button's help points into the dialog; Escape closes the dialog and
+/// returns focus to the button; reopened, the notice is still there; a successful delete of `b` keeps it.
 #[gpui::test]
 fn a_refused_delete_stays_visible_on_the_next_opening(cx: &mut TestAppContext) {
     let (mut helm, button, cx) = opened(cx);
@@ -510,7 +511,7 @@ fn a_refused_delete_stays_visible_on_the_next_opening(cx: &mut TestAppContext) {
     );
 }
 
-/// Why this matters: SPEC.md lists a failed removal with its reason and time and a Retry, which "asks for one more
+/// Why this matters: R-M3446 lists a failed removal with its reason and time and a Retry, which "asks for one more
 /// attempt through the same cleanup checks". Specified: a stuck row says "Could not free space" with its failure time
 /// (the viewer's local time, the app's zone pinned ten hours east of UTC here, which moves it into the next day) and the
 /// host's reason, its button reads Retry and is named for its checkout, and pressing it sends the same
@@ -602,12 +603,12 @@ fn deletes_wait_for_a_readable_registry_and_say_why(cx: &mut TestAppContext) {
     }
 }
 
-/// Why this matters: SPEC.md: "Notices for a host disappear when a successful host registry refresh confirms that the
-/// host has been removed; disconnection or a failed refresh does not acknowledge them", and a late answer for a host
-/// removed meanwhile must not bring one back (the old "a late failed trash reply cannot restore notices for a removed
-/// host"). Specified: a refusal kept for `build-box` survives a failed registry read and the host's disconnection, and
-/// goes once a readable registry drops the host; a delete on the local host answered after a readable registry
-/// dropped it leaves no notice.
+/// Why this matters: R-4D4AN: "A host's trash notices disappear when a successful host registry refresh confirms the
+/// host was removed; disconnection or a failed refresh does not acknowledge them", and a late answer for a host removed
+/// meanwhile must not bring one back (the old "a late failed trash reply cannot restore notices for a removed host").
+/// Specified: a refusal kept for `build-box` survives a failed registry read and the host's disconnection, and goes
+/// once a readable registry drops the host; a delete on the local host answered after a readable registry dropped it
+/// leaves no notice.
 #[gpui::test]
 fn notices_go_only_when_a_readable_registry_drops_their_host(cx: &mut TestAppContext) {
     let (mut helm, button, cx) = opened(cx);
@@ -664,11 +665,11 @@ fn notices_go_only_when_a_readable_registry_drops_their_host(cx: &mut TestAppCon
     );
 }
 
-/// SPEC.md, "Reaching everything by keyboard": "A region whose content holds nothing focusable gets its own tab stop
-/// with an accessible name", and the old app's "trash list stays keyboard-scrollable while every list action is
-/// disabled". While a host's measured read is out every entry's Delete is unavailable, so nothing in the list can take
-/// focus. The list provides a stop named "Archived checkouts" for keyboard scrolling. Once the reads make Delete
-/// available again, the stop disappears, and someone using it must be able to keep tabbing inside Trash.
+/// R-A06TZ: "A scrollable region whose content holds nothing focusable gets its own tab stop with an accessible name",
+/// and the old app's "trash list stays keyboard-scrollable while every list action is disabled". While a host's
+/// measured read is out every entry's Delete is unavailable, so nothing in the list can take focus. The list provides a
+/// stop named "Archived checkouts" for keyboard scrolling. Once the reads make Delete available again, the stop
+/// disappears, and someone using it must be able to keep tabbing inside Trash.
 #[gpui::test]
 fn the_archive_list_has_its_own_stop_while_every_action_is_unavailable(cx: &mut TestAppContext) {
     let (mut helm, _, cx) = open_button(
@@ -731,14 +732,14 @@ fn deletes(commands: &[FakeCommand]) -> Vec<(i64, Value)> {
 }
 
 /// Why this matters: Delete all removes work for good on several hosts at once, so it must delete exactly what its
-/// question named, even when a listing changes while the user reads it (SPEC.md: "Confirming a bulk delete closes the
-/// dialog immediately and sends one request per host with its frozen IDs; the hosts progress independently"), and its
-/// words must name the hosts, the count and the size with the warning. Specified: Delete all opens its question in the
-/// region above the footer, focus on Delete permanently, naming three checkouts on this machine and build-box with
-/// their partial size, then the warning; a new checkout `d` listed on the local host meanwhile changes neither the
-/// question nor what is sent: confirming closes the dialog at once and sends one delete for the local host naming `a`
-/// and `b` and one for build-box naming `c`, each on its host's connection, and none for the unreachable `gpu-1`;
-/// the local host's answer settles its own trash key while build-box's delete is still out.
+/// question named, even when a listing changes while the user reads it (R-3Q9K1: "Confirming a bulk trash delete closes
+/// the dialog and sends one request per host with frozen IDs"; "The hosts progress independently"), and its words must
+/// name the hosts, the count and the size with the warning. Specified: Delete all opens its question in the region
+/// above the footer, focus on Delete permanently, naming three checkouts on this machine and build-box with their
+/// partial size, then the warning; a new checkout `d` listed on the local host meanwhile changes neither the question
+/// nor what is sent: confirming closes the dialog at once and sends one delete for the local host naming `a` and `b`
+/// and one for build-box naming `c`, each on its host's connection, and none for the unreachable `gpu-1`; the local
+/// host's answer settles its own trash key while build-box's delete is still out.
 #[gpui::test]
 fn delete_all_sends_one_frozen_delete_per_reachable_host(cx: &mut TestAppContext) {
     let (mut helm, _, cx) = opened(cx);
@@ -816,10 +817,10 @@ fn delete_all_sends_one_frozen_delete_per_reachable_host(cx: &mut TestAppContext
     assert_eq!(in_flight("2", cx), Some(Work::TrashDelete));
 }
 
-/// Why this matters: a host's own Delete all must ask inside that host's card, not elsewhere in the dialog (SPEC.md:
-/// "Per-host confirmations stay inside their host sections"), and must delete only that host's archives. Specified:
-/// build-box's "Delete all on" asks in place, in a band within build-box's card, naming one checkout of 46.0 MiB on
-/// build-box; confirming closes the dialog and sends one delete, for build-box only, naming `c`.
+/// Why this matters: a host's own Delete all must ask inside that host's card, not elsewhere in the dialog (R-SD38R:
+/// "per-host ones stay in their section"), and must delete only that host's archives. Specified: build-box's "Delete
+/// all on" asks in place, in a band within build-box's card, naming one checkout of 46.0 MiB on build-box; confirming
+/// closes the dialog and sends one delete, for build-box only, naming `c`.
 #[gpui::test]
 fn a_hosts_delete_all_asks_inside_its_card_and_deletes_only_there(cx: &mut TestAppContext) {
     let (mut helm, _, cx) = opened(cx);
@@ -896,7 +897,7 @@ fn a_host_question_releases_trash_when_its_targets_are_gone(cx: &mut TestAppCont
     }
 }
 
-/// Why this matters: Delete all must not offer a partial cleanup as if it were everything (SPEC.md: "The global action
+/// Why this matters: Delete all must not offer a partial cleanup as if it were everything (R-ADFJ2: "The global action
 /// skips unreachable hosts and waits until every reachable host can be read"). Specified: with the opening's sized
 /// reads out, Delete all and each host's "Delete all on" are unavailable; with the local host answered and build-box
 /// still out, Delete all is still unavailable while the local host's own is available; once every reachable host has
@@ -946,12 +947,12 @@ fn delete_all_waits_for_every_reachable_host(cx: &mut TestAppContext) {
     assert!(pressable(&frame(cx), "trash-delete-all"));
 }
 
-/// Why this matters: cancelling must leave the keyboard user where they were (SPEC.md: "cancelling returns focus to
-/// Delete all"), also on macOS, where a click does not focus the button it presses, so the dialog has to put focus on
-/// the asking button itself, and the question's band must go with it. Specified, under the macOS click rule: Escape on
-/// the global question cancels it, keeps the dialog open and returns focus to Delete all, and the question and the
-/// footer's notices region are gone; a pointer click on Cancel in build-box's question, which under that rule focuses
-/// no button and leaves the press on the dialog, returns focus to its "Delete all on", and its band is gone.
+/// Why this matters: cancelling must leave the keyboard user where they were (R-SD38R: "cancelling refocuses Delete
+/// all"), also on macOS, where a click does not focus the button it presses, so the dialog has to put focus on the
+/// asking button itself, and the question's band must go with it. Specified, under the macOS click rule: Escape on the
+/// global question cancels it, keeps the dialog open and returns focus to Delete all, and the question and the footer's
+/// notices region are gone; a pointer click on Cancel in build-box's question, which under that rule focuses no button
+/// and leaves the press on the dialog, returns focus to its "Delete all on", and its band is gone.
 #[gpui::test]
 fn cancelling_returns_focus_to_the_asking_button_and_takes_the_band_away(cx: &mut TestAppContext) {
     let (_helm, _, cx) = opened(cx);
@@ -1081,11 +1082,11 @@ fn confirm_refused(helm: &mut FakeHelm, cx: &mut VisualTestContext, reason: Refu
 }
 
 /// Why this matters: a confirmation authorizes only what its question showed, on the connection the host had then
-/// (SPEC_impl.md, "Archived-checkout trash": confirmations freeze "observed host incarnations"), and a refusal at the
-/// press must neither close the dialog over a delete that never went out nor leave the press silent (SPEC.md, "Errors
-/// and diagnostics"). Specified: with build-box's question open, the helm reports build-box on a new connection; Delete
-/// permanently then sends no delete, the dialog stays open, its question and band are gone, and the old dispatch's
-/// "The host connection changed" reason shows; once build-box is read again, asking again takes the reason away.
+/// (R-HYK37: confirmations freeze "observed host incarnations"), and a refusal at the press must neither close the
+/// dialog over a delete that never went out nor leave the press silent (R-0GZCQ). Specified: with build-box's question
+/// open, the helm reports build-box on a new connection; Delete permanently then sends no delete, the dialog stays
+/// open, its question and band are gone, and the old dispatch's "The host connection changed" reason shows; once
+/// build-box is read again, asking again takes the reason away.
 #[gpui::test]
 fn a_confirmation_on_a_reconnected_host_sends_nothing_and_says_why(cx: &mut TestAppContext) {
     let (mut helm, _, cx) = opened(cx);
@@ -1121,11 +1122,11 @@ fn a_confirmation_on_a_reconnected_host_sends_nothing_and_says_why(cx: &mut Test
     );
 }
 
-/// Why this matters: the trash allows one delete of its own at a time (SPEC.md: "the trash control prevents
-/// overlapping deletes of its own"), and a question already open when one starts must not send a second; the old
-/// band's answer was unavailable then, while an answered question here must say why it did nothing. Specified: with
-/// the global question open, a trash delete of this window's starts on the local host's trash key; Delete permanently
-/// sends nothing, keeps the dialog open, and shows the busy reason ("Not deleted: another operation was in progress").
+/// Why this matters: the trash allows one delete of its own at a time (R-1BFZ9: "the trash control prevents its own
+/// overlapping deletes"), and a question already open when one starts must not send a second; the old band's answer was
+/// unavailable then, while an answered question here must say why it did nothing. Specified: with the global question
+/// open, a trash delete of this window's starts on the local host's trash key; Delete permanently sends nothing, keeps
+/// the dialog open, and shows the busy reason ("Not deleted: another operation was in progress").
 #[gpui::test]
 fn a_confirmation_while_another_trash_delete_runs_sends_nothing_and_says_why(
     cx: &mut TestAppContext,
@@ -1140,7 +1141,7 @@ fn a_confirmation_while_another_trash_delete_runs_sends_nothing_and_says_why(
     confirm_refused(&mut helm, cx, Refused::Busy);
 }
 
-/// Why this matters: SPEC.md puts bulk cleanup under the hosts' operation guards, so a confirmation must not clean a
+/// Why this matters: R-D4W55 puts bulk cleanup under the hosts' operation guards, so a confirmation must not clean a
 /// host whose own key other work holds (its removal, say), and the press must say why. Specified: with build-box's
 /// question open, other work starts on build-box's own key; Delete permanently sends nothing, keeps the dialog open,
 /// and shows the busy reason. An entry's own Delete on another host then goes out and takes the reason away, so the
@@ -1235,7 +1236,7 @@ fn top(cx: &mut VisualTestContext, id: &str) -> Pixels {
     }
 }
 
-/// Why this matters: SPEC.md puts the global question in "its own bounded, keyboard-scrollable region directly above
+/// Why this matters: R-SD38R puts the global question in "its own bounded, keyboard-scrollable region directly above
 /// the footer". Focus starts on Delete permanently, at the question's end, so once the question outgrows its region
 /// the line naming what it deletes sits above view, and without the region's page keys a keyboard user would confirm a
 /// deletion whose count and hosts they cannot read. The old region was a scroll region the browser scrolled around the

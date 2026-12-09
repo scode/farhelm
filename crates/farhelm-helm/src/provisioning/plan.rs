@@ -174,7 +174,7 @@ impl std::fmt::Display for PayloadTarget {
 
 /// One directory a plan needs to exist, and whose permissions it may touch.
 ///
-/// SPEC.md ("Ownership during cleanup and provisioning") splits these in two.
+/// R-AQTS5 and R-8X4A5 split these in two.
 /// A directory dedicated to Farhelm (its private lib directory, the supervisor
 /// state directory) converges on `mode` every run, so a rerun repairs drift.
 /// A `shared` directory merely holds one of Farhelm's files next to other
@@ -312,7 +312,7 @@ pub(crate) enum ProvisioningAction {
     /// There is no tmux step. A private tmux server an earlier release left
     /// running in the unit's control group ends with the unit; one that
     /// outlived an already stopped unit survives uninstall, a residual the
-    /// maintainer accepted when tmux was dropped (SPEC.md, uninstall).
+    /// maintainer accepted when tmux was dropped (R-YWC78).
     StopSupervisor {
         unit: String,
         farhelm_program: PathBuf,
@@ -936,8 +936,8 @@ impl PlanLayout {
     /// host's symlink-resolved paths with verified alternate home prefixes
     /// normalized by the inspection. The binary the
     /// host runs, when known, must be inside it, so the plan removes the
-    /// installation actually in use (SPEC.md "Supported host setup": other
-    /// setups get a clear refusal). The host's state directory must not
+    /// installation actually in use (R-HNJRC: other setups get a clear
+    /// refusal). The host's state directory must not
     /// be inside it in either the normalized or the unnormalized spelling,
     /// nor by the host's file-identity check of the folders above it, so
     /// data is never removed with it. And no mount point may lie at or
@@ -1014,7 +1014,7 @@ impl PlanLayout {
         // inspect_uninstall in backend.rs explains why that is forbidden.
         // That normalization is per path, so containment in either spelling
         // refuses: a layout they disagree on is one uninstall cannot tell
-        // apart safely (SPEC.md, the home-alias exception).
+        // apart safely (R-GKP1N, the home-alias exception).
         if let Some(lib) = &facts.lib_dir
             && (facts.state_dir.canonical.starts_with(&lib.canonical)
                 || facts.state_dir.raw.starts_with(&lib.raw))

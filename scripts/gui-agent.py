@@ -954,7 +954,7 @@ def seed_body(index: int, cwd: Path, fixtures: str, kind: str = "basic", transcr
     screen otherwise (`transcript` is then the file it prints first).
 
     Only `waiting` declares an agent type (Claude): the generic status reading never reads a session as waiting, and
-    declaring one requires the `{farhelm_args}` placeholder (SPEC.md, "Creation"), where the supervisor adds Claude's
+    declaring one requires the `{farhelm_args}` placeholder (R-4Y697), where the supervisor adds Claude's
     hook flags, which the fake agent ignores. Every other kind stays an undeclared command, like `basic`.
     """
     command = f"{shlex.quote(fixtures)} fake-agent --script basic"
@@ -1435,7 +1435,7 @@ def scenario_host_ids(plan: dict, listing: list[dict]) -> tuple[dict[str, int], 
 def seen_body(session: dict, row: dict) -> dict | None:
     """The `PUT /api/sessions/{id}/seen` body for a scenario session, from its listed `row`, or None for a session the
     scenario leaves to the window: only an idle session's seen state shows (its dot is blue while unseen, grey once
-    seen; SPEC.md, "Status"), as in the old staging.
+    seen; R-HNZ2V), as in the old staging.
 
     A seen one is stamped with its row's own activity as the helm lists it (`effective_activity`): the window compares
     the pinned stamp (`session_pins_body`), which is older than any real activity of the session, since the app counted
@@ -2320,7 +2320,7 @@ def listed_states(run: Path, request=None) -> dict[str, str | None]:
     return {row["id"]: (row.get("status") or {}).get("state") for row in rows}
 
 
-# The working directory every seeded session runs in. The sessions' folder shows on every row (`host:/tmp`), and SPEC.md
+# The working directory every seeded session runs in. The sessions' folder shows on every row (`host:/tmp`), and R-F7DP1
 # puts it in the session's details bar too, so it has to read the same on every run and every machine and name nothing
 # of the machine that took the picture. The run directory (`/tmp/farhelm-tmp/<uuid>/...`) was not stable: each capture
 # showed its own random scratch path, and every picture differed from the last for that alone.
@@ -2396,7 +2396,7 @@ def allow_copied_launches(run: Path) -> None:
     """Turn on the local host's "Start YOLO sessions without asking" in this run's own helm, for a `spawner` session.
 
     The spawn script's `farhelm spawn --inherit-agent` copies its own launch, a command Farhelm did not compose, and the
-    helm refuses that outright on a host that asks first, before any card (SPEC.md, "Agent-spawned sessions"). This
+    helm refuses that outright on a host that asks first, before any card (R-8C1PK). This
     waives no approval: the spawn still waits on its card, which is what a scene of one shows. The run's helm is
     fresh and private to it, so nothing outside the run sees the setting.
     """

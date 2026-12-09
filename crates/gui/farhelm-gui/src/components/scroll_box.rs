@@ -1,7 +1,7 @@
 //! The scroll box, and the scroll stop it shares with the dialog frame: a region the keyboard reaches with Tab and
 //! scrolls with the arrows, Page Up and Page Down, Home, End and Space, because nothing inside it takes focus.
 //!
-//! SPEC.md, "Reaching everything by keyboard": "A region whose content holds nothing focusable gets its own tab stop
+//! R-A06TZ: "A region whose content holds nothing focusable gets its own tab stop
 //! with an accessible name." GPUI scrolls nothing from the keyboard on its own, and a scrolling container takes no
 //! focus, so such a region needs a stop drawn for it. Two kinds of region need one, and both get it from
 //! [`scroll_stop`](super::scroll_stop), so their keys, ring, role and Tab reach cannot drift apart. They differ only in
@@ -15,9 +15,9 @@
 //!   require.
 //! - A dialog's scrolling body ([`DialogFrame::scroll_stop`](super::DialogFrame::scroll_stop)) has its stop whenever it
 //!   holds no tab stop, overflowing or not, as the old `ScrollRegion` (`modal_dialog.rs` at the same commit) did: a
-//!   button counts whatever Tab reaches on macOS, as there (SPEC.md: "button-only regions need no extra stop"). A body
-//!   with a control is reached through that control, and the focus coordinator scrolls it into view. Whether the body
-//!   holds one is known only after layout, so the focus coordinator's scroll region reports it
+//!   button counts whatever Tab reaches on macOS, as there (R-HHRNV: "regions holding only buttons need no extra tab
+//!   stop"). A body with a control is reached through that control, and the focus coordinator scrolls it into view.
+//!   Whether the body holds one is known only after layout, so the focus coordinator's scroll region reports it
 //!   ([`focus::ScrollRegion::report`](crate::focus::ScrollRegion::report)). A dialog's notices region gets the same
 //!   stop under the same rule ([`DialogFrame::notices_stop`](super::DialogFrame::notices_stop)), as the old Trash
 //!   dialog's global confirmation was that same `ScrollRegion`. Because that region holds a question's answers, it
@@ -37,9 +37,9 @@
 //! - **Tab reach.** A stop counts as a text field for the focus coordinator's Tab reach (`focus::OnPress::Focus`), so
 //!   plain Tab reaches it on macOS even with the system's Keyboard navigation setting off. In WebKit that setting
 //!   decides only whether Tab stops on buttons and the like; an element made focusable with `tabindex="0"`, as both old
-//!   regions were, stayed in plain Tab's order, and SPEC.md exempts only regions of buttons on macOS ("button-only
-//!   regions need no extra stop"). A press of any mouse button on the region focuses it, as a press on such an element
-//!   did in WebKit.
+//!   regions were, stayed in plain Tab's order, and R-HHRNV exempts only regions of buttons on macOS ("regions holding
+//!   only buttons need no extra tab stop"). A press of any mouse button on the region focuses it, as a press on such an
+//!   element did in WebKit.
 //! - **The ring**: the accent's two pixels inside the stop's edge, the old `outline-offset: -2px` both regions had, so
 //!   whatever clips the stop (the dialog's card) cannot cut it off. A dialog's notices sit inside the footer's
 //!   padding, so their ring reaches out to the card's sides, where the old full-width region's ring lay, and two

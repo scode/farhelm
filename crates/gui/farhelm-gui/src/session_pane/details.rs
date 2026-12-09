@@ -1,9 +1,9 @@
 //! The open session's details bar: the slim row under its terminal that names the session, with its status, title,
 //! host, age, managed-checkout mark, directory and command line, in that order.
 //!
-//! SPEC.md, "Terminal experience": "The bottom bar is about one tab-strip row high and shows, in order, status, session
-//! name, host, age, the managed-checkout branch mark when present, directory, and command line." Ported from the old
-//! app's `.session-details` (`session_view.rs` and `app.css` at the reference commit).
+//! R-F7DP1: "The bottom bar is about one tab-strip row high and shows status, session name, host, age, the branch mark
+//! when present, directory and command line, in that order", and "The branch mark is the managed-checkout branch mark."
+//! Ported from the old app's `.session-details` (`session_view.rs` and `app.css` at the reference commit).
 //!
 //! Here's the TLDR of the rules:
 //!
@@ -20,15 +20,15 @@
 //!   says "Suspended" with the pause glyph where the age would be, as the old bar did. While it is being deleted, the
 //!   bar shows the host's phase words there instead ("Deleting…" or "Deleting failed"), helped by why the session's
 //!   actions are unavailable, as the row does, and no age, as the old bar's `if … else if` chain drew one of the three.
-//! - **What a status cannot claim, it leaves out.** An unclassified session has no badge but keeps its age (SPEC.md,
-//!   "Status": a session nothing has classified "shows no status and still shows its age"). A stale session (its host is
-//!   not connected) has neither: its last-known status and age belong in the stale band, and SPEC.md says
+//! - **What a status cannot claim, it leaves out.** An unclassified session has no badge but keeps its age (R-3RDST:
+//!   a session nothing has classified "shows no status and still shows its age"). A stale session (its host is
+//!   not connected) has neither: its last-known status and age belong in the stale band, and R-PKGSY says
 //!   "a stale session's status appears only in its stale notice, not again in the bottom bar".
 //! - **Who gives way.** The bar never wraps. A live mark, the host mark and the age never shrink. The ended words, the
 //!   title and the host name shrink as the old bar's flex items did (`flex: 0 1 auto; min-width: 0`, GPUI's default
 //!   shrink with the minimum taken off), so each gives up width in proportion to its own: a long title gives up the
 //!   most, and in a narrow pane the title and the host are cut together, as the old narrow screens show. Each ends in an
-//!   ellipsis when cut, with its whole value as hover help. The copy fields give way before any of them, as SPEC.md
+//!   ellipsis when cut, with its whole value as hover help. The copy fields give way before any of them, as R-2RQ74
 //!   says ("ellipsize before the session name or host when the bar runs out of room"): the two sit in one box that
 //!   starts from nothing and takes only the room the other parts leave ([`copy_fields`]), so the title and the host
 //!   are cut only once the fields have nothing left to give. The old bar's `flex: 0 3 auto` alone did not do that:
@@ -53,7 +53,7 @@
 //!   checkout is, the session's own folder when it differs, and what happens to the checkout when its last session is
 //!   deleted.
 //! - **Keyboard order.** The bar is drawn after the terminal, so its two copy fields follow the top row and the
-//!   terminal in Tab's order, as SPEC.md asks. Nothing else in the bar takes focus.
+//!   terminal in Tab's order, as R-HD5JQ asks. Nothing else in the bar takes focus.
 //!
 //! What the bar shows is decided by [`Details::of`], a pure function of the session's row, the registry and the clock,
 //! so tests read it without a window; [`bar`] only lays it out. The one thing it keeps is the copy fields'
@@ -473,7 +473,7 @@ pub(crate) fn checkout_mark(id: &'static str, checkout: Checkout, palette: &Pale
 
 /// The two copy fields in one box that starts from nothing and grows into whatever width the bar's other parts leave
 /// (`flex: 1 1 0`, with no minimum), so the fields are what gives way first and the title and host keep their width
-/// while the fields have any (SPEC.md). Inside the box each field still takes its value's width and the two shrink as
+/// while the fields have any (R-2RQ74). Inside the box each field still takes its value's width and the two shrink as
 /// the old fields did (three times an ordinary item's), which only decides how the box's width is split between them.
 /// The box adds no width the bar has to find, since it asks for none, and with room to spare it fills the rest of the
 /// bar while the fields stay at their values' width at its left, as the old fields sat after the age.

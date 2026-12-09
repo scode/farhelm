@@ -71,9 +71,8 @@ fn escalated(
 
 /// An explicit Guarded, then an agent that cannot run it, raises the banner naming both modes; an edit after the switch
 /// leaves it up, and Undo puts back the whole draft
-/// from before the switch (no agent, Guarded chosen) and goes on in the search box. Why: SPEC.md, "Creation", and the
-/// old "first harness escalation warns after Guarded chosen by ${source}" and "… escalation Undo restores the
-/// pre-switch draft".
+/// from before the switch (no agent, Guarded chosen) and goes on in the search box. Why: R-2456G, and the old "first
+/// harness escalation warns after Guarded chosen by ${source}" and "… escalation Undo restores the pre-switch draft".
 #[gpui::test]
 fn an_escalating_switch_shows_the_banner_and_undo_restores_the_draft(cx: &mut TestAppContext) {
     let (_helm, cx) = escalated(cx);
@@ -103,7 +102,7 @@ fn an_escalating_switch_shows_the_banner_and_undo_restores_the_draft(cx: &mut Te
     assert_eq!(banner(cx).as_deref(), Some(OPENCODE_FROM_GUARDED));
 }
 
-/// Dismiss takes the banner away and keeps the switch. Why: SPEC.md, "dismiss closes the banner" (old "… escalation
+/// Dismiss takes the banner away and keeps the switch. Why: R-2456G, "dismiss closes the banner" (old "… escalation
 /// Undo restores the pre-switch draft", its Dismiss step).
 #[gpui::test]
 fn dismiss_keeps_the_switch(cx: &mut TestAppContext) {
@@ -129,7 +128,7 @@ fn a_later_switch_clears_the_banner(cx: &mut TestAppContext) {
 }
 
 /// The banner shows for eight seconds of not being held: hovering it, or focus on one of its buttons, stops the count,
-/// and the rest of the eight seconds runs once both end. Why: SPEC.md, "lasts about eight seconds, paused while hovered
+/// and the rest of the eight seconds runs once both end. Why: R-2456G, "lasts about eight seconds, paused while hovered
 /// or focused" (old "permission banner lifetime pauses for hover and focus …").
 #[gpui::test]
 fn the_banner_shows_eight_seconds_unless_hovered_or_focused(cx: &mut TestAppContext) {
@@ -172,8 +171,8 @@ fn the_banner_shows_eight_seconds_unless_hovered_or_focused(cx: &mut TestAppCont
     assert_eq!(banner(cx), None, "gone once its eight seconds are up");
 }
 
-/// A permission chosen directly never raises the banner, even a more dangerous one. Why: SPEC.md, "Choosing a
-/// permission directly never triggers it" (old "… direct permission choices do not").
+/// A permission chosen directly never raises the banner, even a more dangerous one. Why: R-5RZZ4, "choosing a
+/// permission directly never does" (old "… direct permission choices do not").
 #[gpui::test]
 fn a_direct_permission_choice_raises_no_banner(cx: &mut TestAppContext) {
     let (_helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None));
@@ -303,8 +302,9 @@ fn a_model_row_from_the_command_tab_raises_no_banner(cx: &mut TestAppContext) {
 }
 
 /// Under reduced motion the permission control's outline stays while the banner shows, and goes when the banner does
-/// (that it does not fade is the transition's own test, `components::tests::transition`). Why: SPEC.md, "Reduced motion replaces slide and fade with a static outline while the banner is
-/// shown": a static outline that outlived its banner would warn about nothing.
+/// (that it does not fade is the transition's own test, `components::tests::transition`). Why: R-2456G, "Under reduced
+/// motion the banner does not slide, and the outline stays, without fading, for as long as the banner shows": a static
+/// outline that outlived its banner would warn about nothing.
 #[gpui::test]
 fn under_reduced_motion_the_outline_lasts_as_long_as_the_banner(cx: &mut TestAppContext) {
     let (_helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None));

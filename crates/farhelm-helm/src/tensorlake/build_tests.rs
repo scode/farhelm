@@ -1932,7 +1932,7 @@ async fn a_switch_to_an_image_does_not_attempt_snapshot_deletion() {
 //
 // The GUI's channel runs one command at a time and resets the window when one
 // stays unanswered for 30 seconds, so `DELETE /api/tensorlake/recipes/{name}`
-// answers within `HOST_REPLY_BOUND` (SPEC_impl.md, "The UI channel"). Its
+// answers within `HOST_REPLY_BOUND` (R-FECK4). Its
 // longest wait is a build sandbox create that reached Tensorlake and has not
 // answered: the delete cancels the build but has to wait for that create,
 // which is never cancelled and which the real client allows ten minutes.

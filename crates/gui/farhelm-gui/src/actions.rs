@@ -1,6 +1,6 @@
 //! The app's actions and the keys bound to them, declared in one place, and which keys a focused terminal keeps.
 //!
-//! SPEC_impl.md, "Actions and keymap": buttons, menu items and keys dispatch the same action, and every action is
+//! R-BKMZE and R-VWZ6A: buttons, menu items and keys dispatch the same action, and every action is
 //! declared here, so a key and the control it stands for can never drift apart. This file holds the actions the focus
 //! coordinator and the layer manager need, the session shortcuts' actions, the terminal's key table
 //! ([`TERMINAL_KEYS`]), the shortcuts matched by the physical key ([`PHYSICAL_KEYS`]), the list of actions a held key
@@ -13,31 +13,31 @@
 //! handles them; a binding in a deeper context wins, so these bindings keep Tab with the focus coordinator. A Kit text
 //! input binds its own keys in its own, deeper context ([`TEXT_INPUT_CONTEXT`]) and passes on the ones it does not use
 //! (Tab and Escape included). A key Farhelm binds in [`CONTEXT`] therefore reaches a focused text field's ancestors and
-//! runs there, unless that deeper context says otherwise: SPEC.md has the Linux Delete chord, Ctrl+Shift+Backspace,
+//! runs there, unless that deeper context says otherwise: R-QZBPF has the Linux Delete chord, Ctrl+Shift+Backspace,
 //! leave text editors other than the terminal alone, so [`install`] binds it to GPUI's `NoAction` in Kit's input
 //! context. The one other group bound in Kit's input context is text editing itself: `TextInput::control_key_bindings`
-//! gives every field the Emacs Control keys SPEC.md lists, bound after Kit's defaults so they win (on Linux, Ctrl+A
+//! gives every field the Emacs Control keys R-RSZ8T lists, bound after Kit's defaults so they win (on Linux, Ctrl+A
 //! moves to the line's start instead of selecting all). A menu sets [`MENU_CONTEXT`], where Up and Down walk its items.
 //!
 //! Extension points (`docs/gpui/foundation-ownership.md`), besides an action and its binding in [`CONTEXT`]: a row in
 //! [`TERMINAL_KEYS`] (with its action, once the terminal command it names has one), a row in [`PHYSICAL_KEYS`] for a
-//! shortcut SPEC.md matches by key position, an action in `ONCE_PER_PRESS`, a chord in `TEXT_FIELD_KEYS` for an app
-//! shortcut SPEC.md says a text field keeps, and arming the key capture slot ([`arm_key_capture`]) for a mode SPEC.md
-//! says takes every key without taking focus.
+//! shortcut matched by key position (R-XQ00Q), an action in `ONCE_PER_PRESS`, a chord in `TEXT_FIELD_KEYS` for an app
+//! shortcut a text field keeps (R-QZBPF, R-NJ651), and arming the key capture slot ([`arm_key_capture`]) for a mode
+//! that takes every key without taking focus (R-54985).
 //!
 //! ## A focused terminal
 //!
 //! A session terminal sets [`TERMINAL_CONTEXT`] inside [`CONTEXT`]. GPUI matches key bindings before any key listener
 //! sees the key, so a binding anywhere in a terminal's context stack (Farhelm's Tab and Escape, Kit's Tab and Copy)
-//! would take the key from the terminal's program. SPEC.md: "While a terminal has focus, Tab, Escape, Enter and
-//! ordinary keys keep going to its program." [`TERMINAL_KEYS`] names every chord whose owner is not simply the program:
+//! would take the key from the terminal's program. R-Y35VV: "While a terminal has focus, Tab, Escape, Enter and
+//! ordinary keys go to its program." [`TERMINAL_KEYS`] names every chord whose owner is not simply the program:
 //! Farhelm's own shortcuts that still work from a terminal, and the terminal's own commands. It also names the keys
 //! that some binding outside the terminal would otherwise catch, which [`install`] binds to GPUI's `NoAction` in the
 //! terminal's context so that they reach the terminal. Every key not in the table goes to the program. The keymap tests
 //! walk the whole keymap to keep it that way: no binding other than an app shortcut or the terminal's own resolves in a
 //! focused terminal.
 //!
-//! No context that contains a terminal may hold a multi-key chord prefix (SPEC_impl.md): GPUI holds the first key of a
+//! No context that contains a terminal may hold a multi-key chord prefix (R-834EB): GPUI holds the first key of a
 //! chord back until the next key shows whether the chord goes on, giving up after a second only when that key alone is
 //! bound too or types text into an element that accepts text input, and otherwise waiting with no time limit (typing
 //! into a terminal without a text input handler included). The program would see typing stall. The keymap tests fail
@@ -49,7 +49,7 @@
 //!
 //! ## Taking every key for a while: the key capture slot
 //!
-//! SPEC.md's quick-launch sequence takes every key while it is armed, without taking focus: "While armed, typed
+//! The quick-launch sequence (R-HMNHB) takes every key while it is armed, without taking focus: "While armed, typed
 //! characters never reach the terminal's program", Escape cancels it rather than closing a layer, and a key that is not
 //! part of the sequence cancels it and still reaches its normal target. Focus cannot move to a capturing element, so
 //! the keystroke interceptor, which sees each key-down before bindings, the physical-key rows and the focused element,
@@ -68,21 +68,22 @@
 //! committed text, never as a key-down, and on Wayland a text-input commit of several characters and a dead key
 //! followed by a key it does not compose with are inserted directly. The terminal drops those commits in its input
 //! handler while [`key_capture_armed`] says so, since they never reach the capture slot. A focused text field (the
-//! launcher's, which arms the sequence itself) still accepts them; SPEC.md's promise covers only the terminal's program.
+//! launcher's, which arms the sequence itself) still accepts them; R-HMNHB's promise covers only the terminal's
+//! program.
 //!
 //! ## Shortcuts that act once per press
 //!
 //! GPUI runs a key binding's action on every auto-repeat of a held key: binding matching reads only the keystroke, and
-//! a repeat's keystroke is the same as the press's. SPEC.md says some shortcuts "ignore repeat" (session Delete and
-//! Rename among them), so `ONCE_PER_PRESS` lists their actions, and a keystroke interceptor that [`install`] sets up
-//! stops a held repeat before GPUI matches it whenever the binding GPUI would try first for that key is one of them.
-//! The repeat then neither runs the action again nor reaches anything behind the binding: not the focused element's
-//! key listeners, not a focused terminal and so not its program, and not the platform's text input. (GPUI still offers
-//! an intercepted key to the first key listener on the focus path, in the capture phase; nothing Farhelm draws listens
+//! a repeat's keystroke is the same as the press's. Some shortcuts "ignore repeat" (session Delete and Rename among
+//! them, R-SSWX3), so `ONCE_PER_PRESS` lists their actions, and a keystroke interceptor that [`install`] sets up stops
+//! a held repeat before GPUI matches it whenever the binding GPUI would try first for that key is one of them. The
+//! repeat then neither runs the action again nor reaches anything behind the binding: not the focused element's key
+//! listeners, not a focused terminal and so not its program, and not the platform's text input. (GPUI still offers an
+//! intercepted key to the first key listener on the focus path, in the capture phase; nothing Farhelm draws listens
 //! there.)
 //!
 //! The guard asks what the key would run, not which chord it is, because a chord means different things in different
-//! places: SPEC.md has the Linux Delete chord, Ctrl+Shift+Backspace, leave text editors other than the terminal alone,
+//! places: R-QZBPF has the Linux Delete chord, Ctrl+Shift+Backspace, leave text editors other than the terminal alone,
 //! so where a text field's own binding wins, holding that chord keeps repeating as the field wants. A key that is not
 //! bound to a listed action keeps every repeat, which a terminal's program needs for held arrows and letters.
 //!
@@ -97,16 +98,16 @@
 //!
 //! ## Shortcuts matched by the physical key
 //!
-//! SPEC.md matches some shortcuts by where the key sits rather than what it prints: the template number keys ("the
-//! physical digit key, independent of the printed character; the numeric keypad is excluded"), Keyboard shortcuts ("the
-//! physical Slash key, with no extra modifiers"), terminal text size (the US positions of = and −) and terminal tabs
-//! (the US positions of `[` and `]`). A key binding cannot express that, because GPUI matches bindings by the logical
-//! key: on Linux it reports Ctrl+Shift+1 as
-//! Ctrl+`!` on a US layout and as something else on others. So [`PHYSICAL_KEYS`] lists them by key, and the same
-//! keystroke interceptor that guards repeats matches them before any binding or listener sees the key: it dispatches
-//! the row's action to the focused element and stops the key, so neither a focused terminal's program nor a text field
-//! receives it, whether or not a feature handles the action yet. A held repeat of a row whose action is in
-//! `ONCE_PER_PRESS` is stopped without dispatching; any other row acts on every repeat.
+//! Some shortcuts match by where the key sits rather than what it prints: the template number keys (R-1SFYJ: "the
+//! physical digit key regardless of the printed character; the numeric keypad is excluded"), Keyboard shortcuts
+//! (R-NV6YA: "physical Slash, no extra modifiers"), terminal text size (R-B0PDJ: the US positions of = and −) and
+//! terminal tabs (R-T9ZRX: the US positions of `[` and `]`). A key binding cannot express that, because GPUI matches
+//! bindings by the logical key: on Linux it reports Ctrl+Shift+1 as Ctrl+`!` on a US layout and as something else on
+//! others. So [`PHYSICAL_KEYS`] lists them by key, and the same keystroke interceptor that guards repeats matches them
+//! before any binding or listener sees the key: it dispatches the row's action to the focused element and stops the
+//! key, so neither a focused terminal's program nor a text field receives it, whether or not a feature handles the
+//! action yet. A held repeat of a row whose action is in `ONCE_PER_PRESS` is stopped without dispatching; any other row
+//! acts on every repeat.
 //!
 //! A row names its key by the key event's native identity (an XKB position name on Linux, a virtual keycode on macOS),
 //! which the vendored GPUI's native-key layer adds (`vendor/README.md`). [`physical_key_at`] finds a row by key alone,
@@ -139,14 +140,14 @@ pub const TERMINAL_CONTEXT: &str = "Terminal";
 pub const TEXT_INPUT_CONTEXT: &str = "Input";
 
 /// The key context a menu sets on its panel ([`crate::layers::panel`]). Up and Down are bound in it to the
-/// every-control focus moves, so they walk every item whatever the Keyboard navigation setting (SPEC.md: "Pop-up
-/// suggestion lists and menus use their own arrow keys"), and wrap at both ends, because the move stays inside the
-/// topmost layer and GPUI's tab order is a cycle. The old menus did the same (`sidebar.spec.ts` at reference commit
+/// every-control focus moves, so they walk every item whatever the Keyboard navigation setting (R-W4PPP: "Pop-up
+/// suggestion lists and menus scroll with their own arrow keys"), and wrap at both ends, because the move stays inside
+/// the topmost layer and GPUI's tab order is a cycle. The old menus did the same (`sidebar.spec.ts` at reference commit
 /// `24bc0580`: "the actions menu walks every item and wraps at both ends").
 pub const MENU_CONTEXT: &str = "Menu";
 
-/// The Delete shortcut's chord on this platform: Cmd+W on a Mac, Ctrl+Shift+Backspace on Linux (SPEC.md, "Desktop window
-/// chrome"). The same chords as its row in [`TERMINAL_KEYS`].
+/// The Delete shortcut's chord on this platform: Cmd+W on a Mac, Ctrl+Shift+Backspace on Linux (R-X3S14). The same
+/// chords as its row in [`TERMINAL_KEYS`].
 pub(crate) const DELETE_SESSION_CHORD: &str = if cfg!(target_os = "macos") {
     "cmd-w"
 } else {
@@ -160,7 +161,7 @@ pub(crate) const DELETE_SESSION_SHORTCUT_NAME: &str = if cfg!(target_os = "macos
     "Ctrl+Shift+Backspace"
 };
 
-/// New terminal tab's chords (SPEC.md, "Session view"): Cmd+T on a Mac, Ctrl+Shift+T on Linux, the chord terminal
+/// New terminal tab's chords (R-C1C20): Cmd+T on a Mac, Ctrl+Shift+T on Linux, the chord terminal
 /// emulators open a tab with. Spelled once here, for its binding, its row in [`TERMINAL_KEYS`] and the tests.
 const NEW_TERMINAL_TAB_MAC: &str = "cmd-t";
 const NEW_TERMINAL_TAB_LINUX: &str = "ctrl-shift-t";
@@ -180,7 +181,7 @@ pub(crate) const NEW_TERMINAL_TAB_SHORTCUT_NAME: &str = if cfg!(target_os = "mac
     "Ctrl+Shift+T"
 };
 
-/// Close terminal tab's chord in the Linux app (SPEC.md, "Session view"). A Mac has no chord of its own for it: there
+/// Close terminal tab's chord in the Linux app (R-453WA). A Mac has no chord of its own for it: there
 /// the Delete shortcut, Cmd+W, closes the shown shell tab instead of deleting the session ([`DeleteSession`]), as a
 /// terminal emulator's Cmd+W closes a tab. On Linux the Delete chord is Ctrl+Shift+Backspace, which deletes as before,
 /// so closing a tab takes a chord of its own. Spelled once here, for its binding and its row in [`TERMINAL_KEYS`].
@@ -192,7 +193,7 @@ pub(crate) fn close_terminal_tab_binding() -> KeyBinding {
     KeyBinding::new(CLOSE_TERMINAL_TAB_LINUX, CloseTerminalTab, Some(CONTEXT))
 }
 
-/// The Rename shortcut's chords (SPEC.md, "Desktop window chrome"): Cmd+L on a Mac, Ctrl+Shift+L on Linux. Spelled
+/// The Rename shortcut's chords (R-JV4T2): Cmd+L on a Mac, Ctrl+Shift+L on Linux. Spelled
 /// once here, for its binding, its row in [`TERMINAL_KEYS`] and the tests.
 const RENAME_SESSION_MAC: &str = "cmd-l";
 const RENAME_SESSION_LINUX: &str = "ctrl-shift-l";
@@ -219,7 +220,7 @@ pub(crate) const KEYBOARD_SHORTCUTS_SHORTCUT_NAME: &str = if cfg!(target_os = "m
     "Ctrl+Shift+/"
 };
 
-/// The quick switcher's chords (SPEC.md, "Desktop window chrome"): Cmd+K on a Mac, Ctrl+Shift+K on Linux. Spelled once
+/// The quick switcher's chords (R-WTM2M): Cmd+K on a Mac, Ctrl+Shift+K on Linux. Spelled once
 /// here, for its binding, its row in [`TERMINAL_KEYS`] and the tests.
 const QUICK_SWITCHER_MAC: &str = "cmd-k";
 const QUICK_SWITCHER_LINUX: &str = "ctrl-shift-k";
@@ -238,7 +239,7 @@ pub(crate) const QUICK_SWITCHER_SHORTCUT_NAME: &str = if cfg!(target_os = "macos
     "Ctrl+Shift+K"
 };
 
-/// The template list's chords (SPEC.md, "Desktop window chrome": Cmd+J on macOS, Ctrl+Shift+J on Linux). Spelled once
+/// The template list's chords (R-2F5EB: Cmd+J on macOS, Ctrl+Shift+J on Linux). Spelled once
 /// here, for its binding, its row in [`TERMINAL_KEYS`] and the tests.
 const TEMPLATE_LIST_MAC: &str = "cmd-j";
 const TEMPLATE_LIST_LINUX: &str = "ctrl-shift-j";
@@ -257,7 +258,7 @@ pub(crate) const TEMPLATE_LIST_SHORTCUT_NAME: &str = if cfg!(target_os = "macos"
     "Ctrl+Shift+J"
 };
 
-/// New's chord in the Mac app (SPEC.md, "Desktop window chrome"); the Linux app has none. Spelled once here, for its
+/// New's chord in the Mac app (R-VM3S6); the Linux app has none. Spelled once here, for its
 /// binding and its row in [`TERMINAL_KEYS`]; the tests spell it out on their own.
 pub(crate) const NEW_SESSION_MAC: &str = "cmd-n";
 
@@ -274,7 +275,7 @@ pub(crate) fn new_session_binding() -> KeyBinding {
     KeyBinding::new(NEW_SESSION_MAC, NewSession, Some(CONTEXT))
 }
 
-/// The quick-launch sequence prefix's chords (SPEC.md, "Quick-launch sequences"): Cmd+X on a Mac, Ctrl+Shift+X on
+/// The quick-launch sequence prefix's chords (R-NJ651): Cmd+X on a Mac, Ctrl+Shift+X on
 /// Linux. Spelled once here, for its binding, its row in [`TERMINAL_KEYS`], the sequence's own key rules and the tests.
 pub(crate) const SEQUENCE_PREFIX_MAC: &str = "cmd-x";
 pub(crate) const SEQUENCE_PREFIX_LINUX: &str = "ctrl-shift-x";
@@ -286,7 +287,7 @@ pub(crate) const SEQUENCE_PREFIX_CHORD: &str = if cfg!(target_os = "macos") {
     SEQUENCE_PREFIX_LINUX
 };
 
-/// The ⚡ chord (SPEC.md, "Quick launch": Cmd+P on a Mac, Ctrl+Shift+P on Linux), spelled once for its binding to
+/// The ⚡ chord (R-QAPWR: Cmd+P on a Mac, Ctrl+Shift+P on Linux), spelled once for its binding to
 /// [`QuickLaunch`], its row in [`TERMINAL_KEYS`] and an armed sequence, which queues the marked template on it.
 pub(crate) const QUICK_LAUNCH_MAC: &str = "cmd-p";
 pub(crate) const QUICK_LAUNCH_LINUX: &str = "ctrl-shift-p";
@@ -303,9 +304,9 @@ pub(crate) const QUICK_LAUNCH_CHORD: &str = if cfg!(target_os = "macos") {
 /// to the field's own handling (here, nothing: Kit binds none of them). Bound on every platform: on macOS the Delete
 /// chord is Cmd+W and Ctrl+Shift+Backspace is not Farhelm's, so the row changes nothing there.
 const TEXT_FIELD_KEYS: &[&str] = &[
-    // SPEC.md, "Desktop window chrome": "The Linux chord leaves text editors other than the terminal alone."
+    // R-QZBPF: "The Linux Delete chord leaves text editors other than the terminal alone."
     "ctrl-shift-backspace",
-    // SPEC.md, "Desktop window chrome": "Text fields outside the session launcher keep their normal Cut or
+    // R-NJ651: "Text fields outside the session launcher keep their normal Cut or
     // text-direction key". On Linux the prefix is Ctrl+Shift+X, which Kit binds to nothing, so without this a focused
     // field would hand it on to the prefix's binding. On a Mac the prefix is Cmd+X, which Kit's own Cut binding in its
     // input context already outranks; this row changes nothing there.
@@ -330,39 +331,39 @@ actions!(
         /// Put focus in the search field in Settings.
         SearchSettings,
         /// Delete the open session through its header Delete action, with that action's confirmation and busy rules
-        /// (SPEC.md: Cmd+W on a Mac, Ctrl+Shift+Backspace on Linux). On a Mac, while a shell tab is shown (and no card
+        /// (R-X3S14: Cmd+W on a Mac, Ctrl+Shift+Backspace on Linux). On a Mac, while a shell tab is shown (and no card
         /// covers the terminals), it closes that tab instead, as [`CloseTerminalTab`] does on Linux. Runs once per press
         /// (`ONCE_PER_PRESS`).
         DeleteSession,
-        /// Open a new shell tab in the open session, as its New terminal button does (SPEC.md, "Session view": Cmd+T on
+        /// Open a new shell tab in the open session, as its New terminal button does (R-C1C20: Cmd+T on
         /// a Mac, Ctrl+Shift+T on Linux, also from a focused terminal). Runs once per press (`ONCE_PER_PRESS`): a
         /// held chord would otherwise open a tab on every repeat.
         NewTerminalTab,
         /// Close the open session's shown shell tab, as its × does, asking unless session confirmations are skipped
-        /// (SPEC.md, "Session view": Ctrl+Shift+W on Linux; on a Mac, Cmd+W through [`DeleteSession`]). Does nothing
+        /// (R-453WA: Ctrl+Shift+W on Linux; on a Mac, Cmd+W through [`DeleteSession`]). Does nothing
         /// while the session's main terminal is shown. Runs once per press (`ONCE_PER_PRESS`).
         CloseTerminalTab,
-        /// Open Rename for the open session (SPEC.md: Cmd+L on a Mac, Ctrl+Shift+L on Linux). Runs once per press
+        /// Open Rename for the open session (R-JV4T2: Cmd+L on a Mac, Ctrl+Shift+L on Linux). Runs once per press
         /// (`ONCE_PER_PRESS`).
         RenameSession,
         /// Open the quick switcher, to find and open any session by typing part of its title, host or folder
-        /// (SPEC.md: Cmd+K on a Mac, Ctrl+Shift+K on Linux, also from a focused terminal). Runs once per press
+        /// (R-WTM2M: Cmd+K on a Mac, Ctrl+Shift+K on Linux, also from a focused terminal). Runs once per press
         /// (`ONCE_PER_PRESS`).
         QuickSwitcher,
         /// Open the template list, the quick switcher listing templates only, to start one by typing part of its name
-        /// (SPEC.md, "Desktop window chrome": Cmd+J on a Mac, Ctrl+Shift+J on Linux, also from a focused terminal).
+        /// (R-2F5EB: Cmd+J on a Mac, Ctrl+Shift+J on Linux, also from a focused terminal).
         /// Runs once per press (`ONCE_PER_PRESS`).
         TemplateList,
-        /// Open New, the session launcher with New's prefill (SPEC.md, "Desktop window chrome": Cmd+N in the Mac
+        /// Open New, the session launcher with New's prefill (R-VM3S6: Cmd+N in the Mac
         /// app only, also from a focused terminal; the Linux app has no New shortcut). Runs once per press
         /// (`ONCE_PER_PRESS`).
         NewSession,
-        /// Begin a quick-launch sequence, which takes every key until Enter, Escape or a cancel (SPEC.md,
-        /// "Quick-launch sequences": Cmd+X on a Mac, Ctrl+Shift+X on Linux, also from a focused terminal; a text field
+        /// Begin a quick-launch sequence, which takes every key until Enter, Escape or a cancel (R-NJ651:
+        /// Cmd+X on a Mac, Ctrl+Shift+X on Linux, also from a focused terminal; a text field
         /// keeps the chord, `TEXT_FIELD_KEYS`, except the launcher's with nothing selected, which dispatch this
         /// themselves, `TextInput::on_unselected_prefix`). Runs once per press (`ONCE_PER_PRESS`).
         BeginSequence,
-        /// Quick launch the template marked ⚡, or apply it to an open launcher's draft (SPEC.md, "Quick launch": Cmd+P on
+        /// Quick launch the template marked ⚡, or apply it to an open launcher's draft (R-QAPWR: Cmd+P on
         /// a Mac, Ctrl+Shift+P on Linux, the operating system's chord, also from a focused terminal). Runs once per press
         /// (`ONCE_PER_PRESS`).
         QuickLaunch,
@@ -373,14 +374,14 @@ actions!(
         Paste,
         /// Paste the clipboard into the focused terminal as an upload: its text becomes a file on the session's host,
         /// whose path is typed instead of the text itself, so a giant block of text never lands in an agent's input as
-        /// typing (SPEC.md, "Attachments": Shift+Cmd+V on a Mac, Ctrl+Alt+V on Linux, since Ctrl+Shift+V is Linux's
+        /// typing (R-MV5XQ: Shift+Cmd+V on a Mac, Ctrl+Alt+V on Linux, since Ctrl+Shift+V is Linux's
         /// ordinary Paste). Files and an image upload exactly as Paste uploads them. The terminal handles it; its keys
         /// are its rows of [`TERMINAL_KEYS`], and the Mac Edit menu's Paste via File Upload dispatches it too. No text
         /// field handles it, so that item is disabled over one. Runs once per press (`ONCE_PER_PRESS`): each repeat of
         /// a held chord would otherwise start another upload.
         PasteViaFileUpload,
-        /// Scroll the focused terminal back through its history by a page less a line (SPEC.md, "Reaching everything
-        /// by keyboard": Shift+PageUp; the old app's step). The terminal handles it; its key is its row of
+        /// Scroll the focused terminal back through its history by a page less a line (R-W4PPP:
+        /// Shift+PageUp; the old app's step). The terminal handles it; its key is its row of
         /// [`TERMINAL_KEYS`], so the program never gets the key. Acts on every repeat of a held key, as the old app
         /// did.
         ScrollTerminalPageUp,
@@ -395,11 +396,11 @@ actions!(
         /// terminal). The terminal handles it; with nothing selected it does nothing. The Mac Edit menu's Copy
         /// dispatches it too, and a focused text field handles it as its own copy (`components::EditCommand`).
         CopyTerminalSelection,
-        /// Open the Keyboard shortcuts dialog (SPEC.md, "Desktop window chrome": Cmd+/ on a Mac, Ctrl+Shift+/ on
+        /// Open the Keyboard shortcuts dialog (R-NV6YA: Cmd+/ on a Mac, Ctrl+Shift+/ on
         /// Linux, by the physical Slash key; a row in [`PHYSICAL_KEYS`]). Runs once per press (`ONCE_PER_PRESS`). The
         /// main view checks the focused terminal's marked text when it receives the action.
         ShowKeyboardShortcuts,
-        /// Step every open terminal's text size up (SPEC.md, "Terminal experience": Cmd+Shift or Ctrl+Shift with the
+        /// Step every open terminal's text size up (R-1G35Z, R-B0PDJ: Cmd+Shift or Ctrl+Shift with the
         /// key at the US position of =; a row in [`PHYSICAL_KEYS`]). Acts on every repeat of a held chord, as the old
         /// app did.
         IncreaseTerminalTextSize,
@@ -411,7 +412,7 @@ actions!(
         /// Choose the next live terminal tab in the open session, wrapping from the last shell to its main tab.
         NextTerminalTab,
         /// Quit the app the ordinary way, so every quit path runs the host's quit handler once
-        /// (`bootstrap::Host::on_quit`; SPEC.md, "Desktop window chrome": Cmd+Q closes the app). The Mac app menu's Quit
+        /// (`bootstrap::Host::on_quit`; R-W8J6F: Cmd+Q closes the app). The Mac app menu's Quit
         /// item and Cmd+Q; handled app-wide by the desktop module.
         Quit,
         /// Hide the app (the Mac app menu's Hide, Cmd+H); handled app-wide by the desktop module.
@@ -439,7 +440,7 @@ type BindChord = fn(&'static str) -> KeyBinding;
 /// The Mac app menu's chords, in AppKit's standard spelling (the old app's menu items carried the same ones): bound in
 /// [`CONTEXT`] by [`install`] on macOS only, before the desktop module installs the menu that shows them. Each is an
 /// app shortcut row in [`TERMINAL_KEYS`], so a focused terminal's program never receives it. Linux has no menu bar and
-/// binds none of them; its window's close button quits (SPEC.md, "Desktop window chrome").
+/// binds none of them; its window's close button quits (R-W8J6F).
 pub(crate) const MAC_MENU_CHORDS: &[(&str, BindChord)] = &[
     ("cmd-q", |chord| KeyBinding::new(chord, Quit, Some(CONTEXT))),
     ("cmd-h", |chord| {
@@ -463,21 +464,21 @@ const PASTE_MAC: &str = "cmd-v";
 const PASTE_LINUX: &str = "ctrl-shift-v";
 const PASTE_LINUX_INSERT: &str = "shift-insert";
 
-/// Paste via file upload's chords (SPEC.md, "Attachments"): Paste's with Shift added on a Mac, and on Linux Ctrl+Alt+V,
+/// Paste via file upload's chords (R-MV5XQ): Paste's with Shift added on a Mac, and on Linux Ctrl+Alt+V,
 /// because Paste already holds Ctrl+Shift+V there. The Linux chord carries Alt, which [`ChordModifiers`] leaves out on
 /// purpose (a physical-key row never holds Option or Fn); a key binding has no such limit, and the Keyboard shortcuts
 /// dialog spells the Alt itself (`shortcuts::Chord`).
 const PASTE_VIA_FILE_UPLOAD_MAC: &str = "cmd-shift-v";
 const PASTE_VIA_FILE_UPLOAD_LINUX: &str = "ctrl-alt-v";
 
-/// Start the template that holds number key `digit` (SPEC.md, "Template number shortcuts": Cmd+digit on a Mac,
+/// Start the template that holds number key `digit` (R-Q0EMW, R-1SFYJ: Cmd+digit on a Mac,
 /// Ctrl+Shift+digit on Linux, by the physical digit key; ten rows in [`PHYSICAL_KEYS`]). One action carries the digit,
 /// rather than one action per key, so a feature handles every number key in one place. Runs once per press
 /// (`ONCE_PER_PRESS`). Never built from JSON: no keymap file names it, and the physical rows are its only source.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, gpui::Action)]
 #[action(namespace = farhelm, no_json)]
 pub struct TemplateNumberKey {
-    /// The key's digit, 0 to 9 (SPEC.md lists them 1–9 then 0).
+    /// The key's digit, 0 to 9 (R-Q0EMW lists them 1–9 then 0).
     pub digit: u8,
 }
 
@@ -501,39 +502,39 @@ pub fn install(cx: &mut App) {
         ),
         KeyBinding::new("down", FocusNextControl, Some(MENU_CONTEXT)),
         KeyBinding::new("up", FocusPreviousControl, Some(MENU_CONTEXT)),
-        // SPEC.md, "Desktop window chrome". The main view handles it for the open session; it works from a focused
+        // R-X3S14. The main view handles it for the open session; it works from a focused
         // terminal because its `TERMINAL_KEYS` row is an app shortcut, and a text field keeps the Linux chord
         // (`TEXT_FIELD_KEYS`).
         KeyBinding::new(DELETE_SESSION_CHORD, DeleteSession, Some(CONTEXT)),
-        // SPEC.md, "Session view". The main view hands it to the open session's terminals, as New terminal's press;
+        // R-C1C20. The main view hands it to the open session's terminals, as New terminal's press;
         // it works from a focused terminal because its `TERMINAL_KEYS` row is an app shortcut.
         KeyBinding::new(NEW_TERMINAL_TAB_CHORD, NewTerminalTab, Some(CONTEXT)),
-        // SPEC.md, "Desktop window chrome". The main view hands it to the session list's Rename editor for the open
+        // R-JV4T2. The main view hands it to the session list's Rename editor for the open
         // session; it works from a focused terminal because its `TERMINAL_KEYS` row is an app shortcut.
         KeyBinding::new(RENAME_SESSION_CHORD, RenameSession, Some(CONTEXT)),
-        // SPEC.md, "Desktop window chrome". The main view hands it to the session list's quick switcher; it works from
+        // R-WTM2M. The main view hands it to the session list's quick switcher; it works from
         // a focused terminal because its `TERMINAL_KEYS` row is an app shortcut.
         KeyBinding::new(QUICK_SWITCHER_CHORD, QuickSwitcher, Some(CONTEXT)),
-        // SPEC.md, "Desktop window chrome". The main view hands it to the session list's quick switcher, which opens
+        // R-2F5EB. The main view hands it to the session list's quick switcher, which opens
         // listing templates only; it works from a focused terminal because its `TERMINAL_KEYS` row is an app shortcut.
         KeyBinding::new(TEMPLATE_LIST_CHORD, TemplateList, Some(CONTEXT)),
-        // SPEC.md, "Quick-launch sequences". The main view hands it to the templates module, which arms the sequence;
+        // R-NJ651. The main view hands it to the templates module, which arms the sequence;
         // it works from a focused terminal because its `TERMINAL_KEYS` row is an app shortcut, and a text field keeps
         // it (`TEXT_FIELD_KEYS`, and on a Mac GPUI Kit's own Cut), except a launcher field with nothing selected, which
         // dispatches the action itself (`TextInput::on_unselected_prefix`).
         KeyBinding::new(SEQUENCE_PREFIX_CHORD, BeginSequence, Some(CONTEXT)),
-        // SPEC.md, "Quick launch". The main view hands it to the templates module's quick-launch dispatcher; it works
+        // R-QAPWR. The main view hands it to the templates module's quick-launch dispatcher; it works
         // from a focused terminal because its `TERMINAL_KEYS` row is an app shortcut.
         KeyBinding::new(QUICK_LAUNCH_CHORD, QuickLaunch, Some(CONTEXT)),
     ]);
     if cfg!(target_os = "macos") {
-        // SPEC.md, "Desktop window chrome": Cmd+N in the Mac app only. The main view hands it to the launcher's New; it
+        // R-VM3S6: Cmd+N in the Mac app only. The main view hands it to the launcher's New; it
         // works from a focused terminal because its `TERMINAL_KEYS` row is an app shortcut.
         cx.bind_keys([new_session_binding()]);
         // Before the desktop module installs the Mac menu, which shows each item's chord only if it is bound by then.
         cx.bind_keys(MAC_MENU_CHORDS.iter().map(|(chord, bind)| bind(chord)));
     } else {
-        // SPEC.md, "Session view": Ctrl+Shift+W closes the shown shell tab in the Linux app; a Mac closes it with Cmd+W,
+        // R-453WA: Ctrl+Shift+W closes the shown shell tab in the Linux app; a Mac closes it with Cmd+W,
         // the Delete chord. The main view hands it to the open session's terminals; it works from a focused terminal
         // because its `TERMINAL_KEYS` row is an app shortcut.
         cx.bind_keys([close_terminal_tab_binding()]);
@@ -575,7 +576,7 @@ pub fn install(cx: &mut App) {
 /// own events instead.
 #[allow(
     clippy::disallowed_methods,
-    reason = "the actions module is the one owner of app-wide keystroke interception (SPEC_impl.md, \"Actions and keymap\")"
+    reason = "the actions module is the one owner of app-wide keystroke interception (R-9ZHBH)"
 )]
 fn install_interceptor(cx: &mut App) {
     let interceptor = cx.intercept_keystrokes(intercept);
@@ -598,7 +599,7 @@ fn install_interceptor(cx: &mut App) {
 ///
 /// It does not check GPUI's character-input preference, under which bindings would not run at all: on macOS and
 /// Wayland only GPUI's replay of a held-back chord key asks for it, and a replay never reaches an interceptor. Were a
-/// platform to ask for it, dropping a listed shortcut's repeat would still be what SPEC.md wants.
+/// platform to ask for it, dropping a listed shortcut's repeat would still be what R-QG05J wants.
 fn intercept(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     let Some(down) = &event.key_down else {
         return;
@@ -625,7 +626,7 @@ pub enum Captured {
     /// program or text input sees it. The slot stays armed.
     Consumed,
     /// The capture is over and the key is not its: the slot disarms, and the key goes on as though nothing had been
-    /// armed, to its row, its binding or the focused element. SPEC.md's non-sequence keys, which cancel the sequence
+    /// armed, to its row, its binding or the focused element. R-APRGK's non-sequence keys, which cancel the sequence
     /// and still reach their normal target.
     Cancel,
 }
@@ -709,9 +710,9 @@ pub fn key_capture_armed(cx: &App) -> bool {
 }
 
 /// Disarm the key capture slot for a reset of the connection to the helm, and tell its holder through its `on_reset`.
-/// The UI-session owner calls this as the window goes inert, beside the layer manager's `close_all`. SPEC.md, "Losing
-/// the connection to the helm": apart from the selected session, the window and settings, "Everything else starts
-/// over: open dialogs and menus, unsaved edits and half-typed launcher drafts included", and a half-typed sequence is
+/// The UI-session owner calls this as the window goes inert, beside the layer manager's `close_all`. R-KD04V:
+/// apart from the selected session, the window and settings, "Everything else starts over on a reset: open dialogs
+/// and menus, unsaved edits and half-typed launcher drafts are lost", and a half-typed sequence is
 /// one of those; a capture that outlived the reset would also go on eating keys after its holder's mode had ended.
 pub(crate) fn reset_key_capture(cx: &mut App) {
     let slot = cx.default_global::<KeyCapture>();
@@ -777,10 +778,10 @@ fn captured(down: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool {
 
 // ---- Shortcuts that act once per press -------------------------------------------------------------------------------
 
-/// The actions a held key runs once, on the press, and not again on each auto-repeat: the ones behind SPEC.md's
-/// shortcuts that "ignore repeat". A shortcut opts in by having its action listed here; its binding stays where every
-/// binding is, in [`install`], or its row in [`PHYSICAL_KEYS`], whose dispatcher drops a held repeat of a listed
-/// action itself. The module docs say what the guard covers and what it cannot.
+/// The actions a held key runs once, on the press, and not again on each auto-repeat: the ones behind the shortcuts
+/// that "ignore repeat" (R-17VXP). A shortcut opts in by having its action listed here; its binding stays where every
+/// binding is, in [`install`], or its row in [`PHYSICAL_KEYS`], whose dispatcher drops a held repeat of a listed action
+/// itself. The module docs say what the guard covers and what it cannot.
 ///
 /// A listed action's handler must take every key that reaches it, even when it does nothing (Delete with no session
 /// open). The guard judges a repeat by the first binding GPUI tries for the key; a handler that declined would send
@@ -797,7 +798,7 @@ const ONCE_PER_PRESS: &[&dyn Action] = &[
     &CloseTerminalTab,
     &TemplateNumberKey { digit: 0 },
     &ShowKeyboardShortcuts,
-    // SPEC.md does not name this one: its "ignore repeat" ("Desktop window chrome") covers the two session shortcuts.
+    // No rule names this one: the "ignore repeat" of R-SSWX3 covers the two session shortcuts.
     // The migration's orchestrator decided on 2026-11-14 that a held opening shortcut acts once per press, so it is
     // listed the same way and a held chord opens the switcher once; a repeat would only reach the ground's handler,
     // which refuses while the switcher is open, and listed, it never runs the opener again.
@@ -806,13 +807,13 @@ const ONCE_PER_PRESS: &[&dyn Action] = &[
     &TemplateList,
     // Opening New, like opening the switcher above: a held Cmd+N opens it once.
     &NewSession,
-    // SPEC.md, "Quick-launch sequences": "Repeated held keys add nothing". While a sequence is armed its own capture
+    // R-22S0V: "Repeated held keys add nothing". While a sequence is armed its own capture
     // takes the prefix's repeats; listed, a repeat that arrives after a cancel (a click while the chord is still held)
     // cannot arm a new sequence either.
     &BeginSequence,
-    // SPEC.md, "Quick launch": "A held chord starts only once".
+    // R-QAPWR: "A held chord starts only once".
     &QuickLaunch,
-    // SPEC.md, "Attachments": a held chord uploads once. Paste itself is not listed: a held Cmd+V pastes again on each
+    // R-MV5XQ: a held chord uploads once. Paste itself is not listed: a held Cmd+V pastes again on each
     // repeat, as any terminal does, but each repeat of this chord would start another upload and type another path.
     &PasteViaFileUpload,
     // The Mac app menu's chords (`MAC_MENU_CHORDS`): a GPUI binding runs on every repeat of a held key, so without
@@ -844,7 +845,7 @@ impl Global for KeyInterceptor {}
 /// for the same chord wins, as it does in GPUI's dispatch, and a `NoAction` row hides the bindings it suppresses.
 ///
 /// Matches the key alone, as GPUI does when no chord is pending. The listed shortcuts are single keys bound in
-/// [`CONTEXT`] or [`TERMINAL_CONTEXT`], neither of which holds a chord prefix (SPEC_impl.md forbids one in any context
+/// [`CONTEXT`] or [`TERMINAL_CONTEXT`], neither of which holds a chord prefix (R-834EB forbids one in any context
 /// that contains a terminal), so there the press settles any pending chord before its repeats arrive. A deeper context
 /// that started a chord with one of them would have its repeats judged as if the chord were not there.
 fn runs_once_per_press(keystroke: &Keystroke, context_stack: &[KeyContext], cx: &App) -> bool {
@@ -861,9 +862,9 @@ fn runs_once_per_press(keystroke: &Keystroke, context_stack: &[KeyContext], cx: 
 /// Who a key pressed in a focused terminal belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyOwner {
-    /// One of Farhelm's own shortcuts, which works from a focused terminal and never reaches its program (SPEC.md
-    /// lists each one as working "including from a focused terminal" or as never reaching the program). Its feature
-    /// binds it in [`CONTEXT`]; until that feature exists the key reaches the terminal, which must still not send it.
+    /// One of Farhelm's own shortcuts, which works from a focused terminal and never reaches its program (its rule
+    /// says it works from a focused terminal or never reaches the program). Its feature binds it in [`CONTEXT`]; until
+    /// that feature exists the key reaches the terminal, which must still not send it.
     App,
     /// The terminal's own command, such as scrolling a page: it never reaches the program, and nothing outside the
     /// terminal takes it. Once the command has an action, its row's [`TerminalKey::bind`] binds the key to it in
@@ -907,17 +908,17 @@ impl TerminalKey {
 /// Every chord a focused terminal does not simply send to its program, and every chord it sends there that some binding
 /// outside the terminal would otherwise take.
 ///
-/// The app shortcuts are the ones SPEC.md says work from a focused terminal or never reach its program, with the old
-/// app's modifiers at the reference commit: Command on a Mac, Ctrl+Shift on Linux. The terminal's own keys are the old
-/// grid terminal's (Shift+PageUp/PageDown, and Cmd+A on a Mac), plus the Mac's Cmd+C and Cmd+V, which were WebKit's
-/// copy and paste in the old app's terminal, Linux's paste chords (the paste rows below), and Paste via file upload's
-/// chords (SPEC.md, "Attachments"). Linux has no copy chord: neither SPEC.md nor the old app's terminal settles one,
-/// and every completed selection is copied as it is made.
+/// The app shortcuts are the ones whose rules say they work from a focused terminal or never reach its program, with
+/// the old app's modifiers at the reference commit: Command on a Mac, Ctrl+Shift on Linux. The terminal's own keys are
+/// the old grid terminal's (Shift+PageUp/PageDown, and Cmd+A on a Mac), plus the Mac's Cmd+C and Cmd+V, which were
+/// WebKit's copy and paste in the old app's terminal, Linux's paste chords (the paste rows below), and Paste via file
+/// upload's chords (R-MV5XQ). Linux has no copy chord: neither the product's rules nor the old app's terminal settles
+/// one, and every completed selection is copied as it is made.
 ///
 /// NOTE: Not in this table, because a key binding cannot express them: the number keys (Cmd or Ctrl+Shift with 0-9),
-/// the Keyboard shortcuts dialog (with `/`) and terminal text size (with `=` and `-`), which SPEC.md matches by the
-/// physical key. They are rows of [`PHYSICAL_KEYS`], whose interceptor takes them before any binding or the terminal
-/// sees them, so they never reach the program either.
+/// the Keyboard shortcuts dialog (with `/`) and terminal text size (with `=` and `-`), which their rules match by the
+/// physical key (R-XQ00Q). They are rows of [`PHYSICAL_KEYS`], whose interceptor takes them before any binding or the
+/// terminal sees them, so they never reach the program either.
 pub const TERMINAL_KEYS: &[TerminalKey] = &[
     // Farhelm's shortcuts that work from a focused terminal.
     app(
@@ -942,7 +943,7 @@ pub const TERMINAL_KEYS: &[TerminalKey] = &[
     ),
     TerminalKey {
         mac: Some(NEW_SESSION_MAC),
-        // SPEC.md: the Linux app has no New shortcut.
+        // R-8CDKF: the Linux app has no New shortcut.
         linux: None,
         owner: KeyOwner::App,
         what: "open New",
@@ -1185,7 +1186,7 @@ impl PhysicalKeyId {
     /// Whether `event` was typed at this key: by the event's native identity when it has one, and by its logical key
     /// as a US layout prints it unshifted when it has none.
     ///
-    /// The native identity is what SPEC.md asks for ("independent of the printed character"), and it is never
+    /// The native identity is what R-1SFYJ asks for ("regardless of the printed character"), and it is never
     /// second-guessed: an identity that names another key is another key, even when the layout printed this one's
     /// character. The logical fallback applies only to events without any identity, and for the chords in
     /// [`PHYSICAL_KEYS`] it does not undercut that rule: on real hardware the events without an identity are
@@ -1213,7 +1214,7 @@ const fn key(xkb: &'static str, mac: u16, us: &'static str) -> PhysicalKeyId {
 }
 
 /// The modifiers a physical-key shortcut is typed with, exactly: Option (Alt) and Fn are never part of one, and any
-/// modifier beyond these keeps the chord from matching (SPEC.md: "with no extra modifiers").
+/// modifier beyond these keeps the chord from matching (R-NV6YA, R-T9ZRX: "no extra modifiers").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChordModifiers {
     /// Command on a Mac (GPUI's `platform` modifier, Super on Linux).
@@ -1262,7 +1263,7 @@ impl PhysicalKey {
     }
 }
 
-/// Every shortcut SPEC.md matches by key position rather than by the key's printed character, with the modifiers the
+/// Every shortcut matched by key position (R-XQ00Q) rather than by the key's printed character, with the modifiers the
 /// old app used at the reference commit: Command on a Mac and Ctrl+Shift on Linux, and Command+Shift on a Mac for
 /// terminal text size. Tab switching, which the old app did not have, uses Command+Shift on a Mac and Ctrl+Shift on
 /// Linux, as its plan decided. A row's action runs from anywhere in the window, a focused terminal and a
@@ -1273,7 +1274,7 @@ impl PhysicalKey {
 /// shortcut only adds a line.
 #[rustfmt::skip]
 pub const PHYSICAL_KEYS: &[PhysicalKey] = &[
-    // SPEC.md, "Template number shortcuts": 1–9 then 0, the main row's digits. The Mac's digit keycodes are not in
+    // R-Q0EMW: 1–9 then 0, the main row's digits. The Mac's digit keycodes are not in
     // numeric order.
     number_key(key("AE01", 0x12, "1"), &TemplateNumberKey { digit: 1 }),
     number_key(key("AE02", 0x13, "2"), &TemplateNumberKey { digit: 2 }),
@@ -1285,12 +1286,12 @@ pub const PHYSICAL_KEYS: &[PhysicalKey] = &[
     number_key(key("AE08", 0x1C, "8"), &TemplateNumberKey { digit: 8 }),
     number_key(key("AE09", 0x19, "9"), &TemplateNumberKey { digit: 9 }),
     number_key(key("AE10", 0x1D, "0"), &TemplateNumberKey { digit: 0 }),
-    // SPEC.md, "Desktop window chrome": Keyboard shortcuts, at the US slash's key.
+    // R-NV6YA: Keyboard shortcuts, at the US slash's key.
     PhysicalKey { key: key("AB10", 0x2C, "/"), mac: COMMAND, linux: CONTROL_SHIFT, action: &ShowKeyboardShortcuts },
-    // SPEC.md, "Terminal experience": text size, at the US positions of = and −.
+    // R-B0PDJ: text size, at the US positions of = and −.
     PhysicalKey { key: key("AE12", 0x18, "="), mac: COMMAND_SHIFT, linux: CONTROL_SHIFT, action: &IncreaseTerminalTextSize },
     PhysicalKey { key: key("AE11", 0x1B, "-"), mac: COMMAND_SHIFT, linux: CONTROL_SHIFT, action: &DecreaseTerminalTextSize },
-    // SPEC.md, "Session view": use the bracket positions even when Shift changes the printed characters.
+    // R-T9ZRX: use the bracket positions even when Shift changes the printed characters.
     PhysicalKey { key: key("AD11", 0x21, "["), mac: COMMAND_SHIFT, linux: CONTROL_SHIFT, action: &PreviousTerminalTab },
     PhysicalKey { key: key("AD12", 0x1E, "]"), mac: COMMAND_SHIFT, linux: CONTROL_SHIFT, action: &NextTerminalTab },
 ];

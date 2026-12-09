@@ -10,7 +10,7 @@
 //! whoever saved the template, an agent included, so they are host-supplied text: the summary hands them back as
 //! [`Part::Host`] or [`Part::Mono`], so the line can escape them and isolate their direction from the app's words.
 //!
-//! SPEC.md says the list summary "mentions" an initial prompt. The old app's word for it was "Initial prompt", which is
+//! R-FFS9P says the list summary "mentions" an initial prompt. The old app's word for it was "Initial prompt", which is
 //! what this keeps.
 //!
 //! The drawing is shared too ([`line`], and the ⚡ chord's text size, [`CHORD_TEXT`]), so that the lists show one

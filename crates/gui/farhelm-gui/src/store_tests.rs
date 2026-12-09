@@ -67,7 +67,7 @@ fn adding(before: &[&str], key: &'static str) -> CollectionChanges {
 
 /// The store is fed only by the channel, and a change through it must redraw the views that read it: GPUI redraws only
 /// for an entity that notifies, so a missed notification would leave the list showing a session that is gone
-/// (SPEC_impl.md, "The store, and how views redraw"). Also checks the store against a fresh snapshot after each step.
+/// (R-NY4Y2). Also checks the store against a fresh snapshot after each step.
 #[gpui::test]
 fn a_snapshot_fills_the_store_and_a_pushed_change_redraws_the_views_that_read_it(
     cx: &mut TestAppContext,
@@ -103,9 +103,9 @@ fn a_snapshot_fills_the_store_and_a_pushed_change_redraws_the_views_that_read_it
 }
 
 /// A reset replaces the store, and the views that read it are not rebuilt, so a view must still redraw when the new
-/// store changes. Views look the store up at render and keep no handle (SPEC_impl.md, "The store, and how views
-/// redraw"); one that kept the first store's handle, or observed it, would show the retired store forever. The reader
-/// here holds no subscription, so a pass can only come from it reading the new store while it draws.
+/// store changes. Views look the store up at render and keep no handle (R-H800G); one that kept the first store's
+/// handle, or observed it, would show the retired store forever. The reader here holds no subscription, so a pass can
+/// only come from it reading the new store while it draws.
 #[gpui::test]
 fn a_change_pushed_after_a_reset_redraws_a_view_that_reads_the_store(cx: &mut TestAppContext) {
     let (mut fake, connection) = started(cx);

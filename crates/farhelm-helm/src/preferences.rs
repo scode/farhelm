@@ -1,5 +1,5 @@
 //! `GET`/`PUT /api/preferences` — the one client preference the helm
-//! remembers for every client (SPEC.md, Session list): the chosen list order,
+//! remembers for every client (R-0SDB4): the chosen list order,
 //! last-selected session and bounded visit history, compact-row choice, and the remembered
 //! permissions choice of successful structured launches, per-agent trust-hint dismissals,
 //! host confirmation choices, terminal web-link ownership, quick-launch template,
@@ -9,8 +9,8 @@
 //! expansion, the three status-sound switches and terminal text size. The
 //! maintainer decided on 2026-11-13 that these are shared helm preferences in
 //! the new desktop app, starting unset (nothing is carried over from the old
-//! app's per-device storage), so SPEC.md's "remembered per device" wording
-//! changes as each one is wired into the app.
+//! app's per-device storage), so the old "remembered per device" wording
+//! became shared-preference rules (R-4CR8M and R-XJ4F9 among them).
 //! The helm updates eligible remote hosts by default. A saved `false` stops new
 //! automatic starts, and committing any change to the choice wakes the listener.
 //!

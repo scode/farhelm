@@ -6,10 +6,9 @@
 //! stop it: the app, when it finds the supervisor it started running a
 //! different program than it would start now (an update) or holding the
 //! state directory without answering; and uninstall, which cannot remove a
-//! version a running supervisor holds (SPEC.md, "Operator prerequisites and
-//! failure behavior"). Neither may ever stop a supervisor the app did not
-//! start, and the record outlives many app launches, so a bare pid is not
-//! enough. The record pins the process by pid and kernel start identity
+//! version a running supervisor holds (R-697Z8). Neither may ever stop a
+//! supervisor the app did not start, and the record outlives many app
+//! launches, so a bare pid is not enough. The record pins the process by pid and kernel start identity
 //! (see `procs::ProcessIdentity`) and names the program file it was started
 //! from, and every action first re-reads the live process
 //! ([`ManagedSupervisor::observe`]): same pid, same start identity, and
@@ -357,8 +356,7 @@ impl ManagedSupervisor {
         // SAFETY: kill has no memory preconditions. The observation just
         // above makes it this process; the pid could still pass to another
         // process between that check and this call, which is the same short
-        // window the session sweep accepts (SPEC_impl.md, "Process-number
-        // reuse inside a short window is accepted").
+        // window the session sweep accepts (R-AZJV7).
         if unsafe { libc::kill(pid, signal) } == 0 {
             return Ok(true);
         }

@@ -1,5 +1,5 @@
 //! Tests of the keymap where a terminal has focus: which keys reach the terminal, which stay Farhelm's, and that no
-//! chord prefix holds a key back (SPEC_impl.md, "Actions and keymap").
+//! chord prefix holds a key back (R-R3P45, R-834EB).
 //!
 //! Each test opens its window through the shared harness ([`test_support::open_view`]: GPUI Kit's `Root` around a root
 //! view wired through [`crate::root`], with the app's whole keymap from the bootstrap), on a scene holding a terminal
@@ -242,9 +242,9 @@ impl Opened<'_> {
     }
 }
 
-/// The session Delete and Rename chords and the quick switcher's on this platform (SPEC.md: Cmd+W, Cmd+L and Cmd+K on a
-/// Mac, Ctrl+Shift+Backspace, Ctrl+Shift+L and Ctrl+Shift+K on Linux), each with the name of its action. Spelled out
-/// here rather than read from `actions.rs`, so a chord changed there by mistake fails these tests.
+/// The session Delete and Rename chords and the quick switcher's on this platform (R-X3S14, R-JV4T2, R-WTM2M: Cmd+W,
+/// Cmd+L and Cmd+K on a Mac, Ctrl+Shift+Backspace, Ctrl+Shift+L and Ctrl+Shift+K on Linux), each with the name of its
+/// action. Spelled out here rather than read from `actions.rs`, so a chord changed there by mistake fails these tests.
 fn session_shortcuts() -> [(&'static str, &'static str); 3] {
     let (delete, rename, switcher) = match THIS_PLATFORM {
         Platform::Mac => ("cmd-w", "cmd-l", "cmd-k"),
@@ -354,7 +354,7 @@ fn every_chord_in_the_table_answers_with_its_own_owner_on_both_platforms(_: &mut
     assert!(program(Platform::Linux, "enter"));
     assert!(
         program(Platform::Linux, "ctrl-k"),
-        "SPEC.md: plain Ctrl+K off macOS keeps the program's own behavior"
+        "R-QHKAV: plain Ctrl+K off macOS keeps the program's own behavior"
     );
     assert!(
         program(Platform::Linux, "cmd-k"),
@@ -380,7 +380,7 @@ fn every_chord_in_the_table_answers_with_its_own_owner_on_both_platforms(_: &mut
 
 // ---- Keys in a focused terminal --------------------------------------------------------------------------------------
 
-/// SPEC_impl.md requires "a test that every pass-through key reaches the terminal with the app's bindings loaded".
+/// R-RP3S2 asks for a test per pass-through key: each reaches the terminal with the app's bindings loaded.
 /// For every row of the table on this platform that is the program's or the terminal's own, except the terminal's
 /// commands that have an action (the next test has those): no binding resolves in the focused terminal (so no Farhelm
 /// or Kit action could take it, whether or not its handler would decline), the key reaches the terminal's listener,
@@ -501,8 +501,9 @@ fn app_shortcuts_bound_in_farhelms_context_still_work_from_a_terminal(cx: &mut T
 
 /// Farhelm binds Escape to Dismiss, which closes a tooltip when no dialog is open, so without the terminal's own
 /// binding an Escape meant for the program would close a tooltip instead, and with no layer open the key would still
-/// reach the terminal, hiding the mistake from a test that only checks delivery (SPEC_impl.md: "Escape from a focused terminal goes to its program"). The premise shows Escape does close
-/// the tooltip when focus is not in the terminal, so the tooltip surviving is the terminal context's doing.
+/// reach the terminal, hiding the mistake from a test that only checks delivery (R-X7RG1: "Escape from a focused
+/// terminal goes to its program"). The premise shows Escape does close the tooltip when focus is not in the terminal,
+/// so the tooltip surviving is the terminal context's doing.
 #[gpui::test]
 fn escape_in_a_terminal_goes_to_the_program_and_leaves_a_tooltip_open(cx: &mut TestAppContext) {
     let mut opened = open(cx);
@@ -561,7 +562,7 @@ fn text_editing_control_keys_reach_the_focused_terminal(cx: &mut TestAppContext)
 
 // ---- Chord prefixes --------------------------------------------------------------------------------------------------
 
-/// The walk SPEC_impl.md asks for, over the app's whole keymap (GPUI Kit's and Farhelm's bindings) in a focused
+/// The walk R-834EB asks for, over the app's whole keymap (GPUI Kit's and Farhelm's bindings) in a focused
 /// terminal's real context stack: no binding's first key is held back as a chord prefix, and no key the program owns
 /// resolves to a binding. A binding added later in a context that contains a terminal (Farhelm's, Kit's root, or none)
 /// fails here until the table says who owns its key.
@@ -644,11 +645,11 @@ fn a_chord_prefix_holds_keys_back_only_in_a_context_that_contains_the_terminal(
 
 // ---- Shortcuts that act once per press -------------------------------------------------------------------------------
 
-/// SPEC.md: the session Delete and Rename shortcuts "ignore repeat", and the quick switcher's "does nothing" while its
-/// own dialog is open. A GPUI binding runs its action on every auto-repeat, so without the repeat guard holding Cmd+W
-/// (or Ctrl+Shift+Backspace) would ask to delete the session once per repeat. Holding any of the three runs its action
-/// once, for the press; a fresh press after the key is released runs it again, so the guard is not a lockout that
-/// outlives the hold.
+/// R-SSWX3: the session Delete and Rename shortcuts "ignore key repeat", and the quick switcher's (R-WTM2M) does
+/// nothing while its own dialog is open. A GPUI binding runs its action on every auto-repeat, so without the repeat
+/// guard holding Cmd+W (or Ctrl+Shift+Backspace) would ask to delete the session once per repeat. Holding any of the
+/// three runs its action once, for the press; a fresh press after the key is released runs it again, so the guard is
+/// not a lockout that outlives the hold.
 #[gpui::test]
 fn a_held_session_shortcut_runs_once_and_again_after_a_release(cx: &mut TestAppContext) {
     let mut opened = open(cx);
@@ -673,7 +674,7 @@ fn a_held_session_shortcut_runs_once_and_again_after_a_release(cx: &mut TestAppC
 /// The Mac app menu's chords are bound only on macOS, where these tests do not run, so their table is checked here as
 /// data: each chord runs the action its menu item names (AppKit's standard chords, as the old app's menu items had
 /// them), each is an app shortcut in the terminal's table on the Mac (so a focused terminal's program never receives
-/// it), and none is Cmd+W, which must stay the open session's Delete (SPEC.md, "Desktop window chrome"). Spelled out
+/// it), and none is Cmd+W, which must stay the open session's Delete (R-X3S14). Spelled out
 /// here rather than read from `actions.rs`, so a chord or action changed there by mistake fails.
 #[gpui::test]
 fn the_mac_menu_chords_run_their_actions_and_are_app_shortcuts_in_a_terminal(
@@ -701,8 +702,8 @@ fn the_mac_menu_chords_run_their_actions_and_are_app_shortcuts_in_a_terminal(
     }
 }
 
-/// The same from a focused terminal, where it matters most: SPEC.md has the session shortcuts work from terminal focus
-/// "without sending their chord to the program", and the quick switcher open "including from a focused terminal". A
+/// The same from a focused terminal, where it matters most: R-SSWX3 has the session shortcuts work from terminal focus
+/// "without sending their chord to the program", and R-WTM2M the quick switcher open "even from a terminal". A
 /// held repeat must neither run the action again nor fall through to the terminal, which would otherwise see a key no
 /// binding took and could pass it to the program.
 #[gpui::test]
@@ -759,7 +760,7 @@ fn a_repeat_of_a_key_not_bound_to_a_listed_action_is_untouched(cx: &mut TestAppC
     );
 }
 
-/// The guard follows the binding that would run, not the chord. SPEC.md has the Linux Delete chord leave text editors
+/// The guard follows the binding that would run, not the chord. R-QZBPF has the Linux Delete chord leave text editors
 /// other than the terminal alone, so where a deeper context binds the same chord to something else (here the
 /// terminal's context, standing in for a text field's), holding the chord repeats that binding and never runs Delete.
 #[gpui::test]
@@ -779,7 +780,7 @@ fn a_listed_chord_that_a_deeper_binding_takes_keeps_its_repeats(cx: &mut TestApp
     assert_eq!(opened.runs_of(name), 0, "{name} never ran");
 }
 
-/// Why this matters: SPEC.md, "Desktop window chrome": "The Linux chord leaves text editors other than the terminal
+/// Why this matters: R-QZBPF: "The Linux Delete chord leaves text editors other than the terminal
 /// alone." Ctrl+Shift+Backspace deletes the open session, and Farhelm's binding of it sits above every text field, so
 /// without the text field's own `NoAction` row a user deleting words in the Rename field or a filter would be asked to
 /// delete their session instead. The row names GPUI Kit's input context, which Kit keeps private, so this also catches
@@ -979,11 +980,11 @@ fn row_of(action: &dyn gpui::Action) -> &'static PhysicalKey {
         .expect("the table has the row")
 }
 
-/// SPEC.md matches number keys, Keyboard shortcuts, terminal text size and tab switching by the key's position. Every row's
-/// identities agree with the platforms' tables, and every row answers its own chord on both platforms, from the native
-/// identity a real key carries, and from the logical key alone when the event has no identity (the bridge's and the
-/// tests' injected keys). The Mac's rows are checked here on Linux through the platform parameter, as the terminal key
-/// table's are, so no Mac-only code is needed.
+/// R-XQ00Q: number keys, Keyboard shortcuts, terminal text size and tab switching match by the key's position. Every
+/// row's identities agree with the platforms' tables, and every row answers its own chord on both platforms, from the
+/// native identity a real key carries, and from the logical key alone when the event has no identity (the bridge's and
+/// the tests' injected keys). The Mac's rows are checked here on Linux through the platform parameter, as the terminal
+/// key table's are, so no Mac-only code is needed.
 #[gpui::test]
 fn every_physical_row_answers_its_own_chord_on_both_platforms(_: &mut TestAppContext) {
     for row in PHYSICAL_KEYS {
@@ -1065,10 +1066,10 @@ fn the_position_decides_whatever_the_layout_prints(_: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md: "the numeric keypad is excluded", and Keyboard shortcuts match "with no extra modifiers". A keypad digit
-/// with the number-key modifiers is not a number key, even though it prints the digit (so a fallback that ran despite
-/// the identity would take it), and a row's key with one modifier too many (Option, Fn, Shift on a Mac's number key,
-/// Ctrl beside Command) is not that row.
+/// R-1SFYJ: "the numeric keypad is excluded", and Keyboard shortcuts match "with no extra modifiers" (R-NV6YA). A
+/// keypad digit with the number-key modifiers is not a number key, even though it prints the digit (so a fallback that
+/// ran despite the identity would take it), and a row's key with one modifier too many (Option, Fn, Shift on a Mac's
+/// number key, Ctrl beside Command) is not that row.
 #[gpui::test]
 fn keypad_digits_and_extra_modifiers_do_not_match(_: &mut TestAppContext) {
     let mods = |platform, control, alt, shift, function| gpui::Modifiers {
@@ -1168,7 +1169,7 @@ fn keypad_digits_and_extra_modifiers_do_not_match(_: &mut TestAppContext) {
 
 /// The point of the table, where it matters most: with a terminal focused, each row's chord, as a real key event
 /// carrying its native identity, runs the row's action and never reaches the terminal (and so never its program).
-/// Before the table these chords went to the program (Ctrl+Shift+- is readline's undo on Linux, which SPEC.md lets
+/// Before the table these chords went to the program (Ctrl+Shift+- is readline's undo on Linux, which R-WQ1JJ lets
 /// text size take over).
 #[gpui::test]
 fn every_physical_shortcut_runs_from_a_focused_terminal_and_never_reaches_it(
@@ -1203,8 +1204,8 @@ fn every_physical_shortcut_runs_from_a_focused_terminal_and_never_reaches_it(
     assert!(opened.terminal_focused(), "the terminal kept focus");
 }
 
-/// SPEC.md: number keys and Keyboard shortcuts act once per held press ("held keys act once"; "repeat ... do not open
-/// it"), while text size and tab switching step on every repeat of a held chord. Neither the press nor any repeat
+/// Number keys and Keyboard shortcuts act once per held press (R-DBRVK: "held keys act once"; R-NV6YA: "no
+/// repeats"), while text size and tab switching step on every repeat of a held chord. Neither the press nor any repeat
 /// reaches the terminal.
 #[gpui::test]
 fn a_held_number_key_acts_once_and_held_terminal_chords_repeat(cx: &mut TestAppContext) {
@@ -1432,12 +1433,12 @@ fn keys_of(seen: &Seen) -> Vec<String> {
     seen.borrow().iter().map(|(key, _)| key.clone()).collect()
 }
 
-/// SPEC.md, "Quick-launch sequences": while armed, typed characters never reach the terminal's program, and a held key
+/// R-HMNHB and R-22S0V: while armed, typed characters never reach the terminal's program, and a held key
 /// adds nothing, which only the handler can decide if it sees the repeats. The slot exists because no focused element
 /// can take keys from a focused terminal without taking focus. Specified: with a terminal focused and the slot armed,
 /// a letter, an app shortcut bound in Farhelm's context, Escape, a number-key chord and a held letter all reach the
 /// handler, repeats marked held, and none reaches the terminal, the binding or the number key's action; a modifier
-/// tapped alone reaches nothing (SPEC.md: Shift on its own does not cancel); focus stays put. Once disarmed, keys go
+/// tapped alone reaches nothing (R-APRGK: Shift on its own does not cancel); focus stays put. Once disarmed, keys go
 /// their normal way again, and the explicit disarm does not run the reset callback.
 #[gpui::test]
 fn an_armed_capture_takes_every_key_down_before_the_terminal_bindings_and_rows(
@@ -1516,7 +1517,7 @@ fn an_armed_capture_takes_every_key_down_before_the_terminal_bindings_and_rows(
     assert_eq!(resets.get(), 0, "an explicit disarm runs no reset callback");
 }
 
-/// SPEC.md: "Escape cancels and is consumed". Farhelm binds Escape to Dismiss, which would close the topmost layer or
+/// R-APRGK: "Escape cancels and is consumed". Farhelm binds Escape to Dismiss, which would close the topmost layer or
 /// the tooltip instead, so the capture must see Escape before that binding does; the layer manager needs no part in
 /// it. Specified: with focus outside any terminal, a tooltip showing and the slot armed, Escape reaches the handler and
 /// the tooltip stays; once disarmed, the same Escape closes it, which shows the binding was live all along.
@@ -1551,7 +1552,7 @@ fn escape_reaches_an_armed_capture_before_the_dismiss_binding(cx: &mut TestAppCo
     );
 }
 
-/// SPEC.md: "Non-sequence keys, including arrows, other chords and Shift+Enter, cancel and reach their normal
+/// R-APRGK: "Non-sequence keys, including arrows, other chords and Shift+Enter, cancel and reach their normal
 /// target." Specified: a handler's Cancel disarms the slot, and the key it cancelled on goes where it would have with
 /// nothing armed: an arrow to the focused terminal, an app shortcut to its binding, a number-key chord to its
 /// physical-key row; the next key does not reach the handler.
@@ -1740,8 +1741,8 @@ fn a_cancel_lets_the_key_go_on_even_after_the_handler_stopped_propagation(cx: &m
     assert!(!opened.capture_armed(), "the cancel disarmed the slot");
 }
 
-/// SPEC.md, "Desktop window chrome": "Cmd+N in the Mac desktop app opens New ..., even from a focused terminal"; the
-/// Linux app has no New shortcut. The binding is made on macOS only, where these tests do not run, so its chord and
+/// R-VM3S6: "Cmd+N in the Mac desktop app opens New ..., even from a focused terminal"; the Linux app has no New
+/// shortcut (R-8CDKF). The binding is made on macOS only, where these tests do not run, so its chord and
 /// action are checked as data, spelled out here rather than read from `actions.rs`, and the binding itself is bound by
 /// hand to check that a held Cmd+N opens New once (the orchestrator decided on 2026-11-14 that a held opening shortcut
 /// acts once per press). Specified: the binding is Cmd+N to `NewSession` in Farhelm's context; Cmd+N is an app
@@ -1774,8 +1775,8 @@ fn cmd_n_opens_new_on_the_mac_only_and_once_per_press(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md, "Quick launch": the ⚡ chord is Cmd+P on a Mac and Ctrl+Shift+P elsewhere, it works from a focused terminal,
-/// and "A held chord starts only once; the chord never reaches the terminal"; SPEC.md, "Desktop window chrome": the
+/// R-QAPWR: the ⚡ chord is Cmd+P on a Mac and Ctrl+Shift+P elsewhere, it works from a focused terminal, and
+/// "A held chord starts only once"; R-SNQ66: "The quick-launch chord never reaches the terminal"; R-4TAWW: the
 /// template list's Cmd+J or Ctrl+Shift+J "never reaches the terminal's program", and like every opening shortcut a held
 /// chord opens it once (the migration's orchestrator decided on 2026-11-14 that a held opening shortcut acts once per
 /// press). A chord that leaked would type into the agent, and one that repeated would start a session per repeat.

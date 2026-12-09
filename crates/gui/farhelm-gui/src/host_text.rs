@@ -1,8 +1,8 @@
 //! Host-supplied text: the one owner of how text a host wrote reaches the screen.
 //!
-//! SPEC.md (confirmed 2026-10-10): text a host supplied that the GUI shows outside a terminal is escaped so invisible
+//! R-07RYQ (confirmed 2026-10-10): text a host supplied that the GUI shows outside a terminal is escaped so invisible
 //! and direction-changing characters are visible, including in accessible names, wherever it appears and however it
-//! reached the helm. SPEC_impl.md, "Host-supplied text", makes that a type: a [`HostText`] is made from a host's value
+//! reached the helm. R-7KPFS makes that a type: a [`HostText`] is made from a host's value
 //! where the GUI first reads it, and the only strings that ever come out of it are its escaped spellings (the
 //! presentation for display and the accessible spelling for accessible names, the same string except for an abbreviated
 //! identity; produced inside this module and drawn only by this module's elements) and its raw value (for editing and
@@ -33,7 +33,7 @@
 //! escaped, isolated and named exactly as any other host part; only the drawn face differs. Names and host-written
 //! prose keep the surrounding interface face ([`HostSentence::host`]).
 //!
-//! Terminal output is not host text in this sense: it is the remote program's own display (SPEC.md), drawn by the
+//! Terminal output is not host text in this sense: it is the remote program's own display (R-07RYQ), drawn by the
 //! terminal.
 //!
 //! Extension points (docs/gpui/foundation-ownership.md): a view that shows a new host-supplied field wraps it with
@@ -45,9 +45,9 @@
 //! names a host value is a [`HostSentence`] handed to `HoverHelp::sentence` (or several, one per paragraph, handed to
 //! `HoverHelp::paragraphs`): the tooltip draws each through this module's element, and the control's accessible
 //! description is the sentence's [`HostSentence::accessible_name`] (for paragraphs, each one's, a blank line apart).
-//! An identity the user compares (an installation id, a session id: SPEC.md wants their spaces visible too) is made
+//! An identity the user compares (an installation id, a session id: R-9KBGZ wants their spaces visible too) is made
 //! with [`HostText::identity`] instead of [`HostText::from_host`], or with [`HostText::identity_abbreviated`] where a
-//! compact line shows only its ends. An abbreviated identity is drawn short and named in full, since SPEC.md's From
+//! compact line shows only its ends. An abbreviated identity is drawn short and named in full, since R-3PVQA's From
 //! line wants the shortened ID's accessible name to carry the complete one; hover help that shows the full ID is still
 //! the view's to add, through [`HostText::identity`].
 
@@ -109,8 +109,8 @@ impl HostText {
         HostText::drawn_as_named(raw, presentation)
     }
 
-    /// Take a host-supplied identity for a compact line that shows only its start and end (SPEC.md: the approval
-    /// card's From line shows "the start and end of the requester's bare ID, without splitting an escape spelling").
+    /// Take a host-supplied identity for a compact line that shows only its start and end (R-3PVQA: the approval
+    /// card's From line shows "the start and end of the requester's bare ID, never splitting an escape spelling").
     ///
     /// A full session reference (entry UUID, colon, supervisor id) is shortened from its bare id: exactly one valid
     /// entry prefix is dropped, and a bare id that itself looks like a full reference keeps its look-alike prefix as
@@ -120,7 +120,7 @@ impl HostText {
     /// spellings, so an escape at a cut is kept whole and the kept ends may run longer than 8 and 4.
     ///
     /// Only the drawing is short. The accessible spelling is [`identity`](Self::identity)'s spelling of the whole
-    /// reference, entry prefix included, so a sentence holding this part is named with the complete ID (SPEC.md: the
+    /// reference, entry prefix included, so a sentence holding this part is named with the complete ID (R-3PVQA: the
     /// shortened ID's "hover and accessible name carry the complete entry-prefixed ID"), as the old card's label was.
     /// The hover is not this type's: a view that shows the full ID there builds its help from an
     /// [`identity`](Self::identity) of the same raw value. The raw value is the whole reference too, so a copy or an
@@ -194,7 +194,7 @@ pub fn element(text: &HostText) -> Div {
 }
 
 /// Draw `text` like [`element`], with some of its characters drawn in `style`: the quick switcher's matched characters
-/// (SPEC.md, "Desktop window chrome": rows show their values "with matching characters marked"; the old switcher drew
+/// (R-5Z8ZW: rows show their values with matching characters marked; the old switcher drew
 /// them in the accent color at weight 600).
 ///
 /// `marks` is handed the escaped presentation, the spelling the user sees, and returns the char indices to mark in it.
@@ -205,7 +205,7 @@ pub fn element(text: &HostText) -> Div {
 /// isolated, and it has no accessible name of its own, as [`element`] has none: the marks are drawn, not announced.
 ///
 /// The presentation reaches `marks` only to be matched against: a caller must not keep it or draw it, which would put a
-/// host value on screen outside this module's elements (the one rule of SPEC_impl.md, "Host-supplied text").
+/// host value on screen outside this module's elements (the one rule of R-BHA03).
 pub fn marked(
     text: &HostText,
     marks: impl FnOnce(&str) -> Vec<usize>,
@@ -428,7 +428,7 @@ impl HostSentence {
     }
 
     /// The sentence as assistive technology reads it: the app's words as they are and each host value escaped, so an
-    /// accessible name shows a hidden character exactly as the screen does (SPEC.md: "including in accessible names").
+    /// accessible name shows a hidden character exactly as the screen does (R-07RYQ: "accessible names included").
     /// A host value is named by its accessible spelling, which is what is drawn except for an abbreviated identity,
     /// named in full ([`HostText::identity_abbreviated`]).
     pub fn accessible_name(&self) -> SharedString {
@@ -626,8 +626,8 @@ impl RenderOnce for HostSentence {
 /// Components whose text is usually the app's own but sometimes names something a host wrote (a dialog's title and
 /// summary, a prompt's lines: "Delete «api-refactor» on «build-box»?") take a `Line`, so a caller never has to turn a
 /// host value into a string to fit a string parameter. Without it, the only way in would be formatting
-/// [`HostText::raw`] into a label, which is exactly the unescaped, unisolated path SPEC_impl.md, "Host-supplied text",
-/// rules out. Plain strings convert through `From`, so app wording reads as it always did (`.summary("On this
+/// [`HostText::raw`] into a label, which is exactly the unescaped, unisolated path R-7KPFS and R-BHA03
+/// rule out. Plain strings convert through `From`, so app wording reads as it always did (`.summary("On this
 /// machine")`).
 ///
 /// An app line draws exactly as a string child would. A sentence draws through [`HostSentence`]'s own element: one
@@ -804,7 +804,7 @@ pub(crate) mod tests {
         })
     }
 
-    /// Why this matters: SPEC.md requires every host value the GUI shows outside a terminal to have its hidden and
+    /// Why this matters: R-07RYQ requires every host value the GUI shows outside a terminal to have its hidden and
     /// direction-changing characters visible, and the old app's bugs here were values reaching a label without going
     /// through the escape. The presentation is the only displayable form a `HostText` has, so it carries the whole
     /// guarantee.
@@ -829,7 +829,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// Why this matters: an accessible name is a display surface too (SPEC.md: "including in accessible names"), and a
+    /// Why this matters: an accessible name is a display surface too (R-07RYQ: "accessible names included"), and a
     /// sentence that named its host parts raw would hand a screen reader the override the screen hides.
     ///
     /// Specification: a sentence's accessible name is its parts in order, the app's words as written and each host
@@ -1540,9 +1540,9 @@ pub(crate) mod tests {
         }
     }
 
-    /// Why this matters: right-to-left letters in a host value must reorder only within that value (SPEC_impl.md,
-    /// "Host-supplied text"), which holds while the value is its own text element; and a mark's range must fall on
-    /// character boundaries of multi-byte text, or drawing it fails.
+    /// Why this matters: right-to-left letters in a host value must reorder only within that value (R-V21EK), which
+    /// holds while the value is its own text element; and a mark's range must fall on character boundaries of
+    /// multi-byte text, or drawing it fails.
     ///
     /// Specification: in a right-to-left value of two-byte letters, char indices map to two-byte ranges; drawn beside
     /// the app's words with two letters marked at a heavier weight, the value is painted as one whole line of its own,
@@ -1615,10 +1615,9 @@ pub(crate) mod tests {
         }
     }
 
-    /// Why this matters: the approval card's From line has room for only the ends of the asking session's id (SPEC.md,
-    /// "Agent-spawned sessions"), and a cut through an escape would show something that is the literal spelling of a
-    /// different id. Ported from the old app's
-    /// `requester_abbreviation_preserves_identity_tokens_and_bare_suffix`.
+    /// Why this matters: the approval card's From line has room for only the ends of the asking session's id (R-3PVQA),
+    /// and a cut through an escape would show something that is the literal spelling of a different id. Ported from the
+    /// old app's `requester_abbreviation_preserves_identity_tokens_and_bare_suffix`.
     ///
     /// Specification: one entry prefix is dropped and the bare id is shown in the identity spelling, whole when 16
     /// shown characters or fewer, otherwise as about its first 8 and last 4 around `…` with escapes at a cut kept whole;

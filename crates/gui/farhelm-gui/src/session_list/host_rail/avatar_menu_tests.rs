@@ -56,7 +56,7 @@ fn menu(cx: &mut VisualTestContext) -> Bounds<Pixels> {
     test_support::bounds(cx, "host-menu")
 }
 
-/// SPEC.md: "Host actions open on demand from the row menu or the same menu on its rail avatar", and the old avatar
+/// R-NBDPZ: "Host actions open on demand from the row menu or the same menu on its rail avatar", and the old avatar
 /// opened it on a secondary click (the old `oncontextmenu`). Opening a host's actions must never choose it, or a look
 /// at a host's menu would narrow the list under the user. The menu opens beside the avatar's icon box, where the old one
 /// was anchored, and the avatar is its opener, so Escape returns focus there on every platform, which under macOS's
@@ -118,7 +118,7 @@ fn shift_f10_on_a_focused_avatar_opens_its_menu(cx: &mut TestAppContext) {
     assert!(pressed(&frame(cx), "host-rail-host-2"), "still chosen");
 }
 
-/// SPEC.md: expanded, "Badges, menus and actions retain their behavior", and the old sheet anchored the menu to the
+/// R-S9E1X: expanded, "Badges, menus and actions keep their behavior", and the old sheet anchored the menu to the
 /// inner icon box ("Only the inner icon box anchors corner marks and host menus"), so the menu stays beside the mark
 /// rather than moving out past the 205-pixel row. Specified: with the rail stored expanded, a right press near the far
 /// end of the SSH host's row (beyond its names) opens its host menu, its left edge 10 pixels past the row's 40-pixel icon

@@ -853,23 +853,23 @@ async fn the_agent_in_a_host_keeps_its_launch_scope() {
 /// version, and no `TMUX` at any point, so a startup file's tmux autostart
 /// runs as it would in any terminal outside tmux.
 ///
-/// Why: a terminal must not claim to be tmux (no `TERM_PROGRAM=tmux`,
-/// no tmux version, no stand-in `TMUX`), since agents adapt to what these
-/// variables say, and SPEC.md's "as if the user had SSHed in" contract
+/// Why: a terminal must not claim to be tmux (no `TERM_PROGRAM=tmux`, no
+/// tmux version, no stand-in `TMUX`), since agents adapt to what these
+/// variables say, and R-06JRG's "as if the user had SSHed in" contract
 /// needs the supervisor's own environment to reach the login shell. The
-/// autostart is the accepted cost of not faking `TMUX` (SPEC.md, "Session
-/// view"). Spec: a supervisor runs a command through a
-/// login shell stand-in that records its environment and then runs Bash
-/// with a fixture home whose `.bash_profile` records `TMUX` and marks an
-/// autostart when `TMUX` is unset. Every recording is written to a
-/// temporary name and renamed into place, so it is read only once whole.
-/// The login shell gets `TERM=xterm-256color`, `COLORTERM=truecolor`,
-/// `TERM_PROGRAM=farhelm`, `TERM_PROGRAM_VERSION` equal to this build's
-/// version, `PATH` equal to the supervisor's (this test process's), `HOME`
-/// from the launch environment, a `SHELL` that is not the stand-in, and
-/// neither `TMUX` nor `TMUX_PANE`; the profile saw `TMUX` unset and marked
-/// the autostart; the agent's own environment has `TERM_PROGRAM=farhelm`
-/// and neither `TMUX` nor `TMUX_PANE`.
+/// autostart is the accepted cost of not faking `TMUX` (R-YSYHS). Spec: a
+/// supervisor runs a command through a login shell stand-in that records
+/// its environment and then runs Bash with a fixture home whose
+/// `.bash_profile` records `TMUX` and marks an autostart when `TMUX` is
+/// unset. Every recording is written to a temporary name and renamed into
+/// place, so it is read only once whole. The login shell gets
+/// `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=farhelm`,
+/// `TERM_PROGRAM_VERSION` equal to this build's version, `PATH` equal to
+/// the supervisor's (this test process's), `HOME` from the launch
+/// environment, a `SHELL` that is not the stand-in, and neither `TMUX` nor
+/// `TMUX_PANE`; the profile saw `TMUX` unset and marked the autostart; the
+/// agent's own environment has `TERM_PROGRAM=farhelm` and neither `TMUX`
+/// nor `TMUX_PANE`.
 #[farhelm_testtrace::test]
 async fn the_login_shell_starts_in_farhelms_terminal_with_no_tmux() {
     let fixture = farhelm_teststate::tempdir().expect("fixture directory");
@@ -1058,7 +1058,7 @@ pub(crate) fn counted_agent(runs: &Path) -> String {
 /// Why: the inventory's top risk 4. The interrupted attempt's row records
 /// no socket, so a retry that could not find the host by its tag would
 /// read the launch as never started and relaunch beside a running agent,
-/// the duplicate SPEC.md forbids. Spec: with the create-lifecycle seam
+/// the duplicate R-VQ08N forbids. Spec: with the create-lifecycle seam
 /// failing the first attempt at `DuringLaunch` (after the host started),
 /// the create fails; the row is a launching host row with no `terminal_address`, one
 /// host runs and its agent has started once. A retry with the same key

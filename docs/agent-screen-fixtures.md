@@ -34,7 +34,7 @@ Versions captured before November 2026 were captured in a pane of the private tm
 (`capture-pane -p`), with the environment that pane gave its agent (Claude, for one, shows a hint about scrolling in
 tmux there). Keep those directories. No terminal runs in tmux any more, but a terminal host started by a release before
 0.36.0 kept the environment those releases gave its agent (`TERM_PROGRAM=tmux` and tmux's version), and hosts outlive
-updates: such an agent still draws those screens until it is restarted (SPEC_impl.md, "Terminal host").
+updates: such an agent still draws those screens until it is restarted (R-66XZH).
 
 Each scenario is best effort. If the agent cannot be driven into a state on this host (Codex reports its question tool
 unavailable in its default mode, or an agent whose configuration already trusts `/tmp` shows no trust dialog for the

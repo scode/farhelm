@@ -15,9 +15,10 @@ limitations. Keep machine-specific configuration and raw evidence private. Each 
 the bring-up rehearsal cannot establish safety for later published bytes.
 
 Read [RECIPE.md](RECIPE.md), [the historical motivation](../../lore/2026-10-05-release-brick-protection-plan.md), and
-the repository's agent instructions. Product and implementation contracts live in [SPEC.md](../../SPEC.md) and
-[SPEC_impl.md](../../SPEC_impl.md); the release's current publication procedure is [releasing/AGENTS.md](../AGENTS.md).
-This work does not change that publication procedure.
+the repository's agent instructions. Product and implementation contracts live in the module spec tree, whose root
+[CONTRACT/](../../CONTRACT/index.md) is the product spec (`scripts/spec-for <paths>` lists the rules that apply); the
+release's current publication procedure is [releasing/AGENTS.md](../AGENTS.md). This work does not change that
+publication procedure.
 
 ## What is already built
 
@@ -128,9 +129,9 @@ The staged-candidate override remains deferred until a carrying stable release i
 8. Choose private host-side evidence storage outside repositories and a way to copy evidence out before deleting VMs.
    Settle resource budgets, failure retention and cleanup with the maintainer. Preserve failed clones only by agreement.
 9. Establish how to disable automatic updates before the old app's first startup check. The desktop preference is
-   `install_updates_automatically` in `desktop-client.json` (SPEC_impl.md, "The desktop app's updater"); resolve its
-   guest-local path and initialization safely, or verify temporary guest network isolation until the setting is off.
-   Clicking quickly after launch is not a readiness oracle. Restore networking before agents or provisioning need it.
+   `install_updates_automatically` in `desktop-client.json` (R-NBFN5); resolve its guest-local path and initialization
+   safely, or verify temporary guest network isolation until the setting is off. Clicking quickly after launch is not a
+   readiness oracle. Restore networking before agents or provisioning need it.
 10. Settle the remote continuity command and its oracle. Recommend a plain command appending a timestamp and increasing
     counter to a file on Linux, recording its PID and start time, and reading both process identity and advancing output
     over SSH from outside Farhelm (for example `ps -o pid=,lstart= -p <pid>`). Prove the oracle detects a stopped

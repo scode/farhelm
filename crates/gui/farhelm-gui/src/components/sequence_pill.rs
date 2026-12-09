@@ -3,7 +3,7 @@
 //! `.launch-sequence-candidates` at reference commit `24bc0580`.
 //!
 //! It is display only, and has to be: the layer manager draws it above every layer through `layers::show_pill`, and a
-//! press on it must reach whatever it covers (SPEC.md, "Quick-launch sequences": "Neither the pill nor the list takes
+//! press on it must reach whatever it covers (R-CST41: "Neither the pill nor the list takes
 //! focus or pointer input"). So nothing here asks for the pointer or holds focus: no listener, hover style, cursor,
 //! hover help, scrolling or focus tracking (the NOTE on `layers::Pill` lists what would break that). That is also why
 //! its constructor takes no hover help or focus handle, unlike a control's; like [`super::Banner`], it is a container
@@ -16,7 +16,7 @@
 //!
 //! The old pill came in with a 200 ms fade and scale (`launch-sequence-enter`), off under reduced motion. The fade comes
 //! through the component layer's one-shot [`entrance`], which reduced motion switches off. NOTE: There is no scale-up:
-//! GPUI cannot scale a box (SPEC_impl.md, "Animation time"), so the pill fades in at its full size.
+//! GPUI cannot scale a box (R-20AN9), so the pill fades in at its full size.
 
 use gpui::{
     App, BoxShadow, Div, InteractiveElement as _, IntoElement, ParentElement, Pixels, RenderOnce,

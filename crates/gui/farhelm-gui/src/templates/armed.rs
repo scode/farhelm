@@ -1,12 +1,12 @@
 //! The armed quick-launch sequence in the window: the prefix that arms it, the keys it takes, the pill it shows, what
 //! cancels it, and what Enter does with it.
 //!
-//! SPEC.md, "Creation", "Quick-launch sequences", with "Desktop window chrome" for the prefix and "Losing the connection
-//! to the helm" for the reset. The model, with no GPUI types, is [`super::sequence`]; this module turns GPUI's key
-//! events into its inputs and draws it. Ported from the old app's armed listener, key classifier and context rule
-//! (`assets/template-shortcuts.js`) and its indicator (`LaunchSequenceIndicator` in `launch_sequence.rs`) at reference
-//! commit `24bc0580`. The old listener's relays, press snapshots and generation fences are not ported: GPUI hands keys
-//! over in order on one thread, and the sequence's own copy of the bindings is what the pill shows and Enter reads.
+//! `CONTRACT/templates-quick-launch.md`, with R-NJ651 for the prefix and R-KD04V for the reset. The model,
+//! with no GPUI types, is [`super::sequence`]; this module turns GPUI's key events into its inputs and draws it. Ported
+//! from the old app's armed listener, key classifier and context rule (`assets/template-shortcuts.js`) and its
+//! indicator (`LaunchSequenceIndicator` in `launch_sequence.rs`) at reference commit `24bc0580`. The old listener's
+//! relays, press snapshots and generation fences are not ported: GPUI hands keys over in order on one thread, and the
+//! sequence's own copy of the bindings is what the pill shows and Enter reads.
 //!
 //! Here's the TLDR:
 //!
@@ -194,7 +194,7 @@ struct Armed {
     /// Why the bindings the sequence copied could not be known when the prefix was accepted, if they could not
     /// ([`Bindings::read`]). The copy is then empty or stale, so Enter refuses a sequence holding a number key or ⚡
     /// rather than resolve them through it, which would call a bound key unbound. Judged at the prefix, not at Enter,
-    /// because the copy is what Enter resolves (SPEC.md: "Bindings refresh when the prefix starts").
+    /// because the copy is what Enter resolves (R-BK6BT: "Bindings refresh when the prefix starts").
     unread_bindings: Option<Unread>,
     pill: PillId,
     window: AnyWindowHandle,
@@ -215,24 +215,24 @@ pub(super) fn is_armed(cx: &App) -> bool {
 }
 
 /// Begin a sequence for the prefix, its pill centered over `anchor` (the main pane's): the main view's handler of
-/// `BeginSequence`. Does nothing while a dialog other than the launcher keeps the keyboard (SPEC.md: "Other visible
-/// dialogs keep the keyboard"; under the launcher it arms the launcher's form), while the window is inert, before
-/// the main pane was drawn, or while a sequence is armed already. On the page it also does nothing while the launcher
-/// is busy (a quick launch being prepared, a launch pending, a refused launch waiting behind its notice) or a host
-/// change is in flight, when the old app refused the prefix too and the sequence's Enter could start nothing
-/// ([`crate::launcher::entry::quick_launch_available`]); in the open launcher, as for the ⚡ chord there, none of those
-/// apply, since the sequence only edits its draft.
+/// `BeginSequence`. Does nothing while a dialog other than the launcher keeps the keyboard (R-NJ651: "The prefix arms
+/// nothing while a dialog other than the launcher holds the keyboard"; under the launcher it arms the launcher's form),
+/// while the window is inert, before the main pane was drawn, or while a sequence is armed already. On the page it also
+/// does nothing while the launcher is busy (a quick launch being prepared, a launch pending, a refused launch waiting
+/// behind its notice) or a host change is in flight, when the old app refused the prefix too and the sequence's Enter
+/// could start nothing ([`crate::launcher::entry::quick_launch_available`]); in the open launcher, as for the ⚡ chord
+/// there, none of those apply, since the sequence only edits its draft.
 ///
-/// The ⚡ mark and the number keys are copied from the store here, once: SPEC.md's "Bindings refresh when the prefix
-/// starts; Enter captures the bound names currently shown in the pill" holds because the pill and Enter both read this
-/// one copy. Template names are not copied; they are read from the store whenever they are needed. Bindings that could
-/// not be read still arm the sequence, as the old prefix did, since a sequence of words needs none; the copy is
+/// The ⚡ mark and the number keys are copied from the store here, once: R-BK6BT's "Bindings refresh when the prefix
+/// starts" and "Enter captures the bound names currently shown in the pill" hold because the pill and Enter both read
+/// this one copy. Template names are not copied; they are read from the store whenever they are needed. Bindings that
+/// could not be read still arm the sequence, as the old prefix did, since a sequence of words needs none; the copy is
 /// whatever the store holds, for the pill to draw, and Enter refuses whatever reads it ([`Armed::unread_bindings`]).
 pub(super) fn begin(anchor: Option<Anchor>, window: &mut Window, cx: &mut App) {
     let open = launcher::entry::open_launcher(window, cx);
     let in_launcher = open.is_some();
-    // While Save as template's panel is open the prefix changes nothing in the launcher (SPEC.md, "Quick launch": "while
-    // saving a template, the chord is consumed without changing the draft"; the old launcher swallowed the prefix then).
+    // While Save as template's panel is open the prefix changes nothing in the launcher (R-Y78T9: "while saving a
+    // template, the chord is consumed without changing the draft"; the old launcher swallowed the prefix then).
     let saving = open.is_some_and(|launcher| launcher.read(cx).save_panel_open());
     if (layers::focus_layer_open(window, cx) && !in_launcher)
         || saving
@@ -306,8 +306,8 @@ fn on_key(event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> Captured {
     }
     let key = classify(actions::THIS_PLATFORM, event);
     if event.is_held {
-        // SPEC.md: "Repeated held keys add nothing and never launch again". A held key that is not the sequence's is
-        // one more non-sequence key.
+        // R-22S0V: "Repeated held keys add nothing to a sequence and never launch again". A held key that is not the
+        // sequence's is one more non-sequence key.
         if key == Key::Other {
             end(window, cx);
             return Captured::Cancel;
@@ -360,7 +360,7 @@ fn end(window: &mut Window, cx: &mut App) -> Option<Armed> {
 
 /// The sequence's one window-wide listener, drawn once by the main view (a listener a frame registers through
 /// `on_mouse_event` sees every press in the window, whatever is under the pointer, a dialog's veil and the pill
-/// included): a press of any mouse button cancels an armed sequence (SPEC.md: "a click ... cancels"), in the capture
+/// included): a press of any mouse button cancels an armed sequence (R-APRGK: "a click ... cancels"), in the capture
 /// phase, before the press does whatever else it does. Nothing happens while no sequence is armed.
 pub(super) fn watch_presses() -> impl IntoElement {
     canvas(
@@ -379,16 +379,16 @@ pub(super) fn watch_presses() -> impl IntoElement {
 
 // ---- Enter -----------------------------------------------------------------------------------------------------------
 
-/// Resolve the sequence `armed` held, already ended, against the store's templates, and act on the outcome (SPEC.md,
-/// "Quick-launch sequences"). With nothing queued nothing opens. A refusal goes to the dispatcher's one refusal path
-/// ([`dispatch::refused`]): on the page an unbound number key or ⚡ opens Templates with its binding hint and any other
-/// refusal opens New with its sentence; in the launcher the sequence began in, every refusal, an unbound key's
-/// included, is shown there, leaving the draft alone. The resolved names go to the dispatcher with the sequence origin,
-/// which launches them directly, opens New with the banner "This sequence doesn't make a complete setup; complete it
-/// below", or, in the launcher, applies them to its draft as one refusal unit. While the helm reports its templates
-/// unavailable, anything queued is refused as a failed read ([`dispatch::refused_unavailable`]), and so is a sequence
-/// holding a number key or ⚡ whose bindings could not be read when it began ([`Armed::unread_bindings`]), in the same
-/// words with that reason. All of it happens inside the Enter press's own handling, so what opens opens for this Enter.
+/// Resolve the sequence `armed` held, already ended, against the store's templates, and act on the outcome (R-S4VRW).
+/// With nothing queued nothing opens. A refusal goes to the dispatcher's one refusal path ([`dispatch::refused`]): on
+/// the page an unbound number key or ⚡ opens Templates with its binding hint and any other refusal opens New with its
+/// sentence; in the launcher the sequence began in, every refusal, an unbound key's included, is shown there, leaving
+/// the draft alone. The resolved names go to the dispatcher with the sequence origin, which launches them directly,
+/// opens New with the banner "This sequence doesn't make a complete setup; complete it below", or, in the launcher,
+/// applies them to its draft as one refusal unit. While the helm reports its templates unavailable, anything queued is
+/// refused as a failed read ([`dispatch::refused_unavailable`]), and so is a sequence holding a number key or ⚡ whose
+/// bindings could not be read when it began ([`Armed::unread_bindings`]), in the same words with that reason. All of it
+/// happens inside the Enter press's own handling, so what opens opens for this Enter.
 fn enter(armed: &Armed, window: &mut Window, cx: &mut App) {
     let sequence = armed.view.read(cx).sequence.clone();
     let reads_bindings = sequence.entries().iter().any(Entry::reads_bindings);
@@ -462,7 +462,7 @@ impl Render for PillView {
 }
 
 /// The template names Enter resolves against: whatever the store holds now, even while the helm says it could not
-/// read them again, since the names never gate Enter (SPEC.md) and the store keeps the last ones it had.
+/// read them again, since the names never gate Enter (R-RJXBB) and the store keeps the last ones it had.
 fn current_names(cx: &App) -> Vec<String> {
     session::current_store(cx)
         .map(|store| names_in(store.read(cx).collections()))

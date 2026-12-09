@@ -2,25 +2,24 @@
 //! creates one group for a selection. All three share the draft and focus
 //! rules. The helm validates the name for its subject.
 //!
-//! SPEC.md, "Lifecycle operations": "A list rename opens in a modal editor owned by the list rather than by the
-//! row-actions popup." The editor is a dialog of the layer manager, centered over a veil, not a popover anchored to a
-//! row, so a listing that reorders, filters or fails under it never moves or closes its field. Ported from the old
-//! app's `rename.rs` (`RenameForm`, `RenameDialog`) and the editor ownership in `list/view.rs` at reference commit
-//! `24bc0580`.
+//! R-W077Z: "A list rename opens in a list-owned modal editor", owned by the list, not by the row-actions popup. The
+//! editor is a dialog of the layer manager, centered over a veil, not a popover anchored to a row, so a listing that
+//! reorders, filters or fails under it never moves or closes its field. Ported from the old app's `rename.rs`
+//! (`RenameForm`, `RenameDialog`) and the editor ownership in `list/view.rs` at reference commit `24bc0580`.
 //!
 //! Here's the TLDR of its rules:
 //!
 //! - **The draft.** The field is a [`DraftInput`] seeded from the session's raw title ([`HostText::raw`]), so saving it
 //!   untouched sends back the helm's own bytes, hidden characters included. Until the user edits it, the draft follows
-//!   a rename the helm pushes (the command line, an agent); once edited, a push never overwrites it (SPEC.md, "Things
-//!   changing underneath": "A refresh never changes what the user is typing"). It does not follow while a save is in
-//!   flight. An untouched draft whose save the helm refused takes up the current title again.
+//!   a rename the helm pushes (the command line, an agent); once edited, a push never overwrites it (R-RBT5F: "A
+//!   refresh never changes what the user is typing"). It does not follow while a save is in flight. An untouched draft
+//!   whose save the helm refused takes up the current title again.
 //! - **Saving.** Save, or Enter in the field, sends exactly what the field holds: no trimming, no emptiness check, no
 //!   screening ([`command`]). The field keeps a pasted line feed ([`TextInputState::new_keeping_line_breaks`]),
 //!   so a title the supervisor refuses reaches the supervisor, and its refusal is what the user reads. A refusal keeps
 //!   the draft and shows the helm's words, escaped, under the field; a success closes the editor. While a save is in
 //!   flight the field is read-only, Cancel and Close are disabled, Escape does nothing (the layer manager asks the
-//!   editor's dismissal hook), and Save draws busy and ignores presses (the old app's busy rules; SPEC.md: "Close uses
+//!   editor's dismissal hook), and Save draws busy and ignores presses (the old app's busy rules; R-SA17S: "Close uses
 //!   the same cancellation and busy-state rules as Cancel"). Save is busy rather than disabled because a disabled
 //!   button gives up focus, and the old app kept a clicked Save focused.
 //! - **Focus.** It starts in the title field, and Tab follows Close, the field, Cancel, Save, even with Close
@@ -28,8 +27,8 @@
 //!   layer manager's rule, and it is also the rule decided for a successful save
 //!   ([`crate::operations::Settled::user_moved_on`]). Opened from a row's menu, focus then goes back to what held it
 //!   when the editor opened (the menu's button, or for a context menu what held focus before it). Opened with the shortcut, it goes to the open session's terminal,
-//!   whatever held focus when the shortcut was pressed (SPEC.md, "Desktop window chrome": "Closing that
-//!   shortcut-opened dialog returns focus to the terminal"; [`ReturnTo::Home`]).
+//!   whatever held focus when the shortcut was pressed (R-JV4T2: "closing that dialog returns focus to the terminal";
+//!   [`ReturnTo::Home`]).
 //! - **The session going away.** The editor has no layer subject, so nothing but the user closes it. When a complete
 //!   listing no longer has the session ([`session::listing_proves_gone`]) it says so and disables Save, keeping the
 //!   draft for the user to copy; a filtered, truncated or failed listing proves nothing and leaves Save enabled.
@@ -39,20 +38,20 @@
 //! - **A session the list does not show.** The editor reads the session from the store by key, never from the list,
 //!   and the helm keeps the open session in the store while a filter or the listing cap leaves it out of the list
 //!   (`super::filters`, "The query names the open session"). So the shortcut renames the open session "including when
-//!   its row is filtered out" (SPEC.md, "Desktop window chrome"), seeded from its current title, and the editor follows
-//!   its title there as for a listed one. Naming mode is the one case that opens without a store row: a just-created
-//!   session can be missing from the store at its success, so it starts from the create reply's title instead.
+//!   its row is filtered out" (R-JV4T2), seeded from its current title, and the editor follows its title there as for a
+//!   listed one. Naming mode is the one case that opens without a store row: a just-created session can be missing from
+//!   the store at its success, so it starts from the create reply's title instead.
 //!
 //! The old app's optimistic rename overlay is not ported: the UI channel pushes every change before the reply that
-//! caused it (SPEC_impl.md, "The UI channel"), so the store already shows the new title when the save succeeds.
+//! caused it (R-6XCCZ), so the store already shows the new title when the save succeeds.
 //!
 //! **Naming mode.** A quick launch whose success opened its new session, New never having been shown, opens this editor
-//! over it to name it ([`open_naming`]; SPEC.md, "Quick launch uses the same editor in naming mode after creation,
-//! without holding up agent startup"). Only that mode starts with the whole name selected, so typing replaces it, and
-//! treats a save of the name the session has now as keeping it, closing with no request: the user who presses Enter on
-//! the created name accepted it, and ordinary Rename sends even an unchanged title so the supervisor judges it. A
-//! changed name is an ordinary rename. However it closes, focus goes to the new session's terminal ([`ReturnTo::Home`],
-//! as for the shortcut), which takes no input while the editor is up, since the editor is a modal dialog over it.
+//! over it to name it ([`open_naming`]; R-29D8Z: the naming dialog is the rename editor in naming mode, "without
+//! holding up agent startup"). Only that mode starts with the whole name selected, so typing replaces it, and treats a
+//! save of the name the session has now as keeping it, closing with no request: the user who presses Enter on the
+//! created name accepted it, and ordinary Rename sends even an unchanged title so the supervisor judges it. A changed
+//! name is an ordinary rename. However it closes, focus goes to the new session's terminal ([`ReturnTo::Home`], as for
+//! the shortcut), which takes no input while the editor is up, since the editor is a modal dialog over it.
 
 #[cfg(test)]
 mod tests;
@@ -97,7 +96,7 @@ use super::{groups, outcome};
 /// particular opens it from there (the row menu closes itself first, which leaves focus on its button, or for a context menu where it was before).
 ///
 /// Returns the editor's layer, or `None` when nothing opened: the window is inert, the session has work in flight (a
-/// Delete, say: SPEC.md, "an open lifecycle confirmation or a pending request refuses another lifecycle action"), the
+/// Delete, say: R-DEXZZ: an open lifecycle confirmation or a pending request refuses another lifecycle action), the
 /// store holds no row for the session so there is no title to start from, the session is a retired containerized one
 /// ([`super::retired`]: Delete only), or the user moved on. A refusal is silent, as
 /// it was in the old app: the session's row already shows the work in flight.
@@ -271,7 +270,7 @@ fn open_editor(
             // None on purpose: the editor never closes when its session goes, it disables Save (module docs).
             subject: None,
             main_action: Some(main_action),
-            // SPEC.md, "Opening and closing": Rename does not have the keep-focus-on-empty-click rule yet.
+            // R-K8WN2: Rename does not have the keep-focus-on-empty-click rule yet.
             keeps_focus_on_empty_click: false,
             returns_to,
             on_dismiss: Some(on_dismiss),
@@ -290,7 +289,7 @@ fn open_editor(
 
 /// The Rename shortcut ([`crate::actions::RenameSession`]): open the editor for the open session, which in this app is
 /// the selected one, listed or not (the module docs' "A session the list does not show"). With no session selected,
-/// or while a dialog or menu holds the keyboard (SPEC.md: "A visible modal keeps keyboard ownership"; a popover that
+/// or while a dialog or menu holds the keyboard (R-QZBPF: "a visible modal keeps keyboard ownership"; a popover that
 /// never takes focus, such as a terminal link's destination display, is not one), it does nothing. The main
 /// view calls it for the action wherever focus is, the terminal included, and the action is taken either way, as
 /// `ONCE_PER_PRESS` requires.

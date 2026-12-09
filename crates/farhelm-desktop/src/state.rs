@@ -18,8 +18,8 @@ pub(super) struct PersistedState {
     /// Whether the updater installs new releases on its own
     /// (`super::updater`). Absent means on, which is the default for every
     /// installation, including files written before the setting existed. A
-    /// setting of this app installation, not a helm preference: SPEC.md
-    /// "Session list" keeps it out of the helm's shared preferences.
+    /// setting of this app installation, not a helm preference: R-WJQWR
+    /// keeps it out of the helm's shared preferences.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) install_updates_automatically: Option<bool>,
     /// The first failed automatic `/latest` probe in the current streak, in

@@ -1,7 +1,7 @@
 //! The Templates dialog beside New: the saved templates as a list, each with a one-line summary, beside the editor.
 //!
-//! SPEC.md, "Launch templates": "Templates are created, edited, duplicated, and deleted in the Templates dialog beside
-//! New. A list of names and summaries sits beside the selected template's editor". Ported from the old app's
+//! R-7TM3J: "Templates are managed in the Templates dialog beside New: a list of names and summaries beside the
+//! selected template's editor"; they "are created, edited, duplicated and deleted there". Ported from the old app's
 //! `TemplatesDialog` (`list/templates.rs`) and its `.templates-*` rules in `assets/app.css`, both at reference commit
 //! `24bc0580`.
 //!
@@ -21,7 +21,7 @@
 //!   save is said in the status line under the panes.
 //! - **Leaving an edited draft** ([`Departure`]): another row, "+ New template", Duplicate, the header Close and
 //!   Escape first ask "Save these changes before leaving?" with Keep editing, Discard and Save, in that reading order,
-//!   focus starting on Save (SPEC.md), centered over the dialog, when the draft holds edits Save would store
+//!   focus starting on Save (R-W310D), centered over the dialog, when the draft holds edits Save would store
 //!   ([`Editor::needs_leave_confirmation`]). Keep editing or Escape returns focus to the name field. Discard goes where
 //!   the user was heading. Save saves, and goes there only once the save has succeeded; a refused save stays with its
 //!   reason in the status line. The veil keeps the editor and the departure fixed while the question is open.
@@ -125,7 +125,7 @@ const CLOSE_LABEL: &str = "Close templates";
 const CLOSE_HELP: &str =
     "Close Templates. If you edited the template, you can save or discard your changes.";
 
-/// How long a deletion's Undo is offered: SPEC.md's "about ten seconds", the old notice's 10,000 ms.
+/// How long a deletion's Undo is offered: R-F116A's "about ten seconds", the old notice's 10,000 ms.
 pub(super) const UNDO_FOR: Duration = Duration::from_secs(10);
 
 /// Why a shortcut opened the dialog instead of launching, said in a line above the list (the old app's
@@ -286,7 +286,7 @@ pub fn open(
 }
 
 /// Open the dialog with the stored template `name` in its editor, focus in its name field: where a successful Save as
-/// template lands (SPEC.md: "Successful saving ... opens the new template in the Templates editor"). The helm pushes
+/// template lands (R-THAAP: "Successful saving ... opens the new template in the Templates editor"). The helm pushes
 /// a command's changes before its reply, so the store holds the template by the time its save succeeded; a name it
 /// does not hold leaves the editor empty. Closing returns focus to what held it when the dialog opened. Otherwise as
 /// [`open`].
@@ -420,8 +420,8 @@ impl TemplatesDialog {
     }
 
     /// What Escape and the header Close do. The dialog stays while one of its writes is in flight, as the old dialog
-    /// held its Close while busy: closing then would lose the line that reports the write if it is refused (SPEC.md,
-    /// "One GUI at a time": a failed save is reported). An open "+ Add field" menu closes first, focus going back to
+    /// held its Close while busy: closing then would lose the line that reports the write if it is refused (R-ZAXXN:
+    /// a failed save is reported). An open "+ Add field" menu closes first, focus going back to
     /// "+ Add field", as the old dialog's Escape closed it before the dialog. An edited draft stays and asks the leave
     /// question, whose answer closes the dialog or not.
     fn dismissal(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Dismissal {
@@ -699,7 +699,7 @@ impl TemplatesDialog {
     }
 
     /// Undo: save the deleted template's loaded copy back under its old name (`PUT /api/templates/{name}`), without
-    /// workspace trust, as every save drops it (SPEC.md). Refused, with the status line saying why in Undo's own words,
+    /// workspace trust, as every save drops it (R-5YPHQ). Refused, with the status line saying why in Undo's own words,
     /// while another template has the name or the list cannot show it is free ([`taken_refusal`]'s rule; not the
     /// new-name whitespace rule, so a stored spaced name keeps its Undo). Once the helm has stored it the notice goes,
     /// the template shows in the list as pushed, the editor stays as it is, and focus goes where the old dialog's
@@ -869,7 +869,7 @@ impl TemplatesDialog {
         )
         .tier(Tier::QuickMark { lit: marked })
         .pressed(marked)
-        // A lit bolt stays clickable so a template that no longer qualifies can still be unmarked (SPEC.md).
+        // A lit bolt stays clickable so a template that no longer qualifies can still be unmarked (R-W7W3F).
         .disabled(!eligible && !marked)
         // Busy rather than disabled while a write is in flight: a disabled button gives up focus, which would fall to
         // the dialog itself (Close is held too), losing the user's place in the list.

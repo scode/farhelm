@@ -158,7 +158,7 @@ pub(super) fn destination(cx: &mut VisualTestContext) -> (Option<i64>, String) {
     (draft.host, draft.folder.value().clone())
 }
 
-/// SPEC.md, "Creation": the host "defaults to the host of the currently open session", and the folder to "the selected
+/// R-8X97J and R-FB2G4: the host defaults to the open session's install, and the folder to "the selected
 /// session's directory when that session is on the target host's installation". New's whole point is to start next to
 /// what the user is looking at. Specified: with a open on host9's install, New opens on host9 in a's folder, with the
 /// remembered permission, and nothing touched.
@@ -181,7 +181,7 @@ fn new_opens_beside_the_open_session(cx: &mut TestAppContext) {
 }
 
 /// The open session's host and folder hold for a session the list hides too: a filter changes what the list shows,
-/// not what is open (SPEC.md, "Host": the host "defaults to the host of the currently open session"), and the helm
+/// not what is open (R-8X97J: the host defaults to the open session's install), and the helm
 /// keeps the hidden open session in what it pushes. Specified: with e open but outside the listing's order, New opens
 /// on host9 in e's folder.
 #[gpui::test]
@@ -192,7 +192,7 @@ fn new_opens_beside_an_open_session_the_list_hides(cx: &mut TestAppContext) {
     assert_eq!(destination(cx), (Some(9), "/home/user/src/e".to_owned()));
 }
 
-/// SPEC.md, "Host": with no open session, New uses "the helm's own host"; "Working directory": else "`~`, which each
+/// R-8X97J: with no open session, New uses "the helm's own host"; R-FB2G4: else "`~`, which each
 /// host expands to its own home". Specified: nothing selected, New opens on host1 (the local row) in `~`.
 #[gpui::test]
 fn new_without_an_open_session_starts_on_the_helms_own_host(cx: &mut TestAppContext) {
@@ -206,7 +206,7 @@ fn new_without_an_open_session_starts_on_the_helms_own_host(cx: &mut TestAppCont
     assert_eq!(destination(cx), (Some(1), "~".to_owned()));
 }
 
-/// SPEC.md, "Host": "a row retargeted or adopted onto a different install after the session was selected falls back to
+/// R-8X97J: "a row retargeted or adopted onto a different install after the session was selected falls back to
 /// the helm's own host rather than silently aiming the create at the successor". Aiming at the successor would start a
 /// session on a machine the user never chose. Specified: with b open (listed under an install host9's row no longer
 /// names), New opens on host1 in `~`, not on host9 in b's folder.
@@ -231,9 +231,9 @@ fn new_from_a_sandbox_session_starts_on_the_helms_own_host(cx: &mut TestAppConte
     assert_eq!(draft(cx).target, None);
 }
 
-/// SPEC.md, the quick switcher's "New session named X": "Picking it opens New with that name and the default launch
-/// target and directory (Creation), plus remembered permission defaults." Specified: New named "fix-login" with a open
-/// opens New beside a with that name, entered as a hand edit.
+/// R-NS099, the quick switcher's "New session named X": picking it "opens New with that name, the default launch target
+/// and directory, and remembered permission defaults". Specified: New named "fix-login" with a open opens New beside a
+/// with that name, entered as a hand edit.
 #[gpui::test]
 fn new_named_opens_new_with_the_name(cx: &mut TestAppContext) {
     let (_helm, cx) = window_with(cx, Some("a"));
@@ -246,7 +246,7 @@ fn new_named_opens_new_with_the_name(cx: &mut TestAppContext) {
     assert_eq!(destination(cx), (Some(9), "/home/user/src/a".to_owned()));
 }
 
-/// SPEC.md, "Desktop window chrome": "Cmd+N in the Mac desktop app opens New with the same prefill ... unless a modal is
+/// R-VM3S6: "Cmd+N in the Mac desktop app opens New with the same prefill ... unless a modal is
 /// open". The chord is bound on the Mac only, so this dispatches its action, which is what the binding sends.
 /// Specified: the action opens New; dispatched again while New is open, it opens nothing more.
 #[gpui::test]
@@ -266,9 +266,9 @@ fn the_new_session_action_opens_new_unless_a_dialog_is_open(cx: &mut TestAppCont
     );
 }
 
-/// SPEC.md, "Creation": while a launch is pending "the same launcher remains busy and cannot accept a second launch or be
-/// replaced with another draft", and Cmd+N works "unless ... New is disabled". Specified: after a press of Launch sends
-/// a create, New is unavailable and opens nothing; once the helm refuses the create after the user moved on, New is
+/// R-S5F31: while a launch is pending the launcher stays busy and "cannot accept a second launch or be replaced with
+/// another draft", and R-VM3S6: Cmd+N works "unless ... New is disabled". Specified: after a press of Launch sends a
+/// create, New is unavailable and opens nothing; once the helm refuses the create after the user moved on, New is
 /// available again and brings back that launcher with its refusal instead of a fresh one.
 #[gpui::test]
 fn new_waits_for_a_pending_launch_and_then_brings_back_its_refusal(cx: &mut TestAppContext) {
@@ -324,7 +324,7 @@ fn new_waits_for_a_pending_launch_and_then_brings_back_its_refusal(cx: &mut Test
     );
 }
 
-/// SPEC.md, "Host": New aims at the install the user was looking at. A host whose reported identity contradicts its
+/// R-8X97J: New aims at the install the user was looking at. A host whose reported identity contradicts its
 /// recorded one is waiting for the user to decide which install it is, so it cannot be that install yet, whatever its
 /// registry row still records (the old app's comparison excluded it too). Specified: with d open on host5, in an
 /// identity mismatch, New opens on host1 in `~`.
@@ -336,7 +336,7 @@ fn new_does_not_follow_a_host_in_an_identity_mismatch(cx: &mut TestAppContext) {
     assert_eq!(destination(cx), (Some(1), "~".to_owned()));
 }
 
-/// SPEC.md, "Working directory": the folder is prefilled "for the target host", and "Changing the host re-seeds a
+/// R-FB2G4: the folder is prefilled "for the target host", and R-QNDMB: "Changing the host re-seeds a
 /// folder the user has not typed or picked". So the open session's folder belongs to its host, not to the draft: it
 /// goes when another host is picked and comes back when its own is picked again. Specified: with a open, New opens on
 /// host9 in a's folder; picking host1 re-seeds `~`; picking host9 again brings a's folder back.
@@ -355,8 +355,9 @@ fn picking_a_host_re_seeds_its_own_folder(cx: &mut TestAppContext) {
 }
 
 /// New is unavailable while a host change is in flight, as the old New button was disabled while the page's one
-/// operation token was held by a host change (SPEC.md, "Creation": "Launches and changes to the host registry still
-/// exclude each other"); a probe counts by the migration's orchestrator's decision, though the old token left it out. Specified: with a host probe in flight New is unavailable and opens nothing; once it is answered New opens.
+/// operation token was held by a host change (R-0762X: "Launches and host-registry changes exclude each other"); a
+/// probe counts by the migration's orchestrator's decision, though the old token left it out. Specified: with a host
+/// probe in flight New is unavailable and opens nothing; once it is answered New opens.
 #[gpui::test]
 fn new_waits_for_a_host_change(cx: &mut TestAppContext) {
     let (mut helm, cx) = window_with(cx, None);
@@ -392,12 +393,12 @@ fn clone(cx: &mut VisualTestContext, session: &str) -> bool {
     opened
 }
 
-/// SPEC.md, "Clone": an ordinary, editable create "pre-filled from an existing session's host, title, and launch", where
-/// a command launch carries "its command, YOLO assertion, declared agent type, and resume command" verbatim, and "Other
-/// sessions keep their working directory". Clone is a copy of what the user is looking at, so anything it drops or
-/// rewrites starts a different session than the one copied. Specified: Clone of e opens the Command tab in Clone mode
-/// on host9 in e's folder, named "fix login", with e's command, assertion, agent type and resume command, nothing
-/// touched and no prompt.
+/// R-EFS5P: an ordinary, editable create "pre-filled from the source's host, title and launch", where (R-YXP5M) a
+/// command launch carries "its command, YOLO assertion, declared agent type and resume command" verbatim, and (R-4M5QD)
+/// "other clones keep the directory". Clone is a copy of what the user is looking at, so anything it drops or rewrites
+/// starts a different session than the one copied. Specified: Clone of e opens the Command tab in Clone mode on host9
+/// in e's folder, named "fix login", with e's command, assertion, agent type and resume command, nothing touched and no
+/// prompt.
 #[gpui::test]
 fn clone_prefills_the_sources_host_folder_title_and_launch(cx: &mut TestAppContext) {
     let (_helm, cx) = window_with(cx, Some("a"));
@@ -564,10 +565,10 @@ fn host_note(cx: &mut VisualTestContext) -> Option<String> {
     name_of(cx, "launcher-host-note")
 }
 
-/// SPEC.md, "Host": a create aims at the install the user was looking at, and a row retargeted onto another install
+/// R-8X97J: a create aims at the install the user was looking at, and a row retargeted onto another install
 /// "falls back to the helm's own host rather than silently aiming the create at the successor". The old launcher bound
 /// a Clone to its source's host only once the registry confirmed that install, else used New's host and said so under
-/// Host, so the fallback is never silent. "Other sessions keep their working directory" holds either way. Specified:
+/// Host, so the fallback is never silent. R-4M5QD's "other clones keep the directory" holds either way. Specified:
 /// with b open (listed under an install host9's row no longer names), Clone of b opens on host1 with b's folder and the
 /// old note; picking a host takes the note away, since the host is then the user's choice.
 #[gpui::test]
@@ -603,10 +604,10 @@ fn clone_of_a_sandbox_session_with_nothing_to_carry_falls_back_and_says_so(
     assert_eq!(host_note(cx), None);
 }
 
-/// Clone's refusals are New's: it replaces the launcher's draft, which SPEC.md, "Creation" forbids while a launch is
-/// pending ("cannot accept a second launch or be replaced with another draft"), it does not open over another dialog,
-/// and a session the store no longer holds has nothing to copy. Specified: Clone opens nothing for an unknown key, nor
-/// while New is open.
+/// Clone's refusals are New's: it replaces the launcher's draft, which R-S5F31 forbids while a launch is pending
+/// ("cannot accept a second launch or be replaced with another draft"), it does not open over another dialog, and a
+/// session the store no longer holds has nothing to copy. Specified: Clone opens nothing for an unknown key, nor while
+/// New is open.
 #[gpui::test]
 fn clone_opens_nothing_over_a_dialog_or_for_an_unknown_session(cx: &mut TestAppContext) {
     let (_helm, cx) = window_with(cx, Some("a"));
@@ -619,7 +620,7 @@ fn clone_opens_nothing_over_a_dialog_or_for_an_unknown_session(cx: &mut TestAppC
 }
 
 /// A refused launch waiting behind its notice arrived after the user moved on, so they have not seen it; replacing its
-/// draft with a Clone would lose it unseen (SPEC.md, "Who may move focus": the notice "brings back the launcher with
+/// draft with a Clone would lose it unseen (R-JEQ5E: the notice "brings back the launcher with
 /// its draft and error"). So Clone brings it back as New does, and Clone works again once it is closed. Before the
 /// refusal, Clone waits for the pending launch like New. Specified: while a create is out Clone opens nothing; once
 /// the helm refuses it after the user moved on, Clone of e brings back that launcher with its refusal and withdraws the
@@ -710,7 +711,7 @@ fn each_clone_starts_from_its_source_and_new_starts_fresh_after_closing(cx: &mut
 }
 
 /// One submit path: a Clone launches as any create does, carrying the copied launch and destination in its request
-/// (SPEC.md, "Clone": "cloning starts a brand-new, independent create through the same form"), and leaves nothing behind
+/// (R-33S1Z: Clone "is an independent create through the same form"), and leaves nothing behind
 /// for the next New. Specified: Launch on Clone of e sends one create to host9 in e's folder titled "fix login" with
 /// e's command, agent type and resume command; once it succeeds (and opens the new session), New opens with none of
 /// e's launch.
@@ -834,12 +835,11 @@ pub(super) fn environment_window<'a>(
     window_on(cx, Some(selected), hosts, vec![catalog()])
 }
 
-/// SPEC.md, "Sandbox sessions": "Clone targets the recipe for a fresh sandbox with the source's launch and repository
-/// intent, never a copy of its disk"; "Container sessions" has Clone create "a new container from the recipe at its
-/// selected place". The old launcher took the source host's environment target, by the host's id, with Folder `~`.
-/// Specified: with c open on host11, a `web` sandbox, Clone of c opens in Clone mode on a new `web` sandbox in `~`,
-/// with New's host (host1) held behind Existing host; choosing Existing host gives host1 back with no note under Host,
-/// since nothing fell back.
+/// R-QFTN1: "Clone of a sandbox session targets the recipe for a fresh sandbox with the source's launch and repository
+/// intent, never a disk copy"; R-AZ03K has Clone create "a new container from the recipe at its selected place". The
+/// old launcher took the source host's environment target, by the host's id, with Folder `~`. Specified: with c open on
+/// host11, a `web` sandbox, Clone of c opens in Clone mode on a new `web` sandbox in `~`, with New's host (host1) held
+/// behind Existing host; choosing Existing host gives host1 back with no note under Host, since nothing fell back.
 #[gpui::test]
 fn clone_of_an_environment_session_starts_a_fresh_one_from_its_recipe(cx: &mut TestAppContext) {
     let (_helm, cx) = environment_window(cx, "c", "web");
@@ -854,11 +854,10 @@ fn clone_of_an_environment_session_starts_a_fresh_one_from_its_recipe(cx: &mut T
     assert_eq!(host_note(cx), None, "the environment was carried");
 }
 
-/// SPEC.md, "Creation": "Missing recipes or removed place hosts make that placement inapplicable", and "Sandbox
-/// sessions": "A missing recipe stays unavailable rather than silently choosing another host". Quietly swapping in
-/// another recipe would start something the user did not copy. Specified: with c's sandbox made from `gone`, a recipe
-/// the catalog no longer lists, Clone of c keeps `gone` chosen, drawn as "Unavailable recipe (retained)", and a press
-/// says why and sends nothing.
+/// R-RHA5A: "a missing recipe or removed place host makes that placement inapplicable", and R-9Y3T0: "A missing recipe
+/// stays unavailable rather than silently choosing another host". Quietly swapping in another recipe would start
+/// something the user did not copy. Specified: with c's sandbox made from `gone`, a recipe the catalog no longer lists,
+/// Clone of c keeps `gone` chosen, drawn as "Unavailable recipe (retained)", and a press says why and sends nothing.
 #[gpui::test]
 fn a_clone_whose_recipe_is_gone_keeps_it_unavailable(cx: &mut TestAppContext) {
     let (mut helm, cx) = environment_window(cx, "c", "gone");
@@ -886,12 +885,12 @@ fn a_clone_whose_recipe_is_gone_keeps_it_unavailable(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md, "Sandbox sessions": "When a sandbox session is open, New and quick-switcher creation preselect its recipe
-/// for a new sandbox and use the new sandbox's home Folder default, never the disposable host or its old folder". A
-/// quick launch keeps its template's choices and New's defaults instead, or a template naming no placement would
-/// launch into a fresh environment (decided by the launcher area on 2026-11-16). Specified: with c open on a `web`
-/// sandbox, New and New named "fix-login" each open on a new `web` sandbox in `~` with New's host1 behind it, the
-/// latter named; New's prefill, which quick launches start from, holds no target.
+/// R-9Y3T0: "With a sandbox session open, New preselects its recipe for a new sandbox with that sandbox's home Folder
+/// default, never the old host or folder", the quick switcher's New row included. A quick launch keeps its template's
+/// choices and New's defaults instead, or a template naming no placement would launch into a fresh environment (decided
+/// by the launcher area on 2026-11-16). Specified: with c open on a `web` sandbox, New and New named "fix-login" each
+/// open on a new `web` sandbox in `~` with New's host1 behind it, the latter named; New's prefill, which quick launches
+/// start from, holds no target.
 #[gpui::test]
 fn new_beside_an_open_environment_session_preselects_its_recipe_and_place(cx: &mut TestAppContext) {
     let (_helm, cx) = environment_window(cx, "c", "web");
@@ -916,7 +915,7 @@ fn new_beside_an_open_environment_session_preselects_its_recipe_and_place(cx: &m
     );
 }
 
-/// SPEC.md, "Sandbox sessions": "Restart, Restart with, Replace and Replace with stay in the existing sandbox". The
+/// R-NNPK9: "Restart, Restart with, Replace and Replace with stay in the existing sandbox". The
 /// draft refuses a target in Replace with (`environment_tests`); this shows the launcher offers none either, where New
 /// beside the same session does. With c open on `web`, New can pick another destination. Replace with holds host11
 /// and presents it as text, so it cannot offer a new environment.

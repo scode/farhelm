@@ -5,7 +5,7 @@
 //! attends to that session, by switching to it in an active window or by typing or clicking in its terminal, and when
 //! the session goes: it ends or leaves its host's listing (`manager`), or it is stopped, restarted, replaced or deleted
 //! (`sessions`). A question the supervisor detects on screen (`SessionStatus::Waiting`) is a separate thing that none
-//! of this touches: it clears only when the supervisor sees the question go (SPEC.md, Status).
+//! of this touches: it clears only when the supervisor sees the question go (R-ECBZT).
 //!
 //! This module holds the user's half: the attention route the desktop app calls, and the hook the terminal socket
 //! calls for every input frame. Both also hand the attention to the ntfy alerts ([`crate::ntfy::Alerts::note_attention`]),
@@ -34,12 +34,12 @@ use std::time::{Duration, Instant};
 /// ntfy alerts' awareness hook, dated by the request's age when it has one (the desktop app's throttled interaction
 /// signal is sent after the interaction), and an age over `MAX_ATTENTION_AGE_MS` is refused.
 ///
-/// A helm-local write like `PUT /api/sessions/{id}/seen`, so it does not route through the session's host: a session
-/// on an unreachable host can still be switched to, and its mark cleared. The existence check is the same owner lookup
-/// the seen route uses. Unlike the seen route it does not refuse a retired containerized session (SPEC.md, "Retired
-/// containerized sessions"): such a session's terminal cannot be opened and it cannot be stopped, so switching to it
-/// is the only way left to clear a mark its agent left, short of deleting it. Bumps the fleet-events revision only
-/// when a mark was actually cleared, so the frequent signal that changes nothing wakes no client.
+/// A helm-local write like `PUT /api/sessions/{id}/seen`, so it does not route through the session's host: a session on
+/// an unreachable host can still be switched to, and its mark cleared. The existence check is the same owner lookup the
+/// seen route uses. Unlike the seen route it does not refuse a retired containerized session (R-YMZW6): such a
+/// session's terminal cannot be opened and it cannot be stopped, so switching to it is the only way left to clear a
+/// mark its agent left, short of deleting it. Bumps the fleet-events revision only when a mark was actually cleared, so
+/// the frequent signal that changes nothing wakes no client.
 pub(crate) async fn attention(
     State(state): State<Arc<AppState>>,
     AxPath(id): AxPath<String>,

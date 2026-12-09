@@ -14,9 +14,9 @@
 //! know is a database that went backwards: removed, replaced, or restored
 //! from an older copy, which the desktop app's identity-mismatch message
 //! tells people to do. The rules below are built so that the second case
-//! never costs a running terminal. SPEC_impl.md's "Cleanup on quit" rules
-//! out start-up sweeps without the maintainer's approval; this one has it
-//! (the goal's "Approve startup reclaim", quoted there).
+//! never costs a running terminal. R-7NVTN rules out start-up sweeps
+//! without the maintainer's approval; this one has it (the goal's "Approve
+//! startup reclaim", quoted in R-AVBFC).
 //!
 //! ## What is known, and what is an orphan
 //!

@@ -38,7 +38,7 @@ use crate::test_support::{
 
 // ---- Helpers -------------------------------------------------------------------------------------------------------
 
-/// The project's Discord invite, as SPEC.md names it.
+/// The project's Discord invite, as R-5RMR8 names it.
 const DISCORD: &str = "https://discord.gg/G3bukxTjXR";
 
 /// The helm's own sentence for an endpoint it could not reach, as its feedback route words it.
@@ -193,10 +193,11 @@ fn answer(helm: &mut FakeHelm, cx: &mut VisualTestContext, id: u64, status: u16,
 
 // ---- The rules as plain functions ----------------------------------------------------------------------------------
 
-/// SPEC.md: "A successful send remembers exactly the contact sent when checked; when unchecked, or when the user
-/// emptied a prefilled field, it clears the remembered contact." The rule is the one place the three cases meet, so a
-/// wrong branch here would quietly keep or lose a contact the user chose about. Specified: a sent contact is kept as
-/// sent (spaces included) when Re-use is checked, cleared when it is not, and nothing sent, or a blank one, clears it.
+/// R-5X29S: "A successful send remembers exactly the contact sent when Re-use for future feedback is checked. When it
+/// is unchecked, or when the user emptied a prefilled contact field, a successful send clears the remembered contact."
+/// The rule is the one place the three cases meet, so a wrong branch here would quietly keep or lose a contact the user
+/// chose about. Specified: a sent contact is kept as sent (spaces included) when Re-use is checked, cleared when it is
+/// not, and nothing sent, or a blank one, clears it.
 #[test]
 fn a_successful_send_remembers_only_an_opted_in_nonblank_contact() {
     let sent = Some("  contact@example.test  ".to_string());
@@ -209,7 +210,7 @@ fn a_successful_send_remembers_only_an_opted_in_nonblank_contact() {
     );
 }
 
-/// SPEC.md: a failure "says sending failed, in plain words". The helm's feedback route words every refusal of its own
+/// R-MQZ1J: a failure "says sending failed, in plain words". The helm's feedback route words every refusal of its own
 /// that way, but a body it could not read gets axum's text, which is not written for people. Specified: a sentence
 /// starting "Couldn't send feedback:" is shown as the helm sent it; anything else becomes the plain sentence naming the
 /// status, as the old app's did.
@@ -252,7 +253,7 @@ fn the_attached_os_names_the_platform() {
 
 // ---- Opening -------------------------------------------------------------------------------------------------------
 
-/// SPEC.md: the dialog offers "a required message, an optional field for how to reach the user, and a plain display of
+/// R-6M9NX: the dialog offers "a required message, an optional field for how to reach the user, and a plain display of
 /// everything else that will be sent", and "Each dialog starts with the current remembered contact and reuse checked".
 /// Nothing may leave the machine before Send. Specified: opening with "remembered" stored shows it in the contact
 /// field with Re-use checked, focus in the message field, the version, "Desktop app" and the operating system as
@@ -275,7 +276,7 @@ fn it_opens_on_the_remembered_contact_and_sends_nothing_before_send(cx: &mut Tes
     assert_eq!(helm.commands(), [], "nothing was sent");
 }
 
-/// SPEC.md: the dialog "starts with the current remembered contact", read from the helm's pushed preferences, and
+/// R-21G3S: the dialog "starts with the current remembered contact", read from the helm's pushed preferences, and
 /// nothing pushed may change what the user is typing ("A refresh never changes what the user is typing"). Specified:
 /// with nothing remembered, the contact is empty and Re-use is not drawn; a push remembering "elsewhere" while the
 /// dialog is open leaves the field empty; the next dialog starts on "elsewhere".
@@ -300,11 +301,11 @@ fn a_pushed_contact_seeds_the_next_dialog_but_never_the_open_one(cx: &mut TestAp
     assert_eq!(contact(cx), "elsewhere");
 }
 
-/// SPEC.md: "Under the header summary, the dialog offers "Rather talk in the open? Chat on Discord". Its Chat on
-/// Discord link opens the same invite through the same browser opener as the menu item, leaving the dialog and its
-/// draft open." Specified: with focus in the message as the dialog opens, after typing a message, a click on Chat on
-/// Discord opens the invite, and the dialog is still open with the message as typed. The visible arrow marks the
-/// external destination. The accessible name includes the same cue for someone using a screen reader.
+/// R-CASHR: under the header summary, the dialog offers "Rather talk in the open? Chat on Discord"; its Chat on Discord
+/// link "opens the same invite through the same browser opener as the Help menu item", "keeping the dialog and draft
+/// open". Specified: with focus in the message as the dialog opens, after typing a message, a click on Chat on Discord
+/// opens the invite, and the dialog is still open with the message as typed. The visible arrow marks the external
+/// destination. The accessible name includes the same cue for someone using a screen reader.
 #[gpui::test]
 fn chat_on_discord_opens_the_invite_and_keeps_the_draft(cx: &mut TestAppContext) {
     let (_helm, cx, _toggle) = open_bar(cx, None);
@@ -327,12 +328,12 @@ fn chat_on_discord_opens_the_invite_and_keeps_the_draft(cx: &mut TestAppContext)
 
 // ---- Sending -------------------------------------------------------------------------------------------------------
 
-/// SPEC.md: the display "is the whole submission", the helm sends it ("the window never sends it itself"), and "On
-/// success the dialog thanks the user and closes"; a successful send with Re-use checked "remembers exactly the
-/// contact sent" in a separate write after it. Specified: a two-line message and a typed contact go out as one
-/// `POST /api/feedback` whose body is exactly those and the displayed values; Re-use appeared once the contact was not
-/// blank; the helm's 204 shows the thanks, moves focus to the footer's Close and writes the contact as sent with
-/// `PUT /api/preferences`; after the thanks' time the dialog closes with focus on the `?` button.
+/// CONTRACT/feedback-announcements-help.md: the display "is the whole submission", the helm sends it ("the window never
+/// sends it itself"), and "On success the dialog thanks the user and closes"; a successful send with Re-use checked
+/// "remembers exactly the contact sent" in a separate write after it. Specified: a two-line message and a typed contact
+/// go out as one `POST /api/feedback` whose body is exactly those and the displayed values; Re-use appeared once the
+/// contact was not blank; the helm's 204 shows the thanks, moves focus to the footer's Close and writes the contact as
+/// sent with `PUT /api/preferences`; after the thanks' time the dialog closes with focus on the `?` button.
 #[gpui::test]
 fn send_sends_exactly_what_is_shown_then_thanks_and_closes(cx: &mut TestAppContext) {
     let (mut helm, cx, toggle) = open_bar(cx, None);
@@ -355,8 +356,8 @@ fn send_sends_exactly_what_is_shown_then_thanks_and_closes(cx: &mut TestAppConte
     assert!(focused(cx, &toggle), "focus went back to the ? button");
 }
 
-/// SPEC.md: an unchecked Re-use, or a prefilled contact the user emptied, clears the remembered contact after a
-/// successful send, and "Every successful send writes the preference, even when it looks unchanged locally" (another
+/// R-5X29S, R-8B8DK: an unchecked Re-use, or a prefilled contact the user emptied, clears the remembered contact after
+/// a successful send, and "Every successful send writes the preference, even when it looks unchanged locally" (another
 /// client may have changed it meanwhile). The submission itself is unchanged by the choice. Specified, each from a
 /// dialog opened on "remembered": unchecked, the body carries "remembered" and the write clears it (`null`); emptied,
 /// the body carries no contact and the write clears it; left as it was, the write sends "remembered" again.
@@ -390,7 +391,7 @@ fn a_successful_send_clears_or_rewrites_the_remembered_contact(cx: &mut TestAppC
     }
 }
 
-/// SPEC.md: "On any failure ... it says sending failed, in plain words, and keeps the typed text so the user can retry
+/// R-MQZ1J: "On any failure ... it says sending failed, in plain words, and keeps the typed text so the user can retry
 /// or copy it. Nothing is queued or retried later", and "A failed send changes nothing" about the remembered contact.
 /// Specified: the helm's refusal shows its sentence followed by the note that the text is still there, the message and
 /// the contact keep what was typed, and no preference is written; a refusal in words not written for people (a 413's
@@ -497,7 +498,7 @@ fn a_refused_send_leaves_focus_on_the_send_that_holds_it(cx: &mut TestAppContext
 }
 
 /// The old `feedback.spec.ts` case "failed feedback and cancel preserve remembered contact without a preference
-/// write". The remembered contact is shared by every client, and only a successful send may change it (SPEC.md: "A
+/// write". The remembered contact is shared by every client, and only a successful send may change it (R-5X29S: "A
 /// failed send changes nothing"), so neither a failure nor a Cancel may act on the choices the user made in the fields.
 /// `a_failed_send_says_so_and_keeps_the_text_for_a_retry` leaves the fields as they opened and never cancels; here the
 /// contact and Re-use both differ from what is remembered, so a write made from them would clear or change it, and
@@ -613,7 +614,7 @@ fn nothing_closes_the_dialog_or_sends_again_while_a_send_is_out(cx: &mut TestApp
     assert!(focused(cx, &toggle), "focus went back to the ? button");
 }
 
-/// SPEC_impl.md, "Feedback forwarding": the caps are shared, so the dialog refuses what the helm would refuse before
+/// R-XB4S7, R-12DR7: the caps are shared, so the dialog refuses what the helm would refuse before
 /// anything is sent, and says why when the user could not otherwise tell. Specified: a whitespace-only message sends
 /// nothing and shows no problem; a message one character over the cap shows "The message is longer than 4000
 /// characters" and Send sends nothing; at the cap the line goes and Send sends.

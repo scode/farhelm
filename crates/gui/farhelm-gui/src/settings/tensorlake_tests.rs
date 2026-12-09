@@ -179,17 +179,17 @@ fn the_warning_heads_the_section_and_a_failed_read_locks_it_until_a_retry(cx: &m
 
 // ---- The two key forms ---------------------------------------------------------------------------------------------
 
-/// SPEC.md: Credentials "includes the same Tensorlake API key form as Tensorlake ... labelled **Tensorlake API key**
-/// there and **API key** in Tensorlake", "in Tensorlake the key form shows its own warning", and "A save or clear in
-/// either updates both forms' saved-key metadata immediately; each keeps its own unsaved replacement draft." One shared
-/// account per opening is what keeps the forms from disagreeing about whether a key is saved, and separate drafts keep
-/// a key typed in one from being sent by the other. This is the Tensorlake half of the old "the two Tensorlake key
-/// forms share acknowledged metadata and separate drafts". Specified: Tensorlake's form is labelled "API key", draws
-/// one "Not encrypted on disk" warning and points to Credentials; showing Credentials afterwards reads only the
-/// catalog, not the account again; a key saved in Credentials makes Tensorlake's form know a key is saved (its Test,
-/// unavailable before, becomes available), while the key typed into Tensorlake's form beforehand is still there,
-/// unsent. Discarding that draft must preserve the saved key and the other form's draft. A subsequent Save still
-/// sends only the value typed on its own page.
+/// R-YX7JW, R-Y6DQK and R-1TKV9: Credentials "includes the same Tensorlake API key form as Tensorlake ... labelled
+/// **Tensorlake API key** there and **API key** in Tensorlake", "in Tensorlake the key form shows its own warning", and
+/// "A save or clear in either updates both forms' saved-key metadata immediately; each keeps its own unsaved
+/// replacement draft." One shared account per opening is what keeps the forms from disagreeing about whether a key is
+/// saved, and separate drafts keep a key typed in one from being sent by the other. This is the Tensorlake half of the
+/// old "the two Tensorlake key forms share acknowledged metadata and separate drafts". Specified: Tensorlake's form is
+/// labelled "API key", draws one "Not encrypted on disk" warning and points to Credentials; showing Credentials
+/// afterwards reads only the catalog, not the account again; a key saved in Credentials makes Tensorlake's form know a
+/// key is saved (its Test, unavailable before, becomes available), while the key typed into Tensorlake's form
+/// beforehand is still there, unsent. Discarding that draft must preserve the saved key and the other form's draft. A
+/// subsequent Save still sends only the value typed on its own page.
 #[gpui::test]
 fn a_save_in_either_key_form_shows_in_both_and_each_keeps_its_own_typed_key(
     cx: &mut TestAppContext,
@@ -290,7 +290,7 @@ fn closing_with_two_different_key_drafts_never_chooses_one(cx: &mut TestAppConte
     assert_closing_with_two_different_key_drafts(cx, false);
 }
 
-/// A close asked while the first key's page Save is out waits for it (SPEC.md, "Settings") instead of approving
+/// A close asked while the first key's page Save is out waits for it (R-NR1D5) instead of approving
 /// drafts over it. Its success empties the first field, so the question then names only the other draft, which the
 /// person sees and answers afresh; nothing replaces the saved key without that answer.
 #[gpui::test]
@@ -354,7 +354,7 @@ fn assert_closing_with_two_different_key_drafts(cx: &mut TestAppContext, saving_
 
 // ---- Closing while work is out -------------------------------------------------------------------------------------
 
-/// SPEC.md, "Settings": a close waits for the helm's answer. The create-without-asking switch saves at once from the
+/// R-NR1D5: a close waits for the helm's answer. The create-without-asking switch saves at once from the
 /// Tensorlake section's own view, and the key form's Test holds the form even with no draft, so neither gives the
 /// close question anything to name; a close that went on would drop their outcome unseen. Specified: with no key saved,
 /// turning the switch on and pressing Escape keeps Settings open with nothing asked, and the answer closes it; in a new
@@ -407,9 +407,9 @@ fn a_close_waits_for_the_switch_and_a_test_on_a_clean_key_form(cx: &mut TestAppC
 
 // ---- Creating sandboxes --------------------------------------------------------------------------------------------
 
-/// The switch authorizes creating billed sandboxes without a question, so SPEC.md has it save "only when the helm
-/// acknowledges it and show only the stored choice": a switch that showed the clicked value while its save was out, or
-/// after a refusal, would claim an authorization the helm never stored. Its save must name only its own field, or it
+/// The switch authorizes creating billed sandboxes without a question, so R-TCJM8 has it save "only on helm
+/// acknowledgement" and show "only the stored choice": a switch that showed the clicked value while its save was out,
+/// or after a refusal, would claim an authorization the helm never stored. Its save must name only its own field, or it
 /// could undo a key saved in another form. Specified: with the account answered off, the switch is available and off,
 /// and the Usage Credits note is painted; turning it on sends `PUT /api/tensorlake` with only `create_without_asking:
 /// true`, under the preference row's key, and while that is out the switch still shows off, and a second press sends
@@ -497,16 +497,16 @@ fn a_done_save_whose_answer_does_not_decode_reads_the_account_again(cx: &mut Tes
 
 // ---- The SSH key group ---------------------------------------------------------------------------------------------
 
-/// SPEC.md: "Until Farhelm's own Tensorlake SSH key ... exists, the section offers **Create SSH key**; opening Settings
-/// never creates it. Once it exists, the section shows the one-time command ... with a **Copy** button." The key is a
-/// credential the helm keeps unencrypted, so only the user's press may make it, and the command is the user's one way
-/// to register it, so what Copy puts on the clipboard must be exactly the helm's command. Specified: with no key,
-/// showing the section sends only the account read and the group says the helm has no key yet, with Create SSH key;
-/// its press sends `POST /api/tensorlake/ssh-key` with no body; the done answer, the settings with a ready key, takes
-/// Create SSH key away, shows the registration command and moves focus to Copy, so a second Space copies and leaves
-/// the create-without-asking switch off (the control the focus coordinator's recovery would otherwise pick); Copy puts
-/// the command on the clipboard byte for byte and shows "Command copied" for exactly 1.5 seconds; and a copy while
-/// it shows restarts the 1.5 seconds.
+/// R-KXZ37 and R-DG6BQ: "Until Farhelm's Tensorlake SSH key exists, the section offers **Create SSH key**; opening
+/// Settings never creates it", and "Once the key exists, the section shows its one-time `tl sbx ssh keys add` command
+/// with **Copy**". The key is a credential the helm keeps unencrypted, so only the user's press may make it, and the
+/// command is the user's one way to register it, so what Copy puts on the clipboard must be exactly the helm's command.
+/// Specified: with no key, showing the section sends only the account read and the group says the helm has no key yet,
+/// with Create SSH key; its press sends `POST /api/tensorlake/ssh-key` with no body; the done answer, the settings with
+/// a ready key, takes Create SSH key away, shows the registration command and moves focus to Copy, so a second Space
+/// copies and leaves the create-without-asking switch off (the control the focus coordinator's recovery would otherwise
+/// pick); Copy puts the command on the clipboard byte for byte and shows "Command copied" for exactly 1.5 seconds; and
+/// a copy while it shows restarts the 1.5 seconds.
 #[gpui::test]
 fn create_ssh_key_shows_the_registration_command_and_copy_copies_it(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
@@ -621,7 +621,7 @@ fn one_account_read(helm: &mut FakeHelm) -> FakeCommand {
     reads.into_iter().next().unwrap()
 }
 
-/// SPEC.md, "Settings": the helm is a presumed low-latency remote, so a refused Create SSH key is not polled for; the
+/// R-V4FJX: the helm is a presumed low-latency remote, so a refused Create SSH key is not polled for; the
 /// helm's own words tell the user to select Create SSH key again, which waits for the running generation and answers
 /// its key. The account is still read once, in case the key is already there. Specified: a 504 shows the helm's words
 /// verbatim and reads the account once, with no try-again line until that read answers; answered with no key yet, the
@@ -741,10 +741,10 @@ fn a_failed_read_after_a_refused_create_says_nothing_about_the_key(cx: &mut Test
     assert!(!drawn(cx, "tensorlake-ssh-key-try-again"));
 }
 
-/// A key folder the helm cannot read is a state of the settings, not a failed read (SPEC_impl.md, "Tensorlake
-/// account"), and Create SSH key must not be offered over it: the helm never replaces a key the user may have
-/// registered. Specified: with the key unavailable, the group says Farhelm has no usable SSH key for Tensorlake with
-/// the helm's reason, and draws neither Create SSH key nor a command.
+/// A key folder the helm cannot read is a state of the settings, not a failed read (R-6NSQC), and Create SSH key must
+/// not be offered over it: the helm never replaces a key the user may have registered. Specified: with the key
+/// unavailable, the group says Farhelm has no usable SSH key for Tensorlake with the helm's reason, and draws neither
+/// Create SSH key nor a command.
 #[gpui::test]
 fn an_unavailable_key_shows_the_helms_reason_and_offers_nothing(cx: &mut TestAppContext) {
     let (mut helm, cx, _gear) = open_rail(cx, &Preferences::default());
@@ -803,7 +803,7 @@ fn a_key_found_by_the_read_after_a_refusal_moves_focus_to_copy(cx: &mut TestAppC
     );
 }
 
-/// A result must not move focus once the user has moved on since the action (SPEC.md, "Who may move focus"): a user
+/// A result must not move focus once the user has moved on since the action (R-V4P1S): a user
 /// who tabbed away while the key was being made is working elsewhere. Specified: Create SSH key pressed, then Tab
 /// before the done answer, leaves focus where Tab put it when the answer shows the command.
 #[gpui::test]

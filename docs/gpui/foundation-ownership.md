@@ -6,11 +6,11 @@ commit `b97cd023`. The table, the tiers and the extension point rules still say 
 the code cites them. The lint exceptions column still mirrors `scripts/check-gui-lints.py`'s own list of owners
 (`EXCEPTION_OWNERS`), which is what that script enforces; editing the column alone changes nothing it checks.
 
-Each app-wide concern of the GPUI app has one owner (SPEC_impl.md, "GUI architecture"). This table says which paths each
-owner holds and how an area may change them. The lint exceptions column counts the `#[allow]`s that let an owner make
-the one call `crates/gui/clippy.toml` bans everywhere else; `scripts/check-gui-lints.py` fails on such an `#[allow]` on
-any other item (a new one is added to its list along with this column), and on a crate-wide switch, which no crate
-holds: a ban allowed in a GUI crate's `[lints]` table, or a second clippy configuration under `crates/gui/`.
+Each app-wide concern of the GPUI app has one owner (R-F8C4B). This table says which paths each owner holds and how an
+area may change them. The lint exceptions column counts the `#[allow]`s that let an owner make the one call
+`crates/gui/clippy.toml` bans everywhere else; `scripts/check-gui-lints.py` fails on such an `#[allow]` on any other
+item (a new one is added to its list along with this column), and on a crate-wide switch, which no crate holds: a ban
+allowed in a GUI crate's `[lints]` table, or a second clippy configuration under `crates/gui/`.
 
 Owned paths come in two tiers, and which tier a path is in decides what an area does before touching it:
 
@@ -185,7 +185,7 @@ Extension points: reported, the whole directory. An area may add, without a requ
   wires its help through `with_hover_help` and tracks its focus through `focus::track` (a control over a GPUI Kit input,
   which tracks its own focus, records its position with `focus::record_position` instead);
 - or an `OptionRow` list driven by the field that owns it, built in the area's own code (the layer's first exception, in
-  SPEC_impl "The component layer and theme"; `option_row.rs` says where it may be drawn);
+  R-1A6DV; `option_row.rs` says where it may be drawn);
 - or the layer's second exception, decided by the migration's orchestrator on 2026-11-14: a pointer control whose action
   its owner offers by keyboard may take no focus, as a `MarkToggle` (its row's menu item offers the action) and the
   terminal's `Scrollbar` (its terminal offers Shift+PageUp and Shift+PageDown) do. Desktop's Linux title bar buttons
@@ -205,8 +205,7 @@ Extension points: reported, the whole directory. An area may add, without a requ
   and Page Up, Page Down, Home and End scroll it from a control inside it (`scroll_from_controls`), as the old Trash
   dialog's global confirmation was scrolled around its focused answer. A dialog's body takes those keys the same way by
   default, and so does an anchored question's capped host-value line from its answers (the prompt's
-  `scroll_from_controls` on the question's card); SPEC_impl "The component layer and theme" has the rule and its
-  exceptions;
+  `scroll_from_controls` on the question's card); R-4QMTF has the rule and its exceptions;
 - or Page Up, Page Down, Home and End for its own region that scrolls around controls, through `scroll_from_controls` on
   the scrolling element and its scroll handle. Taking keys from a control inside a region any other way (a listener of
   its own, other keys, going on to the region outside) is a request.
@@ -240,11 +239,11 @@ area's own code, and `components/transition.rs` (tested in `components/tests/tra
 transitions, is a rule too: a change to it, a new transition included, is a request.
 
 Lint exceptions: 2: GPUI's `with_animation` in `components::transition::one_shot`, the one-shot transitions the ticker's
-ten ticks a second cannot draw (SPEC_impl.md, "Animation time: the ticker"; the migration's orchestrator approved this
-owner on 2026-11-14); and GPUI's `Window::last_input_was_keyboard` in the test helper
-`components::tests::list_row::gpui_keyboard_flag`, for one test's premise that a pointer move cleared GPUI's flag while
-the focus coordinator's own flag (`focus::last_input_was_keyboard`) kept the ring; no app code reads GPUI's flag (the
-migration's orchestrator decided the ban and this exception on 2026-11-17).
+ten ticks a second cannot draw (R-3Z621, R-YHQG8; the migration's orchestrator approved this owner on 2026-11-14); and
+GPUI's `Window::last_input_was_keyboard` in the test helper `components::tests::list_row::gpui_keyboard_flag`, for one
+test's premise that a pointer move cleared GPUI's flag while the focus coordinator's own flag
+(`focus::last_input_was_keyboard`) kept the ring; no app code reads GPUI's flag (the migration's orchestrator decided
+the ban and this exception on 2026-11-17).
 
 ### Focus coordinator
 
@@ -307,13 +306,13 @@ Extension points: none. A new question is a `Question` built by the feature, not
 - the YOLO confirmation's loud look (`Question::loud`) and its outlined permanent answer (`Tier::DangerOutline`);
 - for a centered question, a body the feature draws, built once from the frozen value as the question is asked or
   reworded (`Question::body`), and the host dialogs' header tile, footer note and width (`Question::tile`,
-  `Question::note`, `Question::width`) where SPEC.md asks for them, and a keyboard scroll stop for text that can outgrow
-  the dialog (`Question::scroll_stop`).
+  `Question::note`, `Question::width`) where the product spec asks for them, and a keyboard scroll stop for text that
+  can outgrow the dialog (`Question::scroll_stop`).
 
 It is asked centered with `prompt::ask`, beside its control with `prompt::ask_anchored`, or inside the owner's own
 surface with `prompt::ask_inline` or `prompt::ask_inline_fallible` (the owner draws the `prompt::Inline` it returns). A
-centered question that SPEC.md rewords while it is open is asked with `prompt::ask_rewordable`, whose `prompt::Open` the
-feature keeps and rewords in place (`Open::reword`).
+centered question that the product spec rewords while it is open is asked with `prompt::ask_rewordable`, whose
+`prompt::Open` the feature keeps and rewords in place (`Open::reword`).
 
 Lint exceptions: 1: GPUI's next-frame callback (`Window::on_next_frame`) in `prompt::when_shown`, which tells a reworded
 question when a frame showing its new words goes on screen, so that an answer given before then (a key GPUI handles with
@@ -330,12 +329,12 @@ Extension points: reported:
 - declaring a new action and its key binding in `CONTEXT`;
 - a row in `TERMINAL_KEYS` for a chord that a binding takes where a terminal has focus (an app shortcut that works from
   a terminal, or a key the terminal or its program keeps);
-- a row in `PHYSICAL_KEYS` for a shortcut SPEC.md matches by key position;
+- a row in `PHYSICAL_KEYS` for a shortcut the product spec matches by key position;
 - a terminal command's action as the `bind` of its `KeyOwner::Terminal` row in `TERMINAL_KEYS`;
-- an action in `ONCE_PER_PRESS` for a shortcut SPEC.md says ignores repeat;
-- a chord in `TEXT_FIELD_KEYS` for an app shortcut SPEC.md says a text field keeps;
-- arming the key capture slot (`arm_key_capture`, disarmed with `disarm_key_capture`) for a mode SPEC.md says takes
-  every key without taking focus;
+- an action in `ONCE_PER_PRESS` for a shortcut the product spec says ignores repeat;
+- a chord in `TEXT_FIELD_KEYS` for an app shortcut the product spec says a text field keeps;
+- arming the key capture slot (`arm_key_capture`, disarmed with `disarm_key_capture`) for a mode the product spec says
+  takes every key without taking focus;
 - the tests of a new binding in `actions_tests.rs`.
 
 The tables are rules: the review gate checks that a new row has the reason its table names, and a change to how a table
@@ -522,8 +521,7 @@ Lint exceptions: none.
 
 Extension points: none.
 
-Lint exceptions: the crate itself: the GUI's one async runtime, outside `crates/gui/` (SPEC_impl.md, "Where the GUI
-meets the helm").
+Lint exceptions: the crate itself: the GUI's one async runtime, outside `crates/gui/` (R-APDH7, R-MMSW3).
 
 ### Test-automation bridge
 

@@ -1425,9 +1425,9 @@ pub(super) fn inline_prompt(state: &SceneState, _: &mut Window, cx: &mut App) ->
         .into_any_element()
 }
 
-/// SPEC.md's YOLO confirmation as the old launcher drew it (reference `launcher-yolo-confirmation`): the loud block,
-/// its heading, what YOLO means for the host, why this launch is one and that nothing started, then Cancel, the guarded
-/// option, the outlined permanent answer and the filled one-time answer, focus on Cancel.
+/// R-1QBY8's and R-V6G9Y's YOLO confirmation as the old launcher drew it (reference `launcher-yolo-confirmation`): the
+/// loud block, its heading, what YOLO means for the host, why this launch is one and that nothing started, then Cancel,
+/// the guarded option, the outlined permanent answer and the filled one-time answer, focus on Cancel.
 pub(super) fn inline_prompt_setup(state: &SceneState, window: &mut Window, cx: &mut App) {
     let mark = Mark::take(cx);
     let host = HostText::from_host("Local (this machine)");

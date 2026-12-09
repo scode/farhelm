@@ -1835,7 +1835,7 @@ fn proxy_file(values: &BTreeMap<String, String>) -> String {
 /// every proxy value the script was given masked.
 ///
 /// A build step's error output is the only place it says why it stopped (the
-/// base's missing requirement, which SPEC.md says the build names, or apt's
+/// base's missing requirement, which R-XSY62 says the build names, or apt's
 /// last lines), so it is shown. But the script ran with the container host's
 /// proxies exported, and a tool can print them (curl and apt both do in some
 /// failures), and a proxy URL may carry a user name and password. So each

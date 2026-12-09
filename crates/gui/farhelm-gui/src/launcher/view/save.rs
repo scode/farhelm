@@ -1,4 +1,4 @@
-//! The launcher's side of Save as template (SPEC.md, "Launch templates"): the footer's button, opening the inline panel
+//! The launcher's side of Save as template (`CONTRACT/templates.md`): the footer's button, opening the inline panel
 //! on what the draft holds, closing it, and what a save does to the launcher. The panel itself, and what it saves, are
 //! the templates area's (`crate::templates::save_panel`, `crate::templates::save`).
 //!
@@ -31,10 +31,10 @@ impl Launcher {
             .is_some_and(|panel| panel.read(cx).saving())
     }
 
-    /// Save as template: open the inline panel on what the draft holds now, with focus in its name field (SPEC.md,
-    /// "Launch templates"). Not while the panel is open or the YOLO question's host write is out. A draft whose Agent tab
-    /// holds a retired container choice or a wrapper prefix that does not parse cannot be saved as it stands, and the
-    /// launcher says why on a plain line instead, as the old one did.
+    /// Save as template: open the inline panel on what the draft holds now, with focus in its name field (R-MRGZF). Not
+    /// while the panel is open or the YOLO question's host write is out. A draft whose Agent tab holds a retired
+    /// container choice or a wrapper prefix that does not parse cannot be saved as it stands, and the launcher says why
+    /// on a plain line instead, as the old one did.
     fn open_save_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.save_panel.is_some() || self.yolo_in_flight(cx) {
             return;
@@ -81,7 +81,7 @@ impl Launcher {
         let name = panel.read(cx).name_focus(cx);
         self.save_panel = Some(panel);
         // Template presses still waiting for the catalog read would edit the draft under the panel once it answers;
-        // while the panel is open a press changes nothing (SPEC.md, "Quick launch"), so they are dropped, as a press
+        // while the panel is open a press changes nothing (R-Y78T9), so they are dropped, as a press
         // of Launch drops them.
         self.waiting_batches.clear();
         self.save_refusal = None;
@@ -104,11 +104,12 @@ impl Launcher {
     }
 
     /// The panel saved the template `name`: the launcher closes, its draft discarded with any edit made while the save
-    /// was out, and Templates opens with the new template in its editor (SPEC.md: "Successful saving closes the launcher
-    /// and opens the new template in the Templates editor"), unless the user moved on while it was saved (`moved_on`).
-    /// Then the completion opens no dialog (SPEC.md, "Who may move focus": "Once the user has moved on, the result moves
-    /// no focus, opens no dialog"); closing the launcher, its own subject, is the one thing it still does, and the
-    /// template shows in the Templates list. The old launcher opened Templates either way (recorded in the parity file).
+    /// was out, and Templates opens with the new template in its editor (R-THAAP: "Successful saving closes the
+    /// launcher and opens the new template in the Templates editor"), unless the user moved on while it was saved
+    /// (`moved_on`). Then the completion opens no dialog (R-V4P1S: "Once the user has moved on, a later result moves no
+    /// focus, opens no dialog"); closing the launcher, its own subject, is the one thing it still does, and the
+    /// template shows in the Templates list. The old launcher opened Templates either way (recorded in the parity
+    /// file).
     fn template_saved(
         &mut self,
         name: &str,
@@ -153,13 +154,13 @@ impl Launcher {
         })
     }
 
-    /// The footer's Save as template button, after Reset choices and before the main action (SPEC.md: "Cancel comes
-    /// first in the action row, then Reset choices where offered, Save as template where offered, and the main action
-    /// last"). Replace with does not offer it, and neither does a launch on a host a disposable environment owns, as the
-    /// old footer left it out there: that host's identity names the environment, not a place a template can send a later
-    /// launch. Nor does a new environment: Save as template from an environment launch is deferred (SPEC.md, "Sandbox
-    /// sessions"). Busy while its panel is open, as the old button was disabled then, and while the YOLO question's host
-    /// write is out (`holding`).
+    /// The footer's Save as template button, after Reset choices and before the main action (R-A646P: "Cancel comes
+    /// first, then quiet Reset choices and Save as template where offered", and the main action last). Replace with
+    /// does not offer it, and neither does a launch on a host a disposable environment owns, as the old footer left it
+    /// out there: that host's identity names the environment, not a place a template can send a later launch. Nor does
+    /// a new environment: Save as template from an environment launch is deferred (R-KCWCF). Busy
+    /// while its panel is open, as the old button was disabled then, and while the YOLO question's host write is out
+    /// (`holding`).
     pub(super) fn save_template_button(
         &self,
         holding: bool,

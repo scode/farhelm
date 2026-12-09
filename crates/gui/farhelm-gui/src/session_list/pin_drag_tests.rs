@@ -140,14 +140,14 @@ fn three_pins() -> Vec<farhelm_proto::ui_channel::CollectionState> {
 
 // ---- The grip ------------------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Session list": "Hovering or focusing an eligible row reveals a grip on its left edge", and "A newly pinned row
-/// waiting for the order hold to end has neither a grip nor Move actions"; the old grip was a button named "Drag pinned
+/// R-1VJTC: "Hovering or focusing an eligible row reveals a grip on its left edge", and R-GDDGH: "A newly pinned row
+/// waiting for the order hold to end has no grip or Move actions"; the old grip was a button named "Drag pinned
 /// session" over the row's leading gutter, on movable pins only, shown on hover. Its help is checked beside the sidebar
 /// with the other row controls' (`summary_tests.rs`, `row_controls_show_help_beside_the_sidebar_with_a_ring`).
 /// Specified: with a and b pinned and u unpinned, a's and b's grips are drawn, named "Drag pinned session", at the top
-/// left of their rows, 12 by 28 pixels, hidden until the pointer is over the row. The unpinned grip offers a group move.
-/// A pin made by the helm
-/// while the pointer is over the rows (held third) has no grip until the pointer leaves, when it leads and has one.
+/// left of their rows, 12 by 28 pixels, hidden until the pointer is over the row. The unpinned grip offers a group
+/// move. A pin made by the helm while the pointer is over the rows (held third) has no grip until the pointer leaves,
+/// when it leads and has one.
 #[gpui::test]
 fn movable_pins_have_a_named_grip_revealed_by_the_pointer(cx: &mut TestAppContext) {
     let rows = [
@@ -208,18 +208,17 @@ fn movable_pins_have_a_named_grip_revealed_by_the_pointer(cx: &mut TestAppContex
 
 // ---- A drop --------------------------------------------------------------------------------------------------------
 
-/// SPEC.md: "Dragging that grip within the pinned group shows the row lifted and a drop line; release moves it relative
-/// to the pin at that line", and a manual move "takes effect without waiting for the hold to end". The old
-/// `pins.spec.ts` case "drag pins within their group and cancel interrupted moves", its successful drop: the paint must
-/// not reorder the rows, and the release sends one relative move; the press focused the grip, and the old grip, disabled
-/// while its move was in flight, lost focus to the page. Specified: with a, b, c pinned and u, v unpinned, and focus
-/// where the window put it, a press on c's grip gives the grip focus, and it and a 2-pixel move lift nothing; a move to
-/// 3 pixels inside a's top lifts c and draws the drop line inside a's top edge, 2 pixels high, with the rows still a, b,
-/// c, u, v and nothing sent; the release sends exactly `{"neighbor": "a", "placement": "before"}` to c's pin-order route
-/// and nothing else, takes the lift and the line away, draws no grip on c while the move is in flight, and focus goes
-/// back where it rested before the press; the
-/// helm's new positions then show as c, a, b with the pointer still over the rows, while u and v keep their held slots
-/// against a push that serves v first, until the pointer leaves.
+/// R-1VJTC, R-RGZZS: dragging the grip lifts the row, and it lands before or after the pin at the drop line; and
+/// R-AFZW1: a manual reorder shows at once, within the held slots. The old `pins.spec.ts` case "drag pins within their
+/// group and cancel interrupted moves", its successful drop: the paint must not reorder the rows, and the release sends
+/// one relative move; the press focused the grip, and the old grip, disabled while its move was in flight, lost focus
+/// to the page. Specified: with a, b, c pinned and u, v unpinned, and focus where the window put it, a press on c's
+/// grip gives the grip focus, and it and a 2-pixel move lift nothing; a move to 3 pixels inside a's top lifts c and
+/// draws the drop line inside a's top edge, 2 pixels high, with the rows still a, b, c, u, v and nothing sent; the
+/// release sends exactly `{"neighbor": "a", "placement": "before"}` to c's pin-order route and nothing else, takes the
+/// lift and the line away, draws no grip on c while the move is in flight, and focus goes back where it rested before
+/// the press; the helm's new positions then show as c, a, b with the pointer still over the rows, while u and v keep
+/// their held slots against a push that serves v first, until the pointer leaves.
 #[gpui::test]
 fn a_drop_on_the_drop_line_sends_one_move_that_the_hold_shows_at_once(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, three_pins());
@@ -760,8 +759,8 @@ fn a_drop_below_the_last_pins_middle_goes_after_it(cx: &mut TestAppContext) {
 
 // ---- Cancelling ----------------------------------------------------------------------------------------------------
 
-/// SPEC.md: "Escape, interrupted pointer capture or releasing outside the pinned group cancels", and "Dragging never
-/// ... crosses the separator". The old `pins.spec.ts` case's cancellations, each begun with a real drop line so that a
+/// R-7PYY6: "Escape, interrupted pointer capture, or release outside a valid drop area cancels a drag", and dragging
+/// never crosses the separator. The old `pins.spec.ts` case's cancellations, each begun with a real drop line so that a
 /// drag that never armed could not pass. Specified, for each of Escape, a move with the button no longer held (a
 /// release the window never saw), a move 20 pixels past the rows' right edge, and a move onto the unpinned u below the
 /// separator: c's grip pressed and dragged to 3 pixels inside a's top draws the line on a, with focus on the grip;
@@ -895,8 +894,8 @@ fn a_failed_listing_ends_a_drag_and_the_recovered_list_drags_again(cx: &mut Test
     assert_eq!(sent(&mut fake), [move_put("b", "a", "before")]);
 }
 
-/// SPEC.md: "Escape, interrupted pointer capture or releasing outside the pinned group cancels". A window that stops
-/// being active mid-drag (another app took the pointer) may never report the release, so the drag ends at once.
+/// R-7PYY6: "Escape, interrupted pointer capture, or release outside a valid drop area cancels a drag". A window that
+/// stops being active mid-drag (another app took the pointer) may never report the release, so the drag ends at once.
 /// Specified: in an active window, with c's grip dragged to a's top (the line on a), the window going inactive takes
 /// the lift and the line away; the release that follows sends nothing.
 #[gpui::test]
@@ -921,10 +920,10 @@ fn the_window_going_inactive_ends_a_drag(cx: &mut TestAppContext) {
 
 /// The drag stops every move it captures before the rows' own listeners see it, so it must tell the order hold about
 /// each one itself (`pin_drag_moved`); otherwise 5 seconds after the press the hold would let go mid-drag and rows could
-/// move under the pointer and the drop line. SPEC.md: "pointer movement over the list starts the 5 seconds of
-/// stillness over". Specified: with c's grip dragged to a's top and the helm then serving v before u, the rows stay a,
-/// b, c, u, v 4 seconds on; after a move 1 pixel down and 4 seconds more (8 since the press, 4 since the move) they
-/// still do; the release sends c's move before a.
+/// move under the pointer and the drop line. R-4WMYZ: any pointer movement over the list restarts the 5 seconds of
+/// stillness. Specified: with c's grip dragged to a's top and the helm then serving v before u, the rows stay a, b, c,
+/// u, v 4 seconds on; after a move 1 pixel down and 4 seconds more (8 since the press, 4 since the move) they still do;
+/// the release sends c's move before a.
 #[gpui::test]
 fn a_drag_longer_than_the_stillness_keeps_the_order_hold(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, three_pins());
@@ -959,11 +958,10 @@ fn a_drag_longer_than_the_stillness_keeps_the_order_hold(cx: &mut TestAppContext
 }
 
 /// The old grip took focus on its press, so the app's shortcuts still acted during a drag; the drag must not take the
-/// keys. With a dialog open, Escape is the layer manager's: it closes the topmost layer (SPEC_impl.md, "Overlays: the
-/// layer manager"), where the old document-level listener ended the drag and left the dialog open. Specified: with c's
-/// grip dragged to a's top (the line on a), the Rename shortcut opens the Rename editor for the open session while c
-/// stays lifted; Escape then closes the editor, and the drag goes on with its line on a; a release beside the rows
-/// sends nothing.
+/// keys. With a dialog open, Escape is the layer manager's: it closes the topmost layer (R-X7RG1), where the old
+/// document-level listener ended the drag and left the dialog open. Specified: with c's grip dragged to a's top (the
+/// line on a), the Rename shortcut opens the Rename editor for the open session while c stays lifted; Escape then
+/// closes the editor, and the drag goes on with its line on a; a release beside the rows sends nothing.
 #[gpui::test]
 fn the_apps_shortcuts_still_act_during_a_drag(cx: &mut TestAppContext) {
     let (mut fake, cx) = open_main(cx, three_pins());
@@ -990,7 +988,7 @@ fn the_apps_shortcuts_still_act_during_a_drag(cx: &mut TestAppContext) {
     assert!(sent(&mut fake).is_empty());
 }
 
-/// SPEC.md: "Escape ... cancels", whatever holds focus, as the old document-level listener had it. A press on the grip
+/// R-7PYY6: "Escape ... cancels", whatever holds focus, as the old document-level listener had it. A press on the grip
 /// with a row's menu open cannot give the grip focus (the coordinator refuses a move out of an open layer, and the
 /// closing menu sends focus back to its button), so Escape must reach the drag from there too. Specified: with a's menu
 /// open from a click, a press on c's grip closes the menu, leaves focus on a's menu button and starts a drag; dragged to
@@ -1089,11 +1087,11 @@ fn the_escape_that_ends_a_drag_goes_no_further(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md, "Retired containerized sessions": such a session supports Delete only, and the old app disabled a retired
-/// row's grip; the row stayed a drop target, and the helm takes it as a neighbor, as another pin's Move up and Move down
-/// do. Specified: with a pinned and r, a retired containerized session, pinned below it, and b pinned below r, a's and
-/// b's grips are drawn and r has none; b's grip dragged to 3 pixels inside r's top draws the line before r, and the
-/// release sends `{"neighbor": "r", "placement": "before"}` to b's pin-order route.
+/// R-6BR2C: such a session supports Delete only, and the old app disabled a retired row's grip; the row stayed a drop
+/// target, and the helm takes it as a neighbor, as another pin's Move up and Move down do. Specified: with a pinned and
+/// r, a retired containerized session, pinned below it, and b pinned below r, a's and b's grips are drawn and r has
+/// none; b's grip dragged to 3 pixels inside r's top draws the line before r, and the release sends `{"neighbor": "r",
+/// "placement": "before"}` to b's pin-order route.
 #[gpui::test]
 fn a_retired_pin_has_no_grip_but_is_a_drop_target(cx: &mut TestAppContext) {
     let rows = [

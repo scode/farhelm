@@ -1,7 +1,7 @@
 //! The launcher's YOLO question: the inline confirmation it shows when the helm refuses a launch because the host asks
 //! before YOLO launches (the refusal's `HelmMarker::YoloConfirmation`).
 //!
-//! SPEC.md, "Creation", the YOLO paragraph, and "Keyboard focus". Ported from the old app's `yolo_confirm.rs` at
+//! R-1QBY8 and R-V6G9Y, and `CONTRACT/keyboard-focus.md`. Ported from the old app's `yolo_confirm.rs` at
 //! reference commit `24bc0580`; the prompt foundation's inline question draws it (its golden `inline-prompt` pictures
 //! exactly this question). Here's the TLDR:
 //!

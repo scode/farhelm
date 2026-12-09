@@ -1,5 +1,5 @@
 //! Hovering a printed file path checks it on the session's host. Only a downloadable file gets a disclosure and a
-//! click action (SPEC.md, "Terminal experience"). The grid model only recognizes web destinations in OSC 8 links, so
+//! click action (R-F53V8). The grid model only recognizes web destinations in OSC 8 links, so
 //! a program's `file://` hyperlink never reaches this module.
 //!
 //! The grid model recognizes the links ([`farhelm_grid_model::TerminalLink::file_path`]); a link grants nothing. Only

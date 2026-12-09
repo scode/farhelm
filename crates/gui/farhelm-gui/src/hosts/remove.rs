@@ -1,9 +1,9 @@
 //! Removing an SSH host from the registry: the host menu's Remove, its confirmation, and the request.
 //!
-//! SPEC.md, "Topology": "Removing a host from the registry merely forgets it — the supervisor and its sessions are
-//! untouched and reappear on re-registration." Ported from the old app's `HostRemoveDialog` and `RemoveCopy`
-//! (`hosts/settings_dialog.rs`) and the Hosts panel's `on_remove_start` and `on_remove_confirm` (`hosts.rs`), at
-//! reference commit `24bc0580`. Here's the TLDR of its rules:
+//! R-NJ35R: "Removing a host from the registry merely forgets it, leaving its supervisor and sessions untouched", and
+//! "The supervisor and its sessions reappear on re-registration." Ported from the old app's `HostRemoveDialog` and
+//! `RemoveCopy` (`hosts/settings_dialog.rs`) and the Hosts panel's `on_remove_start` and `on_remove_confirm`
+//! (`hosts.rs`), at reference commit `24bc0580`. Here's the TLDR of its rules:
 //!
 //! - **Asked or not.** The menu's Remove ([`start`]) asks the confirmation unless "Remove hosts without asking" is on
 //!   ([`asks_first`]); then the removal goes out at once, as the old remembered answer did.
@@ -11,15 +11,15 @@
 //!   <name>", the host's phase and build, then a body drawn at the old dialog's sizes ([`RemoveBody`]: the destination
 //!   and the old explanation), and the footer note naming the gear as the way to undo the permanent answer. Three
 //!   answers in the old order: Cancel, "Remove, don't ask again" and Remove, where focus starts. When the host turned
-//!   busy between the menu and the question, Remove is unavailable and focus starts on Cancel (SPEC.md, "Opening and
-//!   closing"), and the permanent answer is left out, with the footer note that names it, since it would be a second
-//!   way to remove; the old dialog disabled both. Cancel returns focus to what held it when the question opened: the
+//!   busy between the menu and the question, Remove is unavailable and focus starts on Cancel (R-YNKQ8), and the
+//!   permanent answer is left out, with the footer note that names it, since it would be a second way to remove; the
+//!   old dialog disabled both. Cancel returns focus to what held it when the question opened: the
 //!   row's menu toggle, which the menu gave focus back to as it closed.
 //! - **The request** ([`submit`]) is `DELETE /api/hosts/{id}`, the operation store's work under the host's key. Remove
 //!   and the permanent answer keep the question up while it runs ([`prompt::ask_fallible`]), every answer drawn busy,
 //!   as the old dialog stayed up through its request. A success needs nothing here: the pushed host list drops the row
 //!   before the helm's reply arrives, the question closes with its subject, and focus recovers as from any control that
-//!   goes (SPEC.md, "Where focus rests"). A refusal stays inside the question: "Farhelm refused this action:" and the
+//!   goes (R-S0XCJ). A refusal stays inside the question: "Farhelm refused this action:" and the
 //!   helm's words under the body, in the prompt's amber, with focus moved to Cancel while it is still on the answer
 //!   pressed, as the old dialog's refusal did after every one (the parity file's deviation), and Remove pressed again
 //!   retries. The question shows it, so it is dropped from the store's record under the host's
@@ -58,10 +58,10 @@
 //! undone." (`crate::environment_ui::ProviderUi::delete_consequence`), and the answer "Delete sandbox". It always asks,
 //! whatever "Remove hosts without asking" says, and offers no permanent answer: that preference covers forgetting an
 //! entry, and deleting a machine takes its files and sessions with it. For the same reason its focus starts on Cancel,
-//! as SPEC.md, "Opening and closing", asks of a risky action that cannot be undone, where the old dialog started on its
-//! Delete. The same `DELETE /api/hosts/{id}` goes out, and the helm answers within its reply bound, so a deletion still
-//! running then is refused with "the removal carries on", shown in the question as any refusal is, while the pushed
-//! hosts list shows how it ends.
+//! as R-4PAGG asks of a risky action that cannot be undone, where the old dialog started on its Delete. The same
+//! `DELETE /api/hosts/{id}` goes out, and the helm answers within its reply bound, so a deletion still running then is
+//! refused with "the removal carries on", shown in the question as any refusal is, while the pushed hosts list shows
+//! how it ends.
 
 #[cfg(test)]
 mod tests;
@@ -175,8 +175,8 @@ impl Removal {
     /// The removal of `view` as the registry lists it now.
     fn of(view: &HostView) -> Removal {
         // The machine's own name for a machine Farhelm deletes (a recipe can name several), else the destination in
-        // full, since the title may shorten the name (SPEC.md: "A shortened heading retains the full destination in
-        // the body").
+        // full, since the title may shorten the name (R-E05H7: a shortened heading keeps the full destination in the
+        // body).
         let machine = view
             .environment
             .as_ref()
@@ -280,7 +280,7 @@ fn ask_shown(view: &HostView, mark: &Mark, window: &mut Window, cx: &mut App) ->
             HoverHelp::tooltip("Cancel: keep this host"),
             Tier::Neutral,
         ));
-    // SPEC.md, "Opening and closing": a risky action that cannot be undone starts on Cancel, so a stray Enter keeps the
+    // R-4PAGG: a risky action that cannot be undone starts on Cancel, so a stray Enter keeps the
     // machine. Whether the removal deletes one is the host kind's answer (`HostKind::provider`), and every provider's
     // deletion takes the machine's sessions and files with it. An SSH host's Remove only forgets the entry, which adding
     // it again undoes, so it keeps the start on the answer the user just asked for. The old dialog started on its
@@ -311,11 +311,11 @@ fn ask_shown(view: &HostView, mark: &Mark, window: &mut Window, cx: &mut App) ->
     }
     let question = question
         .tile(move |_, cx| host_mark(icon, color, px(TILE_MARK), theme::palette(cx)))
-        // SPEC.md, "Reaching everything by keyboard": the body (the destination or machine, what removing or deleting
+        // R-A06TZ: the body (the destination or machine, what removing or deleting
         // does, and a refusal's reason) is text only for every kind of host, so it always gets a stop of its own, which
         // keyboard users can scroll before they answer. The name is the old dialog's for that region.
         .scroll_stop("Host removal details")
-        // SPEC.md, "Opening and closing": the dialogs that share the host and Settings installer keep focus on the
+        // R-K8WN2: the dialogs that share the host and Settings installer keep focus on the
         // control in use when their empty space is clicked.
         .keeps_focus_on_empty_click();
     // The subject going is also how a successful removal closes the question: the helm's reply follows the pushed host
@@ -539,7 +539,7 @@ const BUSY_LEAD_IN: &str = "Not started: ";
 
 /// What the Hosts panel's line shows for removals: a Remove that was not started, and a refused permanent answer's
 /// words. Each carries the entity id of the operation store current when it was recorded and shows only while that is
-/// the current store: a reset drops everything that came from the helm (SPEC_impl.md, "One failure path: the reset"),
+/// the current store: a reset drops everything that came from the helm (R-XC6EG),
 /// and a new store has a new id. The panel redraws when it changes ([`observe_panel_lines`]).
 #[derive(Default)]
 struct PanelLines {

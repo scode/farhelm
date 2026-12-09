@@ -1,6 +1,5 @@
 //! `POST /api/feedback`: the helm sends the UI's feedback submission to the
-//! project's feedback endpoint (SPEC.md "Feedback", SPEC_impl.md "Feedback
-//! forwarding").
+//! project's feedback endpoint (R-YSHDZ, R-XB4S7).
 //!
 //! This is the helm's explicit feedback connection that carries user-written
 //! content, and it exists only for this route: nothing else calls
@@ -344,8 +343,8 @@ mod tests {
 
     /// The whole point of the route: the endpoint receives exactly the
     /// submission the dialog displayed, as JSON, and the UI hears success.
-    /// "Exactly" is what SPEC.md promises the user ("that display is the
-    /// whole submission"), so the received body is compared whole.
+    /// "Exactly" is what R-F22Q7 promises the user (the displayed fields are
+    /// the whole submission), so the received body is compared whole.
     #[farhelm_testtrace::test]
     async fn forwards_the_submission_unchanged_and_answers_204() {
         let endpoint = stand_in(Answer::Status(200)).await;

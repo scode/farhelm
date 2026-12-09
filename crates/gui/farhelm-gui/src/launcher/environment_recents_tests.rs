@@ -86,7 +86,7 @@ fn row_naming(cx: &mut VisualTestContext, words: &str) -> Option<&'static str> {
     .find(|id| name_of(cx, id).is_some_and(|name| name.contains(words)))
 }
 
-/// SPEC.md, "Creation": recent setups restore "recipe and place together", and the environments' history is the helm's
+/// R-RHA5A: recent setups carry "the recipe and place together", and the environments' history is the helm's
 /// own, kept after the disposable host is gone; the old strip stayed up with a recipe chosen and needed no host
 /// connected. Specified: a draft in a container of `web`, with host2 (connecting, so no host's history is read) behind
 /// it, shows the setup that made an `api` container as "~ · api container on host1 · Codex"; `recent:` in search offers
@@ -344,7 +344,7 @@ fn environment_setups_stay_apart_from_a_hosts_held_folder_default(cx: &mut TestA
     assert_eq!(draft(cx).target, Some(container("web")));
 }
 
-/// SPEC.md, "Sandbox sessions": "Restart, Restart with, Replace and Replace with stay in the existing sandbox"; the
+/// R-NNPK9: "Restart, Restart with, Replace and Replace with stay in the existing sandbox"; the
 /// launcher area decided on 2026-11-16 that Replace with shows a new environment's setup and refuses it rather than
 /// leaving it out. Replace with now holds the destination every setup sets, so the refusal gives that reason. In
 /// Replace with on host1, the `web` container setup has a descriptive name and explanatory help. The disabled row

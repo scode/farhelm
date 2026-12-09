@@ -102,11 +102,11 @@ fn the_diff_sends_added_and_replaced_entries_whole_and_names_removed_ones() {
     assert_eq!(third, None, "an identical read sends nothing");
 }
 
-/// A failed read is never evidence that anything was deleted (SPEC_impl.md,
-/// "What is pushed"). It changes only the availability; the entries, order
-/// and counts the GUI holds stay. When reads recover, the diff is taken
-/// against what the GUI still holds, so an entry that really did go during
-/// the outage is removed then, and only then.
+/// A failed read is never evidence that anything was deleted (R-YAEY1). It
+/// changes only the availability; the entries, order and counts the GUI holds
+/// stay. When reads recover, the diff is taken against what the GUI still
+/// holds, so an entry that really did go during the outage is removed then,
+/// and only then.
 #[farhelm_testtrace::test]
 fn a_failed_read_marks_the_collection_unavailable_without_removing_anything() {
     let (_, sent) = diff(
@@ -438,12 +438,12 @@ async fn next_while_save_is_held(
         .expect("the channel should still be open")
 }
 
-/// Serial admission is what makes the stream ordered (SPEC_impl.md, "The UI
-/// channel"). A save held mid-flight, followed at once by a read that depends
-/// on it, must not let the read run first: the read's reply shows the saved
-/// value, and replies come in command order. The heartbeat sent while the
-/// save is held is answered at once, so a slow command never makes a live
-/// channel look dead to the GUI's watchdog.
+/// Serial admission is what makes the stream ordered (R-17MA0). A save held
+/// mid-flight, followed at once by a read that depends on it, must not let the
+/// read run first: the read's reply shows the saved value, and replies come in
+/// command order. The heartbeat sent while the save is held is answered at
+/// once, so a slow command never makes a live channel look dead to the GUI's
+/// watchdog.
 #[farhelm_testtrace::test]
 async fn a_command_waits_for_the_one_before_it_while_heartbeats_are_answered() {
     let routes = Arc::new(TestRoutes::default());
@@ -602,7 +602,7 @@ async fn a_feed_bump_pushes_changes_while_a_command_is_held() {
     assert_eq!((reply.id, reply.status), (1, 204));
 }
 
-/// A GUI that sees "done" already shows the result (SPEC_impl.md): every
+/// A GUI that sees "done" already shows the result (R-6XCCZ): every
 /// change a command causes is pushed before that command's reply, without
 /// waiting for a feed bump.
 #[farhelm_testtrace::test]
@@ -921,7 +921,7 @@ async fn a_mixed_backlog_shares_the_cap_and_cancels_held_unordered_work_on_exit(
     );
 }
 
-/// Only the helm's word counts as a takeover (SPEC.md): a displaced channel
+/// Only the helm's word counts as a takeover (R-H8XBP): a displaced channel
 /// is sent `displaced`, and then the channel ends.
 #[farhelm_testtrace::test]
 async fn a_displaced_channel_says_so_and_ends() {
@@ -2588,10 +2588,9 @@ async fn await_seat(harness: &rest_harness::Harness, held: bool) {
     .unwrap_or_else(|_| panic!("the seat should become held={held}"));
 }
 
-/// Agent approvals ask the seat whether a window is open (SPEC.md, "One GUI
-/// at a time"): a connected UI counts; one that disconnected does not; and a
-/// takeover moves the seat to the new UI, whose old holder is told it was
-/// displaced.
+/// Agent approvals ask the seat whether a window is open (R-HCTK3): a
+/// connected UI counts; one that disconnected does not; and a takeover moves
+/// the seat to the new UI, whose old holder is told it was displaced.
 #[farhelm_testtrace::test]
 async fn approvals_follow_the_seat_through_connect_disconnect_and_takeover() {
     let mut harness = rest_harness::idle_helm().await;
@@ -2801,7 +2800,7 @@ async fn set_query(ws: &mut WsTestClient, id: u64, query: Value) -> CollectionCh
 
 /// The open session's pane, header and Rename read its row from the pushed
 /// session list, so the list must carry that session while a filter leaves it
-/// out (SPEC.md keeps the selection then), and carry it outside the list: out
+/// out (R-KFDYW keeps the selection then), and carry it outside the list: out
 /// of the order, marked in the metadata, and in none of the counts. Specifies
 /// it through every way the carried entry moves: the query selecting a
 /// filtered-out session; the filter matching it, which lists it once and
@@ -3169,7 +3168,7 @@ async fn store_list_sort(harness: &rest_harness::Harness, word: &str) {
 /// GUI-sent query could correct it, which made the list reorder visibly after
 /// each connect. With nothing stored, and with a stored word this build does
 /// not serve (a row can outlive the build that validated it), the channel
-/// opens in most recent activity order, the client default SPEC.md names, and
+/// opens in most recent activity order, the client default R-0D2WF names, and
 /// the list stays available rather than failing on the stored word.
 #[farhelm_testtrace::test]
 async fn a_channel_opens_in_the_stored_list_order_or_most_recent_activity() {
@@ -3213,7 +3212,7 @@ async fn a_channel_opens_in_the_stored_list_order_or_most_recent_activity() {
     );
 }
 
-/// SPEC.md ("Session list"): a change to the shared preferences, by an agent
+/// R-A39SS: a change to the shared preferences, by an agent
 /// or the command line included, reaches the open window as it happens, and
 /// the list order is one of them. The channel therefore follows the stored
 /// order whenever the GUI's current query names no sort; while it does, that

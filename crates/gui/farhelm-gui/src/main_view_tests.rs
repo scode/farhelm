@@ -53,9 +53,9 @@ fn stays_idle(main: &mut MainWindow, case: &str) {
 }
 
 /// Why this matters: the old app polled the helm in four loops (the listing, the host registry, the open session's
-/// detail and a stale session's host read), and the UI channel replaced them all with the helm's pushes (SPEC_impl.md,
-/// "The UI channel"). A view that took up re-reading on a timer would bring the polling back unseen, since it still
-/// draws correctly. This is the old feed spec's "a healthy feed performs no periodic reads" in its three windows.
+/// detail and a stale session's host read), and the UI channel replaced them all with the helm's pushes (R-59V36). A
+/// view that took up re-reading on a timer would bring the polling back unseen, since it still draws correctly. This
+/// is the old feed spec's "a healthy feed performs no periodic reads" in its three windows.
 ///
 /// Specified: once a window has settled and what it sent is answered, ten minutes pass and it sends the helm nothing,
 /// with no session open (an empty fleet, since a listed session is always opened at startup), with a session open on a

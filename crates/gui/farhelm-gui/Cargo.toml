@@ -54,8 +54,8 @@ url.workspace = true
 [dev-dependencies]
 # The fake helm and fake terminal streams GUI tests run against. Only here, so the app itself never compiles them.
 farhelm-helm-client = { workspace = true, features = ["test-support"] }
-# `leak-detection` is what makes GPUI's leak checks check anything: without it they are no-ops (SPEC_impl.md, "GPUI
-# cookbook: traps"). `test-support` brings the test contexts and the headless capture.
+# `leak-detection` is what makes GPUI's leak checks check anything: without it they are no-ops (R-T5EXY).
+# `test-support` brings the test contexts and the headless capture.
 gpui = { workspace = true, features = ["test-support", "leak-detection"] }
 gpui_platform = { workspace = true, features = ["test-support"] }
 # The real text system and headless renderer for layout-dependent tests and screenshot goldens: GPUI's test context
@@ -71,7 +71,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 gpui_apple = { package = "gpui-pre-apple", version = "=0.3.12", features = ["font-kit"] }
 
 # A panic inside an AppKit callback aborts the app, and nearly all GUI code runs inside one, so the GUI crates never
-# unwrap or expect outside tests (crates/gui/clippy.toml lets tests). SPEC_impl.md, "Startup and quit: the bootstrap".
+# unwrap or expect outside tests (crates/gui/clippy.toml lets tests). R-G645K.
 [lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"

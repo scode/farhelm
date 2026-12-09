@@ -53,7 +53,7 @@
 //!
 //! Robustness: readers run on arbitrary terminal bytes that survived a
 //! lossy UTF-8 decode, on a supervisor that is also serving live
-//! terminals. Wrong is cosmetic (SPEC.md, Status); panicking is not, so a
+//! terminals. Wrong is cosmetic (R-4MQ7F); panicking is not, so a
 //! reader never indexes or slices by byte offset.
 
 use super::{codex_working, is_codex_composer_padding};
@@ -1610,9 +1610,9 @@ mod tests {
     /// the option above it wraps onto a continuation row, and with no title
     /// to go on.
     ///
-    /// Why it matters: Codex is a first-class harness (SPEC.md "First-class
-    /// harnesses"), and the permission dialog's second option is long enough
-    /// to wrap in an 80-column pane. With the highlight on the last option,
+    /// Why it matters: Codex is a first-class harness (R-X67KB), and the
+    /// permission dialog's second option is long enough to wrap in an
+    /// 80-column pane. With the highlight on the last option,
     /// the row right above it is then that continuation, and a check of only
     /// that row read the dialog as an idle numbered draft. The title usually
     /// says "Action Required" too, but a reader must not depend on it: some

@@ -46,8 +46,7 @@
 # release build downloads it from its own release and checks its signature;
 # this build has no release, so the script builds the Linux `farhelm` from this
 # working copy and points the app at it with `FARHELM_HELM_PAYLOAD_DIR`. Files
-# there are trusted as the operator's and not verified (SPEC_impl.md, the
-# provisioning payload paragraphs under D2/D3).
+# there are trusted as the operator's and not verified (R-TNAMC).
 #
 # ## Requirements
 #

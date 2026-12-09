@@ -156,7 +156,7 @@ fn field_rows(cx: &mut VisualTestContext) -> Vec<String> {
 
 // ---- Opening ---------------------------------------------------------------------------------------------------------
 
-/// The old dialog opened with nothing in the editor and focus on "+ New template", and SPEC.md's editor is "the
+/// The old dialog opened with nothing in the editor and focus on "+ New template", and R-7TM3J's editor is "the
 /// selected template's editor": until a row is chosen there is nothing to edit. Specified: the pane says how to open
 /// one, and focus starts on "+ New template".
 #[gpui::test]
@@ -255,9 +255,9 @@ fn new_template_opens_an_empty_draft(cx: &mut TestAppContext) {
     assert!(field_rows(cx).is_empty(), "it sets nothing yet");
 }
 
-/// SPEC.md: "Existing kindless templates keep applying as stored; opening one infers its switch in an unsaved draft,
-/// and saving stores that switch." Specified: a kindless template opens with the inferred switch chosen, the hint
-/// saying so, and unsaved changes; its Save stores the switch.
+/// R-867CZ: "Existing kindless templates keep applying as stored; opening one infers its switch in the draft only,
+/// marked unsaved against its original baseline, and saving stores that switch." Specified: a kindless template opens
+/// with the inferred switch chosen, the hint saying so, and unsaved changes; its Save stores the switch.
 #[gpui::test]
 fn a_kindless_template_opens_with_its_inferred_switch_unsaved(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_header(cx, &templates(), None);
@@ -281,11 +281,10 @@ fn a_kindless_template_opens_with_its_inferred_switch_unsaved(cx: &mut TestAppCo
 
 // ---- Saving ----------------------------------------------------------------------------------------------------------
 
-/// The core of SPEC.md's Save: "Saving is explicit; Save is greyed out and does nothing while there are no unsaved
-/// changes, and keeps keyboard focus after saving", and SPEC_impl.md's "Writes are serialized". Specified: a clean
-/// Save sends nothing; after an edit (a model suggestion) Save writes the whole template once; while it is in flight a
-/// second press sends nothing and focus stays on Save; once the helm has stored it, the draft is clean and Save, still
-/// focused, is inert again.
+/// The core of R-1RSBF: "Template saving is explicit; Save is greyed and inert with no unsaved changes and keeps focus
+/// after saving", and R-MFVYP: editor "writes are serialized". Specified: a clean Save sends nothing; after an edit (a
+/// model suggestion) Save writes the whole template once; while it is in flight a second press sends nothing and focus
+/// stays on Save; once the helm has stored it, the draft is clean and Save, still focused, is inert again.
 #[gpui::test]
 fn save_writes_the_whole_template_once_and_keeps_focus(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_header(cx, &templates(), None);
@@ -336,9 +335,9 @@ fn save_writes_the_whole_template_once_and_keeps_focus(cx: &mut TestAppContext) 
     assert!(helm.commands().is_empty(), "Save is inert again");
 }
 
-/// SPEC.md, "One GUI at a time" (2026-10-22): "a GUI save that fails ... is reported to the user", and is never
-/// retried. The editor keeps the draft so the user can correct it. Specified: a refused save shows the helm's words in
-/// the status line, the draft stays unsaved, nothing is sent again, and the fields take edits again.
+/// R-ZMCGP and R-9VCZC: a save the helm refuses "is reported and the editor keeps the draft", so the user can correct
+/// it, and the GUI "never retries or replays a failed save on its own". Specified: a refused save shows the helm's
+/// words in the status line, the draft stays unsaved, nothing is sent again, and the fields take edits again.
 #[gpui::test]
 fn a_refused_save_is_reported_kept_and_never_retried(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_header(cx, &templates(), None);
@@ -462,7 +461,7 @@ fn a_new_name_is_refused_while_the_templates_are_unavailable(cx: &mut TestAppCon
 
 // ---- Fields ----------------------------------------------------------------------------------------------------------
 
-/// SPEC.md: "explicit add/remove actions". "+ Add field" lists only the fields the template's switch and agent type
+/// R-TPMHP: "explicit add and remove actions". "+ Add field" lists only the fields the template's switch and agent type
 /// offer and it does not set yet; choosing one adds its row in the editor's order; its ✕ removes it again. Escape with
 /// the menu open closes only the menu, focus going back to "+ Add field", as the old dialog's Escape did.
 #[gpui::test]
@@ -515,9 +514,9 @@ fn add_field_offers_unset_fields_and_escape_closes_only_its_menu(cx: &mut TestAp
     );
 }
 
-/// SPEC.md: "Incompatible fields stay visible and prevent saving until corrected or removed", and the switch "never
-/// clears fields" (the old control). Specified: switching an agent template to Command keeps its model and effort,
-/// each saying under it why it does not fit, and Save is refused with the first such field's reason.
+/// R-BKGDB: "Incompatible template fields stay visible and prevent saving until corrected or removed", and the switch
+/// "never clears fields" (the old control). Specified: switching an agent template to Command keeps its model and
+/// effort, each saying under it why it does not fit, and Save is refused with the first such field's reason.
 #[gpui::test]
 fn a_field_that_no_longer_fits_stays_and_refuses_saving(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_header(cx, &templates(), None);
@@ -672,7 +671,7 @@ fn a_literal_effort_can_be_saved_without_an_agent_or_cleared_on_a_built_in(
     );
 }
 
-/// A name holding invisible formatting is host text the editor cannot show raw (SPEC.md: "Invisible formatting is
+/// A name holding invisible formatting is host text the editor cannot show raw (R-FFS9P: "Invisible formatting is
 /// shown escaped and read-only, retaining its raw value through unrelated saves"). Specified: the field shows the
 /// escapes with the old hint, and an unrelated save writes under the raw name. Replacing the name is
 /// `replace_name_clears_the_name_and_focuses_it`'s.
@@ -717,11 +716,11 @@ fn replace_name_clears_the_name_and_focuses_it(cx: &mut TestAppContext) {
     assert_eq!(draft(cx).name, "plain");
 }
 
-/// The session name's kind and the destination's kind are choices beside their text (SPEC.md: "base name | fixed name";
-/// "a folder or a managed checkout"), and both reach the saved template: Fixed is stored, Base is the kind's absence,
-/// and switching the destination keeps its text. Specified: a new template with a fixed session name and a managed
-/// checkout saves exactly those, and the managed checkout shows its hint that each session gets its own checkout, which
-/// moves to the trash when the session is deleted (the old editor's `.templates-hint`).
+/// The session name's kind and the destination's kind are choices beside their text (R-2FT2A: "base name | fixed name";
+/// R-RP52A: "a folder or a managed checkout"), and both reach the saved template: Fixed is stored, Base is the kind's
+/// absence, and switching the destination keeps its text. Specified: a new template with a fixed session name and a
+/// managed checkout saves exactly those, and the managed checkout shows its hint that each session gets its own
+/// checkout, which moves to the trash when the session is deleted (the old editor's `.templates-hint`).
 #[gpui::test]
 fn the_name_kind_and_destination_kind_are_saved(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_header(cx, &templates(), None);
@@ -939,7 +938,7 @@ fn leaving_an_environment_keeps_the_host_editable(cx: &mut TestAppContext) {
     assert_eq!(value_of(cx, "templates-host"), "Choose a host");
 }
 
-/// The old `PlacementPicker`'s authoring mode (SPEC.md, "Creation": the template editor does not check readiness):
+/// The old `PlacementPicker`'s authoring mode (R-JWW47: the template editor does not check readiness):
 /// entering a segment starts the template somewhere it can launch rather than half placed, and a template names a
 /// recipe and place for later launches, so an unusable container host and an unbuilt sandbox recipe stay choosable
 /// while a recipe whose base the provider cannot run does not. Specified, with `tl-image` (a Tensorlake image, which a
@@ -997,7 +996,7 @@ fn entering_an_environment_chooses_its_first_recipe_and_place(cx: &mut TestAppCo
 }
 
 /// A recipe or container host the store stops listing must not be lost (the old "(retained)" labels), and since the
-/// editor does not check readiness (SPEC.md, "Creation"), New container must be offered when its only host is
+/// editor does not check readiness (R-JWW47), New container must be offered when its only host is
 /// unusable, which the launcher's rule would hide. Specified, with only `tl-image` (no container base) and host2
 /// (Podman not installed) listed: a container template of `gone` on host 9 shows both retained labels and keeps both; Existing host and
 /// then New container enter host2 with no recipe, the Recipe select on "Choose a recipe".
@@ -1131,7 +1130,7 @@ fn the_header_close_closes_the_dialog_with_the_add_menu_open(cx: &mut TestAppCon
     assert!(!any_open(cx), "the dialog closed");
 }
 
-/// The dialog's writes go one at a time (SPEC_impl.md, "Launch templates": "Writes are serialized"): a rename writes
+/// The dialog's writes go one at a time (R-MFVYP: "Writes are serialized"): a rename writes
 /// the preferences too, and two writes on that key at once would refuse one. Specified: while a ⚡ write is in flight,
 /// Save sends nothing, though the draft has unsaved changes; once the write is answered, Save writes the template.
 #[gpui::test]
@@ -1163,10 +1162,10 @@ fn save_waits_for_a_bolt_write_in_flight(cx: &mut TestAppContext) {
     assert_eq!(saved[0].0, "/api/templates/codex-deep");
 }
 
-/// SPEC_impl.md's drafts rule for a keystroke while saving: the text on screen stays the text sent, and an edit made
-/// while the save is in flight does not reach the draft (the save's success would otherwise take a draft that was
-/// never sent as saved). Specified: with focus put in the name field while the save is in flight, typing changes
-/// nothing; once the save is answered, typing reaches the draft again.
+/// R-QDXYX's drafts rule for a keystroke while saving (R-MFVYP in this editor): the text on screen stays the text sent,
+/// and an edit made while the save is in flight does not reach the draft (the save's success would otherwise take a
+/// draft that was never sent as saved). Specified: with focus put in the name field while the save is in flight, typing
+/// changes nothing; once the save is answered, typing reaches the draft again.
 #[gpui::test]
 fn an_edit_while_saving_changes_nothing(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_header(cx, &templates(), None);
@@ -1199,14 +1198,14 @@ fn an_edit_while_saving_changes_nothing(cx: &mut TestAppContext) {
 /// The old "templates busy root stays keyboard-scrollable": the old editor disabled every control while a save was out,
 /// so the dialog itself had to become a stop that the keys scroll, or a keyboard user could not get back to the top of
 /// a tall editor. Here the controls stay focusable while busy (the deviation "While a save is in flight") and the
-/// dialog's body scrolls whatever focus moves to into view, which is how SPEC.md's "Every scrollable region ... can be
-/// reached and scrolled with the keyboard alone" holds for a region of controls. The body also takes Home from a control
+/// dialog's body scrolls whatever focus moves to into view, which is how R-W4PPP's "Every scrollable region can be
+/// reached and scrolled by keyboard alone" holds for a region of controls. The body also takes Home from a control
 /// inside it with no use for the key, which is the old case's own step: Home brought the busy editor back to its top.
 /// Specified: in the shortest window, with `codex-deep` edited, reaching Save by Tab scrolls the name field out of the
 /// body, and Enter on it sends the save; Shift+Tab, walked back to the name field while the save is still out, scrolls
-/// the body until the whole field shows; Tab walked on to Save again scrolls the name field away, and Home there (Save is
-/// a button, so the key is the body's, where a text field would keep it for its caret) scrolls the body back until the
-/// whole name field shows, focus staying on Save; nothing more is sent.
+/// the body until the whole field shows; Tab walked on to Save again scrolls the name field away, and Home there (Save
+/// is a button, so the key is the body's, where a text field would keep it for its caret) scrolls the body back until
+/// the whole name field shows, focus staying on Save; nothing more is sent.
 #[gpui::test]
 fn the_busy_editor_scrolls_back_to_its_name_by_keyboard(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_header(cx, &templates(), None);
@@ -1217,7 +1216,7 @@ fn the_busy_editor_scrolls_back_to_its_name_by_keyboard(cx: &mut TestAppContext)
         painted(cx).contains("Unsaved changes"),
         "the premise: an edit to save"
     );
-    // Then the shortest window SPEC.md allows, so that showing Save scrolls the editor's top well out of view.
+    // Then the shortest window R-A373P allows, so that showing Save scrolls the editor's top well out of view.
     let height = gpui::px(560.);
     cx.simulate_resize(gpui::size(gpui::px(1600.), height));
     settle(cx);
@@ -1283,7 +1282,7 @@ fn the_busy_editor_scrolls_back_to_its_name_by_keyboard(cx: &mut TestAppContext)
 
 // ---- More fields ----------------------------------------------------------------------------------------------------
 
-/// SPEC.md: "Invisible formatting is shown escaped and read-only, retaining its raw value through unrelated saves", for
+/// R-FFS9P: "Invisible formatting is shown escaped and read-only, retaining its raw value through unrelated saves", for
 /// every text field, not only the name: the old "older template command stays read-only without bypassing save
 /// refusal" and "unsafe template model and folder stay raw until explicitly replaced" cases. Specified: typing into an
 /// escaped command changes nothing, and an unrelated edit (an added YOLO answer) still cannot save it, since the helm's
@@ -1367,7 +1366,7 @@ fn an_escaped_field_keeps_its_raw_value_until_replaced(cx: &mut TestAppContext) 
     );
 }
 
-/// SPEC.md: the initial prompt "uses a multiline box that grows with its text", and "Newline and tab remain editable".
+/// R-FFS9P: the initial prompt "uses a multiline box that grows with its text", and "Newline and tab remain editable".
 /// Specified: Enter in the prompt types a line break rather than saving, and the template is saved with the prompt's
 /// lines as typed.
 #[gpui::test]
@@ -1399,7 +1398,7 @@ fn the_initial_prompt_keeps_its_line_breaks(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md: "saving a base name leaves no unsaved changes". A base name is stored as the kind's absence, so the
+/// R-2FT2A: "saving a base name leaves no unsaved changes". A base name is stored as the kind's absence, so the
 /// saved draft and what the helm pushes back agree. Specified: a new template with a base session name, once saved
 /// and pushed back as the helm stores it, shows no unsaved changes, and neither does reopening it from the list, which
 /// compares the stored template (not the editor's own saved draft) with what the editor shows.
@@ -1958,13 +1957,13 @@ pub(super) fn renamed(old_kept: bool) -> Vec<LaunchTemplate> {
     list
 }
 
-/// SPEC.md: "a rename saves that draft under the new name and then deletes the old one", "Renaming repoints the mark
-/// before deleting the old name", "Rename keeps a key". The order matters: deleting first would clear the mark and the
-/// key through the helm's delete path, and a failure between steps must leave the old template. Specified: renaming the
-/// ⚡ template that holds key 1 writes, one after another and each once the one before has settled, the template under
-/// its new name, the mark naming it, the whole key map with key 1 moved and key 2 left alone, and the old name's
-/// deletion; a Save press mid-rename sends nothing; afterwards the editor holds the new name, clean, with its row
-/// pressed.
+/// R-TSDZ2: "a rename saves that draft under the new name and then deletes the old one"; R-ERVXQ: "The rename repoints
+/// the mark before deleting the old name"; R-NE523: "Renaming a template keeps its key". The order matters: deleting
+/// first would clear the mark and the key through the helm's delete path, and a failure between steps must leave the
+/// old template. Specified: renaming the ⚡ template that holds key 1 writes, one after another and each once the one
+/// before has settled, the template under its new name, the mark naming it, the whole key map with key 1 moved and key
+/// 2 left alone, and the old name's deletion; a Save press mid-rename sends nothing; afterwards the editor holds the
+/// new name, clean, with its row pressed.
 #[gpui::test]
 fn a_rename_saves_moves_the_mark_and_key_then_deletes_the_old_name(cx: &mut TestAppContext) {
     let (mut helm, cx) = open_header(cx, &templates(), Some("codex-deep"));
@@ -2189,11 +2188,11 @@ fn a_refused_delete_of_the_old_name_shows_the_helms_words(cx: &mut TestAppContex
     assert!(helm.commands().is_empty(), "nothing more was sent");
 }
 
-/// SPEC.md: "Duplicate opens an unsaved copy named `<name>-copy`, then `<name>-copy-2` and so on until free". The copy
-/// is of the saved template, not of edits the user has not saved (the old dialog copied its baseline), and it is a new
-/// template that needs Save. Specified: with `codex-deep-copy` taken and an unsaved model edit, Duplicate, once the
-/// edit is discarded, opens a new template named `codex-deep-copy-2` holding the stored model, unsaved, with focus on
-/// its name and no Duplicate of its own; its Save writes it under that name.
+/// R-F39RC: "Duplicate opens an unsaved copy named `<name>-copy`, then `<name>-copy-2` and so on", counting up "until a
+/// free name is found". The copy is of the saved template, not of edits the user has not saved (the old dialog copied
+/// its baseline), and it is a new template that needs Save. Specified: with `codex-deep-copy` taken and an unsaved
+/// model edit, Duplicate, once the edit is discarded, opens a new template named `codex-deep-copy-2` holding the stored
+/// model, unsaved, with focus on its name and no Duplicate of its own; its Save writes it under that name.
 #[gpui::test]
 fn duplicate_opens_an_unsaved_copy_of_the_saved_template(cx: &mut TestAppContext) {
     let mut list = templates();

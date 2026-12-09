@@ -1,9 +1,9 @@
 //! The status sounds' owner: it watches what the helm pushes and decides, once per change, whether a sound plays.
 //!
-//! SPEC.md, "Status" (the sounds paragraph); SPEC_impl.md, "Notices: the notice center" (the sounds are this
-//! owner's, with no notice-center step, as the migration's orchestrator decided on 2026-11-14). Ported from the old
-//! app's `SessionSounds` component (`crates/farhelm-ui/src/sounds.rs` at reference commit `24bc0580`) and the
-//! `observe` it called in `assets/sounds.js`. Here's the TLDR of what it does:
+//! CONTRACT/notifications-alerts.md (the sounds rules); R-85PA5 (the sounds are this owner's, with no notice-center
+//! step, as the migration's orchestrator decided on 2026-11-14). Ported from the old app's `SessionSounds` component
+//! (`crates/farhelm-ui/src/sounds.rs` at reference commit `24bc0580`) and the `observe` it called in
+//! `assets/sounds.js`. Here's the TLDR of what it does:
 //!
 //! - **One observation per change.** It follows the current UI session's store ([`session::observe_current`]) and the
 //!   sidebar's session list, whose query's answers arrive as the list's notifications. Each time, it

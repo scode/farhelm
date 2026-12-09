@@ -1,6 +1,6 @@
 //! Version locks: how a running Farhelm keeps its own version's folder from
-//! being deleted under it (SPEC_impl.md, "Side-by-side versions inside
-//! Farhelm.app", and the race-free installer design it implements).
+//! being deleted under it (`SHARED/mac-bundle-layout.md`, and the race-free
+//! installer design it implements).
 //!
 //! Every version kept in the Mac app bundle is a folder,
 //! `Contents/Versions/<v>/`, holding exactly one program, `farhelm`. Anything

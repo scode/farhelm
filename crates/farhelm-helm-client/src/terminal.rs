@@ -2,12 +2,11 @@
 //! grid messages both ways. The caller renders; this module only moves messages and keeps the stream attached.
 //!
 //! Each stream reconnects on its own, independently of the UI channel and of other streams. The rules come from how
-//! the helm and supervisor decide who holds a terminal (SPEC.md, "Terminal experience"):
+//! the helm and supervisor decide who holds a terminal (R-CQ5K5, R-A2QJ0):
 //!
 //! - Every attach is the ordinary one under the stream's [`AttachmentLease`]: the first, every automatic reconnect,
 //!   "Reconnect now" and take-control alike. It takes the terminal from whatever holds it. There is no non-displacing
-//!   attach: the app is single-UI (SPEC_impl.md, "The seat: one UI per helm"), so there is no other viewer to leave
-//!   alone.
+//!   attach: the app is single-UI (R-A2QJ0), so there is no other viewer to leave alone.
 //! - A dropped socket, an unanswered ping, a failed attempt (an attach that sends nothing included; see "The catch-up's
 //!   idle bound" below) or a 5xx answer to the upgrade reconnects, climbing the terminal's own [`TerminalLadder`] (0.5
 //!   to 15 s over six retries, then a probe every 30 s forever). It reconnects at once only if the attachment had
@@ -25,12 +24,12 @@
 //!   therefore keep replacing each other, each time with a full replay.
 //! - `taken_over` goes through exactly that path. It means an attach under another lease took the terminal, and in the
 //!   single-UI app its only source is a window that was just displaced reconnecting a terminal before its Displaced
-//!   notice arrives (SPEC_impl.md, "The seat: one UI per helm"). Attaching again gives the terminal back to the window
-//!   that holds the seat; the migration's orchestrator decided on 2026-11-15 that it does so through the `replaced`
-//!   path, with nothing of its own. The displaced window's stream is then taken over in turn and would do the same a
-//!   rung later, until its Displaced notice arrives and the window tears its terminals down. Two live streams for
-//!   one terminal under different leases would do the same forever, so a caller keeps at most one live stream per
-//!   terminal, under any lease (see [`AttachmentLease`]).
+//!   notice arrives (R-PG5C8). Attaching again gives the terminal back to the window that holds the seat; the
+//!   migration's orchestrator decided on 2026-11-15 that it does so through the `replaced` path, with nothing of its
+//!   own. The displaced window's stream is then taken over in turn and would do the same a rung later, until its
+//!   Displaced notice arrives and the window tears its terminals down. Two live streams for one terminal under
+//!   different leases would do the same forever, so a caller keeps at most one live stream per terminal, under any
+//!   lease (see [`AttachmentLease`]).
 //! - A closed tab, a stall, or an explicit refusal to attach an unavailable tab stops the stream in
 //!   [`StreamState::Detached`]. [`TerminalHandle::take_control`] attaches again.
 //! - [`TerminalHandle::reconnect_now`] skips a running wait (the "Reconnect now" button), retrying or probing.

@@ -940,7 +940,7 @@ async fn unresolved_commit_absence_retains_ownership_until_positive_identity() {
     );
 }
 
-/// A failed build step must still say why it stopped: SPEC.md has the build
+/// A failed build step must still say why it stopped: R-XSY62 has the build
 /// name the base's missing requirement, and a failed package install is only
 /// diagnosable from its last lines. The script runs with the container
 /// host's proxies exported, so whatever a tool echoes of them (the whole URL,

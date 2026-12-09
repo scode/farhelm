@@ -9,8 +9,8 @@
 //! messages and writes `Input` frames to the host owns everything else.
 //!
 //! The bytes are Farhelm's input contract. They are the xterm terminal
-//! family's encodings, which agents and shells depend on (SPEC.md promises
-//! Shift+Enter's and Escape's behavior), and they are byte for byte what
+//! family's encodings, which agents and shells depend on (R-869QJ and
+//! R-Y35VV promise Shift+Enter's and Escape's behavior), and they are byte for byte what
 //! Farhelm's terminals sent before this encoder existed, when the browser's
 //! xterm.js encoded input, so programs read the keys and clicks they always
 //! have. The key and mouse encodings are ported from xterm.js 6.0.0 (each
@@ -64,7 +64,7 @@
 //! inside one that fits, so a key's bytes (Shift+Enter's ESC CR among them)
 //! always reach the host as one `Input`, which the host offers to the pty in
 //! one write since it is at most `ATOMIC_INPUT` bytes (terminal host
-//! SPEC.md, "Input").
+//! crates/terminal-host/SPEC.md, "Input").
 
 use farhelm_proto::grid::{GridInput, MouseEventKind, modifiers};
 use farhelm_terminal_emulator::{Modes, MouseEncoding, MouseReporting, Size};
@@ -284,7 +284,7 @@ const ESC: &str = "\x1b";
 
 /// The bytes a keydown with a sequence sends: the key table's row for it
 /// (`key_sequence`'s answer with Option not acting as Meta), and ESC before
-/// the CR of a Shift+Enter (SPEC.md, "Terminal experience"). Empty where
+/// the CR of a Shift+Enter (R-869QJ). Empty where
 /// the key has no sequence.
 ///
 /// Whether the sequence is sent at all is not decided here: the grid client

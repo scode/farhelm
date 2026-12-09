@@ -237,7 +237,7 @@ fn authored_help_and_radio_options_lead_to_their_settings() {
     }));
 }
 
-/// Search offers only what this build shows: with no updater, App's settings are not results (SPEC.md lists App only
+/// Search offers only what this build shows: with no updater, App's settings are not results (R-AP3N5 lists App only
 /// in a desktop app whose updater is active). Enter goes directly to the switch without toggling it, and nothing
 /// is read to search.
 #[gpui::test]

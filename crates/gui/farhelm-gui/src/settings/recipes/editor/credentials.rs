@@ -2,13 +2,13 @@
 //! the endpoint's base URL and token and the subscription's login, all chosen by name from the helm's credential
 //! catalog.
 //!
-//! SPEC.md, "Topology" ("The endpoint picker offers None and endpoint-token names, preserves the selected name across
-//! URL changes, and points to Settings → Credentials for entering or replacing values. An unavailable draft choice
-//! stays visible until the user chooses another or None; it cannot be saved as a missing reference"; "Each agent's
-//! recipe choice is **None | API endpoint | Subscription** … Switching modes retains each draft but saves only the
-//! selected choice"; the GitHub block). Ported from the old editor's GitHub and Agents blocks, its `CredentialPicker`
-//! and `EndpointFields` (`tensorlake/recipe_editor.rs` at reference commit `24bc0580`), with their words. Here's the
-//! TLDR of its rules:
+//! R-CNNSD (the endpoint picker "offers None and endpoint-token names, None being an explicit choice, and keeps the
+//! selected name across URL changes. It points to Settings → Credentials for entering or replacing values. An
+//! unavailable draft choice stays visible until the user chooses another or None; it cannot be saved as a missing
+//! reference"), R-4GJDX ("Each agent's recipe choice is one of **None | API endpoint | Subscription**"), R-R7KJH
+//! (switching modes "keeps each mode's draft but saves only the selected choice") and R-15CW7 (the GitHub block).
+//! Ported from the old editor's GitHub and Agents blocks, its `CredentialPicker` and `EndpointFields`
+//! (`tensorlake/recipe_editor.rs` at reference commit `24bc0580`), with their words. Here's the TLDR of its rules:
 //!
 //! - **Names, never values.** A recipe stores only credential names; each picker offers None and the catalog's names
 //!   of its kind, and nothing here sees a secret.

@@ -235,7 +235,7 @@ fn fallback(left: f32, top: f32, side: TooltipSide) -> Placed {
     }
 }
 
-/// Why this matters: SPEC.md puts session-row help "just right of the sidebar" so it covers no neighbouring row, and
+/// Why this matters: R-2XVX8 puts session-row help "just right of the sidebar" so it covers no neighbouring row, and
 /// the old unit test pinned that it clears the whole sidebar, not just the narrower open button.
 ///
 /// Specification: with the sidebar's right edge at 396, a 310 by 180 card for a row at y 200 to 250 sits at left 402
@@ -644,7 +644,7 @@ fn a_selected_rows_ring_takes_the_on_fill_color_and_its_controls_corners(cx: &mu
     assert_eq!((ring.color, ring.radius), (on_fill, px(5.)));
 }
 
-/// Why this matters: this is SPEC.md's session-row hover as a user sees it: the help beside the list rather than over
+/// Why this matters: this is R-2XVX8's session-row hover as a user sees it: the help beside the list rather than over
 /// the rows, a notch pointing back at what it is about and a ring on that control, and the bridge and tests learn where
 /// it sits from the tooltip itself. A row can also move under a resting pointer (a re-sort on a status change), and
 /// help placed from the previous frame's bounds would sit a frame behind, pointing at where the row was.

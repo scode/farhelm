@@ -142,12 +142,12 @@ fn name_value(cx: &mut VisualTestContext) -> String {
 
 // ---- Clone and Replace with ----------------------------------------------------------------------------------------
 
-/// SPEC.md: a template shortcut "applies its template to that draft and leaves Launch to the user" while the session
-/// launcher is the only visible dialog, and Clone is that launcher too. A number key that launched, or reopened New, from
-/// Clone would discard the copy the user is preparing, and applying by shortcut "leaves focus and search text alone".
-/// Specified: with key 1 on `renamer`, Clone of `a` opened with focus in its search box and `q` typed there, key 1 puts
-/// "applied by shortcut" in the Name field, keeps the launcher open in Clone mode with focus and `q` in its search box,
-/// and sends no create.
+/// R-Y78T9 and R-ESBSE: a template shortcut "applies the template to its draft and leaves Launch to the user" while the
+/// session launcher is the only visible dialog, and Clone is that launcher too. A number key that launched, or reopened
+/// New, from Clone would discard the copy the user is preparing, and applying by shortcut "leaves focus and search text
+/// alone". Specified: with key 1 on `renamer`, Clone of `a` opened with focus in its search box and `q` typed there,
+/// key 1 puts "applied by shortcut" in the Name field, keeps the launcher open in Clone mode with focus and `q` in its
+/// search box, and sends no create.
 #[gpui::test]
 fn a_number_key_applies_to_clones_draft(cx: &mut TestAppContext) {
     let (mut helm, cx) = fleet_window(cx, &[("1", "renamer")]);
@@ -175,13 +175,13 @@ fn a_number_key_applies_to_clones_draft(cx: &mut TestAppContext) {
     assert_eq!(search_text(cx), "q", "and so does the query");
 }
 
-/// SPEC.md: a template "that changes a field the current launcher mode holds fixed, such as the host in Replace with" is
-/// refused with nothing from it applied, and a refusal "does not discard a later press"; a completed sequence is one
-/// refusal unit. Applying part of a refused sequence would leave a draft the user never asked for, and losing the next
-/// press would make the shortcuts seem dead. Specified: in Replace with of `a`, key 1 (`elsewhere`, another host) shows
-/// a refusal saying its host cannot change and leaves the name alone; the unbound key 9 says "No template is bound to key
-/// 9" and opens no Templates; the sequence 2 1 and Enter (`renamer`, then `elsewhere`) is refused whole, the name still
-/// unchanged; key 2 alone then applies `renamer`; nothing is sent.
+/// R-94924 and R-Y78T9: a template "that changes a field the current launcher mode holds fixed, such as the host in
+/// Replace with" is refused with nothing from it applied, and a refusal "does not discard a later press"; a completed
+/// sequence is one refusal unit. Applying part of a refused sequence would leave a draft the user never asked for, and
+/// losing the next press would make the shortcuts seem dead. Specified: in Replace with of `a`, key 1 (`elsewhere`,
+/// another host) shows a refusal saying its host cannot change and leaves the name alone; the unbound key 9 says "No
+/// template is bound to key 9" and opens no Templates; the sequence 2 1 and Enter (`renamer`, then `elsewhere`) is
+/// refused whole, the name still unchanged; key 2 alone then applies `renamer`; nothing is sent.
 #[gpui::test]
 fn replace_with_refuses_a_host_change_whole_and_takes_a_later_press(cx: &mut TestAppContext) {
     let (mut helm, cx) = fleet_window(cx, &[("1", "elsewhere"), ("2", "renamer")]);
@@ -234,12 +234,12 @@ fn replace_with_refuses_a_host_change_whole_and_takes_a_later_press(cx: &mut Tes
 
 // ---- Tab in the launcher's sequence --------------------------------------------------------------------------------
 
-/// SPEC.md: "Tab queues the full name when the word uniquely identifies a template", and in the launcher Enter applies
-/// the queued templates to the draft without launching; applying by shortcut "leaves focus and search text alone". A Tab
-/// that waited, or an apply that ate the user's query, would break the typing the sequence is for. Specified: with New
-/// open, `keep` typed into its search box, the prefix, `par` and Tab queue `partial` at once (one entry in the armed
-/// sequence, the word gone); Enter puts `partial`'s folder in the draft, sends nothing, and leaves `keep` in the search
-/// box with focus.
+/// R-NRR41 and R-ESBSE: "Tab queues the full template name" when "the word uniquely identifies one", and in the
+/// launcher Enter applies the queued templates to the draft without launching; applying by shortcut "leaves focus and
+/// search text alone". A Tab that waited, or an apply that ate the user's query, would break the typing the sequence is
+/// for. Specified: with New open, `keep` typed into its search box, the prefix, `par` and Tab queue `partial` at once
+/// (one entry in the armed sequence, the word gone); Enter puts `partial`'s folder in the draft, sends nothing, and
+/// leaves `keep` in the search box with focus.
 #[gpui::test]
 fn tab_completes_in_the_launchers_sequence_and_enter_applies_it(cx: &mut TestAppContext) {
     let (mut helm, cx) = dispatch_tests::window(cx, None);
@@ -280,14 +280,14 @@ fn tab_completes_in_the_launchers_sequence_and_enter_applies_it(cx: &mut TestApp
     assert!(search_focused(cx), "and so did focus");
 }
 
-/// SPEC.md: "Other visible dialogs keep the keyboard", and a shortcut applies to the launcher only "while the session
-/// launcher is the only visible dialog" (the old Replace with case's "yields to another modal" half, whose fixture was
-/// a modal dialog over the launcher). A key that edited the draft under another dialog would change the launcher
-/// behind what the user is looking at. The app has no path that opens Templates over the launcher; the test opens it
-/// there through `templates::open` as a stand-in for any dialog above it, as the old case used a synthetic modal.
-/// Specified: with key 2 on `renamer`, Clone of `a` with the Templates dialog opened over it, key 2 leaves Clone's Name
-/// field unchanged and the Templates dialog open; once that dialog is closed with Escape, key 2 applies `renamer` to
-/// Clone's draft.
+/// R-SNQ66 and R-Y78T9: "visible dialogs other than the launcher keep the keyboard", and a shortcut applies to the
+/// launcher only "while the session launcher is the only visible dialog" (the old Replace with case's "yields to
+/// another modal" half, whose fixture was a modal dialog over the launcher). A key that edited the draft under another
+/// dialog would change the launcher behind what the user is looking at. The app has no path that opens Templates over
+/// the launcher; the test opens it there through `templates::open` as a stand-in for any dialog above it, as the old
+/// case used a synthetic modal. Specified: with key 2 on `renamer`, Clone of `a` with the Templates dialog opened over
+/// it, key 2 leaves Clone's Name field unchanged and the Templates dialog open; once that dialog is closed with Escape,
+/// key 2 applies `renamer` to Clone's draft.
 #[gpui::test]
 fn a_number_key_does_nothing_while_a_dialog_is_open_over_the_launcher(cx: &mut TestAppContext) {
     let (mut helm, cx) = fleet_window(cx, &[("2", "renamer")]);
@@ -398,10 +398,10 @@ fn refused_press(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> Option<Stri
     label(cx, "launcher-refusal")
 }
 
-/// SPEC.md, "Restart with": templates and template shortcuts "may repeat a held value as a no-op; an actual change is
-/// refused without applying any edits", and SPEC.md's sequence rule: in the launcher "each completed sequence is one
-/// refusal unit". Applying the allowed part of a refused sequence, or a ⚡ template that switches the launch kind, would
-/// leave a restart the user never asked for. Specified: in Restart with of `a` (Codex, effort high), the sequence 1 2
+/// R-JCMPE: templates and template shortcuts "may repeat a held value as a no-op; an actual change is refused without
+/// applying any of the template's edits", and R-KP0KP: in the launcher "each completed sequence is one refusal unit".
+/// Applying the allowed part of a refused sequence, or a ⚡ template that switches the launch kind, would leave a
+/// restart the user never asked for. Specified: in Restart with of `a` (Codex, effort high), the sequence 1 2
 /// (`allowed-low` setting effort low, then `held-name` renaming the session) is refused naming the session name, the
 /// effort still high; the ⚡ chord on `held-bolt` (a command launch with effort low) is refused naming the launch kind;
 /// the main action is then still refused as unchanged, and nothing is created or restarted.
@@ -464,13 +464,13 @@ fn restart_with_refuses_a_held_change_from_a_sequence_or_the_chord_whole(cx: &mu
     );
 }
 
-/// SPEC.md, "Restart with": "A template containing only equal held values applies silently as nothing", its main action
-/// is "inactive until a setting changes", and a shortcut applying to the launcher leaves the launch to the user. Equal
+/// R-JCMPE: "A template holding only equal held values applies silently as nothing", R-RXD4A: its main action is
+/// "inactive until a setting changes", and a shortcut applying to the launcher leaves the launch to the user. Equal
 /// held values that were refused would make every saved context template useless here, and a shortcut that restarted
 /// would take the restart, which stops the agent, out of the user's hands. Specified: in Restart with of `a`,
 /// `tl:matching-context` and Enter in the search box (`matching-context`: a's host by its install, its folder with a
 /// trailing slash and its title as a fixed name) say nothing, neither above the box nor as a shortcut's note, and leave
-/// the action refused as unchanged; a template row is not one of the search results SPEC.md refuses for naming a held
+/// the action refused as unchanged; a template row is not one of the search results R-THAT6 refuses for naming a held
 /// field even at its current value. The ⚡ chord on `matching-bolt` (an agent launch of Codex with effort low) then sets
 /// low, marked as changed from high, with nothing said or sent; choosing High again leaves the action refused as
 /// unchanged; the sequence 1 2 (`matching-bolt`, then `matching-context` by its number key) sets low again, sending

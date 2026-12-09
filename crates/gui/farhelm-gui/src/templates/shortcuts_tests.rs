@@ -1,10 +1,10 @@
 //! Tests of the ⚡ mark's and the number keys' rules, without a window: who holds what, how a key moves, what a write
 //! sends, and the hover help.
 //!
-//! The oracle is SPEC.md ("Quick launch", "Template number shortcuts") and the old app's `bind_number` and hover-help
-//! wording in `list/templates.rs` at reference commit `24bc0580`. These rules are easy to get subtly wrong (a key left
-//! on two templates, a write that drops someone else's key), and the helm stores whatever the GUI writes, so they are
-//! pinned here rather than only through the dialog.
+//! The oracle is `CONTRACT/templates-quick-launch.md` (the ⚡ mark and number keys) and the old app's `bind_number` and
+//! hover-help wording in `list/templates.rs` at reference commit `24bc0580`. These rules are easy to get subtly wrong
+//! (a key left on two templates, a write that drops someone else's key), and the helm stores whatever the GUI writes,
+//! so they are pinned here rather than only through the dialog.
 
 use std::collections::BTreeMap;
 
@@ -34,7 +34,7 @@ fn map(keys: &[(&str, &str)]) -> BTreeMap<String, String> {
     bindings(None, keys).keys
 }
 
-/// The menu offers the keys in SPEC.md's order, 1 to 9 then 0.
+/// The menu offers the keys in R-Q0EMW's order, 1 to 9 then 0.
 #[test]
 fn the_keys_are_one_to_nine_then_zero() {
     assert_eq!(KEYS, ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]);
@@ -203,10 +203,10 @@ fn a_bolt_click_writes_what_the_drawn_bolt_meant() {
     );
 }
 
-/// SPEC.md: "Rename keeps a key". A rename moves the old name's key to the new name and must leave every other key
-/// where it is, since the map is written whole and a key dropped here would be unbound for good. Specified: the key the
-/// old name held now names the new one, the others are unchanged, and a map in which the old name holds nothing comes
-/// back unchanged (so the rename writes nothing).
+/// R-NE523: "Renaming a template keeps its key". A rename moves the old name's key to the new name and must leave every
+/// other key where it is, since the map is written whole and a key dropped here would be unbound for good. Specified:
+/// the key the old name held now names the new one, the others are unchanged, and a map in which the old name holds
+/// nothing comes back unchanged (so the rename writes nothing).
 #[test]
 fn a_rename_moves_only_the_old_names_key() {
     let keys = map(&[("1", "old"), ("2", "other")]);

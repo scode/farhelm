@@ -77,12 +77,12 @@ fn recipe(body: &Value) -> &Value {
     body.get("recipe").unwrap_or(body)
 }
 
-/// SPEC.md: "Recipes select API endpoint tokens, GitHub tokens and Claude or Codex subscription logins by name", and
-/// "Subscription requires a named login for that agent", so each picker must offer exactly its kind; the old spec
-/// checked the options ("None", then the names) and that a login picker admits only its own agent's logins. Specified:
-/// with the catalog read, the GitHub picker offers None and `ci-token`; choosing it, Claude's API endpoint with a base
-/// URL and `work-endpoint`, and Codex's Subscription, whose login picker offers None and `codex-work` only, then Save
-/// sends those names in the recipe, each agent's other mode empty.
+/// R-CZ971: "Recipes select API endpoint tokens, GitHub tokens and Claude or Codex subscription logins by name", and
+/// R-4GJDX: "Subscription requires a named login for that agent", so each picker must offer exactly its kind; the old
+/// spec checked the options ("None", then the names) and that a login picker admits only its own agent's logins.
+/// Specified: with the catalog read, the GitHub picker offers None and `ci-token`; choosing it, Claude's API endpoint
+/// with a base URL and `work-endpoint`, and Codex's Subscription, whose login picker offers None and `codex-work` only,
+/// then Save sends those names in the recipe, each agent's other mode empty.
 #[gpui::test]
 fn each_picker_offers_its_kind_and_save_sends_the_names_chosen(cx: &mut TestAppContext) {
     let (mut helm, cx) = show(cx, Vec::new());
@@ -139,13 +139,13 @@ fn each_picker_offers_its_kind_and_save_sends_the_names_chosen(cx: &mut TestAppC
     assert_eq!(recipe["codex_login_credential"], json!("codex-work"));
 }
 
-/// SPEC.md: "Switching modes retains each draft but saves only the selected choice", so a user who looks at another
-/// mode and comes back finds what they typed; Subscription without a login is refused before anything is sent; and
-/// "Subscription requires a named login for that agent", which the old spec checked for Claude as for Codex. Specified:
-/// Edit on a recipe whose Claude endpoint names a token; Subscription hides the endpoint's fields and shows the login
-/// picker, which offers None and both Claude logins and nothing else; Save then sends nothing and says to choose a
-/// Claude login; back on API endpoint the base URL and the token are as loaded, and the draft holds both modes' fields
-/// throughout.
+/// R-R7KJH: switching modes "keeps each mode's draft but saves only the selected choice", so a user who looks at
+/// another mode and comes back finds what they typed; Subscription without a login is refused before anything is sent;
+/// and "Subscription requires a named login for that agent", which the old spec checked for Claude as for Codex.
+/// Specified: Edit on a recipe whose Claude endpoint names a token; Subscription hides the endpoint's fields and shows
+/// the login picker, which offers None and both Claude logins and nothing else; Save then sends nothing and says to
+/// choose a Claude login; back on API endpoint the base URL and the token are as loaded, and the draft holds both
+/// modes' fields throughout.
 #[gpui::test]
 fn switching_an_agents_mode_keeps_each_modes_draft(cx: &mut TestAppContext) {
     let (mut helm, cx) = show(cx, vec![with_credentials("rust-dev")]);
@@ -185,7 +185,7 @@ fn switching_an_agents_mode_keeps_each_modes_draft(cx: &mut TestAppContext) {
     assert_eq!(draft(cx).claude.token_credential, "work-endpoint");
 }
 
-/// SPEC.md: "An unavailable draft choice stays visible until the user chooses another or None; it cannot be saved as a
+/// R-CNNSD: "An unavailable draft choice stays visible until the user chooses another or None; it cannot be saved as a
 /// missing reference" — showing None instead would hide that the saved recipe names something gone, and quietly
 /// submitting the old name would be refused without the user seeing why. Specified: Edit on a recipe whose GitHub token
 /// the catalog lacks shows it as "<name> (unavailable)" with the old line saying to choose another or None; choosing

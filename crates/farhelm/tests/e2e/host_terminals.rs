@@ -516,16 +516,16 @@ async fn kill_host_leaving_its_child(h: &Harness, session_id: &str, dir: &Path) 
 /// Stop with only an ended agent's consent reaps a host's child that outlived
 /// its host, rooted at the child the runtime pinned.
 ///
-/// Why: SPEC.md ("Lifecycle operations") treats a program that ignored the
-/// hangup of a host killed outright as a leftover process that Stop reaps.
-/// Its probe reads no live agent, and the child carries no session marker
-/// and sits in no launch scope, so a sweep without the pinned child as its
-/// root would leave it running for good. The session reads as ended, so the
-/// desktop asks with the consent an ended agent gets, which SPEC.md says
-/// covers reaping such a leftover. Spec: with the session's agent in a host
-/// whose child ignores SIGHUP, after the host is killed with SIGKILL and the
-/// child runs on (premises checked), a Stop guarded on the agent having
-/// ended succeeds and the child is gone by its reply.
+/// Why: R-SB991 treats a program that ignored the hangup of a host killed
+/// outright as a leftover process that Stop reaps. Its probe reads no live
+/// agent, and the child carries no session marker and sits in no launch scope,
+/// so a sweep without the pinned child as its root would leave it running for
+/// good. The session reads as ended, so the desktop asks with the consent an
+/// ended agent gets, which R-M5PQW says covers reaping such a leftover. Spec:
+/// with the session's agent in a host whose child ignores SIGHUP, after the
+/// host is killed with SIGKILL and the child runs on (premises checked), a
+/// Stop guarded on the agent having ended succeeds and the child is gone by
+/// its reply.
 #[farhelm_testtrace::test]
 async fn stop_reaps_a_child_that_outlived_its_killed_host() {
     let h = harness().await;
@@ -545,17 +545,16 @@ async fn stop_reaps_a_child_that_outlived_its_killed_host() {
 /// Restart without consent to stop a working agent reaps a host's child that
 /// outlived its host, and the new agent then starts.
 ///
-/// Why: a Restart that started the new agent beside the old one would run
-/// two agents on one conversation, which SPEC.md ("Lifecycle operations")
-/// forbids; and as for Stop, the survivor of a host killed outright is found
-/// only from the child the runtime pinned. Spec: with the session's agent in
-/// a host whose child ignores SIGHUP, after the host is killed with SIGKILL
-/// and the child runs on (premises checked), a Restart that does not consent
-/// to stopping a working agent (none reads as running) succeeds with the old
-/// child gone by its reply, and the session's agent terminal is a new host
-/// at another socket showing the resumed agent's ready marker. The reap runs
-/// before the new launch in the code; this test observes only its result at
-/// the reply.
+/// Why: a Restart that started the new agent beside the old one would run two
+/// agents on one conversation, which R-6EZDQ forbids; and as for Stop, the
+/// survivor of a host killed outright is found only from the child the runtime
+/// pinned. Spec: with the session's agent in a host whose child ignores
+/// SIGHUP, after the host is killed with SIGKILL and the child runs on
+/// (premises checked), a Restart that does not consent to stopping a working
+/// agent (none reads as running) succeeds with the old child gone by its
+/// reply, and the session's agent terminal is a new host at another socket
+/// showing the resumed agent's ready marker. The reap runs before the new
+/// launch in the code; this test observes only its result at the reply.
 #[farhelm_testtrace::test]
 async fn restart_reaps_a_child_that_outlived_its_killed_host() {
     let h = harness().await;

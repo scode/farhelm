@@ -675,7 +675,7 @@ mod tests {
     /// checks, while plain restart remains exempt. The text also explains
     /// the wait budget, retry keys and approval refusals.
     ///
-    /// Why: SPEC.md has `farhelm agent instructions` explain the prompts. An
+    /// Why: R-TFNEP has `farhelm agent instructions` explain the prompts. An
     /// agent that does not know a command may wait for a person kills it at its
     /// own timeout and retries, and without the key the retry could ask for a
     /// second session; one that thinks a refusal has an override hunts for it.

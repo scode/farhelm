@@ -6,27 +6,28 @@
 //! before deciding whether to show it ([`new_prefill`]), New opened on a draft with a banner or a refusal
 //! ([`open_with`]), and the open launcher, whose draft a shortcut applies to ([`open_launcher`]).
 //!
-//! SPEC.md, "Creation" ("Working directory", "Host"), "Lifecycle operations" (Clone), "Desktop window chrome" (Cmd+N)
-//! and the quick switcher's paragraph. Ported from the old app's New handling in `list/view.rs` at reference commit
-//! `24bc0580` (`effective_create_host`, the New button's guards and its tooltip) and its Clone prefill in
-//! `list/create_form.rs` (`resolve_clone_host`).
+//! R-FB2G4 and R-8X97J (working directory, host), R-EFS5P (Clone), R-VM3S6 (Cmd+N) and R-NS099 (the quick switcher's
+//! New row). Ported from the old app's New handling in `list/view.rs` at reference commit `24bc0580`
+//! (`effective_create_host`, the New button's guards and its tooltip) and its Clone prefill in `list/create_form.rs`
+//! (`resolve_clone_host`).
 //!
 //! New is refused while a launch is pending, and while a quick launch is being prepared out of sight before it starts
 //! (`view::prepare_unseen`), which is a launch the user has asked for: the old New button was disabled while the
-//! page's one operation token was held, and SPEC.md keeps "a launch is pending" among what disables it ("Cmd+N ... unless a modal is open or New is
-//! disabled"). It is refused too while one of this window's host-registry changes is in flight (SPEC.md: "Launches and
-//! changes to the host registry still exclude each other"; `crate::hosts::host_change_in_flight` says which work
-//! counts), as the old token's host changes disabled it. A refused launch waiting behind its notice is different: New brings that
-//! launcher back, with its draft and refusal, rather than starting a fresh one, as the old app did (its New revealed a
-//! returned launcher). SPEC.md leaves open whether that notice keeps New refused until it is opened; bringing the draft
-//! back answers it without refusing anything.
+//! page's one operation token was held, and the spec keeps a pending launch among what disables it (R-S5F31; R-VM3S6:
+//! "Cmd+N ... unless a modal is open or New is disabled"). It is refused too while one of this window's host-registry
+//! changes is in flight (R-0762X: "Launches and host-registry changes exclude each other";
+//! `crate::hosts::host_change_in_flight` says which work counts), as the old token's host changes disabled it. A
+//! refused launch waiting behind its notice is different: New brings that launcher back, with its draft and refusal,
+//! rather than starting a fresh one, as the old app did (its New revealed a returned launcher). R-G2CDR leaves open
+//! whether that notice keeps New refused until it is opened; bringing the draft back answers it without refusing
+//! anything.
 //!
 //! New's prefill takes the open session's host and folder, else the helm's own host with `~` standing in until that
 //! host's launch history names its folder; the host picker re-seeds an untouched folder from the same per-host default
 //! ([`default_folder`]). An open session on a host that a sandbox or container owns lends New no host, since such a
 //! host is no place for an unrelated session (the host picker leaves it out too): New's prefill takes the helm's own
 //! host, and New opened by the user ([`open_new`], [`open_new_named`]) preselects, once as it opens, the recipe and
-//! place of that session's environment for a fresh one (SPEC.md, "Sandbox sessions"), including when the user picks
+//! place of that session's environment for a fresh one (R-WF938), including when the user picks
 //! the quick switcher's New row, as the old launcher did for
 //! New opened without a prefill. A quick launch, which builds on [`new_prefill`], keeps its template's choices and
 //! New's defaults instead: preselecting there would send a template that names no placement into a fresh container
@@ -62,7 +63,7 @@ use crate::session_list::restart;
 use crate::{layers, local_state, session};
 
 /// New's hover text, for the button that opens it: it names the shortcut in the Mac app only, since the Linux app has
-/// none (SPEC.md, "Desktop window chrome"). The old button's tooltip, word for word.
+/// none (R-8CDKF). The old button's tooltip, word for word.
 pub const NEW_SESSION_HELP: &str = if cfg!(target_os = "macos") {
     "New session: start an agent or a command on any host (⌘N)"
 } else {
@@ -79,10 +80,10 @@ pub fn new_available(cx: &mut App) -> bool {
 }
 
 /// Whether a quick launch may start now: as [`new_available`], and not while a refused launch waits behind its notice
-/// either. That launcher is hidden, and SPEC.md has a hidden launcher take a quick launch's chord without applying it
-/// ("A hidden quick-launch launcher still consumes the chord without applying it"); the old app's shortcuts did nothing
-/// while its returned launcher stayed mounted behind the notice. New differs because it can bring that launcher back,
-/// which a shortcut that starts a launch unseen cannot.
+/// either. That launcher is hidden, and R-Y78T9 has a hidden launcher take a quick launch's chord without applying it
+/// ("A hidden quick-launch launcher consumes the chord without applying it"); the old app's shortcuts did nothing while
+/// its returned launcher stayed mounted behind the notice. New differs because it can bring that launcher back, which a
+/// shortcut that starts a launch unseen cannot.
 pub fn quick_launch_available(cx: &mut App) -> bool {
     !launch::holding(cx) && !crate::hosts::host_change_in_flight(cx)
 }
@@ -98,7 +99,7 @@ pub fn open_new(window: &mut Window, cx: &mut App) -> bool {
 }
 
 /// [`open_new`] with the session name set to `name`, as the quick switcher's "New session named X" row opens it
-/// (SPEC.md: "Picking it opens New with that name and the default launch target and directory (Creation), plus
+/// (R-NS099: "Picking "New session named X" opens New with that name, the default launch target and directory, and
 /// remembered permission defaults"). The name is a hand edit, as if typed into the Name field. A refused launch waiting
 /// behind its notice comes back as it was, keeping its own name, as the old switcher's row brought it back.
 pub fn open_new_named(name: &str, window: &mut Window, cx: &mut App) -> bool {
@@ -153,9 +154,8 @@ pub fn open_with(
 
 /// The launcher, when it is the dialog holding the keyboard in `window` (nothing over it but lists that never take
 /// focus): template shortcuts and sequences apply to its draft then, with [`Launcher::apply_batch`], instead of
-/// launching (SPEC.md, "Quick launch": "While the session launcher is the only visible dialog, the same chord applies
-/// its template to that draft and leaves Launch to the user"). `None` while it is closed, hidden for a launch, or
-/// covered.
+/// launching (R-Y78T9: "with only the launcher open, the chord applies the template to its draft and leaves Launch to
+/// the user"). `None` while it is closed, hidden for a launch, or covered.
 ///
 /// It answers from the launcher-owned slot `show` sets each time a launcher is shown, never cleared by hand: a launcher
 /// closes in several ways (Cancel, Escape through the layer manager, a submit, a reset closing every layer), and in each
@@ -170,10 +170,11 @@ pub(crate) fn open_launcher(window: &Window, cx: &App) -> Option<Entity<Launcher
 }
 
 /// New's ordinary host and folder defaults for a quick launch. The template can set an environment explicitly,
-/// while the open environment seeds a fresh recipe only when the user opens New. See SPEC.md, "Quick launch",
-/// and `crate::templates::dispatch` for applying the template and dispatching. Read from the store alone, so
-/// it is ready at once. `None` without a UI session. Unlike [`open_new`] it never brings back a refused launch waiting
-/// behind its notice and checks nothing about whether New may open; the caller decides that.
+/// while the open environment seeds a fresh recipe only when the user opens New. See
+/// `CONTRACT/templates-quick-launch.md`, and `crate::templates::dispatch` for applying the template and dispatching.
+/// Read from the store alone, so it is ready at once. `None` without a UI session. Unlike [`open_new`] it never brings
+/// back a refused launch waiting behind its notice and checks nothing about whether New may open; the caller decides
+/// that.
 pub fn new_prefill(cx: &App) -> Option<LaunchDraft> {
     let store = session::current_store(cx)?;
     Some(new_draft(
@@ -184,25 +185,25 @@ pub fn new_prefill(cx: &App) -> Option<LaunchDraft> {
 
 /// Open Clone of the session `session` (its key) in `window`: an ordinary, editable create prefilled from the
 /// session's host, folder, title and stored launch, verbatim, with the initial prompt and the conversation selector
-/// empty (SPEC.md, "Clone"). Call it from the handler of the user's action (the row menu's or the session header's
+/// empty (R-EFS5P, R-YXP5M). Call it from the handler of the user's action (the row menu's or the session header's
 /// Clone). Refused, returning `false`, as [`open_new`] is: while New is unavailable (a surface drawing Clone draws it
 /// disabled then, reading [`new_available`]), while a dialog or menu is open, with no UI session, and also when the
 /// store no longer holds the session (a session the list's filter hides is still held while it is open).
 ///
 /// The host is the session's own when its host row still names the install the session was listed on and is not a
 /// host a sandbox or container owns. A session in a sandbox or container is cloned into a fresh environment made from
-/// the same recipe at the same place, never onto its disposable host and never with a copy of its disk (SPEC.md,
-/// "Sandbox sessions": "Clone targets the recipe for a fresh sandbox with the source's launch and repository intent";
-/// "Container sessions": "Clone creates a new container from the recipe at its selected place"). Its folder is the new
-/// environment's home, its launch and any managed checkout's repository are the source's, and New's host (the open
-/// session's, else the helm's own) waits behind Existing host. The environment is found by the source's host id, as
-/// the old launcher found it ([`environment_of`]); a recipe or place gone since stays chosen, shown unavailable with its
-/// reason ([`LaunchDraft::seed_target`]).
+/// the same recipe at the same place, never onto its disposable host and never with a copy of its disk (R-QFTN1: Clone
+/// "targets the recipe for a fresh sandbox with the source's launch and repository intent"; R-AZ03K: "Container Clone
+/// creates a new container from the recipe at its selected place"). Its folder is the new environment's home, its
+/// launch and any managed checkout's repository are the source's, and New's host (the open session's, else the helm's
+/// own) waits behind Existing host. The environment is found by the source's host id, as the old launcher found it
+/// ([`environment_of`]); a recipe or place gone since stays chosen, shown unavailable with its reason
+/// ([`LaunchDraft::seed_target`]).
 ///
 /// Otherwise the host is not carried over: the draft takes New's host instead, and a note under Host says why, as the
 /// old launcher did once the registry could not confirm the source's install ([`HOST_NOT_CARRIED`]). That covers a
 /// session-owned host that names no environment to carry too (decided by the launcher area on 2026-11-16). The folder
-/// stays the session's then, as SPEC.md has it ("Other sessions keep their working directory"); like any prefilled
+/// stays the session's then, as R-4M5QD has it ("other clones keep the directory"); like any prefilled
 /// folder it is untouched, so picking another host re-seeds it as in New.
 ///
 /// A refused launch waiting behind its notice comes back instead, with its draft and refusal, as New brings it back:
@@ -251,7 +252,7 @@ pub fn open_clone(session: &str, window: &mut Window, cx: &mut App) -> bool {
 
 /// Open Replace with of the session `session` (its key) in `window`: the same launcher Clone opens, prefilled from the
 /// session's host, folder (its existing directory, even for a managed checkout), title and stored launch, whose launch
-/// creates the new session and then deletes the source, with plain Replace's contract (SPEC.md, "Replace with"). Call
+/// creates the new session and then deletes the source, with plain Replace's contract (R-FZD2N). Call
 /// it from the handler of the user's action (the row menu's or the session header's "Replace with…"). Refused, returning
 /// `false`, exactly as [`open_clone`] is, and it likewise brings back a refused launch waiting behind its notice
 /// instead.
@@ -288,7 +289,7 @@ pub fn open_replace_with(session: &str, window: &mut Window, cx: &mut App) -> bo
 
 /// Open Restart with of the session `session` (its key) in `window`: the launcher in restart mode, showing the session's
 /// current settings with its launch kind, agent type, host, folder, name and initial prompt held, whose main action
-/// restarts the session with the edited settings, resuming its own or a named conversation (SPEC.md, "Restart with").
+/// restarts the session with the edited settings, resuming its own or a named conversation (R-XF9CS).
 /// Call it from the handler of the user's action (the session header's Restart menu). Refused, returning `false`, as
 /// [`open_clone`] is, and also while [`restart_with_unavailable`] names a reason; like New, it brings back a refused
 /// launch waiting behind its notice instead.
@@ -324,11 +325,11 @@ pub fn open_restart_with(session: &str, window: &mut Window, cx: &mut App) -> bo
 }
 
 /// Why Restart with is not offered for the session `session` (its key), for the header's Restart menu to draw its entry
-/// greyed with this as its hover help and accessible description (SPEC.md, "Restart with": "visible but greyed out
-/// otherwise, with a hover tooltip and accessible description explaining why"); `None` when it is offered. A session
-/// the store no longer holds has none to offer. This answers only whether the session's launch can be restarted with
-/// edits; while a launch is pending or a dialog is open, [`open_restart_with`] refuses as New does, which the menu shows
-/// by [`new_available`] like its other launcher entries.
+/// greyed with this as its hover help and accessible description (R-GAJC1: the entry "stays visible, greyed, with a
+/// tooltip saying why"; R-46TP5 adds the accessible description); `None` when it is offered. A session the store no
+/// longer holds has none to offer. This answers only whether the session's launch can be restarted with edits; while a
+/// launch is pending or a dialog is open, [`open_restart_with`] refuses as New does, which the menu shows by
+/// [`new_available`] like its other launcher entries.
 pub fn restart_with_unavailable(session: &str, cx: &App) -> Option<HostSentence> {
     let store = session::current_store(cx)?;
     let collections = store.read(cx).collections();
@@ -477,10 +478,10 @@ pub(super) const HOST_NOT_CARRIED: &str = "The source session reports a differen
      not carried over here — check the host below";
 
 /// The fresh environment a session's own environment stands for: the recipe and place of the sandbox or container that
-/// owns the host `row` runs on (SPEC.md, "Sandbox sessions" and "Container sessions": Clone, and New beside it, make a
-/// new one from them). Found by the host's registry id alone, with no installation check, as the old launcher found it
-/// (kept by the launcher area on 2026-11-16). `None` when that host is not one an environment owns, or carries no
-/// environment view to say which.
+/// owns the host `row` runs on (R-QFTN1 and R-AZ03K for Clone, R-WF938 for New beside it: each makes a new one from
+/// them). Found by the host's registry id alone, with no installation check, as the old launcher found it (kept by the
+/// launcher area on 2026-11-16). `None` when that host is not one an environment owns, or carries no environment view
+/// to say which.
 fn environment_of(collections: &Collections, row: &SessionRow) -> Option<LaunchTarget> {
     let host = collections.get::<HostView>(&HostView::key(row.host))?;
     if !host.is_session_owned {
@@ -503,13 +504,13 @@ pub(crate) enum ReplaceAnswer {
 
 /// Ask the YOLO question for a plain Replace the helm refused because the source's host asks before YOLO launches (the
 /// refusal's `HelmMarker::YoloConfirmation`), for the sidebar to draw inline where the user answered Replace: at the
-/// row, in the session header, or on the interrupted card (SPEC.md, "Creation": the confirmation is "shown with the
-/// control or surface that started the launch").
+/// row, in the session header, or on the interrupted card (R-1QBY8: the confirmation is "shown with the control or
+/// surface that started the launch").
 ///
 /// `host` is the source's host and `host_name` its name as the rest of the app shows it
 /// (`hosts::identity::display_name`), `launch` its stored launch (which says why it is YOLO), and `mark` the mark taken
 /// when the user answered Replace: the question takes focus, on Cancel, only if the user has not moved on since
-/// (SPEC.md: "a plain Replace's question, which arrives after its reply, takes focus only if the user has not moved on
+/// (R-V6G9Y: "a plain Replace's question, which arrives after its reply, takes focus only if the user has not moved on
 /// since answering Replace"). A saved YOLO launch can offer a guarded replacement when its agent supports Guarded.
 ///
 /// `retry` dispatches the chosen replacement under the caller's own key. It runs at most once: for Guarded, the one-off answer, or for the
@@ -519,7 +520,7 @@ pub(crate) enum ReplaceAnswer {
 /// open: the permanent answer's retry runs from the write's reply, after any press the user made meanwhile.
 ///
 /// Drawing is the caller's: draw what this returns as a child (`.child(question.clone())`) from the next frame on,
-/// where it is visible, scrolling its row, header or card into view (SPEC.md: "scrolled into view"); on the page, focus
+/// where it is visible, scrolling its row, header or card into view (R-1QBY8: "scrolled into view"); on the page, focus
 /// moves to Cancel at once, and a question not drawn in the next frame loses it. Once answered it draws nothing. While
 /// `question.in_flight(cx)` the permanent answer's write is out: if the caller stops drawing it meanwhile (the row
 /// scrolled away, the selection changed), the write still runs on and its success still calls `retry`, which must cope
@@ -588,7 +589,7 @@ fn open_host(collections: &Collections, selected: Option<&str>) -> Option<i64> {
         .map(|host| host.id)
 }
 
-/// The helm's own host, New's and Clone's fallback target: "the helm's own host" in SPEC.md, "Host". `None` only
+/// The helm's own host, New's and Clone's fallback target: "the helm's own host" in R-8X97J. `None` only
 /// before the helm has reported it.
 pub(super) fn local_host(collections: &Collections) -> Option<i64> {
     collections
@@ -598,7 +599,7 @@ pub(super) fn local_host(collections: &Collections) -> Option<i64> {
         .map(|host| host.id)
 }
 
-/// The folder a draft seeds for `host` (SPEC.md, "Working directory"): "the selected session's directory when that
+/// The folder a draft seeds for `host` (R-FB2G4): "the selected session's directory when that
 /// session is on the target host's installation", else `~`, "which each host expands to its own home". New's prefill
 /// and the host picker's re-seed of an untouched folder both take it, so picking another host and then the open
 /// session's again brings its folder back; so does a quick launch's template that changes the host, which re-seeds the
@@ -631,12 +632,12 @@ pub(crate) fn session_folder(
     .map(|row| row.info.cwd.clone())
 }
 
-/// Whether `host` is still the install session `row` was listed on (SPEC.md, "Host": "The comparison is by the
-/// registry's recorded install identity, so it protects exactly the installs that have one: a host that has never
-/// identified itself to the registry is compared by row id alone"). The identities must be equal, absent on both sides
-/// included, as in the old app's comparison; a row retargeted onto another install since then does not match, so New
-/// falls back to the helm's own host rather than aiming at the successor. A host whose reported identity contradicts
-/// its recorded one is not that install either, whatever the registry still records.
+/// Whether `host` is still the install session `row` was listed on (R-8X97J: "The comparison uses the registry's
+/// recorded install identity"; R-DVF7R: "A host that never identified itself is compared by row id alone"). The
+/// identities must be equal, absent on both sides included, as in the old app's comparison; a row retargeted onto
+/// another install since then does not match, so New falls back to the helm's own host rather than aiming at the
+/// successor. A host whose reported identity contradicts its recorded one is not that install either, whatever the
+/// registry still records.
 fn same_install(row: &SessionRow, host: &HostView) -> bool {
     row.host == host.id
         && row.host_identity == host.identity

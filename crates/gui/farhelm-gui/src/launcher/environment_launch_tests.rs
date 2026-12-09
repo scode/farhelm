@@ -3,7 +3,7 @@
 //! the draft's Runs on edit leaves it; the switch that makes that edit is `environment_view_tests`'s.
 //!
 //! The helm answers an environment create 202 with `{host_id, run_id}` once it admits the launch, and the outcome
-//! arrives on that run in the pushed host progress (SPEC_impl.md, "The UI channel"). So every launch here is answered
+//! arrives on that run in the pushed host progress (R-74FT7). So every launch here is answered
 //! in that order: the run pushed (the channel pushes what a command changed before its reply), the 202, then the run's
 //! end, and for a completed run the read of the new host's sessions. The new host is 99, the run `r1`.
 //!
@@ -312,7 +312,7 @@ fn busy(cx: &mut VisualTestContext) -> bool {
 
 // ---- Launching ------------------------------------------------------------------------------------------------------
 
-/// SPEC_impl.md, "Tensorlake sandbox sessions": a recipe launch has its own route and never falls through to the
+/// R-55JHY: a recipe launch has its own route and never falls through to the
 /// ordinary create. Specified: the press sends one `POST /api/environment-sessions` naming `web` on host1's place,
 /// unconfirmed, with a create in `~` naming no host.
 #[gpui::test]
@@ -328,7 +328,7 @@ fn a_new_container_sends_one_environment_create(cx: &mut TestAppContext) {
 }
 
 /// The session pane's New-as-focus-home relies on the session opening from the pushed outcome, never from the 202, and
-/// SPEC.md's "A successful New or Clone opens its session only while ... the user has pressed no key" applies to the
+/// R-C6E1B's "A successful New or Clone opens its session only while ... the user has pressed no key" applies to the
 /// whole create. Specified: after the 202 nothing opens and the launcher stays busy; once the run completes and the new
 /// host's session `b` is read, `b` opens, as an ordinary create's reply opens its session.
 #[gpui::test]
@@ -350,7 +350,7 @@ fn a_completed_run_opens_its_session_only_then(cx: &mut TestAppContext) {
     assert!(!busy(cx), "and the launch is over");
 }
 
-/// SPEC.md, "Creation": a success the user moved on from moves nothing, and "a display-only pill says Started “name”".
+/// R-PZA4M and R-KYPFG: a success the user moved on from moves nothing, and the pill "says Started “name”".
 /// Specified: a key press after the press, then the run completing with `b`: the selection stays and the Started
 /// report names `b`.
 #[gpui::test]
@@ -368,10 +368,10 @@ fn a_completed_run_the_user_moved_on_from_reports_started(cx: &mut TestAppContex
     );
 }
 
-/// SPEC.md, "Quick launch": "When New was never shown and success selects its session, the rename dialog opens over
-/// it". An environment create's success goes through the same settle, so a hidden quick launch into a container is
-/// named too. Specified: a launcher prepared out of sight on a container draft launches without showing; its run's
-/// completion opens `b` with the naming editor over it.
+/// R-PRE6K: "When New was never shown and success selects the session, the naming dialog opens". An environment
+/// create's success goes through the same settle, so a hidden quick launch into a container is named too. Specified: a
+/// launcher prepared out of sight on a container draft launches without showing; its run's completion opens `b` with
+/// the naming editor over it.
 #[gpui::test]
 fn an_unseen_quick_launch_into_a_container_is_handed_to_naming(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx);
@@ -406,9 +406,9 @@ fn an_unseen_quick_launch_into_a_container_is_handed_to_naming(cx: &mut TestAppC
     );
 }
 
-/// SPEC.md, "Sandbox sessions" (which containers follow): a failed launch "shows Not launched. with the reason", and a
-/// failure "restores the same launcher with its draft". The helm's run already starts its reason with "Not launched.",
-/// so the launcher must not say it twice, and the recipe and place must survive, or a retry means choosing them again.
+/// R-DS5H8 (which containers follow, R-ADKGZ): a failed launch "shows Not launched. with the reason", and R-1ZYR9: a
+/// failure "restores the same launcher and draft". The helm's run already starts its reason with "Not launched.", so
+/// the launcher must not say it twice, and the recipe and place must survive, or a retry means choosing them again.
 /// Specified: the run fails with "Not launched. the image did not build"; the launcher comes back saying exactly that,
 /// still in a container of `web` on host1.
 #[gpui::test]
@@ -461,10 +461,10 @@ fn the_look_at_the_202_sees_the_run(cx: &mut TestAppContext) {
     assert_eq!(shown_refusal(cx).as_deref(), Some("Not launched. no room"));
 }
 
-/// SPEC_impl.md, "The UI channel": "A run the client waits for that is no longer listed means the client cannot learn
-/// how the launch ended; Hosts shows whatever environment it left." The launcher must say that rather than "Not
-/// launched.", since the environment may exist. Specified: the run is listed, then goes; the launcher comes back with
-/// its own words for that, without the lead.
+/// R-HDMPT: "If a run the client waits for has left the listing, the client cannot learn how the launch ended; Hosts
+/// shows whatever environment it left." The launcher must say that rather than "Not launched.", since the environment
+/// may exist. Specified: the run is listed, then goes; the launcher comes back with its own words for that, without the
+/// lead.
 #[gpui::test]
 fn a_run_that_goes_away_comes_back_without_not_launched(cx: &mut TestAppContext) {
     let (mut helm, cx) = window(cx);
@@ -571,7 +571,7 @@ fn a_reset_during_the_wait_leaves_nothing_behind(cx: &mut TestAppContext) {
     }
 }
 
-/// SPEC.md, "Creation": "Launches and changes to the host registry still exclude each other." An environment create's
+/// R-0762X: "Launches and host-registry changes exclude each other." An environment create's
 /// operation key clears on the 202 while the launch goes on for minutes, so the launcher's busy state is what holds the
 /// host registry's side back. Specified: after the 202, while the run runs, Add host's submission sends no probe and
 /// says why, a host's Update sends nothing, and host2's Remove sends no removal; once the run ends, a launch no longer
@@ -632,8 +632,8 @@ fn host_changes_wait_for_the_whole_environment_create(cx: &mut TestAppContext) {
     assert!(!cx.update(|_, cx| crate::hosts::launch_in_flight(cx)));
 }
 
-/// SPEC.md, "Container sessions": "Launch progress names Preparing <recipe> on <host>…, … Creating a <recipe> container
-/// on <host>…", each with elapsed time, rather than the plain "Launching … on <host>…", since the steps take minutes.
+/// R-778KG: progress shows "Preparing <recipe> on <host>…", "Creating a <recipe> container on <host>…" and the later
+/// steps, each with elapsed time, rather than the plain "Launching … on <host>…", since the steps take minutes.
 /// Specified: two seconds after the press of an accepted container launch, the progress pill is named by the run's
 /// running step.
 #[gpui::test]
@@ -664,7 +664,7 @@ fn accept_explained(helm: &mut FakeHelm, cx: &mut VisualTestContext, create: &Fa
     settle(cx);
 }
 
-/// SPEC.md, "Creation": the pending pill shows "elapsed seconds", and the run starts as the helm admits the launch,
+/// R-E733N: the pending pill shows "elapsed seconds", and the run starts as the helm admits the launch,
 /// just after the press. Counted from the pill's first draw instead, the first step would read "0 s" after the user
 /// had already waited two seconds. Specified: two seconds after the press of an accepted container launch, the pill
 /// is named by the run's first step and paints "2 s", not "0 s".

@@ -1,8 +1,9 @@
 # Parity: Sidebar and session view
 
 Old Playwright specs (reference commit `24bc0580`; read one with `git show 24bc0580:e2e/<path>`) and what replaces them
-in the GPUI app. Port behavior from SPEC.md and these specs' acceptance cases, not one spec file at a time. SPEC.md
-sections: Session list, Status, Topology, Session view, Lifecycle operations.
+in the GPUI app. Port behavior from the product spec and these specs' acceptance cases, not one spec file at a time.
+Product spec parts: `CONTRACT/session-list.md`, `CONTRACT/hosts-ui.md`, `CONTRACT/session-status-row.md`,
+`CONTRACT/session-view.md`, `CONTRACT/sessions-lifecycle.md`.
 
 The area covers the session list, the quick switcher, and the session view's chrome around the terminal: the header's
 Stop, Restart, Replace, Clone and Delete, the details bar, and the interrupted and unreachable-host cards (the tab
@@ -66,9 +67,9 @@ crates/gui/farhelm-gui/src/sidebar/tests.rs `the_header_shows_the_wordmark_and_t
 `the_wordmark_paths_are_not_swapped`. Superseded: the helm and window skew half of that case ("The helm runs Farhelm
 <helm>; this window is a development build of Farhelm.", and "... this window was built as Farhelm <window>." for a
 release window) and the macOS build mismatch notice below the bar: the desktop app attaches only to the helm it embeds
-(SPEC.md, "Non-goals for v1": "the desktop app attaches only to the helm it embeds"), so the window and its helm are one
-build (the version readout's deviation below). The other macOS cases: the 48-pixel bar with room for the window buttons
-is crates/gui/farhelm-gui/src/desktop/tests.rs
+(R-B9WN9: "the desktop app attaches only to the helm it embeds"), so the window and its helm are one build (the version
+readout's deviation below). The other macOS cases: the 48-pixel bar with room for the window buttons is
+crates/gui/farhelm-gui/src/desktop/tests.rs
 `the_band_rows_are_48_high_at_the_top_and_the_app_bar_keeps_the_lights_clear`, and the controls staying clear of the
 buttons in a narrow window is `in_a_narrow_window_the_app_bar_runs_above_both_panes` (both built on macOS only, so only
 a Mac run shows them); the reservation before the session shell exists is superseded, since the GPUI app has no sign-in
@@ -208,7 +209,7 @@ rest, case by case (tests in crates/gui/farhelm-gui/src unless a path says other
   `this_windows_delete_of_a_hidden_open_session_opens_the_next_session` and session_pane/tests.rs
   `a_removal_pushed_from_elsewhere_selects_the_next_session_whose_terminal_takes_focus`.
 - `a second client's launch alone takes the terminal over`: superseded (decided by the migration's orchestrator on
-  2026-11-16): SPEC.md, "One GUI at a time", has a second window take the helm's seat and the first go inert as a whole
+  2026-11-16): R-JF0J0 and R-D7EJM have a second window take the helm's seat and the first go inert as a whole
   (crates/farhelm-helm/src/ui_channel_tests.rs
   `taking_the_seat_displaces_the_holder_and_its_release_keeps_the_successor`, session_tests.rs
   `a_displaced_window_waits_for_take_back_then_rebuilds`).
@@ -540,10 +541,10 @@ partly: crates/gui/farhelm-gui/src/sidebar/tests.rs `the_sidebar_draws_the_store
 crates/gui/farhelm-gui/src/components/tests/divider.rs `a_divider_reports_its_drag_double_click_and_arrows`;
 scripts/gui-e2e-smoke.py `test_37_the_focused_sidebar_divider_steps_the_helms_width`. The device storage cases
 (`localStorage` holding the width less the rail, a reload keeping it) are superseded: the width is a helm preference
-(SPEC.md, "Session list", decided by the maintainer on 2026-11-13), and the reload case is the pushed-change test. The
-heading actions inside the sidebar at 296, 396 and 656: the heading now holds the order's title, Trash, Templates and
-New (Add host is the rail's, Update all the attention list's), and at the narrowest width, the one that can run out of
-room, crates/gui/farhelm-gui/src/session_list/row_tests.rs
+(R-HMEQP, decided by the maintainer on 2026-11-13), and the reload case is the pushed-change test. The heading actions
+inside the sidebar at 296, 396 and 656: the heading now holds the order's title, Trash, Templates and New (Add host is
+the rail's, Update all the attention list's), and at the narrowest width, the one that can run out of room,
+crates/gui/farhelm-gui/src/session_list/row_tests.rs
 `the_headings_title_and_actions_stay_whole_at_the_narrowest_sidebar` (real text system). The terminal's columns growing
 after a narrower drag are the terminal area's, from its own fit of its pane. The second case's narrow-window chrome: the
 fixed macOS app bar is the title band's 48 pixels (crates/gui/farhelm-gui/src/desktop/tests.rs
@@ -599,9 +600,9 @@ crates/gui/farhelm-gui/src/session_list/row_tests.rs
 expansion: crates/gui/farhelm-gui/src/session_list/host_rail/expansion/tests.rs
 `the_expand_control_sits_below_help_with_the_old_toggles_words`,
 `expanding_writes_the_preference_and_shows_the_choice_in_flight`,
-`the_rail_follows_the_stored_preference_and_its_pushes` (the persistence case, superseded by the helm preference
-SPEC_impl.md keeps, decided by the maintainer on 2026-11-13: a window opens as the helm stores it, and a pushed change
-reaches it), `a_refused_expansion_leaves_the_rail_as_stored_and_shows_nothing`,
+`the_rail_follows_the_stored_preference_and_its_pushes` (the persistence case, superseded by the helm preference R-2G9MF
+keeps, decided by the maintainer on 2026-11-13: a window opens as the helm stores it, and a pushed change reaches it),
+`a_refused_expansion_leaves_the_rail_as_stored_and_shows_nothing`,
 `tab_reaches_the_control_and_enter_and_space_toggle_it_keeping_focus` (keyboard expansion),
 `the_expanded_rail_names_its_rows_and_keeps_every_mark_in_its_column` (expanded rows, the expanded labels, captions
 gone, marks in their column and foot controls unmoved) and
@@ -672,18 +673,18 @@ as problems, "Deleting" as work in progress, routine suspensions with no row),
 `credentials_and_tunnels_join_a_rows_words` (undelivered credentials and failed tunnels added to a row's words, tunnels
 only while connected), `environment_rows_offer_details_and_go_when_the_environment_recovers` and
 `failed_tunnels_show_only_while_the_host_reads_connected`. Details on a "Resume failed" or "Stopped" row reaches no
-Resume in Hosts yet, since Hosts' Resume is not ported (the session's own card offers one). SPEC.md, "Sandbox sessions",
-asks the attention area for a failed deletion's reason and Retry; the old row offered only Details with that sentence
-already in SPEC.md, so the GPUI migration's orchestrator decided on 2026-11-16 that the old app is its reference
-reading: the row shows the failure and leads to Hosts, which shows the reason and Retry, and SPEC.md's wording is to be
+Resume in Hosts yet, since Hosts' Resume is not ported (the session's own card offers one). R-4S0RT asks the attention
+area for a failed deletion's reason and Retry; the old row offered only Details with that sentence already in the
+product spec, so the GPUI migration's orchestrator decided on 2026-11-16 that the old app is its reference reading: the
+row shows the failure and leads to Hosts, which shows the reason and Retry, and the product spec's wording is to be
 revised to say so.
 
 ### `tests/work-start-order.spec.ts`
 
 Tests: 1. Covers: active sessions lead across bursts, idle demotion, reload and rename.
 
-replaced. The order is the helm's and the supervisor's (SPEC.md, "Session list": "The grouping and the key are
-authoritative helm and supervisor data"): crates/farhelm-helm/src/aggregate.rs
+replaced. The order is the helm's and the supervisor's (R-JD8ES: "Sort buckets and the work-start key are authoritative
+helm and supervisor data"): crates/farhelm-helm/src/aggregate.rs
 `activity_order_moves_for_a_new_burst_or_a_group_change_only` (running first, a finished session dropping below on an
 unchanged key, a new burst promoting) and `activity_keeps_the_work_start_order_and_tiebreaks_inside_each_group`, with
 what starts a burst in crates/farhelm-supervisor/src/service/ticker.rs
@@ -759,7 +760,7 @@ crates/gui/farhelm-gui/src/prompt_tests.rs `a_question_given_a_scroll_stop_lets_
 golden of the bulk question. The golden set takes no new pictures since 2026-11-16 (decided by the GPUI migration's
 orchestrator), and an app scene, which stands in for one, cannot show the question: the bridge's command line
 (`scripts/gui-agent.py`'s `click`, which passes on `gpui-agent`'s) sends no modifier keys, so it cannot mark a row, and
-SPEC.md has no keyboard way to mark. The question's rows and words are
+the product spec has no keyboard way to mark. The question's rows and words are
 `a_bulk_delete_question_lists_each_target_and_cancel_keeps_the_marks`'s. The bridge's protocol does carry modifiers on a
 mouse-down, so a modifier option on its `click` would make a scene and an end-to-end smoke step possible. Sandbox and
 recipe container rows' environment-wide cases are under `tests/tensorlake-sandbox-sessions.spec.ts` below.
@@ -823,9 +824,9 @@ crates/gui/farhelm-gui/src/session_list/pin_drag_tests.rs `a_retired_pin_has_no_
 them out of the marked bar's Stop (Delete keeps them) is in `tests/bulk-session-actions.spec.ts`'s tests above. No
 screenshot scene and no smoke step: the bridge seeds sessions only through the helm's create, which refuses the retired
 launch, so no app run can show one. Recorded deviations: the card is a keyboard stop where focus rests, where the old
-card was no stop; SPEC.md, "Where focus rests", names no home for a retired session, so the card was made home by
-analogy with the other cards that stand where a terminal would be (the migration's orchestrator's brief of 2026-11-15);
-and on an unreachable host the unavailable card stands alone in its place.
+card was no stop; the focus rules (`CONTRACT/keyboard-focus.md`) name no home for a retired session, so the card was
+made home by analogy with the other cards that stand where a terminal would be (the migration's orchestrator's brief of
+2026-11-15); and on an unreachable host the unavailable card stands alone in its place.
 
 ### `tests/ui-plan-regressions.spec.ts`
 
@@ -923,9 +924,8 @@ even when its words speak of YOLO, as "Replace: …"), `a_yolo_refused_replace_a
 `a_replaces_delete_notice_shows_in_the_band_while_the_replacement_has_work_running` (the reply's `delete_notice` in the
 Delete notice band, unprefixed, as the old app showed it); scripts/gui-e2e-smoke.py
 `test_34_stop_and_replace_from_the_row_menu`. The retry-key cases are superseded, as [Launcher](launcher.md) has them
-too (the GUI writes no retry keys: SPEC_impl.md, "One failure path: the reset"); the row question's Cancel help is the
-old row's ("Cancel: keep this session as it is"); the header's Replace is
-crates/gui/farhelm-gui/src/session_pane/header_tests.rs
+too (the GUI writes no retry keys: R-8BYNK); the row question's Cancel help is the old row's ("Cancel: keep this session
+as it is"); the header's Replace is crates/gui/farhelm-gui/src/session_pane/header_tests.rs
 `the_headers_replace_asks_the_rows_question_and_sends_its_guard`,
 `a_yolo_refused_replace_from_the_header_asks_below_its_top_row`,
 `cancelling_the_headers_question_gives_the_terminal_its_height_back` and
@@ -1081,7 +1081,7 @@ bytes copied, the warning's wording, above the bar, unclipped and inside the win
 folder's warning wording is `copying_a_hidden_character_in_the_directory_warns_for_the_folder`),
 `the_checkout_mark_names_the_repository_and_explains_the_checkout`, `the_copy_fields_follow_the_terminal_in_tab_order`,
 `a_confirmation_does_not_follow_another_selection`, `an_oversized_title_is_clipped_and_the_mark_and_age_stay_whole` (a
-long command cut too), `the_copy_fields_give_way_before_the_title_and_host` (SPEC's order, see the deviations),
+long command cut too), `the_copy_fields_give_way_before_the_title_and_host` (R-2RQ74's order, see the deviations),
 `an_empty_or_blank_value_shows_the_old_marker_and_copies_the_raw_bytes`,
 `the_checkout_mark_explains_an_environments_checkout`, `the_warning_wraps_inside_a_narrow_window`;
 crates/gui/farhelm-gui/src/components/tests/copy_field.rs (the 1.5 s confirmation per click, restarted by a second
@@ -1291,7 +1291,7 @@ Delete unavailable and sending nothing while it is open, available again after C
 card cleared its prompt once hidden), `the_cards_restart_and_replace_wait_for_a_host_change` (as the header's and the
 row's do), `the_cards_replace_with_says_why_it_waits_while_a_launch_is_pending` (as the row's and the header's Replace
 with do), `a_legacy_sessions_card_offers_replace_with_in_place_of_replace` (Replace with, no plain Replace; opening the
-launcher is the launcher's), `the_card_is_home_enter_does_nothing_and_tab_reaches_restart_then_replace` (SPEC.md's rule
+launcher is the launcher's), `the_card_is_home_enter_does_nothing_and_tab_reaches_restart_then_replace` (R-KE5VJ's rule
 for the stopped session's card, which the old card never had), and its words per offer, legacy launches included,
 crates/gui/farhelm-gui/src/session_pane/card.rs `the_cards_words_say_what_ended_and_what_each_choice_does`; the card's
 Replace's YOLO question is in `tests/replace.spec.ts`'s row. No smoke step: no seeded session is interrupted, and
@@ -1784,7 +1784,7 @@ ported: the session header's Clone, Replace with… and Restart with…, and the
 handoffs, which show Sessions in place of the Hosts panel once the launcher opens (`session_pane/header.rs` and
 `session_pane/card.rs`, through `session_list::show_sessions`), as in the old app, whose card went through the header's
 path (the header's three decided by the migration's orchestrator on 2026-11-16; the card applied by this area on
-2026-11-17 because it took the same path in the old app; SPEC.md says so). The focus half, Cancel back on New, is the
+2026-11-17 because it took the same path in the old app; R-84SW3 says so). The focus half, Cancel back on New, is the
 launcher deviation below ("Closing the launcher returns focus to what held focus when it opened").
 
 - crates/gui/farhelm-gui/src/session_pane/header_tests.rs
@@ -1843,7 +1843,7 @@ Where the port does not match the old app, and why. Each stays until the work na
   the old one had no fill. The row's open control is the one component the session rows use as well.
 - An unaliased sandbox's or container's short name (its attention row, its host progress card, and the session list's
   one short-name rule, which now calls the same function) is the host's name as Hosts shows it (`farhelm-sess-…`), where
-  the old app derived it from the helm's registry coordinate and read `podman:farhelm-sess-…` for a container. SPEC.md
+  the old app derived it from the helm's registry coordinate and read `podman:farhelm-sess-…` for a container. R-0380F
   derives a short name only from an SSH hostname, and a real container run on 2026-11-16 reported the prefix
   (`hosts/identity/tests.rs` `an_environment_hosts_short_name_is_its_name_not_its_coordinate`,
   `session_list/attention/tests.rs` `an_environment_row_names_its_host_as_hosts_does`).
@@ -1874,34 +1874,34 @@ Where the port does not match the old app, and why. Each stays until the work na
   `a_failed_listing_keeps_its_rows_and_says_so_until_the_next_listing`). Since the rows stay, an open row menu stays
   too, and follows its button down past the line and back up; the old one closed with its row.
 - An open row menu stays open and moves with its button when a pushed listing moves the row, where the old app closed it
-  whenever its button moved (the old popover-movement specs; SPEC.md, "Things changing underneath", has the menu move
-  with its session). A reorder, another row's removal and a host registry push are tested by
-  `session_list/menu_tests.rs` `an_open_menu_follows_its_button_through_what_the_helm_pushes`, content growing above the
-  rows by `session_list/delete_notice_tests.rs`
-  `an_open_row_menu_stays_open_and_follows_its_button_when_the_band_appears`. The same holds for scrolling the list and
-  resizing the window, which the old app also closed the menu on: the menu follows its button each frame, kept inside
-  the window (`layers_tests.rs` `a_popover_placed_by_its_owners_rule_follows_it_each_frame_and_is_kept_inside`), and
-  closes as for a removed row once a scroll takes its row out of the rows the list draws (`session_list::menu`'s
-  `RowLayers`), which no test drives yet: test to port (raised 2026-11-16).
-- The row menu keeps Tab inside itself, walking its commands and wrapping, as SPEC.md's "Keyboard focus" has it for
-  every menu ("Inside a dialog or menu, focus stays inside"); the old row menu let Tab leave it
-  (`tests/sidebar.spec.ts`, "opening the actions menu enters it, and Tab leaves it"). Tested by
-  `session_list/menu_tests.rs` `the_menu_opens_beside_its_button_holds_focus_and_leaves_the_selection`. The order menu's
-  entry below says the same for that menu.
+  whenever its button moved (the old popover-movement specs; R-ZQ9X6 has the menu move with its session). A reorder,
+  another row's removal and a host registry push are tested by `session_list/menu_tests.rs`
+  `an_open_menu_follows_its_button_through_what_the_helm_pushes`, content growing above the rows by
+  `session_list/delete_notice_tests.rs` `an_open_row_menu_stays_open_and_follows_its_button_when_the_band_appears`. The
+  same holds for scrolling the list and resizing the window, which the old app also closed the menu on: the menu follows
+  its button each frame, kept inside the window (`layers_tests.rs`
+  `a_popover_placed_by_its_owners_rule_follows_it_each_frame_and_is_kept_inside`), and closes as for a removed row once
+  a scroll takes its row out of the rows the list draws (`session_list::menu`'s `RowLayers`), which no test drives yet:
+  test to port (raised 2026-11-16).
+- The row menu keeps Tab inside itself, walking its commands and wrapping, as R-KR9GC has it for every menu ("Inside a
+  dialog or menu, focus stays inside"); the old row menu let Tab leave it (`tests/sidebar.spec.ts`, "opening the actions
+  menu enters it, and Tab leaves it"). Tested by `session_list/menu_tests.rs`
+  `the_menu_opens_beside_its_button_holds_focus_and_leaves_the_selection`. The order menu's entry below says the same
+  for that menu.
 - Cancel on a row's Delete question closes it with focus on the row's ⋯ and no menu open, where the old question stood
   in the menu's panel and Cancel brought back the commands: a command closes the menu before its question opens
   (`session_list::menu`'s module docs), so the question is a layer of its own.
 - A row's Delete question keeps the words it opened with and its answer sends the guard of what it showed, as every
-  confirmation does (SPEC_impl.md, "Questions: the prompt": "A confirmation freezes what it shows when it opens"); the
-  old question reworded itself when the session changed under it (to "Delete anyway" once nothing was alive, or to the
-  tabs alone once the agent ended) and its answer sent the new state's precondition
-  (`tests/delete-precondition.spec.ts`'s drifted-prompt cases, `tests/terminal.spec.ts`'s "an alive-to-exited status
-  change under an open confirm prompt keeps confirming, with the fallback wording"). Only the bulk question rewords. The
-  header's Restart question is frozen the same way: opened on a working agent, its answer consents to stopping the agent
-  even if the agent exits meanwhile, where the old one reworded and withdrew that consent
-  (`tests/terminal-restart.spec.ts`, "a restart prompt that drifted to an exited agent no longer consents to a stop").
-  The migration's orchestrator decided on 2026-11-16 to keep the delete-precondition drift cases as this deviation.
-  Tested by `session_list/menu_tests.rs` `a_question_answers_once_for_what_it_showed_even_after_the_session_changed`.
+  confirmation does (R-CYFE7: "when a confirmation opens, it freezes what it shows"); the old question reworded itself
+  when the session changed under it (to "Delete anyway" once nothing was alive, or to the tabs alone once the agent
+  ended) and its answer sent the new state's precondition (`tests/delete-precondition.spec.ts`'s drifted-prompt cases,
+  `tests/terminal.spec.ts`'s "an alive-to-exited status change under an open confirm prompt keeps confirming, with the
+  fallback wording"). Only the bulk question rewords. The header's Restart question is frozen the same way: opened on a
+  working agent, its answer consents to stopping the agent even if the agent exits meanwhile, where the old one reworded
+  and withdrew that consent (`tests/terminal-restart.spec.ts`, "a restart prompt that drifted to an exited agent no
+  longer consents to a stop"). The migration's orchestrator decided on 2026-11-16 to keep the delete-precondition drift
+  cases as this deviation. Tested by `session_list/menu_tests.rs`
+  `a_question_answers_once_for_what_it_showed_even_after_the_session_changed`.
 - The old page put every row in the document, so a screen reader could list all of them. The port draws only the rows in
   view and a few beyond (building every row on every redraw cost about 12% of a core at 200 sessions), so assistive
   technology and the test bridge see only those; the rest are reached by scrolling. This one is meant to stay.
@@ -1915,23 +1915,23 @@ Where the port does not match the old app, and why. Each stays until the work na
   tracks a focus handle so the row stays drawn while one of its controls holds focus, and the coordinator's press rule
   for such a container keeps focus in place. Harmless: it only matters when a control other than the terminal holds
   focus. A contain-only press kind would remove it (watch list).
-- Not a deviation from the old app but a gap against SPEC.md that the port keeps from it: a bulk Delete of several
+- Not a deviation from the old app but a gap against R-74JV4 that the port keeps from it: a bulk Delete of several
   sessions whose checkouts could not be archived shows only the last of their notices in the Delete notice band, each
-  replacing the one before, where SPEC.md asks that each such outcome be visible. The bulk sandbox and container Delete
+  replacing the one before, where R-74JV4 asks that each such outcome be visible. The bulk sandbox and container Delete
   keeps the same one-notice band, as the old one did: each reply goes to the band as it arrives, so a later "stays"
   count replaces an earlier one and a sealing reply retires its sandbox's.
 - A Replace refused after its source was already removed (the helm's "whether the original … was removed is unknown")
   has no row to show its words on, since they belong to the source; the selection moves on as for any removal. The old
   app showed them only in the header while the source stayed selected, which it does not here once the Replace settles.
 - A plain Replace's YOLO question shows where the Replace was asked: in the source's row, under its lines, or below the
-  open session's top row for the header's Replace (SPEC.md: "shown with the control or surface that started the
+  open session's top row for the header's Replace (R-1QBY8: "shown with the control or surface that started the
   launch"). A question asked from the header shows at the source's row instead while the source is not the open session,
   since the header is drawn only for the open session, so it is never shown nowhere. The old app drew every sidebar and
   header Replace question in one place, after the list's rows, headed "Replace <title>"; here the row or header it sits
   in names the session, and no heading is drawn. It is drawn on the window's ground, also on the selected row's accent
   fill.
 - The old row menu's Replace, Stop, Mark read, Mark unread, Pin to top, Unpin, Move up and Move down had no tooltip,
-  since SPEC.md exempts an item that shows a description line. The component layer has no form of hover help that stands
+  since R-4J7VJ exempts an item that shows a description line. The component layer has no form of hover help that stands
   for a visible description, so they carry one, as Rename and Delete already did. So do Clone and Replace with…, with
   the old header Clone's tooltip and the old interrupted card's Replace with tooltip.
 - The header's caret menus open below their caret, as every popover of the layer manager does, where the old ones sat
@@ -1943,7 +1943,7 @@ Where the port does not match the old app, and why. Each stays until the work na
   112-pixel floor only as far as the top row has room".
 - The old order hold was also kept while a row's notification list was open (`popover-movement.spec.ts`, "a held served
   refusal reorder preserves an open bell"); here only a row's menu or a question one of its commands asked keeps it, as
-  SPEC.md names. The pointer on an open notification list is not over the rows, so the order can catch up under it, and
+  R-PC5WR names. The pointer on an open notification list is not over the rows, so the order can catch up under it, and
   that is harmless: the list is anchored to its row's bell and moves with it, so a reorder cannot put a different
   session under the pointer. This one is meant to stay.
 - A pinned row's title truncates beside its pin glyph, and the glyph's 16-pixel line box is held to its own size, so a
@@ -1954,18 +1954,18 @@ Where the port does not match the old app, and why. Each stays until the work na
   row's menu is open cannot focus the grip (the coordinator refuses a move out of an open layer), so focus goes back to
   the menu's button. Escape ends a drag wherever focus is in the sidebar's body (the host rail, the list and the rail's
   foot) and goes no further, as the old document-level listener had it; with a dialog open (Rename, opened by its
-  shortcut mid-drag) Escape closes the dialog instead, by the layer manager's rule for Escape (SPEC_impl.md, "Overlays:
-  the layer manager"), where the old listener ended the drag and left the dialog open, and with focus on the sidebar's
-  width divider or the session pane's controls (only Tab reaches them mid-drag) or in a terminal it does not reach the
-  drag. After a cancel focus stays on the grip. After a drop the grip is not drawn while the move is in flight, so the
-  coordinator sends the lost focus home, where the old grip, disabled meanwhile, lost it to the page. A drag also ends
-  when its window loses keyboard activation, where the old one ended when its pointer capture was lost. A row that
-  cannot move just now (a request of its session in flight, a question of its row open, the listing unavailable) draws
-  no grip, where the old one drew a hidden disabled button that kept the press; a press in that gutter opens the row. A
-  retired containerized session's row has no grip, as the old one's was disabled, and stays a drop target, as it was;
-  the old grip was also disabled while navigation was locked, which does not exist here. A drag also ends when its row
-  is scrolled so far that the virtualized list no longer draws it, which the old list, drawing every row, never did. The
-  dot field's fourth row, a one-pixel sliver of the old gradient, is not drawn.
+  shortcut mid-drag) Escape closes the dialog instead, by the layer manager's rule for Escape (R-X7RG1), where the old
+  listener ended the drag and left the dialog open, and with focus on the sidebar's width divider or the session pane's
+  controls (only Tab reaches them mid-drag) or in a terminal it does not reach the drag. After a cancel focus stays on
+  the grip. After a drop the grip is not drawn while the move is in flight, so the coordinator sends the lost focus
+  home, where the old grip, disabled meanwhile, lost it to the page. A drag also ends when its window loses keyboard
+  activation, where the old one ended when its pointer capture was lost. A row that cannot move just now (a request of
+  its session in flight, a question of its row open, the listing unavailable) draws no grip, where the old one drew a
+  hidden disabled button that kept the press; a press in that gutter opens the row. A retired containerized session's
+  row has no grip, as the old one's was disabled, and stays a drop target, as it was; the old grip was also disabled
+  while navigation was locked, which does not exist here. A drag also ends when its row is scrolled so far that the
+  virtualized list no longer draws it, which the old list, drawing every row, never did. The dot field's fourth row, a
+  one-pixel sliver of the old gradient, is not drawn.
 - The old status dot was hidden from assistive technology (`aria-hidden`), its toggle reachable only through the row
   menu's item. The port's dot is a control with a role and a name, the action and the session's title ("Mark read:
   <title>"), because every component takes both; like the old dot it never takes focus, so the keyboard path is still
@@ -1975,17 +1975,17 @@ Where the port does not match the old app, and why. Each stays until the work na
   screen reader announces it once or on each second's redraw is not checked yet.
 - While the window was not focused, the old app paused the running pulse (`animation-play-state: paused`), so a dot
   could stay frozen mid-dip at a level nobody chose. The port draws it at full opacity there instead. That is still,
-  which is all SPEC.md asks ("stand still while the Farhelm window is not focused"), and it is the one still state that
+  which is all R-4WW0S asks ("stand still while the Farhelm window is not focused"), and it is the one still state that
   does not depend on timing: an exact freeze would need the ticker's shared count to stop for every view, which it
   cannot promise while anything else animates. This one is meant to stay; no later work removes it.
 - Picking the session that is already open in the quick switcher focuses its terminal. The old switcher returned focus
-  to whatever held it when the switcher opened; SPEC.md's focus rulebook ("Choosing a session, including the one already
-  selected, focuses its terminal") takes precedence. In the old tests the opener was that terminal, so both read the
-  same there. This one is meant to stay.
+  to whatever held it when the switcher opened; R-CAC7H ("Choosing a session, including the one already selected,
+  focuses its terminal") takes precedence. In the old tests the opener was that terminal, so both read the same there.
+  This one is meant to stay.
 - The quick switcher ranks matches within each group by how well they matched (a word start, then an unbroken substring,
   then scattered), with activity order only breaking ties, and marks the occurrence that earned the rank. The old
   switcher, and the port at first, kept each group in activity order alone and marked the leftmost scattered alignment,
-  so a scattered title match from a newer session was listed above a title holding exactly the query. SPEC.md changed
+  so a scattered title match from a newer session was listed above a title holding exactly the query. R-6HPXC changed
   with it. This one is meant to stay.
 - The old quick switcher closed on a primary click's release on its backdrop; the port closes on a press of any button
   outside the card, as the layer manager's popovers do. The press is still taken by the veil, so nothing under it acts.
@@ -2010,11 +2010,11 @@ Where the port does not match the old app, and why. Each stays until the work na
 - While a stopped container starts again, the unavailable card and Resume's help say "Starting the container again;
   sessions that were running come back ended, or interrupted if its host restarted, with Restart where a conversation
   was captured.", where the old app said its sessions "return as interrupted, with Restart available", true only after a
-  reboot. SPEC.md ("Container sessions") has both cases: "A host reboot interrupts sessions last known live", and a
-  container stopped and started on the same host boot returns ended sessions through ordinary exit classification, which
-  the helm does (they come back exited, exit code unknown). The card cannot tell which case it is in, so it names both;
-  the wording follows SPEC.md, decided by the GPUI migration's orchestrator on 2026-11-16
-  (`session_pane/environment_tests.rs` `the_cards_words_and_resume_follow_the_host`).
+  reboot. R-XNR62 has both cases: "A host reboot interrupts sessions last known live", and a container stopped and
+  started on the same host boot returns ended sessions through ordinary exit classification, which the helm does (they
+  come back exited, exit code unknown). The card cannot tell which case it is in, so it names both; the wording follows
+  R-XNR62, decided by the GPUI migration's orchestrator on 2026-11-16 (`session_pane/environment_tests.rs`
+  `the_cards_words_and_resume_follow_the_host`).
 - The age column is at least four characters of the age's own 12-pixel monospace face wide (28.8 pixels), where the old
   grid's `minmax(4ch, max-content)` counted four characters of the row's interface font. Every age under a thousand days
   still fits inside it, so the ages and the titles' ends line up as before.
@@ -2040,16 +2040,16 @@ Where the port does not match the old app, and why. Each stays until the work na
 - An avatar's menu opens on a secondary click (a right press, or a Ctrl+click on macOS) and on Shift+F10, but not on the
   keyboard's ContextMenu key, which GPUI names on neither platform.
 - The old count line's unsupported-filter wording (" — this helm does not support filtering, so the filter was ignored")
-  is not ported, though SPEC.md still names the warning: it answered an old helm that ignored a filter, and the UI
+  is not ported, though R-CYJQ1 still names the warning: it answered an old helm that ignored a filter, and the UI
   channel's helm applies its query or refuses it, so its listings carry nothing that could call for it (the `filters`
   module's NOTE).
 - A refused write of the list's order is logged and shows nothing, and the list and its title stay in the stored order.
-  SPEC.md, "Errors and diagnostics", counts the order among the best-effort preferences: a failed save is logged but
-  stays silent, and the choice stays in effect only until the next read from the helm. The old page re-sorted itself and
-  kept the order until its next read; under the channel the next read is immediate, since the helm pushes the list in
-  the stored order before it answers, so the choice lasts no visible time (decided by the migration's orchestrator on
-  2026-11-14). Keeping it in effect would take a session query that names the sort, which stops the channel following
-  the shared order. Tested by `session_list/order/tests.rs` `a_refused_write_keeps_the_stored_order_and_shows_nothing`.
+  R-D9AFP counts the order among the best-effort preferences: a failed save is logged but stays silent, and the choice
+  stays in effect only until the next read from the helm. The old page re-sorted itself and kept the order until its
+  next read; under the channel the next read is immediate, since the helm pushes the list in the stored order before it
+  answers, so the choice lasts no visible time (decided by the migration's orchestrator on 2026-11-14). Keeping it in
+  effect would take a session query that names the sort, which stops the channel following the shared order. Tested by
+  `session_list/order/tests.rs` `a_refused_write_keeps_the_stored_order_and_shows_nothing`.
 - Two rules stand side by side for a choice made while another preference write is in flight. The list's order, Compact
   and the rail's Expand and Collapse queue it: it is shown at once and sent when that write settles, the newest choice
   per field winning, and fields queued together go out one after the other. Settings refuses a press in the same
@@ -2062,15 +2062,15 @@ Where the port does not match the old app, and why. Each stays until the work na
   `a_choice_queued_behind_a_refused_write_is_still_sent`.
 - The order menu opens below the list's title, where the old one opened beside the sidebar with a pointer; the layer
   manager places a popover below its anchor unless the anchor asks to stand beside it, as a row's menu's does. The title
-  cannot report `aria-haspopup`, which GPUI has no way to express. Tab stays inside the open menu, as SPEC.md's
-  "Keyboard focus" keeps focus inside every menu ("Inside a dialog or menu, focus stays inside"), where the old Tab on
-  an item closed the menu; SPEC names Tab closing a menu only for the session view's Restart and Replace caret menus.
-  Home and End are the menu's own keys, as the layer manager's menu context binds only Up and Down.
+  cannot report `aria-haspopup`, which GPUI has no way to express. Tab stays inside the open menu, as R-KR9GC keeps
+  focus inside every menu ("Inside a dialog or menu, focus stays inside"), where the old Tab on an item closed the menu;
+  the product spec names Tab closing a menu only for the session view's Restart and Replace caret menus. Home and End
+  are the menu's own keys, as the layer manager's menu context binds only Up and Down.
 - A refused write of Compact is logged and shows nothing, and the rows and the item's check go back to the stored
-  density, as for the order above and for the same reason: SPEC.md, "Errors and diagnostics", names the "compact layout"
-  among the best-effort preferences whose choice "stays in effect only until the next read from the helm", and under the
-  channel that read is the store the window already holds. The old client kept its optimistic choice until its next
-  seed. Tested by `session_list/order/tests.rs` `a_refused_compact_write_keeps_the_stored_density_and_shows_nothing`.
+  density, as for the order above and for the same reason: R-D9AFP names the "compact layout" among the best-effort
+  preferences whose choice "stays in effect only until the next read from the helm", and under the channel that read is
+  the store the window already holds. The old client kept its optimistic choice until its next seed. Tested by
+  `session_list/order/tests.rs` `a_refused_compact_write_keeps_the_stored_density_and_shows_nothing`.
 - A compact row shows the same summary card as a noncompact one, with its directory in full, as the old app did. Its
   accessible description (the card's words, which the layer manager also reports as the tooltip's text) says what its
   hidden lines would have: the complete ended wording or the live word, a stale row's cause and the full directory, then
@@ -2107,7 +2107,7 @@ Where the port does not match the old app, and why. Each stays until the work na
   `the_menu_button_shows_for_hover_focus_its_open_menu_and_selection_and_none_latches`.
 - A row whose menu is open draws no tint of its own; only its menu button takes the pressed look (`Tier::RowMenu`'s
   expanded look). The old row tinted itself as well (`tests/sidebar.spec.ts`, "an open menu tints its own row and
-  presses its own toggle"). SPEC.md names a row tint only for marked rows and asks for none here; nothing in the port
+  presses its own toggle"). R-4VTQM names a row tint only for marked rows and asks for none here; nothing in the port
   draws one yet.
 - A managed checkout's row draws its last line as an ordinary folder's, without the old `·` separator and repository
   mark; no part of the port draws that form yet, and the details bar's checkout mark still says which sessions run in a
@@ -2145,30 +2145,29 @@ Where the port does not match the old app, and why. Each stays until the work na
 - Escape clears the marks from anywhere in the list's column, where the old app cleared them only from a row, the status
   segments and the marked bar, and not from a row whose own question was open. So Escape on the order title, Trash,
   Templates or New (drawn while every mark is hidden) clears the hidden marks, and so does Escape on a row's control
-  while that row's inline YOLO question is open below it (inside the question, the question takes Escape). SPEC.md's
+  while that row's inline YOLO question is open below it (inside the question, the question takes Escape). R-14JB5's
   "Escape clears marks only from the session list" allows the wider scope.
 - Over a listing the helm could not read, the port keeps the rows (above) but shows no marks and takes no marking click
-  on them: SPEC.md has a failed listing expose no targets. The old app drew no rows then, so nothing could be marked
+  on them: R-PTEYX has a failed listing expose no targets. The old app drew no rows then, so nothing could be marked
   either. The marks come back with the next listing it reads.
 - Closing the launcher returns focus to what held focus when it opened, where the old app's Cancel always focused New,
-  however the launcher had opened. This follows SPEC.md, "Opening and closing": "Closing something the user opened
-  returns focus to where it was before it opened, on every platform, including those where clicking the button that
-  opened it did not move focus to the button", which takes precedence over the old behavior ("Keyboard focus"). The two
-  differ for a click on the heading's New on macOS, where a click focuses no button (focus goes back to whatever held
-  it, usually the terminal); for Cmd+N (back to where focus was when it was pressed); and for the quick switcher's New
-  row on every platform (back to where focus was when the switcher opened). A click on New on Linux focuses New, so both
-  apps land on it there.
+  however the launcher had opened. This follows R-DK175: "Closing something the user opened returns focus to where it
+  was before it opened, on every platform, including those where clicking the button that opened it did not move focus
+  to the button", which takes precedence over the old behavior (R-R42A3). The two differ for a click on the heading's
+  New on macOS, where a click focuses no button (focus goes back to whatever held it, usually the terminal); for Cmd+N
+  (back to where focus was when it was pressed); and for the quick switcher's New row on every platform (back to where
+  focus was when the switcher opened). A click on New on Linux focuses New, so both apps land on it there.
 - With no session open and a complete listing proving the fleet empty, focus rests on the pane's Start a session
-  (SPEC.md, "Where focus rests"). A launch or host change disables it, so the window's root receives Tab and the other
-  keys. The button becomes home again once enabled. `session_pane/tests.rs` covers Enter, keyboard access to Welcome's
-  links, focus when the fleet empties, and focus when the first terminal opens.
+  (R-R9CNH). A launch or host change disables it, so the window's root receives Tab and the other keys. The button
+  becomes home again once enabled. `session_pane/tests.rs` covers Enter, keyboard access to Welcome's links, focus when
+  the fleet empties, and focus when the first terminal opens.
 - The quick switcher's New row draws its top edge as a straight one-pixel line across the row, since GPUI gives an
   element one edge color for every side; the old top border followed the row's rounded corners.
 - Every refused session query, a host's, a status's or the quick switcher's reset of both, is worded "Could not show
   those sessions: " and the helm's words, under the heading, with the previous choice put back (one lead, decided by the
   migration's orchestrator on 2026-11-14). The old app had no such line: a refused read failed into the list's "Failed
   to load sessions: ".
-- The details bar's copy fields give up their width before the title and the host, as SPEC.md says ("ellipsize before
+- The details bar's copy fields give up their width before the title and the host, as R-2RQ74 says ("ellipsize before
   the session name or host when the bar runs out of room"): they sit in one box that takes only the room the bar's other
   parts leave. The old bar's `flex: 0 3 auto` only shrank them faster, and since shrinking is weighted by width, a long
   command cut the old title too.
@@ -2204,12 +2203,12 @@ Where the port does not match the old app, and why. Each stays until the work na
   where the old button had none; every GPUI control has help. A refused Resume shows on the card, and the lines above
   the terminal leave it out while the card shows it.
 - The interrupted card's Restart and Replace are the component layer's ordinary buttons, with 6 pixels of padding, where
-  the old card's had 4. SPEC.md names no size for them; the component layer's condensed look, which gives up padding, is
-  used only by the header, under a tunnel pill's pressure, which the card never meets.
+  the old card's had 4. The product spec names no size for them; the component layer's condensed look, which gives up
+  padding, is used only by the header, under a tunnel pill's pressure, which the card never meets.
 - A session whose first attach the helm refuses or detaches (the old `terminal.spec.ts` case's "no such session on this
   host entry") shows the terminal's red band with Reconnect over an empty terminal, where the old app showed the calm
   "Session unavailable — reconnecting" card and no banner. The terminal keeps that card for a drop its stream recovers
-  from by itself; a refusal or a detach waits for the user, and SPEC.md keeps "explicit banners" for such decisions
+  from by itself; a refusal or a detach waits for the user, and R-48MNQ keeps "explicit banners" for such decisions
   (`terminal/attached/tests.rs` `detached_and_refused_offer_reconnect` and
   `detached_refused_and_closed_streams_keep_the_red_band`).
 - Deferred: resume before create is a near-term TODO item. Suspend and Resume refused while this window's own launch
@@ -2217,13 +2216,13 @@ Where the port does not match the old app, and why. Each stays until the work na
   helm's lifecycle lock refuses a collision meanwhile.
 - While a session's environment is being deleted, its row menu's Rename, Mark read or Mark unread and pin items are
   unavailable too, where the old menu kept them while nothing else ran: every command refuses through the one refusal
-  place (`session_list::menu::refused`), as it already did while a Suspend or Resume ran, which SPEC.md's "its actions
-  unavailable" also says, and bulk Pin and Mark read leave such a session out with the reason. The Rename shortcut and
-  the status dot do not consult that place, as they do not while a Suspend or Resume runs either, so they still act. A
-  compact row keeps its stale clock and cause ("Host being deleted") rather than drawing the phase, as the old compact
-  row had no being-deleted mark.
+  place (`session_list::menu::refused`), as it already did while a Suspend or Resume ran, which R-4S0RT's "with their
+  actions unavailable" also says, and bulk Pin and Mark read leave such a session out with the reason. The Rename
+  shortcut and the status dot do not consult that place, as they do not while a Suspend or Resume runs either, so they
+  still act. A compact row keeps its stale clock and cause ("Host being deleted") rather than drawing the phase, as the
+  old compact row had no being-deleted mark.
 - The helm answers an environment session's Delete within 20 seconds and carries on past that, where the old app waited
-  up to nine minutes (decided by the migration's orchestrator on 2026-11-16, and SPEC.md says so). The port shows the
+  up to nine minutes (decided by the migration's orchestrator on 2026-11-16, and R-9DAVH says so). The port shows the
   bound's 504 as no failure: the row and header drop their Delete progress and the pushed lists show how it ended. So a
   Delete of one session still unanswered then does not open the warned whole-sandbox question; the next Delete does,
   once the host reads not connected, and while it stays connected, Hosts' Delete sandbox is the way out. A success after
@@ -2235,10 +2234,10 @@ Where the port does not match the old app, and why. Each stays until the work na
   line, the Delete still running, and sends nothing more into that environment: each of its rows still queued says
   "Delete: not started, an earlier Delete in this environment was still running. Try again once the list shows how that
   Delete ended." The old app waited for each reply (up to nine minutes) and then sent the next; no retry or wait comes
-  with this (decided by the GPUI migration's orchestrator on 2026-11-16). It is also a gap against SPEC.md, "Sandbox
-  sessions" ("A refusal or a missing answer partway through leaves that row with its reason"): the row that met the 504
-  shows no reason, and SPEC.md does not say that the rest of that environment's rows are not sent. SPEC.md's wording is
-  to be revised to match the orchestrator's decision. Tested by `session_list/bulk_tests.rs`
+  with this (decided by the GPUI migration's orchestrator on 2026-11-16). It is also a gap against R-V1F7P ("A refusal
+  or missing answer partway through a bulk Delete leaves that row with its reason"): the row that met the 504 shows no
+  reason, and R-V1F7P does not say that the rest of that environment's rows are not sent. Its wording is to be revised
+  to match the orchestrator's decision. Tested by `session_list/bulk_tests.rs`
   `a_504_settles_its_row_quietly_and_stops_its_environments_queue`.
 - An environment session's "unasked" answer asks the warned whole-sandbox question again only while the user has not
   moved on since answering the first, as every completion that would open a question does here. Otherwise the helm's
@@ -2248,15 +2247,15 @@ Where the port does not match the old app, and why. Each stays until the work na
   `session_list/environment_delete_tests.rs` `an_unasked_answer_after_the_user_moved_on_stays_on_the_row`.
 - Opening a stale or ended session marks it seen, and so does its activity advancing while it is open, where the old
   app's automatic mark skipped both (`seen_effect_eligible` in its `session_view.rs`) and such a session kept its unread
-  mark when opened. The maintainer decided on 2026-11-16 that opening any session marks it seen, and SPEC.md, "Status",
-  says so. A retired containerized session is still never marked, since the helm refuses its seen write. Tested by
+  mark when opened. The maintainer decided on 2026-11-16 that opening any session marks it seen, and R-G6GBH says so. A
+  retired containerized session is still never marked, since the helm refuses its seen write. Tested by
   `session_list/tests.rs` `opening_an_ended_or_stale_session_marks_it_seen` and
   `new_output_on_the_open_session_is_marked_seen_but_a_manual_unread_sticks`, and the retired half by
   `session_list/retired_tests.rs` `opening_a_retired_session_stamps_nothing_and_rename_opens_nothing`.
 - The trust hint band, Claude's, Codex's and Muse's alike, does not show under the unavailable card, where the question
-  is not visible (SPEC.md: "While Claude's trust question is visible in the agent terminal", and Codex's and Muse's
-  question "current in a managed checkout's agent terminal"); the old view drew it there (orchestrator, 2026-11-16, for
-  Claude's band, which the other two share).
+  is not visible (R-45MFK: Claude's band shows while its trust question is visible, and R-AB9VF: Codex's and Muse's
+  while theirs is "current in the agent terminal"); the old view drew it there (orchestrator, 2026-11-16, for Claude's
+  band, which the other two share).
 - The band shows only the stored dismissal, never a Settings switch's pending one as the old band did (decided by the
   sidebar-and-session-view area on 2026-11-16).
 - A Don't show again pressed while another preference save holds the row's key sends nothing and says so with the shared

@@ -160,7 +160,7 @@ fn a_host_add_allow_carries_the_dialogs_destination(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md: answer buttons pause for 700 ms whenever the waiting list or the expanded request changes, so a click
+/// R-6DGH0: answer buttons pause for 700 ms whenever the waiting list or the expanded request changes, so a click
 /// already aimed at the previous request cannot answer the next one. The newest change's pause decides: an earlier
 /// pause running out must not arm a card that changed since, and showing the same thing again starts no pause.
 #[gpui::test]
@@ -261,7 +261,7 @@ fn an_accepted_answer_leaves_no_refusal_or_notice(cx: &mut TestAppContext) {
     assert_eq!((failure(cx, "a"), posted(cx)), (None, vec![]));
 }
 
-/// SPEC.md: an Always allow whose setting cannot be turned on approves nothing and leaves the card up with the
+/// R-J5RH7: an Always allow whose setting cannot be turned on approves nothing and leaves the card up with the
 /// reason; an answer refused on a card that still waits keeps the request answerable. The refusal stays on the
 /// request's key for the card to show, and no late notice claims the request had gone.
 #[gpui::test]
@@ -332,7 +332,7 @@ fn a_refusal_racing_the_requests_removal_is_not_a_late_answer(cx: &mut TestAppCo
     );
 }
 
-/// SPEC_impl.md, "Permission prompts for agent actions": an answer that arrives after its request stopped waiting
+/// R-98CDX, R-FBNMB: an answer that arrives after its request stopped waiting
 /// (answered elsewhere, expired, its session deleted) did not take effect, and the user is told so; after an Always
 /// allow, the notice adds that the host's setting may still have been turned on, since the helm stores it before it
 /// looks for the request. One late notice shows at a time, in the form of the latest late answer.

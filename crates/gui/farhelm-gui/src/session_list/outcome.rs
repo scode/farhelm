@@ -2,13 +2,13 @@
 //! successful one left, and how long a Restart or a Replace has been waiting, on its row and in the open session's
 //! header.
 //!
-//! SPEC.md, "Lifecycle operations": "A failure or partial result appears on the source session's row", and "After about
-//! two seconds waiting for the reply, the sidebar, session header and interrupted-session card share a spinner, the
-//! host and elapsed seconds, updated about once a second". Ported from the old app's one error slot per session
-//! (`errors` in `session_ops.rs`, filled by `list/view.rs` with "Stop: …" and "Replace: …") and its `LaunchProgress`
-//! (`launch_progress.rs`) at the reference commit. A Delete's notice, and the one a Replace's source's Delete carried,
-//! are not this module's: they go to the list's Delete notice band (`super::delete_notice`), since the row they were
-//! about is gone. Here's the TLDR of the rules:
+//! R-FYHV7: "a failure or partial result shows on the source row", and R-4WWSV, R-N3XXK: after a Replace or Restart
+//! request "has waited about two seconds, the sidebar row, session header and interrupted-session card share a spinner,
+//! the host and elapsed seconds until the reply", and "The display updates about once a second". Ported from the old
+//! app's one error slot per session (`errors` in `session_ops.rs`, filled by `list/view.rs` with "Stop: …" and
+//! "Replace: …") and its `LaunchProgress` (`launch_progress.rs`) at the reference commit. A Delete's notice, and the
+//! one a Replace's source's Delete carried, are not this module's: they go to the list's Delete notice band
+//! (`super::delete_notice`), since the row they were about is gone. Here's the TLDR of the rules:
 //!
 //! - **One line per session, shown until the session's next operation starts.** This is the one statement of that rule;
 //!   the row, its menu and each operation's module link here. The line is the operation store's slot for the session
@@ -26,17 +26,16 @@
 //!   same slot with [`crate::operations::Operations::note`], so it lasts until the session's next operation starts and a
 //!   refusal the busy request settles with replaces it, as the old app's one error slot did.
 //! - **The wait clock is the ticker's, never a timer of its own.** One clock serves Replace and Restart, the two
-//!   requests SPEC.md gives this line, and a session has at most one, since it has at most one request in flight. A
-//!   [`ticker::after`] deadline shows the line two seconds after the request; from then the line counts the whole
-//!   seconds since it, read from [`ticker::wall_now`], and the ticker's shared one-second clock
-//!   ([`ticker::every_second`]) moves it on. Both fire whether or not the window is active (SPEC_impl.md, "Animation
-//!   time: the ticker"). The threshold is a deadline of its own because the shared clock's cadence would show the line
-//!   up to a second late. The line hides the moment its request settles; the clock goes at its threshold or at the
-//!   next second, whichever comes first.
+//!   requests R-4WWSV and R-N3XXK give this line, and a session has at most one, since it has at most one request in
+//!   flight. A [`ticker::after`] deadline shows the line two seconds after the request; from then the line counts the
+//!   whole seconds since it, read from [`ticker::wall_now`], and the ticker's shared one-second clock
+//!   ([`ticker::every_second`]) moves it on. Both fire whether or not the window is active (R-43P5B). The threshold is
+//!   a deadline of its own because the shared clock's cadence would show the line up to a second late. The line hides
+//!   the moment its request settles; the clock goes at its threshold or at the next second, whichever comes first.
 //! - **One UI session.** A clock shows only while the current operation store has its work in flight, and every prune
-//!   checks the same, so after a reset (SPEC_impl.md, "One failure path: the reset") a clock kept from before shows
-//!   nothing and goes at the next prune: the new store has none of the old requests in flight, and a request started
-//!   under it starts that key's clock over ([`start_clock`]). So the clocks need no keying on the store.
+//!   checks the same, so after a reset (R-XC6EG) a clock kept from before shows nothing and goes at the next prune: the
+//!   new store has none of the old requests in flight, and a request started under it starts that key's clock over
+//!   ([`start_clock`]). So the clocks need no keying on the store.
 //!
 //! The words and lines are functions of a session's key, so the row and the open session's header show the same ones.
 

@@ -1,10 +1,10 @@
 //! Pins: Pin to top, Unpin, Move up and Move down in a row's menu, the order pinned rows are drawn in, the muted pin
 //! glyph before a pinned row's title, and the heavier separator under the leading pinned run.
 //!
-//! SPEC.md, "Session list". Ported from the old app's `rows.rs` (`pinned_first`, `pin_order_key`,
-//! `has_manual_pin_order`, `pin_move_neighbors`, `pin_separator_after`), `list/row.rs` (the menu items, their wording,
-//! the glyph and the separator), `list/view.rs` (`on_pin`, `on_move_pin`) and the stylesheet's `.session-pin` and
-//! `.session-pin-separator` rules at the reference commit. Here's the TLDR of the rules:
+//! CONTRACT/session-list.md ("Groups and pins") and R-HHT6W. Ported from the old app's `rows.rs` (`pinned_first`,
+//! `pin_order_key`, `has_manual_pin_order`, `pin_move_neighbors`, `pin_separator_after`), `list/row.rs` (the menu
+//! items, their wording, the glyph and the separator), `list/view.rs` (`on_pin`, `on_move_pin`) and the stylesheet's
+//! `.session-pin` and `.session-pin-separator` rules at the reference commit. Here's the TLDR of the rules:
 //!
 //! - **The helm owns the pins.** Membership and the manual order are shared by every client and kept by the helm, which
 //!   serves each row's `pinned` and `pin_position` and leaves its served sort alone (the quick switcher keeps the
@@ -21,7 +21,7 @@
 //!   a row pinned while the order hold is on ([`super::hold`]), until the hold ends.
 //! - **One request each, through the operation store,** under the session's key ([`Work::Pin`], [`Work::MovePin`]),
 //!   so the session's other actions wait for it as they wait for Mark read. Each closes the menu at acceptance, which
-//!   returns focus to the row's menu button (SPEC.md: a Move "keeps keyboard focus on the moved row's menu button"),
+//!   returns focus to the row's menu button (R-HHT6W: an accepted move "keeps focus on the row's menu button"),
 //!   and nothing is drawn in advance: the helm pushes the new order before it replies. A refusal shows on the row as
 //!   "Pin: …" or "Move pin: …" ([`super::outcome`]).
 //! - **The glyph and the separator** are display only: the glyph is a status mark named and helped "Pinned" just before
@@ -364,7 +364,7 @@ fn move_items<'a>(
                 .disabled(busy)
                 .on_click(move |_, window, cx| {
                     let _ = list.update(cx, |list, cx| {
-                        // Closing returns focus to this row's menu button, where SPEC.md keeps it after a Move,
+                        // Closing returns focus to this row's menu button, where R-HHT6W keeps it after a Move,
                         // before the request goes out; the reply's new order moves the row and the focus with it.
                         list.close_menu(&key, window, cx);
                         let areas = area.map(|area| PinMoveAreas {
@@ -604,11 +604,11 @@ mod tests {
         shown.iter().map(|session| session.key).collect()
     }
 
-    /// SPEC.md: pinned sessions appear first "in a manual order shared by every client … independent of the list's
-    /// chosen sort", and "Unpinned rows keep the chosen list order below"; the helm breaks a position tie by host and
-    /// then bare session id. Getting it wrong reorders every client's sidebar differently. Specified: served as u1, p3,
-    /// u2, p1, p2 (pins at positions 3, 1, 1, the last two on hosts 2 and 1), the list draws p2 (host 1), p1, p3, then
-    /// u1, u2 in the helm's order; full session references tie-break on their bare id, not the entry prefix.
+    /// R-47865, R-B6K0Q: pinned sessions appear first in a manual order shared by every client, independent of the
+    /// list's chosen sort, and unpinned rows keep the chosen list order below; the helm breaks a position tie by host
+    /// and then bare session id. Getting it wrong reorders every client's sidebar differently. Specified: served as u1,
+    /// p3, u2, p1, p2 (pins at positions 3, 1, 1, the last two on hosts 2 and 1), the list draws p2 (host 1), p1, p3,
+    /// then u1, u2 in the helm's order; full session references tie-break on their bare id, not the entry prefix.
     #[test]
     fn pins_lead_in_their_shared_order_and_the_rest_keep_the_helms() {
         let fixtures = [
@@ -715,8 +715,8 @@ mod tests {
         );
     }
 
-    /// SPEC.md: "A heavier separator with a small gap below follows the displayed leading contiguous run of pinned rows,
-    /// only when an unpinned row follows … A newly pinned row held below that run does not move the separator there".
+    /// R-XC924: a heavier separator with a small gap follows the displayed leading contiguous run of pinned rows when
+    /// something follows it, and (R-KDPKV) a newly pinned row held below that run does not move the separator there.
     /// No window test holds a new pin below an unpinned row, so this is that case's guard. Specified: for p and q pinned, u unpinned, then r
     /// pinned (held below), the separator follows q, not r, and is still drawn; none when every row is pinned or none
     /// is.

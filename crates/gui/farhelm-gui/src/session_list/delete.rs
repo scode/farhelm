@@ -1,9 +1,10 @@
 //! A session's Delete as the session list runs it: whether to ask, what the question says, the precondition the
 //! request carries, and what the row shows from the moment the request is sent until the helm answers.
 //!
-//! SPEC.md, "Lifecycle operations". Ported from the old app's `status.rs` (`confirm_consequence`,
-//! `shows_nothing_alive`, `delete_guard`, `delete_progress_label`), the row's Delete question in `list/row.rs` and the
-//! stylesheet's `.delete-progress` and `.delete-spinner` rules at the reference commit. Here's the TLDR of the rules:
+//! CONTRACT/sessions-delete.md and CONTRACT/destructive-consent.md. Ported from the old app's `status.rs`
+//! (`confirm_consequence`, `shows_nothing_alive`, `delete_guard`, `delete_progress_label`), the row's Delete question
+//! in `list/row.rs` and the stylesheet's `.delete-progress` and `.delete-spinner` rules at the reference commit. Here's
+//! the TLDR of the rules:
 //!
 //! - **Ask only when something is alive.** A session whose agent has ended and that lists no terminal tab is deleted at
 //!   once, with [`DeleteGuard::NothingAlive`], so the supervisor refuses if the row was stale and something runs after
@@ -11,9 +12,9 @@
 //!   goes ahead with the guard of what the row showed. Open terminal tabs ask even then ([`asks_despite_skipping`]).
 //! - **The answer authorizes only what the question said.** The guard is chosen from the same row the question was
 //!   drawn from and frozen into the question with it ([`Frozen`]); confirming sends that guard, never one recomputed at
-//!   the click from a row that may have moved on (SPEC.md, "Confirmed 2026-10-01").
+//!   the click from a row that may have moved on (R-MSEN9, R-9BG71).
 //! - **The operation store carries the request.** Delete is refused while the session has any request in flight, a
-//!   Rename included (SPEC.md: "a pending request refuses another lifecycle action"). The store keeps the guard the
+//!   Rename included (R-DEXZZ: a pending request refuses another lifecycle action). The store keeps the guard the
 //!   request was sent with ([`Work::Delete`]) and its refusal, and the row reads both back from it while drawing
 //!   ([`in_flight`], and the row's line in [`super::outcome`], which says how long a refusal stays).
 //! - **A pending Delete shows as an expected wait.** The row shows a spinner and what is happening in place of its
@@ -27,7 +28,7 @@
 //! [`Spinner`](crate::components::Spinner).
 //!
 //! A success's own report outlives the row it was about: a notice the helm's reply carries (a checkout that could not
-//! be archived, which SPEC.md says is never silent) goes to the list's Delete notice band ([`super::delete_notice`]),
+//! be archived, which R-74JV4 says is never silent) goes to the list's Delete notice band ([`super::delete_notice`]),
 //! from [`start`]'s completion, which every ordinary Delete of this window passes through (an environment Delete's
 //! completion is its own, `super::environment_delete`'s).
 //!
@@ -38,7 +39,7 @@
 //!
 //! The open session's header asks its own Delete question (`session_pane/header.rs`), and the Delete shortcut asks it
 //! through the header, from these same functions ([`begin`]): beside the header's Delete button, and even for a session
-//! with nothing alive, as SPEC.md's header Delete does. A bulk Delete of the marked sessions (`super::bulk`) sends each
+//! with nothing alive, as R-PWN9D's header Delete does. A bulk Delete of the marked sessions (`super::bulk`) sends each
 //! of them the request its row would, through [`start`], with its guard and consequence from the same functions, and
 //! an environment session's through `super::environment_delete`'s own start.
 //!
@@ -356,7 +357,7 @@ pub(crate) fn command(session: &str, guard: DeleteGuard) -> Result<Command, Path
 }
 
 /// Send `key`'s Delete with `guard` through the operation store. A session that already has a request in flight sends
-/// nothing: SPEC.md lets each session exclude its own competing actions.
+/// nothing: R-DEXZZ lets each session exclude its own competing actions.
 fn send_delete(key: &str, guard: DeleteGuard, cx: &mut App) {
     if let Err(refused) = start(key, guard, |_| {}, cx) {
         tracing::debug!(?refused, "a Delete was not sent");
@@ -388,7 +389,7 @@ pub(super) fn start(
                 record_deleted_here(&deleted, cx);
                 let outcome = decode(reply.as_ref());
                 crate::trash::cue::archived(outcome.as_ref(), cx);
-                // A checkout the host could not archive is never silent (SPEC.md, "Managed checkouts").
+                // A checkout the host could not archive is never silent (R-74JV4).
                 delete_notice::publish(outcome.and_then(|outcome| outcome.notice), cx);
             }
             then(cx);
@@ -440,8 +441,8 @@ pub(crate) fn deleted_here(key: &str, cx: &mut App) -> bool {
 
 /// Whether `key` has any request in flight, whatever its kind, or is held for a bulk action not sent yet
 /// ([`crate::operations::Operations::hold`]): then every lifecycle command of the session (Rename, Replace, Stop and
-/// Delete) is refused ([`super::menu::actionable`]) and its menu draws them unavailable, as SPEC.md's "a pending
-/// request refuses another lifecycle action" asks.
+/// Delete) is refused ([`super::menu::actionable`]) and its menu draws them unavailable, as R-DEXZZ (a pending
+/// request refuses another lifecycle action) asks.
 pub(crate) fn busy(key: &str, cx: &App) -> bool {
     outcome::in_flight(key, cx).is_some()
 }

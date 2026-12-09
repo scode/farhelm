@@ -40,7 +40,7 @@ fn drawn(cx: &mut VisualTestContext, selector: &'static str) -> bool {
     cx.debug_bounds(selector).is_some()
 }
 
-/// SPEC.md, "Launch templates": the pill marks a template's base name in a managed checkout, which Farhelm numbers when
+/// R-YT3JS and R-DAS1X: the pill marks a template's base name in a managed checkout, which Farhelm numbers when
 /// taken; a fixed name keeps its spelling, and "Typing in Name or accepting `name:` makes it the user's exact name,
 /// removes the pill and disables numbering". A pill on a name that is not numbered would promise numbering that never
 /// happens. Specified: a base name in a checkout has a template base, not yet taken, and taken once the numbering moved;

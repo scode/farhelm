@@ -1110,7 +1110,7 @@ mod tests {
     /// terminal variables set over it and an outer tmux's or terminal's
     /// claims replaced or removed.
     ///
-    /// Why: the child's environment is SPEC.md's "as if the user had
+    /// Why: the child's environment is R-06JRG's "as if the user had
     /// SSHed in" contract, so the supervisor's own variables must pass
     /// through; a terminal must not claim to be tmux or the terminal
     /// the supervisor happened to start from, since programs adapt to what

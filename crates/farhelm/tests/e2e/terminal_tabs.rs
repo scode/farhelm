@@ -420,7 +420,7 @@ pub(crate) fn write_daemon_script(
 /// appears in that session's authoritative tab list (PLAN_M4.md
 /// acceptance 1).
 ///
-/// The working directory is checked by asking the shell: what SPEC.md
+/// The working directory is checked by asking the shell: what R-DR3QM
 /// promises is that a command typed in the tab shows the session's cwd,
 /// and only running one proves the directory was applied to the process
 /// rather than merely recorded.
@@ -1130,7 +1130,7 @@ async fn assert_ended_agent_stop_consent(h: Harness) {
 
 /// Restarting the agent touches the agent terminal alone: its attachment
 /// is detached, while a tab stays attached, keeps answering, and keeps its
-/// daemonized child (PLAN_M4.md acceptance 3, SPEC.md's "restart touches
+/// daemonized child (PLAN_M4.md acceptance 3, R-RS0C3's "restart touches
 /// the agent terminal only").
 ///
 /// Two independent mechanisms have to hold for this and are asserted
@@ -1536,7 +1536,7 @@ async fn a_stalled_tab_viewer_does_not_pause_the_agents_stream() {
 }
 
 /// A tab's launch evaluates the environment at OPEN time, so an rc-file
-/// change made between two opens is visible to the second (SPEC.md's
+/// change made between two opens is visible to the second (R-G7PC5's
 /// environment contract, extended to tabs by PLAN_M4.md item 2's
 /// same-interactive-login-contract rule).
 ///

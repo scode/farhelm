@@ -1,8 +1,8 @@
 //! The macOS title band: the sidebar's app bar and the session pane's top row together behave like a classic title bar
-//! (SPEC.md, "Desktop window chrome"), ported from the old app's `window_chrome.rs` and `assets/click-detail.js` at
+//! (R-N25GD), ported from the old app's `window_chrome.rs` and `assets/click-detail.js` at
 //! reference commit `24bc0580`.
 //!
-//! SPEC.md's rule: pressing anywhere on the band's empty background and moving drags the window, and double-clicking
+//! R-N25GD's rule: pressing anywhere on the band's empty background and moving drags the window, and double-clicking
 //! there zooms it (repeating restores the prior frame); a single click without movement never zooms. Empty background is
 //! everything in the band but its controls (buttons, tabs, the version readout, the sidebar's resize edge) and its text;
 //! the wordmark, the gaps and the band's top and bottom edges count as background, and so does the main pane's half with
@@ -23,7 +23,7 @@
 //!   press on a tab followed quickly by one beside it neither zooms nor drags (the old "eligibility"). No repeat ever
 //!   drags, so a triple-click cannot fling the window. Nothing acts in native fullscreen, where the window has no frame
 //!   to move or zoom. A zoom is always a zoom, whatever the system's "double-click a window's title bar to" setting,
-//!   because the old app's band toggled the window's maximized state the same way and SPEC.md says the double-click
+//!   because the old app's band toggled the window's maximized state the same way and R-N25GD says the double-click
 //!   zooms (GPUI's `titlebar_double_click`, which follows that setting, is not used).
 //! - **Text has to opt in.** Anything in a band row that is text, not a control, must be wrapped in
 //!   [`claims_presses`], or a press on it moves the window; a new row's text is the easy one to miss.
@@ -32,8 +32,8 @@
 //! anywhere first clears the record, and a press the band acts on records its row again, so any other press in between
 //! breaks the pair. The same listeners start an armed drag once the pointer has moved past a small threshold.
 //!
-//! The band is macOS only; on Linux the rows are drawn without it (SPEC.md: "The Linux window layout retains its
-//! existing appearance and gains no drag or zoom behavior"). The same press rule also serves the title bar the Linux
+//! The band is macOS only; on Linux the rows are drawn without it (R-ZF97Y: "The Linux window layout keeps its existing
+//! appearance and gains no title-band drag or zoom behavior"). The same press rule also serves the title bar the Linux
 //! window draws for itself where the compositor draws none ([`title_bar_row`]; `linux_title_bar`), which is not part of
 //! the app's layout but a stand-in for the compositor's own bar.
 
@@ -227,7 +227,7 @@ pub(super) fn band<E: InteractiveElement>(
     // it. Starting AppKit's window move on the press itself hands the rest of the click to AppKit's drag loop, which
     // takes the release, and the next press then never counts as the second click of a double-click: on the test Mac
     // (2026-11-14) no double-click on the band ever zoomed that way. Arming on the press and moving on motion is how
-    // the GPUI prototype's band did it, and a click without motion now does nothing at all, as SPEC.md asks. The motion
+    // the GPUI prototype's band did it, and a click without motion now does nothing at all, as R-N25GD asks. The motion
     // is watched window-wide ([`watch_presses`]), not on the row, since the pointer may leave the row with its first move.
     let act: Act = std::rc::Rc::new(act);
     element.on_mouse_down(MouseButton::Left, move |event, window, cx| {

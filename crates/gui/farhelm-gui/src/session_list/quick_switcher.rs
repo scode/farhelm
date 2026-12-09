@@ -1,14 +1,14 @@
 //! The quick switcher: Cmd+K on a Mac, Ctrl+Shift+K on Linux, a dialog that finds any session by typing part of its
 //! title, host or folder and opens the one the user picks.
 //!
-//! SPEC.md, "Desktop window chrome" (the Cmd+K paragraph). Ported from the old app's `list/quick_switcher.rs` and the
-//! `.quick-switcher-*` rules in its stylesheet at reference commit `24bc0580`; the old app's behavior is the reference
-//! where SPEC.md says less. Here's the TLDR of its rules:
+//! CONTRACT/desktop-chrome-and-ui.md (its quick switcher rules). Ported from the old app's `list/quick_switcher.rs` and
+//! the `.quick-switcher-*` rules in its stylesheet at reference commit `24bc0580`; the old app's behavior is the
+//! reference where the spec says less. Here's the TLDR of its rules:
 //!
 //! - **Opening.** The shortcut opens it from anywhere on the page, a focused terminal included (the main view handles
 //!   the action on its ground, and the chord's `TERMINAL_KEYS` row keeps it from the program). It does nothing, though
 //!   the key is still taken, while any dialog or menu is open, while the window is inert, and before the helm's
-//!   preferences have arrived with the snapshot, which stands in for SPEC.md's "before preferences finish loading".
+//!   preferences have arrived with the snapshot, which stands in for R-WTM2M's "before preferences load".
 //! - **One read per opening.** Opening sends one `GET /api/sessions?sort=activity` with no filter, because the
 //!   switcher searches every host whatever the sidebar shows, and matches locally over that snapshot as the user
 //!   types. The snapshot does not follow pushed changes while the switcher is open, as the old one did not. Each
@@ -41,26 +41,25 @@
 //!   ([`OptionRow`]), and the field hands Up and Down over rather than moving its caret ([`TextInput::on_vertical`]).
 //!   Hover only paints. Enter picks the selected row and a click picks the clicked one.
 //! - **New session named X.** While the trimmed query is not empty, a row pinned below the scrolling matches offers
-//!   `New session named "X"` for the trimmed query (SPEC.md's "New session named X" paragraph; the old row's words,
-//!   escaped as host text, and its hover help). A query that starts with `tl:`, in any case, offers no New row: SPEC.md
-//!   replaces sessions and the New row with templates there (below), so that a template search never names a session
-//!   `tl:…`. It comes after the last match in arrow-key order, so it is selected when nothing matches, a failed read
-//!   included, but the arrows cannot reach it and Enter picks nothing while the read is loading (the old switcher had
-//!   no selection at all until the reply). A click picks it even then, as the old row's did. Picking it closes the
-//!   switcher first, since New refuses while any dialog is open, which returns focus to the switcher's opener; New then
-//!   opens with that name ([`super::open_new`]) and takes the opener as its own, so closing New returns focus to where
-//!   it was before the switcher opened. A refused New (a launch pending) leaves focus there and opens nothing, as the
-//!   old switcher did.
+//!   `New session named "X"` for the trimmed query (R-S1SXV; the old row's words, escaped as host text, and its hover
+//!   help). A query that starts with `tl:`, in any case, offers no New row: R-3MAZA replaces sessions and the New row
+//!   with templates there (below), so that a template search never names a session `tl:…`. It comes after the last
+//!   match in arrow-key order, so it is selected when nothing matches, a failed read included, but the arrows cannot
+//!   reach it and Enter picks nothing while the read is loading (the old switcher had no selection at all until the
+//!   reply). A click picks it even then, as the old row's did. Picking it closes the switcher first, since New refuses
+//!   while any dialog is open, which returns focus to the switcher's opener; New then opens with that name
+//!   ([`super::open_new`]) and takes the opener as its own, so closing New returns focus to where it was before the
+//!   switcher opened. A refused New (a launch pending) leaves focus there and opens nothing, as the old switcher did.
 //! - **Picking.** A pick closes the switcher, then opens the session through the list's own [`selection::switch_to`],
 //!   the user's own switch, so it is selected, remembered with the helm (and, when it reads as waiting, the helm hears
 //!   the user attended to it) and its terminal takes focus, the already open session's included
-//!   (SPEC.md, "Where focus rests": "Choosing a session, including the one already selected, focuses its terminal").
-//!   It closes first because a terminal never takes focus from inside a layer ([`crate::focus::choose_terminal`]). A
-//!   pick goes ahead while a session action is pending; nothing here asks the operation store. Once the session is
-//!   open, the session list returns from the Hosts panel to Sessions and, if its host or status filter hides the
-//!   pick, resets both to All (`SessionList::picked_from_switcher`; SPEC.md: "Opening a session hidden by the host
-//!   choice or status filter resets both to All after the open is accepted", and "All or a host avatar returns to
-//!   Sessions, as does an accepted quick-switcher pick").
+//!   (R-CAC7H: "Choosing a session, including the one already selected, focuses its terminal"). It closes first because
+//!   a terminal never takes focus from inside a layer ([`crate::focus::choose_terminal`]). A pick goes ahead while a
+//!   session action is pending; nothing here asks the operation store. Once the session is open, the session list
+//!   returns from the Hosts panel to Sessions and, if its host or status filter hides the pick, resets both to All
+//!   (`SessionList::picked_from_switcher`; R-N0X7F: "Opening a session hidden by the host choice or status filter
+//!   resets both to All once the open is accepted", and R-84SW3: "All or a host avatar returns to Sessions, as does an
+//!   accepted quick-switcher pick").
 //! - **Closing.** Escape, Close and a press outside the card close it and return focus to what held it when it opened
 //!   ([`ReturnTo::Opener`]). The veil takes that press, so it never also reaches the row or terminal under it.
 //! - **Templates.** A query that starts with `tl:` in any ASCII case ([`template_rows::template_query`]) turns the
@@ -70,11 +69,11 @@
 //!   "No templates match", and a template collection
 //!   the helm cannot read says "Couldn't load templates:" and the helm's words in place of the rows. The templates are
 //!   pushed state, read from the store on every frame, so they need no read of their own: the section works while
-//!   the session read is loading or after it failed (SPEC.md: "After a failed session read, New and template search
-//!   remain usable"). The arrows and Enter walk the rows as they walk sessions, and a pick closes the switcher, then
-//!   hands the name to [`template_rows::pick_from_switcher`], which opens New with the template applied and never
-//!   launches; it does nothing while a dialog holds the keyboard, hence the order. A pick that opened New returns the
-//!   list from the Hosts panel, as the New row's does, since both are New handoffs.
+//!   the session read is loading or after it failed (R-08XQZ: "After a failed session read, the switcher's New row and
+//!   template search remain usable"). The arrows and Enter walk the rows as they walk sessions, and a pick closes the
+//!   switcher, then hands the name to [`template_rows::pick_from_switcher`], which opens New with the template applied
+//!   and never launches; it does nothing while a dialog holds the keyboard, hence the order. A pick that opened New
+//!   returns the list from the Hosts panel, as the New row's does, since both are New handoffs.
 //! - **Quick launch.** With nothing typed, a row pinned below the matches offers "Quick launch: " and the ⚡ template's
 //!   name, or "Mark a template" ([`template_rows::quick_launch_row_target`]), with the ⚡ chord beside it. It is placed
 //!   and reached as the New row is (the two never show together): after the last match in arrow-key order, so the
@@ -85,22 +84,22 @@
 //!   went through the list's `open_new`, which hid the panel); Templates opened to mark one leaves the panel shown.
 //! - **Hints.** The empty field shows examples for the mode's commands. The footer keeps navigation, Enter and Escape
 //!   in view while the results scroll.
-//! - **The template list (Cmd+J).** The same dialog in its templates-only mode ([`Mode::Templates`]; SPEC.md, the
-//!   Cmd+J paragraph), as the old app's `SwitcherMode::Templates` was: opened by its own chord under the same refusals
-//!   and one more, any launcher held out of sight ([`open`] says which), with the same focus, Escape and outside-press
-//!   rules, and named "Template launcher". It sends no session read and shows no session, New or Quick launch row: the
-//!   whole query, with no prefix, filters templates as `tl:` does. Rows add the template's ⚡ mark and number-key chip
-//!   when assigned, and an "opens New" tag when the launch kind still needs a choice. A template named exactly the
-//!   trimmed query (case-sensitively) is selected over an
-//!   earlier match until the arrows choose another row, so typing a whole name and pressing Enter starts that template
-//!   even when another name contains it. The selection is kept as a template's name, not a row's place, because the rows
-//!   follow the templates the helm pushes while the list is open and a pick launches unseen. What is drawn selected is
-//!   latched on every frame, so a push that adds or removes a row never moves the choice to another template, and a
-//!   chosen template that goes stays chosen, drawn on no row ([`QuickSwitcher::chosen`]). A pick closes the list, then
-//!   quick launches the chosen name through [`template_rows::launch_from_list`]: it starts unseen, or opens New with the
-//!   template applied when it needs more choices, or with a refusal when no template has that name any more (SPEC.md:
-//!   "a name missing from the current catalog shows a preparation error in New"), even when the list then says "No
-//!   templates match". With nothing chosen, Enter does nothing.
+//! - **The template list (Cmd+J).** The same dialog in its templates-only mode ([`Mode::Templates`]; R-2F5EB), as the
+//!   old app's `SwitcherMode::Templates` was: opened by its own chord under the same refusals and one more, any
+//!   launcher held out of sight ([`open`] says which), with the same focus, Escape and outside-press rules, and named
+//!   "Template launcher". It sends no session read and shows no session, New or Quick launch row: the whole query, with
+//!   no prefix, filters templates as `tl:` does. Rows add the template's ⚡ mark and number-key chip when assigned, and
+//!   an "opens New" tag when the launch kind still needs a choice. A template named exactly the trimmed query
+//!   (case-sensitively) is selected over an earlier match until the arrows choose another row, so typing a whole name
+//!   and pressing Enter starts that template even when another name contains it. The selection is kept as a template's
+//!   name, not a row's place, because the rows follow the templates the helm pushes while the list is open and a pick
+//!   launches unseen. What is drawn selected is latched on every frame, so a push that adds or removes a row never
+//!   moves the choice to another template, and a chosen template that goes stays chosen, drawn on no row
+//!   ([`QuickSwitcher::chosen`]). A pick closes the list, then quick launches the chosen name through
+//!   [`template_rows::launch_from_list`]: it starts unseen, or opens New with the template applied when it needs more
+//!   choices, or with a refusal when no template has that name any more (R-CD1K3: "a name gone from the catalog shows a
+//!   preparation error in New"), even when the list then says "No templates match". With nothing chosen, Enter does
+//!   nothing.
 //!
 //! The shared frame supplies the field and Close in its control header and the key strip in its footer. The top
 //! placement caps the card once, and the result scroll absorbs the cap while the field and pinned row stay reachable.
@@ -374,14 +373,14 @@ pub(crate) enum Mode {
 /// focus is, and the action is taken whatever this does, as `ONCE_PER_PRESS` requires. `list` is the window's session
 /// list, which a pick asks to show what it opened.
 ///
-/// Does nothing while a dialog or menu holds the keyboard (SPEC.md: "It does nothing while another modal is open"; a
-/// popover that never takes focus, such as a terminal link's destination display, is not a modal), while the window is
-/// inert, or before the snapshot has brought the helm's preferences. For the template list SPEC.md names the modals:
-/// "New, Clone, Replace with and hidden quick-launch preparation". The first three are dialogs. The last is asked of the
-/// launcher ([`entry::quick_launch_available`]), which refuses whenever its slot holds a launcher out of sight: a quick
-/// launch being prepared, a launch waiting for its reply, or a refused launch waiting behind its notice. That is the old
-/// key listener's "preparing" context, which kept Cmd+J from opening in all three. The same answer also refuses during
-/// a host change in flight, which is new: the old list opened then and only its pick was refused.
+/// Does nothing while a dialog or menu holds the keyboard (R-WTM2M: not "while another modal is open"; a popover that
+/// never takes focus, such as a terminal link's destination display, is not a modal), while the window is inert, or
+/// before the snapshot has brought the helm's preferences. For the template list R-4TAWW names the modals: "New, Clone,
+/// Replace with and hidden quick-launch preparation". The first three are dialogs. The last is asked of the launcher
+/// ([`entry::quick_launch_available`]), which refuses whenever its slot holds a launcher out of sight: a quick launch
+/// being prepared, a launch waiting for its reply, or a refused launch waiting behind its notice. That is the old key
+/// listener's "preparing" context, which kept Cmd+J from opening in all three. The same answer also refuses during a
+/// host change in flight, which is new: the old list opened then and only its pick was refused.
 pub(crate) fn open(
     list: WeakEntity<super::SessionList>,
     mode: Mode,
@@ -637,11 +636,11 @@ impl QuickSwitcher {
     }
 
     /// The template list's chosen template, by name, for the template list's `rows`: until the arrows move after an
-    /// edit, a listed template named exactly the query (SPEC.md: it "is highlighted over an earlier substring match, and
-    /// Enter starts it; arrowing to another row changes that choice"), which also picks up an exact name a push brings
-    /// after the user typed, as the old list did; otherwise the name the last edit or arrow chose, listed or not, so a
-    /// push never hands the choice to another template; and with none, the first template listed now. `None` when
-    /// nothing is chosen and nothing is listed, or the templates cannot be listed.
+    /// edit, a listed template named exactly the query (R-PZRJ5: it "is highlighted over an earlier substring match,
+    /// and Enter starts it; arrowing to another row changes that choice"), which also picks up an exact name a push
+    /// brings after the user typed, as the old list did; otherwise the name the last edit or arrow chose, listed or
+    /// not, so a push never hands the choice to another template; and with none, the first template listed now. `None`
+    /// when nothing is chosen and nothing is listed, or the templates cannot be listed.
     fn chosen(&self, rows: &Rows) -> Option<String> {
         let Some(Ok(listed)) = &rows.templates else {
             return None;
@@ -789,7 +788,7 @@ impl QuickSwitcher {
     }
 
     /// Close the switcher, then run `pick`, one of the templates area's switcher entry points, and when it showed New,
-    /// return the list from the Hosts panel through its own hide path (SPEC.md: "All or a host avatar returns to
+    /// return the list from the Hosts panel through its own hide path (R-84SW3: "All or a host avatar returns to
     /// Sessions, as does an accepted quick-switcher pick or New handoff").
     ///
     /// The entry points report nothing back, so New is read from what they leave ([`entry::open_launcher`]). A launch

@@ -921,7 +921,7 @@ impl ProvisioningService {
     /// this holds `add_confirmations`, which every other host's confirmation
     /// waits for too, so waiting would stall every Add host's confirmation
     /// behind one host's lifecycle and keep the GUI's channel waiting on this
-    /// one (SPEC.md, "Waiting between operations on one host"). The refusal
+    /// one (R-AHFM9). The refusal
     /// is plain words with no busy marker: the plan is already spent, so
     /// sending the same confirmation again after the wait could only be
     /// refused as an unknown plan, and the remedy is running setup again.

@@ -61,7 +61,7 @@ fn work(cx: &mut VisualTestContext) -> Option<Work> {
     })
 }
 
-/// SPEC.md, "Topology": an entry that reaches a machine another entry holds asks the user to remove that entry or
+/// R-JWFRY: an entry that reaches a machine another entry holds asks the user to remove that entry or
 /// change this one's destination "and then press Retry"; the old menu offered Retry in every phase, first, as the
 /// button it replaced. Specified: a duplicate `build-box`'s menu starts on Retry ("Try the connection again"); choosing
 /// it closes the menu and sends `POST /api/hosts/2/retry` without a body under the host's key; the helm's empty answer
@@ -299,7 +299,7 @@ fn adopt_sends_the_identity_the_menu_showed_not_one_read_at_the_press(cx: &mut T
     );
 }
 
-/// SPEC.md, "Topology": instead of adopting, the user may "fix the destination", and the remedy line says so; the old
+/// R-NEN0F: instead of adopting, the user may "fix the destination", and the remedy line says so; the old
 /// remedy pointed at the destination editor, which here is the host settings dialog. Specified: a mismatched
 /// `build-box`'s details name both remedies and the five permissions adopting resets; its menu's Settings is available
 /// and opens the host settings dialog with its destination field.
@@ -377,7 +377,7 @@ fn a_launch_holds_both_back_and_each_line_lasts_until_its_own_action_starts(
     );
 }
 
-/// SPEC.md, "Keyboard focus": a result that arrives after the user moved on opens no dialog and shows where it belongs
+/// R-V4P1S: a result that arrives after the user moved on opens no dialog and shows where it belongs
 /// (the goal's "No queue for results that arrive later"). Specified: after Retry and a key press, the helm's refusal
 /// opens nothing and shows under `build-box`'s row.
 #[gpui::test]

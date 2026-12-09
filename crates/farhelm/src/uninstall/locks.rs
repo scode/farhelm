@@ -1,13 +1,13 @@
 //! The locks uninstall holds while it removes an installation, so an install,
 //! update, or desktop start cannot interleave with the removal.
 //!
-//! SPEC.md ("Concurrent and interrupted runs") requires a correct outcome
-//! when uninstall overlaps those operations, and refusing is acceptable.
-//! Uninstall therefore takes the locks the other operations already use,
-//! never waits for any of them, and holds them until it finishes: a lock
-//! that is already taken refuses the uninstall with nothing removed, and an
-//! operation that starts while uninstall holds its lock refuses in its own
-//! existing way. Nothing here changes how the other operations lock.
+//! R-9F8JR requires a correct outcome when uninstall overlaps those
+//! operations, and refusing is acceptable. Uninstall therefore takes the
+//! locks the other operations already use, never waits for any of them, and
+//! holds them until it finishes: a lock that is already taken refuses the
+//! uninstall with nothing removed, and an operation that starts while
+//! uninstall holds its lock refuses in its own existing way. Nothing here
+//! changes how the other operations lock.
 //!
 //! The locks are taken after the user confirms, not before, and the caller
 //! then re-checks what it is about to remove: two of them are directories,
@@ -36,11 +36,11 @@
 //!   outlast the removal; it then refuses because its own program is gone,
 //!   and the app still does not open. On Linux uninstall takes none of
 //!   these: stopping whatever still runs from the installation is the
-//!   operator's job there (SPEC.md, "Operator prerequisites").
+//!   operator's job there (R-3A4GF).
 //!
 //! A refusal names the lock and what holding it usually means, never as
 //! proof that a process is running: a lock directory can be left by a
-//! crash (SPEC.md forbids describing a file's existence as such proof).
+//! crash (R-2MJM0 forbids describing a file's existence as such proof).
 
 use anyhow::{Context as _, Result, bail};
 use std::{
@@ -498,13 +498,13 @@ mod tests {
     /// can create its state directory and start serving.
     ///
     /// Why: on macOS the open desktop app's supervisor and helm hold these
-    /// locks, and removing the app underneath them is the overlap SPEC.md's
-    /// "Concurrent and interrupted runs" requires a correct outcome for;
-    /// refusing is that outcome. A first launch can begin while uninstall
-    /// runs, so a missing directory must be created and locked before it
-    /// can be treated as idle. Spec: with another descriptor holding either
-    /// lock, acquire refuses naming it; with both free, both are taken and
-    /// released on drop, even when the directory was missing.
+    /// locks, and removing the app underneath them is the overlap R-9F8JR
+    /// requires a correct outcome for; refusing is that outcome. A first
+    /// launch can begin while uninstall runs, so a missing directory must be
+    /// created and locked before it can be treated as idle. Spec: with
+    /// another descriptor holding either lock, acquire refuses naming it;
+    /// with both free, both are taken and released on drop, even when the
+    /// directory was missing.
     #[test]
     fn runtime_locks_refuse_while_held_and_lock_a_missing_state_dir() {
         let base = tempfile::tempdir().expect("base");

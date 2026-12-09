@@ -2,10 +2,10 @@
 //! reference commit `24bc0580`.
 //!
 //! The old app rebuilt its toolkit's default menu without Close Window, because that item hard-wires Cmd+W and macOS
-//! hands a menu's key equivalent the key before the page sees it. Cmd+W belongs to the open session's Delete (SPEC.md,
-//! "Desktop window chrome": "The Mac app's Window menu has no Close Window item, leaving Cmd+W to session deletion; the
-//! window close button and Cmd+Q still close the app"). GPUI offers every key to the focused element's bindings before
-//! the menu, so here the risk is a later change adding a close item or a Cmd+W binding of its own; the tests guard the
+//! hands a menu's key equivalent the key before the page sees it. Cmd+W belongs to the open session's Delete (R-X3S14;
+//! R-W8J6F: "The Mac app's Window menu has no Close Window item; the window close button and Cmd+Q still close the
+//! app", which "leaves Cmd+W to the session"). GPUI offers every key to the focused element's bindings before the
+//! menu, so here the risk is a later change adding a close item or a Cmd+W binding of its own; the tests guard the
 //! whole description, as the old test did.
 //!
 //! The arrangement is the old one. Its first submenu, titled "Window", is what macOS shows as the app menu (AppKit
@@ -13,16 +13,15 @@
 //! app's windows menu, as the old app did with that same submenu, so AppKit lists the open windows at its foot. Edit's
 //! Undo, Redo and Cut dispatch the text field's own editing actions, and its Copy, Paste and Select All the terminal's
 //! ([`EditCommand`]), which a focused text field also handles as its own; [`EditCommand`] says which items each focused
-//! element enables. Paste via File Upload, after Paste, is the terminal's alone (SPEC.md, "Attachments"), so it is a
+//! element enables. Paste via File Upload, after Paste, is the terminal's alone (R-Q3Z6C), so it is a
 //! plain item rather than an [`EditCommand`]. The old debug-only Help menu held the web view's developer tools and
 //! Float on Top, which went with the web view; it is not ported. The one item the old menu lacked is Open-Source
 //! Notices, above Quit, which opens the notices window (`licenses`; the maintainer decided on 2026-11-13 that the
 //! notices live there).
 //!
-//! Every item dispatches a declared action (SPEC_impl.md, "Actions and keymap"): the window and app commands are
-//! Farhelm's (`actions.rs`), handled app-wide here because a menu command has no element of its own; their chords are
-//! bound by the keymap before this installs the menu, because `set_menus` reads the keymap once (SPEC_impl.md, "GPUI
-//! cookbook: traps").
+//! Every item dispatches a declared action (R-VWZ6A, R-BKMZE): the window and app commands are Farhelm's
+//! (`actions.rs`), handled app-wide here because a menu command has no element of its own; their chords are bound by
+//! the keymap before this installs the menu, because `set_menus` reads the keymap once (R-S2A5M).
 //!
 //! Linux gets no menu bar at all: GPUI draws none there and the app has no in-window menu besides the `?` menu (decided
 //! by the migration's orchestrator on 2026-11-13). The description is built on every platform so the tests, which run
@@ -94,7 +93,7 @@ fn edit(name: &'static str, command: EditCommand, os: OsAction) -> MenuItem {
 /// chords it shows when it runs.
 pub(crate) fn install(cx: &mut App, mac: bool) {
     // Quitting the ordinary way runs the host's quit handler once (`bootstrap::Host::on_quit`), as Cmd+Q, the close
-    // button and SIGTERM all must (SPEC.md, "Desktop window chrome": Cmd+Q and the close button close the app).
+    // button and SIGTERM all must (R-W8J6F: Cmd+Q and the close button close the app).
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.on_action(|_: &HideApp, cx| cx.hide());
     cx.on_action(|_: &HideOtherApps, cx| cx.hide_other_apps());

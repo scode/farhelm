@@ -1,12 +1,13 @@
 //! A recipe row's prepared-snapshot line: whether the snapshot new hosts and sessions start from (the built snapshot
 //! with Farhelm installed on top) is ready, being prepared, stale, failed or not made yet.
 //!
-//! SPEC.md, "Topology": "The recipe row shows preparation below its built-snapshot status: **Ready for new hosts and
-//! sessions** with age, Farhelm version and the 24-hour policy in the positive tone; a pulsing current phase and step
-//! count while preparing; the reason when stale; and the failed phase or an interrupted attempt with the
-//! next-new-host-or-session retry explanation. An idle row qualifies readiness as last checked, since age display can
-//! advance without a new helm read." SPEC_impl.md, "Tensorlake prepared snapshots". Ported from the old app's
-//! `prepared_status` and `preparation_age` (`tensorlake/recipes.rs` at reference commit `24bc0580`), line for line.
+//! R-P2A7C: "The recipe row shows preparation below its built-snapshot status: **Ready for new hosts and sessions**
+//! with age, Farhelm version and the 24-hour policy, in the positive tone; a pulsing current phase and step count while
+//! preparing; the reason when stale; the failed phase, or an interrupted attempt, with the explanation that the next
+//! new host or session retries." R-B47CD: an idle row "qualifies readiness as 'last checked'", because "the displayed
+//! age can advance without a new helm read". `crates/farhelm-helm/src/tensorlake/INTERNALS.md` (prepared snapshots).
+//! Ported from the old app's `prepared_status` and `preparation_age` (`tensorlake/recipes.rs` at reference commit
+//! `24bc0580`), line for line.
 //!
 //! Preparation has no button: the first new host or session prepares, so the line only explains. Freshness is the
 //! helm's to decide, on every use; the line shows only the stale reason the helm reported, and an age that the viewer's

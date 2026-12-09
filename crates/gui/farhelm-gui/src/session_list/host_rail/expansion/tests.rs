@@ -132,7 +132,7 @@ fn painted(cx: &mut VisualTestContext, id: &str) -> Vec<String> {
 
 // ---- The Expand control ------------------------------------------------------------------------------------------
 
-/// SPEC.md: "An ordinary keyboard-reachable button below Hosts, Settings and Help shows » and "Expand navigation rail"
+/// R-JNBM8: "An ordinary keyboard-reachable button below Hosts, Settings and Help shows » and "Expand navigation rail"
 /// while collapsed". It is the foot's last control, as the old `#host-rail-toggle` was, and a control that drifted or
 /// lost its words would leave the rail's names out of reach. A helm that stores nothing starts collapsed. Specified: in a
 /// 1200 by 700 window over a helm storing no expansion, the rail is 56 pixels wide; the control is a button named
@@ -167,14 +167,14 @@ fn the_expand_control_sits_below_help_with_the_old_toggles_words(cx: &mut TestAp
     );
 }
 
-/// The expansion is a helm preference written the way Compact is (SPEC.md: "Expansion is a helm preference that every
-/// client shares"): a sparse write, so it never puts back a stale copy of another field, and shown at once while it is
-/// in flight, as the old toggle widened the rail on the click. Collapsing must store `false` rather than leave the
-/// field. Specified: a click on the control sends exactly one command, `PUT /api/preferences` with
-/// `{"host_rail_open": true}`, and while it is unanswered the rail is 220 pixels wide and the control is named and
-/// helped "Collapse navigation rail" and paints "«" and "Collapse"; once the helm pushes the stored preference and
-/// answers, the rail stays expanded; a second click sends `{"host_rail_open": false}` and the rail is 56 pixels again,
-/// and stays so once the helm stores it.
+/// The expansion is a helm preference written the way Compact is (R-2G9MF: "Rail expansion is a helm preference shared
+/// by every client"): a sparse write, so it never puts back a stale copy of another field, and shown at once while it
+/// is in flight, as the old toggle widened the rail on the click. Collapsing must store `false` rather than leave the
+/// field. Specified: a click on the control sends exactly one command, `PUT /api/preferences` with `{"host_rail_open":
+/// true}`, and while it is unanswered the rail is 220 pixels wide and the control is named and helped "Collapse
+/// navigation rail" and paints "«" and "Collapse"; once the helm pushes the stored preference and answers, the rail
+/// stays expanded; a second click sends `{"host_rail_open": false}` and the rail is 56 pixels again, and stays so once
+/// the helm stores it.
 #[gpui::test]
 fn expanding_writes_the_preference_and_shows_the_choice_in_flight(cx: &mut TestAppContext) {
     let (mut fake, cx) = open(cx, None);
@@ -208,7 +208,7 @@ fn expanding_writes_the_preference_and_shows_the_choice_in_flight(cx: &mut TestA
 }
 
 /// The rail is drawn from the preference the helm pushes, so a choice made in another window, by the command line or
-/// by an agent reaches this window as it happens, and a window opens with the rail as it was last left (SPEC.md). The
+/// by an agent reaches this window as it happens, and a window opens with the rail as it was last left (R-2G9MF). The
 /// window keeps no copy. Specified: a window opened over a helm storing the rail expanded draws it 220 pixels wide; a
 /// push of the preference unset collapses it to 56, and a push of `true` expands it again, the control's name
 /// following each time; nothing is sent.
@@ -226,7 +226,7 @@ fn the_rail_follows_the_stored_preference_and_its_pushes(cx: &mut TestAppContext
     assert_eq!(fake.commands(), [], "following a push sends nothing");
 }
 
-/// SPEC.md, "Errors and diagnostics": a helm-side preference's failed save is logged and silent, "the choice stays in
+/// R-D9AFP, R-WTXW1: a helm-side preference's failed save is logged and silent, "the choice stays in
 /// effect only until the next read from the helm and is never resent". Under the channel the next read is at once, so
 /// a refused expansion leaves the rail as the helm stores it, as a refused Compact leaves the rows. Specified: a click
 /// sends `{"host_rail_open": true}`; once the helm refuses it with words of its own, the rail is 56 pixels wide again,
@@ -255,12 +255,11 @@ fn a_refused_expansion_leaves_the_rail_as_stored_and_shows_nothing(cx: &mut Test
 }
 
 /// The rail's write shares the preference row's one request at a time with the list's order, so a press while an order
-/// write is out must wait for it rather than be lost (SPEC.md, "Losing the connection to the helm": an action is never
-/// lost silently), and it must widen the rail at once, as a press does when nothing is in flight. This exercises the
-/// queue's wait on a write it did not send. Specified: with `{"list_sort": "title"}` sent from the order menu and
-/// unanswered, a click on the control sends nothing yet while the rail is 220 pixels wide and the control is named
-/// "Collapse navigation rail"; once the helm answers the order write, exactly `{"host_rail_open": true}` is sent and
-/// the rail stays expanded.
+/// write is out must wait for it rather than be lost (R-97RYH: an action is never lost silently), and it must widen the
+/// rail at once, as a press does when nothing is in flight. This exercises the queue's wait on a write it did not send.
+/// Specified: with `{"list_sort": "title"}` sent from the order menu and unanswered, a click on the control sends
+/// nothing yet while the rail is 220 pixels wide and the control is named "Collapse navigation rail"; once the helm
+/// answers the order write, exactly `{"host_rail_open": true}` is sent and the rail stays expanded.
 #[gpui::test]
 fn a_press_during_an_order_write_is_shown_at_once_and_sent_after_it(cx: &mut TestAppContext) {
     let (mut fake, cx) = open(cx, None);
@@ -328,7 +327,7 @@ fn tab_reaches_the_control_and_enter_and_space_toggle_it_keeping_focus(cx: &mut 
 
 // ---- The expanded rail ---------------------------------------------------------------------------------------------
 
-/// SPEC.md: expanded, "host rows show the display name and a smaller destination underneath when different ...
+/// R-S9E1X: expanded, "host rows show the display name and a smaller destination underneath when different ...
 /// Captions disappear, All hosts, Add host and the foot controls show labels, and each whole row highlights and selects
 /// as one click target". The old test checked the same, and that the icons kept their column and size: a mark that
 /// moved sideways when the rail expanded would make every click after it miss. Names and labels are pictures of what
@@ -456,7 +455,7 @@ fn the_expanded_rail_names_its_rows_and_keeps_every_mark_in_its_column(cx: &mut 
     }
 }
 
-/// SPEC.md: "Picking a host keeps the rail expanded. Badges, menus and actions retain their behavior", and the old
+/// R-S9E1X: "Picking a host keeps the rail expanded. Badges, menus and actions keep their behavior", and the old
 /// test clicked a host's expanded name, beyond its icon, to show the whole row is the click target. Specified: over a
 /// local host and a remote on an older build, with the rail stored expanded, a click on the remote's row 60 pixels past
 /// its icon box sends exactly one query, `{"host": 2, "selected": "a"}` (no write of the expansion), presses the avatar
@@ -511,14 +510,15 @@ fn choosing_and_badges_work_in_the_expanded_rail(cx: &mut TestAppContext) {
 
 // ---- The shown width -----------------------------------------------------------------------------------------------
 
-/// The old script's `shownWidth`, as a pure rule: SPEC.md, "Expanding the rail adds 164px to the sidebar's shown width
+/// The old script's `shownWidth`, as a pure rule: R-WDYX3, "Expanding the rail adds 164px to the sidebar's shown width
 /// and takes that space from the main pane ... In narrower windows the sidebar grows only as far as the window allows
-/// while leaving the main pane its minimum width ... The stored resize width and its range keep their meaning". The two
-/// pixels past the pane's 320-pixel floor keep the macOS header from floating because of expansion alone. Specified:
-/// the extra is 164 (220 less 56); collapsed, the stored width whatever the window; expanded in a roomy window, the
-/// stored width plus 164 (396 → 560, 296 → 460, 656 → 820); at exactly the room for that (an 882-pixel window and 396)
-/// still 560, and a pixel narrower 559; at the 720-pixel minimum window, 398 for a stored 396, and the stored width
-/// itself for 656, which already leaves the pane less than its floor; and never less than the stored width.
+/// while leaving the main pane its minimum width", and R-629FX, "The stored resize width and its range keep their
+/// meaning". The two pixels past the pane's 320-pixel floor keep the macOS header from floating because of expansion
+/// alone. Specified: the extra is 164 (220 less 56); collapsed, the stored width whatever the window; expanded in a
+/// roomy window, the stored width plus 164 (396 → 560, 296 → 460, 656 → 820); at exactly the room for that (an
+/// 882-pixel window and 396) still 560, and a pixel narrower 559; at the 720-pixel minimum window, 398 for a stored
+/// 396, and the stored width itself for 656, which already leaves the pane less than its floor; and never less than the
+/// stored width.
 #[test]
 fn the_shown_width_adds_164_pixels_within_the_main_panes_floor() {
     assert_eq!(EXTRA, 164);
@@ -662,7 +662,7 @@ fn laid_out(window: Pixels, snapshot: Vec<CollectionState>) -> Vec<DriverNode> {
 
 // ---- The divider while expanded ------------------------------------------------------------------------------------
 
-/// The divider is drawn at the edge the user sees, and it still sets the stored width: SPEC.md, "The stored resize
+/// The divider is drawn at the edge the user sees, and it still sets the stored width: R-629FX, "The stored resize
 /// width and its range keep their meaning, independent of rail expansion". A grip left at the stored width would sit
 /// 164 pixels inside the session list, taking presses meant for the list's controls while the visible edge would not
 /// resize. Specified: in a 1200 by 700 window with the rail stored expanded over the default width, the sidebar's column

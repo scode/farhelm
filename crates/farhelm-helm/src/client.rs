@@ -5,7 +5,7 @@
 //! (routed by data-channel id). The transport is opaque: a unix socket
 //! for the local host, an ssh exec channel for a remote one — handed in
 //! as a reader/writer pair so this code cannot tell the difference,
-//! which is the SPEC_impl.md transport-blindness made structural.
+//! which is the transport-blindness of `crates/farhelm-helm/src/client/CONTRACT.md` made structural.
 
 mod downloads;
 mod tcp_relays;
@@ -156,12 +156,11 @@ const GRID_RESUME_EVENTS: usize = GRID_PAUSE_EVENTS / 4 * 3;
 /// Deliberately small: this direction is dominated by terminal INPUT
 /// (keystrokes and paste parts, each one grid input message of at most
 /// `GRID_MAX_INPUT_MESSAGE`) and control messages (requests, resizes, the
-/// helm's pause/resume), all of them small and latency-critical —
-/// SPEC_impl.md keeps input off the flow-control path entirely — so a deep
-/// queue would buy nothing but a longer window in which a dead supervisor
-/// still looks alive. Like every `mpsc` bound here this counts MESSAGES,
-/// not bytes; an input message is at most 64 KiB, so the ceiling is 64 of
-/// those.
+/// helm's pause/resume), all of them small and latency-critical — input
+/// stays off the flow-control path entirely — so a deep queue would buy
+/// nothing but a longer window in which a dead supervisor still looks alive.
+/// Like every `mpsc` bound here this counts MESSAGES, not bytes; an input
+/// message is at most 64 KiB, so the ceiling is 64 of those.
 ///
 /// Attachment uploads and raw TCP relays are the BULK producers sharing
 /// this queue, and they are rationed rather than accommodated:
@@ -364,7 +363,7 @@ pub(crate) fn supervisor_reply_error_for_test(kind: ErrorKind, message: String) 
 /// layer translates a
 /// [`ErrorOrigin::SupervisorReply`] kind case by case (`http_error` in
 /// `lib.rs` carries the reasoning for each), while a helm-decided kind maps
-/// directly. SPEC_impl.md states the general rule.
+/// directly. R-R73TB states the general rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorOrigin {
     /// The helm refused the request itself and chose the kind.
@@ -589,7 +588,7 @@ fn created_session_from(
 /// A struct rather than a bare `Vec<SessionInfo>` specifically so
 /// `truncated` survives this call — a caller needs it to say "could not
 /// read to the end" instead of quietly presenting a cut list as a whole
-/// one (SPEC.md's Session list section).
+/// one (R-39S32).
 ///
 /// This is ONE HOST's answer, and it is not what `GET /api/sessions`
 /// serializes: that body is the merged, multi-host list
@@ -1158,7 +1157,7 @@ pub struct CreateExtras {
 /// There is no reconnect. A lost connection is terminal for this value:
 /// pending requests fail, terminals get a `Detached`, and later calls fail
 /// fast rather than queueing onto a corpse. Reconnection with bounded
-/// retries (SPEC.md's Errors section) arrives with the host registry.
+/// retries (R-HJNNB) arrives with the host registry.
 pub struct SupervisorClient {
     /// What the peer said about itself when this connection came up. Fixed
     /// for the connection's whole life — a hello is exchanged once and
@@ -1638,7 +1637,7 @@ fn end_upload(progress: &watch::Sender<UploadProgress>, reason: String) {
 
 impl SupervisorClient {
     /// Perform the hello handshake and start the demux loop. Fails fast
-    /// on protocol-version mismatch — the SPEC.md skew rule fires here,
+    /// on protocol-version mismatch — the R-7H7DZ skew rule fires here,
     /// at connection time, not on first use.
     ///
     /// The hello does NOT declare this connection the owning helm's, so the
@@ -2437,8 +2436,7 @@ impl SupervisorClient {
                     // path (see `dispatch`'s head-of-line note above).
                     //
                     // Trust here is scoped by EFFECT, not granted by the
-                    // connection (SPEC_impl.md, "What the helm believes from
-                    // a supervisor"). `session_id`, and the claim that this
+                    // connection (R-KT45S). `session_id`, and the claim that this
                     // connection's host is that session's host, are taken
                     // without re-verification because they only say which
                     // of this host's own sessions is asking: the helm never
@@ -2448,7 +2446,7 @@ impl SupervisorClient {
                     // decided per verb by the handler, which answers only
                     // what the spec grants any agent; arriving on a
                     // supervisor connection grants nothing more. See
-                    // SPEC_impl.md's version-13 paragraph.
+                    // `crates/SHARED/agent-relay.md`.
                     ControlMsg::AgentRequest {
                         req_id,
                         session_id,
@@ -2681,7 +2679,7 @@ impl SupervisorClient {
     ///
     /// Past the gate, a mutating verb's work task is NOT registered for
     /// abort, so neither [`Self::fail_all`] nor [`Self::retire`] nor the
-    /// final drop can stop it. SPEC_impl.md's "Who owns an accepted action"
+    /// final drop can stop it. R-S6GA7
     /// is the rule: a create, clone, rename, stop or restart is a sequence
     /// of steps across the database and a TARGET host's connection (not
     /// this one), and cancelling it at an arbitrary await leaves it half
@@ -3141,7 +3139,7 @@ impl SupervisorClient {
     ///
     /// No idempotency: every call is its own create. That is the right
     /// default for the callers this wrapper has — a CLI invocation the user
-    /// typed again IS a second intent, and SPEC.md explicitly sanctions two
+    /// typed again IS a second intent, and R-V9SA6 explicitly sanctions two
     /// sessions with identical parameters, so a key derived from the fields
     /// would block something the product allows. Intent identity belongs to
     /// the surface that can distinguish a retry from a new request, which
@@ -3268,7 +3266,7 @@ impl SupervisorClient {
     /// claim about this method, not about the helm — the helm keeps a
     /// durable last-known session cache per host, which is what serves the
     /// stale list for a host that is down. Supervisors remain the authority
-    /// (SPEC.md); the cache is what "last we knew" means once there is
+    /// (R-Y06B7); the cache is what "last we knew" means once there is
     /// nobody to ask.
     ///
     /// The one wire read behind both the manager's refresh drain
@@ -3586,7 +3584,7 @@ impl SupervisorClient {
     }
 
     /// Kill the agent's whole process tree while leaving the session and
-    /// its terminal in place, closing its terminal tabs (SPEC.md's "stop").
+    /// its terminal in place, closing its terminal tabs (R-B6ZV0's "stop").
     /// Unresolved tab cleanup returns its notice as an error; callers that
     /// present partial outcomes separately use [`Self::stop_session_guarded`].
     /// Idempotent: stopping an
@@ -3691,7 +3689,7 @@ impl SupervisorClient {
         }
     }
 
-    /// Relaunch a session's agent (SPEC.md's restart, PLAN_M3.md item 9),
+    /// Relaunch a session's agent (R-75ND8's restart, PLAN_M3.md item 9),
     /// returning the session's freshly recomputed state.
     ///
     /// A restart always resumes the session's own conversation. The
@@ -3792,7 +3790,7 @@ impl SupervisorClient {
         }
     }
 
-    /// Rename a session (PLAN_M5.md item 4; SPEC.md's v1 rename verb),
+    /// Rename a session (PLAN_M5.md item 4; R-6YE9T's v1 rename verb),
     /// returning the session's freshly recomputed `SessionInfo` — built the
     /// way `list_sessions` builds one, not a stale row with the title
     /// spliced in (see `ControlMsg::SessionRenamed`'s docs).
@@ -3834,7 +3832,7 @@ impl SupervisorClient {
         }
     }
 
-    /// Remove a session and all its stored state, in any state (SPEC.md's
+    /// Remove a session and all its stored state, in any state (R-K3WPG's
     /// "delete"). After this returns `Ok`, the session no longer appears
     /// in `list_sessions` and `attach` against its id fails as unknown.
     ///
@@ -3981,7 +3979,7 @@ impl SupervisorClient {
     /// confirmed that everything it can find is gone, which on a host
     /// with a systemd user manager includes the tab's whole cgroup, and
     /// on a host without one excludes a descendant that both double-forked
-    /// and scrubbed its environment (SPEC_impl.md's recorded boundary —
+    /// and scrubbed its environment (R-QVMJE's recorded boundary —
     /// the guarantee covers accidental daemonization, not an adversary).
     /// An unknown tab id is a `NotFound` [`SupervisorError`]; a tab whose
     /// shell had already exited still closes successfully.
@@ -4050,8 +4048,7 @@ impl SupervisorClient {
     /// than displacing one that does (`ControlMsg::Attach::if_unowned`).
     ///
     /// The helm itself never makes this attach: its terminal route makes
-    /// only the ordinary one, since the app is single-UI (SPEC_impl.md,
-    /// "The seat: one UI per helm"). The
+    /// only the ordinary one, since the app is single-UI (R-QFYPG). The
     /// e2e harnesses still call it, to read a session's terminal without
     /// taking it from the test's own attachment and to pin the supervisor's
     /// support for the flag, which the supervisor keeps for older helms.
@@ -9326,7 +9323,7 @@ mod tests {
     /// even when the connection it arrived on is retired midway; only its
     /// answer is lost.
     ///
-    /// SPEC_impl.md "Who owns an accepted action": the helm owns an action it
+    /// R-S6GA7: the helm owns an action it
     /// accepted, and the asking connection's handler only waits for the result.
     /// A create, clone, rename, stop or restart is several steps across the
     /// database and a TARGET host, so cancelling it when the asking

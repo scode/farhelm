@@ -382,9 +382,9 @@ pub(super) fn new_in_tmp<'a>(
 }
 
 /// The strip shows only while some setup matches the draft, takes no room otherwise, lists the matching setups agent
-/// type first, and narrows as the user chooses an agent type. Why: SPEC.md, "Recent-setup rows appear only when the
-/// current filter actually matches history; the dialog reserves no space for them when it does not" (old "composer
-/// recent slots appear only with matches").
+/// type first, and narrows as the user chooses an agent type. Why: R-CHJ9S, the Recent group appears only when it has
+/// matches for the current filter, and the dialog reserves no space for it otherwise (old "composer recent slots appear
+/// only with matches").
 #[gpui::test]
 fn the_strip_shows_matching_setups_only(cx: &mut TestAppContext) {
     let (_helm, cx) = new_in_tmp(cx, &two_setups());
@@ -425,8 +425,8 @@ fn the_strip_shows_matching_setups_only(cx: &mut TestAppContext) {
     assert!(!strip_shown(cx), "no setup matches /nowhere, so no strip");
 }
 
-/// An empty history shows no strip, and no heading either. Why: SPEC.md, the dialog "reserves no space for them when
-/// it does not" match (old "composer reserves no space for recents when launch history is empty").
+/// An empty history shows no strip, and no heading either. Why: R-CHJ9S, the dialog reserves no space for recent setups
+/// when none match (old "composer reserves no space for recents when launch history is empty").
 #[gpui::test]
 fn an_empty_history_shows_no_strip(cx: &mut TestAppContext) {
     let (_helm, cx) = new_in_tmp(cx, &history(Vec::new()));
@@ -555,11 +555,11 @@ fn up_from_the_first_recent_restores_the_forms_enter(cx: &mut TestAppContext) {
 }
 
 /// Replace with and Restart with hold the destination every recent setup sets, so both show their recent setups
-/// disabled with that reason (SPEC.md, "Creation": "Replace with and Restart with show recent setups disabled with the
-/// reason"). Why: taking a setup there would either move the replacement out of the source's folder or checkout, or
-/// silently drop the setup's destination while applying the rest. Specified: in each mode the row is shown, cannot be
-/// clicked, explains that the destination stays fixed for that mode, and neither a click, a keyboard Enter nor a
-/// `recent:` result changes the draft or sends anything.
+/// disabled with that reason (R-NY78N: "Replace with and Restart with show recent setups disabled with the reason").
+/// Why: taking a setup there would either move the replacement out of the source's folder or checkout, or silently drop
+/// the setup's destination while applying the rest. Specified: in each mode the row is shown, cannot be clicked,
+/// explains that the destination stays fixed for that mode, and neither a click, a keyboard Enter nor a `recent:`
+/// result changes the draft or sends anything.
 #[gpui::test]
 fn replace_and_restart_show_recent_setups_disabled(cx: &mut TestAppContext) {
     let answer = history(vec![launched(

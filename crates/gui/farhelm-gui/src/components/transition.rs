@@ -1,12 +1,10 @@
-//! One-shot transitions: the one place in the GUI crates' own code that draws with GPUI's animation (SPEC_impl.md,
-//! "Animation time: the ticker"). GPUI Kit's internals animate too, inside the dependency, where the GUI crates' lint
-//! bans do not reach.
+//! One-shot transitions: the one place in the GUI crates' own code that draws with GPUI's animation (R-3Z621, R-7KSHE).
+//! GPUI Kit's internals animate too, inside the dependency, where the GUI crates' lint bans do not reach.
 //!
-//! NOTE: This is not an animation framework. It holds the transitions areas need, each one SPEC.md asks for: the fade the
-//! quick-launch pill makes as it appears ([`entrance`]), the launcher's permission-escalation banner sliding down
-//! ([`slide_down`]) with the permission control's red outline fading ([`outline_fade`]), and the attention cue's flight
-//! and landing flash ([`cue_progress`]). A new one is added here only
-//! when SPEC.md asks for it.
+//! NOTE: This is not an animation framework. It holds the transitions areas need, each one the product spec asks for:
+//! the fade the quick-launch pill makes as it appears ([`entrance`]), the launcher's permission-escalation banner
+//! sliding down ([`slide_down`]) with the permission control's red outline fading ([`outline_fade`]), and the attention
+//! cue's flight and landing flash ([`cue_progress`]). A new one is added here only when the product spec asks for it.
 //!
 //! Everything else that moves goes through the ticker, at most ten redraws a second and none in an inactive window. A
 //! one-shot entrance cannot: the old pill's was a 200 ms CSS animation at the display's rate, and at the ticker's
@@ -33,7 +31,7 @@
 //!   element would go from shown to transparent when the user came back.
 //!
 //! One exception, in agent builds only (the test build the docs media tooling drives): `recording_transition` serves
-//! the demo video's recording overlay, which no SPEC.md behavior asks for and no shipped build contains. It checks
+//! the demo video's recording overlay, which no product-spec behavior asks for and no shipped build contains. It checks
 //! neither rule above about reduced motion: the recorder's private app process turns GPUI's reduced-motion flag off
 //! (`demo_video::install`, since GPUI's animation honours that flag itself), so the overlay always animates, and that
 //! also lets GPUI Kit's own motion play in that process.
@@ -44,7 +42,7 @@
 //! NOTE: Only the fade is drawn. The old entrance also scaled the pill up from 96%, and GPUI cannot scale an element:
 //! its scene transforms only sprites (an SVG, a glyph), never quads or shadows, so a real scale needs a GPUI patch.
 //! Animating the text size in its place would be wrong twice over, since it re-lays out the text every frame and
-//! rasterizes each in-between size into a glyph atlas that never evicts (SPEC_impl.md, "GPUI cookbook: traps").
+//! rasterizes each in-between size into a glyph atlas that never evicts (R-WNZFC).
 
 use std::time::Duration;
 
@@ -93,7 +91,7 @@ const SLIDE_FROM: f32 = -12.;
 pub const OUTLINE_FADE: Duration = Duration::from_millis(2500);
 
 /// Draw `element` sliding down into place when it appears, from 12 pixels above over [`SLIDE_DOWN`] on CSS's
-/// `ease-out`, as the old permission-escalation banner did (SPEC.md, "Creation": "a red banner slides down"). GPUI
+/// `ease-out`, as the old permission-escalation banner did (R-2456G: "a red banner slides down"). GPUI
 /// cannot move a quad by a transform (module docs), so the slide is a layout offset: the element is drawn `relative`
 /// and its `top` goes from -12 pixels to 0, which moves what follows it not at all, as a transform would not. Under
 /// reduced motion it is drawn in place at once. `id` follows [`entrance`]'s rule: fixed for the element's lifetime, a
@@ -113,8 +111,8 @@ pub fn slide_down<E: IntoElement + Styled + 'static>(
 }
 
 /// Draw `element`, which already has a border in `color`, with that border fading to transparent over
-/// [`OUTLINE_FADE`] on CSS's `ease-out`: the permission control's thick red outline after an escalation (SPEC.md,
-/// "Creation": "a thick red outline that fades after about two and a half seconds"). Under reduced motion the border
+/// [`OUTLINE_FADE`] on CSS's `ease-out`: the permission control's thick red outline after an escalation (R-2456G:
+/// "a thick red outline that fades after about two and a half seconds"). Under reduced motion the border
 /// stays as drawn, in full, for as long as the caller draws it ("Reduced motion replaces slide and fade with a static
 /// outline while the banner is shown"). `id` follows [`entrance`]'s rule; a new banner gives a new id, so the fade
 /// plays again.
@@ -158,7 +156,7 @@ pub(crate) fn recording_transition(
 /// still drawing, as the warning outline does to keep its border visible.
 #[allow(
     clippy::disallowed_methods,
-    reason = "the component layer's one owner of one-shot transitions (SPEC_impl.md, \"Animation time: the ticker\")"
+    reason = "the component layer's one owner of one-shot transitions (R-3Z621)"
 )]
 fn one_shot<E: IntoElement + 'static>(
     id: ElementId,

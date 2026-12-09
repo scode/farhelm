@@ -1,6 +1,6 @@
 //! The calm accent card that stands over a terminal to say what is happening to it: the session pane's Delete scrim
 //! card (`.terminal-delete-overlay-card` at the reference commit) and the terminal's reconnect card
-//! (`.session-unavailable-card`), which the old stylesheet drew alike on purpose. SPEC.md, "Session list": a dropped
+//! (`.session-unavailable-card`), which the old stylesheet drew alike on purpose. R-48MNQ: a dropped
 //! terminal stream "uses the same card" as an unreachable host's outage, and the old outage card took Delete's accent
 //! card and scrim, so an expected wait never reads as a failure. The look lives here once so those surfaces cannot
 //! drift apart.

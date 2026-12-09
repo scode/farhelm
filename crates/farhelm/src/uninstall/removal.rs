@@ -336,7 +336,7 @@ mod tests {
     /// A failure anywhere before the retry command's own files leaves
     /// `farhelm uninstall` working and a retry that finishes the job.
     ///
-    /// Why: SPEC.md requires the CLI to stay available until the other
+    /// Why: R-WHK6T requires the CLI to stay available until the other
     /// required removal steps succeed, and in the app layout the CLI is the
     /// Terminal link, the forwarder, the Installed record and the running
     /// version. Spec: failing each earlier step in turn leaves all four in

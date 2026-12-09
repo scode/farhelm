@@ -3,7 +3,7 @@
 //! offers new environments in its host menu. The template editor offers them through Runs on. Both take their
 //! defaults from [`environment_choices`].
 //!
-//! SPEC.md, "Creation" (the Runs on bullet) and "Container sessions". Ported from the old app's `PlacementPicker` and
+//! R-W2PMD and `CONTRACT/environments-containers.md`. Ported from the old app's `PlacementPicker` and
 //! `DestinationTypeControl`, at reference commit `24bc0580`. Neither control edits a draft itself: each reports the
 //! user's choice, and the caller applies it to its own (the launcher's draft, or the template being edited). The
 //! launcher's checks and notes around these rows are `crate::launcher::view::placement`'s. Here's the TLDR:

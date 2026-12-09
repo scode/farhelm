@@ -2,8 +2,8 @@
 //! added, or a Tensorlake sandbox created from a recipe ([`tensorlake`]). The
 //! Tailscale checkbox is part of the SSH draft and follows it through sign-in.
 //!
-//! SPEC.md, "Topology" (the add host dialog, the host registry and its duplicate refusal). Ported from the old app's
-//! `hosts.rs` (`AddHostForm`, `validate_alias_draft`) and `api.rs` (`probe_ssh_host`), with its look from the
+//! `CONTRACT/hosts-connection.md` (the add host dialog, the host registry and its duplicate refusal). Ported from the
+//! old app's `hosts.rs` (`AddHostForm`, `validate_alias_draft`) and `api.rs` (`probe_ssh_host`), with its look from the
 //! `.host-add-dialog`, `.add-host-form` and `.host-dialog-help` rules in `app.css`, all at reference commit `24bc0580`.
 //! Here's the TLDR of its rules:
 //!
@@ -24,13 +24,13 @@
 //!   "Deviations").
 //! - **Before the probe is sent.** Add refuses an alias the helm would refuse for its shape (the old app's
 //!   `validate_alias_draft`, in its words) and a destination that is already a host entry, naming that entry in the
-//!   helm's own words (SPEC.md: "Adding a destination that is already a host entry is refused, naming that entry,
-//!   before anything contacts the destination"). The helm refuses both before it contacts anything too, so the app's
-//!   checks are not what keeps the destination from being dialed. They are there to answer at once: the helm runs a
-//!   probe's checks only once the probe holds one of its few planning slots, which other hosts' probes may be holding,
-//!   so its refusal can come only after them, or as the timeout reply. The duplicate check reads the pushed hosts and
-//!   compares the destination exactly as typed, as the helm does; the helm checks both again, so a host added elsewhere
-//!   a moment ago is still refused, by the helm's reply instead.
+//!   helm's own words (R-0JSSM: "Adding a destination that is already a host entry (exactly as typed) is refused,
+//!   naming that entry, before anything contacts it"). The helm refuses both before it contacts anything too, so the
+//!   app's checks are not what keeps the destination from being dialed. They are there to answer at once: the helm runs
+//!   a probe's checks only once the probe holds one of its few planning slots, which other hosts' probes may be
+//!   holding, so its refusal can come only after them, or as the timeout reply. The duplicate check reads the pushed
+//!   hosts and compares the destination exactly as typed, as the helm does; the helm checks both again, so a host added
+//!   elsewhere a moment ago is still refused, by the helm's reply instead.
 //! - **During a launch.** Add then refuses to probe while a session launch is in flight anywhere in the operation store
 //!   (the launcher's New or Clone, a session's Restart or Replace: [`super::launch_in_flight`]), and says so in the
 //!   error line ("Add host: " and [`super::LAUNCH_IN_FLIGHT`]) with both fields kept. The old app refused a host change
@@ -56,19 +56,18 @@
 //!
 //! - **An agent's request.** An agent's `farhelm host add` waits on an approval card, whose action opens this dialog
 //!   ([`open_for_agent`]) prefilled with the destination and alias the agent asked for, the Tailscale host checkbox
-//!   checked when the agent asked for it, and labelled with who asked; opening is not approval (SPEC.md,
-//!   "Agent-spawned sessions"). Add answers the request's Allow with the destination then in the field and the
-//!   checkbox as it is then, after the same checks as any Add, and the probe starts only once the helm accepted it (the
-//!   approvals module's [`AgentRequest`] sends the answer, under the request's own key). Cancel, the header's close and
-//!   Escape answer Deny through the dialog's dismiss hook, and the dialog closes once the helm took it; after an
-//!   accepted Allow they are ordinary cancellation and answer nothing. An agent's add always asks the setup
-//!   confirmation ([`Seed::from_agent`], carried through a refused setup's reopen too), whatever the setup preference
-//!   says. The dialog closes when its request stops waiting before it was accepted, as the old dialog did, a late
-//!   Allow included. While another dialog is open, or a host is being probed, set up or removed, the open is refused
-//!   with a reason ([`NotOpened::reason`]); the old app queued it.
+//!   checked when the agent asked for it, and labelled with who asked; opening is not approval (R-G4PW5). Add answers
+//!   the request's Allow with the destination then in the field and the checkbox as it is then, after the same checks
+//!   as any Add, and the probe starts only once the helm accepted it (the approvals module's [`AgentRequest`] sends the
+//!   answer, under the request's own key). Cancel, the header's close and Escape answer Deny through the dialog's
+//!   dismiss hook, and the dialog closes once the helm took it; after an accepted Allow they are ordinary cancellation
+//!   and answer nothing. An agent's add always asks the setup confirmation ([`Seed::from_agent`], carried through a
+//!   refused setup's reopen too), whatever the setup preference says. The dialog closes when its request stops waiting
+//!   before it was accepted, as the old dialog did, a late Allow included. While another dialog is open, or a host is
+//!   being probed, set up or removed, the open is refused with a reason ([`NotOpened::reason`]); the old app queued it.
 //!
 //! An outcome shows in the dialog whether or not the user moved on since Add: drawing a line inside the dialog that is
-//! already open moves no focus and opens nothing, which is all SPEC.md's "Keyboard focus" rule withholds from a late
+//! already open moves no focus and opens nothing, which is all R-V4P1S withholds from a late
 //! result. `discovered` closes the dialog either way, since the dialog is its own subject (the rule
 //! [`crate::operations::Settled::user_moved_on`] documents for Rename's success), and the layer manager returns focus
 //! only if it is still inside. If the user closed the dialog before the reply, the reply reaches nobody. The setup
@@ -174,9 +173,9 @@ impl Body {
 ///
 /// `opener` is the clicked control's focus handle and `mark` the [`Mark`] taken in its click handler. The dialog names
 /// the opener as where closing returns focus ([`ReturnTo::Control`]), so it goes back there on every platform, also
-/// where a click leaves a button unfocused (macOS), as [`crate::settings::open`] does for the gear (SPEC.md: "Closing
-/// something the user opened returns focus to where it was before it opened, on every platform"). Nothing opens when
-/// the user has moved on since `mark` or the window is inert.
+/// where a click leaves a button unfocused (macOS), as [`crate::settings::open`] does for the gear (R-DK175: "closing
+/// something the user opened returns focus, on every platform"). Nothing opens when the user has moved on since `mark`
+/// or the window is inert.
 ///
 /// Returns the dialog's layer, or `None` when nothing opened.
 pub fn open(
@@ -199,7 +198,7 @@ pub(crate) struct Seed {
     pub(crate) tailscale: bool,
     pub(crate) problem: HostSentence,
     /// The add began as an agent's request, which the user accepted: the reopened dialog still shows what Add
-    /// approves, and still asks the setup confirmation whatever the setup preference says (SPEC.md: the confirmation
+    /// approves, and still asks the setup confirmation whatever the setup preference says (R-K4QZE: the confirmation
     /// always shows for an agent's add, "including after a refused setup submission is reopened").
     pub(crate) from_agent: bool,
 }
@@ -249,7 +248,7 @@ impl NotOpened {
 /// (the module docs). Focus returns to `opener`, the card's control, as [`open`] returns it to its button. The dialog
 /// belongs to the card, not to any layer ([`open_with`] says why).
 ///
-/// Refused while another dialog is open, keeping that dialog and its draft (SPEC.md: "an existing draft or another
+/// Refused while another dialog is open, keeping that dialog and its draft (R-G4PW5: "an existing draft or another
 /// modal is kept"), and while a host is being probed, set up or removed, so that an ordinary add's refused setup can
 /// still reopen its own draft. The old app queued such an open until both were over instead; this port refuses it
 /// with a reason, recorded as a deviation, until a dialog that waits for the slot exists.
@@ -365,7 +364,7 @@ fn open_with(
                 })
             }),
             main_action: Some(main_action),
-            // SPEC.md, "Opening and closing": the dialogs that share the host and Settings installer keep focus on the
+            // R-K8WN2: the dialogs that share the host and Settings installer keep focus on the
             // control in use when their empty space is clicked.
             keeps_focus_on_empty_click: true,
             returns_to: ReturnTo::Control(opener.clone()),
@@ -853,8 +852,8 @@ impl AddHostDialog {
     }
 
     /// Cancel, the header's close or Escape. An open recipe editor answers first: while its save is out the dialog stays
-    /// and asks nothing, and the close is not remembered, so the done save returns to the form (SPEC.md, "Settings":
-    /// waiting for the helm's round trip is accepted); with unsaved changes it asks its leave question before Add host
+    /// and asks nothing, and the close is not remembered, so the done save returns to the form (R-32JTB: waiting
+    /// for the helm's round trip is accepted); with unsaved changes it asks its leave question before Add host
     /// closes (the Tensorlake sandbox's module docs). A visible SSH question takes dismissal next so the user can cancel
     /// the SSH process and keep the draft. Otherwise, on an agent's add, answer Deny and close once the helm took it (or
     /// the request was already gone), keeping the dialog with the helm's reason when it refused; nothing happens while an
@@ -978,8 +977,7 @@ impl AddHostDialog {
     /// Answer the agent's request Allow with `destination` and `tailscale`, holding the fields read-only meanwhile so
     /// the values on screen stay the ones approved; once the helm accepted it, the add is ordinary and probes what was
     /// approved, after the launch check again (a launch may have started while the answer was out). A late answer or a
-    /// refusal shows in the error line and starts nothing (SPEC.md: "a late or refused answer starts no discovery
-    /// probe").
+    /// refusal shows in the error line and starts nothing (R-BMVF5: "a late or refused answer starts nothing").
     fn allow(
         &mut self,
         request: AgentRequest,
@@ -1579,7 +1577,7 @@ impl Render for AddHostDialog {
                 )
                 .tier(Tier::Primary)
                 // Busy rather than disabled while the probe is out, so the Add the user pressed keeps focus
-                // (SPEC_impl.md, "Drafts": a disabled button gives up focus).
+                // (R-7P3DR: a disabled button gives up focus).
                 .busy(busy)
                 .on_click(move |_, window, cx| {
                     let _ = add_weak.update(cx, |dialog, cx| dialog.add(window, cx));

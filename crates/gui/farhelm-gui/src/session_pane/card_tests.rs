@@ -154,8 +154,8 @@ fn push_a(main: &mut MainWindow, fixture: Fixture) {
 
 // ---- The terminal or the card --------------------------------------------------------------------------------------
 
-/// SPEC.md, "Durability and resume": an interrupted session's "terminal contents are gone", and opening it "shows a
-/// centered neutral card in the empty terminal area"; "Session view": the pane then shows "the session's metadata and
+/// R-8D35C, R-2DFP2: an interrupted session's "terminal contents are gone", and opening it "shows a
+/// centered neutral card in the empty terminal area"; R-ZW3YM: the pane then shows "the session's metadata and
 /// says why there is no terminal, rather than an empty pane". Attaching would only meet the missing terminal, and a tab
 /// strip would offer tabs of a terminal that is gone. Specified: with an interrupted a open at startup, the pane opens
 /// no stream and mounts no terminal set, draws the card (named by its words, which say what ended the agent) between
@@ -230,7 +230,7 @@ fn the_recovery_card_isolates_and_names_a_failed_hook_reason(cx: &mut TestAppCon
     );
 }
 
-/// SPEC.md, "Durability and resume": "Nothing respawns unattended", so looking at an interrupted session is never a
+/// R-W0R12: "Nothing respawns unattended", so looking at an interrupted session is never a
 /// request to bring it back, and leaving it is no request to clean it up. The old `terminal-multihost.spec.ts` case
 /// "reboot-already-interrupted" (reference commit `24bc0580`) pinned that opening such a session mounts no terminal and
 /// leaving it changes nothing; the card's other tests drain what opening sends without looking at it. Specified: with
@@ -325,7 +325,7 @@ fn interruption_drops_the_terminal_and_recovery_mounts_a_new_one(cx: &mut TestAp
 
 /// Stale beats interrupted: the helm cannot ask a host it cannot reach anything, so a session there is the
 /// unreachable-host card's whatever its last status said (the old `terminal_absence`), and the terminal it has stays
-/// (SPEC.md: "A terminal already open keeps its last screen"). Specified: an open, attached running session whose push
+/// (R-WHJ9X: "A terminal already open keeps its last screen"). Specified: an open, attached running session whose push
 /// says it is interrupted on a stale host keeps its one stream attached and draws no interrupted card.
 #[gpui::test]
 fn a_session_gone_unreachable_while_open_takes_no_interrupted_card(cx: &mut TestAppContext) {
@@ -510,7 +510,7 @@ fn a_restart_mark_lasts_until_terminal_presence_changes(cx: &mut TestAppContext)
     assert_eq!(streams(&main), [FakePhase::Closed]);
 }
 
-/// SPEC.md: "Nothing respawns unattended", and the card's Restart is the user's intentional restart; nothing runs, so
+/// R-W0R12: "Nothing respawns unattended", and the card's Restart is the user's intentional restart; nothing runs, so
 /// it asks nothing (`terminal-restart.spec.ts`, "restart from the interrupted surface sends the resume request exactly
 /// once"). Its wait and its refusal move into the card ("the sidebar, session header and interrupted-session card
 /// share a spinner, the host and elapsed seconds"), so the header must not draw a second copy. Specified: a click on
@@ -679,7 +679,7 @@ fn the_cards_question_goes_when_its_host_drops_away(cx: &mut TestAppContext) {
 
 // ---- Replace -------------------------------------------------------------------------------------------------------
 
-/// SPEC.md: Replace "keeps its inline destructive confirmation", and the old card asked it inside the card, without
+/// R-2DFP2: Replace "keeps its inline destructive confirmation", and the old card asked it inside the card, without
 /// the quoted title the row's question carries (`terminal-restart.spec.ts`, "Replace confirms inline, can cancel,
 /// selects the fresh session, and surfaces refusal"). Specified: a click on the card's Replace draws the question inside
 /// the card with Replace's consequence for an interrupted session and no title line, focused on Confirm replace; its
@@ -713,7 +713,7 @@ fn the_cards_replace_asks_inline_and_sends_the_guard_it_froze(cx: &mut TestAppCo
     assert_eq!(sent(&mut main.helm), [replace("a", true, false)]);
 }
 
-/// SPEC.md, "Lifecycle operations": Skip session confirmations skips "interrupted-card Replace" too
+/// R-CR7XB: Skip session confirmations skips "interrupted-card Replace" too
 /// (`session-confirmations.spec.ts`: the card's Replace "sends at once" with the drawn row's guard). Specified: with
 /// the preference on, a click on the card's Replace sends one Replace with the nothing-alive guard and draws no
 /// question.
@@ -726,7 +726,7 @@ fn skipped_confirmations_replace_from_the_card_at_once(cx: &mut TestAppContext) 
     assert!(!drawn(main.cx, "prompt-confirm"));
 }
 
-/// SPEC.md, "Creation": the YOLO question shows "with the control or surface that started the launch", and the
+/// R-1QBY8: the YOLO question shows "with the control or surface that started the launch", and the
 /// migration's orchestrator decided on 2026-11-14 that the card's Replace asks it as the row and the header do. Shown
 /// below the top row instead, it would draw over nothing the user used. Specified: a YOLO refusal of the card's
 /// confirmed Replace draws one question, inside the card; its one-off answer sends the Replace again with consent and
@@ -751,7 +751,7 @@ fn a_yolo_refused_replace_from_the_card_asks_in_the_card(cx: &mut TestAppContext
     assert_eq!(sent(&mut main.helm), [consented("a", true, false)]);
 }
 
-/// SPEC.md, "Opening and closing": closing something returns focus to where it was before it opened, "on every platform,
+/// R-DK175: closing something returns focus to where it was before it opened, "on every platform,
 /// including those where clicking the button that opened it did not move focus to the button". On the Mac a click never
 /// focuses the answer it presses, so a pointer answer and a keyboard answer reach the question's close with focus in
 /// different places, and the Linux suite, where a click focuses the answer first, cannot tell them apart. This guards
@@ -909,7 +909,7 @@ fn a_restarted_session_that_leaves_the_listing_shows_its_card_again(cx: &mut Tes
 }
 
 /// The restarted mark is this window's own knowledge, and a reset throws away everything the window held from the helm
-/// but the selection (SPEC.md, "Losing the connection to the helm"); a mark kept across it would hide the card of a
+/// but the selection (R-J5DDH, R-TQH4R); a mark kept across it would hide the card of a
 /// session the new snapshot lists interrupted. Specified: after the card's Restart succeeds (the card gone, one stream
 /// attaching), the channel breaks and reconnects with a snapshot that lists a interrupted; the card shows again and no
 /// second stream opens.
@@ -939,7 +939,7 @@ fn a_reset_forgets_that_the_session_was_restarted(cx: &mut TestAppContext) {
     assert_eq!(streams(&main).len(), 1, "no second stream");
 }
 
-/// SPEC.md: "After about two seconds waiting for the reply, the sidebar, session header and interrupted-session card
+/// R-4WWSV: "After about two seconds waiting for the reply, the sidebar, session header and interrupted-session card
 /// share a spinner, the host and elapsed seconds", and "A refusal keeps its ordinary explanation"
 /// (`restart-replace-progress.spec.ts`, "Replace from the interrupted card shares progress and clears it on a
 /// refusal"; `terminal-restart.spec.ts`: a refusal shows "and Replace is still offered"). Specified: the card's
@@ -1014,7 +1014,7 @@ fn the_cards_replace_with_opens_the_launcher_on_the_sessions_command(cx: &mut Te
     assert_eq!(command, ["claude"], "the Agent command field");
 }
 
-/// The card's Replace with is a New handoff like the header's (SPEC.md: an accepted "New handoff" returns the sidebar
+/// The card's Replace with is a New handoff like the header's (R-84SW3: an accepted "New handoff" returns the sidebar
 /// to Sessions). The GPUI migration's orchestrator counted the header's three on 2026-11-16; the card's took the same
 /// path in the old app, which hid Hosts, and the sidebar-and-session-view area applied the rule to it on 2026-11-17.
 /// The card sits beside the sidebar, so it can be pressed while Hosts shows, and the replacement must then appear
@@ -1033,11 +1033,12 @@ fn the_cards_replace_with_from_hosts_shows_sessions(cx: &mut TestAppContext) {
     assert!(!panel_shown(main.cx), "and Sessions shows");
 }
 
-/// SPEC.md: "an open lifecycle confirmation or a pending request refuses another lifecycle action". The card's inline
-/// question is no layer, so a press elsewhere does not close it as it closes the header's anchored ones; the header must
-/// refuse on its own. Specified: with the card's Replace question open, the header's Restart, Replace and Delete are
-/// drawn unavailable (a disabled button tracks no focus) where they were available before; presses on them, and the
-/// Delete shortcut, ask nothing and send nothing, and the card's question stays open.
+/// R-DEXZZ: "While a session has an open lifecycle confirmation or pending request, another lifecycle action, New
+/// terminal or Clone on it is refused". The card's inline question is no layer, so a press elsewhere does not close it
+/// as it closes the header's anchored ones; the header must refuse on its own. Specified: with the card's Replace
+/// question open, the header's Restart, Replace and Delete are drawn unavailable (a disabled button tracks no focus)
+/// where they were available before; presses on them, and the Delete shortcut, ask nothing and send nothing, and the
+/// card's question stays open.
 #[gpui::test]
 fn the_cards_open_question_leaves_the_headers_actions_unavailable(cx: &mut TestAppContext) {
     let mut main = open_main(cx, snapshot(&[(interrupted("a"), 0)], false));
@@ -1198,7 +1199,7 @@ fn the_cards_question_goes_when_another_session_is_opened(cx: &mut TestAppContex
     assert!(!drawn(main.cx, "prompt-confirm"), "a's card asks nothing");
 }
 
-/// Restart and Replace start a session, and SPEC.md, "Creation", says "Launches and changes to the host registry still
+/// Restart and Replace start a session, and R-0762X says "Launches and changes to the host registry still
 /// exclude each other"; the migration's orchestrator decided on 2026-11-15 that they wait for a host change as the
 /// launcher's Launch does, giving its reason, on every surface that offers them. Specified: with Add host's probe in
 /// flight, the card's Restart and Replace each have "Wait for the host change to finish" as their hover help, a click
@@ -1244,7 +1245,7 @@ fn the_cards_restart_and_replace_wait_for_a_host_change(cx: &mut TestAppContext)
 
 /// The other cause of the launcher's wait: a launch the user has asked for and the helm has not answered. The launcher
 /// holds one launch at a time, so a legacy session's Replace with waits for it, and must say so rather than look ready
-/// while the launcher refuses it, as the row's and the header's Replace with do (SPEC.md, "Terminal experience": greyed
+/// while the launcher refuses it, as the row's and the header's Replace with do (R-46TP5: greyed
 /// entries' "tooltips and accessible descriptions explain the specific reason"). Specified: on a legacy session's card
 /// with host1 listed, a command launch opened in the launcher and launched sends one create, which stays unanswered;
 /// the card's Replace with, still focusable, then says "Wait for the pending launch to finish", and a click on it opens
@@ -1294,9 +1295,9 @@ fn the_cards_replace_with_says_why_it_waits_while_a_launch_is_pending(cx: &mut T
 
 // ---- Focus ---------------------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Where focus rests": with no terminal on screen focus rests "on a stopped session's card", "Enter on that
-/// card does nothing, so typing that was already under way cannot restart anything; Tab reaches its Restart and
-/// Replace"; and Escape on the card's question is its Cancel (SPEC.md, "Opening and closing"). Specified: Enter on the
+/// R-KE5VJ: with no terminal on screen focus rests "on a stopped session's card", "Enter on that card does nothing,
+/// so typing that was already under way cannot restart anything; Tab reaches its Restart and Replace"; and Escape on
+/// the card's question is its Cancel (`CONTRACT/keyboard-focus.md`). Specified: Enter on the
 /// focused card sends nothing and opens nothing; Tab moves to the card's Restart, then its Replace; Enter there opens
 /// the question on Confirm replace, and Escape takes it away, sends nothing and leaves focus on Replace.
 #[gpui::test]

@@ -1,8 +1,10 @@
 # Parity: Settings and hosts
 
 Old Playwright specs (reference commit `24bc0580`; read one with `git show 24bc0580:e2e/<path>`) and what replaces them
-in the GPUI app. Port behavior from SPEC.md and these specs' acceptance cases, not one spec file at a time. SPEC.md
-sections: Topology, Supported host setup, Local authority and trust between hosts.
+in the GPUI app. Port behavior from the product spec and these specs' acceptance cases, not one spec file at a time.
+Product spec parts: `CONTRACT/hosts-connection.md`, `CONTRACT/hosts-provisioning.md`, `CONTRACT/hosts-ui.md`,
+`CONTRACT/tensorlake-hosts.md`, `CONTRACT/environments-recipes.md`, `CONTRACT/hosts-supported-setup.md`,
+`CONTRACT/agent-cli-approvals.md` (the host permissions).
 
 `tests/host-updates.spec.ts` is split. Five of its tests are this area's: the host progress card ("host progress cards
 agree across surfaces and follow connection detail", "host progress previews only diagnostics that cannot fit beside its
@@ -510,7 +512,7 @@ or, for the list, `crates/gui/farhelm-gui/src/settings/tensorlake_sandbox_tests.
 - "Tensorlake settings open with the experimental warning" and "Tensorlake settings load failure locks the section until
   a retry succeeds": `the_warning_heads_the_section_and_a_failed_read_locks_it_until_a_retry`. The look (the warning's
   fill and edge, the intro, the key form with no key saved): the golden `settings-tensorlake`. Its section list puts
-  Tensorlake before Containers, as SPEC.md orders them; the reference screens, taken from the old app, list Containers
+  Tensorlake before Containers, as R-AP3N5 orders them; the reference screens, taken from the old app, list Containers
   first.
 
 ## `tests/tensorlake-hosts.spec.ts`, replaced
@@ -666,10 +668,10 @@ Replacing tests for the setup, in `crates/gui/farhelm-gui/src/hosts/setup/tests.
   mutates nothing before confirmation": `a_plan_opens_the_setup_confirmation_in_place_of_add_host` (the plan's text, the
   answers' order, focus on Set up, nothing sent), with the golden `host-add-setup-plan` for the layout. The narrow
   window's stacked answers are not built: the window's minimum width is above the old 560-pixel breakpoint. Focus starts
-  on Set up because SPEC.md, "Opening and closing", lists host setup among the confirmations that start on their
-  confirming button ("This covers session Stop, Delete, Replace, Restart and tab close, host setup, removal and
-  uninstall, and permanent trash deletion"); its rule that questions arriving later start on their harmless answer does
-  not apply, since this one opens only while the user has not moved on since Add.
+  on Set up because R-YNKQ8 lists host setup among the confirmations that start on their confirming button ("This covers
+  session Stop, Delete, Replace, Restart and tab close, host setup, removal and uninstall, and permanent trash
+  deletion"); its rule that questions arriving later start on their harmless answer does not apply, since this one opens
+  only while the user has not moved on since Add.
 - Without asking, a refusal reopens Add host when the user stayed:
   `without_asking_a_refusal_reopens_add_host_when_the_user_stayed`.
 - Copy plan: `copy_plan_copies_the_helms_plan_text`.
@@ -691,8 +693,8 @@ accepted reply's body any more (the run shows in the pushed host progress); "acc
 next section.
 
 A reply that arrives after the user moved on (a key or click since Add) still shows in the dialog if it is open, as in
-the old app: it opens nothing and moves no focus, which is all SPEC.md's "Keyboard focus" withholds from a late result.
-A dialog the user closed shows nothing, and a refusal has no row to show on, since no host exists for it.
+the old app: it opens nothing and moves no focus, which is all R-V4P1S withholds from a late result. A dialog the user
+closed shows nothing, and a refusal has no row to show on, since no host exists for it.
 
 ## `tests/ssh-help.spec.ts`
 
@@ -757,8 +759,8 @@ Not ported, and why:
   no measured position to retire.
 - "a failed local ADD keeps its rerun action in the local setup state" and the local row's automatic setup: the helm
   never sets up its own machine (its local probe answers that the Farhelm app starts that machine's supervisor when it
-  opens, SPEC.md "Topology": "What the panel does NOT do on the helm's own machine is install one"), so the local host
-  has no setup run to show or rerun. The same holds for the local probe's cases, whose probe and `farhelm helm setup`
+  opens, R-8E43S: "The panel never installs or updates a supervisor on the helm's own machine"), so the local host has
+  no setup run to show or rerun. The same holds for the local probe's cases, whose probe and `farhelm helm setup`
   handoff are not ported (Deviations, "The Hosts panel"): "a transient local probe error can be retried into the
   run-setup answer", "local automatic discovery does not start before the authoritative idle view", "manual-only local
   setup leaves the manual command primary", "an unvalidated automatic local probe reveals its feedback", "a held local
@@ -776,9 +778,9 @@ Not ported, and why:
   host-keyed modal slots, where an uninstall offer waited for its turn and retiring a stale one had to release only the
   isolation it owned. Here every question is a layer of its own with nothing queued (Deviations, "Update", "No refusal
   queue"), so closing one releases nothing of another's. And a destination change no longer retires an open uninstall
-  question: SPEC.md, "Topology" (confirmed 2026-10-10), has confirmed operations, a confirmed uninstall named among
-  them, follow the host entry onto its new machine, with no identity check added. The question closes only when its host
-  leaves the list (`hosts/uninstall.rs`, the question's subject).
+  question: R-MXNY1 (confirmed 2026-10-10) has confirmed operations, a confirmed uninstall named among them, follow the
+  host entry onto its new machine, with no identity check added. The question closes only when its host leaves the list
+  (`hosts/uninstall.rs`, the question's subject).
 - "unstructured ${operation} plan keeps a named keyboard entry" (setup and uninstall): the old page rendered a plan
   reply that carried only its text, from an older helm, as plain text in a body that was itself a named keyboard stop.
   This app's helm is the one built with it and always sends the steps, which the reply types require, so no plan without
@@ -947,12 +949,12 @@ tests, in `crates/gui/farhelm-gui/src/hosts/uninstall/tests.rs` unless named oth
   putting the kept path on the clipboard, and × hiding it), `cancel_sends_nothing_and_owes_no_notice` (Cancel sends
   nothing and returns focus to the row's toggle), and end to end, step 61 of `scripts/gui-e2e-smoke.py` over the
   scripted backend. Folding the running row: `hosts/progress/tests.rs` `a_running_setup_opens_its_row_until_folded`.
-- "uninstall and Update planning refusals open framed dialogs" (its uninstall half), and the refusals SPEC.md lists
-  (sessions or tabs on the host, not connected, a `farhelm helm setup` unit, a foreign supervisor path, a symlinked lib
-  directory): `a_refused_plan_opens_the_refusal_dialog_with_remove_only_when_marked`. The helm words each refusal and
-  marks the ones that offer Remove; its own tests pin which (`crates/farhelm-helm/src/provisioning/uninstall_refusal.rs`
-  and the uninstall tests in `crates/farhelm-helm/src/provisioning.rs`). End to end, step 61 opens the helm's
-  not-connected refusal of a fake host.
+- "uninstall and Update planning refusals open framed dialogs" (its uninstall half), and the refusals the product spec
+  lists (R-X4H7J; sessions or tabs on the host, not connected, a `farhelm helm setup` unit, a foreign supervisor path, a
+  symlinked lib directory): `a_refused_plan_opens_the_refusal_dialog_with_remove_only_when_marked`. The helm words each
+  refusal and marks the ones that offer Remove; its own tests pin which
+  (`crates/farhelm-helm/src/provisioning/uninstall_refusal.rs` and the uninstall tests in
+  `crates/farhelm-helm/src/provisioning.rs`). End to end, step 61 opens the helm's not-connected refusal of a fake host.
 - "confirmed uninstall refusal reopens its dialog": `a_refused_confirmation_opens_the_refusal_and_withdraws_the_notice`.
 - "confirmed uninstall refusal survives a vanished host row":
   `a_refusal_after_the_host_vanished_still_opens_and_takes_the_notice_back` (the dialog names the host from the plan,
@@ -960,7 +962,7 @@ tests, in `crates/gui/farhelm-gui/src/hosts/uninstall/tests.rs` unless named oth
 - "uninstall recheck refusal stays on the failed step": a refusal of the run's own check is a failed step of the pushed
   run, which opens the row like any failed run (`hosts/tests.rs` `a_failed_run_opens_only_its_own_row`);
   `a_failed_run_withdraws_the_notice_and_uninstall_continues_it` and `a_host_gone_after_a_failed_run_shows_no_notice`
-  (SPEC.md: "choosing uninstall again continues from there"; the menu keeps Uninstall after a failure,
+  (R-C8FF5: "choosing uninstall again continues from there"; the menu keeps Uninstall after a failure,
   `hosts/offers/tests.rs` `a_failed_run_is_offered_again_as_what_it_was`).
 - A result after the user moved on (no old spec covered it):
   `results_after_the_user_moved_on_open_nothing_and_show_under_the_row`.
@@ -1363,8 +1365,7 @@ replaced: every case is replaced, superseded or dropped, as its entry says.
   `settings/tests.rs` `an_appearance_choice_saves_icon_and_color_together` and
   `the_picker_is_reached_and_used_by_keyboard`; the rows drawing the chosen mark and color, `identity/tests.rs`
   `every_host_shape_has_its_own_bundled_drawing` and `each_host_color_tints_with_its_palette_entry`. A second open
-  client has no counterpart: a helm serves one window (SPEC_impl.md, "The seat: one UI per helm"), and the rows follow
-  the pushed hosts.
+  client has no counterpart: a helm serves one window (R-JF0J0), and the rows follow the pushed hosts.
 - "host-appearance: a second choice preserves the first while refresh is held": every choice saves the icon and the
   color together, `an_appearance_choice_saves_icon_and_color_together`, and one save per host at a time (Deviations,
   "The host menu and host settings", "One save per host at a time"), `settings/tests.rs`
@@ -1556,11 +1557,11 @@ Where the port does not match the old app, and why. Each stays until the work na
   point focused the agent's whole block (`#checkout-<agent>-trust`, which took focus with `tabindex=-1`) at once, and
   both old specs assert that. Here the dialog opens with focus on itself and moves focus to the agent's switch once the
   section's read of that agent has answered, since an unavailable switch cannot hold focus; it moves nothing if the user
-  has moved on by then. The move scrolls the switch into view. That is closer to SPEC.md's "open agent trust at the
-  relevant switch", but SPEC.md also says the hint scrolls "its block into view", and what is revealed is the switch,
-  not the whole block: for a switch that started below the fold (Muse's and Pi's at the dialog's full height), the help
-  under it, and Muse's hint switch, can stay below the fold. The switch-only reveal is accepted as it stands: revealing
-  the whole block would take a change in the focus coordinator, and none is requested.
+  has moved on by then. The move scrolls the switch into view. That is closer to R-7GS15's "trust hints open the agent's
+  page at its trust switch", but the product spec also said the hint scrolls "its block into view", and what is revealed
+  is the switch, not the whole block: for a switch that started below the fold (Muse's and Pi's at the dialog's full
+  height), the help under it, and Muse's hint switch, can stay below the fold. The switch-only reveal is accepted as it
+  stands: revealing the whole block would take a change in the focus coordinator, and none is requested.
 - **The hint switches can be used before the trust read answers, and when it fails.** The old ones were unavailable
   until the read came back. Here whether a hint was dismissed comes from the pushed preference row, not from the trust
   read, so a hint switch shows the stored dismissal from the start and saves like any preference switch.
@@ -1577,12 +1578,12 @@ Where the port does not match the old app, and why. Each stays until the work na
   answered. And a press while another Settings save is in flight asks nothing and says why (below), where the old switch
   was unavailable while any tunnel action ran. Like the old one, it is drawn only on the Mac: the old desktop app was
   the Mac app, and on Linux the terminal offers no tunnel while the switch, its help and its warning speak of this Mac.
-  SPEC.md's "In the desktop app, the Terminal section also has tunnel consent" names no platform, while its tunnel
-  paragraph offers tunnels "In the Mac app".
+  The product spec's "In the desktop app, the Terminal section also has tunnel consent" named no platform, while its
+  tunnel paragraph offered tunnels "In the Mac app"; R-6D9A7 now gives the consent to the Mac app only.
 - **The file-types warnings do not glow.** The old warning's border pulsed in four steps every three seconds (stopped
   under reduced motion); here the warning is the same box, the danger outline on its dim fill, without the pulse.
 - **The file-types field is drawn on Linux too.** The old field was the desktop app's (`native_desktop`), which was the
-  Mac app; SPEC.md puts it "In every desktop app", labelled Ctrl-click outside macOS.
+  Mac app; R-BTDV3 puts it in every desktop app, labelled Ctrl-click outside macOS.
 - **A refused file-types save keeps the helm's words until the next Save.** The old field cleared its outcome line on
   any input; here the helm's refusal stays under the field, as the checkout fields' does, until the next Save starts.
   The parser's reason, which the field finds before sending anything, still goes as soon as the list changes.
@@ -1599,9 +1600,9 @@ Where the port does not match the old app, and why. Each stays until the work na
   entry point gives as its refusal text.
 - **A tunnel switch refusal that arrives after Settings has closed is shown nowhere.** The old app's tunnel controller
   put such a failure in its global tunnel notice when no control was left to show it. A close waits for the switch's
-  save (SPEC.md, "Settings"), so this happens only when Settings goes without one, as when its window closes. Then, as
-  for every Settings save, the reply settles nothing on screen once the dialog is gone; with no optimistic copy the
-  switch's stored value is still right when Settings opens again.
+  save (R-NR1D5), so this happens only when Settings goes without one, as when its window closes. Then, as for every
+  Settings save, the reply settles nothing on screen once the dialog is gone; with no optimistic copy the switch's
+  stored value is still right when Settings opens again.
 - **No one-pane layout at 620 pixels and below.** The old dialog showed either the section list or the section below
   that width, with "‹ Settings" to go back. The window's minimum width (720 pixels) is above it, so the layout is
   unreachable and is not built.
@@ -1628,15 +1629,15 @@ Where the port does not match the old app, and why. Each stays until the work na
   sends nothing while any other Settings save is in flight, and the same line shows under the field until its next save
   starts.
 - **Every switch reports its refused save.** The old app showed no failure for the two host switches, nor for turning
-  Skip session confirmations on, which SPEC.md's best-effort list in "Errors and diagnostics" kept silent because the
-  old choice had already taken effect in an optimistic copy. With no optimistic copy a failed save never took effect, so
-  the migration's orchestrator decided on 2026-11-14 that these report it too, with new failure lines worded like the
-  old ones, and SPEC.md says so in the same place.
+  Skip session confirmations on, which the product spec's best-effort list (now R-D9AFP) kept silent because the old
+  choice had already taken effect in an optimistic copy. With no optimistic copy a failed save never took effect, so the
+  migration's orchestrator decided on 2026-11-14 that these report it too, with new failure lines worded like the old
+  ones, and R-GP73S says so.
 - **Turning Skip session confirmations off restores confirmations only once the helm has saved it.** The old app
   restored them in the window at once, whatever the helm answered (`session-confirmations.spec.ts`, "restoring
   confirmations reports save failure and recovers"). Here every session confirmation reads the helm's stored choice, so
   a refused save leaves them skipped, the switch back on and its failure line shown. The maintainer chose this on
-  2026-11-14 (follow the helm), and SPEC.md's "Errors and diagnostics" says so.
+  2026-11-14 (follow the helm), and R-1PRZX says so.
 - **A refused checkout field keeps its reason until the next save starts.** The old folder and post-clone fields cleared
   the line on the next keystroke. The checkout field discards a refused edit and fetches the current value before
   editing can resume. The reason stays visible through the refresh and the next edit.
@@ -1665,10 +1666,9 @@ Where the port does not match the old app, and why. Each stays until the work na
   switches are (above): ntfy alerts are helm configuration with no operation key of their own, so they save under the
   preference row's key.
 - **Its words say "this helm", not "every window using this helm".** The old Save tooltip, the switch's help and its
-  description said the settings applied to every window using the helm. Under SPEC_impl.md, "The seat: one UI per helm",
-  a helm now serves one window, so they read "Save ntfy alert settings for this helm", "Applies to this helm", and "Save
-  applies it to this helm". The Tensorlake API key's Save tooltip in Credentials changed the same way: "Save this API
-  key for this helm".
+  description said the settings applied to every window using the helm. Under R-JF0J0, a helm now serves one window, so
+  they read "Save ntfy alert settings for this helm", "Applies to this helm", and "Save applies it to this helm". The
+  Tensorlake API key's Save tooltip in Credentials changed the same way: "Save this API key for this helm".
 - Not visible, recorded for review: the form is one draft over all its fields, saved in one request, rather than one
   `DraftInput` per text field, because `DraftInput` saves only its own field. The migration's settings-and-hosts area
   decided on 2026-11-14 to keep this exception until a second whole-form save makes it worth building into the drafts
@@ -1687,7 +1687,7 @@ Where the port does not match the old app, and why. Each stays until the work na
   Here the build is work on the recipe's own operation key, which keeps a refusal until the next build of that recipe
   starts or the pushed state shows the recipe start building, its snapshot or one of its container places (the old row's
   rule, settled on the start because every push re-checks it), so reopening Settings still shows it.
-- **The managed base reads "Managed Ubuntu" in a recipe's summary**, as the editor's card and SPEC.md name it. The old
+- **The managed base reads "Managed Ubuntu" in a recipe's summary**, as the editor's card and R-88WM4 name it. The old
   list said "base: Tensorlake Ubuntu", which reads as Tensorlake-only on a recipe used for containers. The Add
   Tensorlake host dialog shows the same summary. Covered by `summaries_follow_the_mockup` (`settings/recipe_tests.rs`).
 - **A recipe's built-snapshot and prepared lines start with their place**, "Tensorlake · No snapshot yet" and
@@ -1743,11 +1743,11 @@ Where the port does not match the old app, and why. Each stays until the work na
   the recipe stays listed.
 - **A close during a save waits for it.** The old question, asked by a close during a save, drew all three answers and
   disabled every one until the save ended. Settings now asks nothing while the save is out and waits for its answer
-  (SPEC.md, "Settings"): a done save lets the close go on, and a refused one keeps Settings open on the editor with the
-  helm's words. Add host's embedded editor goes a different way: a close of Add host during its save stays and asks
-  nothing, as Add host already did while it was busy, and is then dropped, so a done save returns to the form with Add
-  host still open (`a_close_while_the_recipe_save_is_out_stays_and_asks_nothing`). Either way the leave question is
-  never asked over a save and always offers Keep editing, Discard and Save.
+  (R-NR1D5): a done save lets the close go on, and a refused one keeps Settings open on the editor with the helm's
+  words. Add host's embedded editor goes a different way: a close of Add host during its save stays and asks nothing, as
+  Add host already did while it was busy, and is then dropped, so a done save returns to the form with Add host still
+  open (`a_close_while_the_recipe_save_is_out_stays_and_asks_nothing`). Either way the leave question is never asked
+  over a save and always offers Keep editing, Discard and Save.
 - **A close while a delete is out closes at once.** The old editor asked the leave question then, with every answer
   disabled, and dropped the close once the delete succeeded. Here Settings closes without asking: the recipe is going,
   and the delete goes on in the operation store, its refusal, if any, shown under the recipe's row.
@@ -1790,7 +1790,7 @@ Where the port does not match the old app, and why. Each stays until the work na
   leaves it.
 - **The Delete question starts on Cancel.** The old inline question left focus on the Delete that opened it. Here it is
   the prompt's inline question, which takes focus, and starts on Cancel since deleting a container cannot be undone
-  (SPEC.md, "Opening and closing").
+  (R-4PAGG).
 - **A Delete or listing that waits on a host gives up after 20 seconds.** The old routes waited for every Podman
   command; the helm now answers within its host reply bound, so a container host that stops answering shows "did not
   answer within 20 seconds" where the list or the refusal would be, and a Delete carries on and shows in the list's next
@@ -1806,8 +1806,8 @@ Where the port does not match the old app, and why. Each stays until the work na
   section stays shown waits for the next of those reads, and a Delete it made stale is refused by the helm with its own
   words.
 - **Back and Cancel wait for a save or a Delete.** The old editor's Back stayed available while a save was out and
-  dropped its reply, delivery failures included. Here both are unavailable until the helm answers (SPEC.md, "Settings":
-  waiting for the helm's round trip is accepted), so a replacement's delivery failures always reach the overview
+  dropped its reply, delivery failures included. Here both are unavailable until the helm answers (R-32JTB: waiting for
+  the helm's round trip is accepted), so a replacement's delivery failures always reach the overview
   (`back_and_cancel_wait_for_a_save_or_delete`). A credential editor's refused save during Save and Close also brings
   the editor back in front of the key form a refused key save revealed
   (`a_refused_editor_save_comes_back_in_front_of_the_key_form`).
@@ -1831,10 +1831,10 @@ Where the port does not match the old app, and why. Each stays until the work na
   where the user pressed. Here the helm answers within its 20-second bound and lets a generation still running carry on,
   and its 504 says to select Create SSH key again in a few seconds, which waits for that generation and answers its key.
   The section reads the account once after a refusal, in case the key is already there, and does not poll for it
-  (SPEC.md, "Settings": the helm is a presumed low-latency remote, and nothing is added so someone can move on before a
-  round trip settles). Once that read has answered with no key, a line under the refusal says "No key has appeared
-  since. Press Create SSH key to try again."; the old section had no such line. It is hidden while the account's last
-  read failed, which learned nothing about the key. A refusal's line goes once a read or a second create shows the key
+  (R-V4FJX: the helm is a presumed low-latency remote, and nothing is added so someone can move on before a round trip
+  settles). Once that read has answered with no key, a line under the refusal says "No key has appeared since. Press
+  Create SSH key to try again."; the old section had no such line. It is hidden while the account's last read failed,
+  which learned nothing about the key. A refusal's line goes once a read or a second create shows the key
   (`a_refused_create_reads_the_account_once_and_a_second_create_shows_the_key`,
   `a_failed_read_after_a_refused_create_says_nothing_about_the_key`).
 - **Sandboxes not on this helm reads only when its answer can change.** The old list read on every fleet notice while
@@ -1843,7 +1843,7 @@ Where the port does not match the old app, and why. Each stays until the work na
   gains or loses a Tensorlake host (decided by the migration's coordinator on 2026-11-15), since each read lists the
   whole Tensorlake account. A Test that succeeds after a failed read no longer reads the list; Refresh does.
 - **A row's creation time is local, to the second.** "None found · checked" is local hours and minutes, as the old list
-  showed it and SPEC.md asks. A row's creation time is the viewer's local time, `YYYY-MM-DD HH:MM:SS` with no zone
+  showed it and R-NQXPW asks. A row's creation time is the viewer's local time, `YYYY-MM-DD HH:MM:SS` with no zone
   named, where the old list wrote UTC to the minute: the maintainer decided on 2026-11-15 that every time the app shows
   is local, and seconds are the app's one stamp form.
 - **Its Delete question starts on Cancel**, as Containers' does, since deleting a sandbox cannot be undone; the old
@@ -1918,8 +1918,8 @@ Where the port does not match the old app, and why. Each stays until the work na
 ### The setup confirmation
 
 - **A plan that arrives after the user moved on opens no confirmation.** The old app held it and opened it once no other
-  dialog was open. Here nothing opens (SPEC.md, "Keyboard focus"); Add host, if still open, says that Farhelm is not
-  running there and that Add shows what setting it up changes, and Add probes again.
+  dialog was open. Here nothing opens (R-V4P1S); Add host, if still open, says that Farhelm is not running there and
+  that Add shows what setting it up changes, and Add probes again.
 - **A setup refused after the user moved on shows at the top of the Hosts panel** ("Add host: " and the helm's words)
   instead of reopening Add host; no row exists for a host the helm did not add. The old app always reopened the form,
   once no other dialog was open. The line stays until Add host opens again or the next setup starts, as the old panel's
@@ -1950,8 +1950,8 @@ Where the port does not match the old app, and why. Each stays until the work na
 - **The question is named by its title**, "Set up host · <destination>", where the old one kept the Add host dialog's
   name.
 - **A sandbox's rerun question shows the size it bills for** under its title, "2 CPUs · 4 GB memory · 20 GB disk", as
-  Add host's creation question does: SPEC.md puts "the size beneath the title" of this confirmation and has a setup
-  rerun use it ("skips this confirmation, including for setup reruns"). The old rerun's header said "Farhelm is not
+  Add host's creation question does: R-HW2HV puts the size beneath the title of this confirmation and R-2BNDN has a
+  setup rerun use it ("skips the sandbox confirmation (setup reruns too)"). The old rerun's header said "Farhelm is not
   running there yet".
 
 ### The host menu and host settings
@@ -2022,9 +2022,8 @@ Where the port does not match the old app, and why. Each stays until the work na
   title on GPUI's default line height.
 - **A press on the veil beside the host settings dialog leaves focus where it was.** The old backdrop took focus out of
   the dialog, so the Escape after it cancelled the open field from outside it. Here the veil only takes the press
-  (SPEC_impl.md, "Overlays: the layer manager": "Any other dialog's veil only takes the press"), focus stays in the open
-  field, and Escape closes the field all the same. Covered by
-  `the_alias_saves_and_clears_and_escape_closes_only_its_field` (`hosts/settings/tests.rs`).
+  (R-H223C: "Any other dialog's veil only takes the press"), focus stays in the open field, and Escape closes the field
+  all the same. Covered by `the_alias_saves_and_clears_and_escape_closes_only_its_field` (`hosts/settings/tests.rs`).
 - **The menu has no pointer notch.** The old flyout drew a notch toward its row; the layer manager draws none for a
   popover, only for hover help beside the sidebar, as for the session row's menu.
 
@@ -2037,9 +2036,9 @@ Where the port does not match the old app, and why. Each stays until the work na
   prompt draws in its amber (`--warn-bright`) at the dialog frame's 12 pixels, and the row shows nothing of it.
 - **After a refusal, focus moves to Cancel only while it is still on the answer pressed.** The old dialog moved focus to
   Cancel after every refusal. Here a user who tabbed or clicked to another control while the removal was out keeps their
-  place (SPEC.md, "Who may move focus"), while a press on the veil or the question's empty space, an Escape the question
-  held, or a click under the macOS click rule, which focuses nothing, leaves focus on the answer the refusal re-arms, so
-  focus still moves to Cancel and Enter cannot send the refused removal again (SPEC_impl.md, "Questions: the prompt").
+  place (R-V4P1S), while a press on the veil or the question's empty space, an Escape the question held, or a click
+  under the macOS click rule, which focuses nothing, leaves focus on the answer the refusal re-arms, so focus still
+  moves to Cancel and Enter cannot send the refused removal again (R-HJR7J).
 - **A Remove refused before anything is sent, answered on the question, says why inside it.** The question stays up with
   the line the Hosts panel would show ("Remove <name>: ..."), focus on Cancel, as for the helm's refusal. The old app
   ignored such a press (its page lock); see the panel-line item below for the menu's Remove.
@@ -2052,9 +2051,9 @@ Where the port does not match the old app, and why. Each stays until the work na
   header option on the prompt, which is not requested yet.
 - **No header close control.** The old dialog had "×" ("Cancel host removal"); a question of the prompt has none. Cancel
   and Escape do what it did.
-- **After a removal, focus recovers as from any control that goes** (SPEC.md, "Where focus rests": home, the selected
-  session's terminal), where the old app moved it to the rail's Hosts control. The question closes with its host, and
-  the row's menu toggle it would return focus to goes with the row.
+- **After a removal, focus recovers as from any control that goes** (R-S0XCJ: home, the selected session's terminal),
+  where the old app moved it to the rail's Hosts control. The question closes with its host, and the row's menu toggle
+  it would return focus to goes with the row.
 - **A Remove from the menu refused before anything is sent says why at the top of the Hosts panel**, naming the host:
   while the host's key has other work in flight ("Not started: another operation was in progress. Try again.", the
   operation store's shared reason after Remove's own lead-in), and while a session launch is in flight. The old app
@@ -2078,9 +2077,9 @@ Where the port does not match the old app, and why. Each stays until the work na
   the destination. The title names the host as its row does. Its 504 at the helm's reply bound ("the removal carries
   on") shows in the question as any refusal does; the old dialog had no bound.
 - **Delete sandbox's and Delete container's questions start on Cancel.** The old dialog started on its confirming answer
-  for every host, Delete included, so Enter deleted the machine. SPEC.md, "Opening and closing", starts a risky action
-  that cannot be undone on Cancel, and a deletion takes every session and file in the machine with it. An SSH host's
-  Remove, which adding the host again undoes, still starts on Remove, as the old dialog did.
+  for every host, Delete included, so Enter deleted the machine. R-4PAGG starts a risky action that cannot be undone on
+  Cancel, and a deletion takes every session and file in the machine with it. An SSH host's Remove, which adding the
+  host again undoes, still starts on Remove, as the old dialog did.
 - **Delete is hidden while a deletion runs.** The old menu always offered its removal item on a sandbox or container,
   and the helm answered it as busy while a destruction ran; here the menu offers neither Delete nor Retry while a
   deletion is under way, and both come back if it fails.
@@ -2109,8 +2108,8 @@ Where the port does not match the old app, and why. Each stays until the work na
   with its generic busy words). A press that meets other work on the host's key sends nothing and says nothing: no
   control offers Update on a busy host, so only a press racing a frame gets there.
 - The inline `↑ Update` shows on every remote host kind whose Update is available, SSH, Tensorlake and container, as the
-  old app drew it (its `remote_update_available` admitted all three). SPEC.md ("Session list") named an SSH host until
-  the migration's orchestrator decided on 2026-11-14 to keep the old behaviour and reword SPEC.md to a remote host, so
+  old app drew it (its `remote_update_available` admitted all three). The product spec (now R-B6TC1) named an SSH host
+  until the migration's orchestrator decided on 2026-11-14 to keep the old behaviour and reword it to a remote host, so
   this is not a deviation.
 - **The inline button's urgency is not described separately.** The old button pointed assistive technology at a hidden
   copy of its hover; here the hover help is the button's own and its name is "Update <name>".
@@ -2126,8 +2125,8 @@ Where the port does not match the old app, and why. Each stays until the work na
   was in progress and drew it disabled while the page's lock was held; here it is drawn unavailable whenever the host
   has a run going on or a request out, as Remove and Settings are.
 - **A plan that arrives after the user moved on opens nothing** and says under the row "Farhelm planned this uninstall
-  after you moved on. Choose Uninstall again to see what it removes." (new words; SPEC.md, "Keyboard focus"). The old
-  app held the confirmation until no other dialog was open (the goal's "No queue for results that arrive later").
+  after you moved on. Choose Uninstall again to see what it removes." (new words; R-V4P1S). The old app held the
+  confirmation until no other dialog was open (the goal's "No queue for results that arrive later").
 - **The removal notice's summary is not a tab stop.** The old summary was focusable so a keyboard user could open its
   hover text; here the full sentence, path included, is the notice's accessible name, and Copy and × are reachable by
   Tab.
@@ -2161,7 +2160,7 @@ Where the port does not match the old app, and why. Each stays until the work na
 - **A Suspend whose activity read answers after the user moved on says so.** The old page always opened its question;
   here a question never opens over what the user turned to, so the row says "Farhelm checked this host's sessions after
   you moved on. Choose Suspend again to see the question.", as Uninstall's plan does.
-- **The running status's hover is the progress card, made only while it shows.** As SPEC.md asks, hovering a row's
+- **The running status's hover is the progress card, made only while it shows.** As R-S21X7 asks, hovering a row's
   running status opens the card beside the sidebar (the old `HostProgressCard`). The card is made when the tooltip shows
   and dropped when it hides, since it holds the ticker's clock and its running step's pulse; the old page kept a hidden
   copy per row. Its words, "Progress of the run on <host>", are the status's accessible description and what the tooltip
@@ -2169,8 +2168,8 @@ Where the port does not match the old app, and why. Each stays until the work na
   the farhelm binary"). While only a run's requests are out ("Setting up…"), the hover is those words, as the old label
   had no card then.
 - **The progress card shows every step's explanation.** The old card, like the old row, drew only the snapshot
-  preparation step's. SPEC.md describes the card as showing "every step with its status and explanation", so the card
-  follows SPEC (`the_card_shows_the_host_its_count_time_and_every_step`); the row keeps the old rule
+  preparation step's. R-CM77P describes the card as showing "every step with its status and explanation", so the card
+  follows the rule (`the_card_shows_the_host_its_count_time_and_every_step`); the row keeps the old rule
   (`the_step_list_explains_snapshot_preparation_and_no_other_step`).
 - **The card's connection detail sets host values as the row's details do.** Builds and identities are monospace and an
   error is in the interface face, where the old card set every host value monospace.
@@ -2194,22 +2193,22 @@ Where the port does not match the old app, and why. Each stays until the work na
 - The helm's own machine with no supervisor opens its own row, whatever the Details switch says, for as long as no
   supervisor runs there, and shows the helm's dial failure as its evidence and "Quit Farhelm and open it again; it
   starts this machine's supervisor when it opens" as its remedy, so it never reads as a phantom unreachable host
-  (SPEC.md, "Topology"); the unavailable-session card shows the same remedy, with the dial failure as its diagnostics.
-  The old app showed the helm's dial failure as the remedy whenever there was one, and its own words only when there was
-  none. Its evidence line was always the fixed "No supervisor is running on this machine"; that sentence now shows only
-  when the helm gives no detail, and otherwise the evidence line is the helm's dial failure. The remedy is now always
-  the app's sentence alone because the helm's dial advice for a hand-started helm (start `farhelm supervisor run` with
-  the right state directory) is wrong for the desktop app's own machine: the app starts that supervisor itself whenever
-  it opens and none answers (decided by the migration's orchestrator on 2026-11-16). For the same reason the helm's dial
-  failure for its own machine, which the desktop app supervises, no longer carries that advice at all, so the evidence
-  line shows only the connection error; a remote host's row keeps the helm's own start command, written from the host
-  entry. A helm started by hand loses the advice for its own machine too, which is accepted because the maintainer
-  decided that the standalone helm and `farhelm helm setup` are removed (2026-11-13, confirmed 2026-11-16). The old app
-  also probed the machine once per down transition and showed the probe's `farhelm helm setup` handoff, turning the
-  global Details switch on to do it. The probe and its handoff are not ported, and none is planned (decided by the
-  migration's settings-and-hosts area on 2026-11-14); the switch is left to the user (SPEC.md: no run writes it). The
-  old menu's "Set up automatically" is not ported either: the panel never installs a supervisor on the helm's own
-  machine (SPEC.md, "Topology"; settled for the port by the migration's orchestrator on 2026-11-14).
+  (R-8E43S); the unavailable-session card shows the same remedy, with the dial failure as its diagnostics. The old app
+  showed the helm's dial failure as the remedy whenever there was one, and its own words only when there was none. Its
+  evidence line was always the fixed "No supervisor is running on this machine"; that sentence now shows only when the
+  helm gives no detail, and otherwise the evidence line is the helm's dial failure. The remedy is now always the app's
+  sentence alone because the helm's dial advice for a hand-started helm (start `farhelm supervisor run` with the right
+  state directory) is wrong for the desktop app's own machine: the app starts that supervisor itself whenever it opens
+  and none answers (decided by the migration's orchestrator on 2026-11-16). For the same reason the helm's dial failure
+  for its own machine, which the desktop app supervises, no longer carries that advice at all, so the evidence line
+  shows only the connection error; a remote host's row keeps the helm's own start command, written from the host entry.
+  A helm started by hand loses the advice for its own machine too, which is accepted because the maintainer decided that
+  the standalone helm and `farhelm helm setup` are removed (2026-11-13, confirmed 2026-11-16). The old app also probed
+  the machine once per down transition and showed the probe's `farhelm helm setup` handoff, turning the global Details
+  switch on to do it. The probe and its handoff are not ported, and none is planned (decided by the migration's
+  settings-and-hosts area on 2026-11-14); the switch is left to the user (R-VQBJT: no run writes it). The old menu's
+  "Set up automatically" is not ported either: the panel never installs a supervisor on the helm's own machine (R-8E43S;
+  settled for the port by the migration's orchestrator on 2026-11-14).
 - A row also opens while the last work on its host was refused, with the helm's words under it, until the next work on
   that host starts; the old app opened it only for provisioning errors, and showed other refusals under the row closed.
   Both kinds of refusal now go through the one operation key a host has.
@@ -2220,8 +2219,8 @@ Where the port does not match the old app, and why. Each stays until the work na
 - The remedies of a duplicate entry ("... then press Retry"), a retired entry ("Retry to start a fresh connection actor
   ...") and an identity mismatch name the host menu's Retry and Adopt, which the menu offers. The mismatch's remedy says
   adopting "resets all five of this host's permissions to asking", where the old one said only that adopting resets the
-  host to asking before YOLO launches (SPEC.md, "Topology": adopting "resets all five permissions to asking"). It still
-  says only "fix the destination", without naming where: the host settings dialog edits an SSH host's destination, and a
+  host to asking before YOLO launches (R-NQMYN: adopting "resets all five host permissions to asking"). It still says
+  only "fix the destination", without naming where: the host settings dialog edits an SSH host's destination, and a
   sandbox's or a container's is not the user's to change. A failed delete's "Retry to delete it again" names the menu's
   Retry, which on that phase deletes again; the menu offers no Retry while a deletion is under way, and its Retry on a
   failed deletion is described "Finish the deletion".

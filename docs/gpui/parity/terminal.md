@@ -1,8 +1,9 @@
 # Parity: Terminal
 
 Old Playwright specs (reference commit `24bc0580`; read one with `git show 24bc0580:e2e/<path>`) and what replaces them
-in the GPUI app. Port behavior from SPEC.md and these specs' acceptance cases, not one spec file at a time. SPEC.md
-sections: Terminal experience, Attachments, Session view, Keyboard focus.
+in the GPUI app. Port behavior from the product spec and these specs' acceptance cases, not one spec file at a time.
+Product spec parts: `CONTRACT/terminal-core.md`, `CONTRACT/terminal-links.md`, `CONTRACT/file-links.md`,
+`CONTRACT/attachments.md`, `CONTRACT/session-view.md`, `CONTRACT/terminal-tabs.md`, `CONTRACT/keyboard-focus.md`.
 
 ### `grid-client/grid-attach.spec.ts`
 
@@ -50,12 +51,12 @@ crates/gui/farhelm-gui/src/terminal/files/tests.rs: "a printed path hovers with 
 by `a_click_saves_into_downloads_and_the_line_says_where`; "a redraw that changes the hovered path withdraws its click;
 the same text redrawn keeps it" by `a_rewrite_under_the_pointer_withdraws_the_check_only_when_the_paths_text_changes`;
 "in the desktop app, the platform's modifier-click opens an allowed file after saving it" by
-`the_modifier_click_opens_only_what_the_helm_offered`. Withdrawn by SPEC.md, which made every hyperlink that is not a
+`the_modifier_click_opens_only_what_the_helm_offered`. Withdrawn by R-017WP, which made every hyperlink that is not a
 web address inert: "a relabelled OSC 8 file link is checked afresh and downloads" (its printed-path counterpart, other
 text over the same cells, is `a_rewrite_under_the_pointer_withdraws_the_check_only_when_the_paths_text_changes`; the
-inert hyperlink is attached/tests.rs `a_hyperlink_that_is_not_a_web_address_is_inert`). Dropped, by SPEC.md's own
-decision: a change to only an adjacent row of a hovered link judged again (the warning "need not follow later redraws of
-other rows while the pointer rests", "Terminal experience"). Superseded: a pointer move between a relabel and its paint
+inert hyperlink is attached/tests.rs `a_hyperlink_that_is_not_a_web_address_is_inert`). Dropped, by the product spec's
+own decision: a change to only an adjacent row of a hovered link judged again (the warning "need not follow later
+redraws of other rows while the pointer rests", R-7ED6A). Superseded: a pointer move between a relabel and its paint
 (the browser's frame timing; the GPUI view looks the hover up again as the output applies). Its attachment cases by
 crates/gui/farhelm-gui/src/terminal/attachments/tests.rs: the paste through the attachment rules (a copied file winning
 over the text the clipboard also carries, and its host path typed as a paste) by
@@ -114,7 +115,7 @@ over the text the clipboard also carries, and its host path typed as a paste) by
   `a_hosts_file_name_with_format_characters_is_shown_with_them_visible`.
 - "a container session offers only the paths its host admits" by files/tests.rs
   `unsuccessful_file_checks_stay_silent_and_admit_nothing`. Container sessions use the same ready-only hover as other
-  sessions. Their supervisor checks paths inside the container (SPEC.md, "Session view").
+  sessions. Their supervisor checks paths inside the container (R-0Y8GN).
 - "a container file hover survives unrelated neighboring output (single row)" by files/tests.rs
   `a_single_row_paths_hover_survives_output_past_a_blank_row` and
   `a_rewrite_under_the_pointer_withdraws_the_check_only_when_the_paths_text_changes` (a rewrite of the row below starts
@@ -303,8 +304,7 @@ superseded below; the rest are other areas', listed below with their files, whos
   refusal; the old case's stall banner is the reconnect card here), with the detach reason's invisible characters
   escaped by crates/gui/farhelm-gui/src/terminal/attached/tests.rs `detached_and_refused_offer_reconnect`.
 - "second client takes over; first shows the detach banner": superseded, as one UI holds the helm at a time and a
-  displaced window shows no terminal (decided by the migration's orchestrator on 2026-11-15; SPEC_impl.md, "The seat:
-  one UI per helm").
+  displaced window shows no terminal (decided by the migration's orchestrator on 2026-11-15; R-JF0J0, R-D7EJM).
 - "terminal mounting waits for the clipboard naming helper", "a failed mount rolls back cleanly; the same session can be
   mounted again" and "session readiness rejects a reused primary island until the requested session opens": superseded,
   being the browser's island mounting and its test oracle; the desktop app mounts no islands and loads no helper script
@@ -376,7 +376,7 @@ inserts its path in that tab", "an attachment failure stays in the terminal that
 `pasted_files_upload_one_at_a_time_and_a_failure_stops_none` (two real files in one payload, a failure on the first of
 two), `each_failure_says_whether_the_file_was_attached` (an upload that fails, a dead request and a malformed reply,
 error text carrying replacement tokens, an item whose bytes cannot be read; each line now also says whether the file was
-attached or that this cannot be told, which SPEC.md requires), `a_typed_path_is_one_shell_word` (a path whose
+attached or that this cannot be told, which R-632BV requires), `a_typed_path_is_one_shell_word` (a path whose
 directories need quoting, through `sh` directly rather than a tab's shell),
 `an_upload_that_lands_with_no_live_terminal_shows_its_path` (an upload that outlives its socket; the line no longer says
 "copy it from here", since the strip's text cannot be selected),
@@ -590,8 +590,8 @@ Tests: 3. Covers: terminal text size ${size} keeps input focus at its limit.
 replaced: crates/gui/farhelm-gui/src/session_pane/header_tests.rs
 `a_text_size_press_leaves_focus_on_the_terminal_under_the_macs_click_rule` (a press at the limit keeps the terminal
 focused under the Mac's click rule; under Linux's a click focuses the button and the terminal does not take it back, per
-SPEC.md "Keyboard focus") and `the_text_size_stops_at_the_ends_of_its_range` (nothing is sent past either end). The rest
-of the text size by `the_text_size_buttons_step_the_shared_size_and_the_readout_follows`,
+R-QTNR6) and `the_text_size_stops_at_the_ends_of_its_range` (nothing is sent past either end). The rest of the text size
+by `the_text_size_buttons_step_the_shared_size_and_the_readout_follows`,
 `a_refused_text_size_falls_back_to_the_stored_one`, `the_text_size_shortcut_steps_only_while_a_terminal_is_open`,
 `the_text_size_shortcut_does_nothing_without_a_terminal`, `a_terminal_opens_at_the_current_text_size` and
 crates/gui/farhelm-gui/src/terminal/attached/tests.rs `a_text_size_step_resizes_every_open_terminal`. Deviation: the
@@ -828,7 +828,7 @@ replaced: as follows.
   `a_first_attach_the_helm_accepts_and_never_answers_is_retried_on_the_ladder` (the stream's half) and
   crates/gui/farhelm-gui/src/terminal/attached/tests.rs `a_first_attach_that_fails_shows_the_reconnect_card_and_retries`
   (the pane's: the reconnect card, no red band, and typing sent nowhere). The old case kept focus out of such a
-  terminal; here choosing a session focuses its terminal whatever its stream is doing (SPEC.md, "Where focus rests").
+  terminal; here choosing a session focuses its terminal whatever its stream is doing (R-CAC7H).
 - "replay-unconnected: without recovery the banner reports it instead of revealing a dead terminal" by attached/tests.rs
   `a_first_attach_that_is_refused_says_so_instead_of_catching_up`. The app has no switch that turns recovery off, so a
   refused first attach, which stops the stream for good, stands in for it.
@@ -1048,7 +1048,7 @@ stay.
   third paragraph, about links from other `127.0.0.1` pages into the standalone helm, is left out for good: it was about
   the browser interface, which is gone.
 - Every tunnel failure, opening included, shows in the one tunnel notice, under the top row or inside the open list,
-  where the old app showed an opening's failure in a separate notice at the window's bottom right. SPEC.md places read
+  where the old app showed an opening's failure in a separate notice at the window's bottom right. R-14Z7Z places read
   and close failures below the top row and says nothing of opening's; one place for all of them is meant to stay.
 - The tunnel notice takes the pointer over the terminal's top rows while it shows: text under it is not hovered,
   selected or scrolled through it, and a link under it opens nothing. The old app treated its notice as covering the
@@ -1061,9 +1061,9 @@ stay.
   link ("Tunnel and open", the approvals area's) is read again once that answer is sent
   (`with_consent_the_answer_goes_at_once_and_the_tunnels_are_read_again`).
 - With several tunnels the pill's hover help and accessible name give their count ("2 open tunnels from this Mac"), as
-  the old pill's did; SPEC.md's "full mapping" applies to the one-tunnel pill.
+  the old pill's did; R-AJBAY's "full mapping" applies to the one-tunnel pill.
 - With **Color terminal frames by host** on, a session whose host the registry does not list gets no frame, where the
-  old app drew one in the ordinary text color. SPEC.md names only listed hosts' colors; a registry that has not been
+  old app drew one in the ordinary text color. R-X4C6X names only listed hosts' colors; a registry that has not been
   read yet would otherwise draw a frame that changes color a moment later.
 - The scrollback's scrollbar appears and disappears at once, where the old one faded in over 100 ms and out over 800 ms.
   The fade is not ported yet; the animation clock now tells a control whether motion is reduced
@@ -1072,10 +1072,10 @@ stay.
 - Remote-localhost tunnels (the Cmd-click offer, the tunnel pill and the consent switch) are the Mac app's only for now
   (the maintainer's decision, 2026-11-15). Porting them to the Linux app is the TODO.md "Near term" entry "Tunnels from
   remote sessions on Linux".
-- Linux has no copy chord in the terminal (the old app had no Linux window, and SPEC.md names none); every completed
-  selection is copied as it is made, as on every platform. A right click selects nothing: the old app's right-click word
-  selection fed its browser context menu's Copy, which the desktop app does not have, and the migration does not port
-  it.
+- Linux has no copy chord in the terminal (the old app had no Linux window, and the product spec names none); every
+  completed selection is copied as it is made, as on every platform. A right click selects nothing: the old app's
+  right-click word selection fed its browser context menu's Copy, which the desktop app does not have, and the migration
+  does not port it.
 - The scrollbar shows hover help ("Drag to scroll back through the terminal's history"), which the old one did not: the
   GPUI component layer gives every control a label, hover help and a role. Meant to stay.
 - The drag-copy notice does not open after a key press or a click anywhere in the window during its grace window: the

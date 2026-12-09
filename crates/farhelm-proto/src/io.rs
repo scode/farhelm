@@ -24,8 +24,8 @@ pub const SUPERVISOR_CONNECTED_MARKER: &str = "farhelm-supervisor-connected-v1";
 /// slow.
 ///
 /// That distinction is a product requirement, not a tuning detail.
-/// SPEC.md promises a slow viewer is served "for as long as it takes",
-/// and only one that stops consuming entirely may be cut. Both ends of
+/// R-FA3JX promises a slow viewer is served slowly, and R-7VNHE cuts
+/// only one that stops consuming entirely. Both ends of
 /// this protocol funnel every sender through a single writer task behind
 /// a BOUNDED queue, so a peer that stops reading parks that task and
 /// everything queued behind it — with no error to report and no EOF to
@@ -298,7 +298,7 @@ impl ClosedBeforeHello {
 /// A distinct payload type for the same reason [`ClosedBeforeHello`] is
 /// one, but answering a different question. That marker exists so a caller
 /// can tell two failures apart; this one exists so a caller can READ the
-/// refusal's contents. SPEC.md's skew rule ("incompatible versions refuse
+/// refusal's contents. R-7H7DZ's skew rule ("incompatible versions refuse
 /// to connect with a clear, actionable error") is surfaced per host by the
 /// helm's connection manager as a state carrying BOTH versions plus a
 /// remediation, and both numbers are known only here, at the one place that
@@ -606,7 +606,7 @@ mod tests {
     use super::*;
 
     /// The handshake must refuse a version mismatch with an actionable
-    /// error — this is M1 acceptance criterion 6 (SPEC.md version-skew
+    /// error — this is M1 acceptance criterion 6 (R-7H7DZ, the version-skew
     /// rule) pinned at the unit level. Both directions of skew are
     /// exercised: a NEWER peer, and — since the M2.5 bump to 4 first made
     /// "older peer exists" a reality, and every milestone bump since (5

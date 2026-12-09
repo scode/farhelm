@@ -12,8 +12,7 @@
 //!
 //! Every attach this route makes is the supervisor's ordinary one under the
 //! client's lease, which takes the session's terminals from whoever holds
-//! them. The app is single-UI (SPEC_impl.md, "The seat: one UI per
-//! helm"), so the helm has no non-displacing route: it never sets the
+//! them. The app is single-UI (R-QFYPG), so the helm has no non-displacing route: it never sets the
 //! protocol's `ControlMsg::Attach::if_unowned`,
 //! which the supervisor still honors for older helms.
 //!
@@ -261,7 +260,7 @@ fn resolve_attach_request(q: &TermQuery) -> anyhow::Result<(TerminalSelector, &s
 /// `other`) read from the error's kind and whether a tab was asked for.
 ///
 /// That uniformity is also what gives the terminal socket its half of
-/// SPEC.md's host-unreachable story for free: the refusal text names the
+/// the session-view part's host-unreachable story (`CONTRACT/session-view.md`) for free: the refusal text names the
 /// host's actual state, and it arrives as the same
 /// `{"type":"detached","reason":...}` notice a takeover would, so the old
 /// browser client needed no new message shape to render it. The desktop
@@ -456,7 +455,7 @@ const TERM_WS_MAX_MESSAGE: usize = farhelm_proto::MAX_FRAME_LEN as usize;
 /// How long a terminal WebSocket's outbound drain gets to deliver its
 /// final detach notice once the handler is unwinding.
 ///
-/// SPEC.md requires a takeover — and now a stall — to be visibly itself
+/// R-D7EJM and R-7VNHE require a takeover and a stall to be visibly itself
 /// rather than a bare connection close, and that notice is one small text
 /// frame, so this only has to cover a socket that is working. A socket
 /// that is NOT working is the case this bound exists for: the client
@@ -477,7 +476,7 @@ const TEST_PANIC_TEXT_MESSAGE: &str = r#"{"type":"panic"}"#;
 /// The body of the terminal path, and deliberately the dumbest part of it:
 /// frames are never buffered or transformed in either direction. Everything
 /// a client draws comes from the supervisor's grid messages, and every input
-/// message reaches it unedited — that is what "full fidelity" in SPEC.md
+/// message reaches it unedited — that is what "full fidelity" in R-CAP7W
 /// costs here, and any rewriting added at this layer would break it. The one
 /// look at a frame is the attention hook's (`crate::attention::terminal_input`),
 /// which reads an input message's kind after forwarding it, to tell the
@@ -486,7 +485,7 @@ const TEST_PANIC_TEXT_MESSAGE: &str = r#"{"type":"panic"}"#;
 /// The socket always outlives its attachment by exactly one message: when
 /// the supervisor ends the attachment (takeover, dead terminal), the
 /// detach notice goes out *before* the close, because a bare close renders
-/// as a generic "connection closed" and SPEC.md requires a takeover to be
+/// as a generic "connection closed" and R-D7EJM requires a takeover to be
 /// visibly a takeover. `detach` runs on every exit path, including an inbound
 /// task panic, so the supervisor never keeps an attachment alive for a client
 /// that is gone.
@@ -663,7 +662,7 @@ async fn serve_term(
                         break;
                     }
                     // Input that reached the session is the user attending to
-                    // it: it clears the agent's blocked mark (SPEC.md, Status).
+                    // it: it clears the agent's blocked mark (R-KAMR0).
                     // A tab's input counts too, since a tab is part of the
                     // session. Peeking at the frame leaves what the supervisor
                     // received untouched, and the hook never waits, so it
@@ -2045,7 +2044,7 @@ mod tests {
     /// never with the protocol's `if_unowned` set.
     ///
     /// Every attach the app makes goes through this route: the app is
-    /// single-UI (SPEC_impl.md, "The seat: one UI per helm"), so a
+    /// single-UI (R-QFYPG), so a
     /// reconnect is an attach like the first. Pinned at
     /// the wire because a route that set the flag would have the supervisor
     /// refuse every attach while another lease holds the session, and the

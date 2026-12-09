@@ -11,7 +11,7 @@
 //!
 //! The waits themselves differ. The UI channel doubles from `reconnect_initial` to `reconnect_max` ([`Backoff`]).
 //! A terminal stream climbs its own [`TerminalLadder`] (0.5, 1, 2, 4, 8 and 15 s, then a probe every 30 s forever),
-//! the old app's schedule, which SPEC.md's "bounded retries, then periodic re-probing" describes and the terminal's
+//! the old app's schedule, which R-QX3VH's "bounded retries, then periodic re-probing" describes and the terminal's
 //! outage card counts out to the user ("attempt 3 of 6"). The terminal area asked for it, and the migration's
 //! orchestrator approved it on 2026-11-15. A terminal never gives up: there is no failure state past the ladder, so a
 //! terminal whose network comes back overnight is there again by itself.
@@ -206,7 +206,7 @@ mod tests {
         )
     }
 
-    /// The terminal's schedule is a user-visible cadence settled by a decision (SPEC.md's bounded retries, then
+    /// The terminal's schedule is a user-visible cadence settled by a decision (R-QX3VH's bounded retries, then
     /// periodic re-probing; the old app's 0.5 to 15 s ladder and 30 s probe), so it is written out as literals: a test
     /// that recomputed it from the same constant would pass for any rung someone quietly retuned. Specifies six
     /// retries numbered 1 to 6 of 6, then probes every 30 s that keep counting and never stop.

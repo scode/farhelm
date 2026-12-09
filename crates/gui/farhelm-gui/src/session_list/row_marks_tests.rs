@@ -108,7 +108,7 @@ const CAVEAT: &str = "Farhelm starts the agent with these choices, but can't gua
 
 // ---- The host mark --------------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Session list": a local row carries its host's mark, a remote row its host's, and "a session whose host
+/// R-C659A: a local row carries its host's mark, a remote row its host's, and "a session whose host
 /// cannot yet be placed either way marks neither, rather than guessing". Guessing local from a host name would draw
 /// the red laptop on a remote session before the registry answers. Specified: with the registry's local host at id 1,
 /// a session on host 1 is local, one on host 2 remote, and one on a host the registry does not list (9) remote too;
@@ -170,7 +170,7 @@ fn an_environment_hosts_mark_is_named_by_its_provider() {
     }
 }
 
-/// SPEC.md: a local row defaults to "the red laptop" and a remote row to "the cloud in the ordinary foreground", and
+/// R-C659A: a local row defaults to "the red laptop" and a remote row to "the cloud in the ordinary foreground", and
 /// either carries its host's chosen icon and color instead; the shape is identity only, so the locality word decides
 /// the hover. "On a solid selected row, host, agent and permission marks use the inverse foreground while retaining
 /// their shapes." Specified: the untouched local host draws a red laptop in its tint, the untouched remote a cloud in
@@ -215,7 +215,7 @@ fn the_host_mark_draws_the_hosts_chosen_shape_and_color() {
     );
 }
 
-/// The mark's picture is decorative, so its words are what assistive technology and hover give: SPEC.md's locality
+/// The mark's picture is decorative, so its words are what assistive technology and hover give: R-C659A's locality
 /// explanation, which the old row put on the mark with the hidden word beside it. Specified: a local row's host mark
 /// is an image named `Local` that draws the laptop and, hovered, says `Local: on this machine, where the helm runs`;
 /// a remote row's is named `Remote`, draws the rocket its host chose and says `Remote: on another machine, reached over
@@ -244,7 +244,7 @@ fn the_host_mark_names_its_locality_and_explains_it_on_hover(cx: &mut TestAppCon
     );
 }
 
-/// The unplaced case drawn: SPEC.md's status and locality marks "occupy aligned columns", so a row whose host cannot be
+/// The unplaced case drawn: R-D7JN9's status and locality marks "occupy aligned columns", so a row whose host cannot be
 /// placed keeps its locality slot empty at its width rather than letting the title move left. Specified: with no hosts
 /// collection, no host mark is drawn, and the title still starts where the row's last line does, which is indented by
 /// both slots and their gaps.
@@ -273,7 +273,7 @@ fn an_unplaced_row_draws_no_host_mark_and_keeps_its_slot(cx: &mut TestAppContext
 
 // ---- The agent mark -------------------------------------------------------------------------------------------------
 
-/// SPEC.md: the agent mark comes from the launch, never from parsing the command. Every agent type must have its own
+/// R-Z3TQ4: the agent mark comes from the launch, never from parsing the command. Every agent type must have its own
 /// mark, the one named for it (a swapped arm would mark Pi as OMP). Each built-in `LaunchHarness` maps to the glyph
 /// whose token is the harness's own wire name with its underscore dropped (`open_code` is the `opencode` mark).
 #[test]
@@ -554,11 +554,11 @@ fn the_hover_help_is_the_descriptions_paragraphs() {
     }
 }
 
-/// SPEC.md: "A custom hover says the flags were the user's, that Farhelm does not check them and counts the session
-/// as YOLO, and shows both the flags and the full stored command under Launched with." The flags are host values,
-/// quoted as shell words. Specified, exactly: a Claude launch with custom flags `--allowedTools` and `Bash(git *)`
-/// reads the Custom help, then `Custom permission flags: --allowedTools 'Bash(git *)'`, then the stored command; its
-/// hover help ends with those two as paragraphs of their own.
+/// R-DH80T: "A custom-mode hover says the flags are the user's, unchecked by Farhelm and counted as YOLO", and "Both
+/// the flags and the full stored command are shown under Launched with." The flags are host values, quoted as shell
+/// words. Specified, exactly: a Claude launch with custom flags `--allowedTools` and `Bash(git *)` reads the Custom
+/// help, then `Custom permission flags: --allowedTools 'Bash(git *)'`, then the stored command; its hover help ends
+/// with those two as paragraphs of their own.
 #[test]
 fn a_custom_description_shows_the_flags_and_the_stored_command() {
     let mut launch = agent(
@@ -584,11 +584,11 @@ fn a_custom_description_shows_the_flags_and_the_stored_command() {
     ]));
 }
 
-/// The description quotes host values, which must reach the screen and assistive technology escaped (SPEC_impl.md,
-/// "Host-supplied text"); the old `sidebar.spec.ts` case "a bidi override in the invocation basename renders escaped
-/// and isolated" pinned the agent mark's text for a command holding a right-to-left override. Specified: that command
-/// launch's description is exactly the old pinned text, the override written as its escape, and the command is a host
-/// part of its own in the hover help, not the app's words.
+/// The description quotes host values, which must reach the screen and assistive technology escaped (R-07RYQ); the old
+/// `sidebar.spec.ts` case "a bidi override in the invocation basename renders escaped and isolated" pinned the agent
+/// mark's text for a command holding a right-to-left override. Specified: that command launch's description is exactly
+/// the old pinned text, the override written as its escape, and the command is a host part of its own in the hover
+/// help, not the app's words.
 #[test]
 fn the_description_escapes_the_command_it_quotes() {
     let launch = command(
@@ -606,14 +606,14 @@ fn the_description_escapes_the_command_it_quotes() {
     assert_ne!(help, [plain], "the command is a host part of its own");
 }
 
-/// SPEC.md: for Claude, Grok, Muse and Cursor a definite no-checks reading "changes any shield other than YOLO or
-/// asserted-YOLO to the YOLO shield", its text names the observed mode while "retaining the launch mode and command",
-/// it "never makes the shield safer than its launch choice", legacy sessions and the other agents "are not read", and
-/// a later run without evidence shows the launch again. A guarded Claude launch,
-/// a Muse command asserted not YOLO and a Grok one escalate to the YOLO shield, their descriptions leading
-/// with the observation in the agent's own words and then `Launched as:` and the launch's own description, unchanged;
-/// an asserted-YOLO command keeps the YOLO shield; a Codex launch (no status-line reading) and a legacy session ignore
-/// the evidence; and without the evidence every description is the launch's alone.
+/// R-X3YRS, R-XJB4D: for Claude, Grok, Muse and Cursor a definite no-checks reading "changes any shield other than YOLO
+/// or asserted-YOLO to the YOLO shield", its text names the observed mode while "retaining the launch mode and
+/// command", it "never makes the shield safer than its launch choice", legacy sessions and the other agents "are not
+/// read", and a later run without evidence shows the launch again. A guarded Claude launch, a Muse command asserted not
+/// YOLO and a Grok one escalate to the YOLO shield, their descriptions leading with the observation in the agent's own
+/// words and then `Launched as:` and the launch's own description, unchanged; an asserted-YOLO command keeps the YOLO
+/// shield; a Codex launch (no status-line reading) and a legacy session ignore the evidence; and without the evidence
+/// every description is the launch's alone.
 #[test]
 fn status_line_evidence_escalates_the_shield_and_keeps_the_launch_described() {
     let escalating = [
@@ -686,13 +686,13 @@ fn status_line_evidence_escalates_the_shield_and_keeps_the_launch_described() {
     }
 }
 
-/// SPEC.md: "Every session row carries one permission mark", beside one agent mark, and the old track was one node for
-/// a screen reader, named by its hidden description. Specified: in a fleet of an agent launch, a command launch and a
-/// legacy session, each row has exactly one agent-track node, an image named by the description's old text, and no
+/// R-B7Q33: "Every row except a shell's has one permission mark", beside one agent mark, and the old track was one node
+/// for a screen reader, named by its hidden description. Specified: in a fleet of an agent launch, a command launch and
+/// a legacy session, each row has exactly one agent-track node, an image named by the description's old text, and no
 /// separate node for the shield; the track draws the agent's picture and the shield's (by their debug selectors); and
 /// hovering the shield shows the description's hover help. This guards the single node, not a single reading: the
-/// frame's record has no field for an accessible description, so a track that also described itself with the same
-/// text (which a screen reader would read twice) would still pass.
+/// frame's record has no field for an accessible description, so a track that also described itself with the same text
+/// (which a screen reader would read twice) would still pass.
 #[gpui::test]
 fn every_row_has_one_agent_track_named_once_by_its_description(cx: &mut TestAppContext) {
     let launches = [

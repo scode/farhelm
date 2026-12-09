@@ -2,13 +2,13 @@
 //! build, the build action (Build snapshot, Rebuild snapshot, Retry), and New recipe and each row's Edit, which open the
 //! recipe editor in place of the list.
 //!
-//! SPEC.md, "Topology" (the Recipes paragraphs: "The list shows each recipe's name, supported providers, base, package
-//! count, tunnel count and build status", "Saving a recipe never builds one, because a build bills", "A list refresh
-//! that fails keeps the rows shown, says they may be out of date, and offers **Retry loading**"); SPEC_impl.md,
-//! "Tensorlake recipes", "Tensorlake snapshot builds" and "What is pushed, and how changes are found". Ported from the
-//! old app's `RecipeList` and its status lines (`tensorlake/recipes.rs`) and `RecipesSettings`
-//! (`tensorlake_settings.rs`), with their words and the `.recipe-*` rules in `app.css`, all at reference commit
-//! `24bc0580`. Here's the TLDR of its rules:
+//! R-7Y32C, R-VBYPY and R-S2K5X (the recipe list: "The list shows each recipe's name, supported providers, base,
+//! package count, tunnel count and build status", "Saving a recipe never builds one, because a build bills", "A list
+//! refresh that fails keeps the rows shown, says they may be out of date, and offers **Retry loading**");
+//! `crates/farhelm-helm/src/environment/CONTRACT.md`, `crates/farhelm-helm/src/tensorlake/CONTRACT.md` and R-SHJD9
+//! (what is pushed). Ported from the old app's `RecipeList` and its status lines (`tensorlake/recipes.rs`) and
+//! `RecipesSettings` (`tensorlake_settings.rs`), with their words and the `.recipe-*` rules in `app.css`, all at
+//! reference commit `24bc0580`. Here's the TLDR of its rules:
 //!
 //! - **The rows are the pushed catalog.** The helm pushes the recipe catalog as the `recipes` collection, the entries
 //!   `GET /api/tensorlake/recipes` serves, and re-reads it after every change it announces (each build step among them)
@@ -153,7 +153,7 @@ fn build_command(name: &str) -> Result<Command, PathError> {
 
 /// The one-line summary under a recipe's name: size, base, package count, then the tunnel count only when there are
 /// tunnels, so choosing a recipe shows what its next build will contain. The old `recipe_summary`'s words, except that
-/// the managed base is "Managed Ubuntu", as the editor's card and SPEC.md name it: the old "Tensorlake Ubuntu" dated
+/// the managed base is "Managed Ubuntu", as the editor's card and R-Q2B1R name it: the old "Tensorlake Ubuntu" dated
 /// from before the base ran on Podman too, and read as Tensorlake-only on a recipe used for containers.
 pub(crate) fn summary(view: &RecipeView) -> String {
     let plural = |count: usize, one: &str, many: &str| {

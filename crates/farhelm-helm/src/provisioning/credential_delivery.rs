@@ -615,7 +615,7 @@ impl CredentialDelivery {
     /// its own start (decided by the GPUI migration's orchestrator on
     /// 2026-11-15), which ends before that deadline: the UI channel admits one
     /// command at a time, so a save must not hold every later command for the
-    /// whole SSH budget (SPEC_impl.md, "The UI channel"). A host whose delivery
+    /// whole SSH budget (R-FECK4). A host whose delivery
     /// has not finished by `reply_by` is reported as not delivered, with a
     /// reason saying it did not answer in time. That is not a refusal, since
     /// the value is already saved, and the delivery is not cancelled either:

@@ -447,7 +447,7 @@ fn write_recording_tmux(path: &Path, log: &Path) {
 ///
 /// Why: the supervisor drives no tmux, yet a unit an earlier release
 /// rendered keeps setting `FARHELM_TMUX` until it is rendered again
-/// (SPEC_impl.md, "Provisioning"), so a path that still asked tmux would
+/// (R-VBZGK), so a path that still asked tmux would
 /// run that program.
 /// Every per-session path used to ask tmux for every session (the
 /// listing, a session's details, a tab lookup, the ticker's passes and its

@@ -318,7 +318,7 @@ fn plan_reply() -> Value {
 
 // ---- Opening --------------------------------------------------------------------------------------------------------
 
-/// SPEC.md: the card's action opens the ordinary add host dialog with the requested destination and alias, and
+/// R-P4Z9C, R-G4PW5: the card's action opens the ordinary add host dialog with the requested destination and alias, and
 /// opening is not approval. Specified: the dialog opens with focus in the destination field, both fields prefilled,
 /// the Tailscale host checkbox unchecked for a request that did not ask for it, who asked and what Add approves
 /// (Tailscale host: No included) painted above them, no host kind choice (the agent asked for an SSH destination, so
@@ -408,7 +408,7 @@ fn each_refused_open_says_why_in_its_own_words() {
     assert_eq!(NotOpened::Nothing.reason(), None);
 }
 
-/// SPEC.md: "an existing draft or another modal is kept". The old app queued the open behind the open dialog; this port
+/// R-G4PW5: "an existing draft or another modal is kept". The old app queued the open behind the open dialog; this port
 /// refuses it with a reason (a recorded deviation), and a press during the answer bar's pause opens nothing, as it
 /// answers nothing. The old case typed a draft into the ordinary dialog first ("host add preserves a manual draft and
 /// defers only an explicit open"), since a refused open that reset the ordinary dialog's fields would leave an empty
@@ -477,10 +477,10 @@ fn an_answer_or_a_host_change_in_flight_keeps_the_dialog_from_opening(cx: &mut T
 
 // ---- Add ------------------------------------------------------------------------------------------------------------
 
-/// SPEC.md: answer buttons pause for 700 ms whenever the waiting list or the expanded request changes, and the old
-/// dialog's Add paused with them, so a press aimed at the previous request cannot answer through the dialog either.
-/// Specified: during a pause, Add still reads "Add" but sends nothing; once the pause has run out, Add sends the Allow
-/// without anything else redrawing the dialog.
+/// R-6DGH0, R-3YG60: answer buttons pause for 700 ms whenever the waiting list or the expanded request changes,
+/// and the old dialog's Add paused with them, so a press aimed at the previous request cannot answer through the
+/// dialog either. Specified: during a pause, Add still reads "Add" but sends nothing; once the pause has run out, Add
+/// sends the Allow without anything else redrawing the dialog.
 #[gpui::test]
 fn add_waits_out_the_answer_pause(cx: &mut TestAppContext) {
     let mut f = fixture(cx, Vec::new());
@@ -503,11 +503,11 @@ fn add_waits_out_the_answer_pause(cx: &mut TestAppContext) {
     assert_eq!(body["answer"], json!("allow"));
 }
 
-/// SPEC.md: Add answers Allow with the destination then in the dialog, and only an accepted Allow lets the ordinary
-/// discovery-first add go on, with the edited fields; a refresh of the waiting list keeps the edits. Specified: after
-/// editing both fields, the approved lines follow the edit and a refresh leaves both fields as edited; Add sends only
-/// the Allow, carrying the edited destination, while Add reads busy; once the helm accepts it (the request gone first,
-/// as the helm pushes), the probe goes out for the edited destination and alias.
+/// R-DJJX6, R-BMVF5: Add answers Allow with the destination then in the dialog, and only an accepted Allow lets the
+/// ordinary discovery-first add go on, with the edited fields; a refresh of the waiting list keeps the edits.
+/// Specified: after editing both fields, the approved lines follow the edit and a refresh leaves both fields as edited;
+/// Add sends only the Allow, carrying the edited destination, while Add reads busy; once the helm accepts it (the
+/// request gone first, as the helm pushes), the probe goes out for the edited destination and alias.
 #[gpui::test]
 fn add_answers_allow_with_the_edited_destination_then_probes(cx: &mut TestAppContext) {
     let mut f = fixture(cx, Vec::new());
@@ -656,14 +656,14 @@ fn a_kept_tailscale_request_probes_tailscale_and_survives_a_refused_setup(cx: &m
     );
 }
 
-/// SPEC.md: a late or refused answer starts nothing, no discovery probe included, and a refused form stays editable.
-/// Only the helm's empty 204 says the waiting add took the destination, so any other success starts nothing either,
-/// as the old app refused it. A late Allow closes the dialog at once, where the old form said "no longer waiting" in
-/// itself until its request left the list (a recorded deviation), and the cards' late-answer notice says why. The 410
-/// arrives while the request is still listed, so the close is the reply's, not the list's. Specified: a 409 refusal of
-/// the Allow shows the helm's words and probes nothing, and a second Add sends the Allow again; a 200 with a body says
-/// acceptance was not confirmed and probes nothing; a 410 with the request still waiting probes nothing, closes the
-/// dialog and posts the plain late-answer notice.
+/// R-BMVF5, R-EK3W9: a late or refused answer starts nothing, no discovery probe included, and a refused form stays
+/// editable. Only the helm's empty 204 says the waiting add took the destination, so any other success starts nothing
+/// either, as the old app refused it. A late Allow closes the dialog at once, where the old form said "no longer
+/// waiting" in itself until its request left the list (a recorded deviation), and the cards' late-answer notice says
+/// why. The 410 arrives while the request is still listed, so the close is the reply's, not the list's. Specified: a
+/// 409 refusal of the Allow shows the helm's words and probes nothing, and a second Add sends the Allow again; a 200
+/// with a body says acceptance was not confirmed and probes nothing; a 410 with the request still waiting probes
+/// nothing, closes the dialog and posts the plain late-answer notice.
 #[gpui::test]
 fn a_refused_unconfirmed_or_late_allow_probes_nothing(cx: &mut TestAppContext) {
     let mut f = fixture(cx, Vec::new());
@@ -714,7 +714,7 @@ fn a_refused_unconfirmed_or_late_allow_probes_nothing(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md: an agent's add always shows the setup confirmation when installation is needed, whatever the setup
+/// R-K4QZE: an agent's add always shows the setup confirmation when installation is needed, whatever the setup
 /// preference says. Specified: with "Set up new hosts without asking" on, an accepted Allow's probe answered with a plan
 /// opens the confirmation in the dialog's place and sends no provision request.
 #[gpui::test]
@@ -735,7 +735,7 @@ fn an_agents_add_always_asks_the_setup_confirmation(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md: the confirmation always shows for an agent's add, "including after a refused setup submission is
+/// R-K4QZE: the confirmation always shows for an agent's add, "including after a refused setup submission is
 /// reopened": the reopened dialog's next plan asks too, whatever the setup preference says. Specified: with "Set up new
 /// hosts without asking" on, a refused provision request reopens Add host, whose Add probes again, and its plan opens
 /// the confirmation rather than going out.
@@ -773,11 +773,11 @@ fn a_refused_setup_reopens_still_asking(cx: &mut TestAppContext) {
 
 // ---- Cancel ---------------------------------------------------------------------------------------------------------
 
-/// SPEC.md: Cancel, the header's close and Escape answer Deny through the ordinary approval route; Cancel after
-/// acceptance is ordinary add cancellation and sends no second answer. The dialog waits for the helm to take the Deny,
-/// so the agent is told before the dialog is gone. Specified: Cancel sends Deny and the dialog stays until its 204,
-/// then closes with focus back on the card's control; Escape does the same in a second opening; a refused Deny keeps
-/// the dialog with the helm's words; after an accepted Allow, Cancel closes at once and sends nothing.
+/// R-DJJX6, R-GAN9M: Cancel, the header's close and Escape answer Deny through the ordinary approval route; Cancel
+/// after acceptance is ordinary add cancellation and sends no second answer. The dialog waits for the helm to take the
+/// Deny, so the agent is told before the dialog is gone. Specified: Cancel sends Deny and the dialog stays until its
+/// 204, then closes with focus back on the card's control; Escape does the same in a second opening; a refused Deny
+/// keeps the dialog with the helm's words; after an accepted Allow, Cancel closes at once and sends nothing.
 #[gpui::test]
 fn cancel_and_escape_answer_deny_until_the_allow_was_accepted(cx: &mut TestAppContext) {
     let mut f = fixture(cx, Vec::new());
@@ -917,7 +917,7 @@ fn owner_closes(f: &mut Fixture<'_>, dialog: LayerId) {
     settle(f.cx);
 }
 
-/// Why this matters: SPEC.md, "Nothing closes a dialog, menu, popup list or confirmation that it did not open". An
+/// Why this matters: R-2805S, "Nothing closes a dialog, menu, popup list or confirmation it did not open". An
 /// agent's setup confirmation opens in the place of Add host, which belongs to the request's card and to no dialog, so
 /// an unrelated dialog under it must not take it along when that dialog's owner closes it. On macOS the focus rules
 /// alone would make that dialog its parent (see [`unrelated_dialog`]). The card's Add host does not open over another

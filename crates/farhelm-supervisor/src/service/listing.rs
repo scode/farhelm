@@ -1,8 +1,8 @@
 //! `ListSessions`'s answer: the supervisor's whole session set in one
 //! reply, ordered, cut at [`LIST_SESSIONS_CAP`], and described live.
 //!
-//! There is no page walk here, by contract. SPEC.md's Session list section
-//! fixes the fleet this product is for at tens of sessions and says the
+//! There is no page walk here, by contract. R-H5R6G and R-BC26T fix the
+//! fleet this product is for at tens of sessions and say the
 //! list is served WHOLE up to a fixed cap at every layer — no cursors, no
 //! page sizes, no byte budgets. What this module owns is therefore small:
 //! the order that decides WHICH rows survive the cap ([`list_order_key`]),
@@ -99,7 +99,7 @@ pub(crate) async fn list_all(sup: &Supervisor) -> anyhow::Result<ListReply> {
     // create/list/stop/delete) for longer than the clone. No index over
     // the map, deliberately: the fleet is small enough that sorting a
     // snapshot per request is cheaper than the bookkeeping an index would
-    // cost on every create and delete, and SPEC.md asks for none.
+    // cost on every create and delete, and R-BC26T asks for none.
     //
     // The cut happens BEFORE any entry is status-annotated: the per-entry
     // reply construction below is not free, and past the cap it would be work
@@ -205,7 +205,7 @@ mod tests {
 
     /// The cap keeps the NEWEST rows and says so; a fleet that lands
     /// exactly on the cap is complete. Both halves matter to what a client
-    /// shows: the flag is the only thing behind SPEC.md's "could not read
+    /// shows: the flag is the only thing behind R-39S32's "could not read
     /// to the end" notice, so a false positive at the boundary would put
     /// that notice over a list the client did read to the end, and a cut
     /// that kept the oldest rows would hide exactly the sessions a person

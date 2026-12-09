@@ -2,7 +2,7 @@
 //! [`crate::launcher::search`]'s. This module applies the choice and shares one results list between the left pane and
 //! the narrow window popover. The empty pane's history and templates live in [`start`].
 //!
-//! SPEC.md, "Creation" (the launch-composer search sentences). Ported from the old launcher's search box and results
+//! `CONTRACT/launcher-composer.md` (the launch-composer search). Ported from the old launcher's search box and results
 //! area (`list/create_form.rs`, the `.launch-composer-search` markup and its key handler, and `accept_search_result`
 //! with `apply_search_result` in `list/create_form/draft.rs`) at reference commit `24bc0580`. Here's the TLDR:
 //!
@@ -13,7 +13,7 @@
 //! - **Enter** on an empty field presses the main action unless Down moved its highlight into the empty pane.
 //!   In that case it takes the highlighted setup or template. With text, Enter reopens closed results, takes the highlighted row of open
 //!   ones, and does nothing when they offer no default row (their message stays). A vanished explicit choice consumes
-//!   Enter, keeps the query and shows an inline warning. A held Enter does nothing (SPEC.md: "A held Enter never
+//!   Enter, keeps the query and shows an inline warning. A held Enter does nothing (R-9RDJC: "A held Enter never
 //!   launches"), so holding it after a pick cannot launch the pick.
 //! - **Taking a row** (Enter or a click) makes the one edit it names through the same draft method a hand edit uses,
 //!   then empties the box and closes the results, with focus back in the box for the next word; choosing Custom moves
@@ -31,11 +31,11 @@
 //!   does (leaving a managed checkout, keeping the tab). A model from a past launch chooses the agent type it ran with
 //!   and the model as that type's custom id. A recent setup fills the draft as a click on an empty-pane row does
 //!   ([`Launcher::take_recent`]) and never launches, from Enter either: the old search row only
-//!   filled, and SPEC.md's Enter that launches is the empty pane's highlighted row. A setup carrying a retired container choice,
-//!   a new environment's setup in Replace with, or a folder or setup from a history that is no longer the chosen
-//!   host's, is refused below the field. While a new environment is chosen, every folder row and Browse
-//!   is refused there too, in the old words: the environment's folder is its fixed home (`environment_refusal`). A
-//!   recent setup is still taken, with its own place.
+//!   filled, and R-Q6GC6's Enter that launches is the empty pane's highlighted row. A setup carrying a retired
+//!   container choice, a new environment's setup in Replace with, or a folder or setup from a history that is no longer
+//!   the chosen host's, is refused below the field. While a new environment is chosen, every folder row and Browse is
+//!   refused there too, in the old words: the environment's folder is its fixed home (`environment_refusal`). A recent
+//!   setup is still taken, with its own place.
 //!
 //! What the box holds besides the draft (the open results, the highlight, the last refusal) is the launcher's alone;
 //! what is typed is the field's own text, read when the rows are needed, never copied.
@@ -519,8 +519,8 @@ impl Launcher {
 
     /// The field, in the old refusal's words, that taking `row` would change while this launcher holds it fixed: any
     /// agent type (a model too, unless it is one of the held agent type's own on the Agent tab), host, folder or name,
-    /// even one naming the current value (SPEC.md, "Restart with": "Search results and recent setups that set a held
-    /// field are still refused even when they name its current value").
+    /// even one naming the current value (R-THAT6: "search results and recent setups that set a held field never apply,
+    /// even when they name its current value").
     fn held_by_row(&self, row: &Row) -> Option<&'static str> {
         let (field, words) = match row {
             Row::Harness(_) | Row::CustomAgent { .. } => (Field::AgentType, "agent type"),
@@ -962,11 +962,11 @@ fn same_search_choice(a: &Row, b: &Row) -> bool {
     }
 }
 
-/// Why `row` cannot apply while a new environment is chosen, or `None` when it can (SPEC.md, "Container sessions":
-/// Folder destinations "use its home, without Browse or recent folders"). A folder row would move the folder off the
-/// environment's fixed home, and Browse would list a machine that does not exist yet; both are refused in the old
-/// search's words. A recent setup applies: it carries its own place (SPEC.md, "Creation"), so taking one goes back to
-/// that place ([`Launcher::take_recent`]), as the old search did.
+/// Why `row` cannot apply while a new environment is chosen, or `None` when it can (R-GMYWK: folder destinations "use
+/// its home without Browse or recents"). A folder row would move the folder off the environment's fixed home, and
+/// Browse would list a machine that does not exist yet; both are refused in the old search's words. A recent setup
+/// applies: it carries its own place (R-RHA5A), so taking one goes back to that place
+/// ([`Launcher::take_recent`]), as the old search did.
 fn environment_refusal(row: &Row) -> Option<&'static str> {
     match row {
         Row::UsePath(_) | Row::Folder(_) => {

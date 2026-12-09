@@ -11,7 +11,7 @@ description = "One terminal attachment's grid screen, history, selection and lin
 [package.metadata.dist]
 dist = false
 
-# Framework-free on purpose (SPEC_impl.md, "GUI architecture"): no gpui here, so the model is tested without a window.
+# Framework-free on purpose (R-Q6PFX): no gpui here, so the model is tested without a window.
 [dependencies]
 farhelm-proto.workspace = true
 icu_normalizer.workspace = true
@@ -22,8 +22,7 @@ url.workspace = true
 [dev-dependencies]
 serde_json.workspace = true
 
-# Code outside tests returns errors instead of panicking (SPEC_impl.md, "GUI architecture"); crates/gui/clippy.toml
-# allows both in tests.
+# Code outside tests returns errors instead of panicking (R-G645K); crates/gui/clippy.toml allows both in tests.
 [lints.clippy]
 unwrap_used = "deny"
 expect_used = "deny"

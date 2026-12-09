@@ -43,7 +43,7 @@ fn setup(id: &str, status: RunStatus) -> ProvisioningView {
     view
 }
 
-/// Why this matters: the elapsed time SPEC.md asks for is measured by the client, from when it first saw the run, and
+/// Why this matters: the elapsed time R-0JGEP asks for is measured by the client, from when it first saw the run, and
 /// the fold belongs to one run only ("folding one run cannot hide the next one"), so what the panel keeps must start
 /// with a run, survive the run's progress, and go with it. Specified: a running run is recorded unfolded as first seen
 /// at the time it is followed; following it again later keeps that time and a fold; another run id on the same host
@@ -92,8 +92,8 @@ fn the_panel_keeps_a_runs_first_sight_and_fold_until_the_run_changes() {
     assert!(seen.is_empty(), "a host with no run forgets its record");
 }
 
-/// Why this matters: SPEC.md, "Topology": "the running row expands once to show the helm's steps ... The user may fold
-/// that run ... Success folds the row", while "While an update is running, its host row stays folded". Specified: a
+/// Why this matters: R-ZCG2R: "the running row expands once to show the helm's steps", the user may fold that run,
+/// and success folds the row, while R-0JGEP: "While an update is running, its host row stays folded". Specified: a
 /// running setup opens its row unless that very run was folded; a fold of the host's earlier run does not hold the new
 /// one closed; a running uninstall opens its row like a setup and folds the same way; a completed or failed setup, a
 /// running Update and the helm's idle view (no run id) open nothing here (a failure opens its row through the panel's
@@ -144,16 +144,17 @@ fn a_running_setup_opens_its_row_until_folded() {
     assert!(shown(Some(&running)).is_some());
 }
 
-/// Why this matters: the inline status is the row's summary while a setup or an Update runs, folded or not (SPEC.md: it
+/// Why this matters: the inline status is the row's summary while a setup or an Update runs, folded or not (R-ZCG2R: it
 /// "still says setting up or uninstalling and shows the step count, current step and elapsed time", and an Update
-/// shows "`Updating…` until a progress snapshot is available, then ... the current step, completed-step count, and
-/// client-measured elapsed time inline"), and a rerun's probe and submission show "Setting up…" before any run exists,
-/// as the old row's planning status did. Specified: a running setup reads "Setting up", 1 done of 3 (a completed step
-/// counts; a running or pending one does not), the running step's name, and the time since first sight; unchanged,
-/// warning and failed steps count as done too; a running Update is counted and timed the same way as an Update's; with
-/// a probe or a setup in flight and no running run it is pending setup, with an Update's request in flight pending
-/// Update, also over the host's earlier failed run, and with an uninstall's pending uninstall ("Setup and uninstall
-/// planning show their action in the folded row"); a save in flight, a completed run and no run give none.
+/// shows (R-0JGEP) "`Updating…` until a progress snapshot is available, then ... the current step, completed-step
+/// count, and client-measured elapsed time inline"), and a rerun's probe and submission show "Setting up…" before any
+/// run exists, as the old row's planning status did. Specified: a running setup reads "Setting up", 1 done of 3 (a
+/// completed step counts; a running or pending one does not), the running step's name, and the time since first
+/// sight; unchanged, warning and failed steps count as done too; a running Update is counted and timed the same way as
+/// an Update's; with a probe or a setup in flight and no running run it is pending setup, with an Update's request in
+/// flight pending Update, also over the host's earlier failed run, and with an uninstall's pending uninstall ("Setup
+/// and uninstall planning show their action in the folded row"); a save in flight, a completed run and no run give
+/// none.
 #[test]
 fn the_inline_status_counts_steps_names_the_current_one_and_times_the_run() {
     let running = setup("run-a", RunStatus::Running);

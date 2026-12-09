@@ -59,7 +59,7 @@ fn open_strip(cx: &mut TestAppContext) -> (&mut VisualTestContext, Strip) {
 /// The tab strip's keys, as the old launcher's Agent and Command tabs had them: one tab stop, at the chosen tab;
 /// Left and Right choose the previous and next tab and wrap at the ends, Home and End the first and last, and focus
 /// goes with the choice; Space chooses; Enter chooses and then runs the owner's main action, once, and a held Enter
-/// does nothing. Why this matters: the strip is the launcher's way between its two tabs, SPEC.md has Enter on a
+/// does nothing. Why this matters: the strip is the launcher's way between its two tabs, R-YPHS5 has Enter on a
 /// launch-kind tab apply it and launch, and a held Enter that launched again would start a second session.
 #[gpui::test]
 fn the_tab_strip_moves_with_the_arrows_and_enter_chooses_then_launches(cx: &mut TestAppContext) {

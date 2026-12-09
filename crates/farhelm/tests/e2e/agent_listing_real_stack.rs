@@ -1307,7 +1307,7 @@ async fn the_shipped_agent_lifecycle_commands_act_through_the_real_helm() {
 ///
 /// ## Same host only, and why
 ///
-/// SPEC.md's agent section covers a CROSS-host clone, and it is not
+/// R-P3M2C covers a CROSS-host clone, and it is not
 /// exercised here: a second host in this suite would have to be an ssh row, which
 /// needs passwordless `ssh localhost` — a machine prerequisite this file
 /// deliberately does not assume (see how every other test in this file
@@ -1556,7 +1556,7 @@ async fn the_shipped_agent_creating_commands_act_through_the_real_helm() {
     assert_eq!(child["launch"]["command"], invocation, "{child}");
 
     // A directory that does not exist is the TARGET supervisor's own
-    // refusal, reported verbatim — SPEC.md's agent section requires those
+    // refusal, reported verbatim — R-K5YDV requires those
     // words rather than a paraphrase assembled on the way back.
     let absent = work.path().join("no-such-directory");
     let output = spawn_agent_command_args(

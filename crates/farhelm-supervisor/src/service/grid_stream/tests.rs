@@ -474,7 +474,7 @@ async fn a_resize_drag_during_a_long_catch_up_resets_once_it_settles() {
 /// no line is lost, none is repeated, and history is not reset.
 ///
 /// Why: coalescing applies to the visible screen only; lines that scrolled
-/// into history while the viewer was behind must still reach it (SPEC.md:
+/// into history while the viewer was behind must still reach it (R-N4AZ5:
 /// flow control never drops terminal output), and a paused viewer must get
 /// nothing meanwhile. Spec: after the attach, the viewer pauses, 200 lines
 /// are printed on a 24-row screen and processed, and the stream reaches the
@@ -1647,7 +1647,7 @@ async fn measure_attach(kind: &str) {
             FrameKind::Data => {
                 messages += 1;
                 // A binary frame record starts with a zero byte and kind 2
-                // (SPEC_impl.md, the grid stream's binary records).
+                // (R-VMZVR, the grid stream's binary records).
                 if screen_at.is_none() && frame.body.starts_with(&[0, 2]) {
                     screen_at = Some(arrived);
                 }

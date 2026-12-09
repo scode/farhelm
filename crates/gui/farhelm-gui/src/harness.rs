@@ -30,8 +30,8 @@ pub(crate) fn custom_name(
     crate::host_text::HostText::from_host(name)
 }
 
-/// The mark an agent type draws: the glyph of the same name. SPEC.md, "Session list": the mark comes from the launch
-/// (an agent launch's harness, a command launch's declared type), never from reading the command.
+/// The mark an agent type draws: the glyph of the same name. The mark comes from the launch (an agent launch's harness,
+/// a command launch's declared type), never from reading the command.
 #[warn(clippy::wildcard_enum_match_arm)]
 pub(crate) const fn glyph(harness: LaunchHarness) -> HarnessGlyph {
     match harness {
@@ -97,7 +97,7 @@ pub(crate) const fn settings_button_id(harness: LaunchHarness) -> &'static str {
 }
 
 /// The agent's own words for a mode without checks, as its status line shows them, for an agent type the supervisor
-/// reads a permission footer for (SPEC.md, "Session list": Claude, Grok, Muse and Cursor); `None` for the others,
+/// reads a permission footer for (R-X3YRS: Claude, Grok, Muse and Cursor); `None` for the others,
 /// whose `screen_yolo` evidence the row ignores, so an inconsistent or older peer's flag cannot escalate a shield the
 /// supervisor never read. The words are the vendors', quoted in the shield's description; they are not matched here.
 ///
@@ -253,8 +253,8 @@ mod tests {
         value.parse().unwrap()
     }
 
-    /// SPEC.md, "Session list": agent marks use identity colors where their owners' terms allow, and "Codex, Goose and
-    /// the ordinary Terminal mark stay grey"; `docs/harness-marks.md`'s Colors table gives each hue. A swapped arm or
+    /// R-KZ1EX: agent marks use identity colors where their owners' terms allow, and "Codex, Goose and
+    /// Terminal stay grey"; `docs/harness-marks.md`'s Colors table gives each hue. A swapped arm or
     /// table entry (Claude's terracotta on Muse's mark, say) gives one agent another's color, which reads as the wrong
     /// agent. Specified, in both appearances: each colored mark inks with exactly its hue from that table, and Codex,
     /// Goose and Terminal have no color of their own (`None`), so each surface draws them in its own foreground.
@@ -294,7 +294,7 @@ mod tests {
         }
     }
 
-    /// SPEC.md names the observed mode in the agent's own words, and these are the words of each vendor's status line
+    /// R-X3YRS names the observed mode as seen on screen, and these are the words of each vendor's status line
     /// that the supervisor's reader recognizes; a typo would put a mode no agent shows into the shield's description.
     /// Specified: Claude's, Grok's, Muse's and Cursor's words, and none for the agents the supervisor reads no
     /// permission footer for.

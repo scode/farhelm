@@ -1,5 +1,5 @@
 //! The Mac app bundle's side-by-side version layout, as the supervisor sees
-//! it (SPEC_impl.md, "Side-by-side versions inside Farhelm.app").
+//! it (`SHARED/mac-bundle-layout.md`).
 //!
 //! An update on the Mac writes a new `Contents/Versions/<v>/farhelm` beside
 //! the old ones instead of replacing the program a running Farhelm starts.
@@ -23,8 +23,7 @@ use std::path::{Path, PathBuf};
 ///
 /// The forwarder finds it as `$(dirname "$FARHELM_SUPERVISOR_SOCK")/` plus
 /// this name, so renaming it, or moving it away from the socket, breaks
-/// every session already running (see SPEC_impl.md, "What running sessions
-/// hold across versions").
+/// every session already running (see R-271E8).
 pub const RUNNING_RECORD: &str = "running-version";
 
 /// Where a supervisor running from the versioned layout sits in it.

@@ -46,9 +46,9 @@ fn left(cx: &mut gpui::VisualTestContext, id: &str) -> f32 {
 
 // ---- The header ----------------------------------------------------------------------------------------------------
 
-/// SPEC.md, "Sandbox sessions": "The session toolbar offers Suspend immediately left of Stop", and "While suspended,
-/// Resume is the filled primary control with a play glyph; Stop, Restart and Replace are disabled, while Clone and
-/// Delete remain available"; a pending Resume refuses the session's competing actions (the old e2e "an owned session's
+/// R-WK9P2, R-HE14H: "A sandbox session's toolbar offers Suspend immediately left of Stop", and "While suspended,
+/// Resume is the filled primary control with a play glyph; Stop, Restart and Replace are disabled; Clone and Delete
+/// stay available"; a pending Resume refuses the session's competing actions (the old e2e "an owned session's
 /// pending Resume survives switching and excludes its competing actions"). Specified: for a connected sandbox session,
 /// Suspend is drawn just left of Stop with the provider's help, and Stop's help is "The sandbox keeps running and
 /// billing until you suspend or delete it."; once suspended the control reads Resume with the help "Resume this
@@ -269,7 +269,7 @@ fn the_suspended_replacement_caret_offers_the_launcher(cx: &mut TestAppContext) 
     );
 }
 
-/// SPEC.md, "Sandbox sessions": a session whose environment is being deleted has its actions unavailable, Delete and
+/// R-4S0RT: a session whose environment is being deleted has its actions unavailable, Delete and
 /// Clone included, and the old header's disabled Stop, Clone and Delete said why in their tooltips, while its details
 /// bar showed the host's phase in the age's place. The Delete shortcut is the header's Delete, so it must refuse too, or
 /// it would send the helm a Delete it can only refuse. Specified: with idle a open on a container whose deletion failed,
@@ -355,7 +355,7 @@ fn a_cached_session_card_explains_deletion_in_progress(cx: &mut TestAppContext) 
     );
 }
 
-/// SPEC.md: "The unavailable card says **Session suspended**, explains preserved processes and snapshot-storage
+/// R-N6RSX: "The unavailable card says **Session suspended**, explains preserved processes and snapshot-storage
 /// billing, and offers Resume", and a failed resume shows on the card. Specified: with stale a open on a suspended
 /// sandbox, the card's heading reads "Session suspended", its explanation the provider's, its diagnostics start
 /// "Suspended outside Farhelm, noticed at"; its Resume sends `POST /api/hosts/2/resume`; the helm's 409 shows on the
@@ -404,7 +404,7 @@ fn the_suspended_card_says_so_and_resumes(cx: &mut TestAppContext) {
 /// suspended" and offers a Resume of host 2 with no provider; a stopped container reads "Session unavailable —
 /// environment stopped" and offers its own Resume; one that is starting again reads "Session unavailable — starting
 /// environment" with "Starting the container again; sessions that were running come back ended, or interrupted if its
-/// host restarted, with Restart where a conversation was captured." (SPEC.md's two cases, not the old card's "return as
+/// host restarted, with Restart where a conversation was captured." (R-XNR62's two cases, not the old card's "return as
 /// interrupted") and offers none; a suspended sandbox's Tensorlake failure leads its diagnostics.
 #[test]
 fn the_cards_words_and_resume_follow_the_host() {

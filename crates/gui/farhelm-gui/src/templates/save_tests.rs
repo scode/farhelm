@@ -2,7 +2,7 @@
 //! the panel in the real launcher over the helm client's fake (its footer button, Enter and Escape, the refusals, a
 //! refused save, and a saved template opening in the Templates editor).
 //!
-//! The oracle is SPEC.md, "Launch templates" (the Save as template sentences), the old app's `list/save_template.rs`
+//! The oracle is `CONTRACT/templates.md` (the Save as template rules), the old app's `list/save_template.rs`
 //! tests and the Save as template cases of `e2e/tests/templates.spec.ts` at reference commit `24bc0580`.
 
 use farhelm_helm_client::Method;
@@ -182,10 +182,11 @@ fn one(helm: &mut FakeHelm) -> (u64, Method, String, serde_json::Value) {
 
 // ---- What is offered and checked ----------------------------------------------------------------------------------
 
-/// SPEC.md: agent type, model and effort are checked whenever set, while "Remembered defaults ... are offered unchecked"
-/// and the host, folder and name only after the user's own choice. A passive value that started checked would quietly
-/// become a template edit. Specified: New with Codex, a model and an effort chosen offers its passive permission, its
-/// prefilled host and folder and the empty wrapper prefix unchecked, and checks only agent type, model and effort.
+/// R-VB8K5: agent type, model and effort are checked whenever set, while "Remembered defaults ... are offered
+/// unchecked" and the host, folder and name only after the user's own choice. A passive value that started checked
+/// would quietly become a template edit. Specified: New with Codex, a model and an effort chosen offers its passive
+/// permission, its prefilled host and folder and the empty wrapper prefix unchecked, and checks only agent type, model
+/// and effort.
 #[test]
 fn new_checks_its_choices_and_offers_passive_values_unchecked() {
     let mut draft = codex_draft();
@@ -208,7 +209,7 @@ fn new_checks_its_choices_and_offers_passive_values_unchecked() {
     assert_eq!(choice_text(Field::Wrapper, fields).as_deref(), Some("None"));
 }
 
-/// SPEC.md: permissions and a wrapper prefix are checked "only after an explicit choice; host only after a hand pick; a
+/// R-VB8K5: permissions and a wrapper prefix are checked "only after an explicit choice; host only after a hand pick; a
 /// folder only after typing or picking it; session name after typing it". These read the draft's own marks, set by its
 /// hand-edit methods. Specified: after each of those edits every one of them is checked; a typed name is a base name;
 /// a hand-cleared wrapper prefix is saved as a reset.
@@ -236,7 +237,7 @@ fn hand_edits_check_permissions_wrapper_host_folder_and_name() {
     assert_eq!(saved.name_kind, None, "a typed name is a base name");
 }
 
-/// SPEC_impl.md: "a passive remembered value does not become a template edit". A remembered wrapper prefix loads on an
+/// R-VB8K5: "a passive remembered value must not become a template edit". A remembered wrapper prefix loads on an
 /// agent switch and must stay unchecked until edited. Specified: picking Codex with a remembered prefix offers it, shown
 /// as its words, unchecked; editing it checks it.
 #[test]
@@ -258,9 +259,9 @@ fn a_remembered_wrapper_prefix_is_offered_unchecked_until_edited() {
     );
 }
 
-/// SPEC.md: Clone's launch choices are checked, while "Clone's inherited host and folder are offered unchecked". The old
-/// launcher counted a restored launch as the user's own choices and Clone's placement as inherited. Specified: a Clone
-/// checks agent type, model, effort, permissions and wrapper prefix, and offers host, folder and name unchecked.
+/// R-VB8K5: Clone's launch choices are checked, while "Clone's inherited host and folder are offered unchecked". The
+/// old launcher counted a restored launch as the user's own choices and Clone's placement as inherited. Specified: a
+/// Clone checks agent type, model, effort, permissions and wrapper prefix, and offers host, folder and name unchecked.
 #[test]
 fn clone_checks_its_launch_choices_and_offers_its_placement_unchecked() {
     let candidate = Candidate::from_draft(&clone_draft(), &hosts());
@@ -283,7 +284,7 @@ fn clone_checks_its_launch_choices_and_offers_its_placement_unchecked() {
     assert_eq!(fields.name.as_deref(), Some("source"));
 }
 
-/// SPEC.md: a nonempty initial prompt is checked, "shown by its escaped first line with an ellipsis when more lines
+/// R-VB8K5: a nonempty initial prompt is checked, "shown by its escaped first line with an ellipsis when more lines
 /// follow", and only the active tab's values are offered. Specified: the prompt is checked and shows its first line and
 /// an ellipsis, while the full text is saved; for an agent that cannot take a prompt, or on the Command tab, it is not
 /// offered.
@@ -310,7 +311,7 @@ fn the_initial_prompt_is_checked_by_its_first_line_where_it_can_be_sent() {
     assert_eq!(Candidate::from_draft(&draft, &hosts()).fields.prompt, None);
 }
 
-/// SPEC.md: "Command, YOLO and opted-in resume are checked when set", and the saved template "always" has the active
+/// R-VB8K5: "Command, YOLO and opted-in resume are checked when set", and the saved template "always" has the active
 /// launch kind. The Command tab must not save the dormant Agent tab's choices. Specified: on the Command tab with an agent
 /// type chosen on the Agent tab and Resume off, Command, YOLO and the declared agent are checked and nothing of the agent
 /// tab is offered; saving only the command keeps the command kind; switching Resume on offers it checked.
@@ -341,7 +342,7 @@ fn the_command_tab_offers_only_its_own_fields() {
     );
 }
 
-/// SPEC.md: "A GitHub repository is always checked", and a managed checkout's set-aside folder is not where the session
+/// R-VB8K5: "A GitHub repository is always checked", and a managed checkout's set-aside folder is not where the session
 /// would run, so offering it would save a destination the user never chose. Specified: with a folder typed and then a
 /// repository chosen, the destination offered is the repository, shown as `gh:owner/repo`, checked without any hand mark,
 /// and saved in the template format as `{"github": "owner/repo"}`; with only typed repository text, no destination is
@@ -371,10 +372,10 @@ fn a_chosen_repository_is_offered_checked_and_the_folder_is_not() {
     assert_eq!(saved["destination"], json!({"github": "example/project"}));
 }
 
-/// A Clone into a managed checkout ignores the copied title it has not been told to keep (SPEC.md, "Managed checkouts":
-/// "Clone into a different repository ... ignore an untouched copied title: the session is unnamed"), so Save as
-/// template must not offer that title as the session name. Specified: a Clone with a repository chosen offers no name;
-/// once a name is typed, that name is offered, checked.
+/// A Clone into a managed checkout ignores the copied title it has not been told to keep (R-42FHY: "Clone into a
+/// different repository, or of a source with no repository, ignores an untouched copied title"), so Save as template
+/// must not offer that title as the session name. Specified: a Clone with a repository chosen offers no name; once a
+/// name is typed, that name is offered, checked.
 #[test]
 fn a_clone_into_a_checkout_offers_no_copied_title() {
     let mut draft = clone_draft();
@@ -394,9 +395,10 @@ fn a_clone_into_a_checkout_offers_no_copied_title() {
     assert!(candidate.checked.contains(&Field::Name));
 }
 
-/// SPEC.md: the session-name row defaults "to base for a typed name and retain[s] a template-supplied kind", and "A host
-/// without a usable recorded install identity is omitted". Specified: a name a template set as Fixed is checked and
-/// offered as Fixed, and unchecking the name drops its kind; a host with no recorded identity is not offered.
+/// R-XHRZ4, R-0ZDVS: the session-name row defaults "to base for a typed name and retain[s] a template-supplied kind",
+/// and "A host without a usable recorded install identity is omitted". Specified: a name a template set as Fixed is
+/// checked and offered as Fixed, and unchecking the name drops its kind; a host with no recorded identity is not
+/// offered.
 #[test]
 fn a_template_name_keeps_its_kind_and_an_unidentified_host_is_omitted() {
     let mut draft = new_draft();
@@ -417,9 +419,8 @@ fn a_template_name_keeps_its_kind_and_an_unidentified_host_is_omitted() {
 
 // ---- The panel in the launcher -------------------------------------------------------------------------------------
 
-/// SPEC.md: "Cancel comes first in the action row, then Reset choices where offered, Save as template where offered, and
-/// the main action last", and "Replace with does not offer this action". Specified: New's footer has the four in that
-/// order.
+/// R-A646P, R-MRGZF: "Cancel comes first, then quiet Reset choices and Save as template where offered. The main action
+/// comes last", and Replace with does not offer Save as template. Specified: New's footer has the four in that order.
 #[gpui::test]
 fn the_footer_offers_save_as_template_before_the_main_action(cx: &mut TestAppContext) {
     let (_helm, cx) = launcher_on(cx, codex_draft(), &[]);
@@ -447,11 +448,11 @@ fn the_footer_offers_save_as_template_before_the_main_action(cx: &mut TestAppCon
     );
 }
 
-/// SPEC.md: "Enter in the name field saves without launching", the saved template "contains exactly the checked fields
-/// and always the active launch kind", and "Successful saving closes the launcher and opens the new template in the
-/// Templates editor". Specified: the panel opens with focus in its name field and holds Launch; typing a name and Enter
-/// sends one PUT of the checked fields and no create; once the helm stores it, the launcher is gone and Templates shows
-/// the new template in its editor.
+/// R-THAAP, R-0ZDVS: "Enter in the name field saves without launching", the saved template "contains exactly the
+/// checked fields plus always the active launch kind", and "Successful saving closes the launcher and opens the new
+/// template in the Templates editor". Specified: the panel opens with focus in its name field and holds Launch; typing
+/// a name and Enter sends one PUT of the checked fields and no create; once the helm stores it, the launcher is gone
+/// and Templates shows the new template in its editor.
 #[gpui::test]
 fn enter_saves_the_checked_fields_and_opens_the_new_template(cx: &mut TestAppContext) {
     let (mut helm, cx) = launcher_on(cx, codex_draft(), &[]);
@@ -496,8 +497,9 @@ fn enter_saves_the_checked_fields_and_opens_the_new_template(cx: &mut TestAppCon
     assert_eq!(editor_name.as_deref(), Some("my-codex"));
 }
 
-/// SPEC.md: "A taken template name is refused without overwriting", and Save as template always applies the new-name
-/// rule. Specified: a name with whitespace and then a taken name are each refused in the panel with nothing sent.
+/// R-THAAP: "Save as template refuses a taken name without overwriting", and it always applies the new-name
+/// rule (R-Y9CTY). Specified: a name with whitespace and then a taken name are each refused in the panel with nothing
+/// sent.
 #[gpui::test]
 fn a_spaced_or_taken_name_is_refused_without_a_write(cx: &mut TestAppContext) {
     let taken = template("taken", TemplateFields::default());
@@ -518,7 +520,7 @@ fn a_spaced_or_taken_name_is_refused_without_a_write(cx: &mut TestAppContext) {
     assert!(helm.commands().is_empty());
 }
 
-/// SPEC.md: "errors preserve the launcher draft", and a failed save is reported and never retried ("One GUI at a time").
+/// R-THAAP: "errors preserve the launcher draft", and a failed save is reported and never retried (R-ZAXXN, R-9VCZC).
 /// While the save is out the launcher holds still, so its refusal has somewhere to be said. Specified: while the PUT is
 /// in flight Cancel, the header Close and Escape do nothing; the helm's refusal shows in the panel, the launcher stays
 /// with Codex still chosen, and nothing more is sent.
@@ -545,8 +547,8 @@ fn a_refused_save_is_reported_and_keeps_the_launcher(cx: &mut TestAppContext) {
     assert!(helm.commands().is_empty(), "nothing was retried");
 }
 
-/// SPEC.md: "Escape returns to the launcher", and the old panel took the launcher's Escape first. Specified: Escape with
-/// the panel open closes only the panel, the launcher and its Codex choice stay, and the next Escape closes the
+/// R-THAAP: "Escape returns to the launcher", and the old panel took the launcher's Escape first. Specified: Escape
+/// with the panel open closes only the panel, the launcher and its Codex choice stay, and the next Escape closes the
 /// launcher.
 #[gpui::test]
 fn escape_closes_the_panel_and_keeps_the_launcher(cx: &mut TestAppContext) {
@@ -683,7 +685,7 @@ fn escape_from_outside_the_panel_returns_focus_to_the_pinned_command_field(
     assert!(!drawn(cx, "launcher"));
 }
 
-/// SPEC.md, "Who may move focus": a result that arrives after the user moved focus moves none. A save's refusal is such
+/// R-V4P1S: a result that arrives after the user moved focus moves none. A save's refusal is such
 /// a result, so it must leave focus where the user is: in the panel's name field if they stayed, in the launcher's
 /// search box if they went there while the save was out (the old spec's "save as template refusal respects … focus").
 /// Specified: a save refused with focus left in the name field keeps it there; a second save, with the search box
@@ -726,8 +728,8 @@ fn a_refused_save_leaves_focus_where_the_user_put_it(cx: &mut TestAppContext) {
     assert!(drawn(cx, "save-template-panel"), "the panel stays");
 }
 
-/// SPEC.md keeps agent approval cards usable over a dialog, so an approval card is the one place outside the launcher
-/// that can take focus while Save as template's save is out, and "Who may move focus" says the save's refusal must
+/// R-1Q5TH keeps agent approval cards usable over a dialog, so an approval card is the one place outside the launcher
+/// that can take focus while Save as template's save is out, and R-V4P1S says the save's refusal must
 /// leave it there; pulling focus back into the panel would put the user's next key on the launcher instead of the
 /// card (the old spec's approval case of "save as template refusal respects … focus"). Specified: with the launcher
 /// open on a Codex draft and a stop request waiting, the save of `my-codex` is out; a click on the card's Deny sends
@@ -814,7 +816,7 @@ fn save_as_template_works_while_the_checkout_preview_is_refused(cx: &mut TestApp
 
 /// After Launch refuses a wrapper prefix that does not parse, Save as template gives its own reason on a plain line
 /// and opens no panel. Both refusals appear in the footer, where a lingering "Not launched." would describe the
-/// wrong action (SPEC.md, "Creation" and launch-refusal.spec.ts, line 306 at the reference commit).
+/// wrong action (R-169ME and launch-refusal.spec.ts, line 306 at the reference commit).
 #[gpui::test]
 fn a_wrapper_that_does_not_parse_refuses_on_a_plain_line(cx: &mut TestAppContext) {
     let mut draft = codex_draft();
@@ -871,7 +873,7 @@ fn a_dormant_invalid_wrapper_does_not_block_saving_a_command_template(cx: &mut T
     );
 }
 
-/// SPEC.md: "Replace with does not offer this action". Specified: Replace with's footer has no Save as template.
+/// R-MRGZF: Replace with does not offer Save as template. Specified: Replace with's footer has no Save as template.
 #[gpui::test]
 fn replace_with_offers_no_save_as_template(cx: &mut TestAppContext) {
     let row: SessionRow = serde_json::from_value(test_support::session_entry("s1").value).unwrap();
@@ -898,7 +900,7 @@ fn an_environments_host_offers_no_save_as_template(cx: &mut TestAppContext) {
     assert!(!drawn(window, "launcher-save-template"));
 }
 
-/// SPEC.md, "Sandbox sessions", keeps Save as template from an environment launch deferred, and the old footer hid the
+/// R-KCWCF keeps Save as template from an environment launch deferred, and the old footer hid the
 /// action while a recipe was chosen; offered, it would say the host cannot be identified and save no placement.
 /// Specified: a launcher on host1 whose draft is in a new container of `web` there has no Save as template.
 #[gpui::test]
@@ -913,9 +915,9 @@ fn a_launch_into_a_new_environment_offers_no_save_as_template(cx: &mut TestAppCo
     assert!(!drawn(window, "launcher-save-template"));
 }
 
-/// The panel's own controls decide what is saved: SPEC.md, "The saved template contains exactly the checked fields",
-/// and the session-name row "offers base or fixed name". Specified: with Codex and a typed name, unchecking Agent type
-/// and choosing Fixed name saves the launch kind and the name as fixed, without the agent type.
+/// The panel's own controls decide what is saved: R-0ZDVS, "A saved template contains exactly the checked fields",
+/// and the session-name row "offers base or fixed name" (R-XHRZ4). Specified: with Codex and a typed name, unchecking
+/// Agent type and choosing Fixed name saves the launch kind and the name as fixed, without the agent type.
 #[gpui::test]
 fn unchecking_a_field_and_choosing_fixed_change_what_is_saved(cx: &mut TestAppContext) {
     let mut draft = codex_draft();
@@ -957,10 +959,10 @@ fn opening_the_panel_brings_its_name_field_into_view(cx: &mut TestAppContext) {
     assert!(painted(cx).contains("typed"), "focus is in the name field");
 }
 
-/// SPEC.md, "Who may move focus": "Once the user has moved on, the result moves no focus, opens no dialog", closing its
-/// own subject being the one thing a completion still does. The old launcher opened Templates whatever the user did
-/// meanwhile; here a press while the save is out keeps Templates closed. Specified: after a click during the save, its
-/// success closes the launcher and opens no dialog.
+/// R-V4P1S: "Once the user has moved on, a later result moves no focus, opens no dialog", closing its own subject
+/// being the one thing a completion still does. The old launcher opened Templates whatever the user did meanwhile;
+/// here a press while the save is out keeps Templates closed. Specified: after a click during the save, its success
+/// closes the launcher and opens no dialog.
 #[gpui::test]
 fn a_save_the_user_moved_on_from_opens_no_dialog(cx: &mut TestAppContext) {
     let (mut helm, cx) = launcher_on(cx, codex_draft(), &[]);
@@ -1019,8 +1021,8 @@ fn checkout_base_draft() -> LaunchDraft {
     draft
 }
 
-/// SPEC.md: "A template base is saved as its original text, never the numbered name displayed by the launcher" (the
-/// old github-checkouts "save as template keeps the unnumbered base"). Saving `review-2` would make every later session
+/// R-XHRZ4: "a base is saved as its original text, never the numbered name" the launcher displays (the old
+/// github-checkouts "save as template keeps the unnumbered base"). Saving `review-2` would make every later session
 /// from the template start one number further on. Specified: with the helm having answered `review` as taken, so the
 /// Name field shows `review-2`, Save as template offers the name checked, its row showing `review`, and with the
 /// panel's default kind saves `review` as a base name (no `name_kind`), with the repository.

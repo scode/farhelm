@@ -387,7 +387,7 @@ pub(crate) enum SpawnLaunch {
 ///
 /// Every spawn is relayed to the owning helm as an agent `create` placed
 /// on this session's own host, because the helm asks the user before it
-/// creates anything (SPEC.md, Agent-spawned sessions). With launch flags the
+/// creates anything (R-PHYNF). With launch flags the
 /// helm resolves the launch; with `--inherit-agent` this host's supervisor
 /// fills in the session's own stored launch on the way up. With no helm
 /// connected, either is the relay's own "no helm is connected" refusal.
@@ -442,7 +442,7 @@ pub(crate) async fn spawn_session(env: &SessionEnv, args: SpawnArgs) -> anyhow::
 /// A spawn's working directory as it crosses the wire.
 ///
 /// `~`-prefixed paths are forwarded verbatim: the SUPERVISOR owns that
-/// contract (SPEC.md — `~` expands against its own home, `~user` is its
+/// contract (R-A9P49 — `~` expands against its own home, `~user` is its
 /// refusal to give), and a spawn always targets the same host it runs on,
 /// so nothing is gained by resolving locally. Absolutizing them here would
 /// instead manufacture `<cwd>/~...` — a path that at best fails as
@@ -544,7 +544,7 @@ pub(crate) async fn relay_request(
     tokio::pin!(exchange);
     // An acting verb can sit for minutes while the helm waits for the user's
     // approval, and an agent watching a silent command cannot tell that from
-    // a hang. Said once, locally, after a short quiet spell (SPEC.md); nothing
+    // a hang. Said once, locally, after a short quiet spell (R-M5C5G); nothing
     // travels the relay for it, and a host that is not asked about answers
     // before it fires.
     let reply = if may_wait {
@@ -609,7 +609,7 @@ pub(crate) async fn relay_request(
             }
             // The TEXT is rendered verbatim whoever wrote it — the
             // supervisor's relay, or the helm's own listing — because
-            // SPEC.md's actionable-error rule applies to both hops and
+            // R-0GZCQ's actionable-error rule applies to both hops and
             // neither side's prose improves by being paraphrased here. The
             // BYTES are not, though: with the lifecycle verbs landed, this
             // is the first `AgentOutcome::Err` that can carry a TARGET

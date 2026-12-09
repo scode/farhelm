@@ -1170,10 +1170,10 @@ async fn test_lists_sandboxes_with_the_saved_key() {
 //
 // The GUI's channel runs one command at a time and resets the window when one
 // stays unanswered for 30 seconds, so every Tensorlake settings route that
-// waits on Tensorlake answers within `HOST_REPLY_BOUND` (SPEC_impl.md, "The UI
-// channel"). These tests park the control-file fake's operations to stand in
-// for a Tensorlake that does not answer, pause the clock, and measure the
-// reply on the clock the bound runs on.
+// waits on Tensorlake answers within `HOST_REPLY_BOUND` (R-FECK4). These
+// tests park the control-file fake's operations to stand in for a Tensorlake
+// that does not answer, pause the clock, and measure the reply on the clock
+// the bound runs on.
 
 use crate::sessions::HOST_REPLY_BOUND;
 use farhelm_proto::tensorlake::{OrphanCleanup, OrphanDiscovery, OrphanSandboxList};

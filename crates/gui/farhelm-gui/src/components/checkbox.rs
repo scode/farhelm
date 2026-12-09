@@ -12,15 +12,15 @@
 //!   goes on to whatever holds the control (a dialog's Enter). A held Space does not toggle again. An owner can give
 //!   it the dialog's main action instead ([`Checkbox::on_enter`]): Enter then runs that action with the box as shown,
 //!   unchanged, under the choice controls' shared Enter rule ([`super::enter_choice`]). That is what the old
-//!   launcher's Resume checkbox did (its `enter_choice` applied nothing, then launched), and SPEC.md's launcher says
+//!   launcher's Resume checkbox did (its `enter_choice` applied nothing, then launched), and R-YPHS5 says
 //!   so: "Enter on the ... Resume checkbox launches with the values shown, without changing them".
 //! - **The label is part of the control.** The old markup wrapped the input in its `<label>`, so a click on the words
 //!   toggles too, and the words are drawn beside the box (after the box for a checkbox, before the switch for a
 //!   switch, as the old Settings rows put them, and after a [`Checkbox::inline`] switch, as the old Hosts heading
 //!   put its Details control).
 //! - **Focus follows the platform's control rule** ([`crate::focus::OnPress::Control`]): on macOS with Keyboard
-//!   navigation off, Tab skips it and a click does not focus it, as WebKit treated a checkbox (SPEC.md, "Keyboard
-//!   focus"); on Linux Tab reaches it.
+//!   navigation off, Tab skips it and a click does not focus it, as WebKit treated a checkbox (R-HHRNV); on Linux Tab
+//!   reaches it.
 //! - **A disabled one ignores everything** and is drawn at half opacity, as `.control-switch:disabled` was.
 //!
 //! It owns no state: its owner says whether it is checked and hears each toggle as the new value, so a refused save

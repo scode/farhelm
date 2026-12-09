@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Inspect clean guest fixtures without model-written path or service probes.
 
-These are the shipped install/state defaults documented in SPEC_impl.md.
+These are the shipped install/state defaults documented in the module spec tree.
 Absolute XDG overrides follow the supervisor and unit-directory rules; relative
 overrides are ignored. The helper reads filesystem metadata, executable names
 and service listings only. It never opens product databases, credentials or

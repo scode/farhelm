@@ -2,8 +2,8 @@
 //! SSH host or Tensorlake sandbox from Add host and for a registered host whose setup failed, from its row's menu
 //! ([`rerun`]).
 //!
-//! SPEC.md, "Topology" (remote provisioning: "the panel shows a concrete installation plan ... and proceeds only on
-//! confirmation"). Ported from the old app's `provisioning.rs` (`SetupPlanConfirmation`, `PlanStepList`) and the add
+//! R-KTTYS (remote provisioning: the helm states exactly what it will do before touching the host "and proceeds only
+//! on confirmation"). Ported from the old app's `provisioning.rs` (`SetupPlanConfirmation`, `PlanStepList`) and the add
 //! form's confirm and submit path in `hosts.rs` (`AddHostForm`'s `confirm`, `on_add_submit`), with the look of the
 //! `.provisioning-plan*` rules in `app.css`, all at reference commit `24bc0580`. Here's the TLDR of its rules:
 //!
@@ -11,9 +11,8 @@
 //!   picks). A manual Add closes and submits at once when the pressed frame and the preference at settlement
 //!   ([`asks_first`]) both allow setup without asking. An agent's Add always requires confirmation. If confirmation is
 //!   required and the user has not moved on since Add, the confirmation replaces Add host as in the old dialog. If
-//!   they have moved on, nothing opens (SPEC.md,
-//!   "Keyboard focus": a result after the user moved on opens no dialog), and Add host, still open, says that Farhelm
-//!   is not running there and that Add shows what setting it up changes ([`MOVED_ON`]).
+//!   they have moved on, nothing opens (R-V4P1S: a result after the user moved on opens no dialog), and Add host,
+//!   still open, says that Farhelm is not running there and that Add shows what setting it up changes ([`MOVED_ON`]).
 //! - **The confirmation** is a question of the prompt ([`confirm`]), frozen on the [`Offer`] the probe returned:
 //!   "Set up host · <destination>", the helm's numbered plan as its body (each step's name, path chips and explanation
 //!   as host text, built once from the frozen steps), Copy plan, which copies the helm's own plan text, and the footer
@@ -111,7 +110,7 @@ pub(crate) const RERUN_MOVED_ON: &str =
     "Farhelm is not running on this host. Choose Re-run again to see what setting it up changes.";
 
 /// The footer note of the host confirmations with a permanent answer (this one and the removal confirmation), the old
-/// dialogs' words. SPEC.md ("Session list", on Settings' Hosts section): "each host dialog's permanent answer points to
+/// dialogs' words. R-Y3802 (on Settings' Hosts section): "each host dialog's permanent answer points to
 /// the gear as the place to undo it".
 pub(super) const UNDO_NOTE: &str =
     "Undo \"don't ask again\" with the gear at the foot of the navigation rail";
@@ -340,7 +339,7 @@ pub(crate) fn confirm(offer: Offer, window: &mut Window, cx: &mut App) {
         .tile(move |_, cx| host_mark(icon, color, px(24.), theme::palette(cx)))
         .note(UNDO_NOTE)
         .width(px(WIDTH))
-        // SPEC.md, "Opening and closing": the dialogs that share the host and Settings installer keep focus on the
+        // R-K8WN2: the dialogs that share the host and Settings installer keep focus on the
         // control in use when their empty space is clicked.
         .keeps_focus_on_empty_click();
     let asked = prompt::ask(
@@ -930,7 +929,7 @@ fn stop_asking(cx: &mut App) {
 /// opens again or the next one of its kind starts. The panel redraws when it changes ([`observe_panel_lines`]).
 ///
 /// The copied words carry the entity id of the operation store they came from, and show only while that is the current
-/// store: a reset drops everything that came from the helm (SPEC_impl.md, "One failure path: the reset"), and a new
+/// store: a reset drops everything that came from the helm (R-XC6EG), and a new
 /// store has a new id.
 #[derive(Default)]
 struct PanelLines {

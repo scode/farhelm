@@ -1,8 +1,8 @@
 //! The session list draws the helm's sessions as global pins, named groups and an ungrouped tail. The open session
 //! stays selected even when its group is collapsed.
 //!
-//! SPEC.md, "Session list". The store supplies the ordered sessions and the group roster. The sidebar partitions them
-//! before applying the pointer's order hold ([`groups`], [`pins`], [`hold`]). Collapse comes after the hold, so an
+//! `CONTRACT/session-list.md`. The store supplies the ordered sessions and the group roster. The sidebar partitions
+//! them before applying the pointer's order hold ([`groups`], [`pins`], [`hold`]). Collapse comes after the hold, so an
 //! expand reveals the same held slots. Above the rows, a
 //! heading band carries the order's title, which opens the menu that changes the order ([`order`]), the count
 //! ("Sessions: N" to assistive technology and on hover, as the old count said) and, at its right, the Trash button (a
@@ -16,7 +16,7 @@
 //! or none while the window is inert), the selection changes, the current UI session's store applies a pushed change,
 //! its operation store starts or settles a request, or the helm answers the list's query (whose naming of the open
 //! session is evidence the selection rules read, [`filters::Choice::serves_named`]). GPUI draws nothing for a window
-//! that is hidden, minimized or behind other windows, and SPEC.md, "Status", wants a session open in a window behind
+//! that is hidden, minimized or behind other windows, and R-G6GBH wants a session open in a window behind
 //! other apps recorded as seen the same way as one in a focused window; work driven by frames would wait until the
 //! window showed again. Each settle recomputes from the state as it is then. A settle that changes the selection
 //! notifies the selection's observers, the list among them, and that second settle finds nothing to do.
@@ -37,7 +37,7 @@
 //! first sidebar change. Rows differ in height (an ended row's status line wraps, a refusal adds a line), so this is
 //! `list` with a [`ListState`], not `uniform_list`, which measures only its first row.
 //!
-//! NOTE: SPEC.md says the list is "served and rendered WHOLE". That rules out paging, cursors and incremental
+//! NOTE: R-H5R6G and R-SH1ET say the list is served and held whole. That rules out paging, cursors and incremental
 //! listing: the helm still serves the whole capped fleet, the store holds all of it, and every row is in the list,
 //! reachable by scrolling. Drawing only the rows in view is not a partial list, so it is no breach. What it does change:
 //! the accessibility tree and the test bridge see only the rows drawn, so a test reading rows from a frame scrolls them
@@ -57,7 +57,7 @@
 //!   control's handle kept in its element state ends with the row's last frame, and focus with it).
 //! - **Tab walks the whole list.** GPUI's Tab order holds only what was painted, so when the keyboard moves focus into
 //!   a row the list scrolls its neighbors into view ([`SessionList::reveal_focused`]); the next Tab or Shift+Tab then
-//!   finds the next row painted. SPEC.md, "Reaching everything by keyboard". Only the keyboard: a click that focuses a
+//!   finds the next row painted (R-W4PPP). Only the keyboard: a click that focuses a
 //!   row's control must not scroll the list under the pointer, or the release lands elsewhere and the click is lost.
 //!   A Space or Enter on a row scrolled out of view (its menu button still focused after a wheel scroll) scrolls the
 //!   row back before it acts; a Tab from there leaves the list (the parity file records it).
@@ -126,7 +126,7 @@
 //! hides it.
 //!
 //! The Templates button opens the Templates dialog ([`crate::templates::open`]), which returns focus to what held it
-//! when it opened, as SPEC.md's "Opening and closing" asks. New, after it, opens the launcher through its entry point
+//! when it opened, as R-DK175 asks. New, after it, opens the launcher through its entry point
 //! ([`open_new`], which the quick switcher's "New session named X" row and the New shortcut share): the sidebar's one
 //! filled control, drawn disabled while New is unavailable (a launch pending, a host change in flight).
 //!
@@ -146,8 +146,8 @@
 //! A retired containerized session supports Delete only, so its row, its menu and its open view withdraw everything
 //! else, and the marked bar's Stop leaves it out ([`retired`]).
 //!
-//! The session pane makes New the focus target when the helm confirms the fleet is empty (SPEC.md, "Where focus
-//! rests"). A blank filtered or unread list alone does not establish that.
+//! The session pane makes New the focus target when the helm confirms the fleet is empty (R-R9CNH
+//! leaves which control is home there open). A blank filtered or unread list alone does not establish that.
 
 pub(crate) mod age;
 mod attention;
@@ -354,7 +354,7 @@ pub struct SessionList {
     row_focus: HashMap<String, FocusHandle>,
     /// The heading's Templates button's focus handle, owned here so it outlives a frame: the Templates dialog names it
     /// as where closing returns focus (on macOS a click leaves the button unfocused, so what held focus before the
-    /// click is not where SPEC.md returns it).
+    /// click is not where R-DK175 returns it).
     templates_focus: FocusHandle,
     /// The heading's New button's focus handle, kept across redraws for keyboard tabbing.
     new_focus: FocusHandle,
@@ -399,8 +399,8 @@ pub struct SessionList {
     /// frame would put the rows back at their top on every draw.
     attention_scroll: ScrollHandle,
     /// The Hosts panel, drawn in place of the list's column while Hosts is pressed. One for the window's life, so the
-    /// panel's Details choice survives closing and reopening it (SPEC.md: opening or closing Hosts keeps "the current
-    /// ... details choice").
+    /// panel's Details choice survives closing and reopening it (R-Q4HRN: opening or closing Hosts keeps the
+    /// details choice).
     hosts_panel: Entity<HostsPanel>,
     /// The move neighbors in each displayed pin band and among group headers. Menus read these from the same frame
     /// that draws the list so Move up and Move down name the neighbors the user sees.
@@ -460,8 +460,7 @@ struct Current {
     /// the queues with the operation store's waiting.
     bulk: bulk::Bulk,
     /// The Hosts attention list's dismissal and the layout it last drew ([`attention::Memory`]). Per UI session, so a
-    /// reset shows dismissed reminders again (SPEC.md: "a reset after a lost connection shows optional reminders
-    /// again").
+    /// reset shows dismissed reminders again (R-M8TK3: "restarts and resets bring reminders back").
     attention: attention::Memory,
 }
 
@@ -755,7 +754,7 @@ impl SessionList {
     }
 
     /// Scroll the row of a plain Replace's YOLO question that took focus wholly into view, once per frame while
-    /// [`replace_yolo::take_reveal`] names one, and ask for the next frame: SPEC.md has that question "scrolled into
+    /// [`replace_yolo::take_reveal`] names one, and ask for the next frame: R-1QBY8 has that question "scrolled into
     /// view", and its focus is lost if the row is not drawn in the next frame. Run before the rows are laid out, so the
     /// frame that runs it draws the row already. The first frame judges the row by its height without the question;
     /// the next measures it with the question and scrolls again if its foot is out of view.
@@ -1281,7 +1280,7 @@ fn draw_row(
 
 /// The list's heading band (`.session-heading`): the order's title ([`order`]), the count beside it when the list has
 /// one to show (none before the first listing, and none for a cut listing, whose warning has a line of its own), and
-/// the heading's actions at its right edge (`.session-heading-actions`), in SPEC.md's order: Trash (`owner.trash`, a
+/// the heading's actions at its right edge (`.session-heading-actions`), in R-Y1W84's order: Trash (`owner.trash`, a
 /// view of its own), Templates, then New, drawn disabled unless `new_available` ([`launcher::entry::new_available`],
 /// read by the caller). The band wraps, so in a narrow column the actions take a line of their own under the title.
 /// Templates and New track the focus handles `owner` keeps for them. While marks are shown,
@@ -1320,7 +1319,7 @@ fn heading(
         }
     });
     // The old `.btn-primary.new-session-button`: the Add glyph in the band's 24-pixel square, named "New session", and
-    // the one filled control in the sidebar (SPEC.md: "New remains the sidebar's one filled control"). Disabled rather
+    // the one filled control in the sidebar (R-E2SJQ: "New is the sidebar's one filled control"). Disabled rather
     // than busy, as the old button was, so it leaves the Tab order while New is unavailable; `open_new` refuses a press
     // that lands before the redraw all the same.
     let list = list.clone();
@@ -1384,10 +1383,10 @@ pub(crate) const NEW_ID: &str = "new-session-button";
 
 /// Open New in `window` through the launcher's entry point, named `name` for the quick switcher's "New session named X"
 /// row and unnamed for the heading's New and the New shortcut, and when it opens, show Sessions in place of the Hosts
-/// panel (SPEC.md: "All or a host avatar returns to Sessions, as does an accepted quick-switcher pick or New handoff; a
-/// refused handoff leaves the panel as it was"). `list` is the window's session list, held weakly as the switcher holds
-/// it. New refuses whenever the entry point does ([`launcher::entry::open_new`]: New unavailable, a dialog or menu open,
-/// no UI session), so a trigger inside a layer closes that layer first; nothing changes then.
+/// panel (R-84SW3: an accepted quick-switcher pick or launcher handoff returns to Sessions; a refused one does not).
+/// `list` is the window's session list, held weakly as the switcher holds it. New refuses whenever the entry point
+/// does ([`launcher::entry::open_new`]: New unavailable, a dialog or menu open, no UI session), so a trigger inside a
+/// layer closes that layer first; nothing changes then.
 pub(crate) fn open_new(
     list: &WeakEntity<SessionList>,
     name: Option<&str>,
@@ -1407,8 +1406,8 @@ pub(crate) fn open_new(
 /// from the page (the ⚡ chord, a number key, a sequence or the template list), once it has started a launch or opened
 /// New, and the open session's header Clone, Restart with… and Replace with… and its interrupted card's Replace with…,
 /// once the launcher has opened (`session_pane::header`, `session_pane::card`). The old app's quick launch went through
-/// the list's own New, which hid the panel, and its header and card revealed Sessions for those too (SPEC.md: "All or a
-/// host avatar returns to Sessions, as does an accepted quick-switcher pick or New handoff"), so a session launched from
+/// the list's own New, which hid the panel, and its header and card revealed Sessions for those too (R-84SW3: an
+/// accepted quick-switcher pick or launcher handoff returns to Sessions), so a session launched from
 /// the panel shows up where the user can see it. The list is the one the window's main view holds; a window without one
 /// (a golden's scene) has no panel, and nothing changes. Call it only once the hand-off was accepted, and never from
 /// inside an update of the main view or the session list: it reads the one and updates the other, which GPUI refuses

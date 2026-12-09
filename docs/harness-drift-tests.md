@@ -112,16 +112,16 @@ conversation's word. A harness with several commands runs them in order in one s
 conversation the previous Restart resumed. Claude covers `/clear`. It must report its first conversation as it starts,
 before the first prompt, and the new one on the command itself, before any prompt. Codex covers `/new` and `/clear`.
 After `/new` the old conversation must stay the Restart target in the seconds after the command. Codex 0.172.0 reports a
-`/clear` with the next prompt, already resumable, so the pending path SPEC.md describes is left to the supervisor's own
-tests. Muse covers `/clear` and `/new`, Grok `/new`, and Antigravity `/clear` (which its menu also offers as `/new`). Pi
-and OMP cover `/new`, `/resume` and `/fork`. The `/resume` runs after `/new`, with the session in its second
-conversation, and selects the first one by typing its code word into the agent's session picker. The capture must return
-to the first conversation before any prompt, and Restart must recall the first word. A fork starts with a copy of the
-parent's history, so the case waits for the agent's notice that the fork exists, seeds a new word in the fork, and the
-recall after Restart asks for the newest word, which only the fork knows. On Pi the case takes the latest message in the
-fork picker and empties the composer, which Pi refills with that message. A case spends one turn on the first seed, then
-a seed and a recall per command, except that `/resume` spends only its recall: three turns for Claude, Grok and
-Antigravity, five for Codex and Muse, six for Pi and OMP.
+`/clear` with the next prompt, already resumable, so the pending path R-PBPAY and R-EFH4B describe is left to the
+supervisor's own tests. Muse covers `/clear` and `/new`, Grok `/new`, and Antigravity `/clear` (which its menu also
+offers as `/new`). Pi and OMP cover `/new`, `/resume` and `/fork`. The `/resume` runs after `/new`, with the session in
+its second conversation, and selects the first one by typing its code word into the agent's session picker. The capture
+must return to the first conversation before any prompt, and Restart must recall the first word. A fork starts with a
+copy of the parent's history, so the case waits for the agent's notice that the fork exists, seeds a new word in the
+fork, and the recall after Restart asks for the newest word, which only the fork knows. On Pi the case takes the latest
+message in the fork picker and empties the composer, which Pi refills with that message. A case spends one turn on the
+first seed, then a seed and a recall per command, except that `/resume` spends only its recall: three turns for Claude,
+Grok and Antigravity, five for Codex and Muse, six for Pi and OMP.
 
 The `persistent_hooks` category covers the hook files Farhelm leaves in Grok's and Antigravity's own configuration,
 which every later run of that agent executes, inside Farhelm or not. Each case works on one private copy of the vendor's

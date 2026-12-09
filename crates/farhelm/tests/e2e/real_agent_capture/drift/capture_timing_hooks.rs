@@ -124,8 +124,8 @@ struct HarnessChecks {
     /// with the reporter still off and no hook report written.
     hooks_off_resume: bool,
     /// The agent reports its conversation as it starts but saves nothing until the first prompt, so the case presses
-    /// Restart at the idle composer, before any prompt, and requires the new agent to come up fresh (SPEC.md,
-    /// Restart). It spends no turn: the first turn then runs on the restarted agent.
+    /// Restart at the idle composer, before any prompt, and requires the new agent to come up fresh (R-KFY26). It
+    /// spends no turn: the first turn then runs on the restarted agent.
     restart_before_prompt: bool,
 }
 

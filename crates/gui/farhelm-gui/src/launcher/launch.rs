@@ -1,7 +1,7 @@
 //! Launching: what happens to a New, Clone, Replace with or Restart with from the press of Launch on a complete draft
 //! until its reply has been dealt with, and to a quick launch prepared out of sight before it is started or shown.
 //!
-//! SPEC.md, "Creation" (the paragraphs after the launcher layout) and "Keyboard focus", "Who may move focus". Ported
+//! `CONTRACT/launcher-flow.md` and `CONTRACT/keyboard-focus.md`. Ported
 //! from the old app's submit path in `list/create_form.rs` and the reply handling in `list/view.rs` at reference commit
 //! `24bc0580`, without its intent keys, request fences and return admission: the ordered channel and the operation
 //! store replaced them. Here's the TLDR:
@@ -12,7 +12,7 @@
 //!   and header treat both alike. One
 //!   intended launch yields one session or a clear error: the launcher is not drawn while the request is out, so nothing
 //!   can press Launch again or edit the draft it sent.
-//! - **Hidden, not closed.** The launcher's dialog layer closes, which gives the page back to the user (SPEC.md: "its
+//! - **Hidden, not closed.** The launcher's dialog layer closes, which gives the page back to the user (R-CQBAQ: "its
 //!   hidden launcher releases that isolation"), but the launcher itself stays here in the slot, with its draft and
 //!   fields. There is one slot per UI session, so a reset drops whatever it holds, the draft included (decided by the
 //!   maintainer for the migration: drafts do not survive a reset).
@@ -26,13 +26,13 @@
 //!   is handled as a refusal, except that it is shown without "Not launched." and offered by its own notice, since the
 //!   create may still happen. Once that reply has come, the window no longer counts the launch as in flight, so New,
 //!   another launch and host changes go ahead while the helm may still be creating; a duplicate session is then
-//!   possible, an accepted risk like the one around a lost connection (SPEC.md, "Creation").
+//!   possible, an accepted risk like the one around a lost connection (R-DEQC2).
 //! - **The YOLO question.** A refusal saying the host asks before YOLO launches (`HelmMarker::YoloConfirmation`) is a
 //!   follow-up question, not a failure: the launcher comes back the same way, with the question asked in place
 //!   (`view::yolo_question`).
 //! - **A create in a new environment** (New container, New sandbox) goes to its own route, after the launcher has asked
 //!   about a billed one (`view::sandbox_question`), and the helm accepts it (202) once it has admitted the launch,
-//!   naming the run its outcome lands on in the pushed host progress (SPEC_impl.md, "The UI channel"). The launcher
+//!   naming the run its outcome lands on in the pushed host progress (R-74FT7). The launcher
 //!   stays hidden and busy, its progress pill up, until that run ends ([`RunWait`]): completed, the new host's session
 //!   is read and settled exactly as an ordinary create's reply is, so success opens it under the same rules; failed,
 //!   the run's reason comes back in the launcher as a refusal does. It is never opened from the 202 itself, which only
@@ -116,9 +116,9 @@ struct Progress {
     shown: Option<PillId>,
 }
 
-/// An environment create the helm accepted, waiting for its run to end in the pushed host progress (SPEC_impl.md, "The
-/// UI channel"), with what its outcome is settled against: the request as sent, its window, and the press's mark, the
-/// same three an ordinary create's reply is settled against.
+/// An environment create the helm accepted, waiting for its run to end in the pushed host progress (R-74FT7), with what
+/// its outcome is settled against: the request as sent, its window, and the press's mark, the same three an ordinary
+/// create's reply is settled against.
 ///
 /// Keyed by the run, not by the host alone: the host is new, but matching the run id as well keeps any other run
 /// listed under that id from passing for this launch's.
@@ -153,9 +153,9 @@ enum RunEnd {
     /// The launch failed, with the run's reason as the helm words it ("Not launched." and the reason), and whether the
     /// helm marks its outcome as unknown (a launch task that ended without a result).
     Failed { words: HostText, unknown: bool },
-    /// The run is not listed though host progress is available, so how the launch ended cannot be learned
-    /// (SPEC_impl.md, "The UI channel"). The helm lists the run before it admits the launch and pushes a command's
-    /// changes before its reply, so this holds from the 202 on: a run missing then was never going to appear.
+    /// The run is not listed though host progress is available, so how the launch ended cannot be learned (R-74FT7,
+    /// R-6XCCZ). The helm lists the run before it admits the launch and pushes a command's changes before its reply, so
+    /// this holds from the 202 on: a run missing then was never going to appear.
     Lost,
 }
 
@@ -224,8 +224,8 @@ fn waiting(launcher: &Entity<Launcher>, cx: &mut App) -> Option<Waiting> {
 }
 
 /// Whether the launcher is busy for New and the other ways of starting a launch: a launch's create is out, or a quick
-/// launch is being prepared (SPEC.md: "The same launcher remains busy and cannot accept a second launch or be replaced
-/// with another draft"). An environment create stays busy after its 202, until its run ends.
+/// launch is being prepared (R-S5F31: the launcher stays busy and "cannot accept a second launch or be replaced with
+/// another draft"). An environment create stays busy after its 202, until its run ends.
 pub(super) fn busy(cx: &App) -> bool {
     matches!(held(cx), Some(Waiting::Reply | Waiting::Preparing))
 }
@@ -371,9 +371,9 @@ fn held(cx: &App) -> Option<Waiting> {
 }
 
 /// Whether the launch whose reply the window waits for is a quick launch that never showed the launcher
-/// (`view::prepare_unseen`): the fact SPEC.md's naming rule turns on ("When New was never shown and success selects its
-/// session, the rename dialog opens over it"). Revealing the launcher, for a refusal or the draft's own reason, clears
-/// it for good, since "A launch that revealed New gets no naming dialog, even if a later submission succeeds".
+/// (`view::prepare_unseen`): the fact R-PRE6K's naming rule turns on ("When New was never shown and success selects the
+/// session, the naming dialog opens"). Revealing the launcher, for a refusal or the draft's own reason, clears it for
+/// good, since R-PTJQY gives "no naming dialog for a launch that revealed New".
 ///
 /// For tests: the success path reads the same fact from the launcher it was handed (`settle`), not from the slot.
 #[cfg(test)]
@@ -389,7 +389,7 @@ pub(crate) fn pending_unseen_quick_launch(cx: &mut App) -> bool {
 }
 
 /// Why Launch waits while one of this window's host-registry changes is in flight, as its hover text and after "Not
-/// launched." on a press: SPEC.md, "Creation": "Launches and changes to the host registry still exclude each other".
+/// launched." on a press: R-0762X: "Launches and host-registry changes exclude each other".
 /// The old app disabled Launch and New without a reason while its one page-wide operation token was held. Restart and
 /// Replace give it too (`crate::session_list::menu::launch_wait`).
 pub(crate) const HOST_CHANGE_IN_FLIGHT: &str = "Wait for the host change to finish";
@@ -409,11 +409,11 @@ fn hold(held: Option<Held>, cx: &mut App) {
 
 /// What a launcher's main action sends: a create (New and Clone), or Replace with's create followed by its source's
 /// delete, which goes through the source's own Replace route and key so that the source's row and header show it as
-/// they show a plain Replace (SPEC.md: Replace with has "exactly Replace's create-then-delete contract and failure
-/// reporting"), or Restart with's restart of its source with the edited launch, through the source's own Restart route
-/// and key for the same reason ("Restart with and Replace with share the sidebar's pending states on the row and
-/// header"). Requests compare equal when they would send the same thing, which is what an open YOLO question answers for
-/// (`view`'s `apply_now`).
+/// they show a plain Replace (R-FZD2N: Replace with "creates then deletes the source under exactly Replace's contract
+/// and failure reporting"), or Restart with's restart of its source with the edited launch, through the source's own
+/// Restart route and key for the same reason (R-N3XXK and R-4WWSV give a pending Restart and Replace their row and
+/// header states). Requests compare equal when they would send the same thing, which is what an open YOLO question
+/// answers for (`view`'s `apply_now`).
 #[derive(PartialEq, Eq)]
 pub(super) enum Request {
     Create(CreateSessionBody),
@@ -661,7 +661,7 @@ fn arm_progress(
 }
 
 /// Take down the progress pill of the create the slot waits on, if it shows in `window`: its reply has come, whatever
-/// it says (SPEC.md: the pill "goes when the launcher returns or closes").
+/// it says (R-E733N: the pill "disappears when the launcher returns or closes").
 fn hide_progress(window: AnyWindowHandle, cx: &mut App) {
     let shown = slot(cx).update(cx, |slot, cx| {
         slot.held
@@ -761,8 +761,8 @@ const EARLIER_SETUP_TIMED_OUT: &str =
 /// question's answer), which also reopens the launcher: the layer manager refuses a mark the user moved on from.
 ///
 /// A Replace with's success is plain Replace's ([`replace::settle`]): the source's delete notice goes to the session
-/// list's Delete notice band, and the replacement opens only while its source is still the open session (SPEC.md,
-/// "Creation": "Replace with opens its replacement only while its source is still selected"); no "Started" report. A
+/// list's Delete notice band, and the replacement opens only while its source is still the open session (R-T99SW:
+/// Replace and Replace with "open the replacement only while their source remains selected"); no "Started" report. A
 /// Restart with's success does nothing more ("Restart with never navigates"): the pushed list shows the session running
 /// again. Their refusals come back in the launcher as a create's do, and the operation store keeps the same words on
 /// the source's row.
@@ -821,7 +821,7 @@ fn settle(
         // Followed above, on its run.
         Outcome::Accepted(_) => {}
         // The host asks before YOLO launches: not a failure but a follow-up question, which comes back the way a
-        // refusal does (SPEC.md: "A failure or follow-up question restores the same launcher").
+        // refusal does (R-1ZYR9: "A failed launch or follow-up question restores the same launcher").
         Outcome::Refused(refusal) if refusal.has(HelmMarker::YoloConfirmation) => {
             // The operation store recorded the question's refusal under the request's key, which for a Replace with or
             // Restart with is the source's own: left there, the source's row and header would show it as a failed
@@ -883,9 +883,9 @@ fn settle(
 
 /// `launcher`'s environment create was accepted (202) with `body`, which names the new environment's host and the run
 /// on it that carries the launch's outcome: keep the launcher waiting, now for that run ([`RunWait`], which its
-/// progress pill reads), and look at the run at once, since the channel pushes what a command changed before its
-/// reply (SPEC_impl.md, "The UI channel"). A 202 that names no run cannot be followed, so the launcher comes back
-/// saying that how the launch ended is unknown ([`RUN_LOST`]), as for a run that goes away.
+/// progress pill reads), and look at the run at once, since the channel pushes what a command changed before its reply
+/// (R-6XCCZ). A 202 that names no run cannot be followed, so the launcher comes back saying that how the launch ended
+/// is unknown ([`RUN_LOST`]), as for a run that goes away.
 fn wait_for_run(
     launcher: Entity<Launcher>,
     body: Option<serde_json::Value>,
@@ -994,7 +994,7 @@ fn run_end(wait: &RunWait, cx: &App) -> RunEnd {
     }
 }
 
-/// A failed run's reason: the run's message, which is the whole text to show (SPEC_impl.md, "The UI channel").
+/// A failed run's reason: the run's message, which is the whole text to show (R-0NTQR).
 fn failed_words(run: &ProvisioningView) -> HostText {
     let fallback = if run.outcome_unknown {
         RUN_LOST
@@ -1012,8 +1012,7 @@ fn failed_words(run: &ProvisioningView) -> HostText {
 /// The run of `launcher`'s environment create on `host` completed: read the new host's sessions
 /// (`GET /api/sessions?host=<host>`, which the helm answers from its cache) and settle the create with the session it
 /// made, exactly as an ordinary create's reply is settled ([`settle`]). The pushed session list is not where to look:
-/// its filter and cap can leave a session on a new host out, or bring it a push after the run's end (SPEC_impl.md,
-/// "The UI channel").
+/// its filter and cap can leave a session on a new host out, or bring it a push after the run's end (R-HEVXV).
 ///
 /// The new host is the launch's own, so its oldest session is the launch's: at completion it is the only one, and any
 /// session made there later (an agent in the environment starting another) is newer. A read that fails, or finds none,
@@ -1129,15 +1128,15 @@ fn run_failed(
 }
 
 /// A create succeeded with the reply `body`, the new session as the helm lists it. Open it, as the quick switcher opens
-/// a session, unless the user moved on since pressing Launch (SPEC.md: "A successful New or Clone opens its session
+/// a session, unless the user moved on since pressing Launch (R-C6E1B: "A successful New or Clone opens its session
 /// only while the submitted launcher opening is still current and the user has pressed no key or pointer button
 /// anywhere in the page since their last answer to it"). The opening is current by construction: nothing replaces a
 /// launcher while its create is out. Otherwise the row appears, nothing else moves, and the "Started" report says so in
 /// `window` for four seconds.
 ///
 /// A quick launch whose launcher was never shown (`unseen`) and whose session this opened goes on to naming
-/// (`crate::templates::name_quick_launched`), the one hand-off to it: SPEC.md, "When New was never shown and success
-/// selects its session, the rename dialog opens over it". One the user moved on from keeps its generated name.
+/// (`crate::templates::name_quick_launched`), the one hand-off to it: R-PRE6K, "When New was never shown and success
+/// selects the session, the naming dialog opens". One the user moved on from keeps its generated name.
 fn opened(
     body: Option<serde_json::Value>,
     unseen: bool,
@@ -1231,7 +1230,7 @@ fn come_back(
 /// A refused launch as the launcher shows it: the key the operation store keeps the helm's words under and the work
 /// they must be for (a Replace with's key is its source's, where a later Stop or Rename of the source records its own
 /// words, which are not this launch's), and whether the reply was the helm's timeout, which says the create may still
-/// happen (SPEC_impl.md, "The UI channel": a bounded command answers "the host timed out" while the work carries on).
+/// happen (R-JEEEJ: a bounded command answers "that the host timed out while the work continues").
 /// The launcher drops the "Not launched." lead for that one: saying the launch failed would invite launching the same
 /// draft again while the first create may still start a session.
 #[derive(Clone, Debug)]
@@ -1242,8 +1241,8 @@ pub(super) struct RefusedLaunch {
     /// The helm proved this create was never accepted ([`HelmMarker::CreateUnaccepted`]), whatever it was for: nothing
     /// was created. For a managed checkout that means the folder it previewed was taken by another create meanwhile, or
     /// its preview went stale; the launcher then takes a new preview and says nothing was accepted, so the user reviews
-    /// the new folder and presses Launch again (SPEC.md: "If another create wins the displayed path, Launch reports the
-    /// conflict and obtains a new preview; it never submits automatically").
+    /// the new folder and presses Launch again (R-3AJV4: "If another create wins the displayed path, Launch reports the
+    /// conflict and re-previews", never submitting automatically).
     pub(super) unaccepted: bool,
     /// The words are complete as they stand, and the launcher draws them without its "Not launched." lead: an
     /// environment create's failed run, whose message the helm already starts with that lead, or the launcher's own

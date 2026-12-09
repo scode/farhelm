@@ -1,12 +1,12 @@
 //! Theme tokens and the user's appearance choice: the only place in the GUI that turns numbers into colors.
 //!
-//! The port copies the old app's look rather than redesigning it (SPEC_impl.md, "GUI architecture"), so every token
-//! here is one of the old stylesheet's custom properties (`crates/farhelm-ui/assets/app.css` at the reference commit
-//! `24bc0580`), named by role, with the CSS variable it came from in its doc. Views never hold a color: they ask
-//! [`palette`] for the tokens while they draw, and turn them into GPUI colors at the last moment through [`color`],
-//! which sits under the crate's one exemption from the raw-color bans in `crates/gui/clippy.toml`. A [`Token`] can only
-//! be made inside this module, so `color` cannot be handed a literal from anywhere else: the palette tables below are
-//! the only place the GUI's own colors are written down.
+//! The port copies the old app's look rather than redesigning it (`spec-lore/crates/gui/farhelm-gui/HISTORY.md`,
+//! "The GPUI port"), so every token here is one of the old stylesheet's custom properties
+//! (`crates/farhelm-ui/assets/app.css` at the reference commit `24bc0580`), named by role, with the CSS variable it
+//! came from in its doc. Views never hold a color: they ask [`palette`] for the tokens while they draw, and turn them
+//! into GPUI colors at the last moment through [`color`], which sits under the crate's one exemption from the raw-color
+//! bans in `crates/gui/clippy.toml`. A [`Token`] can only be made inside this module, so `color` cannot be handed a
+//! literal from anywhere else: the palette tables below are the only place the GUI's own colors are written down.
 //!
 //! The terminal is the one place colors come from outside the tables: a program can name any truecolor, and the
 //! 256-color index's cube and gray ramp are computed rather than listed. The migration's orchestrator decided on
@@ -20,7 +20,7 @@
 //! the terminal view creates its grid model with it, and [`terminal_color`] and the terminal's style resolution call
 //! the same arithmetic, so the colors the model reasons about are the colors the screen paints.
 //!
-//! Appearance follows SPEC.md: the user chooses System, Dark or Light, and System follows the operating system live.
+//! Appearance follows R-0TGP5: the user chooses System, Dark or Light, and System follows the operating system live.
 //! A change goes through [`set_preference`] or [`follow_system`], which re-project GPUI Kit's theme from the same
 //! tokens (Kit's text inputs read Kit's theme) and refresh every window. A refresh redraws cached views too, so no view
 //! needs a theme setter. The choice is a helm preference, not a device's (the maintainer decided on 2026-11-13 that
@@ -947,7 +947,7 @@ mod tests {
         }
     }
 
-    /// SPEC.md's appearance rule: an explicit choice ignores the system, System follows it.
+    /// R-0TGP5, the appearance rule: an explicit choice ignores the system, System follows it.
     #[test]
     fn explicit_choices_win_and_system_follows_the_os() {
         assert_eq!(resolve(Preference::Dark, WindowAppearance::Light), &DARK);
@@ -983,7 +983,7 @@ mod tests {
         });
     }
 
-    /// SPEC_impl.md's rule for a missing global: a debug build fails at once, naming it, rather than quietly carrying
+    /// R-BEBA1, the rule for a missing global: a debug build fails at once, naming it, rather than quietly carrying
     /// on without it. The palette stands in for every foundation's global, since they all go through the same
     /// bootstrap lookup. Without this test, that lookup could go back to a silent fallback, the regression the rule
     /// exists to prevent, and every other test would still pass. A release build only logs, so the test exists only

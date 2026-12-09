@@ -1,6 +1,6 @@
 //! The version readout while the desktop updater runs: the sidebar header's build text turned into the update control,
-//! ported from the old app's `app_bar.rs` and `app_updater.rs` views at reference commit `24bc0580` (SPEC.md,
-//! "Installation and updates").
+//! ported from the old app's `app_bar.rs` and `app_updater.rs` views at reference commit `24bc0580`
+//! (CONTRACT/app-updates.md).
 //!
 //! What it draws follows the updater's latest readout ([`super::readout_control`]):
 //!
@@ -27,7 +27,7 @@
 //! Not ported, each recorded in the parity file: the hover transitions (the change is instant, as every ported hover
 //! is); the screen-reader live region and the hidden "Update ready" announcement (a known gap); closing the menu when
 //! the status beside it changed width (the old menu was placed from a snapshot; a popover follows its toggle); focus
-//! moving to the Settings gear after a dismissal (SPEC.md now sends focus home); opening the menu with an arrow key.
+//! moving to the Settings gear after a dismissal (R-S0XCJ now sends focus home); opening the menu with an arrow key.
 
 use std::time::Duration;
 
@@ -56,10 +56,10 @@ use crate::{render_count, ticker};
 
 mod reminder;
 
-/// How long Up to date stays beside the readout (SPEC.md: "about five seconds").
+/// How long Up to date stays beside the readout (R-M0TFZ: "about five seconds").
 pub(crate) const UP_TO_DATE_FOR: Duration = Duration::from_secs(5);
 
-/// The release notes What's new opens in the system browser (SPEC.md, "Installation and updates").
+/// The release notes What's new opens in the system browser (R-R5MY8).
 pub(crate) const RELEASE_NOTES_URL: &str = "https://farhelm.io/docs/release-notes/";
 
 /// The update menu's width: the old `.bar-menu-panel`'s, which every GPUI menu keeps.

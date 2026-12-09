@@ -23,12 +23,12 @@
 //! reply arrives, or at send if that lane is empty. Every unordered command has its own clock from send. The
 //! earliest deadline wins. The default of 30 s sits above the helm's 20 s bound on waiting for a host.
 //!
-//! However the channel breaks, the GUI hears the new state first and only then sees its pending commands fail, all
-//! with the one opaque [`CommandError::Reset`] (SPEC_impl.md, "One failure path: the reset"). The GUI drops its
-//! UI-session owner when it reads the state, so those failures land on waiters that no longer exist; nothing on the
-//! GUI side tracks what became of a command. One gap is left open on purpose: a command sent after a break but before
-//! the GUI has read the new state can run on the next connection. That is the "may or may not have happened" case the
-//! reset already tells the user about, so the client does not stamp commands with a connection generation to stop it.
+//! However the channel breaks, the GUI hears the new state first and only then sees its pending commands fail, all with
+//! the one opaque [`CommandError::Reset`] (R-XC6EG, R-B403W). The GUI drops its UI-session owner when it reads the
+//! state, so those failures land on waiters that no longer exist; nothing on the GUI side tracks what became of a
+//! command. One gap is left open on purpose: a command sent after a break but before the GUI has read the new state can
+//! run on the next connection. That is the "may or may not have happened" case the reset already tells the user about,
+//! so the client does not stamp commands with a connection generation to stop it.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::future::Future;
@@ -111,11 +111,10 @@ pub enum ChannelEvent {
 
 /// Why a command has no reply: the session is resetting, or was never connected. Do nothing about it.
 ///
-/// Deliberately one opaque variant with no advice attached. Whether the command reached the helm is not something
-/// the GUI acts on: the channel announced its new state before this error fired, the reset that state starts drops
-/// the UI session that sent the command, and the generic "connection lost" notice is the only report the user gets
-/// (SPEC_impl.md, "One failure path: the reset"). A variant that said "safe to resend" would invite exactly the
-/// per-action tracking that rule forbids.
+/// Deliberately one opaque variant with no advice attached. Whether the command reached the helm is not something the
+/// GUI acts on: the channel announced its new state before this error fired, the reset that state starts drops the UI
+/// session that sent the command, and the generic "connection lost" notice is the only report the user gets (R-SWM7Z,
+/// R-B403W). A variant that said "safe to resend" would invite exactly the per-action tracking that rule forbids.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum CommandError {
     #[error("the connection to the helm is resetting")]

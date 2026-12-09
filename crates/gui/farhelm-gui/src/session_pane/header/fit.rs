@@ -1,7 +1,7 @@
 //! The top row's fit: whether the actions take their ordinary or their condensed look, and how narrow the tab strip may
 //! get beside a tunnel pill, decided from measured widths in the frame being drawn.
 //!
-//! SPEC.md, "Terminal experience": the row never wraps, and everything in it stays visible and keyboard reachable down
+//! R-C4V0D, R-57121: the row never wraps, and everything in it stays visible and keyboard reachable down
 //! to a 650-pixel main pane. A tunnel pill keeps its floor (the width at which both of its ports stay readable), so at
 //! that width it is the actions that give way. Ported from the old app's `assets/header-layout.js` and its
 //! `.actions-compact` rules (app.css) at the reference commit. The row condenses when it cannot hold the actions at
@@ -15,7 +15,7 @@
 //!   it is built to shrink to when it has one (154 pixels for one tunnel's mapping, which stays readable as the host's
 //!   name is cut) and its content's width when it has none (a count of tunnels, whose words any narrowing cuts)
 //!   ([`TunnelPill::shrink_floor`]); it gets that width as a floor of its own too, so a count pill cannot give up width
-//!   alongside the strip. SPEC.md keeps the pill and the actions whole down to a 650-pixel pane, and the strip scrolls,
+//!   alongside the strip. R-57121 keeps the pill and the actions whole down to a 650-pixel pane, and the strip scrolls,
 //!   so the strip is what gives. A fixed 112 pixels pushes the pill over the first action there, especially once the
 //!   row also shows Suspend or Resume. Decided with the session view's owner on 2026-11-16. The decision whether to
 //!   condense still counts the full 112, as the old script measured it. Without a pill the strip has no applied
@@ -254,7 +254,7 @@ impl Element for Fit {
         }
         let left_width = (room - extent.width - gap).max(px(0.));
         // The pill's floor is capped at the left region's width, so its box stays inside the region; a pill wider than
-        // that (only below the 650-pixel floor, where SPEC.md lets the row clip) still overflows its box.
+        // that (only below the 650-pixel floor, where R-C4V0D lets the row clip) still overflows its box.
         let floors = pill.map_or((px(0.), px(0.)), |(_, needs)| {
             (
                 floor_beside_pill(left_width, needs, gap),

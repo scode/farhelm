@@ -24,7 +24,7 @@
 //! appearance under a different label or proceed with automatic dialogs it meant to suppress.
 
 // The bridge's socket is unauthenticated, and on a Mac the local agent sessions run as the same user, so a build that
-// contains it lets any of them click Allow on its own approval card (SPEC_impl.md, "How the rules are enforced"). Shipped
+// contains it lets any of them click Allow on its own approval card (R-12NBF, R-0WZT4). Shipped
 // builds and devbuilds are optimized builds (`--release`, or the `dist` profile that inherits from it), so refusing the
 // feature wherever debug assertions are off keeps it out of both without having to name each profile. A debug build
 // that turns debug assertions off by hand is refused too, which costs nothing: the bridge is only for development runs.

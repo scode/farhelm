@@ -185,7 +185,7 @@ fn escaped(raw: &str) -> String {
 
 // ---- What the card paints -------------------------------------------------------------------------------------------
 
-/// SPEC.md: the card shows the "Agent request" badge, the action as its heading, the waiting count, the compact From
+/// R-FAE6X: the card shows the "Agent request" badge, the action as its heading, the waiting count, the compact From
 /// line, the labelled facts and the answers. Every one of them is painted from the model, in the old app's words.
 /// The Permissions fact names the same warning for assistive technology before the answer buttons.
 #[gpui::test]
@@ -397,7 +397,7 @@ fn an_untitled_requester_reads_as_title_unknown(cx: &mut TestAppContext) {
     );
 }
 
-/// A host removal's card paints the model's notes, in order, after its facts, and offers only Allow and Deny (SPEC.md:
+/// A host removal's card paints the model's notes, in order, after its facts, and offers only Allow and Deny (R-P0GA9:
 /// host changes get no "Always allow"). The notes carry what the facts cannot: that removing forgets the host without
 /// stopping it, and why a host change asks even where commands run without asking.
 #[gpui::test]
@@ -526,7 +526,7 @@ fn a_refused_answer_shows_its_reason_as_an_alert(cx: &mut TestAppContext) {
 
 // ---- Layout ---------------------------------------------------------------------------------------------------------
 
-/// SPEC.md: labels may stack above values in a narrow pane. At the narrow width a fact's label sits above its value;
+/// R-TV19V: labels may stack above values in a narrow pane. At the narrow width a fact's label sits above its value;
 /// in a wide card it sits to the value's left. A clipped value gets named keyboard entry so the user can read its end.
 #[gpui::test]
 fn a_narrow_card_stacks_labels_above_values(cx: &mut TestAppContext) {
@@ -579,7 +579,7 @@ fn a_narrow_card_stacks_labels_above_values(cx: &mut TestAppContext) {
     assert_eq!(after.bounds.right(), after.visible_bounds.right());
 }
 
-/// SPEC.md: the compact From line shows "a quoted, ellipsized session title with its full text on hover". The old app
+/// R-3PVQA: the compact From line shows "a quoted, ellipsized session title with its full text on hover". The old app
 /// checked an ordinary title at the usual card width and in a narrow card ("a requester session title stays on one line
 /// with its full hover text"): a narrow card must cut the title short rather than spend the answers' room on wrapped
 /// requester words, and the whole title must stay reachable on hover. Specified: a card from devbox's session "migrate

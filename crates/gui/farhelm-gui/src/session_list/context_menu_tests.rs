@@ -1,7 +1,7 @@
 //! Tests of the session list's context menus: a right press on a session row or a group header, or Shift+F10 on a
 //! focused one, opens its actions menu (at the pointer, or beside the row for the key), one press moves the menu from
 //! one row to another, and with two or more rows marked a right press on a marked row opens the marked menu with the
-//! bar's lifecycle actions too (SPEC.md, "Session list").
+//! bar's lifecycle actions too (R-0R196, R-3VDST).
 //!
 //! The menus themselves (what each command does) are tested from their ⋯ buttons in `menu_tests`, `marking_tests` and
 //! `bulk_tests`; these pin only the gestures, which menu each opens, where it opens and what it leaves alone. They run
@@ -63,13 +63,13 @@ fn mark(cx: &mut VisualTestContext, rows: &[&'static str]) {
 
 // ---- One row -------------------------------------------------------------------------------------------------------
 
-/// SPEC.md: "A right press anywhere on a session row ... opens that row's actions menu at the pointer, kept inside the
-/// window, with the same commands as its ⋯ button". A desktop list opens its context menu where the user pressed, and
+/// R-0R196: "A right press anywhere on a session row opens its actions menu at the pointer, inside the window, with
+/// the ⋯ button's commands". A desktop list opens its context menu where the user pressed, and
 /// the menu must belong to the row pressed, without opening that session or changing the marks, or a look at a row's
 /// actions would move the user away from what they were working on. Specified: with a open and b listed, a right press
 /// on b's body opens b's menu ("Session actions for b") with its top-left corner at the press (to the pixel the layer
 /// manager snaps to) and focus on Rename, sends nothing and leaves a open; Escape closes it with focus back where it was
-/// before the press, not on b's ⋯ button (SPEC.md, "Keyboard focus": a right press moves no focus, and closing returns
+/// before the press, not on b's ⋯ button (R-WRNKE: a right press moves no focus, and R-DK175: closing returns
 /// focus where it was); a right press on b's status dot opens b's menu too.
 #[gpui::test]
 fn a_right_press_on_a_row_opens_its_menu_at_the_pointer(cx: &mut TestAppContext) {
@@ -112,7 +112,7 @@ fn a_right_press_on_a_row_opens_its_menu_at_the_pointer(cx: &mut TestAppContext)
     );
 }
 
-/// SPEC.md: "A right press while another row's menu or the marked menu is open closes that menu and opens the new one in
+/// R-5MDE7: "A right press while another row's menu or the marked menu is open closes it and opens the new menu in
 /// the same press". The layer manager leaves a press on a popover's own anchor (the row's ⋯ button) to the anchor, so
 /// without the list closing the open menu itself a second right press could stack a second menu or need a second
 /// press. A menu opened at the pointer covers the rows below the press, so the second press is on a row above it.
@@ -155,7 +155,7 @@ fn one_right_press_moves_the_menu_to_another_row(cx: &mut TestAppContext) {
     assert_eq!(focused_id(cx).as_deref(), Some("session-menu-rename"));
 }
 
-/// SPEC.md: "Shift+F10 on a focused row or group header, or on a control inside it, opens its menu beside the row,
+/// R-0SXN6: "Shift+F10 on a focused row or group header, or a control inside it, opens its menu beside the row,
 /// where ⋯ opens it". It is the platforms' keyboard chord for a context menu, so a keyboard user reaches the same
 /// commands as a right press; only that chord, since F10 alone is some other shortcut's. Specified: with focus on b's ⋯
 /// button, a control inside b's row (its menu opened and closed with Escape, which hands focus back to the button), F10
@@ -186,7 +186,7 @@ fn shift_f10_on_a_focused_row_opens_its_menu_beside_it(cx: &mut TestAppContext) 
     assert_eq!(requests(&mut fake), [], "opening the menu sent nothing");
 }
 
-/// SPEC.md: "A right press on a group header opens the group's menu the same way". A group's ⋯ menu is the only other
+/// R-0R196: "A right press on a group header opens the group's menu the same way". A group's ⋯ menu is the only other
 /// row menu in the list, and a right press on its header must not open one of its members' menus instead. Specified:
 /// with sessions m (in group 10, "Project") and loose, a right press on the group's header (on its name, the expand
 /// toggle) opens the group's menu ("Group actions") at the press and no session's menu.
@@ -209,7 +209,7 @@ fn a_right_press_on_a_group_header_opens_the_groups_menu(cx: &mut TestAppContext
 
 // ---- Marked rows ---------------------------------------------------------------------------------------------------
 
-/// SPEC.md: "With two or more marked rows displayed, a right press on a marked row opens a combined menu instead: the
+/// R-3VDST: "With two or more marked rows displayed, a right press on a marked row opens" the combined menu: "the
 /// bar's applicable lifecycle actions (Restart/Replace, Stop, Delete), then a divider and the metadata actions, each
 /// acting as the bar's control does". A right press on one of several marked rows is a request about the marks, and
 /// the menu must offer what the bar offers, so the user need not travel to the bar. Specified: with a, b and c ended
@@ -259,7 +259,7 @@ fn a_right_press_on_a_marked_row_opens_the_marked_menu_with_lifecycle_actions(
     );
 }
 
-/// SPEC.md: "A right press on an unmarked row then opens that row's own menu and leaves the marks as they are". The
+/// R-3VDST: "A right press on an unmarked row opens that row's own menu and leaves the marks as they are". The
 /// plan's decision: the marks are the user's deliberate choice, and a press on another row asks about that row. Only
 /// a marked row's press asks about the marks. Specified: with a and b marked, a right press on c opens c's own menu,
 /// not the marked menu, and the bar still says "2 marked".
@@ -284,7 +284,7 @@ fn a_right_press_on_an_unmarked_row_opens_its_own_menu_and_keeps_the_marks(
     assert_eq!(count(cx).as_deref(), Some("2 marked"), "the marks stay");
 }
 
-/// SPEC.md: "with exactly one row marked, a right press on it opens its own menu". One mark is no batch, and the row's
+/// R-3VDST: "with exactly one row marked, a right press on it opens its own menu". One mark is no batch, and the row's
 /// own menu offers more than the marked one. Specified: with only b marked, a right press on b opens b's own menu, not
 /// the marked menu, and the bar still says "1 marked".
 #[gpui::test]
@@ -416,7 +416,7 @@ fn a_marked_context_menu_closes_when_its_lifecycle_actions_change(cx: &mut TestA
 }
 
 /// A right press on a marked row's ⋯ while that row's own question is open must open nothing: the button is inert then,
-/// as SPEC.md has a row's lifecycle confirmation refuse another lifecycle action. The layer manager leaves a press on
+/// as R-DEXZZ has a row's lifecycle confirmation refuse another lifecycle action. The layer manager leaves a press on
 /// the question's anchor (the ⋯ button) to the anchor, so without the list's own check the marked menu opened over the
 /// question and overwrote the row's record of it, which ended the order hold and let the button reopen menus over its
 /// own question. Specified: with a and b marked, b's Delete question open from its ⋯ menu, a right press on b's ⋯ opens
@@ -442,7 +442,7 @@ fn a_right_press_on_a_marked_rows_button_while_it_asks_opens_nothing(cx: &mut Te
 
 // ---- Focus after the marked menu's dialogs ------------------------------------------------------------------------
 //
-// SPEC.md, "Keyboard focus": closing something returns focus to where it was before it opened, and a right press moves
+// R-DK175: closing something returns focus to where it was before it opened, and (R-WRNKE) a right press moves
 // no focus. A dialog a right press's marked menu opened (the bulk Stop or Delete question, Move to group's New group…)
 // is part of that gesture, so backing out of it must put focus back where the user was before the right press, usually
 // the terminal. Before the fix it went to the marked bar's ⋯, a control the user never touched, and the next keystroke
@@ -487,12 +487,11 @@ fn two_marked_asking(
 }
 
 /// The bulk Stop and Delete questions a right press's marked menu asks return focus to where it was before the right
-/// press when the user backs out (SPEC.md, "Keyboard focus"), and Confirm still sends it to "N marked" (SPEC.md:
-/// "After confirmation closes the question, keyboard focus returns to the marked count"). Specified, under each click
-/// rule: with a and b marked and focus on a's ⋯ button, for Stop and then Delete, a right press on b, the marked menu's
-/// item, and Cancel (then, for the same item again, Escape) each leave no question open, send nothing, keep both marks
-/// and put focus back on a's ⋯ button, where it was before the press, not the bar's ⋯; a right press, Stop and Confirm
-/// then focus the marked count.
+/// press when the user backs out (R-DK175), and Confirm still sends it to "N marked" (R-WDCMN:
+/// after confirmation, focus returns to the marked count). Specified, under each click rule: with a and b marked and
+/// focus on a's ⋯ button, for Stop and then Delete, a right press on b, the marked menu's item, and Cancel (then, for
+/// the same item again, Escape) each leave no question open, send nothing, keep both marks and put focus back on a's ⋯
+/// button, where it was before the press, not the bar's ⋯; a right press, Stop and Confirm then focus the marked count.
 fn right_press_bulk_questions_return_focus_where_it_was(
     cx: &mut TestAppContext,
     click_focuses: bool,
@@ -552,7 +551,7 @@ fn right_press_bulk_questions_return_focus_where_it_was_on_macos(cx: &mut TestAp
 
 /// When what held focus before the right press goes while the bulk question is open, Cancel cannot return there and
 /// must not fall back to the bar's ⋯ either: focus recovers to the open session's terminal or the window's other
-/// resting place (SPEC.md, "Where focus rests"), as for any control that vanishes. Specified: with a open, a (one tab)
+/// resting place (R-S0XCJ, R-C6Q1P), as for any control that vanishes. Specified: with a open, a (one tab)
 /// and b marked and c listed, focus on c's ⋯ button (its menu opened and closed with Escape), a right press on b and
 /// the marked menu's Stop ask; once the helm stops listing c, Cancel leaves focus where the window rested before any
 /// of this, not on the bar's ⋯. Under each click rule.
@@ -682,7 +681,7 @@ fn new_group_returns_focus_where_its_menu_does_on_macos(cx: &mut TestAppContext)
     new_group_returns_focus_where_its_menu_does(cx, false);
 }
 
-/// SPEC.md: "Shift+F10 on a focused row or group header, or on a control inside it, opens its menu beside the row".
+/// R-0SXN6: "Shift+F10 on a focused row or group header, or a control inside it, opens its menu beside the row".
 /// Specified: with focus on the group's ⋯ button (its menu opened and closed with Escape), Shift+F10 opens the group's
 /// menu ("Group actions") with its left edge 10 pixels past that button.
 #[gpui::test]

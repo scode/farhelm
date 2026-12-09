@@ -15,7 +15,7 @@
 //!   closes the list; a typed id another agent type owns, or one with no agent type to own it, is said under the field
 //!   instead, until the next completed choice. In every mode, Restart with included, Enter only chooses, with the
 //!   list open or closed: a typed model is never launched by the key that entered it, and Launch (or Restart) is a
-//!   separate press (the old launcher's "choosing a model must not submit the launcher"; SPEC.md gives the model field
+//!   separate press (the old launcher's "choosing a model must not submit the launcher"; R-YPHS5 gives the model field
 //!   its own Enter rule). A held Enter (an auto-repeat) applies nothing, as the old field's did. Restart with holds the
 //!   agent type, so its list offers no other agent's models.
 //! - **Leaving the field**, Escape or a press outside closes the list and puts the chosen model back in the field.
@@ -257,7 +257,7 @@ impl Launcher {
     }
 
     /// The model row: the field, its hint, and why the last Enter changed nothing. Not drawn for an agent type that
-    /// offers no model choice (SPEC.md: such a composer hides the model).
+    /// offers no model choice (R-DGSFQ: no model picker for such an agent type).
     ///
     /// It also notices a list the layer manager closed on its own (Escape, a press outside), which tells the field
     /// nothing ([`FieldList::follow`]): the field then shows the chosen model again, and drops the last error if it

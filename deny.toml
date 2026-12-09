@@ -51,7 +51,7 @@ allow = [
   "ISC",
   "MIT",
   # Weak copyleft at file level: whoever distributes a binary must make the source of the MPL-covered files available,
-  # including any changes to them. SPEC_impl.md allows MPL-2.0 only as an unmodified dependency, so do not vendor or
+  # including any changes to them. R-WT484 allows MPL-2.0 only as an unmodified dependency, so do not vendor or
   # patch these crates; this check cannot see a patch. cbindgen (a build dependency of GPUI's shared Apple platform
   # crate, gpui-pre-apple), dwrote (zed-font-kit, GPUI's fonts on Windows) and option-ext (dirs).
   "MPL-2.0",

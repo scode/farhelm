@@ -102,7 +102,7 @@ impl Launcher {
         if let Some(refusal) = self.recent_refusal(entry, surface, cx) {
             return Err(refusal);
         }
-        // A recent setup carries its place (SPEC.md, "Creation": recipe and place together): a new environment's
+        // A recent setup carries its place (R-RHA5A: recipe and place together): a new environment's
         // restores that recipe and place, and any other goes back to Existing host on the host whose history it came
         // from, as the old launcher's did, rather than filling a host's folder into an environment that cannot use it.
         self.draft.choose_placement(entry.target.clone());

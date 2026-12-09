@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """Keep the GUI crates' structure: no path to the helm, GPUI and GPUI Kit only in the app crate, no unwrap or expect.
 
-SPEC_impl.md, "GUI architecture", "Where the GUI meets the helm": everything the GUI knows about the helm arrives over
-the UI channel, a terminal stream or plain HTTP, even in the desktop app, which runs the helm in its own process. The
-desktop binary that embeds the helm is the only place both meet. A dependency edge from a GUI crate to the helm crate
-would let GUI code call helm internals and quietly end the split that keeps a remote helm possible, so it is refused
-here rather than left to review.
+R-07KG1, R-9ET1B: everything the GUI knows about the helm arrives over the UI channel, a terminal stream or plain HTTP,
+even in the desktop app, which runs the helm in its own process. The desktop binary that embeds the helm is the only
+place both meet. A dependency edge from a GUI crate to the helm crate would let GUI code call helm internals and quietly
+end the split that keeps a remote helm possible, so it is refused here rather than left to review.
 
 Rules, over `cargo metadata --format-version 1 --locked --all-features` (so an optional dependency cannot hide an edge),
 following normal and build dependencies transitively (dev-dependencies do not count; tests may stand up a helm):
@@ -40,7 +39,7 @@ GPUI_CRATES = {
     # One deliberate violation of each GUI lint ban (scripts/check-gui-lints.py), so it needs the GPUI and Kit types.
     "farhelm-gui-lint-demo",
 }
-# Crates outside crates/gui/ that SPEC_impl.md ("Where the GUI meets the helm") holds to the same no-unwrap rule: the
+# Crates outside crates/gui/ that R-PYF94 holds to the same no-unwrap rule: the
 # desktop binary, whose process runs the GPUI app, and the helm client, which GUI code calls from platform callbacks.
 ALSO_DENY_UNWRAP = ("farhelm-desktop", "farhelm-helm-client")
 HELM_CRATES = {"farhelm-helm", "farhelm-supervisor"}

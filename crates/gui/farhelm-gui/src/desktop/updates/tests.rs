@@ -99,7 +99,7 @@ fn the_commands_reach_the_updater_and_its_failures_come_back(cx: &mut TestAppCon
 }
 
 /// Restart to update quits the app so the reopened one can take over, but quitting when the restart could not start
-/// would leave the app closed (SPEC.md, "Installation and updates"). Specified: the app quits once when the updater
+/// would leave the app closed (R-R5MY8). Specified: the app quits once when the updater
 /// started its restart, and not at all when it did not. The quit is passed in because GPUI's test platform ignores a
 /// real one.
 #[gpui::test]

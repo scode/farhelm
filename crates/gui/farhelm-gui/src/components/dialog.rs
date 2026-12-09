@@ -8,9 +8,9 @@
 //! coordinator's scroll regions, so a control that Tab reaches below the fold scrolls into view rather than taking focus
 //! out of sight.
 //!
-//! A dialog may also have the shared header Close control SPEC.md gives editors such as Rename ("a shared title and
+//! A dialog may also have the shared header Close control R-HT9A2 gives editors such as Rename ("a shared title and
 //! Close header"): the old `.dialog-close` "×" at the header's top right. Drawn in the header, it comes first in Tab
-//! order in ordinary title headers, before the body's fields and the answers (SPEC.md for Rename: "Tab follows Close,
+//! order in ordinary title headers, before the body's fields and the answers (R-SA17S for Rename: "Tab follows Close,
 //! the title field, Cancel, Save"). The session launcher has a control before Close in its header
 //! ([`DialogFrame::heading_control`]). Each dialog supplies what Close does and its label and help.
 //!
@@ -178,7 +178,7 @@ impl DialogFrame {
     /// Cancel does to a draft). It is an ordinary button: a click or Enter or Space while it has focus runs `on_close`.
     ///
     /// `disabled` draws it unavailable, ignoring activation and out of Tab's reach, as a disabled button is. A dialog
-    /// passes the same value it gives its Cancel: SPEC.md has Rename's "Close uses the same cancellation and busy-state
+    /// passes the same value it gives its Cancel: R-SA17S has Rename's "Close uses the same cancellation and busy-state
     /// rules as Cancel", and the old app disabled both while a rename was saving (`rename.rs` at reference commit
     /// `24bc0580`).
     pub fn close(
@@ -522,7 +522,7 @@ impl RenderOnce for DialogFrame {
             .text_color(theme::color(palette.fg_0))
             .children(self.body);
         // Page Up, Page Down, Home and End from a control in the body scroll it, as WebKit scrolled the container
-        // around a focused control (SPEC_impl.md, "The component layer and theme"). With a scroll stop drawn, the stop
+        // around a focused control (R-4QMTF). With a scroll stop drawn, the stop
         // holds focus around the body rather than in it, so this never sees the stop's keys.
         let body = if self.split_body {
             body
@@ -559,8 +559,8 @@ impl RenderOnce for DialogFrame {
             .into_any_element(),
         };
         // A frame with nothing for its footer to hold draws none: the Templates dialog, whose editor carries its own
-        // action row inside the body (SPEC.md: "the complete editor keeps scrolling within the dialog, including its
-        // editor-local action footer").
+        // action row inside the body (R-KRDZQ: "the whole editor, including its action footer, scrolls within the
+        // dialog").
         let has_row = !self.answers.is_empty()
             || self.note.is_some()
             || self.footer_lead.is_some()

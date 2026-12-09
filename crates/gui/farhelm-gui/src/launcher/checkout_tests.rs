@@ -2,7 +2,7 @@
 //! launch check and create body for a checkout, the suggestions' rules, and the dialog in the real main view over the
 //! helm client's fake (the Where row, the repository field and its list, and the preview with what invalidates it).
 //!
-//! The oracle is SPEC.md, "Managed checkouts", and the old launcher's behavior at reference commit `24bc0580`
+//! The oracle is `CONTRACT/checkouts.md`, and the old launcher's behavior at reference commit `24bc0580`
 //! (`github_checkout.rs`, the destination parts of `list/create_form.rs`, and `github-checkout-composer.spec.ts`).
 //! In the dialog tests the launcher opens on New on host1 (connected on connection 4, installation `identity1`) in
 //! `/tmp/retained-folder`, a Command tab draft so that a press can launch; the fake answers only when told.
@@ -46,12 +46,12 @@ fn repo(owner: &str, name: &str) -> GithubRepo {
 // The draft
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// SPEC.md: "The folder segment deliberately leaves checkout mode and restores the prior editable path", and
-/// "Empty, invalid or unselected repository input cannot launch using a previous folder". Why: the folder must survive
-/// a detour through Managed checkout, while nothing typed into the repository field may stand for a choice. Specified:
-/// Managed checkout starts empty with the folder kept aside; typing a valid pair chooses nothing; choosing one sets it
-/// and counts the choice; typing again drops it; Folder brings back the folder untouched; choosing the kind already
-/// chosen keeps a chosen repository.
+/// R-RQJD1: "The folder segment deliberately leaves checkout mode and restores the prior editable path", and R-9T3AG:
+/// "Empty, invalid or unselected repository input cannot launch", nor fall back to a previous folder. Why: the folder
+/// must survive a detour through Managed checkout, while nothing typed into the repository field may stand for a
+/// choice. Specified: Managed checkout starts empty with the folder kept aside; typing a valid pair chooses nothing;
+/// choosing one sets it and counts the choice; typing again drops it; Folder brings back the folder untouched; choosing
+/// the kind already chosen keeps a chosen repository.
 #[test]
 fn the_destination_switch_keeps_the_folder_and_typed_text_never_chooses() {
     let mut draft = LaunchDraft::new(Some(1), "/tmp/retained-folder".into(), None);
@@ -92,8 +92,8 @@ fn the_destination_switch_keeps_the_folder_and_typed_text_never_chooses() {
     );
 }
 
-/// SPEC.md: "Selecting a folder or editing the ordinary directory returns to an existing-directory launch without
-/// changing the agent choice", and choosing a repository again "obtains a new preview" even for the same one. Specified:
+/// R-CPPQK: "Selecting a folder or editing the ordinary directory returns to an existing-directory launch without
+/// changing the agent choice", and choosing a repository again obtains a new preview even for the same one. Specified:
 /// a folder picked while a checkout is chosen ends checkout mode with the agent tab untouched; choosing the same
 /// repository twice counts twice.
 #[test]
@@ -109,7 +109,7 @@ fn a_picked_folder_ends_checkout_mode_and_each_choice_counts() {
     assert_eq!(draft.tab, Tab::Command, "the launch kind stays");
 }
 
-/// Restart with holds its destination (SPEC.md, "Restart with"), so nothing may turn it into a checkout, not even the
+/// Restart with holds its destination (R-2YBBH), so nothing may turn it into a checkout, not even the
 /// composer search's `gh:` choice. Specified: every destination edit leaves Restart with's draft as it was.
 #[test]
 fn restart_with_holds_its_destination() {
@@ -131,12 +131,12 @@ fn restart_with_holds_its_destination() {
     assert_eq!(draft, before);
 }
 
-/// SPEC.md: "Clone into a different repository, and Clone of a source with no repository, ignore an untouched copied
-/// title: the session is unnamed", and choosing Folder again "restores the source's original directory and copied
-/// title". Why: a copied title would otherwise name the new checkout's folder after another session without the user
-/// asking. Specified: for Clone, an untouched copied title gives an empty checkout name and the field shows it empty,
-/// the folder destination shows the title again, and a name the user types is kept; New's typed name is always kept.
-/// Replace with never reaches a checkout: it holds the source's folder, so choosing a repository changes nothing.
+/// R-42FHY: "Clone into a different repository, or of a source with no repository, ignores an untouched copied title",
+/// and R-6F4CH: choosing Folder again "restores the source's directory and title". Why: a copied title would otherwise
+/// name the new checkout's folder after another session without the user asking. Specified: for Clone, an untouched
+/// copied title gives an empty checkout name and the field shows it empty, the folder destination shows the title
+/// again, and a name the user types is kept; New's typed name is always kept. Replace with never reaches a checkout: it
+/// holds the source's folder, so choosing a repository changes nothing.
 #[test]
 fn a_checkout_ignores_an_untouched_copied_title() {
     let session = super::draft_tests::session(farhelm_proto::SessionLaunch::Command(
@@ -181,7 +181,7 @@ fn a_checkout_ignores_an_untouched_copied_title() {
 // Suggestions
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// SPEC.md: "Incomplete discovery is visible and does not prevent selecting a valid manually entered pair", and the old
+/// R-B4VPF: the launcher "always offers a valid manually entered pair", and the old
 /// `repository_choices`: the typed pair (lowercased) first, then discovered repositories containing the text, each once,
 /// at most 100. Specified: a valid pair is offered with nothing discovered; invalid text offers none; filtering and
 /// deduplication; the cap with the typed pair kept first.
@@ -262,7 +262,7 @@ fn command_draft(host: i64) -> LaunchDraft {
 /// conversation): a checkout without a chosen repository asks for one, before the launch kind's own reasons; a named
 /// conversation cannot start in a new clone, which comes before the preview wait; a connected host that reports no
 /// installation identity cannot have a checkout; and a chosen repository waits for a current preview, a failed one
-/// included. Why: launching a checkout without the exact folder shown would break SPEC.md's "Before Launch becomes
+/// included. Why: launching a checkout without the exact folder shown would break R-2FHV4's "Before Launch is
 /// available, the composer shows the exact host and path". Specified: each of those, and a ready preview launching.
 #[test]
 fn a_checkout_launches_only_with_a_repository_and_a_current_preview() {
@@ -519,7 +519,7 @@ fn checkout_open(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) 
     (helm, cx)
 }
 
-/// SPEC.md: "Selecting managed checkout reveals a repository field and explains the directory's lifetime", the folder
+/// R-A5CD9: "Selecting managed checkout reveals a repository field and explains the directory's lifetime", the folder
 /// line shows the preview, and empty repository input cannot launch. Folder restores the prior path. Why:
 /// the old app's case "destination type keeps unselected repositories separate from the folder" guarded against a
 /// launch quietly using the old folder. Specified: after Managed checkout, the repository field and the lifetime
@@ -922,10 +922,10 @@ fn a_gh_query_holds_launch_until_a_repository_is_chosen(cx: &mut TestAppContext)
 
 /// The preview: asked as soon as a repository is chosen, with the checkout's name (empty for an unnamed one); the
 /// folder field waits, then shows the exact path; the name field offers the `repo-N` the checkout gets; and Launch
-/// sends the create with the preview. SPEC.md: "Before Launch becomes available, the composer shows the exact host and
-/// path", and "Whenever a checkout launch is unnamed, the name field shows the `repo-N` it will get as placeholder
-/// text". Specified: one preview read for host1 on connection 4 of `acme/bar` with title ""; "Waiting for checkout
-/// preview" and a refused press until it answers; then the path, the `bar-1` placeholder, and a create to
+/// sends the create with the preview. R-2FHV4: "Before Launch is available, the composer shows the exact host and
+/// path", and R-W6DDZ: "Whenever a checkout launch is unnamed, the name field shows the `repo-N` it will get as
+/// placeholder text". Specified: one preview read for host1 on connection 4 of `acme/bar` with title ""; "Waiting for
+/// checkout preview" and a refused press until it answers; then the path, the `bar-1` placeholder, and a create to
 /// `/work/bar-1` carrying the preview.
 #[gpui::test]
 fn a_chosen_repository_is_previewed_before_it_launches(cx: &mut TestAppContext) {
@@ -983,10 +983,11 @@ fn a_chosen_repository_is_previewed_before_it_launches(cx: &mut TestAppContext) 
 }
 
 /// A refused checkout launch brings the launcher back on its draft, with focus in the search box as for any launcher
-/// (SPEC.md: "Ordinary launches still start focus on search"), which is drawn whatever the destination. Why: starting
-/// on a field that is not drawn (the editable folder field, while a checkout is chosen) would leave focus wherever the
-/// focus coordinator's recovery puts it. Specified: with the preview ready, a press sends one create; the helm's
-/// refusal brings the launcher back still on the checkout of `acme/bar`, its words shown, and the search box focused.
+/// (R-E3V4R: New, Clone and Replace with open in the command field), which is drawn whatever the destination. Why:
+/// starting on a field that is not drawn (the editable folder field, while a checkout is chosen) would leave focus
+/// wherever the focus coordinator's recovery puts it. Specified: with the preview ready, a press sends one create; the
+/// helm's refusal brings the launcher back still on the checkout of `acme/bar`, its words shown, and the search box
+/// focused.
 #[gpui::test]
 fn a_refused_checkout_launch_comes_back_with_focus_in_the_search_box(cx: &mut TestAppContext) {
     let (mut helm, cx) = checkout_open(cx);
@@ -1040,14 +1041,14 @@ fn a_refused_preview_says_why_and_shows_no_path(cx: &mut TestAppContext) {
     assert!(to(&sent(&mut helm, cx), "/api/sessions").is_empty());
 }
 
-/// SPEC.md: "Host, installation, destination, title, agent choice and observed configuration changes invalidate an
-/// undispatched preview. Late responses cannot restore its authority or steal focus." Specified, one preview out at a
-/// time throughout: a name typed while the first preview is out sends nothing until it answers; that late answer is
-/// not shown, and the preview for the new name goes out at once; an agent-choice edit after the second answers asks
-/// again; a revision observed higher than the answer's asks again, and an answer older than it is refused as stale; the
-/// host reconnecting while a preview is out makes its answer stale and asks on the new connection; and leaving for
-/// Folder while a preview is out keeps the folder destination, with its folder, when it answers. The focus half: the
-/// late answer leaves focus in the name field the user is typing in.
+/// R-ZN25R: "Host, installation, destination, title, agent or observed configuration changes invalidate an undispatched
+/// checkout preview; late responses cannot restore it or steal focus." Specified, one preview out at a time throughout:
+/// a name typed while the first preview is out sends nothing until it answers; that late answer is not shown, and the
+/// preview for the new name goes out at once; an agent-choice edit after the second answers asks again; a revision
+/// observed higher than the answer's asks again, and an answer older than it is refused as stale; the host reconnecting
+/// while a preview is out makes its answer stale and asks on the new connection; and leaving for Folder while a preview
+/// is out keeps the folder destination, with its folder, when it answers. The focus half: the late answer leaves focus
+/// in the name field the user is typing in.
 #[gpui::test]
 fn what_a_preview_answers_for_asks_again_and_late_answers_never_apply(cx: &mut TestAppContext) {
     let (mut helm, cx) = checkout_open(cx);
@@ -1359,12 +1360,12 @@ fn checkout_session(
     info
 }
 
-/// SPEC.md, "Managed checkouts": "Clone of a session in a managed checkout starts on a managed checkout of that
-/// repository, preferring its current checkout association over its launch provenance", named `<title>-clone`; "the name
-/// field shows the effective name"; "Choosing an existing folder again restores the source's original directory and
-/// copied title; choosing the source repository again restores Clone's default name"; Clone into a different
-/// repository is unnamed; "editing the name makes it explicit". Specified: each of those on one Clone, and that a
-/// session with only launch provenance still clones onto its repository.
+/// R-KEN4X: "Clone of a managed-checkout session starts on a new checkout of that repository, preferring current
+/// association over launch provenance", named `<title>-clone`; R-YVWZJ: "The name field shows the effective name";
+/// R-6F4CH: "choosing an existing folder again restores the source's directory and title; choosing the source
+/// repository again restores the default name unless edited"; Clone into a different repository is unnamed; editing the
+/// name makes it explicit. Specified: each of those on one Clone, and that a session with only launch provenance still
+/// clones onto its repository.
 #[test]
 fn a_clone_of_a_managed_checkout_starts_on_its_repository_named_clone() {
     let session = checkout_session(Some(repo("acme", "bar")), Some(repo("acme", "old")));
@@ -1411,9 +1412,9 @@ fn a_clone_of_a_managed_checkout_starts_on_its_repository_named_clone() {
 /// A repository identity the shared parser would not produce (a capital, an invisible character) did not come from the
 /// helm, so a Clone does not carry it into the editable field; the old launcher carried it, showing one with an
 /// invisible character escaped behind a "Clear repository" button. The Clone still opens on a managed checkout, with
-/// nothing chosen, so one press of Launch cannot start it inside the source's own checkout (SPEC.md: "Empty, invalid or
-/// unselected repository input cannot launch using a previous folder"). Specified: for a capitalized and a
-/// formatting-character owner, the Clone is a managed checkout with no repository chosen and an empty field.
+/// nothing chosen, so one press of Launch cannot start it inside the source's own checkout (R-9T3AG: "Empty, invalid or
+/// unselected repository input cannot launch, and never falls back to a previous folder"). Specified: for a capitalized
+/// and a formatting-character owner, the Clone is a managed checkout with no repository chosen and an empty field.
 #[test]
 fn a_clone_carries_only_a_repository_the_shared_parser_reads_back() {
     for owner in ["Acme", "ac\u{202e}me"] {
@@ -1429,12 +1430,12 @@ fn a_clone_carries_only_a_repository_the_shared_parser_reads_back() {
     }
 }
 
-/// SPEC.md: Clone's default and a template base name use "the lowest free `<title>-clone-N`" / "its first free
-/// candidate, from the base itself through `-2` to `-50`", each advanced only by a preview that finds the name taken;
-/// "Changing hosts or repositories restarts the suffix search"; "A typed name or a template's fixed name remains a
-/// conflict rather than gaining a suffix"; and the cap "leaves the conflict visible". Specified: a taken `source-clone`
-/// moves to `-2` and `-3`; an answer about a name the draft no longer holds moves nothing; a host change starts over; a
-/// template base name numbers the same way; a fixed or typed name never moves; at `-50` it stops.
+/// R-YVWZJ, R-M7QSN and R-3AJV4: Clone's default and a template base name use "the lowest free `-clone-N`" / "its first
+/// free candidate from the base through `-2` to `-50`", each advanced only by a preview that finds the name taken;
+/// "Changing hosts or repositories restarts the suffix search"; "typed and fixed names get no suffix"; and "past the
+/// cap the conflict shows". Specified: a taken `source-clone` moves to `-2` and `-3`; an answer about a name the draft
+/// no longer holds moves nothing; a host change starts over; a template base name numbers the same way; a fixed or
+/// typed name never moves; at `-50` it stops.
 #[test]
 fn a_taken_default_name_moves_on_and_an_exact_one_stays() {
     let session = checkout_session(Some(repo("acme", "bar")), None);
@@ -1553,10 +1554,10 @@ fn answer_preview(
     preview.body.clone().unwrap()
 }
 
-/// SPEC.md: Clone's default name "uses ... the lowest free `<source title>-clone-N`" and "preview and launch use it
-/// alike". Specified, on a Clone opened on a session in a checkout of `acme/bar`: the first preview asks for
-/// `source-clone`; the helm says it is taken; the next asks for `source-clone-2`, which the name field then shows, and
-/// whose ready answer is the folder shown.
+/// R-YVWZJ: Clone's default name uses "the lowest free `-clone-N`" and "preview and launch use it alike". Specified, on
+/// a Clone opened on a session in a checkout of `acme/bar`: the first preview asks for `source-clone`; the helm says it
+/// is taken; the next asks for `source-clone-2`, which the name field then shows, and whose ready answer is the folder
+/// shown.
 #[gpui::test]
 fn a_taken_clone_name_is_previewed_again_with_the_next_suffix(cx: &mut TestAppContext) {
     let mut draft =
@@ -1582,10 +1583,10 @@ fn a_taken_clone_name_is_previewed_again_with_the_next_suffix(cx: &mut TestAppCo
     assert_eq!(checkout_folder(cx), "/work/bar-source-clone-2");
 }
 
-/// SPEC.md: "If another create wins the displayed path, Launch reports the conflict and obtains a new preview; it
-/// never submits automatically". Specified: with a ready preview, the create the helm refuses with its proof that
-/// nothing was accepted comes back saying "... nothing was accepted; review the refreshed preview and press Launch
-/// again", a new preview goes out, and no second create is sent.
+/// R-3AJV4: "If another create wins the displayed path, Launch reports the conflict and re-previews, never
+/// auto-submitting". Specified: with a ready preview, the create the helm refuses with its proof that nothing was
+/// accepted comes back saying "... nothing was accepted; review the refreshed preview and press Launch again", a new
+/// preview goes out, and no second create is sent.
 #[gpui::test]
 fn a_lost_race_takes_a_new_preview_and_sends_nothing(cx: &mut TestAppContext) {
     let (mut helm, cx) = checkout_open(cx);
@@ -1733,7 +1734,7 @@ fn a_host_without_a_checkout_folder_offers_the_setup_inline(cx: &mut TestAppCont
     );
 }
 
-/// SPEC.md, "Who may move focus": a save that finishes after another click can refresh the launcher without pulling
+/// R-V4P1S: a save that finishes after another click can refresh the launcher without pulling
 /// focus away from the field the user chose while the save was still pending.
 #[gpui::test]
 fn a_late_inline_checkout_save_keeps_focus_in_the_new_field(cx: &mut TestAppContext) {
@@ -2073,11 +2074,12 @@ fn guarded_waiting_named<'a>(
     (helm, cx, preview)
 }
 
-/// SPEC.md: the YOLO question's guarded answer starts "the same launch guarded instead"; switching to Guarded is an
-/// agent-choice change, which "invalidate[s] an undispatched preview". The old launcher waited for the new preview and
-/// then submitted once (its `GuardedSubmitStamp`); refusing instead would turn the answer into a dead end. Specified:
-/// once the new preview answers ready, one create goes out with that preview, guarded and without YOLO consent. (This
-/// ran through Replace with until Replace with stopped offering a managed checkout; the wait itself is New's.)
+/// R-F8ZQN: the YOLO question's guarded answer launches "guarded instead"; switching to Guarded is an agent-choice
+/// change, which R-ZN25R says "invalidate[s] an undispatched checkout preview". The old launcher waited for the new
+/// preview and then submitted once (its `GuardedSubmitStamp`); refusing instead would turn the answer into a dead end.
+/// Specified: once the new preview answers ready, one create goes out with that preview, guarded and without YOLO
+/// consent. (This ran through Replace with until Replace with stopped offering a managed checkout; the wait itself is
+/// New's.)
 #[gpui::test]
 fn the_guarded_answer_waits_for_the_new_preview_then_launches_once(cx: &mut TestAppContext) {
     let (mut helm, cx, preview) = guarded_waiting(cx);
@@ -2100,7 +2102,7 @@ fn the_guarded_answer_waits_for_the_new_preview_then_launches_once(cx: &mut Test
     );
 }
 
-/// SPEC.md: Launch "never submits automatically or silently chooses another directory". A hidden quick launch follows
+/// R-3AJV4: Launch re-previews, "never auto-submitting or picking another directory". A hidden quick launch follows
 /// its own base name's numbering, but the guarded answer's wait is in a launcher the user sees, whose name changing is
 /// for the user to look at before pressing Launch again. Specified: a guarded wait on a template base name `review`,
 /// whose new preview is answered taken and the next candidate's ready, sends no create.
@@ -2172,7 +2174,7 @@ fn closing_the_launcher_cancels_the_guarded_answers_waiting_launch(cx: &mut Test
     assert!(to(&sent(&mut helm, cx), "/api/sessions").is_empty());
 }
 
-/// SPEC.md: Launch "never submits automatically or silently chooses another directory". The waiting launch is for the
+/// R-3AJV4: Launch re-previews, "never auto-submitting or picking another directory". The waiting launch is for the
 /// preview the guarded answer made due; something else asking for a new one meanwhile (here a newer configuration
 /// revision, which may name another folder) means the folder it would start in is one the user has not seen.
 /// Specified: after the revision rises, neither the old preview's answer nor the new preview's ready answer sends a
@@ -2357,11 +2359,11 @@ fn a_repository_quick_launch_from_news_prefill_reads_no_history(cx: &mut TestApp
     assert!(!test_support::any_open(cx), "the launcher was never shown");
 }
 
-/// SPEC.md, "Managed checkouts": a template's shortcut "obtains the same exact preview and launches without showing the
-/// path first", and the old app's case "quick launch waits for a managed preview and starts directly". Why: a repository
-/// template's shortcut must start its session, not open New saying it waits for a preview. Specified: once the templates
-/// are applied, a preview of `acme/bar` goes out and no create; nothing is shown; the ready answer sends one create into
-/// the previewed folder, with the preview, and the launcher is still never shown.
+/// R-97RXT: a template's shortcut "previews and launches without showing the path first", and the old app's case "quick
+/// launch waits for a managed preview and starts directly". Why: a repository template's shortcut must start its
+/// session, not open New saying it waits for a preview. Specified: once the templates are applied, a preview of
+/// `acme/bar` goes out and no create; nothing is shown; the ready answer sends one create into the previewed folder,
+/// with the preview, and the launcher is still never shown.
 #[gpui::test]
 fn a_quick_launch_into_a_checkout_waits_for_its_preview_out_of_sight(cx: &mut TestAppContext) {
     let (mut helm, cx, sent_after) = quick_launch_into_a_checkout(cx);
@@ -2395,9 +2397,9 @@ fn a_quick_launch_into_a_checkout_waits_for_its_preview_out_of_sight(cx: &mut Te
     assert!(!test_support::any_open(cx), "the launcher was never shown");
 }
 
-/// A quick launch that cannot start shows New with the same draft and what stopped it (SPEC.md, "Quick launch": its
-/// refusal "reveals New with the same draft, error or confirmation"). Specified: the preview refused for a host with no
-/// checkout folder sends no create and shows the launcher, its preview saying the helm's words.
+/// A quick launch that cannot start shows New with the same draft and what stopped it (R-12PKE: its refusal "reveals
+/// New with the same draft"). Specified: the preview refused for a host with no checkout folder sends no create and
+/// shows the launcher, its preview saying the helm's words.
 #[gpui::test]
 fn a_quick_launch_whose_preview_fails_is_shown(cx: &mut TestAppContext) {
     let (mut helm, cx, sent_after) = quick_launch_into_a_checkout(cx);

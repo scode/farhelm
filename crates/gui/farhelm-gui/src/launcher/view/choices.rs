@@ -3,9 +3,9 @@
 //!
 //! Ported from the old app's `launch_controls.rs` (`LaunchControls`, `CustomPermissionFlags`) and the harness row in
 //! `list/create_form.rs`, at reference commit `24bc0580`. Every choice is one of the draft's edit methods, so a hand
-//! choice has exactly the effects SPEC.md gives it (reconciling an agent switch, clearing an effort a model does not
-//! offer, dropping Custom flags on leaving Custom); this module only draws the choices the draft and `farhelm_proto`
-//! allow, in the old controls' shapes:
+//! choice has exactly the effects `CONTRACT/launch-agent-options.md` gives it (reconciling an agent switch, clearing an
+//! effort a model does not offer, dropping Custom flags on leaving Custom); this module only draws the choices the
+//! draft and `farhelm_proto` allow, in the old controls' shapes:
 //!
 //! - **Harness**: compact chips in picker order, using the session list's colored marks. Bash and Zsh follow a rule.
 //! - **Effort**: a segmented button group of Default and the offered efforts, or a select once that is more than five
@@ -14,8 +14,8 @@
 //!   hover explains the mode in force and whose press opens the docs on permission modes.
 //! - **Custom flags**: under the permissions while Custom is chosen, with the words they parse to, or why they do not.
 //!
-//! Enter on any of them applies it and launches (SPEC.md: "Enter on a choice button ... applies that choice and then
-//! launches"), except Custom, whose Enter only chooses, since a Custom choice with no flags yet cannot launch.
+//! Enter on any of them applies it and launches (R-YPHS5: "Enter on one applies that choice and then launches"), except
+//! Custom, whose Enter only chooses, since a Custom choice with no flags yet cannot launch.
 //!
 //! An agent switch that made the shown permission more dangerous puts up the red banner, with Undo, and outlines the
 //! permission choices (`escalation`); the draft decides when.

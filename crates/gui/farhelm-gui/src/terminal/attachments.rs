@@ -1,8 +1,8 @@
 //! Attachments: a file or an image pasted or dropped into a session terminal is uploaded to the session's host, and the
-//! host path it lands at is typed at the program's cursor (SPEC.md, "Attachments"; the old app's `installAttachments`
+//! host path it lands at is typed at the program's cursor (R-ZT4FW, R-PGWZB; the old app's `installAttachments`
 //! in terminal.js and the rules in `crates/farhelm-ui/src/attachments.rs`, both at the reference commit).
 //!
-//! Here's the TLDR of the rules this module keeps, each a decision the old app made and SPEC.md pins:
+//! Here's the TLDR of the rules this module keeps, each a decision the old app made and `CONTRACT/attachments.md` pins:
 //!
 //! - One winning flavor per paste ([`Flavor`]): file references, then image data, then plain text. A clipboard holding
 //!   a file and the text of its path (a Finder copy does) attaches the file and types nothing else; text that merely
@@ -101,7 +101,7 @@ const MAX_DERIVED_EXTENSION: usize = 12;
 /// Image subtypes whose usual extension is not the subtype itself, as (derived token, extension).
 const EXTENSION_ALIASES: &[(&str, &str)] = &[("jpeg", "jpg"), ("icon", "ico")];
 
-/// One paste's winning interpretation: SPEC.md's flavors, plus the paste with nothing to act on.
+/// One paste's winning interpretation: R-ZT4FW's flavors, plus the paste with nothing to act on.
 ///
 /// Exactly one applies to a paste, which is what keeps a clipboard holding a file and its path from both uploading the
 /// file and typing the path.
@@ -117,7 +117,7 @@ pub(crate) enum Flavor {
     None,
 }
 
-/// SPEC.md's precedence, applied to what a paste carries: file references beat image data, which beats text (the old
+/// R-ZT4FW's precedence, applied to what a paste carries: file references beat image data, which beats text (the old
 /// `classify`, unchanged).
 pub(crate) fn flavor(has_file: bool, has_image: bool, has_text: bool) -> Flavor {
     if has_file {
@@ -231,12 +231,12 @@ pub(crate) fn shell_safe_path(path: &str) -> String {
 const DIRECTORY_TEXT: &str =
     " is a directory — this version attaches files only, so nothing was uploaded";
 
-/// The end of a failure line when nothing was attached: the old `FAILED_TEXT`'s ending, with SPEC.md's required
+/// The end of a failure line when nothing was attached: the old `FAILED_TEXT`'s ending, with R-632BV's required
 /// statement that the upload is definitely not published.
 const NOT_ATTACHED_TEXT: &str = " — it was not attached, and no path was inserted";
 
 /// The end of a failure line when the request went out and its answer was lost: the host may or may not have kept the
-/// file, and nothing here can tell which, so the line says exactly that and leans neither way (SPEC.md: a failure
+/// file, and nothing here can tell which, so the line says exactly that and leans neither way (R-632BV: a failure
 /// "must distinguish a definitely unpublished upload from one whose publication outcome is unknown").
 const UNKNOWN_TEXT: &str = " — whether it was attached cannot be told, and no path was inserted";
 
@@ -364,7 +364,7 @@ impl Uploaded {
 /// Upload results left by a retired terminal, keyed by the same session key as the window selection.
 ///
 /// The old app kept a pane's messages on its status element, which outlived the terminal a reconnect or a restart
-/// remounted into it (SPEC.md: an attachment must never disappear silently). Here a terminal goes away whole when its
+/// remounted into it (R-EDBS2: an attachment must never disappear silently). Here a terminal goes away whole when its
 /// session is closed, its tab closes or the window's connection resets. Lines that were already shown wait for that
 /// session's next terminal. An interrupted upload becomes a window notice when the selection moves on or the
 /// selected pane settles without a terminal set. A reset keeps the selection through its disconnected window.

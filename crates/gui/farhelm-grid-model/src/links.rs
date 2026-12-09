@@ -51,7 +51,7 @@ pub struct TerminalLink {
     pub evidence: BTreeSet<u64>,
     /// A program hyperlink's visible text on its row (its runs' text, joined), so a relabel of the same cells and
     /// target makes it a different link: what the user agreed to under a resting pointer, or between a press and its
-    /// release, includes the label the destination display judged. Only this row's text: SPEC.md lets the display skip
+    /// release, includes the label the destination display judged. Only this row's text: R-7ED6A lets the display skip
     /// later redraws of other rows, and a label spread over rows is judged whole by the display itself. Empty for a
     /// printed web address, whose text is its target (`uri`).
     pub label: String,
@@ -106,7 +106,7 @@ pub fn web_target(uri: &str, plain: bool) -> Option<Url> {
 const TUNNEL_URL_MAX: usize = 4096;
 
 /// The port a link names when it points at a remote host's own loopback, which is what the Mac app offers to reach
-/// through a tunnel (SPEC.md's localhost-tunnel paragraph); `None` for any other link.
+/// through a tunnel (R-EAST9, R-RN9SB); `None` for any other link.
 ///
 /// The link must be a plain web address by [`web_target`]'s strict rule, whatever kind of link it is (the old app's
 /// `tunnelTarget` held OSC 8 hyperlinks to it too), and at most 4096 bytes. Its host, as the URL parser normalizes it

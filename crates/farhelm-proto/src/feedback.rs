@@ -1,5 +1,5 @@
-//! The feedback submission the UI composes and the helm forwards (SPEC.md
-//! "Feedback", SPEC_impl.md "Feedback forwarding").
+//! The feedback submission the UI composes and the helm forwards
+//! (`CONTRACT/feedback-announcements-help.md`, R-XB4S7).
 //!
 //! One type and one set of caps for both ends, so the dialog refuses exactly
 //! what the helm would refuse and the helm forwards exactly what the dialog

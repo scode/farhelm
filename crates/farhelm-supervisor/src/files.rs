@@ -123,7 +123,7 @@
 //!
 //! - **Nothing is ever materialized.** The whole-file helpers take a
 //!   `&[u8]` and therefore require the caller to already hold the content;
-//!   an upload has no size cap (SPEC_impl.md), so its content must never
+//!   an upload has no size cap (R-61HN9), so its content must never
 //!   be a value anything holds. A chunk is written and forgotten.
 //! - **Staging and publication are separate DIRECTORIES.** The whole-file
 //!   tiers stage beside their destination, which is safe only because
@@ -226,8 +226,8 @@ pub trait FaultSeam {
     /// mechanism for this (this crate's only supported platform today —
     /// `lib.rs`'s own module docs are unconditionally unix-only). macOS
     /// requires the nonstandard `F_FULLFSYNC` fcntl for durability
-    /// guarantees this strong; SPEC_impl.md already defers the macOS
-    /// process-sweep gap to the future Mac-supervisor milestone, and this
+    /// guarantees this strong; R-80D5P already defers the macOS
+    /// process-sweep gap to the future, and this
     /// directory-fsync mechanism belongs on that same list, not this one.
     fn fsync_dir(&self, dir: &File) -> io::Result<()> {
         dir.sync_all()

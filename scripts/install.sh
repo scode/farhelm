@@ -33,11 +33,11 @@
   # file, no sourcing, no helper scripts fetched separately.
   set -eu
 
-  # Every release file comes from this one origin, in a fixed layout that
-  # is a permanent contract with every client (SPEC_impl.md, "Verification
-  # chain (D3)"): /latest names the latest stable tag, and /<tag>/ holds
-  # that release's SHA256SUMS, its signature, its install.sh, and a
-  # redirect to each archive. Nothing here asks GitHub anything.
+  # Every release file comes from this one origin, in a fixed layout that is
+  # a permanent contract with every client (R-H8H0A): /latest names the
+  # latest stable tag, and /<tag>/ holds that release's SHA256SUMS, its
+  # signature, its install.sh, and a redirect to each archive. Nothing here
+  # asks GitHub anything.
   SITE_URL="https://get.farhelm.io"
   RELEASES_PAGE="https://github.com/scode/farhelm/releases"
   CURL_PROTOCOL_MODE=default
@@ -45,17 +45,17 @@
   # ---------------------------------------------------------------------
   # What an install changes, in one place
   #
-  # The app bundle ~/Applications/Farhelm.app is the whole installation,
-  # and ~/.local/bin/farhelm only a symlink into it (SPEC_impl.md,
-  # "Side-by-side versions inside Farhelm.app"). This script resolves the
-  # version, downloads and checks the release, and stages it; the release's
-  # own farhelm then does every change under the installation lock (step 7
-  # of main). A fresh install builds the bundle beside its place and renames
-  # it in. An update changes it in place, possibly while Farhelm runs from
-  # it, one complete file or version folder at a time in an order where
-  # stopping after any step leaves an app that launches the old version or
-  # the new one, and the ownership record says the install is unfinished
-  # until it is. Running the installer again finishes the job.
+  # The app bundle ~/Applications/Farhelm.app is the whole installation, and
+  # ~/.local/bin/farhelm only a symlink into it
+  # (SHARED/mac-bundle-layout.md). This script resolves the version,
+  # downloads and checks the release, and stages it; the release's own
+  # farhelm then does every change under the installation lock (step 7 of
+  # main). A fresh install builds the bundle beside its place and renames it
+  # in. An update changes it in place, possibly while Farhelm runs from it,
+  # one complete file or version folder at a time in an order where stopping
+  # after any step leaves an app that launches the old version or the new
+  # one, and the ownership record says the install is unfinished until it
+  # is. Running the installer again finishes the job.
   # ---------------------------------------------------------------------
 
   # TARGET|ARCHIVE|BINARY, one row per published archive. This is the single
@@ -313,9 +313,8 @@ aarch64-apple-darwin|farhelm-desktop-aarch64-apple-darwin.tar.gz|farhelm-desktop
   # ~/.local/bin/farhelm), so its text is a contract with every session a
   # Farhelm ever started: a later installer may replace it only by rename,
   # and only with a script that forwards every invocation this one accepts
-  # the same way (SPEC_impl.md, "What running sessions hold across
-  # versions"). It is a shell script because scripts need no code signature
-  # on Apple silicon, so it needs no release packaging.
+  # the same way (R-JGSPR). It is a shell script because scripts need no
+  # code signature on Apple silicon, so it needs no release packaging.
   #
   # Inside a session ($FARHELM_SUPERVISOR_SOCK set, with a running-version
   # record beside that socket) it runs the version the session's supervisor
@@ -744,7 +743,7 @@ PLIST_EOF
     # name: FARHELM_RELEASE_BASE_URL, the release mirror setting the
     # standalone helm had before it was removed, was safe for the helm
     # because the helm verifies the release signature, and this script
-    # verifies none itself (SPEC.md, "Installation and updates"), so that
+    # verifies none itself (R-B85A8), so that
     # variable still exported in a shell must never redirect an install.
     # Plain HTTP is accepted only for a loopback fixture (see
     # validate_release_base_url); an HTTPS value keeps the same
@@ -1140,11 +1139,11 @@ EOF
     fi
 
     # 7. Install the app. ~/Applications/Farhelm.app is the whole
-    # installation (SPEC_impl.md, "Side-by-side versions inside
-    # Farhelm.app"): each version's farhelm in its own Contents/Versions/<v>/
-    # folder, the Installed record Contents/Versions/installed naming the one
-    # the next start uses, the forwarder at Contents/MacOS/farhelm, the app's
-    # main program Contents/MacOS/farhelm-desktop, and an ownership record.
+    # installation (SHARED/mac-bundle-layout.md): each version's farhelm in
+    # its own Contents/Versions/<v>/ folder, the Installed record
+    # Contents/Versions/installed naming the one the next start uses, the
+    # forwarder at Contents/MacOS/farhelm, the app's main program
+    # Contents/MacOS/farhelm-desktop, and an ownership record.
     # ~/.local/bin/farhelm is only a symlink to the forwarder, for Terminal.
     #
     # The bundle is what makes the app reachable by name from

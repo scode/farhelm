@@ -134,7 +134,7 @@ fn press_save(cx: &mut VisualTestContext) {
     click(cx, SAVE);
 }
 
-/// SPEC.md: the field "defaults to `md, txt, json, png, jpg, jpeg, gif, webp, bmp, avif`", is labelled for the modifier
+/// R-BTDV3: the field "defaults to `md, txt, json, png, jpg, jpeg, gif, webp, bmp, avif`", is labelled for the modifier
 /// that opens a download, and its value lives in the shared preference row, so a list saved elsewhere must show while
 /// the user has not typed. Specified: with nothing saved, on the Mac, the field holds the default under "File types to
 /// open with Cmd-click" with no warning; a pushed `md, html` shows in the field with the HTML warning; on Linux the
@@ -159,12 +159,12 @@ fn the_field_shows_the_default_then_follows_a_pushed_list(cx: &mut TestAppContex
     assert!(painted(cx).contains("File types to open with Ctrl-click"));
 }
 
-/// SPEC.md: "This field requires an explicit, acknowledged save, but its value lives in the shared preference row", and
-/// the helm stores one normalized spelling. Specified: typing ` .JSON, md, HTML, ` warns about `html` at once and sends
-/// nothing; Save sends one `PUT /api/preferences` with only `open_extensions: "json, md, html"`, with Save busy and
-/// saying "Saving…" while it is out; the helm pushes the row with that list and then replies, as it does for every
-/// save, and the field then holds the stored spelling and "File types saved" shows. The push comes while the field is
-/// saving, when its draft does not follow, so this is the path the field takes up the stored list itself.
+/// R-BTDV3: "The field requires an explicit, acknowledged save, but its value lives in the helm's shared preference
+/// row", and the helm stores one normalized spelling. Specified: typing ` .JSON, md, HTML, ` warns about `html` at once
+/// and sends nothing; Save sends one `PUT /api/preferences` with only `open_extensions: "json, md, html"`, with Save
+/// busy and saying "Saving…" while it is out; the helm pushes the row with that list and then replies, as it does for
+/// every save, and the field then holds the stored spelling and "File types saved" shows. The push comes while the
+/// field is saving, when its draft does not follow, so this is the path the field takes up the stored list itself.
 #[gpui::test]
 fn save_sends_the_normalized_list_and_says_it_was_saved(cx: &mut TestAppContext) {
     let (mut helm, cx) = show_file_types(cx, None, Platform::Mac);
@@ -190,7 +190,7 @@ fn save_sends_the_normalized_list_and_says_it_was_saved(cx: &mut TestAppContext)
     assert!(painted(cx).contains("File types saved"));
 }
 
-/// SPEC.md: "The warnings follow the draft as typed, including when another entry is malformed", and a list the helm
+/// R-66G6T: "The warnings follow the draft as typed, including when another entry is malformed", and a list the helm
 /// would refuse is not worth sending: the field checks it with the helm's own parser. Specified: typing `tar.gz,
 /// command` warns about `command`; Save sends nothing and shows the parser's reason; the field keeps what was typed;
 /// changing the list takes the reason away, as the old field cleared it on input.
@@ -211,7 +211,7 @@ fn a_malformed_list_sends_nothing_and_says_why(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md: "A refused save leaves the draft and current helm policy unchanged and shows the reason inline."
+/// R-66G6T: "A refused save leaves the draft and the current helm policy unchanged and shows the reason inline."
 /// Specified: a Save of `md, sh` refused with 400 "fixture refusal" shows those words, no saved line, and the field
 /// still holds `md, sh`.
 #[gpui::test]
@@ -228,7 +228,7 @@ fn a_refused_save_keeps_the_draft_and_shows_the_helms_words(cx: &mut TestAppCont
     assert_eq!(typed(cx), "md, sh");
 }
 
-/// SPEC.md: "saving an empty list disables opening while downloads still save", so an empty field is a list to save,
+/// R-BTDV3: "saving an empty list disables opening while downloads still save", so an empty field is a list to save,
 /// not a missing one. Specified: Save of an empty field sends `open_extensions: ""`.
 #[gpui::test]
 fn an_empty_field_saves_an_empty_list(cx: &mut TestAppContext) {

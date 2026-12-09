@@ -370,7 +370,7 @@ fn one_rebuild(helm: &mut FakeHelm, name: &str, host: i64) -> FakeCommand {
     rebuild
 }
 
-/// SPEC.md: "The list shows each recipe's … build status per place, with Rebuild per place". The places are pushed, so
+/// R-7Y32C: "The list shows each recipe's … build status per place, with Rebuild per place". The places are pushed, so
 /// the lines come from the store with nothing read, and the account place is the row's built-snapshot line's, so
 /// drawing it here too would say the same thing twice. Specified: showing Recipes reads only the account; the row has
 /// one line per container place from the pushed places, none for the Tensorlake account: a registered host by its name
@@ -828,12 +828,12 @@ fn epoch_now(cx: &mut VisualTestContext) -> u64 {
         .unwrap_or_default()
 }
 
-/// SPEC.md: the prepared line shows "**Ready for new hosts and sessions** with age", and "age display can advance
-/// without a new helm read", which takes the ticker's 30-second clock; the clock must not be held while the section is
-/// not drawn (the ticker's rule). A ready snapshot runs no pulse, and the pushed catalog does not follow the clock, so
-/// only the clock can move its age. Specified: with a ready prepared snapshot made now and Recipes shown, the line says
-/// "prepared 0 s ago", the section holds the clock and no pulse; thirty seconds on it says "prepared 30 s ago" with
-/// nothing sent; once Sessions shows, it holds neither.
+/// R-P2A7C: the prepared line shows "**Ready for new hosts and sessions** with age", and R-B47CD: "the displayed age
+/// can advance without a new helm read", which takes the ticker's 30-second clock; the clock must not be held while the
+/// section is not drawn (the ticker's rule). A ready snapshot runs no pulse, and the pushed catalog does not follow the
+/// clock, so only the clock can move its age. Specified: with a ready prepared snapshot made now and Recipes shown, the
+/// line says "prepared 0 s ago", the section holds the clock and no pulse; thirty seconds on it says "prepared 30 s
+/// ago" with nothing sent; once Sessions shows, it holds neither.
 #[gpui::test]
 fn a_ready_snapshots_age_moves_on_the_clock_which_goes_when_hidden(cx: &mut TestAppContext) {
     let (mut helm, cx) = show_recipes_with_places(cx, Vec::new(), Vec::new());
@@ -867,7 +867,7 @@ fn a_ready_snapshots_age_moves_on_the_clock_which_goes_when_hidden(cx: &mut Test
     assert_eq!(holds_time(cx), (false, false), "neither once hidden");
 }
 
-/// A running preparation pulses like a build (SPEC.md: "a pulsing current phase and step count while preparing"), and
+/// A running preparation pulses like a build (R-P2A7C: "a pulsing current phase and step count while preparing"), and
 /// the pulse must go when the section is hidden, or the tick loop keeps waking for nothing. Specified: with one recipe
 /// pushed preparing and Recipes shown, the line names its phase and step, the ticker ticks and the section holds the
 /// pulse and the clock (the line shows the elapsed time); once Sessions shows, it holds neither and half a second

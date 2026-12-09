@@ -1,7 +1,7 @@
 //! A session's plain Replace as the session list runs it: the question, the precondition the request carries, what the
 //! row shows while it waits, and where the user ends up once the replacement exists.
 //!
-//! SPEC.md, "Lifecycle operations": Replace creates a new session (new id, fresh conversation, same host, directory,
+//! R-FHFW5: Replace creates a new session (new id, fresh conversation, same host, directory,
 //! title and launch) and then deletes the source. Ported from the old app's `replace_consequence` and `delete_guard`
 //! (`status.rs`), the row's Replace question (`list/row.rs`), `do_replace` (`list/view.rs`) and `LaunchProgress`
 //! (`launch_progress.rs`) at the reference commit. Here's the TLDR of the rules:
@@ -12,17 +12,17 @@
 //!   question (or the skipped click) was drawn from ([`delete::guard`]): a question that said nothing was alive is
 //!   refused if something runs by then, and one that warned only about tabs is refused if the agent runs again. A
 //!   refused removal still leaves the replacement, which the helm's words name.
-//! - **No retry key.** The GUI writes no retry keys (SPEC_impl.md, "One failure path: the reset"), so the request
-//!   carries no `intent_key`. It sets `confirm_yolo` only when it is sent again after the user confirmed the YOLO
-//!   question ([`super::replace_yolo`]): a host that asks before YOLO launches refuses a YOLO launch's Replace without
-//!   it, and that refusal asks the question. Every other refusal shows on the row as described below.
+//! - **No retry key.** The GUI writes no retry keys (R-B403W), so the request carries no `intent_key`. It sets
+//!   `confirm_yolo` only when it is sent again after the user confirmed the YOLO question ([`super::replace_yolo`]): a
+//!   host that asks before YOLO launches refuses a YOLO launch's Replace without it, and that refusal asks the
+//!   question. Every other refusal shows on the row as described below.
 //! - **A host change comes first.** Replace waits for one ([`menu::launch_wait`]).
 //! - **A long wait says so.** After two seconds the row shows "Replacing on <host>… <n> s", the host as the helm names
 //!   it and the whole seconds since the request went out, moved on once a second ([`super::outcome`]'s clock and its
 //!   [`super::outcome::row_wait_line`], which a Restart shares); a quick reply adds nothing.
 //! - **The replacement opens only where the source was open.** On success the replacement is selected only if the
 //!   source is still the selected session when the reply lands, and its terminal takes focus only if the user has not
-//!   moved on since the click (SPEC.md, "Who may move focus"); otherwise it just appears in the list. That the source is
+//!   moved on since the click (R-V4P1S); otherwise it just appears in the list. That the source is
 //!   still selected when the reply lands, although the helm removed it first, is the selection rules' doing
 //!   ([`super::selection`], "A Replace keeps its own source open until it answers"). A refusal shows as "Replace: <the
 //!   helm's words>" on the row and in its menu, for as long as [`super::outcome`] says.
@@ -119,7 +119,7 @@ pub(crate) fn consequence(row: &SessionRow) -> String {
 /// then sends: Replace's consequence ending in "the session launched here takes its place." (the launcher's settings are
 /// an edited copy, so "the same settings" would be untrue there), and the Delete guard of the same row. A source showing
 /// nothing alive gets no warning and `NothingAlive`, so one restarted behind the user's back is kept rather than killed
-/// unannounced (SPEC.md, "Replace with": the launch button "is the confirmation of that delete"). The old launcher's
+/// unannounced (R-2PHC8: "Replace with's launch button confirms the delete"). The old launcher's
 /// `replace_with_warning` and `replace_with_consequence` at the reference commit; kept here beside plain Replace's
 /// wording so the two cannot drift apart.
 pub(crate) fn launcher_warning(row: &SessionRow) -> (Option<String>, DeleteGuard) {
@@ -151,8 +151,8 @@ pub(crate) struct Frozen {
 /// tier, and its Cancel says in its help what Cancel keeps, as the old row's did.
 ///
 /// On the interrupted card ([`Surface::Card`]) it is the old card's inline question instead: the consequence alone,
-/// since the card stands in the open session's own pane, and no rule for a click on empty space, which SPEC.md says the
-/// card's question does not have yet ("Opening and closing") and which an inline question may not carry.
+/// since the card stands in the open session's own pane, and no rule for a click on empty space, which R-K8WN2 says the
+/// card's question does not have yet and which an inline question may not carry.
 pub(crate) fn question(
     key: &str,
     row: &SessionRow,
@@ -351,7 +351,7 @@ fn send_as(
 /// in `window` as the row's own Replace does: asked on the row ([`Surface::Row`], where a YOLO question for it shows)
 /// and counting "moved on" from `mark`, the press of the bar's button. A row queued behind others on its host is sent
 /// well after that press, so the mark must be the press's rather than one taken here: otherwise a replacement would
-/// take focus, or its YOLO question would, after the user had moved on (SPEC.md, "Who may move focus"). Says why
+/// take focus, or its YOLO question would, after the user had moved on (R-V4P1S). Says why
 /// nothing was sent, and otherwise runs `then` once the Replace has settled, so the batch can move its host's queue on;
 /// a reset drops `then` with the Replace's own waiting.
 ///

@@ -1,7 +1,7 @@
 //! The explicitly saved checkout fields: a checkout folder (the shared field, [`CheckoutField::folder`]) and Settings'
 //! all-hosts post-clone command ([`CheckoutField::post_clone`]).
 //!
-//! SPEC.md, "Managed checkouts" and "Session list" (Checkouts); SPEC_impl.md, "Checkout configuration".
+//! `CONTRACT/checkouts.md` (R-QRFJF, R-GG4C8); `crates/farhelm-helm/src/launches/CONTRACT.md` (checkout configuration).
 //! Ported from the old app's `CheckoutRootField` (`checkout_root.rs`) and `CheckoutPostCloneField`
 //! (`checkout_post_clone.rs`) at reference commit `24bc0580`, with their labels, notes, button words and outcome lines.
 //! The two were one shape in the old app (a label, a field, a note, Save or Retry, and a saved or failure line, the
@@ -15,14 +15,14 @@
 //!   Save does nothing, so a slow read can never turn the empty field into a clear (the old "stays locked until its
 //!   initial read completes"). A failed read shows the helm's reason with Retry in place of Save.
 //! - **Explicit Save, of an edited draft only.** The field is a [`DraftInput`]. Save and Use default carry the exact
-//!   value last loaded, so the helm can refuse a save if the command line has since changed that field (SPEC.md,
-//!   "One GUI at a time"). Both a done and a refused save lead to a fresh read. A refusal discards the edit and shows
+//!   value last loaded, so the helm can refuse a save if the command line has since changed that field (R-C4076).
+//!   Both a done and a refused save lead to a fresh read. A refusal discards the edit and shows
 //!   the helm's reason until the next save starts. The field is read-only through the save and the read that follows,
 //!   so a second save always starts from a value the user has had a chance to see.
 //! - **What Save sends.** A folder is sent trimmed, and an empty one as `null`, which clears that scope (a host then
 //!   inherits the default). A command is sent verbatim, spacing and newlines included, and only an all-whitespace one
-//!   as `null` (SPEC.md: "clears it when an all-whitespace field is saved"; "The command field preserves all other
-//!   spacing and newlines"). A stored explicit disable (`""`) and an unset command both show as an empty field, and
+//!   as `null` (R-GG4C8: "Saving an all-whitespace field clears it"; "The command field keeps all other spacing and
+//!   newlines"). A stored explicit disable (`""`) and an unset command both show as an empty field, and
 //!   opening never writes either back. A host's folder also offers Use default, an explicit clear even when the draft
 //!   is untouched, shown while the host has a folder of its own.
 //! - **Saves are the operation store's work**, under the key of what they save: [`OpKey::preferences`] for the
@@ -88,7 +88,7 @@ pub(super) struct Words {
     /// The words above the field, which are also its accessible name.
     pub(super) label: &'static str,
     /// The field's hover help. The old fields had none (the component layer requires one); these say what the value is
-    /// for, in SPEC.md's terms.
+    /// for, in `CONTRACT/checkouts.md`'s terms.
     pub(super) help: &'static str,
     save_help: &'static str,
     retry_help: &'static str,
@@ -248,8 +248,8 @@ pub struct CheckoutUpdated {
 ///
 /// The folder field ([`CheckoutField::folder`]) is shared. Settings → Checkouts draws it over the default folder; the
 /// host settings dialog draws it over a host's own folder ([`FolderScope::Host`], the default as placeholder and Use
-/// default to clear the override, SPEC.md "Topology"); and the launcher's managed-checkout destination is to draw
-/// it over the default folder when the chosen host has no folder in effect (SPEC.md, "Managed checkouts"), subscribing
+/// default to clear the override, R-MQYRV); and the launcher's managed-checkout destination is to draw
+/// it over the default folder when the chosen host has no folder in effect (R-HMS9P), subscribing
 /// to [`CheckoutUpdated`] to refresh setup eligibility and its preview. Each owner makes the view when its dialog or section first
 /// shows (which reads the route then), keeps the entity for as long as the dialog is open, and draws it as a child: a
 /// new view for each opening, so a reply reaches only the opening it was sent for. Enter in the field saves nothing, as

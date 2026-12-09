@@ -1,17 +1,16 @@
 //! Verify the Mac app bundle, which is the whole installation, before
 //! uninstall can name any removal path.
 //!
-//! The installer lays the app out side by side (SPEC_impl.md, "Side-by-side
-//! versions inside Farhelm.app"): each kept version's `farhelm` in
-//! `Contents/Versions/<version>/`, the Installed record
-//! `Contents/Versions/installed`, the forwarder `Contents/MacOS/farhelm`, the
-//! app's main program `Contents/MacOS/farhelm-desktop`, `Info.plist`, the icon,
-//! and an ownership record, `Contents/.farhelm-installation`, that names the
-//! Terminal link (`~/.local/bin/farhelm`) this installation owns. The record
-//! carries no checksums, because every other file changes on every update;
-//! ownership rests on the record, the fixed layout (anything the installer
-//! never writes refuses), and every entry being a real file or directory owned
-//! by the user.
+//! The installer lays the app out side by side (`SHARED/mac-bundle-layout.md`):
+//! each kept version's `farhelm` in `Contents/Versions/<version>/`, the
+//! Installed record `Contents/Versions/installed`, the forwarder
+//! `Contents/MacOS/farhelm`, the app's main program
+//! `Contents/MacOS/farhelm-desktop`, `Info.plist`, the icon, and an ownership
+//! record, `Contents/.farhelm-installation`, that names the Terminal link
+//! (`~/.local/bin/farhelm`) this installation owns. The record carries no
+//! checksums, because every other file changes on every update; ownership rests
+//! on the record, the fixed layout (anything the installer never writes
+//! refuses), and every entry being a real file or directory owned by the user.
 //!
 //! The running CLI is how the installation is found: uninstall is reached
 //! through the link and the forwarder, so it runs as
@@ -568,7 +567,7 @@ pub(crate) mod tests {
     /// The whole installed app is planned, in the order that keeps the
     /// retry command alive longest, and the Terminal link goes last.
     ///
-    /// Why: SPEC.md has the CLI stay available until the other removal
+    /// Why: R-WHK6T has the CLI stay available until the other removal
     /// steps succeed, and in this layout the CLI is the link, the
     /// forwarder, the Installed record and the running version's folder.
     #[test]

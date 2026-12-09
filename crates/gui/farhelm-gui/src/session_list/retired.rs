@@ -1,10 +1,10 @@
 //! Retired containerized sessions: what the list and the open session's view withdraw from a session of the earlier
 //! container model, which supports Delete only.
 //!
-//! SPEC.md, "Retired containerized sessions": the earlier model, whose supervisor stayed outside the container, is
-//! retired; "Existing sessions support Delete only. Opening terminals or tabs, exec, Stop, Restart, Clone, Replace and
-//! Replace with are refused." The helm refuses all of them, so a session that offered them would look ordinary while
-//! every action failed. Ported from the old app's handling of `Session::is_retired_container` (`lib.rs`, `list/row.rs`,
+//! R-6BR2C: the earlier model, whose supervisor stayed outside the container, is retired; "Retired containerized
+//! sessions support Delete only; opening terminals or tabs, exec, Stop, Restart, Clone, Replace and Replace with are
+//! refused." The helm refuses all of them, so a session that offered them would look ordinary while every action
+//! failed. Ported from the old app's handling of `Session::is_retired_container` (`lib.rs`, `list/row.rs`,
 //! `list/view.rs` and `session_view.rs` at the reference commit, and `retired-container-sessions.spec.ts`). Here's the
 //! TLDR of the rules:
 //!
@@ -24,7 +24,7 @@
 //!   opens nothing for such a session either (`super::rename`), as the old list's metadata fence refused it.
 //! - **No seen stamp.** Opening the session never marks it seen (`super::selection::seen_due`): the old app kept a
 //!   retired session's stored metadata unchanged, even on selection, and the helm's seen route refuses it. It is the
-//!   one session the automatic mark skips; stale and ended sessions are marked (SPEC.md, "Status").
+//!   one session the automatic mark skips; stale and ended sessions are marked (R-PB3GC).
 //! - **The open session's view** mounts no terminal and no tab strip and opens no stream, its header draws Delete
 //!   alone, and a card in the terminal's place says why (`crate::session_pane::retired`).
 //! - **No pin drag.** A retired pin's row draws no grip and no drag of it starts (`super::pin_drag`), as the old app

@@ -164,7 +164,7 @@ fn each_work_kind_uses_its_declared_channel_lane(cx: &mut TestAppContext) {
     }
 }
 
-/// SPEC_impl.md, "Work that finishes later", names this test: independent actions on different sessions each keep
+/// R-TS3PM names this test: independent actions on different sessions each keep
 /// their completion handling until they settle. Specified: a Rename on `a` and a Delete on `b` are in flight together;
 /// a second action on `a` is refused while its Rename runs; `a`'s refusal settles only `a` and is recorded on `a`'s
 /// row while `b` stays in flight; then `b` settles with its own outcome. The row's failure stays until the next
@@ -368,7 +368,7 @@ fn a_refused_operation_keeps_its_status_and_markers_beside_its_words(cx: &mut Te
 }
 
 /// Why this matters: while a Delete runs, its row says what is happening ("stopping the agent", "stopping its terminal
-/// tabs" or "deleting", SPEC.md, "Lifecycle operations"), and the only honest source for that is the precondition the
+/// tabs" or "deleting", R-GDF5Z), and the only honest source for that is the precondition the
 /// request actually carries. Were the in-flight work recorded apart from the command, a caller could start an
 /// unconditional Delete while the row claimed there was nothing alive to stop.
 ///
@@ -622,8 +622,8 @@ fn forgetting_leaves_work_in_flight_on_the_key_alone(cx: &mut TestAppContext) {
     assert_eq!(state(cx), (None, words), "and its refusal is recorded");
 }
 
-/// A reset drops the UI's waiting, never the helm's work: SPEC_impl.md says dropping a waiter never cancels work the
-/// helm accepted, and that a completion queued across a reset must not reach the new UI session. Specified: with a
+/// A reset drops the UI's waiting, never the helm's work: R-S6GA7 says dropping a waiter never cancels work the helm
+/// accepted, and R-PFA82 that a completion queued across a reset must not reach the new UI session. Specified: with a
 /// Rename and a Delete in flight, a reply already on the feed when the channel breaks reaches no completion, the
 /// rebuilt session starts with nothing in flight, the GUI sends the helm nothing more (no cancel), the failures the
 /// retired store recorded are gone with it, and the retired store starts nothing.
@@ -699,7 +699,7 @@ fn a_reset_drops_pending_completions_without_cancelling_the_helms_work(cx: &mut 
 }
 
 /// A completion that would move focus, open a dialog or switch sessions must first ask whether the user moved on
-/// (SPEC.md, "Who may move focus"), and the answer has to come from the moment the work started, not when it settled.
+/// (R-51X61), and the answer has to come from the moment the work started, not when it settled.
 /// Specified: work during which the user pressed a key settles with `user_moved_on`; work during which they did
 /// nothing settles without it.
 #[gpui::test]
@@ -1029,7 +1029,7 @@ fn titled(title: &str) -> CollectionState {
     }
 }
 
-/// SPEC_impl.md, "Drafts", names this test: load, save untouched, compare. An untouched draft must send back the
+/// R-P63VN names this test: load, save untouched, compare. An untouched draft must send back the
 /// helm's own bytes; an editor that sent its escaped presentation, or trimmed or repaired the title, would rename the
 /// session to something the user never typed. Specified: a title holding a direction override, a zero-width
 /// character, a literal `<U+` and surrounding spaces, loaded from the store and saved untouched, goes out as exactly
@@ -1060,7 +1060,7 @@ fn a_draft_saved_untouched_sends_the_helms_own_bytes(cx: &mut TestAppContext) {
     );
 }
 
-/// SPEC.md's Rename rule: a refusal leaves the draft and its error visible for correction, and SPEC_impl.md adds that
+/// R-XRY0V, the Rename rule: a refusal leaves the draft and its error visible for correction, and R-68T9A adds that
 /// a failed save is reported, never retried and never treated as saved. Specified: a touched draft follows no push;
 /// a draft whose save is in flight says so and refuses edits, and a second Save meanwhile is refused; the refusal keeps
 /// the typed title and the touched mark, records the helm's words, reaches the editor's completion, and sends nothing
@@ -1338,7 +1338,7 @@ fn push(editor: &Entity<FieldEditor>, value: &str, cx: &mut VisualTestContext) {
 }
 
 /// The rule the bound field exists to keep for every editor at once: a refresh never changes what the user is typing
-/// (SPEC.md, "Things changing underneath"), while a field the user has not touched shows the current value. Specified:
+/// (R-RBT5F), while a field the user has not touched shows the current value. Specified:
 /// an untouched field shows a pushed value; once the user types, the draft holds the field's text and a later push
 /// changes neither.
 #[gpui::test]
@@ -1848,7 +1848,7 @@ fn in_flight(
 }
 
 /// Why this matters: a bulk Stop or Delete row queued behind its host's other rows must read as pending everywhere the
-/// store is read (SPEC.md: "Accepted queued rows remain pending until their completions finish"), or another action
+/// store is read (R-7VQSH: "Accepted queued rows stay pending until done"), or another action
 /// could start on it before its turn. Specified: a held Delete is reported by `in_flight` and `any_in_flight` as that
 /// Delete, guard included, a start on the key is refused as busy with it, and nothing is sent.
 #[gpui::test]

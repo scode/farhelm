@@ -1,5 +1,5 @@
-//! Agent approval cards: the requests an agent's `farhelm` command waits on until the user answers them here (SPEC.md,
-//! "Agent-spawned sessions").
+//! Agent approval cards: the requests an agent's `farhelm` command waits on until the user answers them here
+//! (`CONTRACT/agent-cli-approvals.md`).
 //!
 //! The helm decides everything about a request: whether to ask, the per-host permissions, the nine-minute expiry, the
 //! agent YOLO rule and which answers it accepts (`crates/farhelm-helm/src/approvals.rs`). It pushes the requests

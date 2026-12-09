@@ -61,10 +61,10 @@ fn marks_in<'a>(marks: &Marks, among: &[&'a str]) -> Vec<&'a str> {
         .collect()
 }
 
-/// Why this matters: SPEC.md, "Session list": "Cmd+click (macOS) or Ctrl+click (Linux) toggles one row's mark" and
-/// "Shift takes precedence when both kinds of modifier are held"; the old app accepted both toggle keys on every
-/// platform, and the rule still does (macOS turns a Ctrl-click into a secondary click before it gets here). Specified:
-/// no modifier and Alt alone open; Ctrl, Cmd and both toggle; Shift with any of them marks a range.
+/// Why this matters: R-XMZWD: "Cmd+click (macOS) or Ctrl+click (Linux) toggles one row's mark" and "Shift wins when
+/// both modifiers are held"; the old app accepted both toggle keys on every platform, and the rule still does (macOS
+/// turns a Ctrl-click into a secondary click before it gets here). Specified: no modifier and Alt alone open; Ctrl, Cmd
+/// and both toggle; Shift with any of them marks a range.
 #[test]
 fn shift_wins_and_both_toggle_keys_work_everywhere() {
     let with = |shift, control, platform, alt| Modifiers {
@@ -103,7 +103,7 @@ fn shift_wins_and_both_toggle_keys_work_everywhere() {
 }
 
 /// Why this matters: a range is what the user sees between two rows, so it follows the order shown (pins first, held),
-/// not the helm's, and it replaces the earlier marking rather than adding to it (SPEC.md: Shift-click "marks the
+/// not the helm's, and it replaces the earlier marking rather than adding to it (R-M35J3: Shift+click "marks the
 /// range"). Specified: over d, b, a, c shown with b open, Shift on c marks b, a and c (both ends included) and drops an
 /// earlier mark on d and on the hidden x; Shift on the open row marks only it.
 #[test]
@@ -122,7 +122,7 @@ fn a_range_follows_the_order_shown_and_replaces_every_earlier_mark() {
     assert_eq!(marks_in(&marks, &["d", "b", "a", "c", "x"]), ["b"]);
 }
 
-/// Why this matters: SPEC.md: with the open session not displayed, Shift-click "marks only the clicked row", and a row
+/// Why this matters: R-M35J3: with the open session not displayed, Shift+click "marks only that row", and a row
 /// the list does not show cannot be clicked into a mark. Specified: with no open session, and with an open session the
 /// list hides, Shift on c marks only c; a gesture on a key not shown changes nothing.
 #[test]
@@ -139,11 +139,11 @@ fn a_hidden_or_missing_anchor_marks_only_the_clicked_row() {
     assert_eq!(marks_in(&marks, &["a", "b", "c", "elsewhere"]), ["a"]);
 }
 
-/// Why this matters: SPEC.md: Cmd+click (macOS) or Ctrl+click (Linux) "toggles one row's mark, including the open row",
-/// "Filtering or opening Hosts retains hidden marks but never counts or acts on them", and "A plain accepted row click
-/// opens that session and clears all marks". Specified: toggling the open row marks then unmarks it; a mark on a row
-/// the list stops showing stays stored but is not effective, and comes back when the row is shown again; effective
-/// marks follow the order shown, and an empty list shows none; a plain click clears every mark, the hidden ones too.
+/// Why this matters: R-XMZWD: Cmd+click (macOS) or Ctrl+click (Linux) toggles one row's mark, the open row included;
+/// R-PTEYX: hidden marks "are kept but never counted or acted on"; and R-TH1N5: "A plain accepted row click opens that
+/// session and clears all marks". Specified: toggling the open row marks then unmarks it; a mark on a row the list
+/// stops showing stays stored but is not effective, and comes back when the row is shown again; effective marks follow
+/// the order shown, and an empty list shows none; a plain click clears every mark, the hidden ones too.
 #[test]
 fn toggling_keeps_hidden_marks_which_never_count() {
     let mut marks = Marks::default();
@@ -180,7 +180,7 @@ fn every_marking_choice_counts_and_pruning_does_not() {
     assert!(!marks.contains("a"), "pruned");
 }
 
-/// Why this matters: SPEC.md has the marked menu offer "Pin (only unpinned marks), Unpin (only pinned), Mark read and
+/// Why this matters: R-6WZNJ has the marked menu offer "Pin (only unpinned marks), Unpin (only pinned), Mark read and
 /// Mark unread (only marks whose own menu offers it)". Specified: an unpinned row is Pin's and a pinned one Unpin's; an
 /// idle row with output nobody has seen is Mark read's, with the activity its row shows; an idle row seen is Mark
 /// unread's; an exited row is neither's.
@@ -220,7 +220,7 @@ fn each_metadata_action_takes_the_rows_its_own_menu_would() {
     }
 }
 
-/// Why this matters: SPEC.md: "the answer authorizes only the listed identities and drawn consequences" and a target
+/// Why this matters: R-G7ACS: "the answer authorizes only the listed identities and drawn consequences" and a target
 /// is never gained, so an action keeps the rows it drew with their drawn values. Specified: of drawn targets a (drawn
 /// with activity 5), b and c, with b no longer marked, c no longer shown and d newly marked and shown, the action keeps
 /// only a, still with activity 5.
@@ -480,12 +480,13 @@ fn top(cx: &mut VisualTestContext, selector: &'static str) -> f32 {
 
 // ---- Gestures ------------------------------------------------------------------------------------------------------
 
-/// Why this matters: SPEC.md, "Session list": Shift+click marks the range from the open session "without opening it",
-/// Cmd+click (macOS) or Ctrl+click (Linux) "toggles one row's mark, including the open row", and "a plain accepted row
-/// click opens that session and clears all marks"; the old spec's case "range and toggle keep the open session".
-/// Specified, by real clicks over a, b, c and d with a open: Ctrl on c marks c alone, and nothing is opened or sent;
-/// Cmd on a adds the open row; Shift on c replaces both with a, b and c; Ctrl on b unmarks b; the open session is a
-/// throughout, and the count reads "2 marked"; a plain click on d opens d and leaves nothing marked, stored or drawn.
+/// Why this matters: R-M35J3: Shift+click marks the range from the open session "without opening it"; R-XMZWD:
+/// Cmd+click (macOS) or Ctrl+click (Linux) toggles one row's mark, the open row included; and R-TH1N5: "a plain
+/// accepted row click opens that session and clears all marks"; the old spec's case "range and toggle keep the open
+/// session". Specified, by real clicks over a, b, c and d with a open: Ctrl on c marks c alone, and nothing is opened
+/// or sent; Cmd on a adds the open row; Shift on c replaces both with a, b and c; Ctrl on b unmarks b; the open session
+/// is a throughout, and the count reads "2 marked"; a plain click on d opens d and leaves nothing marked, stored or
+/// drawn.
 #[gpui::test]
 fn marking_clicks_open_nothing_and_a_plain_click_opens_and_clears(cx: &mut TestAppContext) {
     let (mut fake, list, cx) = open_list(cx, fleet(&["a", "b", "c", "d"]));
@@ -517,7 +518,7 @@ fn marking_clicks_open_nothing_and_a_plain_click_opens_and_clears(cx: &mut TestA
     assert!(!stored(&list, "a", cx) && !stored(&list, "c", cx));
 }
 
-/// Why this matters: SPEC.md: Shift+click marks the range "in displayed order", and a pinned row is displayed first
+/// Why this matters: R-M35J3: the Shift+click range "follows the displayed order", and a pinned row is displayed first
 /// whatever the helm's order; a range taken over the helm's order would mark rows the user did not click between.
 /// Specified: with a open and the helm serving a, u, p and v, p pinned (drawn p, a, u, v), Shift on p marks p and a,
 /// the two rows between and including the open row and p on screen, and not u, which lies between them in the helm's
@@ -544,7 +545,7 @@ fn a_range_follows_the_order_on_screen_not_the_helms(cx: &mut TestAppContext) {
     assert_eq!(markers(cx), ["a", "p"]);
 }
 
-/// Why this matters: SPEC.md: "Row controls keep their own actions" (the menu button, the status dot, the bell); a
+/// Why this matters: R-TH1N5: "row controls keep their own actions" (the menu button, the status dot, the bell); a
 /// click on one must neither mark its row nor clear the marks, or reaching a row's menu would lose the user's marking.
 /// Specified: with c marked and a open, a click on b's menu button opens b's menu, one on b's status dot sends b's seen
 /// toggle, and one on b's bell opens its notification list, and after each c alone is still marked and a still open.
@@ -588,9 +589,9 @@ fn row_controls_neither_mark_nor_clear(cx: &mut TestAppContext) {
 
 // ---- What counts -----------------------------------------------------------------------------------------------------
 
-/// Why this matters: SPEC.md: "Filtering or opening Hosts retains hidden marks but never counts or acts on them"; the
-/// old spec's "metadata acts only on displayed eligible rows" starts from a mark a filter hides. Specified: with b and
-/// c marked, a filtered listing without b counts "1 marked" and draws only c marked while b stays stored; the complete
+/// Why this matters: R-PTEYX: hidden marks, under a filter or Hosts, "are kept but never counted or acted on"; the old
+/// spec's "metadata acts only on displayed eligible rows" starts from a mark a filter hides. Specified: with b and c
+/// marked, a filtered listing without b counts "1 marked" and draws only c marked while b stays stored; the complete
 /// listing bringing b back counts "2 marked" again; with the Hosts panel shown no bar is drawn and both stay stored,
 /// and back on Sessions the bar counts "2 marked".
 #[gpui::test]
@@ -624,8 +625,8 @@ fn hidden_marks_survive_a_filter_and_hosts_and_are_never_counted(cx: &mut TestAp
     assert_eq!(count(cx).as_deref(), Some("2 marked"));
 }
 
-/// Why this matters: SPEC.md: "failed listings expose no targets", yet a failed read is no evidence that anything went,
-/// so the marks must survive it. Specified: with b marked, a listing the helm could not read draws no bar and no
+/// Why this matters: R-PTEYX: "a failed listing exposes no targets", yet a failed read is no evidence that anything
+/// went, so the marks must survive it. Specified: with b marked, a listing the helm could not read draws no bar and no
 /// marker, and a Ctrl-click on a marks nothing; once the helm reads the listing again, b alone is marked.
 #[gpui::test]
 fn a_failed_listing_offers_nothing_and_forgets_nothing(cx: &mut TestAppContext) {
@@ -656,10 +657,10 @@ fn a_failed_listing_offers_nothing_and_forgets_nothing(cx: &mut TestAppContext) 
     assert_eq!(count(cx).as_deref(), Some("1 marked"));
 }
 
-/// Why this matters: a mark is forgotten on the same evidence as a session (SPEC.md: "A complete authoritative listing
-/// prunes vanished session keys, while a partial, filtered, failed or non-authoritative reply does not establish
-/// disappearance"). Specified: with b and c marked, a cut listing and a filtered listing that leave c out keep c
-/// stored; a complete listing without c forgets c and keeps b.
+/// Why this matters: a mark is forgotten on the same evidence as a session (R-83Z5B: "Only a complete authoritative
+/// listing prunes vanished marked session keys; a partial, filtered, failed or non-authoritative reply does not").
+/// Specified: with b and c marked, a cut listing and a filtered listing that leave c out keep c stored; a complete
+/// listing without c forgets c and keeps b.
 #[gpui::test]
 fn only_a_complete_listing_forgets_a_vanished_mark(cx: &mut TestAppContext) {
     let (mut fake, list, cx) = open_list(cx, fleet(&["a", "b", "c"]));
@@ -765,13 +766,13 @@ fn the_count_is_focusable_but_not_a_tab_stop(cx: &mut TestAppContext) {
 
 // ---- The marked menu -------------------------------------------------------------------------------------------------
 
-/// Why this matters: SPEC.md: "**Pin** applies only to unpinned marked rows and **Unpin** only to pinned ones. **Mark
-/// read** and **Mark unread** apply only to marked rows whose own menus offer that action. Metadata choices reuse the
-/// ordinary writes and row-local errors, and clear marks once their eligible writes have been dispatched"; the old
-/// spec's "metadata acts only on displayed eligible rows". Specified: over a open and unpinned, b pinned with unseen
-/// output, c exited and d, all marked and d then hidden by a filter, the menu is headed "3 marked" and offers Pin,
-/// Unpin, Mark read and Mark unread top to bottom; Pin sends a's and c's pin and nothing else, the marks (d's too) are
-/// gone before any reply, and focus is on the order's title; b marked again, Mark read sends b's seen mark at the
+/// Why this matters: R-6WZNJ: "Bulk Pin applies only to unpinned marked rows, Unpin only to pinned ones, and Mark
+/// read/unread and Mute/Unmute only to rows whose own menus offer them"; R-EG5RF: "Bulk metadata choices reuse the
+/// ordinary writes and row-local errors, and clear the marks once their eligible writes are dispatched"; and the old
+/// spec's "metadata acts only on displayed eligible rows". Specified: over a open and unpinned, b pinned with
+/// unseen output, c exited and d, all marked and d then hidden by a filter, the menu is headed "3 marked" and offers
+/// Pin, Unpin, Mark read and Mark unread top to bottom; Pin sends a's and c's pin and nothing else, the marks (d's too)
+/// are gone before any reply, and focus is on the order's title; b marked again, Mark read sends b's seen mark at the
 /// activity its row showed.
 #[gpui::test]
 fn metadata_writes_go_once_per_eligible_row_and_clear_the_marks(cx: &mut TestAppContext) {
@@ -848,7 +849,7 @@ fn metadata_writes_go_once_per_eligible_row_and_clear_the_marks(cx: &mut TestApp
     );
 }
 
-/// Why this matters: SPEC.md: a refused row "gets the ordinary action-specific not-started message, including a row
+/// Why this matters: R-87FAP: a refused row "gets the ordinary action-specific not-started message, including a row
 /// engaged by its own question or rename", and the line lasts as the row's refusals do, until the session's next
 /// operation starts (`outcome`'s rule). Without it a marked row with a request in flight would silently be left out.
 /// Specified: with b's Rename in flight and a and b marked, Pin sends a's pin alone and b's row line says "Pin: not
@@ -1026,7 +1027,7 @@ impl Render for Floating {
     }
 }
 
-/// Why this matters: SPEC.md: "Escape clears marks only from the session list, without preventing default handling";
+/// Why this matters: R-14JB5: "Escape clears marks only from the session list, without preventing default handling";
 /// the old spec's "Escape on Clear clears without preventing default". The window's own Escape (closing the top layer,
 /// putting a tooltip away) must still happen. Specified: with b marked, focus moved to "N marked" (as the bulk
 /// question's Confirm will move it) and a popover open that takes no focus, Escape clears the marks, the window's
@@ -1069,7 +1070,7 @@ fn escape_in_the_list_clears_the_marks_and_goes_on(cx: &mut TestAppContext) {
     assert!(test_support::terminal_focused(cx));
 }
 
-/// Why this matters: Escape mostly comes from a row or a filter, not the bar; SPEC.md: "Escape clears marks only from
+/// Why this matters: Escape mostly comes from a row or a filter, not the bar; R-14JB5: "Escape clears marks only from
 /// the session list", so the list's whole column must take it, and focus on a row is not the bar's to move (the row
 /// stays). Specified: with b marked and focus on a's row, Escape clears the marks, and focus is still on a's row.
 #[gpui::test]
@@ -1113,7 +1114,7 @@ fn escape_on_the_bar_returns_focus_to_the_terminal(cx: &mut TestAppContext) {
     assert!(test_support::terminal_focused(cx));
 }
 
-/// Why this matters: SPEC.md: Escape "yields to a menu, dialog or terminal that owns the key"; the old spec's "Escape
+/// Why this matters: R-14JB5: Escape "yields to a menu, dialog or terminal that owns the key"; the old spec's "Escape
 /// in a row menu and the ⋯ menu keeps marks". Specified: with b marked, Escape in a's row menu closes the menu and b
 /// stays marked; Escape in the marked menu closes it, b stays marked and focus is back on the ⋯.
 #[gpui::test]
@@ -1138,7 +1139,7 @@ fn escape_in_a_menu_keeps_the_marks(cx: &mut TestAppContext) {
 
 // ---- Shortcuts, New and Trash while marked -------------------------------------------------------------------------
 
-/// Why this matters: SPEC.md: "session shortcuts act only on the open session, whatever is marked", and Rename stays a
+/// Why this matters: R-H7KEC: "session shortcuts act only on the open session, whatever is marked", and Rename stays a
 /// single-session action; the old spec's "shortcuts act on the open session". Specified: with a open and b marked, the
 /// Rename shortcut renames a, and once that is answered, the Delete shortcut asks about a and its Confirm sends a's
 /// Delete alone; b stays marked.

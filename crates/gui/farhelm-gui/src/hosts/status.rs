@@ -2,25 +2,24 @@
 //! badge, the work going on, the setup or Update warning, and Always update's failed save with its Try again. This
 //! module draws nothing; the sidebar draws the rail's marks and the attention list from it.
 //!
-//! SPEC.md, "Session list" (the rail's badge, ring and warning mark, the Hosts control's `↑`, the attention list's
-//! Always update) and "Topology" (when a warning shows and what clears it). Ported from the old app's
-//! `hosts/updates.rs` (`classify`), `hosts/attention.rs` (`HostAttention`) and the Always update parts of
-//! `list/view.rs` and `hosts/attention_list.rs`, at reference commit `24bc0580`. Here's the TLDR of its rules:
+//! `CONTRACT/hosts-ui.md` (the rail's badge, ring and warning mark, the Hosts control's `↑`, the attention list's
+//! Always update) and R-6V03Q (when a warning shows and what clears it). Ported from the old app's `hosts/updates.rs`
+//! (`classify`), `hosts/attention.rs` (`HostAttention`) and the Always update parts of `list/view.rs` and
+//! `hosts/attention_list.rs`, at reference commit `24bc0580`. Here's the TLDR of its rules:
 //!
 //! - **The update badge** ([`update_badge`]) is a pure function of the pushed host entry, its retained run and whether
 //!   work on it is in flight: the host's Update is available ([`update::available`]: a remote host with nothing
 //!   running or in flight on it that does not run a newer Farhelm) and its phase says it runs an older build (optional)
-//!   or speaks a lower protocol (required) ([`update::urgency`]). An available Update alone is not a badge: SPEC.md says
-//!   having one "does not itself mean the host needs an update". The inline `↑ Update` in Hosts uses the same two
-//!   tests, so the badge and the button always agree.
+//!   or speaks a lower protocol (required) ([`update::urgency`]). An available Update alone is not a badge: R-CCWQD
+//!   says having one "does not itself mean the host needs an update". The inline `↑ Update` in Hosts uses the same
+//!   two tests, so the badge and the button always agree.
 //! - **Live work** ([`live`]) is derived, never stored: a setup, Update or uninstall run going on, with its step count
 //!   and current step, or else the host's requests out in the operation store (a confirmed setup's submission, an
 //!   Update's plan or confirmation) before any run shows.
 //! - **The warning** ([`warned`]) is the one fact this module keeps: a setup or Update that failed, was refused, or
 //!   ended without the helm reporting how, while Hosts was closed. It lasts until Hosts opens ([`opened`]) or a later
 //!   run of the same action completes. Starting a retry does not acknowledge it, and a completed run of the other
-//!   action does not clear it (SPEC.md, "Topology"). Uninstall keeps its own notices and never warns, as in the old
-//!   app.
+//!   action does not clear it (R-6V03Q). Uninstall keeps its own notices and never warns, as in the old app.
 //! - **Always update** ([`always_update`]) asks for the hosts the attention list shows, exactly as its Update all does
 //!   ([`update::start_all`]), then turns on "Update remote hosts automatically" under the preference row's key, as the
 //!   Settings switch saves it. A failed save leaves the updates running; [`auto_update_failed`] then says so while the
@@ -33,7 +32,7 @@
 //!
 //! The warnings, whether Hosts is open, and Always update's choice and failure live in one app global tagged with the
 //! entity id of the operation store they were made under. Every read compares that id with the current UI session's
-//! store, so a reset forgets all of it, as it forgets SPEC.md's update dismissal, and as the old app's reload did. A
+//! store, so a reset forgets all of it, as it forgets R-M8TK3's update dismissal, and as the old app's reload did. A
 //! global rather than a field of the Hosts panel, because the completions of refused requests ([`failed`]) and of
 //! Always update's save have no handle on the panel. The panel's store subscription follows the pushed host progress
 //! into it ([`follow`]), whether or not Hosts shows; the sidebar tells the panel when it shows and hides it, which is how
@@ -44,15 +43,14 @@
 //!
 //! ## Not ported
 //!
-//! SPEC.md has an uncertain first Add warn the host that registered for it, if one did ("Session list"); here a new
-//! host's setup refused before the helm registered it has no host to warn and shows its existing Add notice, and a
-//! first Add whose run then fails warns through the pushed progress like any setup. A destination or installation
-//! change has no warning of its own (SPEC.md: one "that leaves an Update outcome uncertain warns that same host
-//! entry"): an Update left uncertain around such a change warns only through its own refusal, its run's failure, or
-//! its run's withdrawal. The old app's revisions, which kept a late success from clearing a newer failure
-//! (`HostAttention`), are not ported: the pushed progress arrives in order, so a completion clears a warning
-//! raised before it, even in the one case where that run started before the refused request that raised it (a refusal
-//! because the host was busy with that very run).
+//! R-NCQ3X has an uncertain first Add warn the host that registered for it, if one did; here a new host's setup refused
+//! before the helm registered it has no host to warn and shows its existing Add notice, and a first Add whose run then
+//! fails warns through the pushed progress like any setup. A destination or installation change has no warning of its
+//! own (R-8TFXG: one "that leaves an Update outcome uncertain warns that same host entry"): an Update left uncertain
+//! around such a change warns only through its own refusal, its run's failure, or its run's withdrawal. The old app's
+//! revisions, which kept a late success from clearing a newer failure (`HostAttention`), are not ported: the pushed
+//! progress arrives in order, so a completion clears a warning raised before it, even in the one case where that run
+//! started before the refused request that raised it (a refusal because the host was busy with that very run).
 //!
 //! The rule for a run that ends unseen is not exact. The panel's store subscription may hand several pushed changes to
 //! one follow, so a run's completion and a new run on the same host arriving together read as the first run ending
@@ -110,7 +108,7 @@ pub enum Activity {
 
 impl Activity {
     /// The words for this work where they stand alone, the attention list's working rows' state: "Setting up",
-    /// "Updating" or "Uninstalling" (SPEC.md, "Session list"). The rail's avatar names it in the same words, lowercased
+    /// "Updating" or "Uninstalling" (R-7PNC1). The rail's avatar names it in the same words, lowercased
     /// inside its sentence, so both say the same thing about one host.
     pub fn verb(self) -> &'static str {
         match self {
@@ -143,9 +141,9 @@ pub struct Live {
 }
 
 /// The work going on on a host whose retained run is `progress` and whose key has `in_flight` work: the run when one is
-/// running, else a confirmed setup's submission or an Update's requests out (SPEC.md: live work "takes precedence over a
-/// problem"). `None` when the host is idle. SPEC.md's working rows and rings are setup, Update and uninstall only, so a
-/// rerun's probe, a removal and a host settings save are not live work.
+/// running, else a confirmed setup's submission or an Update's requests out (R-2CZJV: live work shows in preference to
+/// a problem). `None` when the host is idle. R-7PNC1's working rows and R-X5SGW's rings are setup, Update and uninstall
+/// only, so a rerun's probe, a removal and a host settings save are not live work.
 pub fn live(progress: Option<&ProvisioningView>, in_flight: Option<Work>) -> Option<Live> {
     let running = progress.filter(|run| run.run_id.is_some() && run.status == RunStatus::Running);
     if let Some((run, operation)) = running.and_then(|run| Some((run, run.operation?))) {
@@ -433,8 +431,8 @@ fn change(cx: &mut App, change: impl FnOnce(&mut State)) {
     Kept::change(cx, change);
 }
 
-/// Whether host `host`'s rail avatar shows the setup or Update warning (SPEC.md, "Session list": "A setup or Update
-/// warning has its own mark and hover explanation"), and its attention row reads "Setup or update needs attention".
+/// Whether host `host`'s rail avatar shows the setup or Update warning (R-13RXQ: a setup or Update
+/// warning has its own avatar mark and hover), and its attention row reads "Setup or update needs attention".
 pub fn warned(host: i64, cx: &App) -> bool {
     kept(cx).is_some_and(|state| state.warned(host))
 }

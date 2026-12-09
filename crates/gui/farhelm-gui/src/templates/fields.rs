@@ -1,12 +1,12 @@
 //! The template editor's model: which fields a template sets, how each is added and removed, which ones fit the
 //! template's switch and agent type, and why a draft cannot be saved. No GPUI types.
 //!
-//! SPEC.md, "Launch templates": "The editor shows only fields the template sets, with labeled controls and explicit
-//! add/remove actions"; its "switches launcher to" choice decides which fields are offered; "Incompatible fields stay
-//! visible and prevent saving until corrected or removed"; "Fields need not form a complete launch, because another
-//! stacked template can supply what they omit" (SPEC_impl.md). Ported from the old app's `Field`, `Draft`,
-//! `permission_options`, `effort_options`, `save_name_refusal` and `duplicate_name` (`list/templates.rs` at reference
-//! commit `24bc0580`).
+//! R-TPMHP, R-867CZ and R-BKGDB: "The template editor shows only the fields the template sets, with labeled controls
+//! and explicit add and remove actions"; its "switches launcher to" choice decides which fields are offered;
+//! "Incompatible template fields stay visible and prevent saving until corrected or removed"; "Fields need not form a
+//! complete launch, because another stacked template can supply what they omit" (R-72V1B). Ported from the old app's
+//! `Field`, `Draft`, `permission_options`, `effort_options`, `save_name_refusal` and `duplicate_name`
+//! (`list/templates.rs` at reference commit `24bc0580`).
 //!
 //! Here's the TLDR of the shape:
 //!
@@ -134,7 +134,7 @@ impl Field {
 
     /// Add the field with a starting value, choosing nothing else on the user's behalf (a model or an effort does not
     /// add an agent type). A text starts empty, which refuses saving until it is filled in; a session name starts as a
-    /// base name, by having no kind (SPEC.md: "Adding the name starts on base").
+    /// base name, by having no kind (R-2FT2A: adding the name "starts on base").
     pub fn add(self, fields: &mut TemplateFields) {
         match self {
             Field::Prompt => fields.prompt = Some(String::new()),
@@ -158,9 +158,9 @@ impl Field {
         }
     }
 
-    /// Remove the field: the template then leaves the launcher's value alone, which is not the same as resetting it.
-    /// A removed name takes its kind with it (SPEC.md: "removing it removes its kind"), and removed Approvals take the
-    /// custom words that belong to them.
+    /// Remove the field: the template then leaves the launcher's value alone, which is not the same as resetting it. A
+    /// removed name takes its kind with it (R-2FT2A: "Removing the name field removes its kind"), and removed Approvals
+    /// take the custom words that belong to them.
     pub fn remove(self, fields: &mut TemplateFields) {
         match self {
             Field::Prompt => fields.prompt = None,
@@ -193,7 +193,7 @@ impl Field {
     }
 
     /// Whether the template's switch and agent type offer the field, for the add menu. "Don't switch" (no kind) offers
-    /// only host, destination and session name (SPEC.md); the agent's own capabilities narrow the rest, and with no
+    /// only host, destination and session name (R-867CZ); the agent's own capabilities narrow the rest, and with no
     /// agent type every agent-launch choice is offered, since another template may supply the agent. A retired
     /// container field is never offered.
     pub fn offered(self, fields: &TemplateFields) -> bool {
@@ -224,7 +224,7 @@ impl Field {
     }
 
     /// Why a set field does not fit, or `None` when it does. A field that no longer fits the switch or the agent type
-    /// stays visible and refuses saving until it is corrected or removed (SPEC.md). A model of any text fits an agent
+    /// stays visible and refuses saving until it is corrected or removed (R-BKGDB). A model of any text fits an agent
     /// launch: the editor never refuses a model the catalog does not list; application and the helm judge it later.
     pub fn refusal(
         self,
@@ -309,7 +309,7 @@ impl Field {
 
     /// Whether the field's stored text holds characters the editor's single-line inputs cannot show or keep, so it is
     /// shown escaped and read-only, its raw value kept through unrelated saves until the field is removed and added
-    /// again (SPEC.md for the initial prompt: "Invisible formatting is shown escaped and read-only, retaining its raw
+    /// again (R-FFS9P for the initial prompt: "Invisible formatting is shown escaped and read-only, retaining its raw
     /// value through unrelated saves; removing and adding the field replaces it"). An initial prompt keeps newline and
     /// tab editable; anything else unsafe makes it read-only too.
     pub fn read_only(self, fields: &TemplateFields) -> bool {
@@ -433,10 +433,10 @@ impl Default for Draft {
 
 impl Draft {
     /// A stored template as the editor opens it. A template from before the switch existed gets the switch its fields
-    /// imply, in the draft only (SPEC.md: "opening one infers its switch in an unsaved draft, and saving stores that
-    /// switch"), and a workspace-trust field from an older template is dropped, since Settings owns trust now and every
-    /// save drops it. Compared with the stored template, either makes the draft unsaved; opening never rewrites the
-    /// stored template itself.
+    /// imply (R-867CZ: "opening one infers its switch in the draft only, marked unsaved against its original baseline,
+    /// and saving stores that switch"), and a workspace-trust field from an older template is dropped, since Settings
+    /// owns trust now and every save drops it. Compared with the stored template, either makes the draft unsaved;
+    /// opening never rewrites the stored template itself.
     pub fn from_template(template: &LaunchTemplate) -> Draft {
         let mut fields = template.fields.clone();
         fields.workspace_trust = None;
@@ -522,10 +522,10 @@ impl Draft {
 /// editor opened (`None` for a new template or a copy), `names` the templates the store holds, or `None` while the
 /// helm reports it could not read them (or before its first snapshot arrived).
 ///
-/// Saving under the template's own name replaces it, which is the point of editing (last write wins, SPEC.md), and is
+/// Saving under the template's own name replaces it, which is the point of editing (last write wins, R-RDBA3), and is
 /// never checked: a stored spaced name keeps saving under itself. Any other save, a new template or a rename, must use
-/// a name without whitespace (SPEC.md: "Creating a template or renaming one refuses any whitespace in its name") that
-/// no template has ([`taken_refusal`]).
+/// a name without whitespace (R-G1759: "creating or renaming refuses any whitespace") that no template has
+/// ([`taken_refusal`]).
 pub fn name_refusal(
     previous: Option<&str>,
     name: &str,
@@ -542,12 +542,12 @@ pub fn name_refusal(
     taken_refusal(name, names)
 }
 
-/// Why writing a template under `name` would replace another template, or `None` when the list shows the name is
-/// free. A list the helm could not read proves nothing, so it refuses too (SPEC.md: "A taken template name is refused
+/// Why writing a template under `name` would replace another template, or `None` when the list shows the name is free.
+/// A list the helm could not read proves nothing, so it refuses too (R-THAAP: Save as template "refuses a taken name
 /// without overwriting").
 ///
 /// This is the whole name check for a delete's Undo, which restores the dialog's loaded copy under its old name: a
-/// stored spaced name predates the whitespace rule and keeps its Undo (SPEC.md: existing names with whitespace "retain
+/// stored spaced name predates the whitespace rule and keeps its Undo (R-G1759: existing names with whitespace "retain
 /// delete undo"), so Undo must not run [`name_refusal`]'s new-name rule. The sentence names the conflicting template
 /// as its own host value so the name cannot reorder the words around it. Undo supplies its own wording.
 pub fn taken_refusal(name: &str, names: Option<&[&str]>) -> Option<HostSentence> {
@@ -567,9 +567,9 @@ pub fn taken_refusal(name: &str, names: Option<&[&str]>) -> Option<HostSentence>
 }
 
 /// The name Duplicate suggests for a copy of `name`: whitespace replaced by `-`, then `-copy`, `-copy-2` and so on
-/// until a name no template in `names` has, cut at a character boundary to fit the helm's name limit (SPEC.md:
-/// "Duplicate opens an unsaved copy named `<name>-copy`, then `<name>-copy-2` and so on until free, replacing
-/// whitespace in the source name with `-`").
+/// until a name no template in `names` has, cut at a character boundary to fit the helm's name limit (R-F39RC:
+/// "Duplicate opens an unsaved copy named `<name>-copy`, then `<name>-copy-2` and so on, with whitespace replaced by
+/// `-`", and "The suggestion counts up until a free name is found").
 pub fn duplicate_name(name: &str, names: &[&str]) -> String {
     let name: String = name
         .chars()

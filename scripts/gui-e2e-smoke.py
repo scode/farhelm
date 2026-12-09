@@ -437,12 +437,11 @@ class Smoke(unittest.TestCase):
     # ---- The terminal area's scrollback (33), on a session of its own ------------------------------------------------
 
     def test_33_the_wheel_scrolls_history_and_typing_returns(self) -> None:
-        """Scrollback is how the user reads what scrolled off (SPEC.md, "Terminal experience": scrollback stays
-        viewable), and it is the terminal's own: on the ordinary screen the wheel moves the view into history and the
-        program hears nothing, and the next key the user types brings the view back to the live screen. Specified: in
-        a session of this step's own that printed 120 numbered lines and waits, the oldest line is off screen at
-        first, the wheel over the terminal brings it into view, and a typed key shows the newest line again with the
-        oldest gone."""
+        """Scrollback is how the user reads what scrolled off (R-GRDPD: scrollback stays viewable), and it is the
+        terminal's own: on the ordinary screen the wheel moves the view into history and the program hears nothing, and
+        the next key the user types brings the view back to the live screen. Specified: in a session of this step's own
+        that printed 120 numbered lines and waits, the oldest line is off screen at first, the wheel over the terminal
+        brings it into view, and a typed key shows the newest line again with the oldest gone."""
         record = json.loads((RUN / "run.json").read_text())
         work = RUN.parent / "scroll"
         work.mkdir()
@@ -545,7 +544,7 @@ class Smoke(unittest.TestCase):
 
     def test_36_mark_read_and_unread_from_the_row_menu(self) -> None:
         """Mark read and Mark unread set or clear the session's seen stamp, which the helm keeps and shares with every
-        client (SPEC.md, "Status"), through a request of the operation store to the helm's seen route. Specified, on a
+        client (R-X848T, R-JM5AR), through a request of the operation store to the helm's seen route. Specified, on a
         basic fake-agent session this step creates under a title of its own and leaves unopened, once the supervisor
         reads it idle (so its activity stamp no longer moves): the helm lists it with no seen stamp, so its menu offers
         Mark read ("Treat the latest output as seen"), which makes the helm list a stamp; the menu then offers Mark
@@ -671,13 +670,13 @@ class Smoke(unittest.TestCase):
 
     def test_39_the_rail_foot_toggles_hosts_and_opens_settings(self) -> None:
         """The host rail's foot holds the app's ways into host management and Settings, and both hand focus back the way
-        SPEC.md says: Hosts "keeps focus" as it swaps the session list for host management, and "Escape and either close
-        control return focus to the gear", which "always opens sessions and focuses its first switch". The step seeds
-        and touches no session: both are the helm's, not a session's. Specified: a click on Hosts shows the panel named
-        "Host management" with Hosts focused, and a second click hides it with Hosts still focused; then, with Settings
-        not open, a click on the gear opens it with its first switch, Skip session confirmations, focused, and Escape
-        closes it with focus on the gear. The panel's name and the dialog's summary are the oracles for shown and gone,
-        since only the shown panel and the open dialog draw them."""
+        the rules say: Hosts "keeps focus" (R-Q4HRN) as it swaps the session list for host management, and "Escape and
+        either close control return focus to the gear" (R-JAXZF), which "always opens sessions and focuses its first
+        switch" (R-7GS15). The step seeds and touches no session: both are the helm's, not a session's. Specified: a
+        click on Hosts shows the panel named "Host management" with Hosts focused, and a second click hides it with
+        Hosts still focused; then, with Settings not open, a click on the gear opens it with its first switch, Skip
+        session confirmations, focused, and Escape closes it with focus on the gear. The panel's name and the dialog's
+        summary are the oracles for shown and gone, since only the shown panel and the open dialog draw them."""
         self.assertNotIn(HOSTS_PANEL, self.ok("snapshot"), "premise: Sessions shows")
         self.ok("click", "id:hosts-panel-toggle")
         eventually(lambda: HOSTS_PANEL in self.ok("snapshot"), "the Hosts panel showing")
@@ -759,7 +758,7 @@ class Smoke(unittest.TestCase):
 
     def test_41_the_rails_add_host_opens_its_dialog_and_escape_returns_to_it(self) -> None:
         """The host rail's Add host is the app's way into adding a host, and closing the dialog it opens hands focus
-        back the way SPEC.md says ("Closing something the user opened returns focus to where it was before it
+        back the way R-DK175 says ("Closing something the user opened returns focus to where it was before it
         opened"). The step seeds and touches no session, types nothing and so sends no probe, leaving the host registry
         as it found it. Specified: with the dialog not open, a click on Add host opens it, and Escape closes it with
         focus on Add host. The dialog's summary is the oracle for open and closed, since only the open dialog draws
@@ -775,7 +774,7 @@ class Smoke(unittest.TestCase):
 
     def test_43_a_fake_hosts_setup_shows_its_progress_and_failure_and_reruns(self) -> None:
         """A host's setup takes a minute and can fail at any step, and the Hosts panel is where the user watches it and
-        tries again (SPEC.md, "Topology": the running row "expands once to show the helm's steps", "failure opens it for
+        tries again (R-ZCG2R: the running row "expands once to show the helm's steps", "failure opens it for
         the step and its reason"); the drive of the first Add host port found neither the progress nor the failure's
         reason shown. This step sets a fake host up through the app's own Add host and setup question, holding the
         scripted backend at the first step so the run is observed in progress, then lets it fail at installing the
@@ -940,7 +939,7 @@ class Smoke(unittest.TestCase):
     # ---- The settings-and-hosts area's Remove host (44), on hosts of its own ----------------------------------------
 
     def test_44_the_host_menus_remove_forgets_fake_hosts(self) -> None:
-        """Removing a host is the one host action that only forgets an entry (SPEC.md, "Topology"), and its question,
+        """Removing a host is the one host action that only forgets an entry (R-NJ35R), and its question,
         its permanent answer and removal without asking each lead the real app to the helm's own route. The step adds
         three fake SSH hosts of its own through the helm's API (made-up `.example` destinations, which the helm lists
         as unreachable), touches no session, and leaves "Remove hosts without asking" as it found it. Specified: once
@@ -1098,7 +1097,7 @@ class Smoke(unittest.TestCase):
         # session the helm lists last by creation moves it to the front by activity while it stays last by creation.
         # That session is taken from the helm's own creation order, not from the order the step seeded them in: seeds
         # made within one second share a creation stamp, and the helm breaks that tie by id, so the first seeded need
-        # not list last. Only a move from idle into running starts a work burst (SPEC.md, "Session list"), so the line
+        # not list last. Only a move from idle into running starts a work burst (R-8TS0Q), so the line
         # is typed once the supervisor reads all three idle.
         gui_agent.wait_for_statuses(lambda: gui_agent.listed_states(RUN), {id: "idle" for id in ids})
         oldest = helm_order("created")[-1]
@@ -1143,7 +1142,7 @@ class Smoke(unittest.TestCase):
     # ---- The settings-and-hosts area's host Update, its progress, failure and rerun (47), on a host of its own --------
 
     def test_47_a_fake_hosts_update_shows_its_progress_and_failure_and_reruns(self) -> None:
-        """A host's Update runs without a confirmation and SPEC.md ("Topology") keeps its row folded while it runs,
+        """A host's Update runs without a confirmation and R-0JGEP keeps its row folded while it runs,
         showing the step count and current step inline, while a failure "still expands the row so its step list and
         diagnostic remain visible in Hosts"; the menu then offers the failed Update again. Only the real helm and its
         one-use plans show that the menu's click goes through the plan request and its confirmation to a run. This step
@@ -1240,7 +1239,7 @@ class Smoke(unittest.TestCase):
     # (`crates/gui/farhelm-gui/src/feedback/tests.rs`), and the helm's forwarding by its own tests against a stand-in.
 
     def test_48_send_feedback_opens_from_the_help_menu_and_cancel_returns_to_the_button(self) -> None:
-        """SPEC.md's Send feedback is the Help menu's first item, and its dialog is how a user reaches the maintainer
+        """Send feedback is the Help menu's first item (R-QDVED), and its dialog is how a user reaches the maintainer
         privately; closing it, like every dialog the menu opens, hands focus back to the "?" button. The step seeds and
         touches no session, never presses Send and opens no link, so nothing leaves the machine. Specified: choosing
         Send feedback from the menu opens the dialog without "Re-use for future feedback"; once a message and a
@@ -1285,8 +1284,8 @@ class Smoke(unittest.TestCase):
     # ---- The session view's hidden open session (50), on a session of its own ----------------------------------------
 
     def test_50_a_status_filter_that_hides_the_open_session_keeps_its_pane_and_rename(self) -> None:
-        """Hiding the open session with a filter changes neither the selection nor its terminal (SPEC.md, "Session
-        list"), and Rename's shortcut renames it "including when its row is filtered out" ("Desktop window chrome").
+        """Hiding the open session with a filter changes neither the selection nor its terminal (R-KFDYW), and
+        Rename's shortcut renames it "including when its row is filtered out" (R-JV4T2).
         Only the real helm shows that this holds end to end: the window's query names the open session, and the helm
         keeps that session in the pushed collection outside the list, so the pane reads its current state. Specified,
         on a replayed fake agent this step seeds to hold an idle screen, under a title of its own, once the helm lists
@@ -1334,7 +1333,7 @@ class Smoke(unittest.TestCase):
     def test_51_new_and_the_switchers_new_row_open_the_launcher(self) -> None:
         """New is how a session starts, and both of the window's triggers for it reach the launcher through the helm's
         live state: the heading's button, and the quick switcher's "New session named X" row, which needs the switcher's
-        own read of the helm's listing first. Neither may start a session (SPEC.md: "Launch remains the user's action").
+        own read of the helm's listing first. Neither may start a session (R-C13SA: "Launch remains the user's action").
         Specified, with this step's own session open (titled with a per-run stamp): a click on the heading's New opens
         the launcher (its empty command field's "New session: …" placeholder) and Escape closes it; the platform's chord
         opens the switcher, a name filled into its search field offers `New session named "<name>"`, and a click on
@@ -1446,7 +1445,7 @@ class Smoke(unittest.TestCase):
     # ---- The settings-and-hosts area's host uninstall (61) ----------------------------------------------------------
 
     def test_61_a_fake_hosts_uninstall_is_refused_then_runs_and_leaves_a_notice(self) -> None:
-        """Uninstall is the only supported way to remove Farhelm from a remote host (SPEC.md, "Supported host setup"),
+        """Uninstall is the only supported way to remove Farhelm from a remote host (R-PQN2N),
         and only the real helm shows that the menu's click goes through its plan, the confirmation and its one-use
         plan to a run that forgets the host, and that its refusals reach the window. A fake host is never connected,
         so the helm refuses its uninstall as not connected until the scripted backend reports the unit file already
@@ -1567,7 +1566,7 @@ class Smoke(unittest.TestCase):
         self.assertIn(folder.name, listed_titles().values(), "the helm lists the child")
 
     def test_62_a_host_only_grant_lets_the_next_same_host_spawn_through_without_a_card(self) -> None:
-        """"Always allow on <host> only" is the narrow grant SPEC.md offers for an agent acting on its own host's
+        """"Always allow on <host> only" is the narrow grant R-M9ZA5 offers for an agent acting on its own host's
         sessions, and its whole use is that the next such request needs no card; a grant that turned on the wider
         `farhelm` commands setting, or one that still asked, would be wrong either way. Specified: on a local host that
         asks for both, a spawn's card offers the host-only answer; choosing it ends the request, starts the child and
@@ -1610,7 +1609,7 @@ class Smoke(unittest.TestCase):
 
     def test_63_a_spawn_denied_over_an_open_dialog_creates_nothing_and_tells_the_agent(self) -> None:
         """The user's no is what stops the agent, and a card stays answerable while a dialog the user opened is up
-        (SPEC.md, "Keyboard focus": approval cards stay usable over modals), without disturbing that dialog. A denied
+        (R-1Q5TH: approval cards stay usable over modals), without disturbing that dialog. A denied
         spawn that still started a child, or left the agent without an answer, would make the card decorative; a card
         the quick switcher's veil covered, or a Deny that closed the switcher, would break the other half. Specified:
         with a spawn's card up, the quick switcher's chord from the spawner's terminal opens the switcher; Deny on the
@@ -1634,7 +1633,7 @@ class Smoke(unittest.TestCase):
     def test_64_an_agents_host_add_goes_through_the_add_host_dialog(self) -> None:
         """An agent may ask to add a host, but only the user's Add in the ordinary Add host dialog approves it, with
         whatever destination and alias the dialog then holds, and an agent's add always asks before setting a host up,
-        whatever the user's preference says (SPEC.md, "Agent-spawned sessions"). Specified: from a shell session of
+        whatever the user's preference says (R-K4QZE). Specified: from a shell session of
         this step's own, `farhelm agent host add <destination> --alias <alias>` makes the helm list one waiting request
         for a host add; the card's Allow opens the Add host dialog, and the request still waits (opening is not
         approval); the dialog's Add ends the request and, with "Set up new hosts without asking" turned on for this
@@ -1796,7 +1795,7 @@ class Smoke(unittest.TestCase):
     # ---- The other-dialogs area's Keyboard shortcuts (65), on a session of its own ------------------------------
 
     def test_65_the_shortcuts_chord_from_a_terminal_opens_the_overview_and_escape_returns(self) -> None:
-        """The Keyboard shortcuts chord is SPEC.md's one shortcut matched by the Slash key's position, taken by the
+        """The Keyboard shortcuts chord is the one shortcut matched by the Slash key's position (R-NV6YA), taken by the
         app's keystroke interceptor before a focused terminal sees it, and closing the overview hands focus back to the
         terminal. Specified, in a basic fake-agent session this step creates under a title of its own: once the focused
         terminal shows that session's stamped origin line and the agent's freshly started screen and nothing else, and
@@ -1889,7 +1888,7 @@ class Smoke(unittest.TestCase):
     # ---- The session list's pins (70), on two sessions of its own ----------------------------------------------
 
     def test_70_pin_move_and_unpin_from_the_row_menu(self) -> None:
-        """Pins and their manual order are the helm's, shared by every client (SPEC.md, "Session list"), so a pin or a
+        """Pins and their manual order are the helm's, shared by every client (R-2JCMJ), so a pin or a
         move is only real once the helm stores it: the in-process tests prove what the window sends, and only the real
         helm shows that it takes those bodies. Specified, on two basic fake-agent sessions this step creates under
         titles of its own: both start unpinned in the helm's listing; each row menu's Pin to top makes the helm list
@@ -1976,7 +1975,7 @@ class Smoke(unittest.TestCase):
     # ---- The other-dialogs area's status sound switches (68) ---------------------------------------------------------
 
     def test_68_a_sound_switch_in_settings_changes_the_helms_preference(self) -> None:
-        """The three status sound switches are shared helm preferences (SPEC.md, "Status"), so a switch is only
+        """The three status sound switches are shared helm preferences (R-XJ4F9), so a switch is only
         working if a click reaches the helm's preference row, and the window shows what the helm stores. The step
         seeds and touches no session, and turns the switch back, so no later step finds a sound changed. Specified:
         Settings opened from the gear and moved to Notifications shows Turn finished off, as the helm stores no choice
@@ -2125,8 +2124,8 @@ class Smoke(unittest.TestCase):
         self.assertIn(f"echo:{after}", lines, "the live echo is of exactly the typed line")
 
     def test_73_a_text_size_step_resizes_the_programs_terminal(self) -> None:
-        """A text size step must change what the program sees, not just how the window draws it (SPEC.md, "Terminal
-        experience": "each terminal is resized so the program inside sees its new rows and columns"). The in-process
+        """A text size step must change what the program sees, not just how the window draws it (R-1G35Z:
+        "each terminal is resized so the program inside sees its new rows and columns"). The in-process
         tests stop at the resize the client sends (`a_text_size_step_resizes_every_open_terminal`); this step follows
         it through the helm, the supervisor and the terminal host to the program's pty, the old browser suite's
         "resize reaches the real terminal" case. Specified, in a basic fake-agent session this step creates under a
@@ -2196,7 +2195,7 @@ class Smoke(unittest.TestCase):
 
     def test_74_a_setup_that_fails_with_hosts_closed_marks_its_avatar_until_hosts_opens(self) -> None:
         """A host's setup runs for a minute while the user may be looking at sessions, so a failure the Hosts panel
-        would show must still reach them: SPEC.md, "Session list": "A setup or Update warning has its own mark and
+        would show must still reach them: R-13RXQ: "A setup or Update warning has its own mark and
         hover explanation", and opening Hosts acknowledges it. The old `host-rail-warning.spec.ts` drove this end to
         end. This step adds a fake host through the helm's API with the scripted backend failing its setup while
         Hosts is closed, and reads the avatar's accessible name, which carries the warning's words beside the drawn
@@ -2255,8 +2254,8 @@ class Smoke(unittest.TestCase):
 
     def test_75_resting_on_a_rows_title_shows_its_summary_card(self) -> None:
         """A row's summary card is drawn by the layer manager from a view the row hands it, only while it shows, so the
-        in-process tests that pin its words and placement say nothing about the real app's wiring of the two. SPEC.md,
-        "Session list": the card appears from the title, naming what a click does. Specified, on a basic session this
+        in-process tests that pin its words and placement say nothing about the real app's wiring of the two. R-G2PSX:
+        the card appears from the title, naming what a click does. Specified, on a basic session this
         step seeds under a title of its own: with the pointer on the list's count, off the rows, the card's `Click to
         open` is not in the window; resting the pointer on the session's title brings it in, beside its `⋯ For
         actions`; and moving the pointer back to the count takes it away again, so later steps meet no card."""
@@ -2275,7 +2274,7 @@ class Smoke(unittest.TestCase):
         self.ok("wait", "--gone", SUMMARY_CLICK_HINT)
 
     def test_76_details_on_a_failed_setups_attention_row_opens_hosts_at_its_toggle(self) -> None:
-        """A failure the user did not see must lead them to its diagnosis: SPEC.md, "Session list": the attention list
+        """A failure the user did not see must lead them to its diagnosis: R-QSNZS: the attention list
         above the sessions has a row for an unacknowledged setup warning, "Setup or update needs attention", and
         "**Details** ... opens Hosts with that host's row in view and its menu button focused", acknowledging the
         warning as any opening of Hosts does. The old `host-updates.spec.ts` drove the attention list through a mocked
@@ -2337,9 +2336,9 @@ class Smoke(unittest.TestCase):
 
     def test_77_the_rails_avatar_menu_and_expansion(self) -> None:
         """Two of the rail's ways in that only the real app shows working end to end. A secondary click on an avatar
-        opens that host's actions menu (SPEC.md: "the same menu on its rail avatar"), and the old app's right-click
+        opens that host's actions menu (R-NBDPZ: "the same menu on its rail avatar"), and the old app's right-click
         reached it; the step's right press goes through the bridge and GPUI's platform layer like a user's. Expansion
-        is the helm's shared `host_rail_open` preference (SPEC.md: "Expansion is a helm preference that every client
+        is the helm's shared `host_rail_open` preference (R-2G9MF: "Expansion is a helm preference that every client
         shares"), so only the real helm shows a press reaching it and the window drawing what it stores. The step seeds
         and touches no session and leaves the rail collapsed, as every other step finds it, also when it fails partway:
         its `finally` stores the rail collapsed again through the helm. Specified: with no host chosen and the rail

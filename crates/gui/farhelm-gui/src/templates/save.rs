@@ -1,8 +1,8 @@
 //! Save as template's model: what the launcher offers to keep, and what is checked when the panel opens.
 //!
-//! SPEC.md, "Launch templates" (the Save as template sentences): an inline checklist "capture[s] the current tab's
+//! R-MRGZF, R-VB8K5 and R-0ZDVS (the Save as template rules): an inline checklist "capture[s] the current tab's
 //! choices, host, destination, and session name", with some values checked and others offered unchecked, and "The saved
-//! template contains exactly the checked fields and always the active launch kind". SPEC_impl.md, "Launch templates":
+//! template contains exactly the checked fields and always the active launch kind". R-PQZPJ and R-GESSP:
 //! the panel "shares the snapshot reader used for application" ([`super::apply::snapshot`]), and "A pure mapping offers
 //! only the active tab's values and marks explicit choices separately from remembered defaults and Clone's inherited
 //! placement". This module is that mapping, with no GPUI types; the panel drawing it is [`super::save_panel`].
@@ -13,7 +13,7 @@
 //! `wrapper_explicit`, all set by its hand-edit methods, which template application goes through too.
 //!
 //! The destination offered is the snapshot's: the folder, or a managed checkout's chosen repository, which is always
-//! checked (SPEC.md: "A GitHub repository is always checked"). While a checkout is chosen the set-aside folder is not
+//! checked (R-VB8K5: "A GitHub repository is always checked"). While a checkout is chosen the set-aside folder is not
 //! offered, and a repository field holding only typed text offers no destination.
 
 use farhelm_proto::launcher::{
