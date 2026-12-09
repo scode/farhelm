@@ -1,0 +1,643 @@
++++
+summary = "Session routes and per-session byte paths: owner routing with uniform refusal, create (managed checkouts, one-time initial prompt), Restart with, Replace, Delete, best-effort recording of mutation results, browse-directory; the terminal WebSocket relay, attachment uploads, file stat/download/save/open, and desktop loopback tunnel listeners with consent."
+depends = ["crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/store","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
+implements = ["session-creation","sessions-lifecycle","sessions-restart","sessions-delete","destructive-consent","checkouts","terminal-core","attachments","file-links","open-url-and-tunnels","session-identity","host-operation-waits","session-list","notifications-notices","session-view","environments-sandbox-sessions","session-status-row"]
+mixed = ["crates/farhelm-helm/src/sessions"]
+
+[[owns]]
+path = "crates/farhelm-helm/src/downloads.rs"
+tag = "move"
+reason = "(from session_io) file stat, download, save and open"
+
+[[owns]]
+path = "crates/farhelm-helm/src/sessions_tests.rs"
+tag = "move"
+reason = "session route tests (14k lines); belongs in src/sessions/"
+
+[[owns]]
+path = "crates/farhelm-helm/src/sessions.rs"
+tag = "permanent"
+reason = "module file beside its directory"
+
+[[owns]]
+path = "crates/farhelm-helm/src/terminal.rs"
+tag = "move"
+reason = "(from session_io) terminal WebSocket relay"
+
+[[owns]]
+path = "crates/farhelm-helm/src/tunnels.rs"
+tag = "move"
+reason = "(from session_io) desktop loopback tunnel listeners with session lifetime"
+
+[[owns]]
+path = "crates/farhelm-helm/src/uploads.rs"
+tag = "move"
+reason = "(from session_io) attachment upload relay"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "size"
+reason = "the helm's session HTTP surface (lifecycle, Replace, files, terminal relay, tunnels) is about fifty consumer rules; splitting needs a module redesign"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "share"
+reason = "many one-line route rules whose details are short; the summary carries most of each rule"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "share"
+reason = "a small file of one-line rules with short details"
++++
+
+# The helm's session routes
+
+What callers of the helm's per-session HTTP routes and byte paths may rely on: the GUI and the desktop app, the
+`farhelm` CLI, and agent requests the helm turns into session operations. The routes are in
+`crates/farhelm-helm/src/sessions.rs`, with the terminal relay, file transfers and tunnels in their own files beside it.
+The merged list and the viewer marks are the session list module's.
+
+## Summary
+
+**Waiting on the host**
+
+- R-JEEEJ: Rename, ordinary delete, Stop, Restart, Replace and ordinary create wait at most 20 s for the host, then
+  reply that the host timed out while the work continues.
+- R-06PFW: The launcher's host reads (Browse, its folder check, checkout preview) stop waiting at the same bound and
+  drop the read; the host's own operation may run on.
+- R-KG1D7: Trash routes are bounded the same way: a listing drops its read; a delete replies the host timed out while
+  cleanup runs on (late answers in detail).
+- R-Z7VB7: The helm bounds its wait for a trash delete like other host commands, and supervisors of its protocol answer
+  once folders are moved aside; which deadline "sixty seconds" names is undecided (open question).
+
+**Routing**
+
+- R-85V5V: An operation on a session whose host is in any non-connected state is refused with the state named and
+  nothing queued (except session detail, R-SCV1R).
+- R-RQXKQ: Create takes the target host in the body (default: the local row) and refuses a non-connected host as a
+  precondition failure.
+- R-SCV1R: Session detail of a non-connected host is served stale from the cache; a reachable host's detail is always
+  fetched live.
+
+**Recording results**
+
+- R-86HKJ: Every mutation whose result changes what the helm has recorded records it before answering: create seeds,
+  restart and rename store the fresh `SessionInfo`, delete forgets the row.
+- R-TD4PH: Recording a mutation's result is best effort and can never fail the mutation.
+- R-NH71F: Another entry's equal session suffix cannot refuse or redirect a create; output is qualified with the
+  operation's own claim.
+
+**Create, Restart, Stop, Delete and trash**
+
+- R-Y7NHS: The helm resolves Restart with's input before routing: catalog-composed choices (a refused choice is a 400
+  that never reaches the supervisor) or a checked command launch.
+- R-33B77: The final create dispatch reads hook-setup consent from the resolved launch kind; Restart sends both choices
+  and the supervisor uses only the session's own kind's.
+- R-F2SRF: An agent-requested fresh checkout keeps the trust choice shown on its approval card through dispatch and any
+  environment startup.
+- R-B2QVC: At the HTTP edge an omitted tab guard defaults to true and an omitted agent guard keeps legacy agent-stop
+  authority; the result is `SessionStopOutcome`.
+- R-CJASV: The session Delete reply includes `archived: true` only when its last-reference teardown moved a checkout;
+  other replies keep their JSON shapes.
+- R-P28Q5: The helm routes each trash request to one connected supervisor after checking host incarnation, and keeps no
+  archive listing cache.
+- R-58387: A create retried under a known intent key reconciles its original snapshot before reading current
+  configuration or compiling the launch; a replacement's identity also binds its source session and keeps its veto.
+- R-Z29RZ: The helm's fresh-create request identity is `github_create_request_v2`, so a lost-reply fresh-checkout retry
+  across the launch-kinds upgrade is refused as a different request.
+
+**Replace and Replace with**
+
+- R-FG7RX: If Replace's create returns the source row itself (an idempotency replay), the route refuses with `Conflict`
+  before any bookkeeping.
+- R-WBB7X: A delete failing after a successful create is reported by definiteness: both exist, or the source's fate is
+  unknown; never rolled back or claimed as success.
+- R-APG16: A Replace's reply carries its source Delete's notice, shown wherever that Delete's result is.
+- R-43TD4: Replace with uses the replace endpoint's optional `with` (a whole `CreateReq`, resolved like a create body);
+  absent, it is exactly plain Replace.
+- R-P845M: A `with.github_checkout` is refused with `InvalidRequest` before routing.
+- R-ENS24: A `with.host` other than the source's host (per the route's claim), or a stale `with.expected_incarnation`,
+  is refused with `Conflict` before create or delete runs.
+- R-VG5KV: A `with.cwd` not textually identical to the source's live `cwd` is refused with `Conflict`; no path
+  normalization.
+- R-1WES3: If a caller sends `intent_key` both on the replace body and inside `with`, they must agree; differing keys
+  are refused with 400.
+- R-2ET33: The helm compiles the guarded replacement with the destination's workspace trust policy and the ordinary
+  Replace-with bookkeeping.
+
+**Browse**
+
+- R-EF62Q: Browsing is one authenticated, incarnation-guarded request the helm routes to the chosen supervisor, which
+  returns only a sorted, bounded listing of immediate child directories; neither the helm nor the client reads the
+  target filesystem.
+- R-A280D: `POST /api/browse-directory` with `membership_only` returns only the canonical cwd from the supervisor
+  membership check, skipping listing and folder-history refinement.
+- R-9K7JW: Both browse modes check the supplied connection incarnation before dispatch and pass the supervisor's refusal
+  words back through the ordinary HTTP error path.
+
+**The terminal relay**
+
+- R-4DZA6: The helm relays one grid message per data frame without reading it, admitting outbound frames to 1 MiB, 4,096
+  frames and 16 MiB per attachment; client messages over 64 KiB end the attachment; whether it may read a forwarded
+  input frame's tag and mouse fields (R-QFDQ8) is undecided (open question).
+- R-9Z1BY: The helm, not the client, pauses the supervisor: `PauseOutput` at 2 MiB or 512 queued messages,
+  `ResumeOutput` at 1.5 MiB and 384; client pause and resume are ignored.
+- R-G31KT: A paused grid stream is sent nothing, history included, until resumed, then what it owes; pausing costs
+  screen frames, never output.
+- R-M6373: The helm reports a tab attach refused as `NotFound` as `tab_closed`; the agent terminal's `NotFound` stays
+  `other`.
+
+**Session files**
+
+- R-PAHYP: The helm exposes authenticated `POST /api/sessions/{id}/files/stat` and `/files/download`; the GPUI app calls
+  them as plain HTTP, never UI channel commands.
+- R-5ZBG8: Stat, download and attachments use session-owner routing behind the device-credential layer and answer no
+  preflight.
+- R-6D2GZ: Stat returns the host display name with the resolved path, size and typed status.
+- R-2G1PC: Download reopens the file independently and streams an octet body with no opening Content-Length promise.
+- R-ESSR9: A `save_to_downloads` request stages privately in the desktop's Downloads filesystem and publishes only after
+  successful EOF.
+- R-SH24Q: Saves publish atomically without clobbering: `report.pdf`, `report (1).pdf`, and so on, keeping the final
+  extension.
+- R-KE4A4: A failed or cancelled save cleans its staging directory and publishes no partial file.
+- R-4AXJE: A helm given no Downloads directory refuses save mode; there is no server flag or fallback.
+- R-B22TF: The desktop injects a file opener: macOS `open` with the path as one argument, Linux GIO without waiting;
+  neither uses a shell.
+- R-20RCH: An `open: true` download must also request `save_to_downloads` and have that capability, or it is refused
+  before routing.
+- R-WS0GA: After saving, the helm opens only if the final extension is on the shared list (case-insensitive); NULL means
+  the default, empty opens nothing, malformed fails closed.
+- R-NQW57: A successful save always reports its path, with `opened` and any `open_error`; opening never turns a save
+  into a failure.
+- R-JVN9Q: Stat includes `can_open` only when the helm has a native opener, judged from the same list.
+- R-31V1J: Opening is an authenticated desktop-helm capability any device-credential holder may request; no Downloads
+  directory means no capability.
+
+**Tunnels**
+
+- R-05VEM: Successful session deletion or replacement closes its tunnel listeners and relays (failed deletion keeps
+  them); shutdown closes them before host connections.
+- R-6VNWV: Tunnel consent is `preferences.tunnel_consent` (nullable); only true authorizes publishing a tunnel.
+- R-YMWAA: Revoking consent (false or null) closes all tunnel listeners and relays before replying, in an owned task; a
+  failed database write keeps prior consent and resources.
+- R-056D0: No tunnel URL or opener diagnostic is logged; the tunnel listener has no authentication beyond its loopback
+  bind.
+- R-GR4N4: An agent's tunnel approval carries its requesting host and connection; the manager requires them to match the
+  listener's exact owner and client snapshot.
+- R-VZT7S: The native terminal route (Cmd-click) is the user's direct selection and has no agent-origin restriction.
+
+## Rules
+
+### R-JEEEJ: The host reply bound
+
+The bound is `HOST_REPLY_BOUND` in `crates/farhelm-helm/src/sessions.rs`. A caller watching for a reply, as the GUI's
+watchdog does, must wait longer than that.
+
+enforced_by: test:crates/farhelm-helm/src/ui_channel_tests.rs::lifecycle_routes_answer_504_when_the_host_never_answers,
+test:crates/farhelm-helm/src/ui_channel_tests.rs::the_reply_bound_answers_a_slow_host_with_a_timeout_and_keeps_the_work
+
+### R-06PFW: Launcher host reads are bounded
+
+The read is dropped since nothing is left to finish. The host's own operation may still run as long as the product's
+slow-host rules allow.
+
+enforced_by:
+test:crates/farhelm-helm/src/ui_channel_tests.rs::launcher_routes_answer_within_the_bound_when_the_host_never_answers
+
+### R-KG1D7: Trash routes are bounded
+
+The bound stands in place of an accepted form for trash deletion. A late answer that accepted a checkout advances the
+host's Trash epoch, so the Trash button and dialog read the host again. A listing still queued behind such a cleanup
+when the bound passes says that, not that the host timed out. A supervisor of the helm's protocol moves the selected
+folders aside and answers without waiting for their removal, so only a hung host meets the bound.
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::a_trash_delete_on_a_slow_host_answers_at_the_bound_and_its_late_result_shows,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_trash_listing_on_a_host_that_never_answers_replies_at_the_bound,
+review
+
+### R-Z7VB7: The trash delete's wait
+
+Common ground: the helm bounds its wait for a trash delete's answer as it does for other host commands (R-JEEEJ); it
+only talks to supervisors of its own protocol, and those answer once the folders are moved aside.
+
+open-question: I0424.5 adds "the ordinary mutation deadline is sixty seconds". The helm's host wait is 20 seconds
+(R-JEEEJ, `HOST_REPLY_BOUND`), and no sixty-second mutation deadline was found in the helm or the GUI; the sentence may
+name the GUI's own watchdog, which R-JEEEJ only says waits longer than 20 seconds. Which deadline is sixty seconds, and
+is it a promise?
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::a_trash_delete_on_a_slow_host_answers_at_the_bound_and_its_late_result_shows,
+review
+
+### R-85V5V: Non-connected hosts refuse uniformly
+
+Beyond R-5Z5D9 (an operation on a session whose host is not connected is refused): unreachable is not special-cased; a
+version-skewed, identity-mismatched, duplicate or retired host refuses identically. Session detail is the one exception
+(R-SCV1R).
+
+Why: a caller that handled four of six states would silently mishandle the rest.
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::every_non_connected_state_refuses_a_session_operation_naming_itself,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_stop_refused_on_a_down_host_is_not_delivered_when_it_returns
+
+### R-RQXKQ: The create target
+
+The local default is the tail of the product's own creation default. The helm checks the connection named by both the
+initial request and its retry against the routed claim, for Create, Replace with and Restart with (R-ZAP3G).
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::a_create_defaults_to_the_local_host_and_honors_an_explicit_one,
+test:crates/farhelm-helm/src/sessions_tests.rs::creating_on_a_non_connected_host_is_refused_with_no_session
+
+### R-SCV1R: Stale detail
+
+Beyond R-08DR0 (a stale session's metadata stays available beside the card naming the cause): the cached detail is
+marked stale. The cache exists for the stale list, not as a general serving layer.
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::a_stale_sessions_detail_is_served_from_the_cache_and_marked_stale
+
+### R-86HKJ: Mutations record before answering
+
+This covers every mutation whose result changes what the helm has recorded.
+
+Why: the merged list and owner lookup are served from those records; a mutation that recorded nothing would leave the
+list contradicting the answer the caller just got.
+
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_session_created_here_is_routable_before_any_refresh,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_session_created_on_an_identity_less_host_is_routable_at_once, review
+
+### R-TD4PH: Recording is best effort
+
+Why: the operation succeeded, and reporting a success as a failure is the one outcome the product's creation contract
+rules out.
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::delete_session_succeeds_even_when_clearing_the_seen_row_fails, review
+
+### R-NH71F: Creates are qualified by their own claim
+
+Output is always qualified with the operation's own immutable claim, including on identity-less and
+reply-then-disconnect paths.
+
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_create_with_another_entries_suffix_returns_its_own_prefix
+
+### R-Y7NHS: Restart with is resolved at the helm
+
+The REST body names one of `with` (choices) or `with_command`. Attached-session relay calls omit it.
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::restart_with_an_invalid_selection_is_a_400_and_never_reaches_the_supervisor,
+test:crates/farhelm-helm/src/sessions_tests.rs::restart_with_a_command_launch_forwards_it_and_refuses_bad_shapes
+
+### R-33B77: Hook-setup consent on create and Restart
+
+The create dispatch reads the setting for the resolved launch kind, including starts from a retained launch, an agent
+request, or a new environment. On Restart and Restart with the helm sends both choices; the supervisor uses the one for
+the session's own agent kind under its lifecycle claim. An existing session thus uses current consent when it starts
+again, even if its cached launch is unreadable.
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::hook_setup_consent_reaches_creates_restarts_and_replacements
+
+### R-F2SRF: The approved trust choice is kept
+
+The workspace-trust choice of the selected launch, as shown on the approval card, is carried unchanged from the card
+through dispatch, including any environment startup before the create runs. Later re-reads (of Settings, for example)
+must not replace it.
+
+enforced_by: review
+
+### R-B2QVC: Stop's guards at the HTTP edge
+
+An old browser's bodyless or empty-object Stop can still stop the agent but cannot newly close tabs it never warned
+about. The desktop app always sends both guards explicitly. `SessionStopOutcome` is an optional notice, and an empty
+object when cleanup was complete.
+
+Why: an old browser never warned about tabs, so it must not gain the power to close them.
+
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::stop_session_happy_path_returns_200_with_empty_object_body,
+test:crates/farhelm-helm/src/sessions_tests.rs::stop_session_forwards_tab_guard_and_cleanup_notice
+
+### R-CJASV: The archived fact on Delete
+
+Bare successes and notice-only replies keep their existing JSON shapes.
+
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::delete_session_happy_path_returns_200_with_the_archive_fact
+
+### R-P28Q5: Trash routing
+
+The incarnation checked is the observed host incarnation, before dispatch.
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::checkout_trash_routes_pass_host_results_and_fence_stale_deletion
+
+### R-58387: Retries reconcile their original snapshot
+
+Beyond R-M0BRM (configuration changes affect new attempts, not an accepted attempt or its retries): a known key is
+looked up before anything that could have changed since the first attempt, so current settings can neither refuse nor
+reshape a retry of an accepted create. A replacement's identity additionally names the session it replaces, and its
+retry keeps the replacement's veto (R-FG7RX): a reply naming the source itself is refused before anything is recorded.
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::fresh_rest_reconciliation_precedes_mutable_resolution_and_binds_installation,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_create_reply_that_replays_the_source_id_is_refused_before_any_delete,
+review
+
+### R-Z29RZ: The fresh-create request identity
+
+The identity moved to version 2 with launch kinds (protocol 39). A reservation made before then holds a version 1
+identity, so a retry crossing the upgrade never matches it and is refused rather than launched twice.
+
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_command_launch_request_identity_is_pinned, review
+
+### R-FG7RX: Replace refuses its own source back
+
+The create half carries the same idempotency-replay veto the agent Clone path (`clone_for_agent`) gives its own create.
+A same-host replace with no overrides can reconstruct the source's own creation fingerprint, so a caller reusing the
+source's key would otherwise receive the source row back as the "replacement" and then delete the session it was just
+handed.
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::a_create_reply_that_replays_the_source_id_is_refused_before_any_delete
+
+### R-WBB7X: A delete failing after Replace's create
+
+Beyond R-5ET5A (the reply names both sessions; whether the source is still there depends on how the removal failed): an
+explicit supervisor refusal, or a delete that never reached the wire, is definite: the source was not removed, and the
+reply names both ids and says both sessions still exist. A delete that reached the wire and then lost its answer (the
+connection dying after the frame was sent, or any other post-send ending the client cannot interpret) is not definite,
+since the supervisor may have completed it: the reply says the replacement exists and the source's fate is unknown and
+must be checked before deleting it again or retrying. Neither shape rolls the create back (killing an agent the caller
+just asked for) or claims success (hiding a session or an uncertainty the caller needs to see).
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::a_delete_failure_after_a_successful_create_reports_both_ids_and_leaves_both_rows,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_delete_lost_after_the_supervisor_applied_it_reports_an_unknown_outcome
+
+### R-APG16: Replace carries the Delete's notice
+
+Beyond R-74JV4: the replacement starts in the source's folder and normally keeps the checkout referenced, but the notice
+is the Delete's own answer.
+
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_reply_carries_the_source_deletes_notice, review
+
+### R-43TD4: Replace with reuses the replace endpoint
+
+Beyond R-FZD2N (Replace with creates then deletes the source under exactly Replace's contract): `ReplaceReq`'s `with`
+field is the type an ordinary create's body decodes into, not a second route or a second override type. When present,
+its title, dimensions and mode selector are resolved exactly as an ordinary create's body is (including that body's own
+mutual-exclusivity refusals) and used in place of the source's live row; when absent, behavior is byte-for-byte
+unqualified Replace.
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_with_override_keeps_the_source_folder_and_removes_the_source,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_with_body_shape_problem_is_refused_before_routing
+
+### R-P845M: No new managed checkout on Replace with
+
+Why: a replacement never starts in a new managed checkout.
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_with_body_naming_a_managed_checkout_is_refused_before_routing
+
+### R-ENS24: Replace with stays on the source's host
+
+The comparison uses the claim the route's owner lookup resolved for the source, not a fresh registry read. It is the
+same refusal shape an ordinary create gets for a stale incarnation, applied to `with`'s own `expected_incarnation` too.
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_with_body_naming_another_host_is_refused_before_anything_is_created,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_with_stale_incarnation_is_refused_before_anything_is_created
+
+### R-VG5KV: Replace with keeps the folder
+
+The comparison is textual because both desktop callers send the listed `cwd` verbatim.
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_with_body_naming_another_folder_is_refused_before_anything_is_created
+
+### R-1WES3: One intent key per Replace
+
+`with` carries its own `intent_key` because it is built from the identical create-body function. Two different keys for
+one intended create are refused rather than silently resolved by picking one.
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_with_mismatched_intent_key_is_refused_as_a_bad_request
+
+### R-2ET33: The guarded replacement
+
+The guarded answer of plain Replace's YOLO question sends a Replace-with body; the helm compiles that new launch with
+the destination's workspace trust policy and records launch history and remembered defaults as any Replace with does.
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::replace_with_normalizes_workspace_trust_before_create_and_delete, review
+
+### R-EF62Q: Browsing happens on the target host
+
+R-BMT37 is the product promise. The request is `BrowseDirectory`, guarded by the connection incarnation it was prepared
+against, and the reply `DirectoryListing`. The supervisor expands `~` from its own recorded home, canonicalizes the
+requested directory, and returns the immediate child directories, sorted and bounded, with the parent and whether the
+listing was cut.
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::browse_directory_routes_to_the_named_host_and_preserves_its_reply,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_browse_prepared_against_a_replaced_connection_reaches_no_supervisor,
+test:crates/farhelm-supervisor/src/service/core.rs::directory_browse_expands_home_and_bounds_immediate_children, review
+
+### R-A280D: Membership-only browse
+
+The flag defaults to false. With it the helm uses the existing supervisor membership check and returns empty listing
+fields: a target-side existence check without enumerating children. Ordinary Browse keeps its listing and refinement.
+
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::folder_checks_do_not_list_or_refine_history
+
+### R-9K7JW: Browse refusals
+
+The GUI's folder check matches those refusal words.
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::a_browse_prepared_against_a_replaced_connection_reaches_no_supervisor,
+test:crates/farhelm-helm/src/sessions_tests.rs::browse_directory_routes_to_the_named_host_and_preserves_its_reply,
+test:crates/farhelm-helm/src/sessions_tests.rs::folder_checks_do_not_list_or_refine_history
+
+### R-4DZA6: Grid relay bounds
+
+An attachment carries one message per data frame in each direction. One row of the widest grid with its links can run to
+hundreds of KiB, hence the 1 MiB frame bound. The helm forwards each client message as one data frame and ends the
+attachment on a message over the 64 KiB input bound rather than forward it.
+
+open-question: I0301.1 says the helm relays an attachment's messages "without reading them". I0563.7 makes each input
+frame the terminal WebSocket forwards that the user's hand produced clear the session's blocked mark, and says "the
+terminal path reads only a frame's tag and mouse fields"; I0563.11 (R-1CJ8X) sends each such counted frame to the ntfy
+sender's attention hook, which withdraws the session's held waiting and blocked alerts during their grace period. Today
+the relay reads an input frame's tag and mouse fields for this (`crates/farhelm-helm/src/terminal.rs`) and forwards the
+frame unchanged. May the relay read those fields of an input frame it forwards? Neither passage has the relay change or
+withhold the bytes it forwards, and the outbound direction is not in question. This rule's test
+`a_grid_stream_is_relayed_unread_in_both_directions` checks that the bytes are forwarded whole and unchanged, not that
+input goes unread. The other side is R-QFDQ8.
+
+enforced_by: test:crates/farhelm-helm/src/terminal.rs::a_grid_stream_is_relayed_unread_in_both_directions,
+test:crates/farhelm-helm/src/terminal.rs::an_oversized_grid_input_message_ends_the_attachment,
+test:crates/farhelm-helm/src/client.rs::a_grid_stream_is_paused_and_bounded_by_its_reply
+
+### R-9Z1BY: The helm owns grid flow control
+
+The client sends no pause or resume, and the helm reads its supervisor connection without waiting on any one terminal.
+
+Why: without it, a client slower than the supervisor's link would fill its attachment's queue at the first large
+catch-up (a full scrollback can be thousands of messages) and be detached as stalled.
+
+enforced_by: test:crates/farhelm-helm/src/terminal.rs::a_slow_browser_pauses_and_resumes_its_grid_stream,
+test:crates/farhelm-helm/src/terminal.rs::a_browser_pause_or_resume_never_touches_a_grid_streams_flow
+
+### R-G31KT: Pausing costs frames, never output
+
+enforced_by: test:crates/farhelm-helm/src/terminal.rs::a_slow_browser_pauses_and_resumes_its_grid_stream, review
+
+### R-M6373: A closed tab's refusal
+
+A tab's `NotFound` describes current state, not a passing condition: the supervisor looks the tab up among its live
+tabs, and a session or host that cannot be found has taken its tabs with it. The agent terminal's `NotFound` reason is
+the supervisor's account of the session, such as a reboot and what restart would do.
+
+enforced_by:
+test:crates/farhelm-helm/src/terminal.rs::term_ws_with_unknown_tab_id_surfaces_the_supervisors_not_found_error, review
+
+### R-PAHYP: The file routes
+
+Both take a JSON body with a `path` field and go through the helm client.
+
+enforced_by: test:crates/farhelm-helm/src/downloads.rs::stat_routes_and_returns_fresh_host_evidence, review
+
+### R-5ZBG8: File route routing and authentication
+
+The device-credential layer is `api_router` in `crates/farhelm-helm/src/lib.rs`.
+
+enforced_by: test:crates/farhelm-helm/src/downloads.rs::auth_and_native_capability_are_enforced_before_dispatch, review
+
+### R-6D2GZ: What stat returns
+
+The path, size and status are the protocol's.
+
+enforced_by: test:crates/farhelm-helm/src/downloads.rs::stat_routes_and_returns_fresh_host_evidence
+
+### R-2G1PC: The download body
+
+The body has an encoded basename attachment disposition. A file may change within the cap, and a later stream failure
+invalidates the whole body.
+
+enforced_by: test:crates/farhelm-helm/src/downloads.rs::browser_body_streams_to_eof_with_attachment_name,
+test:crates/farhelm-helm/src/downloads.rs::failed_browser_body_is_not_successful_eof
+
+### R-ESSR9: Saving into Downloads
+
+The desktop supplies its platform Downloads directory to the embedded helm. The reply returns the destination path as
+JSON.
+
+enforced_by: test:crates/farhelm-helm/src/downloads.rs::desktop_save_uses_unique_names_and_cleans_a_failed_transfer
+
+### R-SH24Q: Unique save names
+
+Beyond R-M10FN (saves go into Downloads under a unique name).
+
+enforced_by: test:crates/farhelm-helm/src/downloads.rs::numbered_names_keep_the_existing_convention,
+test:crates/farhelm-helm/src/downloads.rs::long_numbered_names_publish_without_overwriting_the_original
+
+### R-KE4A4: No partial saves
+
+Beyond R-M10FN (no partial file after a failure or interruption, except a crash or force-quit mid-transfer).
+
+enforced_by: test:crates/farhelm-helm/src/downloads.rs::desktop_save_uses_unique_names_and_cleans_a_failed_transfer,
+test:crates/farhelm-helm/src/downloads.rs::cancelled_desktop_save_removes_staging_and_aborts_the_host
+
+### R-4AXJE: No Downloads directory, no save mode
+
+The desktop app gives none only when the platform reports none; tests may give none.
+
+enforced_by: test:crates/farhelm-helm/src/downloads.rs::auth_and_native_capability_are_enforced_before_dispatch
+
+### R-B22TF: The injected file opener
+
+The opener comes alongside the Downloads directory. GIO dispatches the file URI without waiting for the default app to
+exit. Neither path uses a shell or the hardened `webbrowser` opener.
+
+enforced_by: review
+
+### R-20RCH: Open requires a native save
+
+The refusal comes before routing or transferring anything.
+
+enforced_by: test:crates/farhelm-helm/src/downloads.rs::open_is_refused_before_transfer_without_native_save_and_opener
+
+### R-WS0GA: Which saved files open
+
+Beyond R-E25N5 (the shared list of extensions to open, its default, and the final-extension rule): the helm reads the
+shared preference row after publication and compares ASCII case-insensitively. A NULL choice uses the shared default
+(md, txt, json, png, jpg, jpeg, gif, webp, bmp and avif); an empty choice opens nothing; malformed stored text fails
+closed. The saved file must keep the requested file's final extension.
+
+enforced_by: test:crates/farhelm-helm/src/downloads.rs::only_listed_final_extensions_may_open
+
+### R-NQW57: Opening never fails a save
+
+Beyond R-EDXZZ (an opening failure leaves the save successful and says why it was not opened): `open_error` is present
+on refusal or dispatch failure.
+
+enforced_by:
+test:crates/farhelm-helm/src/downloads.rs::native_open_uses_only_published_allowlisted_save_and_preserves_failures
+
+### R-JVN9Q: The open hint
+
+enforced_by: test:crates/farhelm-helm/src/downloads.rs::stat_exposes_open_hint_only_with_native_capability
+
+### R-31V1J: Who may open
+
+The device credential is the gate, as for a native save, rather than an extra origin gate.
+
+enforced_by: test:crates/farhelm-helm/src/downloads.rs::auth_and_native_capability_are_enforced_before_dispatch, review
+
+### R-05VEM: Tunnels follow the session
+
+Closing covers the old session's listeners and admitted relays. Weak application references keep an idle listener from
+retaining the helm.
+
+enforced_by: test:crates/farhelm-helm/src/tunnels.rs::failed_delete_preserves_and_successful_delete_closes_active_relay,
+test:crates/farhelm-helm/src/tunnels.rs::replacement_closes_old_tunnel_after_the_new_session_exists,
+test:crates/farhelm-helm/src/tunnels.rs::busy_port_reuse_scoped_close_and_shutdown_release_ports, review
+
+### R-6VNWV: Tunnel consent
+
+Beyond R-Z0J91 (tunnel consent is a shared helm preference, off until accepted): false and null do not authorize.
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::tunnel_consent_sparse_patch_persists_and_clears,
+test:crates/farhelm-helm/src/store.rs::schema_55_tunnel_consent_is_disabled_on_upgrade_and_rewind_safe, review
+
+### R-YMWAA: Revoking consent
+
+Beyond R-Z0J91 (Settings can turn consent off, closing existing tunnels): the write and its close tail run in an owned
+task, so HTTP cancellation cannot persist a revocation without the cleanup.
+
+enforced_by: test:crates/farhelm-helm/src/tunnels.rs::failed_consent_write_preserves_authorization_and_active_stream,
+test:crates/farhelm-helm/src/tunnels.rs::cancelled_consent_handler_still_commits_and_closes_active_relay,
+test:crates/farhelm-helm/src/tunnels.rs::opener_failure_retains_listener_and_revocation_closes_it
+
+### R-056D0: Tunnel logging and authentication
+
+Beyond R-4BWD2 (the tunnel listener has no authentication, accepted): no tunnel URL or opener diagnostic reaches the
+log.
+
+enforced_by: review
+
+### R-GR4N4: Agent tunnel approvals are bound to their owner
+
+A preceding approval lookup cannot authorize a different owner found after adoption or reconnect.
+
+enforced_by:
+test:crates/farhelm-helm/src/tunnels.rs::agent_origin_cannot_follow_session_reassignment_while_waiting_for_admission
+
+### R-VZT7S: The user's own Cmd-click
+
+enforced_by: review
