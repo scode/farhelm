@@ -4,4 +4,4 @@ One line per plan that has not landed, in queue order, oldest first. `plans/AGEN
 
 - [in-flight f29d89] `remove-oauth-credential-shipping.md` — Remove OAuth / subscription credential shipping, add schema 107 migration, and record TOS human-in-the-loop spec rule
 - [pending] `ssh-host-credentials.md` — Extend Settings → Credentials to ordinary SSH hosts over the supervisor protocol (after `remove-oauth-credential-shipping.md`)
-- [pending] `directly-integrated-harnesses-acp.md` — Add experimental directly integrated harnesses via ACP starting with Antigravity (ACP) and `agent-host`
+- [in-flight 5d0dc6] `directly-integrated-harnesses-acp.md` — Add experimental directly integrated harnesses via ACP starting with Antigravity (ACP) and `agent-host`
