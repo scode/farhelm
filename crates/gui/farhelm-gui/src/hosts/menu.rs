@@ -376,7 +376,8 @@ impl Render for HostMenu {
                     Icon::Adopt,
                     "Adopt",
                     HoverHelp::tooltip(
-                        "Adopt: accept the identity shown; this host's five permissions go back to asking",
+                        "Adopt: accept the identity shown; this host's five permissions go back to asking and any \
+                         credentials chosen in its settings are cleared",
                     ),
                     Role::MenuItem,
                 )

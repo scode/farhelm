@@ -2,7 +2,7 @@
 //! base's and each agent mode's text. Ported from the old editor's own unit tests (`tensorlake/recipe_editor_tests.rs`
 //! at reference commit `24bc0580`); the GPUI tests in `settings/recipe_editor_tests.rs` cover the drawn form.
 
-use farhelm_proto::recipes::{BuildView, PrepareView};
+use farhelm_proto::recipes::{BuildView, EndpointView, PrepareView};
 
 use super::*;
 

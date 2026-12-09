@@ -1,5 +1,5 @@
-//! One credential's editor, drawn in place of the Credentials overview: Back, Name, the write-only token, the
-//! recipe-use line, the storage warning, and Delete, Cancel and Save.
+//! One credential's editor, drawn in place of the Credentials overview: Back, Name, the write-only token, the line
+//! naming the recipes and SSH hosts that use it, the storage warning, and Delete, Cancel and Save.
 //!
 //! Ported from the old app's `CredentialEditor` (`credentials_settings.rs` at reference commit `24bc0580`), with its
 //! words; the rules are in the parent module's docs ([`super`]). The old editor's agent login choice, its `auth.json`
@@ -17,7 +17,7 @@ use gpui::{
 
 use super::super::choices;
 use super::{
-    Credentials, Group, delivery_failures, malformed, save_command, storage_warning, usage,
+    Credentials, Group, delivery_failures, in_use, malformed, save_command, storage_warning, usage,
 };
 use crate::components::{Button, HoverHelp, TextInput, TextInputEvent, TextInputState, Tier};
 use crate::drafts::DraftInput;
@@ -246,14 +246,14 @@ impl Editor {
         sent
     }
 
-    /// Delete the saved credential under its key. Does nothing for a new one, while busy, or while a recipe uses it
-    /// (R-CQFT2: "Delete is unavailable while a recipe uses a credential"), when Delete is drawn unavailable or not at
-    /// all. No question, as in the old editor.
+    /// Delete the saved credential under its key. Does nothing for a new one, while busy, or while a recipe or an
+    /// ordinary SSH host uses it (R-CQFT2), when Delete is drawn unavailable or not at all. No question, as in the old
+    /// editor.
     fn delete(&mut self, cx: &mut Context<Self>) {
         let Some(existing) = &self.existing else {
             return;
         };
-        if self.busy() || !existing.used_by.is_empty() {
+        if self.busy() || in_use(existing) {
             return;
         }
         let Some(operations) = session::current_operations(cx) else {
@@ -337,10 +337,7 @@ impl Editor {
         let weak = editor.downgrade();
         let replacing = this.replacing();
         let busy = this.busy();
-        let in_use = this
-            .existing
-            .as_ref()
-            .is_some_and(|existing| !existing.used_by.is_empty());
+        let in_use = this.existing.as_ref().is_some_and(in_use);
         let delete = replacing.then(|| {
             let weak = weak.clone();
             Button::new(
@@ -416,7 +413,7 @@ impl Editor {
         (row, outcome, false)
     }
 
-    /// A fresh read listed `catalog`: a saved credential's editor takes its row, so the recipe-use line and Delete's
+    /// A fresh read listed `catalog`: a saved credential's editor takes its row, so the use line and Delete's
     /// availability follow it; the typed secret is untouched.
     pub(super) fn refresh(&mut self, catalog: &[Credential], cx: &mut Context<Self>) {
         let Some(existing) = &mut self.existing else {
@@ -442,10 +439,7 @@ impl Render for Editor {
             Some(existing) => format!("{}: {}", words.label, existing.name),
             None => words.new_title.to_owned(),
         };
-        let in_use = self
-            .existing
-            .as_ref()
-            .is_some_and(|existing| !existing.used_by.is_empty());
+        let in_use = self.existing.as_ref().is_some_and(in_use);
 
         let back = {
             let weak = weak.clone();
@@ -527,7 +521,14 @@ impl Render for Editor {
                 div().flex().flex_col().gap(px(EDITOR_GAP))
                     .child(name)
                     .child(secret)
-                    .child(choices::help(usage(self.existing.as_ref()), cx)),
+                    // The help paragraph's look, around a sentence that may carry host names.
+                    .child(
+                        div()
+                            .text_size(theme::metrics::TEXT_SM)
+                            .line_height(px(choices::HELP_LINE_HEIGHT))
+                            .text_color(theme::color(palette.fg_1))
+                            .child(usage("credential-usage", self.existing.as_ref())),
+                    ),
             ], cx))
             .child(storage_warning(
                 "credential-storage-warning",
@@ -537,7 +538,7 @@ impl Render for Editor {
             ))
             .children(in_use.then(|| {
                 choices::help(
-                    "Delete is unavailable while a recipe uses this credential.",
+                    "Delete is unavailable while a recipe or SSH host uses this credential.",
                     cx,
                 )
             }))

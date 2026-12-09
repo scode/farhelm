@@ -1,25 +1,30 @@
 //! Tests of the host settings dialog over the helm client's fake: where focus starts and returns, what each permission
-//! switch, the destination and alias editors, the appearance picker and the checkout folder send, what a refusal leaves
-//! on screen, the destination's wait for a session launch, and where the keyboard can go while a save is out.
+//! switch, the destination and alias editors, the appearance picker, the checkout folder and an SSH host's Credentials
+//! section send, what a refusal leaves on screen, the destination's wait for a session launch, where the keyboard can go
+//! while a save is out, and when a close is held or asks first (a save out, an open field, unsaved credential choices).
 //!
 //! The dialog is opened the way the user opens it: a click on a Hosts panel row's toggle, then on the menu's Settings.
 //! The hosts are the reference screens' three (the local host as 1, `build-box` at `dev@build-box` as 2, `gpu-1` as
 //! 3). The tests reach the open dialog through [`layers::last_opened`] (test builds only). Every step ends
 //! in one of the shared harness's step helpers, so the focus and layer invariants are checked after each.
 //!
-//! Every opening reads the host's checkout folder, and the fake answers commands only in the order they were sent, so
-//! [`open_from_menu`] answers that read before a test sends anything else; the Checkouts tests answer it themselves
-//! ([`open_with_folder`]) when the folder matters to them.
+//! Every opening reads the host's checkout folder, and an ordinary SSH host's also reads the credential catalog for its
+//! Credentials section; the fake answers commands only in the order they were sent, so [`open_from_menu`] answers those
+//! reads (an empty catalog) before a test sends anything else; the Checkouts tests answer them themselves
+//! ([`open_with_folder`]) when the folder matters to them, and the Credentials tests ([`open_with_catalog`]) when the
+//! catalog does.
 
 use farhelm_helm_client::Method;
 use farhelm_helm_client::fake::FakeHelm;
 use farhelm_proto::host_appearance::{HostColor, HostIcon};
-use farhelm_proto::ui_channel::{CollectionChanges, HostView};
+use farhelm_proto::recipes::EndpointView;
+use farhelm_proto::ui_channel::{CollectionChanges, HostCredentialsView, HostView};
 use gpui::{DriverNode, Entity, TestAppContext, Toggled, VisualTestContext, px, size};
 use serde_json::{Value, json};
 
-use super::{FOLDER_NOTE, Field, HostSettingsDialog};
+use super::{DISCARD_TITLE, FOLDER_NOTE, Field, HostSettingsDialog};
 use crate::focus;
+use crate::hosts::offers::HostKind;
 use crate::hosts::tests::{
     details, hosts, nothing_in_flight, open_panel, reference_hosts, start_work,
 };
@@ -54,13 +59,28 @@ fn open_from_menu(helm: &mut FakeHelm, cx: &mut VisualTestContext, toggle: &'sta
     open_with_folder(helm, cx, toggle, no_folder());
 }
 
-/// [`open_from_menu`] with `folder` as the answer to the checkout folder's read, which must be the one command the
-/// opening sent, a `GET` of the host's own route.
+/// [`open_from_menu`] with `folder` as the answer to the checkout folder's read, the first command the opening sent, a
+/// `GET` of the host's own route; and, where the host offers Credentials, an empty catalog as the answer to the second,
+/// the catalog's read.
 fn open_with_folder(
     helm: &mut FakeHelm,
     cx: &mut VisualTestContext,
     toggle: &'static str,
     folder: Value,
+) {
+    open_with_catalog(helm, cx, toggle, folder, json!([]));
+}
+
+/// [`open_with_folder`] with `catalog` as the credential catalog's answer where the host offers Credentials. The opening
+/// sends exactly the folder's read, then the catalog's read exactly when the host's kind offers Credentials
+/// ([`HostKind::offers_credentials`]). The expectation comes from the host as the store lists it, not from the dialog
+/// under test, so a dialog that read the catalog for the wrong kind of host fails here.
+fn open_with_catalog(
+    helm: &mut FakeHelm,
+    cx: &mut VisualTestContext,
+    toggle: &'static str,
+    folder: Value,
+    catalog: Value,
 ) {
     click(cx, toggle);
     click(cx, "host-menu-settings");
@@ -69,16 +89,30 @@ fn open_with_folder(
         "the premise: the settings opened"
     );
     let host = toggle.trim_start_matches("host-menu-toggle-");
+    let offers_credentials = cx
+        .update(|_, cx| {
+            let store = session::current_store(cx)?;
+            let store = store.read(cx);
+            let view = store.collections().get::<HostView>(host)?;
+            Some(HostKind::of(view).offers_credentials())
+        })
+        .expect("the premise: the store lists the host");
     let sent = helm.commands();
-    assert_eq!(sent.len(), 1, "the opening read the folder alone: {sent:?}");
+    let mut expected = vec![(Method::Get, format!("/api/hosts/{host}/checkout-root"))];
+    if offers_credentials {
+        expected.push((Method::Get, "/api/credentials".to_owned()));
+    }
     assert_eq!(
-        (sent[0].method, sent[0].path.as_str()),
-        (
-            Method::Get,
-            format!("/api/hosts/{host}/checkout-root").as_str()
-        )
+        sent.iter()
+            .map(|command| (command.method, command.path.clone()))
+            .collect::<Vec<_>>(),
+        expected,
+        "the opening's reads"
     );
     helm.reply(sent[0].id, 200, Some(folder));
+    if let Some(read) = sent.get(1) {
+        helm.reply(read.id, 200, Some(catalog));
+    }
     settle(cx);
 }
 
@@ -738,6 +772,77 @@ fn escape_while_a_save_is_in_flight_keeps_the_field_open(cx: &mut TestAppContext
     );
 }
 
+/// Why this matters: the close controls reach the dialog's dismissal hook (R-KB711), which tells them from Escape only by
+/// the dialog's `closing` mark. Escape over an open field closes the field (the old dialog's), while a close control has
+/// always closed the dialog past an open field; but neither may close it while the field's save is out, or the helm's
+/// refusal would have nowhere to show (R-DBKX9, R-0GZCQ). A mark left set, or never set, would swap the two behaviors:
+/// one never set lets Close stop at the open field, and one left set by a close the hook held makes the next Escape
+/// close the dialog past an open field. Specified: with the destination's field open and no save out, the footer's
+/// Close closes the dialog; reopened, with the field's save of a typed destination out, the header's close control and
+/// the footer's Close each send nothing and leave the dialog and the field open; once the helm answers, Escape in the
+/// reopened field closes only the field, and then the footer's Close closes the dialog.
+#[gpui::test]
+fn the_close_controls_pass_an_open_field_but_not_its_save(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box(cx);
+    click(cx, "host-settings-edit-destination");
+    assert_eq!(
+        editing(cx),
+        Some(Field::Destination),
+        "the premise: the field is open"
+    );
+    assert_eq!(host_work(cx), None, "the premise: no save is out");
+    click(cx, "host-settings-footer-close");
+    assert!(!any_open(cx), "Close closed the dialog past the open field");
+    assert!(helm.commands().is_empty(), "closing sent nothing");
+
+    open_from_menu(&mut helm, cx, "host-menu-toggle-2");
+    click(cx, "host-settings-edit-destination");
+    select_all_text(cx);
+    keys(cx, "n e w b o x enter");
+    let (id, _, _) = one_command(&mut helm);
+    assert_eq!(host_work(cx), Some(Work::Save), "the premise: in flight");
+    for close in ["host-settings-close", "host-settings-footer-close"] {
+        click(cx, close);
+        assert!(
+            any_open(cx),
+            "{close} kept the dialog while the save is out"
+        );
+        assert_eq!(
+            editing(cx),
+            Some(Field::Destination),
+            "{close} kept the field open"
+        );
+    }
+    assert!(
+        helm.commands().is_empty(),
+        "the close controls sent nothing"
+    );
+
+    push_build_box(
+        &mut helm,
+        |host| host.destination = Some("newbox".into()),
+        cx,
+    );
+    helm.reply(id, 200, None);
+    settle(cx);
+    assert_eq!(editing(cx), None, "the answer closed the field");
+
+    // The held closes above must leave no mark behind: an Escape that still read one as a close control's would close
+    // the dialog past the field instead of closing the field.
+    click(cx, "host-settings-edit-destination");
+    assert_eq!(
+        editing(cx),
+        Some(Field::Destination),
+        "the premise: the field is open again"
+    );
+    keys(cx, "escape");
+    assert!(any_open(cx), "Escape left the dialog open");
+    assert_eq!(editing(cx), None, "Escape closed the field");
+
+    click(cx, "host-settings-footer-close");
+    assert!(!any_open(cx), "Close closes once the save answered");
+}
+
 /// Why this matters: every control in the dialog saves under the host's one key and none is drawn unavailable while
 /// another save runs, so each must say why its press sent nothing, in the place its own refusal would show. Specified:
 /// with the YOLO switch's save in flight, the alias field's Save sends nothing and draws Settings' busy line
@@ -1344,4 +1449,588 @@ fn a_long_name_leaves_the_settings_body_its_room(cx: &mut TestAppContext) {
             "{id} lies inside the window: {shown:?}"
         );
     }
+}
+
+// ---- Credentials -----------------------------------------------------------------------------------------------------
+
+/// The route `build-box`'s credential choices save on.
+const CREDENTIALS_ROUTE: &str = "/api/hosts/2/credentials";
+
+/// A catalog entry as `GET /api/credentials` lists it: `name` of `kind`, used by nothing.
+fn credential(name: &str, kind: &str) -> Value {
+    json!({ "name": name, "kind": kind, "created_at": 1_794_647_100, "updated_at": 1_794_647_100,
+            "revision": 1, "used_by": [] })
+}
+
+/// A catalog with a GitHub token and two endpoint tokens.
+fn catalog() -> Value {
+    json!([
+        credential("ci-token", "github_token"),
+        credential("work-endpoint", "endpoint_token"),
+        credential("home-endpoint", "endpoint_token"),
+    ])
+}
+
+/// A window tall enough that an SSH host's whole settings body, Credentials and its Save included, fits without
+/// scrolling: at [`TALL`], Save credentials lies below the body's visible part, where a simulated click lands on
+/// nothing.
+const TALLER: (f32, f32) = (1600., 3200.);
+
+/// The Hosts panel over the reference hosts in a [`TALLER`] window, and `build-box`'s settings opened with [`catalog`]
+/// as the credential catalog's answer.
+fn open_build_box_with_catalog(cx: &mut TestAppContext) -> (FakeHelm, &mut VisualTestContext) {
+    let (mut helm, _, cx) = open_panel(cx, vec![hosts(&reference_hosts())]);
+    cx.simulate_resize(size(px(TALLER.0), px(TALLER.1)));
+    settle(cx);
+    open_with_catalog(&mut helm, cx, "host-menu-toggle-2", no_folder(), catalog());
+    (helm, cx)
+}
+
+/// The open dialog's Credentials section.
+fn section(cx: &mut VisualTestContext) -> Entity<super::credentials::HostCredentialsSection> {
+    let dialog = dialog(cx);
+    cx.update(|_, cx| dialog.read(cx).credentials().cloned())
+        .expect("the host offers Credentials")
+}
+
+/// The selection the section's drafts describe now.
+fn drafted(cx: &mut VisualTestContext) -> HostCredentialsView {
+    let section = section(cx);
+    cx.update(|_, cx| section.read(cx).drafted_for_test())
+}
+
+/// `build-box`'s choices as the store holds them now, from the helm's last push; `None` when the store does not list
+/// it or lists it without choices. A save's reply does not change this; only a push does.
+fn stored_credentials(cx: &mut VisualTestContext) -> Option<HostCredentialsView> {
+    cx.update(|_, cx| {
+        let store = session::current_store(cx)?;
+        let store = store.read(cx);
+        store
+            .collections()
+            .get::<HostView>("2")?
+            .credentials
+            .clone()
+    })
+}
+
+/// Choose the option drawn under `option` (`<picker>-option-<name>`, an empty name for None) in the credential picker
+/// `id`: open its list and click the option.
+fn choose(cx: &mut VisualTestContext, id: &'static str, option: &'static str) {
+    click(cx, id);
+    click(cx, option);
+}
+
+/// Switch an agent's mode from None to API endpoint, the way a keyboard user does: click its None (`none`, the mode
+/// choice's first option) and press Right.
+fn choose_endpoint(cx: &mut VisualTestContext, none: &'static str) {
+    click(cx, none);
+    keys(cx, "right");
+}
+
+/// Click into Claude Code's (`codex` false) or Codex's URL field, check that the click put focus there, and type
+/// `text` over what it holds.
+fn type_url(cx: &mut VisualTestContext, codex: bool, text: &str) {
+    click(
+        cx,
+        if codex {
+            "host-credentials-codex-url"
+        } else {
+            "host-credentials-claude-url"
+        },
+    );
+    let section = section(cx);
+    let focused = cx.update(|window, cx| {
+        section
+            .read(cx)
+            .url_input_for_test(codex)
+            .focus_handle(cx)
+            .is_focused(window)
+    });
+    assert!(focused, "the premise: the click put focus in the field");
+    select_all_text(cx);
+    cx.simulate_input(text);
+    settle(cx);
+}
+
+/// `build-box` as the reference list has it, with `credentials` as its stored choices and in `state`: what the helm
+/// pushes after a save and returns in its reply.
+fn build_box_with(credentials: HostCredentialsView, connected: bool) -> HostView {
+    let mut view = reference_hosts().remove(1);
+    view.credentials = Some(credentials);
+    if !connected {
+        view.state = farhelm_proto::ui_channel::HostStateView::Unreachable {
+            cause: "transport-failure".into(),
+            last_error: "socket closed".into(),
+        };
+    }
+    view
+}
+
+/// Claude Code at `http://127.0.0.1:8080` with `work-endpoint`, and the GitHub token `ci-token`: the selection the
+/// save tests make.
+fn chosen() -> HostCredentialsView {
+    HostCredentialsView {
+        claude: Some(EndpointView {
+            base_url: "http://127.0.0.1:8080".into(),
+            token_credential: Some("work-endpoint".into()),
+        }),
+        codex: None,
+        github_token_credential: Some("ci-token".into()),
+    }
+}
+
+/// Make [`chosen`] in the open section: the GitHub token, then Claude Code's API endpoint with its URL and token.
+fn make_chosen(cx: &mut VisualTestContext) {
+    choose(
+        cx,
+        "host-credentials-github",
+        "host-credentials-github-option-ci-token",
+    );
+    choose_endpoint(cx, "host-credentials-claude-mode-None");
+    type_url(cx, false, "http://127.0.0.1:8080");
+    choose(
+        cx,
+        "host-credentials-claude-token",
+        "host-credentials-claude-token-option-work-endpoint",
+    );
+    assert_eq!(drafted(cx), chosen(), "the premise: the choices are made");
+}
+
+/// Check the premise every click on Save credentials rests on: the button lies inside the dialog body's visible part,
+/// so the click lands on it rather than on nothing.
+fn assert_save_in_view(cx: &mut VisualTestContext) {
+    let (body, save) = (
+        bounds(cx, "host-settings-body"),
+        bounds(cx, "host-credentials-save"),
+    );
+    assert!(
+        body.contains(&save.center()),
+        "the premise: Save is in view: {save:?} in {body:?}"
+    );
+}
+
+/// Press Save credentials and return the one command it sent, which must be the host's credentials `PUT`: its id and
+/// body.
+fn save_credentials(helm: &mut FakeHelm, cx: &mut VisualTestContext) -> (u64, Value) {
+    assert_save_in_view(cx);
+    click(cx, "host-credentials-save");
+    let sent = helm.commands();
+    assert_eq!(sent.len(), 1, "one command was sent: {sent:?}");
+    assert_eq!(
+        (sent[0].method, sent[0].path.as_str()),
+        (Method::Put, CREDENTIALS_ROUTE)
+    );
+    (sent[0].id, sent[0].body.clone().unwrap_or_default())
+}
+
+/// Why this matters: R-G8CKR and R-MQYRV place an ordinary SSH host's Credentials after Permissions, so Checkouts stays
+/// between Appearance and Permissions, and the footer must say that these choices, like the folder, wait for their Save;
+/// the local host has no credentials of its own, so its dialog draws no such section and keeps the old note. Specified:
+/// `build-box`'s settings draw Credentials below Permissions and the note "Checkout folder and credentials save with
+/// Save; other changes save as you make them"; the local host's draw no Credentials, read no catalog, and keep "Checkout
+/// folder saves with Save; other changes save as you make them".
+#[gpui::test]
+fn credentials_follow_permissions_on_an_ssh_host_only(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box_with_catalog(cx);
+    let nodes = frame(cx);
+    let top = |id: &str| {
+        node(&nodes, id)
+            .unwrap_or_else(|| panic!("{id} is drawn"))
+            .bounds
+            .top()
+    };
+    assert!(
+        top("host-settings-permissions") < top("host-settings-credentials"),
+        "Credentials sits below Permissions"
+    );
+    assert_eq!(
+        label(cx, "host-settings-credentials").as_deref(),
+        Some("Credentials")
+    );
+    let text = painted(cx);
+    assert!(
+        text.contains(
+            "Checkout folder and credentials save with Save; other changes save as you make them"
+        ),
+        "{text}"
+    );
+    keys(cx, "escape");
+
+    open_from_menu(&mut helm, cx, "host-menu-toggle-1");
+    assert!(!drawn(cx, "host-settings-credentials"));
+    assert!(
+        painted(cx)
+            .contains("Checkout folder saves with Save; other changes save as you make them"),
+        "the local host keeps the old note"
+    );
+}
+
+/// Why this matters: Save credentials sends the host's whole selection as one save on the host's key, like every save
+/// in this dialog, and while it is out the dialog must not close as though it had finished (R-DBKX9, R-KB711: the Close
+/// controls go through the same hook as Escape; R-0GZCQ). Specified: after choosing a GitHub token and Claude Code's API
+/// endpoint with a URL and token, Save credentials sends `PUT /api/hosts/2/credentials` with exactly those names and
+/// Codex as `null`, as [`Work::Save`] on the host's key; Save stays focused while it is out; Escape, the header's close
+/// control and the footer's Close each leave the dialog open; once the helm answers, Close closes it.
+#[gpui::test]
+fn save_credentials_sends_the_selection_and_holds_the_dialog_while_out(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box_with_catalog(cx);
+    make_chosen(cx);
+    let (id, body) = save_credentials(&mut helm, cx);
+    assert_eq!(
+        body,
+        json!({
+            "claude": { "base_url": "http://127.0.0.1:8080", "token_credential": "work-endpoint" },
+            "codex": null,
+            "github_token_credential": "ci-token",
+        })
+    );
+    assert_eq!(host_work(cx), Some(Work::Save));
+    assert_eq!(focused_id(cx).as_deref(), Some("host-credentials-save"));
+    keys(cx, "escape");
+    assert!(
+        any_open(cx),
+        "Escape keeps the dialog while the save is out"
+    );
+    for close in ["host-settings-close", "host-settings-footer-close"] {
+        click(cx, close);
+        assert!(
+            any_open(cx),
+            "{close} keeps the dialog while the save is out"
+        );
+    }
+
+    push_build_box(&mut helm, |host| host.credentials = Some(chosen()), cx);
+    helm.reply(
+        id,
+        200,
+        Some(json!({ "host": build_box_with(chosen(), true), "delivery_failure": null })),
+    );
+    settle(cx);
+    assert_eq!(host_work(cx), None);
+    click(cx, "host-settings-footer-close");
+    assert!(!any_open(cx), "Close closes once the save answered");
+}
+
+/// Why this matters: the helm reports no delivery failure both when it delivered the choices and when the host was not
+/// connected to deliver to (R-KRECB), so the confirmation must be worded from the host's own connection state, never
+/// claim a delivery that did not happen, and show a failed delivery as a warning beside a save that did succeed
+/// (R-0GZCQ). Specified: a done save for a connected host says "Credentials saved and sent to this host"; for a host that
+/// is not connected, "Credentials saved; Farhelm sends them when this host connects"; with a delivery failure,
+/// "Credentials saved, but not yet delivered: <reason>", its reason as escaped host text; a refused save keeps the
+/// choices with the helm's words.
+#[gpui::test]
+fn a_done_save_says_whether_the_host_received_it(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box_with_catalog(cx);
+    for (connected, failure, line, words) in [
+        (
+            true,
+            None,
+            "host-credentials-saved",
+            "Credentials saved and sent to this host",
+        ),
+        (
+            false,
+            None,
+            "host-credentials-saved",
+            "Credentials saved; Farhelm sends them when this host connects",
+        ),
+        (
+            true,
+            Some("the supervisor\u{202e} refused"),
+            "host-credentials-undelivered",
+            "Credentials saved, but not yet delivered: the supervisor<U+202E> refused",
+        ),
+    ] {
+        // Each pass starts from nothing chosen, so its choices differ from what is stored and Save has work to do.
+        push_build_box(
+            &mut helm,
+            |host| host.credentials = Some(HostCredentialsView::default()),
+            cx,
+        );
+        make_chosen(cx);
+        let (id, _) = save_credentials(&mut helm, cx);
+        push_build_box(&mut helm, |host| host.credentials = Some(chosen()), cx);
+        helm.reply(
+            id,
+            200,
+            Some(
+                json!({ "host": build_box_with(chosen(), connected), "delivery_failure": failure }),
+            ),
+        );
+        settle(cx);
+        assert_eq!(label(cx, line).as_deref(), Some(words), "{words}");
+        assert_eq!(drafted(cx), chosen(), "the saved choices stay shown");
+    }
+
+    choose(
+        cx,
+        "host-credentials-github",
+        "host-credentials-github-option-",
+    );
+    let (id, _) = save_credentials(&mut helm, cx);
+    helm.reply(id, 409, Some(json!("the credential ci-token is in use")));
+    settle(cx);
+    assert_eq!(
+        label(cx, "host-credentials-error").as_deref(),
+        Some("the credential ci-token is in use")
+    );
+    assert_eq!(
+        drafted(cx).github_token_credential,
+        None,
+        "the refused choice is kept for correction"
+    );
+}
+
+/// Why this matters: R-67WK1 and R-RBT5F: a push never overwrites what the user chose, while choices they did not touch
+/// follow the helm (another client's save, an adoption that reset the host), and R-R7KJH keeps an agent's
+/// endpoint draft across a switch to None and back. Specified: with the GitHub token chosen, a push setting a different
+/// GitHub token and a Codex endpoint leaves the chosen token and takes the Codex endpoint; switching Codex to None and
+/// back shows its URL again; an API endpoint without a base URL is refused here with "Claude Code API endpoint needs a
+/// base URL" and sends nothing.
+#[gpui::test]
+fn untouched_choices_follow_pushes_and_touched_ones_stay(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box_with_catalog(cx);
+    choose(
+        cx,
+        "host-credentials-github",
+        "host-credentials-github-option-ci-token",
+    );
+    let codex = EndpointView {
+        base_url: "http://gateway.invalid:8081".into(),
+        token_credential: Some("home-endpoint".into()),
+    };
+    let pushed = HostCredentialsView {
+        claude: None,
+        codex: Some(codex.clone()),
+        github_token_credential: Some("another-token".into()),
+    };
+    push_build_box(&mut helm, move |host| host.credentials = Some(pushed), cx);
+    let shown = drafted(cx);
+    assert_eq!(
+        shown.github_token_credential.as_deref(),
+        Some("ci-token"),
+        "the touched choice stays"
+    );
+    assert_eq!(
+        shown.codex,
+        Some(codex.clone()),
+        "the untouched ones follow"
+    );
+
+    click(cx, "host-credentials-codex-mode-API endpoint");
+    keys(cx, "left");
+    assert_eq!(drafted(cx).codex, None, "None selected");
+    keys(cx, "right");
+    assert_eq!(
+        drafted(cx).codex,
+        Some(codex),
+        "the endpoint draft was kept"
+    );
+
+    choose_endpoint(cx, "host-credentials-claude-mode-None");
+    assert_save_in_view(cx);
+    click(cx, "host-credentials-save");
+    assert_eq!(helm.commands(), [], "nothing was sent");
+    assert_eq!(
+        label(cx, "host-credentials-error").as_deref(),
+        Some("Claude Code API endpoint needs a base URL")
+    );
+}
+
+/// Why this matters: R-DBKX9 has an editor leaving an unsaved draft stay and ask first, and R-KB711 sends both close
+/// controls through the same hook as Escape. Credential choices wait for their own Save, so a close that dropped them
+/// silently would lose what the user chose while the footer told them it still needed saving. The question must only
+/// come up for real unsaved changes, or every close would nag. Specified: with the GitHub token changed and not saved,
+/// Escape, the header's close control and the footer's Close each leave the dialog open under the question "Discard
+/// credential changes?", focus on Keep editing, sending nothing; Keep editing closes the question and keeps the dialog
+/// and the changed choice; Discard closes the dialog, sending nothing. Reopened, untouched choices close on Escape at
+/// once; a choice changed and put back as stored closes without asking; a saved choice closes without asking as soon as
+/// the save's reply is in, before the helm's push brings the saved choices to the store.
+#[gpui::test]
+fn unsaved_credential_choices_ask_before_a_close_discards_them(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box_with_catalog(cx);
+    choose(
+        cx,
+        "host-credentials-github",
+        "host-credentials-github-option-ci-token",
+    );
+    assert_eq!(
+        drafted(cx).github_token_credential.as_deref(),
+        Some("ci-token"),
+        "the premise: the choice differs from the stored None"
+    );
+    for close in [
+        "escape",
+        "host-settings-close",
+        "host-settings-footer-close",
+    ] {
+        if close == "escape" {
+            keys(cx, "escape");
+        } else {
+            click(cx, close);
+        }
+        assert_eq!(
+            label(cx, "prompt").as_deref(),
+            Some(DISCARD_TITLE),
+            "{close} asked"
+        );
+        assert_eq!(
+            focused_id(cx).as_deref(),
+            Some("prompt-cancel"),
+            "{close}: focus starts on Keep editing"
+        );
+        assert_eq!(label(cx, "prompt-cancel").as_deref(), Some("Keep editing"));
+        click(cx, "prompt-cancel");
+        assert!(
+            !drawn(cx, "prompt"),
+            "{close}: Keep editing closed the question"
+        );
+        assert!(drawn(cx, "host-settings"), "{close}: the dialog stayed");
+        assert_eq!(
+            drafted(cx).github_token_credential.as_deref(),
+            Some("ci-token"),
+            "{close}: the changed choice stayed"
+        );
+    }
+    assert!(helm.commands().is_empty(), "asking sent nothing");
+
+    click(cx, "host-settings-footer-close");
+    assert_eq!(label(cx, "prompt-confirm").as_deref(), Some("Discard"));
+    click(cx, "prompt-confirm");
+    assert!(!any_open(cx), "Discard closed the dialog");
+    assert!(helm.commands().is_empty(), "Discard sent nothing");
+
+    open_with_catalog(&mut helm, cx, "host-menu-toggle-2", no_folder(), catalog());
+    assert_eq!(
+        drafted(cx).github_token_credential,
+        None,
+        "the premise: the discarded choice is gone"
+    );
+    keys(cx, "escape");
+    assert!(!any_open(cx), "untouched choices close at once");
+
+    open_with_catalog(&mut helm, cx, "host-menu-toggle-2", no_folder(), catalog());
+    choose(
+        cx,
+        "host-credentials-github",
+        "host-credentials-github-option-ci-token",
+    );
+    choose(
+        cx,
+        "host-credentials-github",
+        "host-credentials-github-option-",
+    );
+    assert_eq!(
+        drafted(cx).github_token_credential,
+        None,
+        "the premise: the touched choice is back at the stored None"
+    );
+    keys(cx, "escape");
+    assert!(!any_open(cx), "a choice put back as stored closes at once");
+
+    // The save's reply comes before the helm's push of the saved host, so the store still holds the old choices when
+    // Close is pressed: only the reply's reload marking every draft untouched lets the dialog close without asking.
+    open_with_catalog(&mut helm, cx, "host-menu-toggle-2", no_folder(), catalog());
+    make_chosen(cx);
+    let (id, _) = save_credentials(&mut helm, cx);
+    helm.reply(
+        id,
+        200,
+        Some(json!({ "host": build_box_with(chosen(), true), "delivery_failure": null })),
+    );
+    settle(cx);
+    assert_eq!(drafted(cx), chosen(), "the premise: the choices are saved");
+    assert_eq!(
+        stored_credentials(cx),
+        Some(HostCredentialsView::default()),
+        "the premise: no push has brought the saved choices to the store yet"
+    );
+    click(cx, "host-settings-footer-close");
+    assert!(!any_open(cx), "saved choices close at once");
+}
+
+/// Why this matters: the dismissal hook's order (R-DBKX9) puts an open field's Escape before the question about unsaved
+/// credential choices, so Escape in a field stays the field's Cancel, as it was before Credentials existed, while a
+/// close control, which has always passed an open field, must still stop at the unsaved choices. The question is the
+/// topmost layer, so Escape closes it (R-X7RG1) as its Cancel, which here is Keep editing: an Escape aimed at the
+/// question must not discard what the user chose. Specified: with the GitHub token changed and not saved and the destination's field open, Escape
+/// closes the field without asking, leaving the dialog and the changed choice; with the field open again, the header's
+/// close control and the footer's Close each ask "Discard credential changes?" and leave the field open; Escape on the
+/// question closes it and keeps the dialog, the open field and the changed choice; nothing is sent.
+#[gpui::test]
+fn an_open_field_takes_escape_before_unsaved_choices_ask(cx: &mut TestAppContext) {
+    let (mut helm, cx) = open_build_box_with_catalog(cx);
+    choose(
+        cx,
+        "host-credentials-github",
+        "host-credentials-github-option-ci-token",
+    );
+    assert_eq!(
+        drafted(cx).github_token_credential.as_deref(),
+        Some("ci-token"),
+        "the premise: the choice differs from the stored None"
+    );
+    click(cx, "host-settings-edit-destination");
+    assert_eq!(
+        editing(cx),
+        Some(Field::Destination),
+        "the premise: the field is open"
+    );
+
+    keys(cx, "escape");
+    assert!(!drawn(cx, "prompt"), "Escape in the field did not ask");
+    assert!(any_open(cx), "Escape left the dialog open");
+    assert_eq!(editing(cx), None, "Escape closed the field");
+    assert_eq!(
+        drafted(cx).github_token_credential.as_deref(),
+        Some("ci-token"),
+        "the changed choice stayed"
+    );
+
+    for close in ["host-settings-close", "host-settings-footer-close"] {
+        click(cx, "host-settings-edit-destination");
+        assert_eq!(
+            editing(cx),
+            Some(Field::Destination),
+            "{close}: the premise: the field is open"
+        );
+        click(cx, close);
+        assert_eq!(
+            label(cx, "prompt").as_deref(),
+            Some(DISCARD_TITLE),
+            "{close} asked past the open field"
+        );
+        assert_eq!(
+            editing(cx),
+            Some(Field::Destination),
+            "{close}: asking left the field open"
+        );
+        assert_eq!(
+            focused_id(cx).as_deref(),
+            Some("prompt-cancel"),
+            "{close}: the premise: focus is in the question"
+        );
+
+        keys(cx, "escape");
+        assert!(!drawn(cx, "prompt"), "{close}: Escape closed the question");
+        assert!(drawn(cx, "host-settings"), "{close}: the dialog stayed");
+        assert_eq!(
+            editing(cx),
+            Some(Field::Destination),
+            "{close}: the field stayed open"
+        );
+        assert_eq!(
+            drafted(cx).github_token_credential.as_deref(),
+            Some("ci-token"),
+            "{close}: the changed choice stayed"
+        );
+        // Close the field the way the user would, so the next pass opens it afresh.
+        keys(cx, "escape");
+        assert_eq!(
+            editing(cx),
+            None,
+            "{close}: the next Escape closed the field"
+        );
+    }
+    assert!(helm.commands().is_empty(), "nothing was sent");
 }

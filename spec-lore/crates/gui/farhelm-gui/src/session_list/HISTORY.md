@@ -21,6 +21,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   row, as the code shows, settling the open question between P0300.1 (resume and tunnel failures only) and I0786.4 (the
   further conditions not classified yet); source: resolved on the maintainer's behalf 2026-12-08, at their request, as a
   question needing no product judgment
+- 2026-12-08 (R-EQYJ5, R-JPHQX): the maintainer decided that "Credentials not delivered" is a problem row on an ordinary
+  SSH host as well as a sandbox or container, amending the decision above, which listed it only among an environment
+  host's own trouble; source: maintainer decision 2026-12-08, planning of ssh-host-credentials
 - 2026-12-08 (R-936S3, R-M8TK3): decided that an update-reminder dismissal does not track the helm's build, since a helm
   on another build starts a new UI session anyway, settling the open question between P0303.2 (a helm build change ends
   it) and I0787.3 (no helm-build condition); source: resolved on the maintainer's behalf 2026-12-08, at their request,

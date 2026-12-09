@@ -9,8 +9,8 @@
 //! `tensorlake_settings.rs`), with their words, at reference commit `24bc0580`. Here's the TLDR of its rules:
 //!
 //! - **Metadata, read whenever the section shows.** The helm does not push the catalog, so the section reads `GET
-//!   /api/credentials` (names, kinds, times and the recipes that use each, never a value) each time it is shown in an
-//!   opening of the dialog, so that coming back from another section (Recipes, once it is built) shows the recipes'
+//!   /api/credentials` (names, kinds, times, and the recipes and ordinary SSH hosts that use each, never a value) each
+//!   time it is shown in an opening of the dialog, so that coming back from another section (Recipes) shows the
 //!   current use, and again after each of its own saves and deletes, as the old one reloaded after one. Each answer
 //!   replaces the list. Credential reads use the ordered lane (R-17MA0), so an earlier read always answers before a
 //!   later one, and the old app's generation check has nothing to guard. A failed read keeps the last good list and
@@ -32,8 +32,12 @@
 //! - **Delivery failures after a save.** A replacement the helm committed but could not deliver everywhere still closes
 //!   the editor (the value is saved; R-JTP60), and the overview then lists each host it did not reach with the helm's
 //!   reason, until the next editor closes (Back and Cancel clear them, as the old app's did).
-//! - **An open editor follows each read.** A read's answer refreshes the open editor's credential, so its "Used by
-//!   recipes" line and Delete's availability follow it without touching the unsaved secret (R-CQFT2: "Reference changes
+//! - **Who uses it, and Delete.** Each row and the open editor name the recipes and the ordinary SSH hosts that use the
+//!   credential (R-8C32M); host names are the hosts' own text, so they are drawn as host text (R-BHA03, R-07RYQ),
+//!   while recipe names are the user's own catalog entries. Delete is unavailable while either uses it (R-CQFT2): the
+//!   helm refuses that delete too.
+//! - **An open editor follows each read.** A read's answer refreshes the open editor's credential, so its use line and
+//!   Delete's availability follow it without touching the unsaved secret (R-CQFT2: "Reference changes
 //!   refresh an open credential editor"). The old app read again whenever the helm's change feed moved; the helm pushes
 //!   neither credentials nor recipes over the UI channel, so here a change an agent or the command line makes while the
 //!   section stays shown arrives with the next read, and a Delete it made stale is refused by the helm with its own words
@@ -132,14 +136,41 @@ fn delivery_failures(replacing: bool, body: Option<serde_json::Value>) -> Vec<De
         .unwrap_or_default()
 }
 
-/// The recipe-use line: the recipes' names, which are the user's own catalog entries, never host text.
-fn usage(credential: Option<&Credential>) -> String {
-    match credential {
-        Some(credential) if !credential.used_by.is_empty() => {
-            format!("Used by recipes: {}", credential.used_by.join(", "))
+/// Whether a recipe or an ordinary SSH host uses `credential`, which makes its Delete unavailable (R-CQFT2).
+fn in_use(credential: &Credential) -> bool {
+    !credential.used_by.is_empty() || !credential.used_by_hosts.is_empty()
+}
+
+/// The use line, drawn as one sentence under `id`: the recipes that use the credential, then the ordinary SSH hosts,
+/// or that nothing does. Recipe names are the user's own catalog entries and are drawn as plain text; host names are
+/// the hosts' own text (an alias or a destination), so they reach the screen only escaped (R-BHA03).
+fn usage(id: impl Into<ElementId>, credential: Option<&Credential>) -> HostSentence {
+    let sentence = HostSentence::new(id);
+    let Some(credential) = credential.filter(|credential| in_use(credential)) else {
+        return sentence.text("No recipes or SSH hosts use this credential.");
+    };
+    let mut sentence = if credential.used_by.is_empty() {
+        sentence
+    } else {
+        sentence.text(format!(
+            "Used by recipes: {}.",
+            credential.used_by.join(", ")
+        ))
+    };
+    if !credential.used_by_hosts.is_empty() {
+        if !credential.used_by.is_empty() {
+            sentence = sentence.text(" ");
         }
-        _ => "No recipes use this credential.".into(),
+        sentence = sentence.text("Used by SSH hosts: ");
+        for (index, host) in credential.used_by_hosts.iter().enumerate() {
+            if index > 0 {
+                sentence = sentence.text(", ");
+            }
+            sentence = sentence.host(&HostText::from_host(host.clone()));
+        }
+        sentence = sentence.text(".");
     }
+    sentence
 }
 
 /// When the credential was saved or last replaced, to the minute in `zone`, the viewer's local time: the old list's
@@ -223,8 +254,9 @@ pub(super) fn search_lists() -> impl Iterator<Item = (&'static str, &'static str
         .map(|list| (list.add_id, list.heading, list.add))
 }
 
-pub(super) const INTRO: &str = "Recipes refer to these by name, so replacing \
-                               a token here never means editing a recipe.";
+/// The section's opening words: who uses these entries (R-WTKZZ added SSH hosts beside recipes), and why by name.
+pub(super) const INTRO: &str = "Recipes and SSH hosts refer to these by name, so replacing \
+                               a token here never means editing a recipe or a host.";
 pub(super) const STORAGE_LABEL: &str = "Not encrypted on disk";
 pub(super) const STORAGE_ID: &str = "credentials-storage-warning";
 pub(super) const STORAGE_HELP: &str = "Farhelm stores these, including the Tensorlake API key, in plain text in this \
@@ -502,7 +534,12 @@ impl Credentials {
                             div()
                                 .text_size(metrics::TEXT_SM)
                                 .text_color(theme::color(palette.fg_1))
-                                .child(usage(Some(credential))),
+                                .child(usage(
+                                    ElementId::Name(
+                                        format!("credential-{}-usage", credential.name).into(),
+                                    ),
+                                    Some(credential),
+                                )),
                         )
                         .child(
                             div()

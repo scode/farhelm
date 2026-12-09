@@ -408,6 +408,8 @@ fn answer_settings_reads(
                         "updated_at": 1_793_714_525_i64,
                         "revision": 1,
                         "used_by": ["rust-dev"],
+                        // An SSH host's use is named beside the recipe's.
+                        "used_by_hosts": ["build-box"],
                     }])
                 }
                 "/api/credentials" => serde_json::json!([]),
@@ -840,7 +842,8 @@ pub(super) fn settings_tensorlake_sandboxes(
     gpui::div().into_any_element()
 }
 
-/// One saved GitHub token exercises its Edit row. The other credential lists are empty and no Tensorlake key is set.
+/// One saved GitHub token, used by a recipe and an SSH host, exercises its Edit row and usage line. The other credential
+/// lists are empty and no Tensorlake key is set.
 /// Focus starts on the dialog itself until the section's reads settle.
 pub(super) fn settings_credentials_setup(state: &SceneState, window: &mut Window, cx: &mut App) {
     settings_scene(state, crate::settings::Section::Credentials, window, cx);

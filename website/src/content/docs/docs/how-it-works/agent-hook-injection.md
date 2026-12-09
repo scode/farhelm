@@ -368,9 +368,10 @@ line when the agent's own two-second timer stops the reporter first.
 `--settings` followed by a JSON blob with `SessionStart` and `Stop` entries naming the farhelm binary; Codex's are
 `--no-daemon --dangerously-bypass-hook-trust` plus three `-c` overrides for `features.hooks=true`, `hooks.SessionStart`,
 and `hooks.Stop`. On a host whose
-[recipe sets a Codex API endpoint](/docs/using/tensorlake-sandboxes/#agent-api-endpoints), two more `-c` overrides
-select that endpoint. Muse's are `-c hooks=<JSON>` with `SessionStart` and `Stop` command entries naming the Farhelm
-binary and carrying `--session-id` and `--supervisor-socket`. For Grok, use `/hooks` inside Grok and confirm that the
+[recipe sets a Codex API endpoint](/docs/using/tensorlake-sandboxes/#agent-api-endpoints), or an SSH host whose
+[own settings choose one](/docs/using/manage-hosts/#choose-credentials-for-an-ssh-host), two more `-c` overrides select
+that endpoint. Muse's are `-c hooks=<JSON>` with `SessionStart` and `Stop` command entries naming the Farhelm binary and
+carrying `--session-id` and `--supervisor-socket`. For Grok, use `/hooks` inside Grok and confirm that the
 `SessionStart`, `UserPromptSubmit`, and `Stop` entries name the absolute Farhelm command. For Antigravity, use `/hooks`
 to check for Farhelm's `SessionStart` and `Stop` hooks.
 

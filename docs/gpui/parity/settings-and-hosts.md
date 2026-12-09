@@ -2224,12 +2224,13 @@ Where the port does not match the old app, and why. Each stays until the work na
   (`install_ids_are_spelled_so_two_ids_never_look_alike` in `hosts/identity/phase/tests.rs`).
 - The remedies of a duplicate entry ("... then press Retry"), a retired entry ("Retry to start a fresh connection actor
   ...") and an identity mismatch name the host menu's Retry and Adopt, which the menu offers. The mismatch's remedy says
-  adopting "resets all five of this host's permissions to asking", where the old one said only that adopting resets the
-  host to asking before YOLO launches (R-NQMYN: adopting "resets all five host permissions to asking"). It still says
-  only "fix the destination", without naming where: the host settings dialog edits an SSH host's destination, and a
-  sandbox's or a container's is not the user's to change. A failed delete's "Retry to delete it again" names the menu's
-  Retry, which on that phase deletes again; the menu offers no Retry while a deletion is under way, and its Retry on a
-  failed deletion is described "Finish the deletion".
+  adopting "resets all five of this host's permissions to asking and clears any credentials chosen in its settings",
+  where the old one said only that adopting resets the host to asking before YOLO launches (R-NQMYN: adopting resets all
+  five host permissions to asking and an ordinary SSH host's credentials to None). It still says only "fix the
+  destination", without naming where: the host settings dialog edits an SSH host's destination, and a sandbox's or a
+  container's is not the user's to change. A failed delete's "Retry to delete it again" names the menu's Retry, which on
+  that phase deletes again; the menu offers no Retry while a deletion is under way, and its Retry on a failed deletion
+  is described "Finish the deletion".
 - "Connecting" and the other pending phases are drawn upright and the port asks for no italics: the GUI bundles no
   italic Inter face, and the old app drew them in italics.
 - The identity mark's "Local" or "Remote" is its accessible name rather than a visually hidden word after it, with the

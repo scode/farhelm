@@ -1,17 +1,18 @@
-//! The host settings dialog: one host's connection, identity mark, checkout folder and permissions, opened from its
-//! actions menu.
+//! The host settings dialog: one host's connection, identity mark, checkout folder, permissions and, on an ordinary SSH
+//! host, its credentials, opened from its actions menu.
 //!
 //! R-G8CKR and R-MQYRV (every host's settings dialog, its destination, alias, identity appearance and Checkouts
-//! section), `CONTRACT/checkouts.md` (a host's own checkout folder) and `CONTRACT/agent-cli-approvals.md` (the
-//! Permissions section).
+//! section), `CONTRACT/checkouts.md` (a host's own checkout folder), `CONTRACT/agent-cli-approvals.md` (the
+//! Permissions section) and `CONTRACT/environments-credentials.md` (an ordinary SSH host's Credentials section).
 //! Ported from the old app's `hosts/settings_dialog.rs` (`HostSettingsDialog`, `HostDialogHeader`), its
 //! `HostDestinationForm` and the settings handlers in `hosts.rs`, and the stylesheet's `.host-settings-*` rules, at
 //! reference commit `24bc0580`. Here's the TLDR of its rules:
 //!
 //! - **The frame.** 480 pixels wide, a pinned header (the host's mark in its tile, its name, its phase and the build it
-//!   reports, and the "Close host settings" control) and a pinned footer (the note that the checkout folder saves with
-//!   Save while everything else saves as you make it, and Close), the sections scrolling between them in the old order:
-//!   Connection, Appearance, Checkouts, Permissions.
+//!   reports, and the "Close host settings" control) and a pinned footer (the note that the checkout folder, and on an
+//!   ordinary SSH host its credentials, save with Save while everything else saves as you make it, and Close), the
+//!   sections scrolling between them in the old order: Connection, Appearance, Checkouts, Permissions, then
+//!   Credentials where the host offers it.
 //! - **Connection.** The SSH destination (SSH hosts only) and the alias, each a value with Edit. Edit swaps the value
 //!   for a field over a [`DraftInput`] seeded with the stored raw value, with Save and Cancel; Save or Enter sends the
 //!   field as typed, except that an alias of nothing but spaces goes as `null` (clearing it), as the old dialog sent
@@ -33,6 +34,10 @@
 //!   dialog only draws it, under the old dialog's note.
 //! - **Permissions.** Five switches, each saving its own stored value at once on its own route, with help that
 //!   explains the current behavior.
+//! - **Credentials.** On a host whose kind offers it ([`HostKind::offers_credentials`]: an ordinary SSH host), after
+//!   Permissions so Checkouts stays between Appearance and Permissions: the host's own GitHub token and Claude Code and
+//!   Codex None or API endpoint, saved together with Save credentials ([`credentials`], whose module docs hold its
+//!   rules), a view of its own made with the dialog, which reads the credential catalog as the dialog opens.
 //! - **Saving.** Everything saves through the operation store under the host's key ([`OpKey::host`]), the checkout
 //!   folder included, which admits one request at a time: a press while another save on this host is in flight sends
 //!   nothing, whichever control it is on, and a line beside that control says so ([`Refused`]). A switch or a choice
@@ -44,7 +49,14 @@
 //!   or the alias's on a host without one), as the old dialog's did. Escape, the header's close control and Close close
 //!   it, and focus returns to where it was before the dialog opened (R-DK175), which is the control it was opened from
 //!   (the menu's toggle) only when that control held focus; a press outside does nothing. It closes
-//!   by itself when the registry no longer lists the host. A save in flight goes on after it closed.
+//!   by itself when the registry no longer lists the host. A save in flight goes on after it closed, except that
+//!   Escape and both close controls leave the dialog open while an open field's save or Save credentials is out
+//!   (R-DBKX9, R-KB711): the close controls go through the dialog's dismissal hook ([`dismissed`]), which holds the
+//!   dialog for either save, though an open field with no save out holds only Escape. Credential choices the user
+//!   changed and has not saved hold every dismissal too: the dialog asks once whether to discard them (Keep editing or
+//!   Discard). Two other drafts still go without asking when the dialog closes: an open field's typed draft, which a
+//!   close control passes, and the checkout folder field's unsaved draft. Both are a known gap against R-DBKX9, not
+//!   intended behavior: they predate the Credentials section and are left for a separate decision (R-VJ0D4).
 //!
 //! NOTE: The old dialog disabled every control while any host write ran and while a field was open, the checkout folder
 //! included (its `disabled: busy || editing.is_some()`). That lock is not ported, the folder's included: here only the
@@ -56,6 +68,7 @@
 //! file's deviations record it.
 
 mod appearance;
+mod credentials;
 #[cfg(test)]
 mod tests;
 
@@ -83,6 +96,7 @@ use crate::focus::{self, Mark, ReturnTo};
 use crate::host_text::{self, HostSentence, HostText, Line};
 use crate::layers::{self, Dialog, DismissHook, Dismissal, LayerId, Subject};
 use crate::operations::{Command, OpKey, Outcome, Work};
+use crate::prompt::{self, Answer, Question};
 use crate::session;
 use crate::settings::{CheckoutField, FolderScope, Refused};
 use crate::store::HelmStore;
@@ -113,6 +127,9 @@ const TILE_MARK: f32 = 24.;
 
 /// The footer's note, the old dialog's words: the checkout folder is the one setting here that waits for its Save.
 const FOOTER_NOTE: &str = "Checkout folder saves with Save; other changes save as you make them";
+/// The footer's note on a host whose settings offer Credentials, which wait for their own Save too.
+const FOOTER_NOTE_WITH_CREDENTIALS: &str =
+    "Checkout folder and credentials save with Save; other changes save as you make them";
 /// The note under the checkout folder field, the old dialog's words. The field's own words (its label, hover help, Save
 /// and Use default) are the shared field's ([`CheckoutField`]).
 const FOLDER_NOTE: &str = "An empty field uses the default from Settings → Checkouts. ~ means this host's home folder. \
@@ -121,6 +138,11 @@ const FOLDER_NOTE: &str = "An empty field uses the default from Settings → Che
 const CLOSE_HELP: &str = "Close: done with this host's settings";
 /// The appearance picker's name for [`Refused`], the stem of its line ids (`-error`, `-busy`).
 const APPEARANCE: &str = "host-settings-appearance";
+/// The title and line of the question a dismissal asks over unsaved credential choices
+/// ([`HostSettingsDialog::ask_discard`]).
+const DISCARD_TITLE: &str = "Discard credential changes?";
+const DISCARD_LINE: &str = "The credential choices changed here are not saved. Discard closes Host settings, and \
+                            this host keeps the credentials it has saved.";
 
 /// Open host `host`'s settings dialog on top of everything else in `window`: the entry point the host menu's Settings
 /// calls. `opener` is the control the user opened it from (the menu's toggle), which the dialog names
@@ -195,8 +217,19 @@ pub(super) fn gone(store: &HelmStore, key: &str) -> bool {
         && collections.get::<HostView>(key).is_none()
 }
 
-/// Escape on the dialog: close an open field rather than the dialog, and nothing at all while that field's save is in
-/// flight (the old dialog's Escape followed its field's Cancel). With no field open, the dialog closes.
+/// The dialog's dismissal hook, for Escape and, through [`HostSettingsDialog::close`], its two close controls (R-KB711).
+/// R-DBKX9 decides, in this order:
+///
+/// 1. While Save credentials or an open field's save is out the dialog stays, whichever was pressed (an editor whose
+///    save is in flight stays).
+/// 2. Escape with a field open closes the field rather than the dialog (the old dialog's Escape followed its field's
+///    Cancel), while a close control goes on past an open field, as it always did: the field's draft is dropped, a
+///    known gap against R-DBKX9 left for a separate decision (R-VJ0D4).
+/// 3. With credential choices the user changed and has not saved, the dialog stays and asks once whether to discard
+///    them ([`HostSettingsDialog::ask_discard`]): an editor leaving an unsaved draft asks first. Only the Credentials
+///    section asks. The checkout folder field, a view of its own, still drops its draft without asking, a known gap
+///    against R-DBKX9 left for a separate decision (R-VJ0D4).
+/// 4. Otherwise the dialog closes.
 fn dismissed(
     dialog: &WeakEntity<HostSettingsDialog>,
     window: &mut Window,
@@ -205,22 +238,33 @@ fn dismissed(
     let Some(dialog) = dialog.upgrade() else {
         return Dismissal::Close;
     };
-    let (editing, saving) = {
+    let (editing, saving, by_close, unsaved_credentials) = {
         let dialog = dialog.read(cx);
-        let saving = dialog
+        let field_saving = dialog
             .editing
             .is_some_and(|field| dialog.input(field).draft().is_saving());
-        (dialog.editing, saving)
+        let section = dialog.credentials.as_ref().map(|section| section.read(cx));
+        (
+            dialog.editing,
+            field_saving || section.is_some_and(|section| section.saving()),
+            dialog.closing.get(),
+            section.is_some_and(|section| section.unsaved(cx)),
+        )
     };
-    match editing {
-        None => Dismissal::Close,
-        Some(_) if saving => Dismissal::Stay,
-        Some(_) => {
-            let mark = Mark::take(cx);
-            dialog.update(cx, |dialog, cx| dialog.leave_editor(&mark, window, cx));
-            Dismissal::Stay
-        }
+    dialog.read(cx).closing.set(false);
+    if saving {
+        return Dismissal::Stay;
     }
+    if editing.is_some() && !by_close {
+        let mark = Mark::take(cx);
+        dialog.update(cx, |dialog, cx| dialog.leave_editor(&mark, window, cx));
+        return Dismissal::Stay;
+    }
+    if unsaved_credentials {
+        dialog.update(cx, |dialog, cx| dialog.ask_discard(window, cx));
+        return Dismissal::Stay;
+    }
+    Dismissal::Close
 }
 
 // ---- Connection: the destination and the alias ----------------------------------------------------------------------
@@ -522,6 +566,17 @@ pub(crate) struct HostSettingsDialog {
     launch_refused: Option<Field>,
     /// Set right after the layer opens; what the close controls close.
     layer: Option<LayerId>,
+    /// The Credentials section, made with the dialog on a host whose kind offers it ([`HostKind::offers_credentials`]);
+    /// a host's kind never changes, so it is there for the dialog's whole life or never.
+    credentials: Option<Entity<credentials::HostCredentialsSection>>,
+    /// Set by a close control just before it asks the layer manager to dismiss the dialog, so the dismissal hook can
+    /// tell it from Escape ([`dismissed`]); the hook clears it. A cell, because the hook only reads the dialog: it runs
+    /// outside the dialog's own update, and a close control's handler must not be inside one when it dismisses.
+    closing: std::cell::Cell<bool>,
+    /// The question asking whether to discard unsaved credential choices, while it may be open
+    /// ([`HostSettingsDialog::ask_discard`]): a defensive guard against asking twice, which no input is expected to
+    /// reach (see there).
+    discard_question: Option<LayerId>,
     /// The store's pushes, which an open field follows while untouched.
     _pushes: Subscription,
 }
@@ -573,6 +628,11 @@ impl HostSettingsDialog {
                 )
             }),
             layer: None,
+            credentials: HostKind::of(view).offers_credentials().then(|| {
+                cx.new(|cx| credentials::HostCredentialsSection::new(view, store, window, cx))
+            }),
+            closing: std::cell::Cell::new(false),
+            discard_question: None,
             refused: Refused::default(),
             launch_refused: None,
             _pushes: pushes,
@@ -803,12 +863,80 @@ impl HostSettingsDialog {
         );
     }
 
-    /// Close the dialog, from either close control. A close, not a dismissal: an open field does not hold it, and a
-    /// save in flight goes on in the operation store.
-    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(layer) = self.layer.take() {
-            layers::close(layer, window, cx);
+    /// Close the dialog from either close control, through its dismissal hook (R-KB711), which keeps it open while a
+    /// save the hook holds for is out ([`dismissed`]). An open field with no save out does not hold it.
+    ///
+    /// Takes the dialog weakly, outside its own update: the hook reads the dialog, which GPUI refuses during one.
+    fn close(dialog: &WeakEntity<Self>, window: &mut Window, cx: &mut App) {
+        let Some(layer) = dialog.upgrade().and_then(|dialog| {
+            let dialog = dialog.read(cx);
+            dialog.closing.set(true);
+            dialog.layer
+        }) else {
+            return;
+        };
+        layers::dismiss(layer, window, cx);
+        // The hook clears the mark; this covers a dismissal that never reached it.
+        if let Some(dialog) = dialog.upgrade() {
+            dialog.read(cx).closing.set(false);
         }
+    }
+
+    /// Ask whether to discard the Credentials section's unsaved choices, for a dismissal the hook held for them
+    /// ([`dismissed`], R-DBKX9). Keep editing (Cancel, and Escape on the question) leaves the dialog and every draft as
+    /// they were; Discard closes the dialog directly, past the hook, and the drafts go with it.
+    ///
+    /// The question offers no Save, unlike the Settings and template editors' leave questions. What a save says
+    /// (whether the host received it, or why not) shows in the section, which a save-and-close would take away before
+    /// it could be read; Keep editing leaves the user one press from Save credentials instead. Focus starts on Keep
+    /// editing, since a discarded choice cannot be had back.
+    fn ask_discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Defensive: never stack a second question over the first. No input is expected to get here while the question
+        // is open: it is centered over a veil of its own (R-0WP18), so the veil takes presses on the close controls,
+        // and Escape closes only the topmost layer (R-X7RG1), the question, as its Keep editing. Only code that
+        // dismissed this dialog's layer by id while the question was up would arrive here, and nothing does today.
+        if self
+            .discard_question
+            .is_some_and(|question| layers::is_open(question, window, cx))
+        {
+            return;
+        }
+        let Some(layer) = self.layer else {
+            return;
+        };
+        let question = Question::new(
+            DISCARD_TITLE,
+            Answer::new(
+                "Discard",
+                HoverHelp::tooltip("Close Host settings without saving the credential choices"),
+                Tier::Danger,
+            ),
+            (),
+        )
+        .line(DISCARD_LINE)
+        .cancel_answer(Answer::new(
+            "Keep editing",
+            HoverHelp::tooltip("Stay in Host settings with these credential choices"),
+            Tier::Neutral,
+        ))
+        .starts_on_cancel();
+        let mark = Mark::take(cx);
+        // The question is opened from the dialog, so it closes with it if the host goes meanwhile (the layer manager's
+        // descendants rule), and needs no subject of its own.
+        self.discard_question = prompt::ask(
+            question,
+            None,
+            &mark,
+            move |(), window, cx| layers::close(layer, window, cx),
+            window,
+            cx,
+        );
+    }
+
+    /// The Credentials section, where the host offers it, for tests that drive or inspect it.
+    #[cfg(test)]
+    pub(crate) fn credentials(&self) -> Option<&Entity<credentials::HostCredentialsSection>> {
+        self.credentials.as_ref()
     }
 }
 
@@ -859,7 +987,10 @@ impl Render for HostSettingsDialog {
             Role::Button,
         )
         .tier(Tier::Neutral)
-        .on_click(on_dialog(weak.clone(), HostSettingsDialog::close));
+        .on_click({
+            let weak = weak.clone();
+            move |_, window, cx| HostSettingsDialog::close(&weak, window, cx)
+        });
         // Gone from the registry: the dialog closes as its subject goes, and until then shows nothing to change.
         let (title, heading, tile, body): (Line, _, _, _) = match self.view(cx) {
             Some(view) => {
@@ -877,6 +1008,16 @@ impl Render for HostSettingsDialog {
                     palette,
                 ));
                 sections.push(self.permissions(&view, palette, cx));
+                // After Permissions, so Checkouts stays between Appearance and Permissions (R-MQYRV).
+                if let Some(credentials) = &self.credentials {
+                    sections.push(section(
+                        "credentials",
+                        "Credentials",
+                        false,
+                        vec![credentials.clone().into_any_element()],
+                        palette,
+                    ));
+                }
                 let tile = kind
                     .supports_appearance()
                     .then(|| host_mark(view.icon, view.color, px(TILE_MARK), palette));
@@ -889,6 +1030,11 @@ impl Render for HostSettingsDialog {
             }
             None => ("Host settings".into(), None, None, Vec::new()),
         };
+        let note = if self.credentials.is_some() {
+            FOOTER_NOTE_WITH_CREDENTIALS
+        } else {
+            FOOTER_NOTE
+        };
         let body = div()
             .flex()
             .flex_col()
@@ -896,13 +1042,13 @@ impl Render for HostSettingsDialog {
             .text_color(theme::color(palette.fg_0))
             .children(body);
         let mut frame = DialogFrame::new("host-settings", title, body, vec![close])
-            .note(FOOTER_NOTE)
+            .note(note)
             .width(px(WIDTH))
             .close(
                 "Close host settings",
                 HoverHelp::tooltip(CLOSE_HELP),
                 false,
-                on_dialog(weak, HostSettingsDialog::close),
+                move |_, window, cx| HostSettingsDialog::close(&weak, window, cx),
             );
         if let Some(heading) = heading {
             frame = frame.heading(heading);

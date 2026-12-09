@@ -501,7 +501,8 @@ fn the_local_host_without_a_supervisor_offers_no_install() {
 /// merely forgets it (a sandbox's or a container's deletes the machine, a different command, and the helm's own machine
 /// is never removed); only an SSH host is offered Uninstall (R-KA1G1, R-8ZHNE: the local host is uninstalled with
 /// `farhelm uninstall`, and the panel "offers no Uninstall" for a sandbox); only an SSH host's settings edit its
-/// destination; and every known kind's settings choose its appearance.
+/// destination and offer a Credentials section of its own (never the local host's or an environment's, whose credentials
+/// come from its recipe); and every known kind's settings choose its appearance.
 #[test]
 fn each_kind_decides_its_own_offers() {
     let failed = run(9, ProvisioningOperation::Add, RunStatus::Failed);
@@ -524,6 +525,7 @@ fn each_kind_decides_its_own_offers() {
     assert_eq!(HostKind::Unrecognized.locality(), None);
     assert!(!HostKind::Unrecognized.supports_appearance());
     assert!(!HostKind::Unrecognized.edits_destination());
+    assert!(!HostKind::Unrecognized.offers_credentials());
     assert!(!HostKind::Unrecognized.removal_only_forgets());
     assert_eq!(HostKind::Unrecognized.provider(), None);
     assert_eq!(HostKind::Unrecognized.setup_rerun(), None);
@@ -584,6 +586,13 @@ fn each_kind_decides_its_own_offers() {
             "{kind}"
         );
         assert!(HostKind::of(&view).supports_appearance(), "{kind}");
+        // Only an ordinary SSH host chooses credentials of its own: the local host gets none delivered and an
+        // environment's come from its recipe.
+        assert_eq!(
+            HostKind::of(&view).offers_credentials(),
+            kind == "ssh",
+            "{kind}"
+        );
     }
 }
 

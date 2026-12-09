@@ -266,8 +266,9 @@ const SETUP_WARNING: &str = "Setup or update needs attention";
 /// What is wrong with `host`, or `None` when nothing is: its phase's words for a phase that waits for someone (R-JPHQX:
 /// "Unreachable (worded **Unreachable, retrying**), Identity mismatch, Identity unverified, Duplicate, Retired"), a
 /// protocol skew where the host is the newer side ("Too new; update the helm") or has no Update on offer to fix it,
-/// an environment's trouble ("Stopped", "Deleting failed", "Resume failed"), then "Credentials not delivered" and
-/// "Tunnels failed" for a sandbox or container whose helm says so, and last "Setup or update needs attention" for an
+/// an environment's trouble ("Stopped", "Deleting failed", "Resume failed"), then "Credentials not delivered" for any
+/// host whose Farhelm-managed credentials were not delivered (an ordinary SSH host's own or an environment's) and
+/// "Tunnels failed" for an environment host whose forwards failed, and last "Setup or update needs attention" for an
 /// unacknowledged warning, every part that applies joined by "; ". Connecting, a connected host (also one on a newer
 /// build, which is usable), a skew whose required Update is on offer (an update row says it), and an environment
 /// suspended, changing or being deleted without a failure are not problems in themselves.

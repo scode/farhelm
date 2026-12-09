@@ -17,7 +17,7 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
 **The catalog in Settings**
 
 - R-8C32M: **Credentials** (lock icon) holds named GitHub tokens and API endpoint tokens in two lists showing name,
-  recipe use and time.
+  recipe and host use, and time.
 - R-P2BMH: Credential names use the recipe-name grammar, are unique across all kinds, and cannot change after creation;
   nor can a saved credential's kind.
 - R-RW2E7: Editing a credential opens in place with Back, Name, a write-only secret field, Delete, Cancel and Save.
@@ -27,8 +27,8 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
   as unsaved.
 - R-JTP60: A successful credential save with failed deliveries closes and clears the editor and shows the failures on
   the Credentials overview.
-- R-CQFT2: Credential Delete is unavailable while a recipe uses it, naming the recipes; reference changes refresh an
-  open editor without losing its unsaved text.
+- R-CQFT2: Credential Delete is unavailable while a recipe or ordinary SSH host uses it, naming the recipes and hosts;
+  reference changes refresh an open editor without losing its unsaved text.
 - R-YX7JW: Credentials includes the Tensorlake API key form (Save, Test, Clear), labelled **Tensorlake API key** there
   and **API key** in Tensorlake.
 - R-Y6DQK: The Credentials overview and each credential editor show one prominent, danger-tinted **Not encrypted on
@@ -44,6 +44,13 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
   delivery resolve the current saved values.
 - R-15CW7: A recipe's GitHub block selects None or a GitHub-token name from Settings → Credentials.
 - R-WFWGH: A gateway that needs extra headers belongs under None, with the image providing its complete credentials.
+
+**Choosing credentials for an ordinary SSH host**
+
+- R-WTKZZ: Ordinary SSH hosts (not the local host or recipe-backed environment hosts) offer a Credentials section in
+  Host settings (GitHub token and Claude Code / Codex None or API endpoint) with an explicit Save credentials action,
+  immediate 20 s push over the supervisor protocol when connected, private-state-only delivery (no ~/.claude.json
+  onboarding seed or vendor-config edits), and nonfatal warning surfacing in Host details, rail, and attention list.
 
 **Delivery to hosts**
 
@@ -103,10 +110,11 @@ credentials (R-RCF9H in the global part); the only agent credentials it supplies
 ### R-8C32M: The Credentials section
 
 **Credentials**, with a lock icon, holds named GitHub tokens and API endpoint tokens in two lists. Each list shows the
-name, recipe use and saved or replaced time.
+name, the recipes and ordinary SSH hosts that use it, and the saved or replaced time. Host names are shown as host text.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::credentials_reads_its_catalog_whenever_shown_and_lists_each_entry_in_its_kinds_list,
+test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::ssh_hosts_that_use_a_credential_are_named_as_host_text_and_hold_its_delete,
 review
 
 ### R-P2BMH: Credential names and kinds
@@ -149,13 +157,14 @@ Credentials overview.
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::a_replacement_sends_only_the_secret_and_shows_the_hosts_it_did_not_reach
 
-### R-CQFT2: Delete while a recipe uses a credential
+### R-CQFT2: Delete while a recipe or host uses a credential
 
-Delete is unavailable while a recipe uses a credential, with the recipe names shown. Reference changes refresh an open
-credential editor without discarding its unsaved replacement text.
+Delete is unavailable while a recipe or ordinary SSH host uses a credential, with the recipe and host names shown.
+Reference changes refresh an open credential editor without discarding its unsaved replacement text.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::delete_is_unavailable_while_a_recipe_uses_the_credential,
+test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::ssh_hosts_that_use_a_credential_are_named_as_host_text_and_hold_its_delete,
 test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::an_open_editor_follows_a_fresh_read_and_keeps_its_secret
 
 ### R-YX7JW: The Tensorlake API key in Credentials
@@ -220,6 +229,23 @@ A gateway needing extra headers belongs under the None credential mode, with the
 credentials.
 
 enforced_by: review
+
+### R-WTKZZ: An ordinary SSH host's Credentials section
+
+The section is offered on ordinary SSH hosts only; its place in Host settings is R-G8CKR's. Its GitHub token picker
+offers None and the named GitHub tokens; Claude Code and Codex each choose None or API endpoint, with a base URL and an
+optional named endpoint token, as a recipe's agents do (R-4GJDX, R-R7KJH). Save credentials sends the whole selection;
+how the dialog treats a save that is out, or unsaved choices, is R-0GZCQ's and R-DBKX9's. A connected host receives the
+change within 20 s; a disconnected one at its next connection (R-CZ971). A failed delivery is a warning beside a
+successful save, shown in Host details, on the rail avatar and as **Credentials not delivered** in the attention list.
+
+enforced_by: test:crates/gui/farhelm-gui/src/hosts/offers/tests.rs::each_kind_decides_its_own_offers,
+test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::save_credentials_sends_the_selection_and_holds_the_dialog_while_out,
+test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::a_done_save_says_whether_the_host_received_it,
+test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::untouched_choices_follow_pushes_and_touched_ones_stay,
+test:crates/gui/farhelm-gui/src/hosts/identity/phase/tests.rs::an_ssh_hosts_top_level_credential_warning_is_said_and_turns_it_amber,
+test:crates/gui/farhelm-gui/src/session_list/attention/tests.rs::an_ssh_hosts_undelivered_credentials_are_a_problem_row,
+review
 
 ### R-MQEMM: Launch credentials are read for each new process
 

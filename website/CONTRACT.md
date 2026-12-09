@@ -130,7 +130,7 @@ parts = ["templates","templates-quick-launch","agent-cli-launch"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/manage-hosts.mdx"
-parts = ["hosts-connection","hosts-provisioning","hosts-ui","tensorlake-hosts","destructive-consent"]
+parts = ["hosts-connection","hosts-provisioning","hosts-ui","tensorlake-hosts","destructive-consent","environments-credentials"]
 
 [[docs]]
 page = "website/src/content/docs/docs/using/new-terminals.md"

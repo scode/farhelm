@@ -55,7 +55,8 @@ Settings with a value typed but not saved, Settings asks whether to save it firs
 **Not encrypted on disk:** Farhelm stores these values in plain text on the machine running the helm. Anyone who can
 read its state directory can read them. Farhelm never shows a saved value again.
 
-Recipes select named API endpoint tokens and GitHub tokens as described below.
+Recipes select named API endpoint tokens and GitHub tokens as described below, and an SSH host you added selects them in
+its own settings ([Choose credentials for an SSH host](/docs/using/manage-hosts/#choose-credentials-for-an-ssh-host)).
 
 Farhelm does not store or send Claude Code or Codex subscription logins. To use a subscription on a host, sign in to
 Claude Code or Codex yourself in a terminal there. To set agents up automatically, point them at an
@@ -115,9 +116,10 @@ sends the credentials to each host when it is added or connects, for every base.
 their next connection or setup.
 
 Replacing a token in Credentials keeps its name, so you do not need to edit the recipes that use it. Changing a base URL
-keeps the selected token name. A credential cannot be deleted while a recipe uses it; choose **None** or another name in
-those recipes first. Replacing a token sends its new value to hosts already using it. Disconnected hosts receive it when
-they next connect.
+keeps the selected token name. A credential cannot be deleted while a recipe or an
+[SSH host](/docs/using/manage-hosts/#choose-credentials-for-an-ssh-host) uses it; choose **None** or another name in
+those recipes and hosts first. Replacing a token sends its new value to hosts already using it. Disconnected hosts
+receive it when they next connect.
 
 If a host cannot receive a replacement, the save still succeeds and says **Saved; not delivered to** that host, with a
 reason. The host stays usable, with an amber mark and the reason in its details. Farhelm tries again at its next

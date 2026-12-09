@@ -1,0 +1,828 @@
+//! Host settings' Credentials section: an ordinary SSH host's own choice of named credentials (a GitHub token, and
+//! Claude Code's and Codex's None or API endpoint), saved with an explicit **Save credentials**.
+//!
+//! `CONTRACT/environments-credentials.md` (R-WTKZZ, R-CZ971, R-42X20), `CONTRACT/hosts-connection.md` (R-G8CKR,
+//! R-MQYRV: placed after Permissions, saved with its own Save) and this module's `INTERNALS.md` (R-VJ0D4). Only hosts
+//! whose kind offers it draw it ([`super::super::offers::HostKind::offers_credentials`]): the local host and
+//! environment hosts have no choices of their own (an environment's come from its recipe). Here's the TLDR of its
+//! rules:
+//!
+//! - **Shared pieces, own form.** The catalog read with its loading and Retry lines, the pickers and each agent's
+//!   endpoint draft are Settings' shared ones ([`crate::settings::named_credentials`], R-C5M7F, R-CNNSD); the words,
+//!   the layout and the save are this section's. The section does not depend on the recipe editor: those shared pieces,
+//!   through that one module, are all it has in common with it, so the dialog never carries the editor's state. It
+//!   never sees a secret: the helm's [`HostCredentialsView`] holds names and URLs only.
+//! - **The catalog is read once per opening**, when the dialog opens, as the recipe editor reads it; a credential added
+//!   in Settings while the dialog stays open shows at its next opening.
+//! - **Drafts follow pushes until touched** (R-67WK1, R-RBT5F). Each choice (the GitHub token, each agent's mode, URL
+//!   and token) is a draft of its own over the host's pushed [`HostView::credentials`]: an untouched one follows a push
+//!   (another client's save, an adoption that reset the host), a touched one keeps what the user chose. Switching an
+//!   agent to None and back keeps its endpoint fields (R-R7KJH).
+//! - **Save credentials sends the whole selection** (`PUT /api/hosts/{id}/credentials`, a complete replacement) as
+//!   [`Work::Save`] under the host's key ([`OpKey::host`]), so it and the dialog's other saves on the host wait for each
+//!   other; a press while another holds the key sends nothing and says so beside the button ([`Refused`]). The button is
+//!   busy, never disabled, while the save is out, so focus stays on it (R-7P3DR); the choices are unavailable then, and
+//!   the dialog stays open on Escape and on its Close controls until the helm answers (R-DBKX9, R-KB711; the dialog's
+//!   dismissal hook asks [`HostCredentialsSection::saving`]).
+//! - **Unsaved choices are asked about.** With no save out, a dismissal while the drafts differ from the stored choices
+//!   the user changed them from ([`HostCredentialsSection::unsaved`]) makes the dialog ask whether to discard them
+//!   (R-DBKX9); the question is the dialog's, since only it can close itself.
+//! - **What a save says.** The form's own check (an API endpoint needs a base URL; the shared selection check the helm
+//!   also runs) refuses before sending. A refusal keeps every draft with the helm's words under the button
+//!   (R-0GZCQ). A done save reloads every draft from the saved host and says what happened, worded from the host's own
+//!   connection state rather than from the reply's `delivery_failure`, which is absent both when the helm delivered and
+//!   when the host was not connected (R-KRECB): connected, "saved and sent"; not connected, saved and sent when it
+//!   connects. A delivery failure is a warning beside a successful save, not a refusal: the choices are saved, and the
+//!   helm retries at the next connection (R-HK5RP). Its reason may be that the delivery was still being carried out
+//!   when the helm's reply bound ran out (R-WTKZZ, R-VGMBW), so the line says "not yet delivered" rather than
+//!   claiming it never will be.
+
+use farhelm_helm_client::{ApiPath, Method, PathError};
+use farhelm_proto::credentials::{CredentialKind, check_credential_selections};
+use farhelm_proto::recipes::EndpointView;
+use farhelm_proto::ui_channel::{
+    HostCredentialsView, HostStateView, HostView, SaveHostCredentials, SavedHostCredentials,
+};
+use gpui::{
+    AnyElement, AnyWindowHandle, App, Context, Div, ElementId, Entity, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Window, div, px,
+};
+
+use super::{GROUP_GAP, LABEL_LINE_HEIGHT, LABEL_TEXT, help};
+use crate::components::{
+    Button, HoverHelp, RadioGroup, RadioOption, TextInput, TextInputState, Tier,
+};
+use crate::drafts::{Draft, DraftInput};
+use crate::host_text::{HostSentence, HostText};
+use crate::operations::{Command, OpKey, Outcome, Work};
+use crate::session;
+use crate::settings::Refused;
+use crate::settings::named_credentials::{
+    self, AgentMode, Catalog, CatalogIds, ENDPOINT_MISSING, EndpointDraft, GITHUB_MISSING, Pick,
+};
+use crate::store::HelmStore;
+use crate::theme::{self, metrics};
+
+/// The Save button's element id, which is also its [`Refused`] control: its busy line is `<id>-busy`.
+const SAVE: &str = "host-credentials-save";
+/// The endpoint URL fields' placeholder, the recipe editor's.
+const URL_PLACEHOLDER: &str = "http://127.0.0.1:8080";
+/// The words above the section's choices.
+const INTRO: &str = "Choose credentials saved in Settings → Credentials for this host. Farhelm writes them into its \
+                     own files on the host and leaves the agents' and Git's own configuration there alone.";
+/// The help under the GitHub token picker: what an SSH host gets, which unlike an environment host is the token alone.
+const GITHUB_HELP: &str = "Sessions and terminals on this host get this token as GH_TOKEN. Farhelm does not change Git's \
+                           configuration on the host.";
+/// What a done save says when the host was connected to receive the choices.
+const SENT: &str = "Credentials saved and sent to this host";
+/// What a done save says when the host was not connected: the helm sends them at its next connection.
+const SENT_ON_CONNECT: &str = "Credentials saved; Farhelm sends them when this host connects";
+
+/// One of the two agents whose endpoint the host chooses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Agent {
+    Claude,
+    Codex,
+}
+
+/// What one agent's block says and is found by. Element ids are spelled out per agent: the ones the test harness finds
+/// are `'static`.
+struct AgentWords {
+    /// The agent's product name, over its mode choice and in its fields' labels.
+    label: &'static str,
+    /// The block's element id; its mode choice is `<id>-mode`.
+    id: &'static str,
+    /// The mode choice's element id; its options are `<mode_id>-<label>`.
+    mode_id: &'static str,
+    /// The mode choice's accessible name.
+    mode: &'static str,
+    /// The base URL field's element id.
+    url_id: &'static str,
+    /// The base URL field's label and accessible name.
+    url: &'static str,
+    /// The endpoint token picker.
+    token: Pick,
+    /// The help under the agent's block, saying what the endpoint does on this host.
+    help: &'static str,
+}
+
+impl Agent {
+    /// Both agents, in the order the section draws them.
+    const ALL: [Agent; 2] = [Agent::Claude, Agent::Codex];
+
+    /// This agent's labels, ids and help.
+    fn words(self) -> AgentWords {
+        match self {
+            Agent::Claude => AgentWords {
+                label: "Claude Code",
+                id: "host-credentials-claude",
+                mode_id: "host-credentials-claude-mode",
+                mode: "Claude Code authentication mode",
+                url_id: "host-credentials-claude-url",
+                url: "Claude Code base URL",
+                token: Pick {
+                    id: "host-credentials-claude-token",
+                    label: "Claude Code endpoint token",
+                    kind: CredentialKind::EndpointToken,
+                    missing: ENDPOINT_MISSING,
+                },
+                help: "Farhelm supplies the endpoint to new Claude Code sessions and terminals on this host. Restart a \
+                       running session to pick up a change.",
+            },
+            Agent::Codex => AgentWords {
+                label: "Codex",
+                id: "host-credentials-codex",
+                mode_id: "host-credentials-codex-mode",
+                mode: "Codex authentication mode",
+                url_id: "host-credentials-codex-url",
+                url: "Codex base URL",
+                token: Pick {
+                    id: "host-credentials-codex-token",
+                    label: "Codex endpoint token",
+                    kind: CredentialKind::EndpointToken,
+                    missing: ENDPOINT_MISSING,
+                },
+                help: "Farhelm supplies the endpoint when it launches a Codex session on this host. Restart a running \
+                       session to pick up a change.",
+            },
+        }
+    }
+
+    /// The agent's endpoint in `stored`, if it has one.
+    fn stored(self, stored: &HostCredentialsView) -> Option<&EndpointView> {
+        match self {
+            Agent::Claude => stored.claude.as_ref(),
+            Agent::Codex => stored.codex.as_ref(),
+        }
+    }
+
+    /// The words of the form's own refusal of an API endpoint with no base URL.
+    fn needs_url(self) -> &'static str {
+        match self {
+            Agent::Claude => "Claude Code API endpoint needs a base URL",
+            Agent::Codex => "Codex API endpoint needs a base URL",
+        }
+    }
+}
+
+/// The GitHub token picker's words.
+const GITHUB: Pick = Pick {
+    id: "host-credentials-github",
+    label: "GitHub token",
+    kind: CredentialKind::GithubToken,
+    missing: GITHUB_MISSING,
+};
+
+/// One agent's drafts: its mode, and its endpoint's URL and token, kept whatever the mode.
+struct AgentFields {
+    /// None or API endpoint. Switching it leaves the URL and token drafts as they are (R-R7KJH).
+    mode: Draft<AgentMode>,
+    /// The endpoint's base URL, mirrored into its text field.
+    url: DraftInput,
+    /// The endpoint token's catalog name, empty for None.
+    token: Draft<String>,
+}
+
+/// What the last done save said, until the user changes a choice or saves again.
+enum Saved {
+    /// Saved, and the line says whether the host was connected to receive it then.
+    Sent { connected: bool },
+    /// Saved, but the helm could not deliver it: its reason, host text.
+    Undelivered(HostText),
+}
+
+/// The section, a view of its own the dialog makes as it opens for a host that offers it (see the module docs).
+pub(crate) struct HostCredentialsSection {
+    /// The host's registry id. Fixed for the section's life.
+    host: i64,
+    /// The credential catalog's names for the pickers, read once as the section opens.
+    catalog: Catalog,
+    /// The GitHub token's catalog name, empty for None.
+    github: Draft<String>,
+    /// Claude Code's mode and endpoint drafts.
+    claude: AgentFields,
+    /// Codex's mode and endpoint drafts.
+    codex: AgentFields,
+    /// Whether Save credentials' request is out. The section, not a draft, holds it: one save covers every draft.
+    saving: bool,
+    /// Why the last Save credentials did not save: the form's own check or the helm's refusal. Cleared by the next one
+    /// that starts.
+    error: Option<HostText>,
+    /// What the last done save said; see [`Saved`].
+    saved: Option<Saved>,
+    /// Whether the last press of Save credentials sent nothing because another save held the host's key.
+    refused: Refused,
+    /// The window the section is drawn in, where a save's completion updates the URL fields.
+    window: AnyWindowHandle,
+    /// The store's pushes, which untouched drafts follow.
+    _pushes: Subscription,
+}
+
+impl HostCredentialsSection {
+    /// The section over `view`'s choices, following `store` while it lives, and reading the catalog now.
+    pub(super) fn new(
+        view: &HostView,
+        store: &Entity<HelmStore>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let stored = view.credentials.clone().unwrap_or_default();
+        let pushes = cx.observe_in(store, window, |section, store, window, cx| {
+            section.pushed(&store, window, cx)
+        });
+        let mut section = HostCredentialsSection {
+            host: view.id,
+            catalog: Catalog::default(),
+            github: Draft::load(stored.github_token_credential.clone().unwrap_or_default()),
+            claude: Self::agent_fields(Agent::Claude, &stored, window, cx),
+            codex: Self::agent_fields(Agent::Codex, &stored, window, cx),
+            saving: false,
+            error: None,
+            saved: None,
+            refused: Refused::default(),
+            window: window.window_handle(),
+            _pushes: pushes,
+        };
+        Catalog::read(&mut section, |section| &mut section.catalog, cx);
+        section
+    }
+
+    /// `agent`'s drafts over its stored endpoint, its URL field saving nothing on Enter (like the checkout folder's:
+    /// the section has one explicit Save for all its choices).
+    fn agent_fields(
+        agent: Agent,
+        stored: &HostCredentialsView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AgentFields {
+        let endpoint = agent.stored(stored);
+        let draft = EndpointDraft::of(endpoint);
+        let state = TextInputState::new(window, cx);
+        state.set_placeholder(URL_PLACEHOLDER, window, cx);
+        AgentFields {
+            mode: Draft::load(AgentMode::of(endpoint.is_some())),
+            url: DraftInput::new(
+                &draft.base_url,
+                state,
+                Self::url_of(agent),
+                |_, _, _| {},
+                window,
+                cx,
+            ),
+            token: Draft::load(draft.token_credential),
+        }
+    }
+
+    /// How a draft's mirror reaches `agent`'s URL field inside the section.
+    fn url_of(agent: Agent) -> fn(&mut Self) -> &mut DraftInput {
+        match agent {
+            Agent::Claude => |section| &mut section.claude.url,
+            Agent::Codex => |section| &mut section.codex.url,
+        }
+    }
+
+    /// `agent`'s drafts.
+    fn agent(&self, agent: Agent) -> &AgentFields {
+        match agent {
+            Agent::Claude => &self.claude,
+            Agent::Codex => &self.codex,
+        }
+    }
+
+    /// `agent`'s drafts, to edit.
+    fn agent_mut(&mut self, agent: Agent) -> &mut AgentFields {
+        match agent {
+            Agent::Claude => &mut self.claude,
+            Agent::Codex => &mut self.codex,
+        }
+    }
+
+    /// Whether Save credentials' request is out, which holds the dialog open on Escape and its Close controls.
+    pub(crate) fn saving(&self) -> bool {
+        self.saving
+    }
+
+    /// Whether the user changed a choice and the drafts no longer match what the host has stored, which makes the
+    /// dialog ask before a dismissal discards them (R-DBKX9). A choice touched and put back as stored is not unsaved,
+    /// and neither is anything once the registry no longer lists the host (the dialog then closes as its subject goes).
+    pub(crate) fn unsaved(&self, cx: &App) -> bool {
+        self.touched()
+            && self
+                .stored(cx)
+                .is_some_and(|stored| stored != self.drafted())
+    }
+
+    /// The selection the drafts describe, for tests that check what a push or a choice left without reading the
+    /// controls' painted text.
+    #[cfg(test)]
+    pub(crate) fn drafted_for_test(&self) -> HostCredentialsView {
+        self.drafted()
+    }
+
+    /// Claude Code's (`codex` false) or Codex's URL field, for tests that type into it and must know the keys reach it.
+    #[cfg(test)]
+    pub(crate) fn url_input_for_test(&self, codex: bool) -> TextInputState {
+        let agent = if codex { Agent::Codex } else { Agent::Claude };
+        self.agent(agent).url.input().clone()
+    }
+
+    /// The host's choices as the store holds them now; `None` once the registry stopped listing it. A host the helm
+    /// sends without choices (never an ordinary SSH host from a current helm) reads as all None.
+    fn stored(&self, cx: &App) -> Option<HostCredentialsView> {
+        let store = session::current_store(cx)?;
+        let view = store
+            .read(cx)
+            .collections()
+            .get::<HostView>(&HostView::key(self.host))?
+            .credentials
+            .clone();
+        Some(view.unwrap_or_default())
+    }
+
+    /// The store changed: each untouched draft takes the host's pushed choice, a touched one keeps the user's
+    /// (R-67WK1). Nothing follows while a save is out: the drafts on screen must stay the ones being saved, and the
+    /// save's answer reloads them.
+    fn pushed(&mut self, store: &Entity<HelmStore>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
+        let Some(stored) = store
+            .read(cx)
+            .collections()
+            .get::<HostView>(&HostView::key(self.host))
+            .map(|view| view.credentials.clone().unwrap_or_default())
+        else {
+            return;
+        };
+        let mut changed = self
+            .github
+            .follow(stored.github_token_credential.clone().unwrap_or_default());
+        for agent in Agent::ALL {
+            let endpoint = agent.stored(&stored);
+            let draft = EndpointDraft::of(endpoint);
+            let fields = self.agent_mut(agent);
+            changed |= fields.mode.follow(AgentMode::of(endpoint.is_some()));
+            changed |= fields.token.follow(draft.token_credential);
+            fields.url.follow(&draft.base_url, window, cx);
+        }
+        if changed {
+            cx.notify();
+        }
+    }
+
+    /// Every draft afresh from `stored`, untouched: what a done save leaves, the helm now holding exactly these.
+    fn reload(
+        &mut self,
+        stored: &HostCredentialsView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.github = Draft::load(stored.github_token_credential.clone().unwrap_or_default());
+        for agent in Agent::ALL {
+            let endpoint = agent.stored(stored);
+            let draft = EndpointDraft::of(endpoint);
+            let fields = self.agent_mut(agent);
+            fields.mode = Draft::load(AgentMode::of(endpoint.is_some()));
+            fields.token = Draft::load(draft.token_credential);
+            fields.url.reload(Some(draft.base_url), window, cx);
+        }
+    }
+
+    /// Whether any choice was changed by the user since it was loaded or last saved.
+    fn touched(&self) -> bool {
+        self.github.is_touched()
+            || Agent::ALL.iter().any(|&agent| {
+                let fields = self.agent(agent);
+                fields.mode.is_touched()
+                    || fields.token.is_touched()
+                    || fields.url.draft().is_touched()
+            })
+    }
+
+    /// `agent`'s choice as the drafts hold it, in the helm's view shape: its endpoint (URL trimmed, possibly blank)
+    /// when its mode is API endpoint, nothing for None, whatever its endpoint fields hold.
+    fn drafted_endpoint(&self, agent: Agent) -> Option<EndpointView> {
+        let fields = self.agent(agent);
+        (*fields.mode.value() == AgentMode::Endpoint).then(|| EndpointView {
+            base_url: fields.url.draft().value().trim().to_owned(),
+            token_credential: Some(fields.token.value().clone()).filter(|name| !name.is_empty()),
+        })
+    }
+
+    /// The whole selection the drafts describe, in the helm's view shape, which is what Save compares with the stored
+    /// choices to tell whether there is anything to save.
+    fn drafted(&self) -> HostCredentialsView {
+        HostCredentialsView {
+            claude: self.drafted_endpoint(Agent::Claude),
+            codex: self.drafted_endpoint(Agent::Codex),
+            github_token_credential: Some(self.github.value().clone())
+                .filter(|name| !name.is_empty()),
+        }
+    }
+
+    /// The request body for the drafted selection, or the first problem the user can fix here: an API endpoint with no
+    /// base URL, or what the helm's own selection check refuses ([`check_credential_selections`], run again there).
+    fn to_save(&self) -> Result<SaveHostCredentials, String> {
+        let endpoint = |agent: Agent| -> Result<_, String> {
+            let fields = self.agent(agent);
+            if *fields.mode.value() == AgentMode::None {
+                return Ok(None);
+            }
+            EndpointDraft {
+                base_url: fields.url.draft().value().clone(),
+                token_credential: fields.token.value().clone(),
+            }
+            .to_save()
+            .map(Some)
+            .ok_or_else(|| agent.needs_url().to_owned())
+        };
+        let save = SaveHostCredentials {
+            claude: endpoint(Agent::Claude)?,
+            codex: endpoint(Agent::Codex)?,
+            github_token_credential: Some(self.github.value().clone())
+                .filter(|name| !name.is_empty()),
+        };
+        check_credential_selections(
+            save.claude.as_ref(),
+            save.codex.as_ref(),
+            save.github_token_credential.as_deref(),
+        )?;
+        Ok(save)
+    }
+
+    /// `PUT /api/hosts/{id}/credentials` with `body`, a save on the host's key.
+    fn command(&self, body: &SaveHostCredentials) -> Result<Command, PathError> {
+        Ok(Command::new(
+            Work::Save,
+            Method::Put,
+            ApiPath::api(&["hosts", &HostView::key(self.host), "credentials"])?,
+            serde_json::to_value(body).ok(),
+            "PUT /api/hosts/[host]/credentials",
+        ))
+    }
+
+    /// Save credentials: send the drafted selection (the module docs). Does nothing before the catalog is read, while a
+    /// save is out, or when the drafts match the stored choices, all of which the button shows busy.
+    fn save(&mut self, cx: &mut Context<Self>) {
+        if self.saving || !self.catalog.is_loaded() {
+            return;
+        }
+        if self
+            .stored(cx)
+            .is_none_or(|stored| stored == self.drafted())
+        {
+            return;
+        }
+        let body = match self.to_save() {
+            Ok(body) => body,
+            Err(problem) => {
+                self.error = Some(HostText::from_host(problem));
+                self.saved = None;
+                cx.notify();
+                return;
+            }
+        };
+        let command = match self.command(&body) {
+            Ok(command) => command,
+            Err(error) => {
+                tracing::debug!(?error, "host credentials save not built");
+                return;
+            }
+        };
+        let Some(operations) = session::current_operations(cx) else {
+            return;
+        };
+        let (section, window) = (cx.weak_entity(), self.window);
+        let started = operations.update(cx, |operations, cx| {
+            operations.start(
+                &OpKey::host(&HostView::key(self.host)),
+                command,
+                cx,
+                move |settled, cx| {
+                    let outcome = settled.outcome.clone();
+                    let _ = window.update(cx, |_, window, cx| {
+                        let _ =
+                            section.update(cx, |section, cx| section.settled(outcome, window, cx));
+                    });
+                },
+            )
+        });
+        self.refused.record(SAVE, &started);
+        match started {
+            Ok(()) => {
+                self.saving = true;
+                self.error = None;
+                self.saved = None;
+                for agent in Agent::ALL {
+                    self.agent(agent).url.input().set_read_only(true, cx);
+                }
+            }
+            Err(not_started) => tracing::debug!(?not_started, "host credentials not saved"),
+        }
+        cx.notify();
+    }
+
+    /// The helm answered Save credentials. A done save reloads the drafts from the saved host and says what happened
+    /// from that host's connection state and the reply's delivery failure (the module docs say why both); a refusal
+    /// keeps the drafts with the helm's words.
+    fn settled(&mut self, outcome: Outcome, window: &mut Window, cx: &mut Context<Self>) {
+        self.saving = false;
+        for agent in Agent::ALL {
+            self.agent(agent).url.input().set_read_only(false, cx);
+        }
+        match outcome {
+            Outcome::Done(body) => {
+                let reply =
+                    body.and_then(|body| serde_json::from_value::<SavedHostCredentials>(body).ok());
+                let (stored, connected, failure) = match reply {
+                    Some(reply) => (
+                        reply.host.credentials.clone().unwrap_or_default(),
+                        matches!(reply.host.state, HostStateView::Connected { .. }),
+                        reply.delivery_failure,
+                    ),
+                    // A reply without the documented shape still saved; the store's pushed host stands in for it.
+                    None => (self.stored(cx).unwrap_or_default(), false, None),
+                };
+                self.reload(&stored, window, cx);
+                self.saved = Some(match failure {
+                    Some(reason) => Saved::Undelivered(HostText::from_host(reason)),
+                    None => Saved::Sent { connected },
+                });
+            }
+            Outcome::Refused(refusal) => self.error = Some(refusal.words),
+            // The route answers at once and never with 202; nothing is known to have been saved yet.
+            Outcome::Accepted(_) => {}
+        }
+        cx.notify();
+    }
+
+    /// The GitHub picker or `agent`'s token picker chose `name` (empty for None). Ignored while a save is out.
+    fn pick(&mut self, agent: Option<Agent>, name: String, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
+        let draft = match agent {
+            None => &mut self.github,
+            Some(agent) => &mut self.agent_mut(agent).token,
+        };
+        let _ = draft.edit(name);
+        self.saved = None;
+        cx.notify();
+    }
+
+    /// `agent`'s mode choice. Ignored while a save is out.
+    fn choose_mode(&mut self, agent: Agent, mode: AgentMode, cx: &mut Context<Self>) {
+        if self.saving {
+            return;
+        }
+        let _ = self.agent_mut(agent).mode.edit(mode);
+        self.saved = None;
+        cx.notify();
+    }
+
+    /// A label over a control, at the dialog's label size.
+    fn label(text: &'static str) -> Div {
+        div()
+            .text_size(px(LABEL_TEXT))
+            .line_height(px(LABEL_LINE_HEIGHT))
+            .child(text)
+    }
+
+    /// A picker with its label over it and its missing line under it.
+    fn picker_group(
+        &self,
+        pick: &Pick,
+        agent: Option<Agent>,
+        chosen: &str,
+        cx: &Context<Self>,
+    ) -> Div {
+        let weak = cx.weak_entity();
+        let select = named_credentials::picker(
+            pick,
+            &self.catalog,
+            chosen,
+            self.saving,
+            move |name, _, cx| {
+                let _ = weak.update(cx, |section, cx| section.pick(agent, name, cx));
+            },
+        );
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(GROUP_GAP))
+            .min_w_0()
+            .child(Self::label(pick.label))
+            .child(select)
+            .children(named_credentials::missing_line(
+                pick,
+                &self.catalog,
+                chosen,
+                cx,
+            ))
+    }
+
+    /// One agent's block: its name, its mode choice, the API endpoint's URL and token when that is chosen, and its help.
+    fn agent_block(&self, agent: Agent, cx: &Context<Self>) -> AnyElement {
+        let words = agent.words();
+        let fields = self.agent(agent);
+        let weak = cx.weak_entity();
+        let modes = AgentMode::OPTIONS
+            .into_iter()
+            .fold(
+                RadioGroup::new(
+                    words.mode_id,
+                    words.mode,
+                    HoverHelp::tooltip(words.mode),
+                    Role::RadioGroup,
+                ),
+                |group, (mode, text, help)| {
+                    group.option(RadioOption::new(text, HoverHelp::tooltip(help), mode))
+                },
+            )
+            .chosen(Some(*fields.mode.value()))
+            .disabled(self.saving)
+            .on_change(move |&mode, _, cx| {
+                let _ = weak.update(cx, |section, cx| section.choose_mode(agent, mode, cx));
+            });
+        let endpoint = (*fields.mode.value() == AgentMode::Endpoint).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(GROUP_GAP * 2.))
+                .min_w_0()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(GROUP_GAP))
+                        .min_w_0()
+                        .child(Self::label(words.url))
+                        .child(
+                            div()
+                                .w_full()
+                                .debug_selector(move || words.url_id.to_owned())
+                                .child(
+                                    TextInput::new(
+                                        words.url_id,
+                                        fields.url.input(),
+                                        words.url,
+                                        HoverHelp::tooltip("The endpoint's base URL"),
+                                    )
+                                    .monospace(),
+                                ),
+                        ),
+                )
+                .child(self.picker_group(&words.token, Some(agent), fields.token.value(), cx))
+        });
+        div()
+            .id(words.id)
+            .role(Role::Group)
+            .aria_label(words.label)
+            .flex()
+            .flex_col()
+            .gap(px(GROUP_GAP * 2.))
+            .min_w_0()
+            .child(Self::label(words.label))
+            .child(div().flex().child(modes))
+            .children(endpoint)
+            .child(help(words.help, theme::palette(cx)))
+            .into_any_element()
+    }
+
+    /// The lines under Save credentials: why the last one did not save, why the last press sent nothing, and what the
+    /// last done save said, which shows until a choice changes.
+    fn outcome_lines(&self, cx: &Context<Self>) -> Vec<AnyElement> {
+        let palette = theme::palette(cx);
+        let line = |id: &'static str, role: Role, ink| {
+            div()
+                .id(id)
+                .debug_selector(move || id.to_owned())
+                .role(role)
+                .w_full()
+                .text_size(metrics::TEXT_SM)
+                .line_height(px(super::HELP_LINE_HEIGHT))
+                .text_color(ink)
+        };
+        let mut lines = Vec::new();
+        if let Some(reason) = &self.error {
+            let sentence = HostSentence::new("host-credentials-error-text").host(reason);
+            lines.push(
+                line(
+                    "host-credentials-error",
+                    Role::Alert,
+                    theme::color(palette.danger),
+                )
+                .aria_label(sentence.accessible_name())
+                .child(sentence)
+                .into_any_element(),
+            );
+        }
+        lines.extend(self.refused.line(SAVE, |id, words| {
+            div()
+                .id(ElementId::Name(SharedString::from(id.clone())))
+                .debug_selector(move || id)
+                .role(Role::Alert)
+                .aria_label(words)
+                .text_size(metrics::TEXT_SM)
+                .line_height(px(super::HELP_LINE_HEIGHT))
+                .text_color(theme::color(palette.danger))
+                .child(words)
+                .into_any_element()
+        }));
+        let shown = self
+            .saved
+            .as_ref()
+            .filter(|_| !self.saving && !self.touched());
+        match shown {
+            Some(Saved::Sent { connected }) => {
+                let words = if *connected { SENT } else { SENT_ON_CONNECT };
+                lines.push(
+                    line(
+                        "host-credentials-saved",
+                        Role::Status,
+                        theme::color(palette.fg_1),
+                    )
+                    .aria_label(words)
+                    .child(words)
+                    .into_any_element(),
+                );
+            }
+            Some(Saved::Undelivered(reason)) => {
+                let sentence = HostSentence::new("host-credentials-undelivered-text")
+                    .text("Credentials saved, but not yet delivered: ")
+                    .host(reason);
+                lines.push(
+                    line(
+                        "host-credentials-undelivered",
+                        Role::Status,
+                        theme::color(palette.warn_bright),
+                    )
+                    .aria_label(sentence.accessible_name())
+                    .child(sentence)
+                    .into_any_element(),
+                );
+            }
+            None => {}
+        }
+        lines
+    }
+}
+
+impl Render for HostCredentialsSection {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let palette = theme::palette(cx);
+        let weak = cx.weak_entity();
+        let catalog = self.catalog.state(
+            CatalogIds {
+                loading: "host-credentials-loading",
+                error: "host-credentials-load-error",
+                retry: "host-credentials-retry",
+            },
+            self.saving,
+            move |cx| {
+                let _ = weak.update(cx, |section, cx| {
+                    Catalog::read(section, |section| &mut section.catalog, cx)
+                });
+            },
+            cx,
+        );
+        let github = self
+            .picker_group(&GITHUB, None, self.github.value(), cx)
+            .child(help(GITHUB_HELP, palette));
+        let dirty = self
+            .stored(cx)
+            .is_some_and(|stored| stored != self.drafted());
+        let weak = cx.weak_entity();
+        let save = Button::new(
+            SAVE,
+            if self.saving {
+                "Saving…"
+            } else {
+                "Save credentials"
+            },
+            HoverHelp::tooltip("Save this host's credential choices and send them to the host"),
+            Role::Button,
+        )
+        .tier(Tier::Primary)
+        // Busy, not disabled, so a clicked Save keeps focus through its save (R-7P3DR), as the checkout folder's does.
+        .busy(self.saving || !self.catalog.is_loaded() || !dirty)
+        .on_click(move |_, _, cx| {
+            let _ = weak.update(cx, |section, cx| section.save(cx));
+        });
+        div()
+            .id("host-credentials")
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(super::SECTION_GAP))
+            .w_full()
+            .min_w_0()
+            .child(help(INTRO, palette))
+            .children(catalog)
+            .child(github.w_full())
+            .children(Agent::ALL.map(|agent| div().w_full().child(self.agent_block(agent, cx))))
+            .child(save)
+            .children(self.outcome_lines(cx))
+    }
+}

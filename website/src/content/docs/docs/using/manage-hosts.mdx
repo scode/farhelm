@@ -70,7 +70,8 @@ update notices without a permanent rail icon.
 />
 
 Choose **Settings** in a host's menu to open its settings. The destination and alias save with their field's **Save**,
-and the checkout folder with its own; everything else saves as you change it.
+the checkout folder with its own, and an SSH host's credentials with **Save credentials**; everything else saves as
+you change it.
 
 The destination is what you would type after `ssh`, such as `dev@build-box` or a name from your ssh configuration. The
 alias is only for display: it changes how the host is shown everywhere in Farhelm, up to 64 characters, and nothing on
@@ -99,7 +100,7 @@ separate YOLO permission. A plain restart, including of a YOLO session, needs no
 host's sessions' links in your browser. Both start off, and the second includes your machine and private network. [Open
 links from a remote session](/docs/using/approve-agent-requests/#open-links-from-a-remote-session) explains the cards
 and why allowing local-network links needs a separate choice. Adopting a reinstalled or
-replaced host turns all five permissions off again.
+replaced host turns all five permissions off again and clears any credentials chosen for it.
 
 For any host, choose an icon and a color under **Appearance** to tell its sessions apart at a glance. The mark
 appears on the navigation rail, beside its sessions, in the host list and quick switcher, and in the session launcher's
@@ -115,6 +116,21 @@ covers launching one.
 In Settings, **Color terminal frames by host** under **Sessions** adds a thin frame around every terminal in its host's
 color. It starts off. The terminal background and text colors stay the same. The switch is kept by the
 [helm](/docs/how-it-works/the-pieces/) and takes effect at once.
+
+### Choose credentials for an SSH host
+
+An SSH host you added has a **Credentials** section in its settings, after the permissions. It chooses which of your
+[saved credentials](/docs/using/tensorlake-sandboxes/#save-named-credentials) this host's sessions get. Your Mac,
+sandboxes and containers have no such section; a sandbox or container takes its credentials from its recipe.
+
+- **GitHub token**: sessions and terminals on the host get the token you choose as `GH_TOKEN`. Farhelm does not change
+  Git's configuration there, so Git uses the token only if the host is already set up to ask `gh` for credentials.
+- **Claude Code** and **Codex**: **None**, or **API endpoint** with a base URL and an optional named endpoint token.
+
+Choose **Save credentials** to keep your choices. A connected host gets them at once; one that is not connected gets them
+when it next connects. Sessions already running keep what they started with. If Farhelm cannot send them, the save still
+stands, and the host shows **Credentials not delivered** in its details and in the attention list. If you close the
+settings with credential choices you have not saved, Farhelm asks whether to **Keep editing** or **Discard** them.
 
 ## Sign in to a host
 
@@ -150,6 +166,10 @@ Farhelm from it. This is also how you get your hosts back if you lost your list 
 Farhelm's data: add each host again and confirm **Take over**. Farhelm always asks before taking over, even with **Set
 up new hosts without asking** turned on, and an agent's [request to add a host](/docs/using/approve-agent-requests/#host-changes)
 cannot take one over.
+
+If another Farhelm reached your Mac as one of its SSH hosts and gave it [credentials](#choose-credentials-for-an-ssh-host),
+taking over your Mac's own row removes those credentials, so sessions you start on your Mac afterwards no longer get
+them. Farhelm never gives credentials to your Mac's own row itself. Like any removal of credentials, this is best effort.
 
 ## Update a host
 

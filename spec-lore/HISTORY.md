@@ -454,6 +454,10 @@ retired: R-976QA
   explicit retry even across a helm restart, settling the open question between P0696.2 (the host waits for an explicit
   retry) and I0294.3 (the attempt freezes until Retry or startup); a restarted helm still tries the host again, a known
   gap for a later code change; source: maintainer decision 2026-12-08
+- 2026-12-08 (R-JPHQX, R-EQYJ5): the maintainer decided that **Credentials not delivered** is a problem row on any host
+  Farhelm delivers credentials to, an ordinary SSH host as well as a sandbox or container, amending the decision above
+  that listed it only among an environment host's own trouble; R-JPHQX and R-EQYJ5 were reconciled per R-4DGJ9; source:
+  maintainer decision 2026-12-08, planning of ssh-host-credentials
 
 ## Host setup and provisioning
 
@@ -795,6 +799,12 @@ retired: R-EPPK8
   amended the 2026-10-10 identity decision: adopting a new identity also resets an ordinary SSH host's credential
   choices to None and clears their delivery stamps and warnings, an exception to settings following the entry; R-NQMYN
   and R-MXNY1 were reconciled per R-4DGJ9; source: maintainer decision 2026-12-08, planning of ssh-host-credentials
+- 2026-12-08 (R-8C32M, R-CQFT2, R-WTKZZ, R-G8CKR, R-FDMZZ, R-MQYRV): the GUI half of the same decision; the maintainer
+  approved the product-rule changes that give an ordinary SSH host a Credentials section of its own in Host settings
+  (the new R-WTKZZ; R-G8CKR, R-FDMZZ and R-MQYRV place it after Permissions and have the footer say that its choices,
+  like the checkout folder, wait for their own Save) and make Settings → Credentials name the SSH hosts that use a
+  credential beside its recipes and keep its Delete unavailable while any of them does (R-8C32M, R-CQFT2); source:
+  maintainer decision 2026-12-08, planning of ssh-host-credentials
 - 2026-12-09 (R-RCF9H, R-VRQS8): the maintainer approved refined wording for both rules. R-RCF9H now says agent vendor
   OAuth credentials, so that read alone it cannot be taken to forbid GitHub OAuth tokens (`gh auth token`), and cites
   the two tests that pin it beside review. R-VRQS8 now says that a failed helm credential lookup defers clearing the old

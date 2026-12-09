@@ -88,6 +88,8 @@ mod file_types;
 mod file_types_tests;
 mod frame;
 mod hook_settings;
+/// The credential catalog read, picker and endpoint draft shared by the recipe editor and Host settings' Credentials.
+pub(crate) mod named_credentials;
 mod ntfy;
 #[cfg(test)]
 mod recipe_credential_tests;
