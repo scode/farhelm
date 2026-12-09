@@ -1,8 +1,8 @@
 +++
 summary = "The desktop app's connection to its helm: UI channel client (heartbeat, watchdog, one reset path, reconnect), terminal streams with their reconnect ladder, plain-HTTP transfers, in-process fakes for GUI tests; the GUI's only async-runtime exemption."
-depends = ["crates/farhelm-proto","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api"]
+depends = ["crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api"]
 wire_depends = ["crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel"]
-implements = ["helm-connection","terminal-core","attachments","file-links"]
+implements = ["helm-connection","terminal-core","attachments","file-links","direct-agents"]
 +++
 
 # The helm client
@@ -31,8 +31,8 @@ side of the UI channel is the helm's.
 
 **Terminal streams and transfers stay apart**
 
-- R-GTBE3: Terminal streams stay one stream per terminal, with their own reconnect handling, separate from the UI
-  channel.
+- R-GTBE3: Terminal streams stay one stream per terminal (or direct agent's surface), with their own reconnect handling,
+  separate from the UI channel.
 - R-EKDXV: File uploads and downloads use plain HTTP; a failed transfer is its own visible outcome and the user retries
   it.
 - R-NBRS5: Neither terminal streams nor file transfers use the UI channel's command path, so a large upload never delays
@@ -42,13 +42,14 @@ side of the UI channel is the helm's.
 
 **Terminal stream reconnects**
 
-- R-FCWQN: Terminal stream reconnects wait 0.5, 1, 2, 4, 8 and 15 s, then probe every 30 s forever; the UI channel keeps
-  its own 1-8 s doubling (exceptions in detail).
-- R-GRV1B: The terminal's card is told each wait and attempt: attempt number, the six retries it counts against, the
+- R-FCWQN: Terminal and direct-agent stream reconnects wait 0.5, 1, 2, 4, 8 and 15 s, then probe every 30 s forever; the
+  UI channel keeps its own 1-8 s doubling (exceptions in detail).
+- R-GRV1B: The reconnect card is told each wait and attempt: attempt number, the six retries it counts against, the
   phase (retrying or probing) and the next delay.
-- R-MSPRF: A 5xx answer to a terminal attach's upgrade is retried on the ladder; any other refusal stops and waits for
-  the user.
-- R-NVPBC: The desktop app reattaches after a `replaced` or `taken_over` detach and stops on a stall or a closed tab.
+- R-MSPRF: A 5xx answer to a terminal or direct-agent attach's upgrade is retried on the ladder; any other refusal stops
+  and waits for the user.
+- R-NVPBC: The desktop app reattaches after a `replaced` or `taken_over` detach and stops on a stall or a closed tab, on
+  terminal and direct-agent streams alike.
 
 ## Rules
 
@@ -89,11 +90,15 @@ test:crates/farhelm-helm/src/ui_channel_tests.rs::a_silent_gui_is_closed_after_a
 ### R-GTBE3: One stream per terminal
 
 Beyond R-HTCR3 (terminal streams travel on their own connections and a dropped one alone does not reset the window):
-each terminal has its own stream with its own reconnect handling, independent of the UI channel.
+each terminal has its own stream with its own reconnect handling, independent of the UI channel. A directly integrated
+agent's surface has one too, on the same attach route (R-HJEGZ): one state machine carries both, parameterized only by
+the codec that decodes, encodes and names the stream in the attach (`terminal.rs`, "Two codecs, one state machine").
 
 Why: the supervisor and host behind each terminal can fail independently of the helm.
 
-enforced_by: test:crates/farhelm-helm-client/src/terminal/tests.rs::an_unanswered_ping_reconnects_the_stream, review
+enforced_by: test:crates/farhelm-helm-client/src/terminal/tests.rs::an_unanswered_ping_reconnects_the_stream,
+test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::a_direct_agent_attach_names_its_stream_and_relays_the_catch_up_in_order,
+review
 
 ### R-EKDXV: Transfers are plain HTTP
 
@@ -134,17 +139,19 @@ test:crates/farhelm-helm-client/src/reconnect.rs::the_terminal_ladder_retries_si
 test:crates/farhelm-helm-client/src/terminal/tests/ladder.rs::an_unreachable_terminal_climbs_the_ladder_then_probes_every_30_s,
 test:crates/farhelm-helm-client/src/reconnect.rs::unproven_breaks_double_the_wait_up_to_the_cap,
 test:crates/farhelm-helm-client/src/terminal/tests.rs::only_an_attachment_that_answered_a_ping_reconnects_at_once,
-test:crates/farhelm-helm-client/src/terminal/tests.rs::a_successful_attachment_starts_the_ladder_over
+test:crates/farhelm-helm-client/src/terminal/tests.rs::a_successful_attachment_starts_the_ladder_over,
+test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::an_unreachable_direct_agent_climbs_the_terminal_ladder
 
 ### R-GRV1B: The card sees every wait and attempt
 
 Beyond R-X2Z4P (the recovery phase is visible in the terminal with an immediate retry): the stream reports each wait and
-each attempt to the terminal's card as it goes, with the attempt number, the six retries it counts against, the phase
-(retrying or probing) and the next attempt's delay.
+each attempt to the terminal's or direct agent's reconnect card as it goes, with the attempt number, the six retries it
+counts against, the phase (retrying or probing) and the next attempt's delay.
 
 enforced_by:
 test:crates/farhelm-helm-client/src/terminal/tests/ladder.rs::an_unreachable_terminal_climbs_the_ladder_then_probes_every_30_s,
-test:crates/farhelm-helm-client/src/fake/terminal.rs::the_fake_shows_each_wait_and_attempt_on_the_ladder
+test:crates/farhelm-helm-client/src/fake/terminal.rs::the_fake_shows_each_wait_and_attempt_on_the_ladder,
+test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::an_unreachable_direct_agent_climbs_the_terminal_ladder
 
 ### R-MSPRF: Which attach refusals are retried
 
@@ -155,7 +162,9 @@ test:crates/farhelm-helm-client/src/terminal/tests/ladder.rs::a_5xx_upgrade_answ
 
 ### R-NVPBC: Detach codes decide reattach or stop
 
-The code is R-PSX9S's `DetachCode`.
+The code is R-PSX9S's `DetachCode`. The policy is the stream's, not the codec's, so a direct-agent stream follows it
+too.
 
 enforced_by:
-test:crates/farhelm-helm-client/src/terminal/tests.rs::each_detach_code_stops_or_reattaches_as_the_policy_says
+test:crates/farhelm-helm-client/src/terminal/tests.rs::each_detach_code_stops_or_reattaches_as_the_policy_says,
+test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::each_detach_code_stops_or_reattaches_a_direct_agent_stream_as_the_policy_says

@@ -133,6 +133,20 @@ pub fn tunnel_port(uri: &str) -> Option<u16> {
     (loopback && port != 0).then_some(port)
 }
 
+/// The printed web addresses in one line of plain text, as byte ranges in order: the same pattern and host-spelling
+/// check a terminal row's printed URLs pass ([`GridModel::row_links`]), applied to text that has no cells. A directly
+/// integrated agent's transcript is such text (`crate::paths::text_links` orders these before paths).
+///
+/// Only recognition: a range here is a candidate, and [`web_target`] with `plain` set still decides whether a click
+/// may open it. There are no hyperlinks, hidden runs or soft wraps in plain text, so none of the grid's ownership or
+/// continuation rules apply.
+pub(crate) fn text_web_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
+    URLS.find_iter(text)
+        .filter(|matched| host_prefixed(matched.as_str()))
+        .map(|matched| matched.range())
+        .collect()
+}
+
 /// ECMAScript whitespace for the pinned policy, without locale or process state.
 pub(super) fn is_js_space(ch: char) -> bool {
     matches!(ch, '\u{9}'..='\u{d}' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}' | '\u{feff}')

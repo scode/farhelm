@@ -5,8 +5,8 @@
 //! inputs. Two things are Farhelm's: the label and hover help every control must have, and Kit's built-in right-click
 //! menu, which is turned off because the old app's release builds had no right-click menu on text (the GPUI
 //! migration's browser behaviors survey, `docs/gpui/browser-behaviors.md` at commit `b97cd023`, since removed; item B1). The only ways to get an input's state are [`TextInputState::new`],
-//! [`TextInputState::new_masked`], [`TextInputState::new_keeping_line_breaks`] and [`TextInputState::new_growing`], so
-//! no input can skip that.
+//! [`TextInputState::new_masked`], [`TextInputState::new_keeping_line_breaks`], [`TextInputState::new_growing`] and
+//! [`TextInputState::new_composer`], so no input can skip that.
 //!
 //! An editor learns what happens in the field through [`TextInputState::subscribe`]: every edit the user makes
 //! ([`TextInputEvent::Changed`], which a draft mirrors) and Enter ([`TextInputEvent::Submitted`], which saves). Kit's
@@ -51,6 +51,29 @@
 //!
 //! NOTE: A lone `\r` is kept but is not a line break in Kit's layout; it draws as whatever the font has for it. A
 //! pasted `\r\n` breaks the line at its `\n` and keeps the `\r` at the end of the first line.
+//!
+//! ## The composer
+//!
+//! [`TextInputState::new_composer`] is the growing box for a chat-style prompt editor (a directly integrated agent's
+//! composer, `crate::direct_agent`): it grows and wraps as the growing box does, but plain Enter submits and
+//! Shift+Enter types a line break, which is Kit's own `submit_on_enter` split. Plain Enter is Kit's submission, which
+//! lets the key go on, so [`TextInput`] stops Enter's key-down after the field has handled it, as it does for the
+//! field that keeps line breaks, or GPUI would type the key's line feed into the box. A Shift+Enter is reported to no
+//! subscriber.
+//!
+//! Two keys belong to the composer's owner rather than to Kit: Escape with nothing in the box
+//! ([`TextInput::on_escape_when_empty`]), and Ctrl+C with nothing selected ([`TextInput::on_interrupt`]), the
+//! terminal's interrupt key, which an agent's composer turns into cancelling the turn. Both are caught on their way
+//! down to the field. Escape is Kit's `Escape` action, whose handler would otherwise only propagate it. Ctrl+C is Kit's
+//! Copy on Linux, which with nothing selected writes nothing, so taking it there loses nothing; on a Mac Kit binds
+//! nothing to Ctrl+C, so the key-down is taken instead. With a selection, Ctrl+C keeps copying on Linux.
+//!
+//! A composer's owner can take two more things from Kit, each only when it says so. Up and Down
+//! ([`TextInput::on_vertical_if`]): the owner answers whether it took the arrow (an agent's composer walks its prompt
+//! history from the first and last lines, or moves the choice of a pending question), and an arrow it leaves goes on
+//! to move the caret as usual. Paste ([`TextInput::on_paste`]): the owner sees the clipboard before Kit inserts its
+//! text, and takes a paste that holds files or an image (which Kit would drop, inserting at most a path) to upload
+//! them; text it leaves goes into the field as any paste does (R-DMFXM).
 //!
 //! ## A held Enter
 //!
@@ -117,9 +140,10 @@ use std::rc::Rc;
 
 use farhelm_input_mapping::Platform;
 use gpui::{
-    AnyElement, App, AppContext as _, Context, ElementId, Entity, FocusHandle, Focusable as _,
-    InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, RenderOnce, SharedString,
-    Styled, Subscription, Window, div, prelude::FluentBuilder as _,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, ElementId, Entity,
+    EntityInputHandler as _, FocusHandle, Focusable as _, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, Pixels, RenderOnce, SharedString, Styled, Subscription, Window,
+    div, prelude::FluentBuilder as _,
 };
 use gpui::{KeyBinding, KeybindingKeystroke, Keystroke};
 
@@ -177,6 +201,9 @@ enum Field {
     Row(Entity<TextareaState>),
     /// Kit's multi-line text area growing with its text up to a cap (see the module docs, "The growing box").
     Area(Entity<TextareaState>),
+    /// The growing box where plain Enter submits and Shift+Enter breaks the line (see the module docs, "The
+    /// composer").
+    Composer(Entity<TextareaState>),
 }
 
 /// How tall a growing box ([`TextInputState::new_growing`]) gets before it scrolls, in rows of text. The old boxes had
@@ -274,6 +301,26 @@ impl TextInputState {
         )
     }
 
+    /// A new, empty composer `rows` rows tall: the growing box of [`Self::new_growing`], except that plain Enter
+    /// submits ([`TextInputEvent::Submitted`]) and Shift+Enter types a line break (the module docs, "The composer").
+    /// For a chat-style prompt editor, where sending is the common action and a line break the deliberate one.
+    pub fn new_composer(rows: usize, window: &mut Window, cx: &mut App) -> Self {
+        let rows = rows.clamp(1, GROWING_MAX_ROWS);
+        let area = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .auto_grow(rows, GROWING_MAX_ROWS)
+                .submit_on_enter(true)
+                .context_menu(false)
+        });
+        TextInputState(
+            Field::Composer(area),
+            Rc::new(RefCell::new(SharedString::default())),
+            Rc::new(Cell::new(false)),
+            Rc::new(Cell::new(None)),
+            Rc::new(Cell::new(0)),
+        )
+    }
+
     /// The field's focus handle, for a dialog whose focus starts in the field (the Rename editor's title field:
     /// R-SA17S, "focus starts in the title field"), handed to the layer manager as the dialog's start. Kit
     /// tracks the field's focus itself, so this is the handle the field takes focus through; moving focus to it stays
@@ -281,7 +328,9 @@ impl TextInputState {
     pub fn focus_handle(&self, cx: &App) -> FocusHandle {
         match &self.0 {
             Field::Line(input) => input.read(cx).focus_handle(cx),
-            Field::Row(area) | Field::Area(area) => area.read(cx).focus_handle(cx),
+            Field::Row(area) | Field::Area(area) | Field::Composer(area) => {
+                area.read(cx).focus_handle(cx)
+            }
         }
     }
 
@@ -297,7 +346,7 @@ impl TextInputState {
         self.2.set(read_only);
         match &self.0 {
             Field::Line(input) => input.update(cx, |state, cx| state.set_readonly(read_only, cx)),
-            Field::Row(area) | Field::Area(area) => {
+            Field::Row(area) | Field::Area(area) | Field::Composer(area) => {
                 area.update(cx, |state, cx| state.set_readonly(read_only, cx))
             }
         }
@@ -309,7 +358,9 @@ impl TextInputState {
     fn copies(&self, cx: &App) -> bool {
         match &self.0 {
             Field::Line(input) => input.read(cx).is_copyable(),
-            Field::Row(area) | Field::Area(area) => area.read(cx).is_copyable(),
+            Field::Row(area) | Field::Area(area) | Field::Composer(area) => {
+                area.read(cx).is_copyable()
+            }
         }
     }
 
@@ -318,15 +369,44 @@ impl TextInputState {
     pub(crate) fn selection_empty(&self, cx: &App) -> bool {
         match &self.0 {
             Field::Line(input) => input.read(cx).selected_range().is_empty(),
-            Field::Row(area) | Field::Area(area) => area.read(cx).selected_range().is_empty(),
+            Field::Row(area) | Field::Area(area) | Field::Composer(area) => {
+                area.read(cx).selected_range().is_empty()
+            }
         }
+    }
+
+    /// Whether an input method is composing in the field: it holds marked text the user has not committed yet. GPUI's
+    /// key events do not say so, and a key that acts on an empty field (an agent composer's single-key answers) must
+    /// not act on keys the input method is still turning into text.
+    pub(crate) fn is_composing(&self, window: &mut Window, cx: &mut App) -> bool {
+        let marked = match &self.0 {
+            Field::Line(input) => input.update(cx, |state, cx| state.marked_text_range(window, cx)),
+            Field::Row(area) | Field::Area(area) | Field::Composer(area) => {
+                area.update(cx, |state, cx| state.marked_text_range(window, cx))
+            }
+        };
+        marked.is_some_and(|range| !range.is_empty())
+    }
+
+    /// The caret's line, counted from 0, and how many lines the text has, for an owner that treats the first and last
+    /// lines specially (a composer's prompt history). Lines are the text's own, split at its line breaks, not the
+    /// wrapped rows the box draws. A single-line field is always on its one line.
+    pub(crate) fn caret_line(&self, cx: &App) -> (usize, usize) {
+        let lines = self.text(cx).split('\n').count();
+        let line = match &self.0 {
+            Field::Line(_) => 0,
+            Field::Row(area) | Field::Area(area) | Field::Composer(area) => {
+                area.read(cx).cursor_position().line as usize
+            }
+        };
+        (line.min(lines.saturating_sub(1)), lines)
     }
 
     /// The current text.
     pub fn text(&self, cx: &App) -> SharedString {
         match &self.0 {
             Field::Line(input) => input.read(cx).value(),
-            Field::Row(area) | Field::Area(area) => area.read(cx).value(),
+            Field::Row(area) | Field::Area(area) | Field::Composer(area) => area.read(cx).value(),
         }
     }
 
@@ -339,7 +419,7 @@ impl TextInputState {
         let text: SharedString = text.into();
         match &self.0 {
             Field::Line(input) => input.update(cx, |state, cx| state.set_value(text, window, cx)),
-            Field::Row(area) | Field::Area(area) => {
+            Field::Row(area) | Field::Area(area) | Field::Composer(area) => {
                 area.update(cx, |state, cx| state.set_value(text, window, cx))
             }
         }
@@ -352,8 +432,31 @@ impl TextInputState {
         assert!(!self.2.get(), "the golden's input must be ready to edit");
         match &self.0 {
             Field::Line(input) => input.update(cx, |state, cx| state.replace_all(text, window, cx)),
-            Field::Row(area) | Field::Area(area) => {
+            Field::Row(area) | Field::Area(area) | Field::Composer(area) => {
                 area.update(cx, |state, cx| state.replace_all(text, window, cx))
+            }
+        }
+    }
+
+    /// Drive the field as an input method does: `Some(text)` marks `text` as an uncommitted composition in place of
+    /// any earlier one, and `None` commits the composition as it stands. The test platform types only committed text
+    /// (`simulate_input`), so a test of a key that must wait out a composition ([`Self::is_composing`]) composes
+    /// through this, the platform input handler's own entry points.
+    #[cfg(test)]
+    pub(crate) fn compose_for_test(&self, text: Option<&str>, window: &mut Window, cx: &mut App) {
+        match (&self.0, text) {
+            (Field::Line(input), Some(text)) => input.update(cx, |state, cx| {
+                state.replace_and_mark_text_in_range(None, text, None, window, cx)
+            }),
+            (Field::Line(input), None) => {
+                input.update(cx, |state, cx| state.unmark_text(window, cx))
+            }
+            (Field::Row(area) | Field::Area(area) | Field::Composer(area), Some(text)) => area
+                .update(cx, |state, cx| {
+                    state.replace_and_mark_text_in_range(None, text, None, window, cx)
+                }),
+            (Field::Row(area) | Field::Area(area) | Field::Composer(area), None) => {
+                area.update(cx, |state, cx| state.unmark_text(window, cx))
             }
         }
     }
@@ -371,7 +474,7 @@ impl TextInputState {
     pub fn select_all(&self, window: &mut Window, cx: &mut App) {
         match &self.0 {
             Field::Line(input) => input.update(cx, |state, cx| state.select_all(window, cx)),
-            Field::Row(area) | Field::Area(area) => {
+            Field::Row(area) | Field::Area(area) | Field::Composer(area) => {
                 area.update(cx, |state, cx| state.select_all(window, cx))
             }
         }
@@ -390,7 +493,7 @@ impl TextInputState {
             Field::Line(input) => {
                 input.update(cx, |state, cx| state.set_placeholder(text, window, cx))
             }
-            Field::Row(area) | Field::Area(area) => {
+            Field::Row(area) | Field::Area(area) | Field::Composer(area) => {
                 area.update(cx, |state, cx| state.set_placeholder(text, window, cx))
             }
         }
@@ -426,10 +529,12 @@ impl TextInputState {
         let last = self.1.clone();
         let held = self.3.clone();
         // Kit emits its Enter event in a growing box too, after typing the line break; there it is an edit, not a
-        // submission. Exhaustive, so a new kind decides whether Enter submits it.
-        let submits = match self.0 {
-            Field::Line(_) | Field::Row(_) => true,
-            Field::Area(_) => false,
+        // submission, as is the composer's Shift+Enter. Exhaustive, so a new kind decides whether Enter submits it.
+        // Given whether Shift was held.
+        let submits: fn(bool) -> bool = match self.0 {
+            Field::Line(_) | Field::Row(_) => |_| true,
+            Field::Area(_) => |_| false,
+            Field::Composer(_) => |shift| !shift,
         };
         // Kit's two states are different types emitting the same event, so each arm reads its own text and hands the
         // rest to this.
@@ -447,9 +552,11 @@ impl TextInputState {
                     TextInputEvent::Changed
                 }
                 // Taken, so a later Enter whose key-down this field never saw cannot read this one's.
-                InputEvent::PressEnter { .. } if submits => TextInputEvent::Submitted {
-                    held: held.take().unwrap_or(false),
-                },
+                InputEvent::PressEnter { shift, .. } if submits(*shift) => {
+                    TextInputEvent::Submitted {
+                        held: held.take().unwrap_or(false),
+                    }
+                }
                 InputEvent::PressEnter { .. } => return,
                 InputEvent::Focus | InputEvent::Blur => return,
             };
@@ -463,7 +570,7 @@ impl TextInputState {
                     report(view, event, input.read(cx).value(), window, cx)
                 },
             ),
-            Field::Row(area) | Field::Area(area) => cx.subscribe_in(
+            Field::Row(area) | Field::Area(area) | Field::Composer(area) => cx.subscribe_in(
                 area,
                 window,
                 move |view, area, event: &InputEvent, window, cx| {
@@ -509,6 +616,10 @@ pub struct TextInput {
     help: HoverHelp,
     /// Who takes Up and Down instead of Kit, if anyone ([`TextInput::on_vertical`]).
     on_vertical: Option<VerticalHandler>,
+    /// Who may take Up and Down before Kit, arrow by arrow ([`TextInput::on_vertical_if`]).
+    on_vertical_if: Option<VerticalIfHandler>,
+    /// Who sees a paste before Kit and may take it ([`TextInput::on_paste`]).
+    on_paste: Option<PasteHandler>,
     /// Drawn in the monospace face ([`TextInput::monospace`]).
     monospace: bool,
     /// The field's height in place of Kit's ([`TextInput::height`]).
@@ -526,6 +637,11 @@ pub struct TextInput {
     /// What the sequence prefix does in this field with nothing selected, and by which platform's rule, if anything
     /// ([`TextInput::on_unselected_prefix`]).
     on_unselected_prefix: Option<(Platform, PrefixHandler)>,
+    /// What Escape does in this field while it is empty, if anything ([`TextInput::on_escape_when_empty`]).
+    on_escape_when_empty: Option<PrefixHandler>,
+    /// What Ctrl+C does in this field with nothing selected, and by which platform's rule, if anything
+    /// ([`TextInput::on_interrupt`]).
+    on_interrupt: Option<(Platform, PrefixHandler)>,
 }
 
 /// Kit tracks the input frame separately from its editor. A click on a decoration must send typing to the
@@ -551,11 +667,19 @@ fn focus_editor_on_press(editor: &FocusHandle, window: &mut Window, cx: &mut App
     }
 }
 
-/// What a field runs for the sequence prefix with nothing selected ([`TextInput::on_unselected_prefix`]).
+/// What a field runs for a key its owner takes from Kit: the sequence prefix with nothing selected
+/// ([`TextInput::on_unselected_prefix`]), and the composer's Escape and interrupt ([`TextInput::on_escape_when_empty`],
+/// [`TextInput::on_interrupt`]).
 type PrefixHandler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// What a field hands Up and Down to ([`TextInput::on_vertical`]).
 type VerticalHandler = Rc<dyn Fn(Vertical, &mut Window, &mut App)>;
+
+/// What a field offers Up and Down to first, which answers whether it took the arrow ([`TextInput::on_vertical_if`]).
+type VerticalIfHandler = Rc<dyn Fn(Vertical, &mut Window, &mut App) -> bool>;
+
+/// What a field shows a paste's clipboard to first, which answers whether it took the paste ([`TextInput::on_paste`]).
+type PasteHandler = Rc<dyn Fn(&ClipboardItem, &mut Window, &mut App) -> bool>;
 
 /// Which arrow a field handed to its owner ([`TextInput::on_vertical`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -637,6 +761,8 @@ impl TextInput {
             label: label.into(),
             help,
             on_vertical: None,
+            on_vertical_if: None,
+            on_paste: None,
             monospace: false,
             height: None,
             line_text_size: None,
@@ -645,6 +771,8 @@ impl TextInput {
             embedded: false,
             invalid: false,
             on_unselected_prefix: None,
+            on_escape_when_empty: None,
+            on_interrupt: None,
         }
     }
 
@@ -714,6 +842,59 @@ impl TextInput {
         handler: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_unselected_prefix = Some((platform, Rc::new(handler)));
+        self
+    }
+
+    /// Run `handler` when Escape is pressed while the field holds no text, and stop the key there (the module docs,
+    /// "The composer"); with text in the field Escape does what Kit does. For a composer whose empty Escape cancels
+    /// what its owner is doing (an agent's turn).
+    pub(crate) fn on_escape_when_empty(
+        mut self,
+        handler: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_escape_when_empty = Some(Rc::new(handler));
+        self
+    }
+
+    /// Run `handler` when Ctrl+C is pressed with nothing selected, and stop the key there (the module docs, "The
+    /// composer"); with a selection, Ctrl+C keeps copying where Kit binds it to Copy (Linux). For a composer whose
+    /// Ctrl+C is the terminal's interrupt: its owner decides between clearing the draft and cancelling a turn.
+    pub(crate) fn on_interrupt(self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_interrupt_on(THIS_PLATFORM, handler)
+    }
+
+    /// [`TextInput::on_interrupt`] by `platform`'s rule rather than this build's, so both rules can be tested on either
+    /// platform: on Linux Kit's Copy action, on a Mac the chord's key-down.
+    pub(crate) fn on_interrupt_on(
+        mut self,
+        platform: Platform,
+        handler: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_interrupt = Some((platform, Rc::new(handler)));
+        self
+    }
+
+    /// Offer Up and Down to `handler` before Kit moves the caret (the module docs, "The composer"): an arrow it answers
+    /// `true` for stops there, and one it answers `false` for goes on to Kit as if nothing had looked. For a
+    /// multi-line composer whose owner takes the arrows only in some places (the first or last line, or while a
+    /// question waits), unlike [`TextInput::on_vertical`], which takes every arrow.
+    pub(crate) fn on_vertical_if(
+        mut self,
+        handler: impl Fn(Vertical, &mut Window, &mut App) -> bool + 'static,
+    ) -> Self {
+        self.on_vertical_if = Some(Rc::new(handler));
+        self
+    }
+
+    /// Show every paste into this field to `handler` before Kit inserts it (the module docs, "The composer"): Cmd+V or
+    /// Ctrl+V, and the Edit menu's Paste. A paste it answers `true` for stops there and inserts nothing; one it answers
+    /// `false` for goes on to Kit. The clipboard is read synchronously, as Kit's own paste reads it, so the handler
+    /// sees what Kit would insert. A read-only field takes no paste, so the handler is never asked there.
+    pub(crate) fn on_paste(
+        mut self,
+        handler: impl Fn(&ClipboardItem, &mut Window, &mut App) -> bool + 'static,
+    ) -> Self {
+        self.on_paste = Some(Rc::new(handler));
         self
     }
 
@@ -844,6 +1025,46 @@ impl RenderOnce for TextInput {
             }
             None => wrapper,
         };
+        // The composer's two keys (the module docs, "The composer"), caught on their way down to the field.
+        let wrapper = match self.on_escape_when_empty {
+            Some(handler) => {
+                let state = self.state.clone();
+                wrapper.capture_action(move |_: &input::Escape, window, cx| {
+                    if state.text(cx).is_empty() {
+                        cx.stop_propagation();
+                        handler(window, cx);
+                    }
+                })
+            }
+            None => wrapper,
+        };
+        let wrapper = match self.on_interrupt {
+            Some((Platform::Linux, handler)) => {
+                let state = self.state.clone();
+                wrapper.capture_action(move |_: &input::Copy, window, cx| {
+                    if state.selection_empty(cx) {
+                        cx.stop_propagation();
+                        handler(window, cx);
+                    }
+                })
+            }
+            Some((Platform::Mac, handler)) => {
+                let state = self.state.clone();
+                let chord = Keystroke::parse("ctrl-c")
+                    .map(KeybindingKeystroke::from_keystroke)
+                    .ok();
+                wrapper.capture_key_down(move |event, window, cx| {
+                    let pressed = chord
+                        .as_ref()
+                        .is_some_and(|chord| event.keystroke.should_match(chord));
+                    if pressed && state.selection_empty(cx) {
+                        cx.stop_propagation();
+                        handler(window, cx);
+                    }
+                })
+            }
+            None => wrapper,
+        };
         // Caught on the way down, in the capture phase, because Kit's own handler on the field consumes both actions
         // and stops them there (the module docs, "Up and Down").
         let wrapper = match self.on_vertical {
@@ -859,6 +1080,37 @@ impl RenderOnce for TextInput {
                         down(Vertical::Down, window, cx);
                     })
             }
+            None => wrapper,
+        };
+        let wrapper = match self.on_vertical_if {
+            Some(up) => {
+                let down = up.clone();
+                wrapper
+                    .capture_action(move |_: &MoveUp, window, cx| {
+                        if up(Vertical::Up, window, cx) {
+                            cx.stop_propagation();
+                        }
+                    })
+                    .capture_action(move |_: &MoveDown, window, cx| {
+                        if down(Vertical::Down, window, cx) {
+                            cx.stop_propagation();
+                        }
+                    })
+            }
+            None => wrapper,
+        };
+        // Caught on the way down, before Kit's own Paste handler on the field reads the clipboard; Kit's Paste is what
+        // both the field's key and the Edit menu's Paste (handed on above) dispatch. Only while editable, as Kit pastes
+        // only then.
+        let wrapper = match self.on_paste.filter(|_| !self.state.2.get()) {
+            Some(handler) => wrapper.capture_action(move |_: &input::Paste, window, cx| {
+                let Some(item) = cx.read_from_clipboard() else {
+                    return;
+                };
+                if handler(&item, window, cx) {
+                    cx.stop_propagation();
+                }
+            }),
             None => wrapper,
         };
         // Kit fills a dark-mode input with its border color at 30%, not the old stylesheet's recessed `--well`, and
@@ -989,6 +1241,29 @@ impl RenderOnce for TextInput {
             // a line height of 1.45); Kit sizes the box from its rows and that line height. Each old box had its own
             // padding and minimum height (the launcher's first message: 8 by 12 pixels, at least 80 high); this kind
             // has one look, and a consumer that needs its box's own adds a builder for it.
+            // Flat: no well, border or corner of its own, since the composer sits inside its owner's surface (the
+            // direct-agent view's terminal ground) and takes that surface's look. Drawn in the monospace face when asked,
+            // at the owner's type size when given.
+            Field::Composer(area) => wrapper
+                // As for the field that keeps line breaks: plain Enter is Kit's submission, which lets the key go on, and
+                // its typed line feed must not reach the box. Shift+Enter's line break is Kit's own action, which stops
+                // the key itself.
+                .on_key_down(|event, _, cx| {
+                    if event.keystroke.key == "enter" {
+                        cx.stop_propagation();
+                    }
+                })
+                .child(
+                    Textarea::new(&area)
+                        .readonly(self.state.2.get())
+                        .aria_label(self.label)
+                        .appearance(false)
+                        .bordered(false)
+                        .text_size(self.line_text_size.unwrap_or(metrics::TEXT_MD))
+                        .when(self.monospace, |area| {
+                            area.font_family(crate::assets::TERMINAL_FONT)
+                        }),
+                ),
             Field::Area(area) => wrapper.child(
                 Textarea::new(&area)
                     .readonly(self.state.2.get())

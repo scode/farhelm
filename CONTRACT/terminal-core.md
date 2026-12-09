@@ -1,6 +1,6 @@
 +++
 kind = "area"
-scope = "The real TUI as the only surface: fidelity, frame color, input routing and Shift+Enter, text size, host-side scrollback, terminal host across supervisor restarts, output journal gaps, one viewer per session, flow control, reconnect, terminal hosts not an interface"
+scope = "The real TUI as the primary surface (an experimental directly integrated agent's is drawn by Farhelm, R-G77EW): fidelity, frame color, input routing and Shift+Enter, text size, host-side scrollback, terminal host across supervisor restarts, output journal gaps, one viewer per session, flow control, reconnect, terminal hosts not an interface"
 +++
 
 # Terminal core
@@ -15,9 +15,11 @@ bar, the replay floor) the session-view part; Restart's terminal the sessions-re
 
 **The terminal is the interface**
 
-- R-G77EW: In v1 the agent's real TUI is the primary and only interaction surface: typing goes straight to its terminal,
-  and what it renders is what the user sees.
-- R-E29QB: v1 has no composer, no message abstraction and no send button.
+- R-G77EW: In v1 the agent's real TUI is the primary interaction surface: typing goes straight to its terminal, and what
+  it renders is what the user sees. An experimental directly integrated agent's session is drawn by Farhelm instead
+  (R-GB343).
+- R-E29QB: A terminal session has no composer, no message abstraction and no send button; only an experimental directly
+  integrated agent's surface has a prompt editor (R-P2FZ3).
 - R-6GBV1: Terminal hosts and agent hosts (the processes that keep terminals and directly integrated agents) and their
   sockets are an implementation detail, not an interface, kept out of the user's way as far as practical.
 - R-EQ4P1: Interacting with a terminal host or agent host directly (talking to it, signalling it, removing its socket)
@@ -59,7 +61,7 @@ bar, the replay floor) the session-view part; Restart's terminal the sessions-re
 - R-QHKAV: Beyond R-WTM2M, the quick switcher and template list chords never reach the terminal program when Farhelm
   accepts them, and plain Ctrl+K off macOS stays the program's.
 - R-869QJ: Shift+Enter (the exact chord, no other modifier, outside IME composition) is sent as one ESC CR input in
-  every terminal tab.
+  every terminal tab; in a directly integrated agent's prompt editor it starts a new line.
 - R-PTGV1: The terminal host offers ESC CR to the pty together in its first write; a short write may split it, and the
   program decides how its reads divide the bytes.
 - R-69Y1W: Delivered whole, ESC CR is the newline binding Claude Code and Codex honor in place of submit.
@@ -72,8 +74,8 @@ bar, the replay floor) the session-view part; Restart's terminal the sessions-re
   every open terminal changes together, within a fixed range, and is resized.
 - R-H6KZ6: A fixed-width, display-only readout between the buttons shows the size in points, follows every change and
   adds no tab stop.
-- R-WQ1JJ: While a terminal is open, the text size shortcut works wherever focus is and never reaches the terminal's
-  program.
+- R-WQ1JJ: While a terminal is open (a directly integrated agent's surface counts, R-Q52B9), the text size shortcut
+  works wherever focus is and never reaches the terminal's program.
 - R-174A5: Cmd/Ctrl with = or − and no Shift are not app shortcuts and reach a focused terminal; there is no interface
   zoom.
 - R-Y5AV7: On Linux the size chord takes over Ctrl+Shift+− (Ctrl+_, undo in readline and emacs) inside the terminal
@@ -81,7 +83,8 @@ bar, the replay floor) the session-view part; Restart's terminal the sessions-re
 - R-B0PDJ: The text size keys are the physical keys at the US-layout positions of = and −.
 - R-0VDWM: Terminal text size is a helm preference shared by every client, 14 points until first changed, and a change
   applies live in the open window.
-- R-7V91N: Text size changes only the terminal text; the rest of the UI keeps its size.
+- R-7V91N: Text size changes only the terminal text (and a directly integrated agent's transcript and editor, R-Q52B9);
+  the rest of the UI keeps its size.
 
 **What a terminal keeps**
 
@@ -177,11 +180,16 @@ bar, the replay floor) the session-view part; Restart's terminal the sessions-re
 
 ### R-G77EW: The real TUI is the interface
 
-Typing goes straight to the agent's terminal; whatever the agent renders is what the user sees.
+Typing goes straight to the agent's terminal; whatever the agent renders is what the user sees. Raw terminal mode stays
+the primary way to run every agent (R-B9WN9); the one exception is the experimental directly integrated agent, whose
+session Farhelm draws from the agent's protocol, with its shell tabs still ordinary terminals.
 
 enforced_by: review
 
 ### R-E29QB: No composer
+
+A raw terminal session's input is the program's own. The direct-agent surface's prompt editor is local to that surface
+and never appears in a terminal or a shell tab.
 
 enforced_by: review
 
@@ -317,7 +325,8 @@ review
 
 ### R-869QJ: Shift+Enter is ESC CR
 
-It applies in every terminal tab, the agent's and shell tabs alike.
+It applies in every terminal tab, the agent's and shell tabs alike. A directly integrated agent's session has no agent
+terminal: its prompt editor is a text field, where Shift+Enter breaks the line, and its shell tabs keep this rule.
 
 enforced_by: test:crates/farhelm-supervisor/src/grid_input/tests.rs::shift_enter_is_esc_cr_in_one_atomic_input_frame,
 test:crates/gui/farhelm-gui/src/terminal/attached/tests.rs::a_plain_enter_after_shift_enter_is_sent_without_shift

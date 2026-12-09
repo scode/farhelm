@@ -93,8 +93,11 @@ pub enum Mode {
 pub struct Restart {
     pub source: String,
     pub baseline: RestartBaseline,
-    /// The source has a stored resume command but no captured conversation, so this restart must name one (R-0B625:
-    /// "its conversation field is then required and explains why").
+    /// An agent launch whose session's offer is not `resume`, so this restart must name a conversation (R-0B625: "its
+    /// conversation field is then required and explains why"). The offer is the only thing the app knows about the
+    /// capture: for a stored resume command it means nothing is captured, and for a directly integrated agent it can
+    /// also mean the session keeps a capture its current run cannot continue (the supervisor's `direct_agent`
+    /// R-A6JEC). Either way, naming the conversation is how the user restarts on it.
     pub conversation_required: bool,
     /// The source's whole stored launch when the launcher opened, which a restart is refused against if the session's
     /// launch changed meanwhile (the old app compared the whole launch, not only its editable part).
@@ -112,17 +115,18 @@ pub enum RestartBaseline {
 }
 
 impl RestartBaseline {
-    /// The baseline Restart with edits for `launch`, or `None` when Restart with is not offered for it: an agent launch
-    /// without a stored resume command (Cursor, OpenCode, an old Muse launch), a command launch that did not declare an
-    /// agent type and opt into Resume, and a launch from before launch kinds. R-0B625 and R-GAJC1; old
-    /// `RestartEdit::baseline` (`api.rs` at the reference commit).
+    /// The baseline Restart with edits for `launch`, or `None` when Restart with is not offered for it. R-0B625 and
+    /// R-GAJC1; old `RestartEdit::baseline` (`api.rs` at the reference commit).
+    ///
+    /// Offered: an agent launch that can resume a conversation at all ([`SessionLaunch::has_resume`]), which is one
+    /// with a stored resume command or a directly integrated agent's, which resumes over its protocol and so never
+    /// stores one (R-CWSC0); and a command launch that declared an agent type and opted into Resume. Not offered: an
+    /// agent launch with neither (Cursor, OpenCode, an old Muse launch), any other command launch, and a launch from
+    /// before launch kinds. Asking `has_resume` rather than looking at `resume` keeps the directly integrated case on
+    /// proto's one answer (`AgentKind::stream_kind`), so no harness is named here.
     pub fn of(launch: &SessionLaunch) -> Option<RestartBaseline> {
         match launch {
-            SessionLaunch::Agent {
-                selection,
-                resume: Some(_),
-                ..
-            } => {
+            SessionLaunch::Agent { selection, .. } if launch.has_resume() => {
                 let mut selection = selection.clone();
                 selection.permissions = selection.harness.stored_permission(selection.permissions);
                 selection.workspace_trust = None;
@@ -133,7 +137,7 @@ impl RestartBaseline {
             {
                 Some(RestartBaseline::Command(command.clone()))
             }
-            SessionLaunch::Agent { resume: None, .. }
+            SessionLaunch::Agent { .. }
             | SessionLaunch::Command(_)
             | SessionLaunch::Legacy { .. } => None,
         }
@@ -581,7 +585,9 @@ impl LaunchDraft {
 
     /// Restart with `source`, or `None` when its launch offers no Restart with ([`RestartBaseline::of`]). The agent
     /// tab shows the baseline's choices with the permission the stored command was built with; the command tab shows
-    /// the stored command and resume command.
+    /// the stored command and resume command. An agent launch needs a named conversation unless the session's offer is
+    /// `resume` ([`Restart::conversation_required`]), the same test for a resume command and a directly integrated
+    /// agent's protocol.
     pub fn restart_with(
         source: &str,
         session: &SessionInfo,

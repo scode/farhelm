@@ -464,6 +464,61 @@ fn restart_says_why_it_is_unavailable_and_sends_nothing(cx: &mut TestAppContext)
     }
 }
 
+/// R-1DHJ0 and R-CTR2H for a directly integrated agent: plain Restart's reason says Farhelm has no conversation it can
+/// resume, with no timing (its agent may be one that can continue none, where the timing never comes true), names
+/// Restart with before Replace, because for such an agent Restart with naming a conversation can be the way back to
+/// one a failed Restart kept, while Replace starts over, and keeps the feedback invitation. The pointer says Restart
+/// with is in the Restart menu, so it is only honest if Restart with really is reachable there, beside the greyed
+/// Restart; that is checked in the same menu.
+///
+/// Specified: `a` is a running Antigravity (ACP) agent launch (no resume command) offered `not_captured`. Restart is
+/// named "Restart unavailable" and its hover help says Farhelm has no conversation it can resume for this Antigravity
+/// (ACP) session, then the Restart with pointer (naming the Restart menu and the launch condition), then Replace, then
+/// the "If you expected Restart here" invitation. Restart's caret opens the menu named "Restart", whose plain choice's
+/// help is the same reason, and whose Restart with… opens the launcher. Nothing is sent.
+#[gpui::test]
+fn a_direct_agents_unavailable_restart_points_to_restart_with(cx: &mut TestAppContext) {
+    let mut row = offering(&session("a"), 0, "not_captured", "antigravity-acp");
+    row.value["launch"] = json!({
+        "kind": "agent",
+        "selection": {"harness": "antigravity-acp", "permissions": "guarded"},
+        "start": ["agy", "acp"],
+        "resume": null,
+    });
+    let (mut fake, cx) = open_main(cx, snapshot_of(vec![row], false));
+    pending(&mut fake);
+    let reason = "Farhelm has no conversation it can resume for this Antigravity (ACP) session; Restart with… in the \
+                  Restart menu can restart this session on a conversation you name by ID, with a launch whose agent \
+                  can continue it (if a start or Restart could not continue a conversation, its error names the \
+                  ID), and Replace starts the session over. (If \
+                  you expected Restart here, please send feedback from the Help (?) menu.)";
+    assert_eq!(
+        label_of(cx, "session-header-restart").as_deref(),
+        Some("Restart unavailable"),
+        "the premise: plain Restart is not offered"
+    );
+    assert_eq!(
+        hover(cx, "session-header-restart"),
+        Some(format!("Restart unavailable — {reason}"))
+    );
+    test_support::click(cx, RESTART_CARET);
+    assert_eq!(
+        label_of(cx, "session-header-restart-options-items").as_deref(),
+        Some("Restart"),
+        "the menu the pointer sends the user to is the one named Restart"
+    );
+    assert_eq!(
+        hover(cx, "session-header-restart-options-plain"),
+        Some(reason.to_owned())
+    );
+    test_support::click(cx, "session-header-restart-options-with");
+    assert!(launcher_drawn(cx), "Restart with… opened the launcher");
+    assert!(
+        fake.commands().iter().all(|command| !is_lifecycle(command)),
+        "nothing was sent"
+    );
+}
+
 /// R-ZHVGQ: "A working agent's Restart confirms"; "an idle, waiting or unknown live agent is stopped and relaunched
 /// unasked", and the request carries the consent the user gave, which the supervisor checks against its own reading.
 /// Specified: on an idle session, Restart asks nothing and sends `stop_if_running: false`; on a working one it asks

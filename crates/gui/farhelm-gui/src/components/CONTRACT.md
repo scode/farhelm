@@ -1,7 +1,7 @@
 +++
 summary = "Components, host text and time: controls over GPUI Kit that require label, help and role; theme tokens as the only color source; dialog frames; the one owner of one-shot transitions; Kit confinement; host-supplied text as a type (one escaping element, direction isolation); the one ticker, shared clocks and clock text in the viewer's zone."
 depends = ["crates/farhelm-proto","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/layers","vendor"]
-implements = ["desktop-chrome-and-ui","keyboard-focus","security","session-status-row","terminal-links","launcher-composer","launch-agent-options","templates-quick-launch","session-view","sessions-lifecycle","templates","file-links"]
+implements = ["desktop-chrome-and-ui","keyboard-focus","security","session-status-row","terminal-links","launcher-composer","launch-agent-options","templates-quick-launch","session-view","sessions-lifecycle","templates","file-links","direct-agents","attachments","terminal-core"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/host_text.rs"
@@ -57,8 +57,8 @@ host text (`crates/gui/farhelm-gui/src/host_text.rs`), and the ticker with local
 - R-7KPFS: Host-supplied text is its own type (`HostText`) from the moment it is decoded.
 - R-BHA03: Only one element draws host text, escaping hidden characters and isolating direction with the escape table
   shared with the CLI, the only framework-free GUI piece the CLI shares (terminal grid content excepted).
-- R-3K9DF: Host text yields only its escaped spellings and its raw value; an escaped spelling never becomes a saved
-  value.
+- R-3K9DF: Host text yields only its escaped spellings, its raw value and its plain stretches to act on; an escaped
+  spelling never becomes a saved value.
 - R-9KBGZ: A compared identity shows only printable ASCII other than `<`, `(` and `)` as itself; its compact form is
   named in full.
 - R-V21EK: A host value drawn alone is its own text element; a `HostSentence` puts each host value in a left-to-right
@@ -160,11 +160,18 @@ test:crates/gui/farhelm-gui/src/session_list/tests.rs::a_rows_host_text_is_paint
 ### R-3K9DF: Escaped to show, raw to edit
 
 The only strings that come out of host text are its escaped spellings (the presentation, for display, and the accessible
-spelling, for accessible names; the same string except for an abbreviated identity) and its raw value, for editing and
-operations. Raw values keep their bytes, and an escaped spelling never becomes a saved value.
+spelling, for accessible names; the same string except for an abbreviated identity), its raw value, for editing and
+operations, and its plain stretches (`HostText::plain_stretches`). Raw values keep their bytes, and an escaped spelling
+never becomes a saved value.
+
+A plain stretch is a piece of the presentation that a finder picks out (a web address or a file path) and that the
+escaping left exactly as the host wrote it, clear of every escape and touching none. It exists so a directly integrated
+agent's transcript can act on a link exactly as drawn (R-Z6HX9, R-2VP7A): its text is the host's own bytes, for opening
+or checking, never for drawing. A value whose spelling is not the shared escaping, such as an identity, has none.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/host_text.rs::every_spoofing_string_is_shown_escaped_and_kept_raw_for_editing
+test:crates/gui/farhelm-gui/src/host_text.rs::every_spoofing_string_is_shown_escaped_and_kept_raw_for_editing,
+test:crates/gui/farhelm-gui/src/host_text.rs::plain_stretches_are_unescaped_host_text_clear_of_every_escape
 
 ### R-9KBGZ: Identities never look alike
 

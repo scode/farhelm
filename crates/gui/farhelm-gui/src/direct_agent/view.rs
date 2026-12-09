@@ -1,0 +1,2967 @@
+//! The direct-agent surface: the owner of one directly integrated agent's stream, and the view that draws its
+//! transcript, its ask bar and its prompt editor in the terminal's palette and face (R-P2FZ3).
+//!
+//! ## The stream
+//!
+//! The view owns one stream from the helm client, the same state machine an attached terminal owns over the other
+//! codec, and handles its states as the terminal does: the reconnect card while the stream comes back by itself, the
+//! red band where it waits for the user, the hold while the session's own Restart or Delete explains an outage, and
+//! the six-rung restart after a protocol fault, all drawn by the shared [`chrome`]. Unlike a terminal it opens at once,
+//! since a transcript has no size to fit first.
+//!
+//! Every attachment's catch-up starts with one snapshot, which rebuilds the transcript from the supervisor's record
+//! (see the transcript model), then replays events, then goes live. The snapshot must come first and only once: an
+//! event before it, a second one, or the end of the replay marker before it breaks the format, and the view treats it
+//! as a protocol fault (the restart ladder). A catch-up that went quiet before its snapshot is not a fault; the view
+//! waits for the snapshot and goes live when it comes.
+//!
+//! ## Prompts and the queue
+//!
+//! A prompt the user submits joins a local queue (`◌ queued`, R-ATSYP) and is sent once the agent can take it: the
+//! stream is live, no turn runs, the supervisor holds no prompt of its own for the agent, and no earlier prompt is
+//! still on its way. The one in flight shows as `sending…` until the supervisor's `UserPrompt` with the same text comes
+//! back. The supervisor sends `TurnStarted` right after a `UserPrompt`, but the two can reach the view in different
+//! deliveries, so after a `UserPrompt` the queue stays shut until a turn starts or ends or the agent exits: otherwise
+//! the next queued prompt would go out in the gap and arrive during the turn.
+//!
+//! Nothing is ever resent (R-PXT0D). A reattach's catch-up is a snapshot and then live events, with no replayed tail,
+//! so a prompt in flight across a reattach is settled once the new attachment is live, from the snapshot alone: it
+//! was delivered if it is the rebuilt transcript's last prompt; the supervisor holds it if the snapshot's queued
+//! prompts do (every prompt the supervisor holds is drawn as `queued at the agent`); and otherwise its fate is
+//! unknown, so the view puts its text back in an empty editor (or names it, if the editor holds a new draft) and
+//! leaves the choice to the user. Once the agent has exited nothing can reach it, so the local queue and the prompt in
+//! flight are dropped, and a note names the first of them.
+//!
+//! NOTE: a prompt the supervisor refuses (the agent's host is not connected, say) comes back only as a warning notice
+//! to this viewer, which does not say which input it refused, so the prompt stays `sending…`, and the queue behind it
+//! waits, until the next reattach settles it as above. The view cannot take it back by itself: a warning it cannot tie
+//! to the prompt may be about something else while the supervisor did take the prompt, and putting it back for the
+//! user to send again would then send it twice (R-PXT0D). Telling a refusal apart needs the refusal to name its input,
+//! a change to the stream's wire format.
+//!
+//! The editor's keys: Enter submits, Shift+Enter breaks the line (the shared text input's composer). With the editor
+//! empty, Escape drops the last queued prompt, or with none queued cancels the running turn; prompts the supervisor
+//! already holds are not the view's to take back, so Escape never drops one of those. Ctrl+C with nothing
+//! selected clears a draft (kept in the prompt history, so a slip loses nothing), or with the editor empty cancels the
+//! running turn. Up on the editor's first line steps back through the prompt history (the transcript's prompts, the
+//! cleared drafts, then what is still on its way) and Down on its last line forward again, back to the draft the user
+//! left; typing ends the walk where it stands. The draft and its attachments outlive the view for the UI session's
+//! lifetime (`drafts::PromptDraft`), never across a reset.
+//!
+//! The interaction watcher and the post-dialog Escape guard are not this view's: the session pane's capture-phase
+//! watcher sees every press here as it does in a terminal (R-8XZ82), and the focus module's guard swallows an Escape
+//! that closed the last layer before it can reach the editor (R-REG31), so neither is repeated here.
+//!
+//! ## Answering by key
+//!
+//! While a permission request waits, the view's own key listener (never a keymap binding, R-AMSNJ) answers it: `y`
+//! allows once, `a` allows always, `n` rejects, a digit picks that option, and Up, Down and Enter pick and answer.
+//! Those plain keys act only while the editor is empty and no input method is composing, so a prompt being typed is
+//! never read as an answer; with a draft typed, Alt with a digit answers instead, and the bar's hints say which keys
+//! apply. Every key waits out a short guard after the request appears ([`ASK_GUARD`]), so a key the user was already
+//! pressing as it arrived types through into nothing rather than approving something unread. A key answers with the
+//! option ID the bar drew (R-N40W8), frozen when the request first showed. The bar shows the request's title in full
+//! and, when it is about a tool call, that call's locations and body uncapped in a scrolling box, so what is approved
+//! is what was read.
+//!
+//! ## Attachments
+//!
+//! A file or an image pasted into the editor or dropped on the surface, or anything pasted via file upload (its key, or
+//! the Mac Edit menu item, which is enabled while the surface holds focus), is uploaded through the same attachments
+//! pipeline a terminal uses (R-PGWZB, R-E2PP7), with its strip at the transcript's bottom right. Where a terminal types
+//! an uploaded file's host path at the cursor, this surface shows it as a chip above the editor, removable until the
+//! prompt goes, and the prompt carries the chips' paths in `SendPrompt.attachments`. Offered while the surface cannot
+//! send, it is refused visibly, as a terminal refuses it (R-ZQQ17).
+//!
+//! ## Selection and copy
+//!
+//! The transcript selects by whole rows: a drag across rows selects them and copies them as it ends (R-D132T), and the
+//! platform copy key copies them again while the editor has nothing selected. A copy is what the rows show: a folded
+//! drawer's summary, an open drawer's lines, markdown without its markers, every host value in its escaped
+//! presentation, and no gutter. It goes through the tracked clipboard write, so it supersedes a file copy still
+//! pending (R-1JGRX).
+//!
+//! ## Keyboard scrolling
+//!
+//! Shift+PageUp and Shift+PageDown page the transcript from the editor, as they page a terminal's scrollback
+//! (R-W4PPP). The transcript is also a scroll stop of its own, the component layer's one (R-A06TZ, R-KNSJK), and
+//! while it holds focus the scroll keys scroll it. GPUI orders tab stops as they are drawn, and the transcript is drawn
+//! above the editor, so the stop comes just before the editor: Shift+Tab from the editor reaches it. The view's own
+//! focus handle is no tab stop (see "Focus"). A press on the transcript still sends focus to the editor, since the
+//! innermost focus target under a press wins and the transcript's own is the view's handle. A drawer's head folds and
+//! opens by click only: rows take no focus, so a keyboard user reads a folded drawer's summary but cannot open it.
+//!
+//! ## Links
+//!
+//! Printed web addresses and file paths in the agent's text are clickable (R-Z6HX9), found by the terminal's own rules
+//! and followed through the terminal's file links; [`links`] has the rules. Each row's sentence carries its links and a
+//! probe of its drawn text, the row's pointer handlers ask the probe which link is under the pointer, and the
+//! transcript draws the file display's anchor and the refusal or status line over its top. A press on a link still
+//! starts a row selection; a click on a link in a drawer's head is the link's, not a fold.
+//!
+//! ## Layout
+//!
+//! Top to bottom: the stream's red band when it has one, the pinned turn header (`turn n · working m:ss · plan n/m`),
+//! the scrolling transcript (the experimental notice first, then the model's rows, the prompts the supervisor holds,
+//! the `sending…` slot and the local queue), the ask bar while a permission request waits (R-N40W8), the prompt
+//! editor, or once the agent ended a calm line in its place, and the status line with `· exp` at its right for an
+//! experimental integration (R-X7A0R).
+//!
+//! ## Following the newest rows
+//!
+//! The transcript follows its newest rows while `following` is set, scrolling to the bottom on every frame, so a row
+//! still growing at the bottom stays in view too. Reaching the bottom sets it (a wheel, the scroll keys, End), as do
+//! the `↓ N new lines` pill and sending a prompt, and so does finding the reader exactly at the bottom, where a fold or
+//! a resize can clamp them; any upward scroll the user makes clears it, however small, and the transcript then stays
+//! put while the pill counts the rows appended since the reader left the bottom. The user's scrolling is told from the
+//! frame's own by comparing the scroll offset at each draw with where the last frame left it (GPUI clamps the offset
+//! and applies a scroll to the bottom after the view renders, so a canvas drawn after the transcript records it); a
+//! fold's clamp or a resize moves the offset within a frame, before that record, so neither reads as the user
+//! scrolling. GPUI's wheel handler does not clamp, so the offset is clamped before the comparison: an upward wheel over
+//! a transcript too short to scroll moves nothing and must not read as a scroll up.
+//!
+//! The pill counts appended rows, not the change in total rows, since the total also moves when nothing arrived. The
+//! model trims its oldest items now and then (see the transcript model's "Bounds and the view's cache"), and a fold
+//! adds or removes a drawer's body (the user's, or a read folding as it finishes); the count adds back the rows trims
+//! dropped and takes out the rows fold changes added, so neither hides what arrived nor passes for it. For a reader
+//! scrolled up, a trim also moves the offset by the height the dropped rows had in the last layout, so the text under
+//! them stays put. A snapshot's rebuild replaces every row, and a reattach's snapshot can bring back rows a trim had
+//! dropped, so the count is rebased as the snapshot is applied: the rows counted as new just before it are still
+//! counted after it, whether or not a frame was drawn in between (the view goes on receiving output while a shell tab
+//! or another session is in front). Rows that arrived while detached and come back in the snapshot cannot be told from
+//! the rest of it, so they go uncounted.
+//!
+//! ## The row cache
+//!
+//! The rows, each row's sentence and its link targets are laid out once per change of the transcript model (its
+//! generation: an event or a fold) and kept between frames, so a frame that changes nothing there (a clock tick, a
+//! hover, a scroll, which GPUI redraws the view for by itself) recognizes no links and lays out no markdown again. A
+//! change still makes every row again from the whole model, but a row equal to the row at the same index before keeps
+//! its sentence and link targets, so only the rows that differ (while a reply streams, the last one) have their
+//! sentences built and their links found again. The elements themselves are still made every frame, one per row; the
+//! model's own bound keeps their number in check.
+//!
+//! Every string a host or agent wrote is drawn through the host-text module, escaped (R-07RYQ, R-TVR0D): rows,
+//! answers, the ask's title and options, the mode name.
+//!
+//! ## Focus
+//!
+//! The view's own focus handle is what the session view makes home. Focus that lands on it goes on to the prompt
+//! editor through the focus coordinator, so choosing the session puts the caret where the user types. With no editor
+//! drawn (the agent ended, or the view is inert) the transcript keeps the focus, or, inert, holds none, as an inert
+//! terminal holds none. The handle is no tab stop: it is only ever focused by code, and as a stop drawn before the
+//! editor it would take Shift+Tab from the editor and hand it straight back, trapping the user there.
+
+use std::cell::Cell;
+use std::collections::VecDeque;
+use std::rc::Rc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use farhelm_helm_client::terminal::{
+    Attachment, AttachmentLease, DirectAgentAttach, DirectAgentEvent, DirectAgentEvents,
+    DirectAgentHandle, ReconnectStatus, StreamEvent, StreamState,
+};
+use farhelm_input_mapping::Platform;
+use farhelm_proto::direct_agent::{
+    DIRECT_AGENT_MAX_ATTACHMENTS, DirectAgentInput, DirectAgentOutput, PermissionOptionKind,
+};
+use farhelm_proto::host_appearance::HostColor;
+use farhelm_proto::launch::LaunchHarness;
+use farhelm_proto::ui_channel::SessionRow;
+use gpui::{
+    AnyElement, App, AppContext as _, ClipboardItem, Context, ElementId, Entity, ExternalPaths,
+    FocusHandle, Hsla, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, Task, Window, canvas, div, point,
+    prelude::FluentBuilder as _, px,
+};
+
+use super::links::{self, LinkTarget, RowLinks, TranscriptLinks};
+use super::transcript::{
+    Block, Mark, Row, RowText, Span, Tone, Transcript, detail_rows, layout_lines,
+};
+use crate::actions::{self, THIS_PLATFORM};
+use crate::assets::TERMINAL_FONT;
+use crate::components::{
+    Button, HoverHelp, Ring, Role, Spinner, TextInput, TextInputEvent, TextInputState, Tier,
+    Vertical, activate_on_click, scroll_stop, with_hover_help, write_clipboard,
+};
+use crate::drafts::{self, PromptDraft};
+use crate::focus::{self, OnPress};
+use crate::host_text::{Emphasis, HostSentence, HostText, TextProbe};
+use crate::session::{self, UiSession};
+use crate::terminal::attached::{BATCH, Measured, yield_now};
+use crate::terminal::attachments::{self, Attachments, Offered, Paste, Uploaded};
+use crate::terminal::chrome::{self, Hold, NoticeHold, StatusLine};
+use crate::terminal::tunnels::{self, TunnelPill, Tunnels};
+use crate::terminal::{CellMetrics, TextSize, text_size};
+use crate::{render_count, theme, ticker};
+
+// ---- Words and ids -------------------------------------------------------------------------------------------------
+
+/// The experimental notice, the transcript's dim first line in an experimental integration's session (R-X7A0R).
+pub(crate) const EXPERIMENTAL_NOTICE: &str = "Experimental: Farhelm drives this agent through its protocol \
+     instead of showing its own terminal, and the integration may still change.";
+
+/// What the pane says before the first snapshot arrives, the terminal's placeholder in this surface's words.
+pub(crate) const CONNECTING_TEXT: &str = "Connecting — catching up on this agent's transcript…";
+
+/// The calm line in the editor's place once the agent ended (R-0HQSX: the transcript stays).
+pub(crate) const ENDED_TEXT: &str = "The agent has ended. Its transcript stays here.";
+
+/// A prompt the editor refuses, because the stream's codec would refuse it.
+pub(crate) const TOO_LONG_TEXT: &str = "This prompt is too long to send. Shorten it and try again.";
+
+/// The note left when a reattach's replay does not hold the prompt that was on its way (see the module docs).
+pub(crate) const UNSENT_TEXT: &str =
+    "The connection dropped before this prompt was confirmed; it is back in the editor.";
+
+/// The same, when the editor already held a new draft, so the prompt is named instead.
+pub(crate) const UNSENT_NAMED_TEXT: &str =
+    "The connection dropped before this prompt was confirmed: ";
+
+/// The note naming the first prompt the agent's exit left unsent (see "Prompts and the queue").
+pub(crate) const ENDED_UNSENT_TEXT: &str = "The agent ended before this prompt was sent: ";
+
+/// What a prompt is refused with when it would carry more files than one prompt may (R-0GZCQ): the count, never the
+/// length, since a prompt within its length is not too long.
+pub(crate) fn too_many_files_text() -> String {
+    format!(
+        "At most {DIRECT_AGENT_MAX_ATTACHMENTS} files can go with one prompt. Remove one to attach another."
+    )
+}
+
+/// What a prompt the supervisor holds for the agent says after its text: it is the agent's queue, not this view's.
+pub(crate) const HELD_SUFFIX: &str = "  queued at the agent";
+
+/// A drawer head's hover help (R-4J7VJ: every clickable control says what it does).
+pub(crate) const DRAWER_HELP: &str = "Click to show or hide this entry's details";
+
+/// The transcript's scroll stop's accessible name.
+pub(crate) const TRANSCRIPT_STOP_LABEL: &str = "Transcript";
+
+/// The ids tests and the test bridge find the surface's parts by.
+pub(crate) const VIEW_ID: &str = "direct-agent";
+pub(crate) const TRANSCRIPT_ID: &str = "direct-agent-transcript";
+pub(crate) const ROW_ID: &str = "direct-agent-row";
+pub(crate) const DRAWER_ID: &str = "direct-agent-drawer";
+pub(crate) const TURN_HEADER_ID: &str = "direct-agent-turn";
+pub(crate) const ASK_BAR_ID: &str = "direct-agent-ask";
+pub(crate) const ASK_TITLE_ID: &str = "direct-agent-ask-title";
+pub(crate) const ASK_OPTION_ID: &str = "direct-agent-ask-option";
+pub(crate) const COMPOSER_ID: &str = "direct-agent-composer";
+pub(crate) const QUEUED_ID: &str = "direct-agent-queued";
+pub(crate) const SENDING_ID: &str = "direct-agent-sending";
+pub(crate) const HELD_ID: &str = "direct-agent-held";
+pub(crate) const TRANSCRIPT_STOP_ID: &str = "direct-agent-transcript-stop";
+pub(crate) const NOTE_ID: &str = "direct-agent-note";
+pub(crate) const STATUS_ID: &str = "direct-agent-status";
+pub(crate) const EXP_ID: &str = "direct-agent-exp";
+pub(crate) const NEW_LINES_ID: &str = "direct-agent-new-lines";
+pub(crate) const ENDED_ID: &str = "direct-agent-ended";
+pub(crate) const CONNECTING_ID: &str = "direct-agent-connecting";
+pub(crate) const ASK_DETAILS_ID: &str = "direct-agent-ask-details";
+pub(crate) const ASK_KEYS_ID: &str = "direct-agent-ask-keys";
+pub(crate) const CHIP_ID: &str = "direct-agent-chip";
+pub(crate) const SELECTION_ID: &str = "direct-agent-select";
+
+/// How long a permission request must have shown before a key answers it (see "Answering by key" in the module docs):
+/// long enough that a key already on its way as the request arrived is not taken as an answer, short enough not to slow
+/// a user who read it.
+pub(crate) const ASK_GUARD: Duration = Duration::from_millis(400);
+
+/// How far, in pixels, a press must travel before it is a drag that selects rows rather than a click.
+const DRAG_SLOP: f32 = 4.;
+
+/// How many lines the ask bar's details box shows before it scrolls.
+const ASK_DETAIL_LINES: f32 = 12.;
+
+/// The surface's inner padding, the terminal pane's.
+const PANE_PADDING: f32 = 8.;
+
+/// How far from the bottom a scroll down may stop and still count as reaching the bottom, in pixels: a rounding
+/// allowance, not a feature. Following, once set, is cleared by any upward scroll, however small.
+const FOLLOW_SLACK: f32 = 2.;
+
+// ---- The owner -----------------------------------------------------------------------------------------------------
+
+/// Which session's agent the view attaches to, and under which lease: the session view's, shared with its shell tabs'
+/// streams.
+#[derive(Debug, Clone)]
+pub struct DirectAgentTarget {
+    /// The session's served id, as the sessions collection keys it.
+    pub session: String,
+    pub lease: AttachmentLease,
+}
+
+/// Opens the view's stream: once as the view is made, and again for each restart after a protocol fault, the last
+/// stream closed first. The UI session's [`UiSession::direct_agent_opener`] in the app; a fake in tests.
+pub type OpenDirectAgent =
+    Box<dyn FnMut(DirectAgentAttach) -> (DirectAgentHandle, DirectAgentEvents)>;
+
+/// The prompt handed to the stream and not yet seen come back as a `UserPrompt`.
+struct Sending {
+    text: String,
+    /// Sent under an attachment that has since ended, so only the next snapshot can say whether it arrived.
+    stale: bool,
+}
+
+/// The dim note under the transcript about a prompt that did not go as the user may think.
+enum Unsent {
+    /// A prompt of unknown fate, put back in the editor.
+    Restored,
+    /// A prompt of unknown fate, named because the editor already held a new draft.
+    Named(String),
+    /// The first prompt the agent's exit left unsent; the rest of the local queue went with it.
+    Ended(String),
+}
+
+/// The transcript's rows as last laid out, with each row's sentence and link targets, valid while the model's
+/// generation is `generation` (see "The row cache" in the module docs).
+struct RowCache {
+    generation: u64,
+    rows: Vec<Row>,
+    sentences: Vec<(HostSentence, Vec<LinkTarget>)>,
+}
+
+/// What the last draw laid out, which the next one compares with to keep a scrolled-up reader's place across a trim
+/// (see "Following the newest rows" in the module docs).
+#[derive(Clone, Copy, Default)]
+struct Drawn {
+    /// The model's [`Transcript::trimmed_rows`] then.
+    trimmed: usize,
+    /// Whether the rows began with the "Earlier transcript not shown" marker.
+    marker: bool,
+    /// How many of the scroller's children came before the rows: the experimental notice, when drawn.
+    lead: usize,
+    /// How many model rows were drawn, the marker included.
+    rows: usize,
+}
+
+/// A prompt waiting in the local queue, with the host paths of the attachments it carries.
+struct Queued {
+    text: String,
+    attachments: Vec<String>,
+}
+
+/// The ask bar's request as the bar first drew it: what the keys answer with (see "Answering by key").
+struct RenderedAsk {
+    request_id: String,
+    /// The options as drawn, in order, by the ID each button carries. Frozen with the request: a key answers with the
+    /// option the user saw, never a position in whatever the request holds now (R-N40W8).
+    options: Vec<(String, PermissionOptionKind)>,
+    /// When the bar first drew the request, on the executor's clock, which the tests advance: the guard's start.
+    shown_at: Instant,
+    /// The option Up and Down picked, which Enter in an empty editor answers.
+    pick: usize,
+}
+
+/// A walk through the prompt history: the entry shown, and the draft to put back past the newest one.
+struct Browse {
+    index: usize,
+    draft: String,
+}
+
+/// The transcript rows a press selects, as row indices.
+#[derive(Clone, Copy, Debug)]
+struct Selection {
+    anchor: usize,
+    head: usize,
+    /// Where the press began, for the drag's slop.
+    origin: Point<Pixels>,
+    /// The button is still down.
+    dragging: bool,
+    /// The press travelled past the slop: a drag, which selects and copies, not a click.
+    moved: bool,
+}
+
+impl Selection {
+    /// The selected rows, first to last.
+    fn rows(&self) -> std::ops::RangeInclusive<usize> {
+        self.anchor.min(self.head)..=self.anchor.max(self.head)
+    }
+}
+
+/// The prompt editor and its one subscription ([`TextInputState::subscribe`]).
+struct Composer {
+    state: TextInputState,
+    _events: Subscription,
+}
+
+/// A directly integrated agent's main surface. See the module docs.
+pub struct DirectAgentView {
+    target: DirectAgentTarget,
+    hold: Option<NoticeHold>,
+    metrics: CellMetrics,
+    text_size: TextSize,
+    /// Dropped when the session retires, so no stream opens after.
+    opener: Option<OpenDirectAgent>,
+    /// The current stream's handle; `None` before it opens, after a protocol fault closed it, and once retired.
+    handle: Option<DirectAgentHandle>,
+    /// The task delivering the current stream's events.
+    pump: Option<Task<()>>,
+    /// Protocol faults in the current recovery, which pick the restart's rung ([`chrome::fault_restart`]).
+    faults: u32,
+    /// The pending restart after a protocol fault.
+    restart: Option<ticker::Deadline>,
+    /// Forgets the fault count once a restart has stayed live for [`chrome::FAULTS_FORGOTTEN_AFTER`].
+    forget_faults: Option<ticker::Deadline>,
+    stream: StreamState,
+    /// The stream's report while it comes back by itself (the reconnect card's phase line).
+    recovery: Option<ReconnectStatus>,
+    /// The owner's hold covered the card as this recovery began (the terminal's rule: a Restart's own reattach).
+    recovery_held: bool,
+    /// The stream error once protocol faults ran past the restarts' bound.
+    fault: Option<SharedString>,
+    /// The current attachment, which input is stamped with.
+    attachment: Option<Attachment>,
+    /// The current attachment's snapshot has not arrived yet.
+    awaiting_snapshot: bool,
+    /// The current attachment's replay is over (its marker, or the idle bound).
+    caught_up: bool,
+    /// The current attachment is live: caught up, with its snapshot applied.
+    live: bool,
+    transcript: Transcript,
+    /// Prompts waiting to be sent, oldest first.
+    queued: VecDeque<Queued>,
+    /// Drafts the user cleared with Ctrl+C, oldest first, for the prompt history.
+    cleared: Vec<String>,
+    /// The prompt history walk under way, if any.
+    history: Option<Browse>,
+    /// The waiting request as the ask bar drew it, which the answer keys act on.
+    rendered_ask: Option<RenderedAsk>,
+    /// The uploads a paste or a drop starts, and their strip ([`attachments`]).
+    attachments: Entity<Attachments>,
+    /// The uploaded attachments the next prompt carries, as each chip's name and host path.
+    chips: Vec<(HostText, String)>,
+    /// The paste via file upload waiting for its clipboard read; each waits for the one before it.
+    paste: Option<Task<()>>,
+    /// The selected transcript rows.
+    selection: Option<Selection>,
+    /// The transcript's web addresses and file paths, and the hover, press, display and refusal they drive
+    /// ([`links`]).
+    pub(super) links: TranscriptLinks,
+    sending: Option<Sending>,
+    /// A `UserPrompt` came and its turn has not started yet: the queue stays shut until a turn starts or ends, the
+    /// agent exits, or a snapshot says where things stand (see "Prompts and the queue").
+    turn_pending: bool,
+    /// A prompt of unknown fate to put back in the editor at the next draw, which has the window it needs.
+    restore: Option<String>,
+    /// The dim note under the transcript about the last prompt that did not go as the user may think.
+    unsent: Option<Unsent>,
+    /// The rows as last laid out, for the model's generation then.
+    cache: Option<RowCache>,
+    /// The editor's refusal of the last submission.
+    refusal: Option<SharedString>,
+    /// The permission request this view answered and the supervisor has not resolved yet, by ID.
+    answering: Option<String>,
+    /// Made at the first draw, which has the window a text input needs.
+    composer: Option<Composer>,
+    scroll: ScrollHandle,
+    /// The transcript follows its newest rows (see "Following the newest rows" in the module docs).
+    following: bool,
+    /// How many rows had been appended when the reader last saw the bottom (see [`DirectAgentView::appended`]), for
+    /// the new-lines pill. A snapshot rebases it (see [`DirectAgentView::output`]), so it is only ever compared with
+    /// the appended count of the same model.
+    seen_end: usize,
+    /// What the last draw laid out.
+    drawn: Drawn,
+    /// The transcript's scroll offset as the last frame left it, after GPUI's clamp and scroll to the bottom, recorded
+    /// by a canvas drawn after the transcript: an offset that differs at the next draw is the user's scrolling.
+    drawn_offset: Rc<Cell<Pixels>>,
+    /// A snapshot rebuilt the rows since the last draw, so the last layout says nothing about where a reader's rows
+    /// went.
+    rebuilt: bool,
+    /// The user asked for the newest rows (sent a prompt, pressed the pill): the next draw follows them again, whatever
+    /// scrolling it finds.
+    jump: bool,
+    retired: bool,
+    focus: FocusHandle,
+    /// Forwards focus from the view's handle to the editor.
+    focus_in: Option<Subscription>,
+    inert: bool,
+    spinner: Option<Spinner>,
+    card_scroll: ScrollHandle,
+    frame: Option<HostColor>,
+    /// The session's agent type is an experimental integration (`LaunchHarness::is_experimental`).
+    experimental: bool,
+    /// The session's tunnels, which the terminal set hands its shell tabs, as the agent terminal's are.
+    tunnels: Entity<Tunnels>,
+    /// Ticks the turn header's elapsed time while a turn runs.
+    clock: Option<ticker::Clock>,
+    /// Told the pane's size after each frame, so the set can fit its hidden shell tabs.
+    measured: Option<Measured>,
+    _session: [Subscription; 2],
+    _store: session::ObservingCurrent,
+    _size_steps: Subscription,
+    _tunnels: Subscription,
+    _attachments: [Subscription; 2],
+}
+
+impl DirectAgentView {
+    /// The surface for `target`, made for `session`, at `metrics`, opening its stream through `open` at once. A view
+    /// made for a session that is already retired starts retired and never opens one.
+    pub fn new(
+        session: &Entity<UiSession>,
+        target: DirectAgentTarget,
+        metrics: CellMetrics,
+        open: OpenDirectAgent,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let retired = session.read(cx).is_retired();
+        // A retiring session notifies its observers; one that is dropped outright never does, hence both.
+        let subscriptions = [
+            cx.observe(session, |view, session, cx| {
+                if session.read(cx).is_retired() {
+                    view.retire(cx);
+                }
+            }),
+            cx.observe_release(session, |view, _, cx| view.retire(cx)),
+        ];
+        let tunnels = Tunnels::while_closing(&target.session, cx)
+            .unwrap_or_else(|| cx.new(|cx| Tunnels::new(target.session.clone(), cx)));
+        let tunnel_watch = cx.observe(&tunnels, |_, _, cx| cx.notify());
+        let store = session::observe_current(cx, |view: &mut Self, cx| view.follow_store(cx));
+        let size_steps =
+            cx.observe_global::<text_size::State>(|view, cx| view.follow_text_size(cx));
+        // The session's carried upload lines are the terminal set's to hand out: to the shown shell tab, or to this
+        // surface's attachments when it is what the pane shows (`TerminalSet::take_carried`), so it takes none itself.
+        let transfers = session.read(cx).transfers().cloned();
+        let links = TranscriptLinks::new(
+            target.session.clone(),
+            transfers.clone(),
+            tunnels.clone(),
+            cx,
+        );
+        let attachments =
+            cx.new(|cx| Attachments::new(target.session.clone(), false, transfers, cx));
+        // The text size shortcut steps while this surface is open, a session with no shell tab included.
+        text_size::enroll(cx.weak_entity(), cx);
+        let attachment_watch = [
+            cx.observe(&attachments, |_, _, cx| cx.notify()),
+            cx.subscribe(
+                &attachments,
+                |view: &mut Self, _, uploaded: &Uploaded, cx| view.uploaded(uploaded, cx),
+            ),
+        ];
+        let mut view = DirectAgentView {
+            frame: chrome::frame_color(&target.session, cx),
+            experimental: is_experimental(&target.session, cx),
+            target,
+            hold: None,
+            metrics,
+            text_size: text_size::current(cx),
+            opener: (!retired).then_some(open),
+            handle: None,
+            pump: None,
+            faults: 0,
+            restart: None,
+            forget_faults: None,
+            stream: StreamState::Attaching,
+            recovery: None,
+            recovery_held: false,
+            fault: None,
+            attachment: None,
+            awaiting_snapshot: false,
+            caught_up: false,
+            live: false,
+            transcript: Transcript::default(),
+            queued: VecDeque::new(),
+            cleared: Vec::new(),
+            history: None,
+            rendered_ask: None,
+            attachments,
+            chips: Vec::new(),
+            paste: None,
+            selection: None,
+            links,
+            sending: None,
+            turn_pending: false,
+            restore: None,
+            unsent: None,
+            cache: None,
+            refusal: None,
+            answering: None,
+            composer: None,
+            scroll: ScrollHandle::new(),
+            following: true,
+            seen_end: 0,
+            drawn: Drawn::default(),
+            drawn_offset: Rc::new(Cell::new(px(0.))),
+            rebuilt: false,
+            jump: false,
+            retired,
+            // No tab stop: see "Focus" in the module docs.
+            focus: cx.focus_handle(),
+            focus_in: None,
+            inert: false,
+            spinner: None,
+            card_scroll: ScrollHandle::new(),
+            tunnels,
+            clock: None,
+            measured: None,
+            _session: subscriptions,
+            _store: store,
+            _size_steps: size_steps,
+            _tunnels: tunnel_watch,
+            _attachments: attachment_watch,
+        };
+        view.open(cx);
+        view
+    }
+
+    // ---- What the session view and the set ask ---------------------------------------------------------------------
+
+    /// The surface's focus handle, for the focus coordinator, as an attached terminal's is: the session view makes it
+    /// home and passes it to [`focus::choose_terminal`]. Focus that lands on it goes on to the prompt editor (see
+    /// "Focus" in the module docs). Never focus it any other way.
+    pub fn focus_handle(&self) -> &FocusHandle {
+        &self.focus
+    }
+
+    /// The prompt editor's state, once the first draw made the editor; `None` before, and for nothing else to edit. The
+    /// session shortcuts ask it whether an input method is composing (R-VDCN9), which takes the window mutably, so
+    /// they take the state rather than a borrow of this view.
+    pub(crate) fn composer_state(&self) -> Option<TextInputState> {
+        self.composer
+            .as_ref()
+            .map(|composer| composer.state.clone())
+    }
+
+    /// Hold back this surface's own notices as far as `hold` says, as an attached terminal does
+    /// (`AttachedTerminal::hold_notices`): the session view holds them while its own Delete or Restart explains the
+    /// outage. `hold` is asked while drawing, so whatever it reads must notify when its answer changes.
+    pub fn hold_notices(&mut self, hold: NoticeHold) {
+        self.hold = Some(hold);
+    }
+
+    /// How much of the notices is held back now.
+    fn held(&self, cx: &App) -> Hold {
+        self.hold.as_ref().map_or(Hold::Nothing, |hold| hold(cx))
+    }
+
+    /// Tell `measured` the pane's size after each frame the surface is drawn in, as an attached terminal does
+    /// (`AttachedTerminal::on_measured`), so the set fits its hidden shell tabs to the pane they would be shown in.
+    pub(crate) fn on_measured(&mut self, measured: Measured) {
+        self.measured = Some(measured);
+    }
+
+    /// Draw the surface dimmed and inert, or stop, as an attached terminal does (`AttachedTerminal::set_inert`, the
+    /// unavailable card's veil, R-WHJ9X): it keeps its stream and transcript and goes on drawing what arrives, under
+    /// the scrim, but sends nothing, holds no focus and draws no editor, so focus it held goes home through the focus
+    /// coordinator. Queued prompts wait; they go out once it is usable again and the agent can take one.
+    pub fn set_inert(&mut self, inert: bool, cx: &mut Context<Self>) {
+        if self.inert == inert {
+            return;
+        }
+        self.inert = inert;
+        if inert {
+            // An inert surface takes no paste, as an inert terminal takes none: a read still in flight goes nowhere.
+            self.paste = None;
+        } else {
+            self.flush();
+            if self.is_live() {
+                self.attachments
+                    .update(cx, |attachments, cx| attachments.live(cx));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Whether the surface shows its live attachment's transcript and can send.
+    pub fn is_live(&self) -> bool {
+        self.live && self.fault.is_none() && !self.retired
+    }
+
+    /// What the red band says now, if anything: the shared band's words ([`chrome::status_line`]).
+    pub fn status_line(&self) -> Option<StatusLine> {
+        if self.retired {
+            return None;
+        }
+        chrome::status_line(&self.stream, self.fault.as_ref(), self.attachment.is_some())
+    }
+
+    /// Whether the stream dropped and is coming back by itself, which the reconnect card says: from `Reconnecting`
+    /// until the attachment it comes back on is live.
+    pub fn reconnecting(&self) -> bool {
+        self.recovery.is_some() && self.fault.is_none() && !self.retired
+    }
+
+    /// The user's Reconnect now: skip what is left of the wait, as `AttachedTerminal::reconnect_now` does.
+    pub fn reconnect_now(&mut self, cx: &mut Context<Self>) {
+        if !self.reconnecting() {
+            return;
+        }
+        if self.restart.is_some() {
+            self.restart_stream(cx);
+        } else if let Some(handle) = &self.handle {
+            handle.reconnect_now();
+        }
+    }
+
+    /// The user's Reconnect on the red band, as `AttachedTerminal::reconnect` does: a fresh stream after the stream
+    /// error, or take control after a detach or a refusal that waits for it. The fault count starts over either way.
+    pub fn reconnect(&mut self, cx: &mut Context<Self>) {
+        if self.fault.take().is_some() {
+            self.faults = 0;
+            self.open(cx);
+            cx.notify();
+            return;
+        }
+        let waiting = matches!(
+            self.stream,
+            StreamState::Detached { .. } | StreamState::Refused { .. }
+        );
+        if let (Some(handle), true) = (&self.handle, waiting) {
+            self.faults = 0;
+            self.forget_faults = None;
+            handle.take_control();
+            cx.notify();
+        }
+    }
+
+    /// The session's tunnels, which the terminal set shares with its shell tabs.
+    pub(crate) fn tunnels(&self) -> &Entity<Tunnels> {
+        &self.tunnels
+    }
+
+    /// The surface's uploads and their strip, which the terminal set hands the session's carried upload lines to
+    /// while this surface is what the pane shows (`TerminalSet::take_carried`).
+    pub(crate) fn attachments(&self) -> &Entity<Attachments> {
+        &self.attachments
+    }
+
+    /// The pill for this session's open tunnels, for the session's top row ([`tunnels::pill`]).
+    pub(crate) fn tunnel_pill(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<TunnelPill> {
+        tunnels::pill(&self.tunnels, window, cx)
+    }
+
+    /// The prompts waiting to be sent, for tests.
+    #[cfg(test)]
+    pub(crate) fn queued(&self) -> Vec<String> {
+        self.queued
+            .iter()
+            .map(|queued| queued.text.clone())
+            .collect()
+    }
+
+    /// The attachments' strip lines, for tests: what a refused or failed upload says.
+    #[cfg(test)]
+    pub(crate) fn attachment_lines(&self, cx: &App) -> Vec<SharedString> {
+        self.attachments.read(cx).lines_shown()
+    }
+
+    /// The attachment chips' host paths, for tests.
+    #[cfg(test)]
+    pub(crate) fn chips(&self) -> Vec<String> {
+        self.chips.iter().map(|(_, path)| path.clone()).collect()
+    }
+
+    /// The prompt on its way, for tests.
+    #[cfg(test)]
+    pub(crate) fn sending(&self) -> Option<&str> {
+        self.sending.as_ref().map(|sending| sending.text.as_str())
+    }
+
+    /// The prompt editor's text, for tests; `None` before the first draw.
+    #[cfg(test)]
+    pub(crate) fn draft(&self, cx: &App) -> Option<String> {
+        self.composer
+            .as_ref()
+            .map(|composer| composer.state.text(cx).to_string())
+    }
+
+    /// The prompt editor's focus handle, for tests; `None` before the first draw.
+    #[cfg(test)]
+    pub(crate) fn composer_focus(&self, cx: &App) -> Option<FocusHandle> {
+        self.composer
+            .as_ref()
+            .map(|composer| composer.state.focus_handle(cx))
+    }
+
+    /// The transcript model, for tests.
+    #[cfg(test)]
+    pub(crate) fn transcript(&self) -> &Transcript {
+        &self.transcript
+    }
+
+    /// The transcript's scroll offset, for tests: zero at the top, negative further down.
+    #[cfg(test)]
+    pub(crate) fn scroll_offset(&self) -> Pixels {
+        self.scroll.offset().y
+    }
+
+    /// The transcript's scroll extent, for tests: how far down it can scroll.
+    #[cfg(test)]
+    pub(crate) fn scroll_max(&self) -> Pixels {
+        self.scroll.max_offset().y
+    }
+
+    /// The text size the surface draws at, for tests.
+    #[cfg(test)]
+    pub(crate) fn text_size(&self) -> TextSize {
+        self.text_size
+    }
+
+    /// Deliver `output` as one batch of the current stream, as the stream's pump does, for a test that must land it in
+    /// the same frame as an input event: in the test harness each delivery through the fake stream draws a frame of
+    /// its own before the next event can be dispatched.
+    #[cfg(test)]
+    pub(crate) fn deliver_now(&mut self, output: DirectAgentOutput, cx: &mut Context<Self>) {
+        self.deliver(vec![StreamEvent::Output(output)], cx);
+    }
+
+    // ---- The stream ------------------------------------------------------------------------------------------------
+
+    /// Open the stream through the opener, and deliver its events in bounded turns that yield between them, as an
+    /// attached terminal's loop does (at most [`BATCH`] events a turn). Does nothing once retired.
+    fn open(&mut self, cx: &mut Context<Self>) {
+        let Some(open) = self.opener.as_mut() else {
+            return;
+        };
+        let (handle, mut events) = open(DirectAgentAttach {
+            session: self.target.session.clone(),
+            lease: self.target.lease.clone(),
+        });
+        self.handle = Some(handle);
+        self.pump = Some(cx.spawn(async move |view, cx| {
+            while let Some(first) = events.recv().await {
+                let mut batch = vec![first];
+                while batch.len() < BATCH {
+                    match events.try_recv() {
+                        Some(event) => batch.push(event),
+                        None => break,
+                    }
+                }
+                let more = view
+                    .update(cx, |view, cx| view.deliver(batch, cx))
+                    .unwrap_or(false);
+                if !more {
+                    break;
+                }
+                yield_now().await;
+            }
+        }));
+    }
+
+    /// Apply one turn's events of the current stream, in order, and say whether delivery should go on: not once a
+    /// protocol fault or retirement dropped the handle. As for the terminal, the handle tells this stream's events
+    /// from a later one's, because a fault drops it only from inside this delivery.
+    fn deliver(&mut self, batch: Vec<DirectAgentEvent>, cx: &mut Context<Self>) -> bool {
+        for event in batch {
+            if self.handle.is_none() {
+                break;
+            }
+            match event {
+                StreamEvent::Output(output) => self.output(output, cx),
+                StreamEvent::ReplayComplete => self.replay_ended(true, cx),
+                StreamEvent::ReplayIdle => self.replay_ended(false, cx),
+                StreamEvent::State(state) => self.stream_changed(state, cx),
+            }
+        }
+        self.drop_unsendable();
+        self.settle_sending();
+        self.flush();
+        cx.notify();
+        self.handle.is_some()
+    }
+
+    /// Apply one output message, holding the catch-up to its shape: the snapshot first and only once per attachment.
+    fn output(&mut self, output: DirectAgentOutput, cx: &mut Context<Self>) {
+        // The stream announces every attachment before its output.
+        if self.attachment.is_none() {
+            return;
+        }
+        let snapshot = matches!(output, DirectAgentOutput::Snapshot(_));
+        if snapshot != self.awaiting_snapshot {
+            self.fail(
+                if snapshot {
+                    "a second snapshot in one attachment"
+                } else {
+                    "an event before the attachment's snapshot"
+                },
+                cx,
+            );
+            return;
+        }
+        match &output {
+            // Whichever prompt it is, its turn is about to start: the queue waits for that (see "Prompts and the
+            // queue"). Another viewer's prompt shuts it as well, which costs nothing, since its turn starts next too.
+            DirectAgentOutput::UserPrompt { text, .. } => {
+                if self
+                    .sending
+                    .as_ref()
+                    .is_some_and(|sending| &sending.text == text)
+                {
+                    self.sending = None;
+                }
+                self.turn_pending = true;
+            }
+            DirectAgentOutput::TurnStarted { .. }
+            | DirectAgentOutput::TurnFinished { .. }
+            | DirectAgentOutput::Exited { .. }
+            | DirectAgentOutput::Snapshot(_) => self.turn_pending = false,
+            _ => {}
+        }
+        // A rebuild counts its rows afresh, and a reattach's snapshot can bring back rows a trim dropped, which the
+        // trimmed count already holds; so the rows counted as new before it are carried across it, here rather than at
+        // the next draw, which may be many deliveries away (see "Following the newest rows").
+        let pending = snapshot.then(|| {
+            self.appended(self.transcript.rows().len())
+                .saturating_sub(self.seen_end)
+        });
+        self.transcript.apply(output);
+        if let Some(pending) = pending {
+            self.seen_end = self
+                .appended(self.transcript.rows().len())
+                .saturating_sub(pending);
+        }
+        if snapshot {
+            self.awaiting_snapshot = false;
+            // A rebuild may lay the rows out differently, so a selection by row no longer names what was selected, and
+            // the last layout no longer says where a reader's rows went.
+            self.selection = None;
+            self.rebuilt = true;
+            if self.caught_up {
+                self.went_live(cx);
+            }
+        }
+    }
+
+    /// The attachment went live: settle a prompt sent under an earlier one from the snapshot, the only evidence there
+    /// is, since the catch-up replays nothing after it (see "Prompts and the queue" in the module docs). Delivered, or
+    /// held by the supervisor (drawn among its held prompts), it is done; after the agent exited it is left to
+    /// [`DirectAgentView::drop_unsendable`]; otherwise its fate is unknown and it goes back to the editor.
+    fn settle_stale(&mut self) {
+        let Some(sending) = self.sending.take_if(|sending| sending.stale) else {
+            return;
+        };
+        let delivered = self.transcript.last_prompt() == Some(sending.text.as_str());
+        let held = self
+            .transcript
+            .held()
+            .iter()
+            .any(|held| held.text == sending.text);
+        if delivered || held {
+            return;
+        }
+        if self.transcript.exited() {
+            self.sending = Some(sending);
+            return;
+        }
+        self.restore = Some(sending.text);
+    }
+
+    /// The agent exited, so nothing can reach it: drop the local queue and the prompt on its way, and name the first
+    /// of them in the note, so nothing typed vanishes unremarked (see "Prompts and the queue").
+    ///
+    /// Only once the attachment is live: until then a prompt sent under an earlier attachment is not settled yet, and
+    /// a catch-up whose snapshot and end come in different deliveries would otherwise name a prompt the snapshot shows
+    /// delivered as one the agent's exit left unsent.
+    fn drop_unsendable(&mut self) {
+        if !self.transcript.exited() || !self.live {
+            return;
+        }
+        let first = self
+            .sending
+            .take()
+            .map(|sending| sending.text)
+            .or_else(|| self.queued.front().map(|queued| queued.text.clone()));
+        self.queued.clear();
+        if let Some(text) = first {
+            self.unsent = Some(Unsent::Ended(text));
+        }
+    }
+
+    /// The current attachment's catch-up is over. `marker` says the helm said so; without it the idle bound ended a
+    /// replay that went quiet. Only the marker can fault, and only by coming before the snapshot; a quiet replay
+    /// before its snapshot goes live once the snapshot comes.
+    fn replay_ended(&mut self, marker: bool, cx: &mut Context<Self>) {
+        if self.caught_up || self.attachment.is_none() {
+            return;
+        }
+        if marker && self.awaiting_snapshot {
+            self.fail("the catch-up ended before its snapshot", cx);
+            return;
+        }
+        self.caught_up = true;
+        if !self.awaiting_snapshot {
+            self.went_live(cx);
+        }
+    }
+
+    /// The attachment is live: the reconnect card goes, and a restart's fault count is forgotten once it stays live.
+    fn went_live(&mut self, cx: &mut Context<Self>) {
+        self.live = true;
+        self.settle_stale();
+        self.recovery = None;
+        self.recovery_held = false;
+        // The not-connected refusal asked for exactly this, so it goes.
+        self.attachments
+            .update(cx, |attachments, cx| attachments.live(cx));
+        if self.faults > 0 {
+            let view = cx.weak_entity();
+            self.forget_faults = Some(ticker::after(
+                chrome::FAULTS_FORGOTTEN_AFTER,
+                cx,
+                move |cx| {
+                    let _ = view.update(cx, |view, _| {
+                        view.faults = 0;
+                        view.forget_faults = None;
+                    });
+                },
+            ));
+        }
+    }
+
+    /// The stream moved to `state`. The recovery bookkeeping is the attached terminal's (`stream_changed` there).
+    fn stream_changed(&mut self, state: StreamState, cx: &mut Context<Self>) {
+        self.live = false;
+        self.caught_up = false;
+        if let StreamState::Attached(attachment) = state {
+            self.attachment = Some(attachment);
+            self.awaiting_snapshot = true;
+            // A prompt on its way belongs to the attachment that ended; only the new snapshot can settle it.
+            if let Some(sending) = &mut self.sending {
+                sending.stale = true;
+            }
+            // So does an answer this view gave: the snapshot's pending requests say what is still open.
+            self.answering = None;
+        }
+        match &state {
+            StreamState::Reconnecting(status) => {
+                let reattach_dropped =
+                    self.recovery.is_some() && matches!(self.stream, StreamState::Attached(_));
+                self.recovering(*status, reattach_dropped, cx);
+            }
+            StreamState::Attached(_) => {}
+            StreamState::Attaching if self.recovery.is_some() => {}
+            StreamState::Attaching
+            | StreamState::Detached { .. }
+            | StreamState::Refused { .. }
+            | StreamState::Closed => {
+                self.recovery = None;
+                self.recovery_held = false;
+            }
+        }
+        self.stream = state;
+    }
+
+    /// The surface is coming back by itself, and `status` is where its recovery stands (the terminal's `recovering`).
+    fn recovering(&mut self, status: ReconnectStatus, failed: bool, cx: &mut Context<Self>) {
+        if self.recovery.is_none() {
+            self.card_scroll = ScrollHandle::new();
+            self.recovery_held = self.held(cx) == Hold::ReconnectCard;
+        }
+        if status.attempt > 1 || failed {
+            self.recovery_held = false;
+        }
+        self.recovery = Some(status);
+    }
+
+    /// The catch-up broke its shape (`error` says how, in the app's words, never peer text): close the stream and
+    /// restart it on the next rung, or past the last show the stream error with Reconnect, as the terminal does for a
+    /// message its grid model refused. The transcript stays as it was until the restart's snapshot replaces it.
+    fn fail(&mut self, error: &str, cx: &mut Context<Self>) {
+        let failed = self.recovery.is_some();
+        if let Some(handle) = self.handle.take() {
+            handle.close();
+        }
+        self.live = false;
+        self.caught_up = false;
+        self.forget_faults = None;
+        self.faults = self.faults.saturating_add(1);
+        let restart = chrome::fault_restart(self.faults);
+        tracing::warn!(
+            error,
+            fault = self.faults,
+            restarting = restart.is_some(),
+            "a direct-agent stream broke its catch-up's shape; closing it"
+        );
+        match restart {
+            Some(status) => {
+                self.recovering(status, failed, cx);
+                let view = cx.weak_entity();
+                let wait = status.next_attempt_in.unwrap_or_default();
+                self.restart = Some(ticker::after(wait, cx, move |cx| {
+                    let _ = view.update(cx, |view, cx| view.restart_stream(cx));
+                }));
+            }
+            None => {
+                self.fault = Some(format!("Agent stream error: {error}").into());
+                self.recovery = None;
+                self.recovery_held = false;
+            }
+        }
+        cx.notify();
+    }
+
+    /// A restart's wait is over (or the user skipped it): open the next stream.
+    fn restart_stream(&mut self, cx: &mut Context<Self>) {
+        self.restart = None;
+        if let Some(status) = &mut self.recovery {
+            status.next_attempt_in = None;
+        }
+        self.open(cx);
+        cx.notify();
+    }
+
+    /// The session retired or went away: close the stream and open no other. The transcript stays drawn.
+    fn retire(&mut self, cx: &mut Context<Self>) {
+        if self.retired {
+            return;
+        }
+        self.retired = true;
+        self.opener = None;
+        if let Some(handle) = self.handle.take() {
+            handle.close();
+        }
+        self.pump = None;
+        self.restart = None;
+        self.forget_faults = None;
+        self.live = false;
+        cx.notify();
+    }
+
+    // ---- Prompts ---------------------------------------------------------------------------------------------------
+
+    /// Whether a prompt may go out now: live, usable, the agent idle and still running, nothing else on its way or
+    /// about to start a turn, and nothing held by the supervisor ahead of it.
+    fn can_send(&self) -> bool {
+        self.is_live()
+            && !self.inert
+            && self.attachment.is_some()
+            && self.sending.is_none()
+            && !self.turn_pending
+            && self.transcript.held().is_empty()
+            && self.transcript.turn().is_none()
+            && !self.transcript.exited()
+    }
+
+    /// Send the oldest queued prompt if one may go out now.
+    fn flush(&mut self) {
+        if !self.can_send() {
+            return;
+        }
+        let (Some(handle), Some(attachment)) = (&self.handle, self.attachment) else {
+            return;
+        };
+        let Some(Queued { text, attachments }) = self.queued.pop_front() else {
+            return;
+        };
+        handle.input(
+            attachment,
+            vec![DirectAgentInput::SendPrompt {
+                text: text.clone(),
+                attachments,
+            }],
+        );
+        self.sending = Some(Sending { text, stale: false });
+    }
+
+    /// Drop an answer the supervisor has resolved, so its request no longer reads as being answered.
+    fn settle_sending(&mut self) {
+        let open = self.transcript.ask().map(|ask| ask.request_id.as_str());
+        if self.answering.as_deref() != open {
+            self.answering = None;
+        }
+    }
+
+    /// The editor's Enter: queue its text and attachments and send them if the agent can take them. In an empty editor
+    /// it answers a waiting request with the option Up and Down picked instead (see "Answering by key"); otherwise an
+    /// empty or blank prompt with nothing attached does nothing. One the stream would refuse, or one for an agent that
+    /// ended, stays in the editor with the reason.
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(composer) = &self.composer else {
+            return;
+        };
+        let state = composer.state.clone();
+        let text = state.text(cx).to_string();
+        if text.is_empty() && !state.is_composing(window, cx) && self.ask_keys_ready(cx) {
+            if let Some(pick) = self.rendered_ask.as_ref().map(|ask| ask.pick) {
+                self.answer_rendered(pick, cx);
+            }
+            return;
+        }
+        let attachments: Vec<String> = self.chips.iter().map(|(_, path)| path.clone()).collect();
+        if text.trim().is_empty() && attachments.is_empty() {
+            return;
+        }
+        if self.transcript.exited() {
+            self.refusal = Some(ENDED_TEXT.into());
+            cx.notify();
+            return;
+        }
+        // The chips are refused past the bound as they arrive (`uploaded`); a kept draft from before that rule is the
+        // only way here, and its refusal says what is wrong rather than calling the prompt too long.
+        if attachments.len() > DIRECT_AGENT_MAX_ATTACHMENTS {
+            self.refusal = Some(too_many_files_text().into());
+            cx.notify();
+            return;
+        }
+        let refused = DirectAgentInput::SendPrompt {
+            text: text.clone(),
+            attachments: attachments.clone(),
+        }
+        .encode()
+        .is_err();
+        if refused {
+            self.refusal = Some(TOO_LONG_TEXT.into());
+            cx.notify();
+            return;
+        }
+        state.set_text("", window, cx);
+        self.chips.clear();
+        self.history = None;
+        self.keep_draft(cx);
+        self.refusal = None;
+        self.unsent = None;
+        self.queued.push_back(Queued { text, attachments });
+        self.flush();
+        // Sending is the user looking at the newest rows: follow them again.
+        self.jump = true;
+        cx.notify();
+    }
+
+    /// Escape in an empty editor: drop the last queued prompt, or with none queued cancel the running turn (R-ATSYP).
+    /// Only the local queue is the view's to take back: a prompt the supervisor holds stays held (R-DBDAA).
+    fn escape(&mut self, cx: &mut Context<Self>) {
+        if self.queued.pop_back().is_none() {
+            self.cancel_turn();
+        }
+        cx.notify();
+    }
+
+    /// Ctrl+C with nothing selected: clear a draft, or in an empty editor cancel the running turn.
+    fn interrupt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let draft = self
+            .composer
+            .as_ref()
+            .filter(|composer| !composer.state.text(cx).is_empty())
+            .map(|composer| composer.state.clone());
+        match draft {
+            Some(state) => {
+                self.cleared.push(state.text(cx).to_string());
+                state.set_text("", window, cx);
+                self.history = None;
+                self.keep_draft(cx);
+            }
+            None => self.cancel_turn(),
+        }
+        cx.notify();
+    }
+
+    /// Ask the agent to stop its running turn. Nothing goes out without one, or while the surface cannot send.
+    fn cancel_turn(&mut self) {
+        if self.transcript.turn().is_none() || !self.is_live() || self.inert {
+            return;
+        }
+        if let (Some(handle), Some(attachment)) = (&self.handle, self.attachment) {
+            handle.input(attachment, vec![DirectAgentInput::CancelTurn]);
+        }
+    }
+
+    /// Answer permission request `request_id` with the option the bar showed as `option_id` (R-N40W8: the rendered
+    /// option, never a position). Once per request: the bar shows it answered until the supervisor resolves it.
+    fn answer(&mut self, request_id: String, option_id: String, cx: &mut Context<Self>) {
+        if !self.is_live() || self.inert || self.answering.is_some() {
+            return;
+        }
+        if let (Some(handle), Some(attachment)) = (&self.handle, self.attachment) {
+            handle.input(
+                attachment,
+                vec![DirectAgentInput::RespondPermission {
+                    request_id: request_id.clone(),
+                    option_id,
+                }],
+            );
+            self.answering = Some(request_id);
+        }
+        cx.notify();
+    }
+
+    /// A press on one of the ask bar's option buttons: an answer as a key's is, and under the same guard, so a click
+    /// already on its way as the request appeared lands on nothing rather than approving something unread
+    /// ([`ASK_GUARD`]).
+    fn option_clicked(&mut self, request_id: String, option_id: String, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        let settled = self.rendered_ask.as_ref().is_some_and(|ask| {
+            ask.request_id == request_id && now.saturating_duration_since(ask.shown_at) >= ASK_GUARD
+        });
+        if settled {
+            self.answer(request_id, option_id, cx);
+        }
+    }
+
+    /// Answer the request the ask bar drew with its `index`th option as drawn (see "Answering by key").
+    fn answer_rendered(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some((request_id, option_id)) = self.rendered_ask.as_ref().and_then(|ask| {
+            let (option_id, _) = ask.options.get(index)?;
+            Some((ask.request_id.clone(), option_id.clone()))
+        }) else {
+            return;
+        };
+        self.answer(request_id, option_id, cx);
+    }
+
+    /// Whether a key may answer the waiting request now: the bar drew it, the surface can send, no answer is on its
+    /// way, and [`ASK_GUARD`] has passed since it appeared. Whether the editor is empty is the caller's to ask, since
+    /// Alt with a digit answers past a draft.
+    fn ask_keys_ready(&self, cx: &App) -> bool {
+        let Some(ask) = &self.rendered_ask else {
+            return false;
+        };
+        let open = self.transcript.ask().map(|open| open.request_id.as_str());
+        open == Some(ask.request_id.as_str())
+            && self.is_live()
+            && !self.inert
+            && self.answering.is_none()
+            && cx
+                .background_executor()
+                .now()
+                .saturating_duration_since(ask.shown_at)
+                >= ASK_GUARD
+    }
+
+    /// Which drawn option `keystroke` answers with, if it answers at all: Alt with a digit at any time, the plain
+    /// letters and digits only in an empty editor, and nothing while an input method composes or before the guard.
+    fn ask_key(
+        &self,
+        keystroke: &gpui::Keystroke,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<usize> {
+        if !self.ask_keys_ready(cx) {
+            return None;
+        }
+        let ask = self.rendered_ask.as_ref()?;
+        let composer = self.composer.as_ref()?;
+        if composer.state.is_composing(window, cx) {
+            return None;
+        }
+        let modifiers = keystroke.modifiers;
+        let digit = keystroke
+            .key
+            .parse::<usize>()
+            .ok()
+            .filter(|digit| (1..=9).contains(digit))
+            .map(|digit| digit - 1)
+            .filter(|&index| index < ask.options.len());
+        if modifiers.alt
+            && !(modifiers.control || modifiers.platform || modifiers.shift || modifiers.function)
+        {
+            return digit;
+        }
+        if modifiers.modified() || !composer.state.text(cx).is_empty() {
+            return None;
+        }
+        let first_of = |kinds: &[PermissionOptionKind]| {
+            kinds
+                .iter()
+                .find_map(|wanted| ask.options.iter().position(|(_, kind)| kind == wanted))
+        };
+        match keystroke.key.as_str() {
+            "y" => first_of(&[PermissionOptionKind::AllowOnce]),
+            "a" => first_of(&[PermissionOptionKind::AllowAlways]),
+            "n" => first_of(&[
+                PermissionOptionKind::RejectOnce,
+                PermissionOptionKind::RejectAlways,
+            ]),
+            _ => digit,
+        }
+    }
+
+    /// The surface's own key listener, in the capture phase so a key it takes never types into the editor: the ask's
+    /// answer keys, the transcript's paging keys, and Linux's copy chord for a transcript selection. Kit's text field
+    /// binds none of these keys, so each reaches here; everything else goes on to the editor untouched.
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let keystroke = &event.keystroke;
+        let modifiers = keystroke.modifiers;
+        let only_shift = modifiers.shift
+            && !(modifiers.control || modifiers.alt || modifiers.platform || modifiers.function);
+        if only_shift && matches!(keystroke.key.as_str(), "pageup" | "pagedown") {
+            cx.stop_propagation();
+            self.page(keystroke.key == "pageup", cx);
+            return;
+        }
+        let linux_copy = THIS_PLATFORM == Platform::Linux
+            && modifiers.control
+            && modifiers.shift
+            && !(modifiers.alt || modifiers.platform || modifiers.function)
+            && keystroke.key == "c";
+        if linux_copy && self.selected_rows().is_some() {
+            cx.stop_propagation();
+            self.copy_selection(cx);
+            return;
+        }
+        if let Some(index) = self.ask_key(keystroke, window, cx) {
+            cx.stop_propagation();
+            self.answer_rendered(index, cx);
+        }
+    }
+
+    /// Page the transcript up or down by its visible height, as Shift+PageUp and Shift+PageDown page a terminal's
+    /// scrollback.
+    fn page(&mut self, up: bool, cx: &mut Context<Self>) {
+        let page = self.scroll.bounds().size.height;
+        let max = self.scroll.max_offset().y;
+        let offset = self.scroll.offset();
+        let y = if up {
+            (offset.y + page).min(px(0.))
+        } else {
+            (offset.y - page).max(-max)
+        };
+        self.scroll.set_offset(point(offset.x, y));
+        cx.notify();
+    }
+
+    /// The editor offered Up or Down: pick among a waiting request's options in an empty editor, or walk the prompt
+    /// history from the first or last line. `true` takes the arrow; `false` leaves it to move the caret.
+    fn vertical(
+        &mut self,
+        vertical: Vertical,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(state) = self
+            .composer
+            .as_ref()
+            .map(|composer| composer.state.clone())
+        else {
+            return false;
+        };
+        if state.text(cx).is_empty()
+            && self.history.is_none()
+            && !state.is_composing(window, cx)
+            && self.ask_keys_ready(cx)
+            && let Some(ask) = &mut self.rendered_ask
+        {
+            let last = ask.options.len().saturating_sub(1);
+            ask.pick = match vertical {
+                Vertical::Up => ask.pick.saturating_sub(1),
+                Vertical::Down => (ask.pick + 1).min(last),
+            };
+            cx.notify();
+            return true;
+        }
+        let (line, lines) = state.caret_line(cx);
+        match vertical {
+            Vertical::Up if line == 0 => self.browse(true, &state, window, cx),
+            Vertical::Down if line + 1 == lines && self.history.is_some() => {
+                self.browse(false, &state, window, cx)
+            }
+            Vertical::Up | Vertical::Down => false,
+        }
+    }
+
+    /// The prompt history, oldest first: the transcript's prompts, the drafts the user cleared, then the prompt on its
+    /// way and the queued ones, with a repeat right after itself shown once.
+    fn history_entries(&self) -> Vec<String> {
+        let mut entries: Vec<String> = self.transcript.prompts().map(str::to_owned).collect();
+        entries.extend(self.cleared.iter().cloned());
+        entries.extend(self.sending.iter().map(|sending| sending.text.clone()));
+        entries.extend(self.queued.iter().map(|queued| queued.text.clone()));
+        entries.dedup();
+        entries
+    }
+
+    /// Step the history walk one entry `older` or newer, starting one from the draft. Past the newest entry the draft
+    /// comes back and the walk ends. `false` when there is nothing to walk, so the arrow moves the caret instead.
+    fn browse(
+        &mut self,
+        older: bool,
+        state: &TextInputState,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let entries = self.history_entries();
+        let Some(newest) = entries.len().checked_sub(1) else {
+            return false;
+        };
+        let (index, draft) = match (self.history.take(), older) {
+            (None, false) => return false,
+            (None, true) => (newest, state.text(cx).to_string()),
+            (Some(browse), true) => (browse.index.min(newest).saturating_sub(1), browse.draft),
+            (Some(browse), false) => (browse.index + 1, browse.draft),
+        };
+        match entries.get(index) {
+            Some(entry) => {
+                state.set_text(entry.clone(), window, cx);
+                self.history = Some(Browse { index, draft });
+            }
+            None => state.set_text(draft, window, cx),
+        }
+        cx.notify();
+        true
+    }
+
+    /// The user edited the draft: a history walk ends where it stands, and the draft is kept for the UI session.
+    fn composer_changed(&mut self, cx: &mut Context<Self>) {
+        self.history = None;
+        self.keep_draft(cx);
+        // The ask bar's key hints follow whether the editor is empty.
+        cx.notify();
+    }
+
+    /// Keep the editor's draft and chips for the UI session ([`drafts::keep_prompt`]), so a view made again for the
+    /// session opens on them. Called after every change, the user's and the view's own (`set_text` reports none).
+    fn keep_draft(&self, cx: &mut App) {
+        let text = self
+            .composer
+            .as_ref()
+            .map(|composer| composer.state.text(cx).to_string())
+            .unwrap_or_default();
+        let draft = PromptDraft {
+            text,
+            attachments: self.chips.clone(),
+        };
+        drafts::keep_prompt(&self.target.session, draft, cx);
+    }
+
+    // ---- Attachments -----------------------------------------------------------------------------------------------
+
+    /// An upload finished: its host path becomes a chip the next prompt carries (see "Attachments" in the module
+    /// docs). Shown even while the surface cannot send, since the file is on the host already and the prompt waits.
+    ///
+    /// One prompt carries at most [`DIRECT_AGENT_MAX_ATTACHMENTS`] files, so an upload past that makes no chip and
+    /// says so by the count (R-0GZCQ); the file stays on the host, as a removed chip's does.
+    fn uploaded(&mut self, uploaded: &Uploaded, cx: &mut Context<Self>) {
+        if self.chips.len() >= DIRECT_AGENT_MAX_ATTACHMENTS {
+            self.refusal = Some(too_many_files_text().into());
+            cx.notify();
+            return;
+        }
+        self.chips
+            .push((uploaded.name().clone(), uploaded.path().to_owned()));
+        self.keep_draft(cx);
+        cx.notify();
+    }
+
+    /// Upload what a paste or a drop offered, or refuse it visibly where the surface cannot send (R-ZQQ17), or by the
+    /// count when the next prompt already carries as many files as it may (no upload that could only be refused).
+    fn offer(&mut self, offered: Vec<Offered>, cx: &mut Context<Self>) {
+        if self.chips.len() >= DIRECT_AGENT_MAX_ATTACHMENTS {
+            self.refusal = Some(too_many_files_text().into());
+            cx.notify();
+            return;
+        }
+        let live = self.is_live() && !self.inert;
+        let inert = self.inert;
+        self.attachments.update(cx, |attachments, cx| {
+            if live {
+                attachments.attach(offered, cx);
+            } else {
+                attachments.refuse(inert, cx);
+            }
+        });
+    }
+
+    /// The editor's paste, offered before Kit pastes: files or an image are uploaded and taken (`true`); text is left
+    /// to the editor (`false`), as is an empty clipboard. The attachments' rule decides which
+    /// ([`attachments::classify`]). The field reads the clipboard synchronously, as every text field's paste does.
+    fn composer_paste(&mut self, item: &ClipboardItem, cx: &mut Context<Self>) -> bool {
+        match attachments::classify(item) {
+            Paste::Attach(offered) => {
+                self.offer(offered, cx);
+                true
+            }
+            Paste::Text(_) | Paste::Nothing => false,
+        }
+    }
+
+    /// Paste via file upload (its key or the Mac Edit menu item): files and an image upload as a paste's do, and text
+    /// is uploaded as a file rather than typed (R-E2PP7). The clipboard is read asynchronously, as the terminal's paste
+    /// reads it (R-4YZ96), and each waits for the one before it.
+    fn paste_via_file_upload(&mut self, cx: &mut Context<Self>) {
+        if self.retired || self.inert {
+            return;
+        }
+        let read = cx.read_from_clipboard_payload_async();
+        let earlier = self.paste.take();
+        self.paste = Some(cx.spawn(async move |view, cx| {
+            if let Some(earlier) = earlier {
+                earlier.await;
+            }
+            // A failed read is silent, as every clipboard failure is (R-3FK26).
+            let Ok(Some(item)) = read.await else {
+                return;
+            };
+            let _ = view.update(cx, |view, cx| match attachments::classify(&item) {
+                Paste::Text(text) => view.offer(vec![Offered::Text(text)], cx),
+                Paste::Attach(offered) => view.offer(offered, cx),
+                Paste::Nothing => {}
+            });
+        }));
+    }
+
+    /// Files dropped anywhere on the surface, its reconnect card included, are offered as a paste's are.
+    fn dropped(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
+        let offered: Vec<Offered> = paths.paths().iter().cloned().map(Offered::File).collect();
+        if !offered.is_empty() {
+            self.offer(offered, cx);
+        }
+    }
+
+    /// Take the chip at `index` off the next prompt. The upload stays on the host; only the prompt no longer names it.
+    fn remove_chip(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < self.chips.len() {
+            self.chips.remove(index);
+            self.keep_draft(cx);
+            cx.notify();
+        }
+    }
+
+    // ---- Selection -------------------------------------------------------------------------------------------------
+
+    /// A press on row `index` starts a selection there; it selects only once it travels past [`DRAG_SLOP`].
+    fn select_start(&mut self, index: usize, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        self.selection = Some(Selection {
+            anchor: index,
+            head: index,
+            origin: event.position,
+            dragging: true,
+            moved: false,
+        });
+        cx.notify();
+    }
+
+    /// The pointer moved over row `index` with the button down: extend the drag to it.
+    fn select_over(&mut self, index: usize, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if event.pressed_button != Some(MouseButton::Left) {
+            return;
+        }
+        let Some(selection) = &mut self.selection else {
+            return;
+        };
+        if !selection.dragging {
+            return;
+        }
+        let travel = event.position - selection.origin;
+        let moved = selection.moved
+            || f32::from(travel.x).abs() > DRAG_SLOP
+            || f32::from(travel.y).abs() > DRAG_SLOP;
+        if moved != selection.moved || index != selection.head {
+            if moved {
+                self.links.dropped();
+            }
+            selection.moved = moved;
+            selection.head = index;
+            cx.notify();
+        }
+    }
+
+    /// The button came up: a drag keeps its rows selected and copies them (R-D132T); a click selects nothing.
+    fn select_end(&mut self, cx: &mut Context<Self>) {
+        let Some(selection) = &mut self.selection else {
+            return;
+        };
+        if !std::mem::replace(&mut selection.dragging, false) {
+            return;
+        }
+        if selection.moved {
+            self.copy_selection(cx);
+        } else {
+            self.selection = None;
+        }
+        cx.notify();
+    }
+
+    /// The rows a finished drag selected, if any.
+    fn selected_rows(&self) -> Option<std::ops::RangeInclusive<usize>> {
+        self.selection
+            .filter(|selection| selection.moved)
+            .map(|selection| selection.rows())
+    }
+
+    /// Copy the selected rows as they read on screen (see "Selection and copy" in the module docs) through the tracked
+    /// clipboard write (R-1JGRX).
+    fn copy_selection(&mut self, cx: &mut Context<Self>) {
+        // Rows changed since the last frame drop a selection they invalidate, so the rows are brought up to date before
+        // the selection is read.
+        self.refresh_rows();
+        let Some(selected) = self.selected_rows() else {
+            return;
+        };
+        let Some(cache) = &self.cache else {
+            return;
+        };
+        let text = cache
+            .rows
+            .iter()
+            .zip(&cache.sentences)
+            .enumerate()
+            .filter(|(index, _)| selected.contains(index))
+            .map(|(_, (row, (sentence, _)))| {
+                let mut line = sentence.shown_text();
+                if let Some(stat) = &row.stat {
+                    line.push_str("  ");
+                    line.push_str(stat);
+                }
+                line
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        write_clipboard(ClipboardItem::new_string(text), cx);
+    }
+
+    /// Lay the transcript's rows out again if the model changed since they were (see "The row cache" in the module
+    /// docs). A selection survives only while every row up to its last is what it was: rows above it that changed (a
+    /// fold, a dropped oldest item) would leave it naming other rows than the ones the user selected.
+    ///
+    /// A row equal to the row at the same index before keeps its sentence and link targets. Both are made for that
+    /// index (the element id, the links' row), so reuse is by index, never by content alone; a trim shifts every index
+    /// and rebuilds all, which the model's slack keeps rare.
+    fn refresh_rows(&mut self) {
+        let generation = self.transcript.generation();
+        if self
+            .cache
+            .as_ref()
+            .is_some_and(|cache| cache.generation == generation)
+        {
+            return;
+        }
+        let rows = self.transcript.rows();
+        if let (Some(selection), Some(old)) = (self.selection, &self.cache) {
+            let last = *selection.rows().end();
+            if rows.get(..=last).is_none() || old.rows.get(..=last) != rows.get(..=last) {
+                self.selection = None;
+            }
+        }
+        let (old_rows, old_sentences) =
+            self.cache.take().map_or((Vec::new(), Vec::new()), |cache| {
+                (cache.rows, cache.sentences)
+            });
+        let mut old_sentences = old_sentences.into_iter().map(Some).collect::<Vec<_>>();
+        let sentences = rows
+            .iter()
+            .enumerate()
+            .map(|(index, row)| {
+                let kept = (old_rows.get(index) == Some(row))
+                    .then(|| old_sentences.get_mut(index).and_then(Option::take))
+                    .flatten();
+                kept.unwrap_or_else(|| sentence(ElementId::named_usize(ROW_ID, index), index, row))
+            })
+            .collect();
+        self.cache = Some(RowCache {
+            generation,
+            rows,
+            sentences,
+        });
+    }
+
+    // ---- Focus and the pushed state --------------------------------------------------------------------------------
+
+    /// Focus landed on the view's own handle: hand it on to the editor, through the coordinator, which leaves it
+    /// where it is while a dialog holds focus.
+    fn forward_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.inert || self.transcript.exited() {
+            return;
+        }
+        if let Some(composer) = &self.composer {
+            let handle = composer.state.focus_handle(cx);
+            focus::focus_control(&handle, &focus::Mark::take(cx), window, cx);
+        }
+    }
+
+    /// What the surface takes from the pushed state: the frame's color, whether the agent is experimental, the text
+    /// size, and the tunnel reads that are due (as the terminal's `follow_store`).
+    fn follow_store(&mut self, cx: &mut Context<Self>) {
+        let remote = tunnels::session_is_remote(&self.target.session, cx);
+        if self.tunnels.read(cx).stale(remote, cx) {
+            let tunnels = self.tunnels.clone();
+            cx.defer(move |cx| {
+                tunnels.update(cx, |tunnels, cx| {
+                    if tunnels.stale(remote, cx) {
+                        tunnels.refresh(cx);
+                    }
+                })
+            });
+        }
+        self.follow_text_size(cx);
+        let frame = chrome::frame_color(&self.target.session, cx);
+        let experimental = is_experimental(&self.target.session, cx);
+        if frame != self.frame || experimental != self.experimental {
+            self.frame = frame;
+            self.experimental = experimental;
+            cx.notify();
+        }
+    }
+
+    /// Draw at the current text size when it changed, as every open terminal does, so the two surfaces step together.
+    fn follow_text_size(&mut self, cx: &mut Context<Self>) {
+        let size = text_size::current(cx);
+        if size == self.text_size {
+            return;
+        }
+        let Some(metrics) = CellMetrics::measure(size, cx) else {
+            tracing::warn!(
+                points = size.points(),
+                "could not measure the terminal font at its new size"
+            );
+            return;
+        };
+        self.text_size = size;
+        self.metrics = metrics;
+        cx.notify();
+    }
+}
+
+/// Whether session `session`'s agent type is an experimental integration, from the pushed row; false for a row not
+/// listed yet. The one source is `LaunchHarness::is_experimental` (R-X7A0R), never a harness's name, and this is the
+/// GUI's one lookup of it by session: the surface's first-line notice and the main tab's `exp` chip
+/// (`terminal::set`) both ask here, so the two cannot disagree about a session.
+pub(crate) fn is_experimental(session: &str, cx: &App) -> bool {
+    session::current_store(cx).is_some_and(|store| {
+        store
+            .read(cx)
+            .collections()
+            .get::<SessionRow>(session)
+            .and_then(|row| row.info.launch.agent_type())
+            .is_some_and(LaunchHarness::is_experimental)
+    })
+}
+
+/// The elapsed time of a turn that started at `started_at_ms` (Unix milliseconds) as of `now`: `m:ss`, or `h:mm:ss`
+/// past an hour. A start in the future (a clock that disagrees with the host's) reads as no time at all.
+pub(crate) fn elapsed(started_at_ms: u64, now: SystemTime) -> String {
+    let now_ms = now.duration_since(UNIX_EPOCH).map_or(0, |since| {
+        u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+    });
+    let seconds = now_ms.saturating_sub(started_at_ms) / 1000;
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    }
+}
+
+/// A row tone's color in the terminal's palette: the ANSI semantic slots the design names.
+fn tone_color(tone: Tone) -> Hsla {
+    let palette = &theme::TERMINAL;
+    theme::color(match tone {
+        Tone::Plain => palette.foreground,
+        Tone::Dim => palette.ansi[8],
+        Tone::Prompt => palette.ansi[14],
+        Tone::Tool => palette.ansi[12],
+        Tone::Added => palette.ansi[2],
+        Tone::Removed => palette.ansi[1],
+        Tone::Warning => palette.ansi[3],
+        Tone::Error => palette.ansi[9],
+        Tone::Heading => palette.ansi[13],
+    })
+}
+
+/// The color a markdown code span is drawn in: the palette's bright yellow, apart from both the prose and the tones.
+const CODE_SPAN: theme::Token = theme::TERMINAL.ansi[11];
+
+/// A row's sentence, `id` its element id, with its links as transcript row `index`'s: the app's prefix and suffix
+/// around the row's host text, a markdown row's spans each with its emphasis (a heading's text all strong), and every
+/// host value escaped by the host-text element. What the row draws and what a copy of it holds
+/// ([`HostSentence::shown_text`]) are both the sentence.
+///
+/// Every host part offers its printed web addresses and paths as links ([`links::linked`]), in the order the returned
+/// targets list them; the app's own words never do.
+fn sentence(id: ElementId, index: usize, row: &Row) -> (HostSentence, Vec<LinkTarget>) {
+    let mut found = Vec::new();
+    let mut sentence = HostSentence::new(id);
+    if !row.prefix.is_empty() {
+        sentence = sentence.text(row.prefix);
+    }
+    let mut host = |sentence: HostSentence, text: &str, emphasis: Option<Emphasis>| {
+        links::linked(
+            sentence,
+            &HostText::from_host(text),
+            |sentence, value| match emphasis {
+                Some(emphasis) => sentence.emphasized(value, emphasis),
+                None => sentence.host(value),
+            },
+            index,
+            &mut found,
+        )
+    };
+    sentence = match &row.text {
+        RowText::App(words) => sentence.text(words.clone()),
+        RowText::Host(text) => host(sentence, text, None),
+        RowText::Markdown(spans) => spans.iter().fold(sentence, |sentence, span| match span {
+            Span::Plain(text) if row.block == Block::Heading => {
+                host(sentence, text, Some(Emphasis::Strong))
+            }
+            Span::Plain(text) => host(sentence, text, None),
+            Span::Strong(text) => host(sentence, text, Some(Emphasis::Strong)),
+            Span::Code(text) => host(sentence, text, Some(Emphasis::Tinted(CODE_SPAN))),
+        }),
+    };
+    if let Some((words, suffix)) = &row.suffix {
+        sentence = sentence.text(*words);
+        if let Some(suffix) = suffix {
+            sentence = host(sentence, suffix, None);
+        }
+    }
+    (sentence, found)
+}
+
+/// The Alt-digit chord's spelling in the ask bar's hints, in the platform's own terms: `digit` is a digit or a range
+/// of them (`1–3`).
+fn alt_digit(digit: impl std::fmt::Display) -> String {
+    match THIS_PLATFORM {
+        Platform::Mac => format!("⌥{digit}"),
+        Platform::Linux => format!("Alt+{digit}"),
+    }
+}
+
+/// The ask bar's line of the keys that answer `options` now (see "Answering by key"): only the letters whose kind of
+/// option the request offers, and the digits it has options for (`1` or `1–N`, at most 9), so no hint names a key
+/// that does nothing. With a draft typed, only Alt with a digit answers.
+fn ask_hint(options: &[(String, PermissionOptionKind)], typed: bool) -> String {
+    let count = options.len().min(9);
+    let digits = match count {
+        0 => None,
+        1 => Some("1".to_owned()),
+        n => Some(format!("1–{n}")),
+    };
+    if typed {
+        return digits.map_or_else(String::new, |digits| {
+            format!("{} answers while you type", alt_digit(digits))
+        });
+    }
+    let offers =
+        |kinds: &[PermissionOptionKind]| options.iter().any(|(_, kind)| kinds.contains(kind));
+    let mut parts = Vec::new();
+    if offers(&[PermissionOptionKind::AllowOnce]) {
+        parts.push("y allow".to_owned());
+    }
+    if offers(&[PermissionOptionKind::AllowAlways]) {
+        parts.push("a always".to_owned());
+    }
+    if offers(&[
+        PermissionOptionKind::RejectOnce,
+        PermissionOptionKind::RejectAlways,
+    ]) {
+        parts.push("n reject".to_owned());
+    }
+    if let Some(digits) = digits {
+        parts.push(format!("{digits}, or ↑↓ then Enter"));
+    }
+    parts.join(" · ")
+}
+
+// ---- Drawing -------------------------------------------------------------------------------------------------------
+
+impl DirectAgentView {
+    /// The 2-cell gutter's width, in the current face.
+    fn gutter(&self) -> gpui::Pixels {
+        self.metrics.char_width() * 2.
+    }
+
+    /// One transcript row: the gutter mark, the row's sentence ([`sentence`]), and its stat right-aligned and dim, on
+    /// the selection's tint when selected and a faint well inside a code block, with the row's links as drawn. A press
+    /// starts a row selection; a drawer's head folds or opens its drawer on a click, but not at the end of a drag and
+    /// not on a link, which the click belongs to. The pointer over a link follows it ([`links`]).
+    ///
+    /// `sentence` and `targets` are the row's from the cache ([`DirectAgentView::refresh_rows`]). A drawer's head has
+    /// hover help saying what a click does (R-4J7VJ).
+    fn row(
+        &self,
+        index: usize,
+        row: &Row,
+        (sentence, targets): &(HostSentence, Vec<LinkTarget>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, RowLinks) {
+        let probe = TextProbe::default();
+        let sentence = sentence
+            .clone()
+            .probe(probe.clone())
+            .underline_link(self.links.underlined(index, cx));
+        let line = self.line(
+            row.mark.glyph(),
+            row.indented,
+            tone_color(row.tone),
+            sentence,
+            row.stat.clone(),
+        );
+        let selected = self
+            .selected_rows()
+            .is_some_and(|selected| selected.contains(&index));
+        let line = div()
+            .id(ElementId::named_usize(SELECTION_ID, index))
+            .debug_selector(move || format!("{SELECTION_ID}-{index}"))
+            .when(row.block == Block::Code, |line| {
+                line.bg(tone_color(Tone::Dim).opacity(0.15))
+            })
+            .when(selected, |line| {
+                line.bg(theme::color(theme::TERMINAL.ansi[4]).opacity(0.35))
+            })
+            .when(self.links.points_at(index, cx), |line| {
+                line.cursor_pointer()
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |view, event: &MouseDownEvent, _, cx| {
+                    view.select_start(index, event, cx);
+                    view.links.pressed(index, event.position, cx);
+                }),
+            )
+            .on_mouse_move(cx.listener(move |view, event: &MouseMoveEvent, _, cx| {
+                view.select_over(index, event, cx);
+                view.links.moved_over_row(index, event.position, cx);
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(move |view, event: &MouseUpEvent, window, cx| {
+                    view.links
+                        .released(index, event.position, event.modifiers, window, cx)
+                }),
+            )
+            .child(line);
+        let element = match row.drawer.clone() {
+            Some(key) => {
+                let id: SharedString = format!("{DRAWER_ID}-{index}").into();
+                // Through the shared click filter like every control (R-CEG08), although the head never takes
+                // focus today, so a key's synthetic click cannot reach it.
+                let head = activate_on_click(
+                    div()
+                        .id(ElementId::Name(id.clone()))
+                        .debug_selector({
+                            let id = id.clone();
+                            move || id.to_string()
+                        })
+                        .cursor_pointer(),
+                    Some(Rc::new(cx.listener(
+                        move |view, event: &gpui::ClickEvent, _, cx| {
+                            // The end of a drag over a drawer's head is a selection, not a fold, and a click on a
+                            // link in the head is the link's.
+                            if view.selected_rows().is_some()
+                                || view.links.on_link(index, event.position())
+                            {
+                                return;
+                            }
+                            // No selection to drop: the guard above returned while there was one. A selection made
+                            // later is checked against the changed rows by `refresh_rows`.
+                            view.transcript.toggle(&key);
+                            cx.notify();
+                        },
+                    ))),
+                )
+                .child(line);
+                with_hover_help(
+                    head,
+                    &id,
+                    &HoverHelp::tooltip(DRAWER_HELP),
+                    true,
+                    None,
+                    window,
+                    cx,
+                )
+                .into_any_element()
+            }
+            None => line.into_any_element(),
+        };
+        (
+            element,
+            RowLinks {
+                probe,
+                targets: targets.clone(),
+            },
+        )
+    }
+
+    /// The flat row every line of the surface is: the gutter's glyph, an indent for a drawer's body, the sentence, and
+    /// the stat.
+    fn line(
+        &self,
+        glyph: &'static str,
+        indented: bool,
+        color: Hsla,
+        sentence: HostSentence,
+        stat: Option<String>,
+    ) -> gpui::Div {
+        let gutter = self.gutter();
+        let dim = tone_color(Tone::Dim);
+        div()
+            .flex()
+            .flex_row()
+            .w_full()
+            .text_color(color)
+            .child(div().flex_none().w(gutter).child(glyph))
+            .when(indented, |line| line.child(div().flex_none().w(gutter)))
+            .child(div().flex_1().min_w_0().child(sentence))
+            .children(stat.map(|stat| div().flex_none().pl(gutter).text_color(dim).child(stat)))
+    }
+
+    /// The pinned turn header: the running turn and its elapsed time, or where the session stands between turns,
+    /// with the plan's progress (R-P2FZ3). The app's own words only.
+    fn turn_header(&self, cx: &App) -> AnyElement {
+        let mut words = if self.transcript.exited() {
+            "ended".to_owned()
+        } else {
+            match self.transcript.turn() {
+                Some(turn) => {
+                    let doing = if self.transcript.ask().is_some() {
+                        "waiting for your answer"
+                    } else {
+                        "working"
+                    };
+                    format!(
+                        "turn {} · {doing} {}",
+                        turn.turn,
+                        elapsed(turn.started_at_ms, ticker::wall_now(cx))
+                    )
+                }
+                None => match self.transcript.last_turn() {
+                    Some(last) => format!("turn {last} done"),
+                    None => "ready".to_owned(),
+                },
+            }
+        };
+        if let Some((done, total)) = self.transcript.plan_progress() {
+            words.push_str(&format!(" · plan {done}/{total}"));
+        }
+        div()
+            .id(TURN_HEADER_ID)
+            .debug_selector(|| TURN_HEADER_ID.into())
+            .flex_none()
+            .px(px(PANE_PADDING))
+            .text_color(tone_color(Tone::Dim))
+            .child(words)
+            .into_any_element()
+    }
+
+    /// The ask bar for the oldest waiting permission request, pinned above the editor (R-N40W8): the request's title
+    /// in full, a line per line, the whole of the tool call it is about (uncapped, scrolling past
+    /// [`ASK_DETAIL_LINES`]), one button per option carrying the option ID the bar showed, and the keys that answer
+    /// (see "Answering by key"). Records the request as drawn, which the keys act on.
+    fn ask_bar(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let Some(ask) = self.transcript.ask().cloned() else {
+            self.rendered_ask = None;
+            return None;
+        };
+        if self
+            .rendered_ask
+            .as_ref()
+            .is_none_or(|rendered| rendered.request_id != ask.request_id)
+        {
+            self.rendered_ask = Some(RenderedAsk {
+                request_id: ask.request_id.clone(),
+                options: ask
+                    .options
+                    .iter()
+                    .map(|option| (option.id.clone(), option.kind))
+                    .collect(),
+                shown_at: cx.background_executor().now(),
+                pick: 0,
+            });
+        }
+        let pick = self
+            .rendered_ask
+            .as_ref()
+            .map_or(0, |rendered| rendered.pick);
+        let typed = self
+            .composer
+            .as_ref()
+            .is_some_and(|composer| !composer.state.text(cx).is_empty());
+        let answering = self.answering.as_deref() == Some(ask.request_id.as_str());
+        let usable = self.is_live() && !self.inert && !answering;
+        let warning = tone_color(Tone::Warning);
+        let title = layout_lines(&ask.title)
+            .into_iter()
+            .enumerate()
+            .map(|(index, line)| {
+                let sentence = HostSentence::new(ElementId::named_usize(ASK_TITLE_ID, index))
+                    .host(&HostText::from_host(line));
+                self.line(
+                    if index == 0 { "?" } else { " " },
+                    false,
+                    warning,
+                    sentence,
+                    None,
+                )
+                .into_any_element()
+            });
+        let details: Vec<AnyElement> = ask
+            .tool_call
+            .as_deref()
+            .and_then(|id| self.transcript.tool_call(id))
+            .map(detail_rows)
+            .unwrap_or_default()
+            .into_iter()
+            .enumerate()
+            .map(|(index, row)| {
+                self.line(
+                    row.mark.glyph(),
+                    row.indented,
+                    tone_color(row.tone),
+                    // The ask bar's copy of the tool call's details is not the transcript: its rows are drawn without
+                    // links, which only the transcript's rows follow.
+                    sentence(ElementId::named_usize(ASK_DETAILS_ID, index), index, &row).0,
+                    None,
+                )
+                .into_any_element()
+            })
+            .collect();
+        let details = (!details.is_empty()).then(|| {
+            div()
+                .id(ASK_DETAILS_ID)
+                .debug_selector(|| ASK_DETAILS_ID.into())
+                .max_h(self.metrics.line_height() * ASK_DETAIL_LINES)
+                .overflow_y_scroll()
+                .children(details)
+        });
+        let options = ask.options.iter().enumerate().map(|(index, option)| {
+            // The key that answers with this option now: its digit in an empty editor, Alt with it past a draft.
+            let key = if typed {
+                alt_digit(index + 1)
+            } else {
+                (index + 1).to_string()
+            };
+            let sentence =
+                HostSentence::new(ElementId::named_usize("direct-agent-ask-label", index))
+                    .host(&HostText::from_host(option.label.as_str()));
+            let (request_id, option_id) = (ask.request_id.clone(), option.id.clone());
+            let view = cx.weak_entity();
+            Button::new(
+                format!("{ASK_OPTION_ID}-{index}"),
+                sentence.accessible_name(),
+                HoverHelp::tooltip("Answer the agent with this choice"),
+                Role::Button,
+            )
+            // The key hint is drawn beside the label, outside the button's name: the name stays the agent's option.
+            .content(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(6.))
+                    .child(div().text_color(tone_color(Tone::Dim)).child(key))
+                    .child(sentence.named_by_parent()),
+            )
+            .tier(if index == pick && !typed {
+                Tier::Primary
+            } else {
+                Tier::Neutral
+            })
+            .compact()
+            .disabled(!usable)
+            .busy(answering)
+            .on_click(move |_, _, cx| {
+                let (request_id, option_id) = (request_id.clone(), option_id.clone());
+                let _ = view.update(cx, |view, cx| {
+                    view.option_clicked(request_id, option_id, cx)
+                });
+            })
+            .into_any_element()
+        });
+        let hint = self
+            .rendered_ask
+            .as_ref()
+            .map(|rendered| ask_hint(&rendered.options, typed))
+            .unwrap_or_default();
+        Some(
+            div()
+                .id(ASK_BAR_ID)
+                .debug_selector(|| ASK_BAR_ID.into())
+                .flex_none()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .px(px(PANE_PADDING))
+                .py(px(4.))
+                .border_t_1()
+                .border_color(tone_color(Tone::Dim))
+                .children(title)
+                .children(details)
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .gap(px(6.))
+                        .pl(self.gutter())
+                        .children(options),
+                )
+                .child(
+                    div()
+                        .id(ASK_KEYS_ID)
+                        .debug_selector(|| ASK_KEYS_ID.into())
+                        .pl(self.gutter())
+                        .text_color(tone_color(Tone::Dim))
+                        .child(hint),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// The prompt editor, made at the first draw, or `None` where none is drawn: once the agent ended, or while inert.
+    fn composer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.composer.is_none() {
+            let state = TextInputState::new_composer(1, window, cx);
+            let events = state.subscribe(window, cx, |view: &mut Self, event, window, cx| {
+                match event {
+                    // A held Enter repeats; only a fresh press sends.
+                    TextInputEvent::Submitted { held: false } => view.submit(window, cx),
+                    TextInputEvent::Changed => view.composer_changed(cx),
+                    _ => {}
+                }
+            });
+            // A view made again for the session opens on the draft the last one kept.
+            if let Some(draft) = drafts::prompt(&self.target.session, cx) {
+                state.set_text(draft.text, window, cx);
+                self.chips = draft.attachments;
+            }
+            self.composer = Some(Composer {
+                state,
+                _events: events,
+            });
+            // Focus that reached the view before its editor existed goes on now.
+            if self.focus.is_focused(window) {
+                cx.defer_in(window, Self::forward_focus);
+            }
+        }
+        let state = self.composer.as_ref()?.state.clone();
+        if let Some(text) = self.restore.take() {
+            if state.text(cx).is_empty() {
+                state.set_text(text, window, cx);
+                // `set_text` reports no change, and the put-back prompt is the draft now: keep it as one.
+                self.keep_draft(cx);
+                self.unsent = Some(Unsent::Restored);
+            } else {
+                self.unsent = Some(Unsent::Named(text));
+            }
+        }
+        let composer = self.composer.as_ref()?;
+        if self.inert || self.transcript.exited() {
+            return None;
+        }
+        let (escape, interrupt, vertical, paste) = (
+            cx.weak_entity(),
+            cx.weak_entity(),
+            cx.weak_entity(),
+            cx.weak_entity(),
+        );
+        let input = TextInput::new(
+            COMPOSER_ID,
+            &composer.state,
+            "Prompt",
+            HoverHelp::tooltip(
+                "Type a prompt for the agent: Enter sends it, Shift+Enter starts a new line",
+            ),
+        )
+        .monospace()
+        .line_text_size(self.metrics.font_size())
+        .on_escape_when_empty(move |_, cx| {
+            let _ = escape.update(cx, |view, cx| view.escape(cx));
+        })
+        .on_interrupt(move |window, cx| {
+            let _ = interrupt.update(cx, |view, cx| view.interrupt(window, cx));
+        })
+        .on_vertical_if(move |direction, window, cx| {
+            vertical
+                .update(cx, |view, cx| view.vertical(direction, window, cx))
+                .unwrap_or(false)
+        })
+        .on_paste(move |item, _, cx| {
+            paste
+                .update(cx, |view, cx| view.composer_paste(item, cx))
+                .unwrap_or(false)
+        });
+        let chips = self.chips.iter().enumerate().map(|(index, (name, _))| {
+            let label = HostSentence::new(ElementId::named_usize("direct-agent-chip-label", index))
+                .host(name)
+                .text(" ×");
+            let view = cx.weak_entity();
+            Button::new(
+                format!("{CHIP_ID}-{index}"),
+                HostSentence::new(ElementId::named_usize("direct-agent-chip-name", index))
+                    .text("Remove attachment ")
+                    .host(name)
+                    .accessible_name(),
+                HoverHelp::tooltip("Attached to the next prompt; press to remove it"),
+                Role::Button,
+            )
+            .content(label.named_by_parent())
+            .tier(Tier::Neutral)
+            .compact()
+            .on_click(move |_, _, cx| {
+                let _ = view.update(cx, |view, cx| view.remove_chip(index, cx));
+            })
+            .into_any_element()
+        });
+        let chips: Vec<AnyElement> = chips.collect();
+        Some(
+            div()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .px(px(PANE_PADDING))
+                .when(!chips.is_empty(), |editor| {
+                    editor.child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .gap(px(6.))
+                            .pl(self.gutter())
+                            .py(px(2.))
+                            .children(chips),
+                    )
+                })
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .text_color(tone_color(Tone::Prompt))
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(self.gutter())
+                                .child(Mark::Prompt.glyph()),
+                        )
+                        .child(div().flex_1().min_w_0().child(input)),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// The status line: the agent's mode and the queue on the left, `· exp` on the right for an experimental
+    /// integration (R-X7A0R).
+    fn status_line_element(&self) -> AnyElement {
+        let mut sentence = HostSentence::new(STATUS_ID);
+        let mut said = false;
+        if let Some(mode) = self.current_mode() {
+            sentence = sentence.text("mode ").host(&mode);
+            said = true;
+        }
+        if !self.queued.is_empty() {
+            let queued = format!("{} queued", self.queued.len());
+            sentence = sentence.text(if said {
+                format!(" · {queued}")
+            } else {
+                queued
+            });
+            said = true;
+        }
+        if !said {
+            // Escape cancels only a running turn, so the hint offers it only then.
+            sentence = sentence.text(if self.transcript.turn().is_some() {
+                "Enter sends · Shift+Enter new line · Esc cancels the turn"
+            } else {
+                "Enter sends · Shift+Enter new line"
+            });
+        }
+        div()
+            .flex_none()
+            .flex()
+            .flex_row()
+            .px(px(PANE_PADDING))
+            .text_color(tone_color(Tone::Dim))
+            .child(div().flex_1().min_w_0().child(sentence))
+            .when(self.experimental, |line| {
+                line.child(
+                    div()
+                        .id(EXP_ID)
+                        .debug_selector(|| EXP_ID.into())
+                        .flex_none()
+                        .child("· exp"),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// The current mode's name, as the agent advertised it.
+    fn current_mode(&self) -> Option<HostText> {
+        let meta = self.transcript.meta();
+        let current = meta.current_mode.as_deref()?;
+        meta.modes
+            .iter()
+            .find(|mode| mode.id == current)
+            .map(|mode| HostText::from_host(mode.name.as_str()))
+    }
+
+    /// The rows after the transcript's own: the prompts the supervisor holds, the prompt in flight, the local queue,
+    /// and the note about a prompt that did not go as the user may think.
+    fn local_rows(&self) -> Vec<AnyElement> {
+        let dim = tone_color(Tone::Dim);
+        let mut rows = Vec::new();
+        for (index, held) in self.transcript.held().iter().enumerate() {
+            rows.push(
+                self.line(
+                    "◌",
+                    false,
+                    dim,
+                    HostSentence::new(ElementId::named_usize(HELD_ID, index))
+                        .host(&HostText::from_host(first_line(&held.text)))
+                        .text(HELD_SUFFIX),
+                    None,
+                )
+                .into_any_element(),
+            );
+        }
+        if let Some(sending) = &self.sending {
+            rows.push(
+                self.line(
+                    Mark::Prompt.glyph(),
+                    false,
+                    dim,
+                    HostSentence::new(SENDING_ID)
+                        .host(&HostText::from_host(first_line(&sending.text)))
+                        .text("  sending…"),
+                    None,
+                )
+                .into_any_element(),
+            );
+        }
+        for (index, Queued { text, .. }) in self.queued.iter().enumerate() {
+            rows.push(
+                self.line(
+                    "◌",
+                    false,
+                    dim,
+                    HostSentence::new(ElementId::named_usize(QUEUED_ID, index))
+                        .host(&HostText::from_host(first_line(text)))
+                        .text("  queued"),
+                    None,
+                )
+                .into_any_element(),
+            );
+        }
+        let note = match &self.unsent {
+            Some(Unsent::Restored) => Some(HostSentence::new(NOTE_ID).text(UNSENT_TEXT)),
+            Some(Unsent::Named(text)) => Some(
+                HostSentence::new(NOTE_ID)
+                    .text(UNSENT_NAMED_TEXT)
+                    .host(&HostText::from_host(first_line(text))),
+            ),
+            Some(Unsent::Ended(text)) => Some(
+                HostSentence::new(NOTE_ID)
+                    .text(ENDED_UNSENT_TEXT)
+                    .host(&HostText::from_host(first_line(text))),
+            ),
+            None => self
+                .refusal
+                .clone()
+                .map(|refusal| HostSentence::new(NOTE_ID).text(refusal)),
+        };
+        if let Some(note) = note {
+            rows.push(
+                self.line(
+                    Mark::Notice.glyph(),
+                    false,
+                    tone_color(Tone::Warning),
+                    note,
+                    None,
+                )
+                .into_any_element(),
+            );
+        }
+        rows
+    }
+
+    /// Decide whether the transcript follows its newest rows this frame, keep a scrolled-up reader's place across a
+    /// trim, and count for the pill the rows appended since the reader last saw the bottom (see "Following the newest
+    /// rows" in the module docs). `rows` is how many model rows this frame draws. Runs before the frame lays the rows
+    /// out, so the scroll offset and the item bounds it reads are the last frame's.
+    ///
+    /// While following it scrolls to the bottom on every frame, not only when rows were added: a reply streaming into
+    /// its last row grows that row by wrapping, which adds no row, and would otherwise slide below the view.
+    fn follow_tail(&mut self, rows: usize) -> usize {
+        // Compared as plain numbers: GPUI orders `Pixels` totally, which puts -0 below +0, and its clamp leaves -0 at
+        // the top of a transcript that cannot scroll, so a +0 there would read as a scroll up of nothing.
+        //
+        // GPUI's wheel handler moves the offset unclamped and clamps it only at the next layout, so an upward wheel
+        // over a transcript shorter than the pane leaves a positive offset here though nothing moved. Clamped, it is
+        // the top, where the last frame left it.
+        let offset = f32::from(self.scroll.offset().y).min(0.);
+        let last = f32::from(self.drawn_offset.get());
+        let bottom = -f32::from(self.scroll.max_offset().y);
+        // The offset is negative and grows toward zero as the user scrolls up.
+        if offset > last {
+            self.following = false;
+        } else if offset < last && offset - bottom <= FOLLOW_SLACK {
+            self.following = true;
+        } else if offset <= bottom {
+            // Exactly at the bottom, with no slack: a fold or a resize clamped the reader there, or End or a scroll
+            // down found them already there. They see the newest row, so the next one must not slide in below them.
+            self.following = true;
+        }
+        if std::mem::take(&mut self.jump) {
+            self.following = true;
+        }
+        let trimmed = self.transcript.trimmed_rows();
+        let marker = self.transcript.earlier_omitted();
+        let rebuilt = std::mem::take(&mut self.rebuilt);
+        if !rebuilt && !self.following {
+            self.keep_place(trimmed, marker);
+        }
+        self.drawn = Drawn {
+            trimmed,
+            marker,
+            lead: usize::from(self.experimental),
+            rows,
+        };
+        let appended = self.appended(rows);
+        if self.following {
+            self.scroll.scroll_to_bottom();
+            self.seen_end = appended;
+        }
+        appended.saturating_sub(self.seen_end)
+    }
+
+    /// How many rows the model has appended, given that it lays out as `rows` rows now: every one of them is still
+    /// here, among the rows its trims dropped, or folded away since. The "Earlier transcript not shown" marker is none
+    /// of them, and neither is a row a fold opened. Counted since the model was made, rebuilds included, so it means
+    /// something only against [`DirectAgentView::seen_end`], which a rebuild rebases.
+    fn appended(&self, rows: usize) -> usize {
+        let trimmed = self.transcript.trimmed_rows();
+        let marker = self.transcript.earlier_omitted();
+        ((trimmed + rows).cast_signed() - isize::from(marker) - self.transcript.fold_rows())
+            .max(0)
+            .cast_unsigned()
+    }
+
+    /// A trim dropped rows above a reader who scrolled up: move the offset by the height those rows had in the last
+    /// layout, less the marker's when the trim added it, so the rows under the reader stay where they were. Does
+    /// nothing when the last layout did not hold every dropped row (they were added and dropped between two frames).
+    fn keep_place(&mut self, trimmed: usize, marker: bool) {
+        let dropped = trimmed.saturating_sub(self.drawn.trimmed);
+        if dropped == 0 {
+            return;
+        }
+        let first = self.drawn.lead + usize::from(self.drawn.marker);
+        if first + dropped >= self.drawn.lead + self.drawn.rows {
+            return;
+        }
+        let (Some(gone), Some(kept)) = (
+            self.scroll.bounds_for_item(first),
+            self.scroll.bounds_for_item(first + dropped),
+        ) else {
+            return;
+        };
+        // The marker the trim added was not in the last layout; it is one line tall.
+        let added = if marker && !self.drawn.marker {
+            self.metrics.line_height()
+        } else {
+            px(0.)
+        };
+        let offset = self.scroll.offset();
+        let shift = kept.top() - gone.top() - added;
+        self.scroll
+            .set_offset(point(offset.x, (offset.y + shift).min(px(0.))));
+    }
+}
+
+/// The first line of a local prompt, for its one-row queue or `sending…` entry.
+fn first_line(text: &str) -> String {
+    layout_lines(text).into_iter().next().unwrap_or_default()
+}
+
+impl Render for DirectAgentView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        render_count::record("direct-agent", cx);
+        if self.focus_in.is_none() {
+            self.focus_in = Some(cx.on_focus(&self.focus, window, Self::forward_focus));
+        }
+        // The elapsed time ticks only while a turn runs.
+        let ticking = self.transcript.turn().is_some();
+        if ticking != self.clock.is_some() {
+            self.clock = ticking.then(|| ticker::every_second(cx));
+        }
+        let composer = self.composer(window, cx);
+        let held = self.held(cx);
+        let status = self.status_line();
+        let banner = status.filter(|_| held != Hold::Everything).map(|line| {
+            let view = cx.weak_entity();
+            div()
+                .debug_selector(|| chrome::STATUS_BANNER_ID.into())
+                .child(chrome::status_banner(line, !self.inert, move |cx| {
+                    let _ = view.update(cx, |view, cx| view.reconnect(cx));
+                }))
+        });
+        let card =
+            self.reconnecting() && !self.inert && !self.recovery_held && held == Hold::Nothing;
+        let spins = card && ticker::is_active(window, cx);
+        if spins != self.spinner.is_some() {
+            self.spinner = spins.then(|| Spinner::start(window, cx));
+        }
+        let card = self.recovery.filter(|_| card).map(|status| {
+            let step = self.spinner.as_ref().map_or(0, |spinner| spinner.step(cx));
+            let view = cx.weak_entity();
+            chrome::reconnect_card(
+                step,
+                status,
+                &self.card_scroll,
+                move |cx| {
+                    let _ = view.update(cx, |view, cx| view.reconnect_now(cx));
+                },
+                // A file dropped on the card is offered as one dropped anywhere else on the surface is, and refused
+                // visibly while the surface cannot send.
+                {
+                    let view = cx.weak_entity();
+                    move |paths, _, cx| {
+                        let _ = view.update(cx, |view, cx| view.dropped(paths, cx));
+                    }
+                },
+                cx,
+            )
+        });
+        self.refresh_rows();
+        let row_count = self.cache.as_ref().map_or(0, |cache| cache.rows.len());
+        let new_lines = self.follow_tail(row_count);
+        let experimental = self.experimental.then(|| {
+            self.line(
+                Mark::Notice.glyph(),
+                false,
+                tone_color(Tone::Dim),
+                HostSentence::new("direct-agent-experimental").text(EXPERIMENTAL_NOTICE),
+                None,
+            )
+        });
+        let (rows, row_links): (Vec<AnyElement>, Vec<RowLinks>) = match &self.cache {
+            Some(cache) => cache
+                .rows
+                .iter()
+                .zip(&cache.sentences)
+                .enumerate()
+                .map(|(index, (row, sentence))| self.row(index, row, sentence, window, cx))
+                .unzip(),
+            None => (Vec::new(), Vec::new()),
+        };
+        self.links.drawn(row_links, cx);
+        self.links.follow_hover(cx);
+        let pressing = self.selection.is_some_and(|selection| selection.dragging);
+        let disclosure_anchor = self.links.place_disclosure(pressing, window, cx);
+        // A refused link click's explanation or the file links' status line, over the top of the transcript, as a
+        // terminal shows them over the top of its grid; neither takes the pointer nor any room.
+        let link_message = (!self.inert)
+            .then(|| self.links.message(cx))
+            .flatten()
+            .map(|message| {
+                div()
+                    .absolute()
+                    .top(px(4.))
+                    .left(px(PANE_PADDING + 4.))
+                    .right(px(PANE_PADDING + 4.))
+                    .child(message)
+            });
+        let local = self.local_rows();
+        let scroller = div()
+            .id(TRANSCRIPT_ID)
+            .debug_selector(|| TRANSCRIPT_ID.into())
+            .size_full()
+            .overflow_y_scroll()
+            // A wheel turn that moves the transcript redraws this view by itself (GPUI notifies the view that drew a
+            // scrolled element), so the pill hears of a scroll back to the bottom with no listener here; the cached
+            // rows keep that redraw cheap.
+            .track_scroll(&self.scroll)
+            // Before the layer manager closes a file display on the press, record whether the display was fully
+            // visible.
+            .capture_any_mouse_down(cx.listener(|view, event: &MouseDownEvent, window, cx| {
+                view.links
+                    .capture_press(event.button, event.position, window, cx)
+            }))
+            .on_mouse_move(cx.listener(|view, event: &MouseMoveEvent, _, cx| {
+                view.links.moved(event.position, cx)
+            }))
+            .on_hover(cx.listener(|view, hovered: &bool, window, cx| {
+                if !*hovered {
+                    view.links.left(window, cx);
+                }
+            }))
+            // A drag's release may land outside the row it ended on, or outside the transcript altogether. A link press
+            // is settled by the row's own release first (a row's listener runs before the transcript's); one still
+            // standing here was released off every row.
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|view, _, _, cx| {
+                    view.select_end(cx);
+                    view.links.dropped();
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|view, _, _, cx| {
+                    view.select_end(cx);
+                    view.links.dropped();
+                }),
+            )
+            .px(px(PANE_PADDING))
+            .children(experimental)
+            .children(rows)
+            .children(local);
+        // An inert surface tracks no focus handle, so it holds none (see `set_inert`), and has no scroll stop either.
+        // Otherwise the transcript is the component layer's scroll stop (see "Keyboard scrolling" in the module docs):
+        // the stop wraps the scrolling element, and a press inside still focuses the view's handle, the innermost.
+        let transcript = div()
+            .id(TRANSCRIPT_STOP_ID)
+            .debug_selector(|| TRANSCRIPT_STOP_ID.into())
+            .size_full();
+        let transcript = if self.inert {
+            transcript.child(scroller)
+        } else {
+            let scroller = focus::track(scroller, &self.focus, OnPress::Focus);
+            scroll_stop(
+                transcript.child(scroller),
+                &SharedString::from(TRANSCRIPT_STOP_ID),
+                &self.scroll,
+                Role::Region,
+                TRANSCRIPT_STOP_LABEL.into(),
+                Ring::default(),
+                window,
+                cx,
+            )
+        };
+        let pill = (new_lines > 0).then(|| {
+            let view = cx.weak_entity();
+            div()
+                .absolute()
+                .bottom(px(4.))
+                .right(px(PANE_PADDING))
+                .child(
+                    Button::new(
+                        NEW_LINES_ID,
+                        match new_lines {
+                            1 => "↓ 1 new line".to_owned(),
+                            count => format!("↓ {count} new lines"),
+                        },
+                        HoverHelp::tooltip("Scroll to the newest rows"),
+                        Role::Button,
+                    )
+                    .tier(Tier::Neutral)
+                    .compact()
+                    .on_click(move |_, _, cx| {
+                        let _ = view.update(cx, |view, cx| {
+                            view.jump = true;
+                            cx.notify();
+                        });
+                    }),
+                )
+        });
+        let ended = self.transcript.exited().then(|| {
+            div()
+                .id(ENDED_ID)
+                .debug_selector(|| ENDED_ID.into())
+                .flex_none()
+                .px(px(PANE_PADDING))
+                .text_color(tone_color(Tone::Dim))
+                .child(ENDED_TEXT)
+        });
+        // Before any snapshot the pane says it is catching up, unless a notice says why it is not.
+        let connecting = (self.status_line().is_none()
+            && !self.reconnecting()
+            && !self.retired
+            && self.transcript.items().is_empty()
+            && !self.live)
+            .then(|| {
+                div()
+                    .id(CONNECTING_ID)
+                    .debug_selector(|| CONNECTING_ID.into())
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .p(px(PANE_PADDING * 3.))
+                    .text_color(tone_color(Tone::Dim))
+                    .child(CONNECTING_TEXT)
+            });
+        // Records the transcript's scroll offset as this frame leaves it. GPUI clamps the offset and applies a scroll
+        // to the bottom while the transcript prepaints, after this render, and this canvas prepaints after the
+        // transcript, so it reads the final offset; the next frame tells the user's scrolling from it (see
+        // `follow_tail`).
+        let offset_recorder = {
+            let scroll = self.scroll.clone();
+            let drawn_offset = self.drawn_offset.clone();
+            canvas(
+                move |_, _, _| drawn_offset.set(scroll.offset().y),
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .size_0()
+        };
+        let ask = self.ask_bar(cx);
+        let strip = self.attachments.read(cx).strip(cx);
+        let view = cx.weak_entity();
+        // Measures the whole pane after the frame, as the terminal's does, for the set's hidden tabs.
+        let measure = canvas(
+            |_, _, _| (),
+            move |bounds, (), window, cx| {
+                let scale = window.scale_factor();
+                window.defer(cx, move |_, cx| {
+                    let measured = view
+                        .update(cx, |view, _| view.measured.clone())
+                        .ok()
+                        .flatten();
+                    if let Some(measured) = measured {
+                        measured(bounds, scale, cx);
+                    }
+                });
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full();
+        div()
+            .id(VIEW_ID)
+            .debug_selector(|| VIEW_ID.into())
+            .key_context(actions::DIRECT_AGENT_CONTEXT)
+            .capture_key_down(cx.listener(Self::key_down))
+            // On a Mac the copy key, and the Edit menu's Copy, reach the editor as Kit's Copy: with the editor's own
+            // selection empty, a transcript selection is what the user means. Linux's Ctrl+C is the editor's interrupt
+            // there, so its copy chord is the key listener's instead.
+            .when(THIS_PLATFORM == Platform::Mac, |root| {
+                root.capture_action(cx.listener(|view, _: &gpui_component::input::Copy, _, cx| {
+                    let editor_selection = view
+                        .composer
+                        .as_ref()
+                        .is_some_and(|composer| !composer.state.selection_empty(cx));
+                    if !editor_selection && view.selected_rows().is_some() {
+                        cx.stop_propagation();
+                        view.copy_selection(cx);
+                    }
+                }))
+            })
+            .when(!self.inert, |root| {
+                root.on_action(cx.listener(|view, _: &actions::PasteViaFileUpload, _, cx| {
+                    view.paste_via_file_upload(cx)
+                }))
+            })
+            .on_drop(cx.listener(|view, paths: &ExternalPaths, _, cx| view.dropped(paths, cx)))
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .bg(theme::color(theme::TERMINAL.background))
+            .text_color(tone_color(Tone::Plain))
+            .font_family(TERMINAL_FONT)
+            .text_size(self.metrics.font_size())
+            .line_height(self.metrics.line_height())
+            .children(banner)
+            .child(self.turn_header(cx))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .children(self.frame.map(|color| chrome::host_frame(color, cx)))
+                    .child(transcript)
+                    .child(offset_recorder)
+                    .child(self.links.origin_recorder())
+                    .children(disclosure_anchor)
+                    .children(link_message)
+                    .children(pill)
+                    .children(strip)
+                    .children(connecting),
+            )
+            .children(ask)
+            .children(composer)
+            .children(ended)
+            .child(self.status_line_element())
+            .children(card)
+            .children(self.inert.then(|| chrome::inert_scrim(cx)))
+            .child(measure)
+    }
+}

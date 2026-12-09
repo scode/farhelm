@@ -45,8 +45,8 @@ open-url-and-tunnels part.
 
 **Clicking web links**
 
-- R-VSRPH: Settings' **Terminal** section chooses whether web links open in Farhelm without passing the click on (the
-  default), open and pass it on, or only pass it on; the choice is the helm's and applies live.
+- R-VSRPH: The **Terminal** settings choose whether PTY terminals' web links open in Farhelm without passing the click
+  on (the default), open and pass it on, or only pass it on; the helm's choice applies live.
 - R-MMYJW: Terminal web links open their http(s) target on click with no confirmation, unless the link choice passes the
   click on only.
 - R-8W33D: Beyond R-VSRPH, opening and passing the click on lets the program open the link again, and passing it on only

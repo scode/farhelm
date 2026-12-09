@@ -105,7 +105,8 @@ own local configuration (shell setup, custom command flags, agent settings files
 **Showing host-supplied text**
 
 - R-07RYQ: Host-supplied text the GUI shows outside a terminal is escaped so invisible and direction-changing characters
-  are visible, accessible names included; terminal output is exempt.
+  are visible, accessible names included; raw terminal output is exempt, a directly integrated agent's transcript is
+  not.
 - R-ZTSHZ: Identity labels the user compares, such as installation ids in the adopt prompt, also show spaces visibly, so
   two different identities never look alike.
 
@@ -381,11 +382,16 @@ enforced_by: review
 This holds wherever the text appears and however it reached the helm (example: a model name saved into a template from a
 cloned session).
 
-Exception: terminal output is the remote program's own display and is not part of this rule.
+Exception: raw PTY terminal output is the remote program's own display and is not part of this rule. A directly
+integrated agent's surface is Farhelm's own display of the agent's protocol, so all of it is escaped: its controls (the
+permission request and its options, tool headers, plan entries, notices, accessible names) and its transcript, the
+agent's prose and diffs included (R-TVR0D).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/host_text.rs::every_spoofing_string_is_shown_escaped_and_kept_raw_for_editing,
 test:crates/gui/farhelm-gui/src/host_text.rs::a_sentence_is_named_with_its_host_parts_escaped,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::prompts_prose_and_diffs_are_drawn_escaped,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::markdown_spans_are_drawn_without_markers_and_still_escaped,
 test:crates/farhelm-desktop/src/local_host.rs::directional_and_invisible_characters_are_escaped_rather_than_rendered
 
 ### R-ZTSHZ: Compared identities show spaces

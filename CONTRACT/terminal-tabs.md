@@ -14,7 +14,8 @@ terminal-core part; process cleanup in general is the process-cleanup part.
 
 **Tabs and their shells**
 
-- R-K1MAG: The agent terminal shows the agent's real TUI, live.
+- R-K1MAG: The agent terminal shows the agent's real TUI, live; a directly integrated agent's main tab shows its
+  direct-agent surface instead (R-GB343).
 - R-DR3QM: The session view supports additional terminal tabs: plain shells spawned in the session's working directory.
 - R-J2AWW: A tab opens by the session's working-directory path with normal resolution, symlinks included; landing in a
   different directory is accepted, and a missing or unusable path fails clearly.
@@ -94,6 +95,7 @@ terminal-core part; process cleanup in general is the process-cleanup part.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/host_terminals.rs::a_grid_client_attaches_a_host_agent_and_types_into_it,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_direct_agents_main_surface_is_its_transcript_and_its_tabs_stay_terminals,
 review
 
 ### R-DR3QM: Shell tabs
@@ -369,7 +371,7 @@ review
 
 ### R-DKAHM: When the tab chords do nothing
 
-The IME case is marked text in the focused terminal.
+The IME case is marked text in the focused terminal or the direct-agent prompt editor.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::tab_shortcuts_do_nothing_with_only_the_main_terminal,

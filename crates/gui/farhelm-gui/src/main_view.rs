@@ -177,9 +177,9 @@ impl MainView {
     /// visible modal keeps keyboard ownership"), or the shown terminal has marked text from an input method, which
     /// GPUI's key-down does not flag (`actions.rs`, "Shortcuts that act once per press"). The overlay is drawn inside
     /// the ground, so a key pressed in a layer reaches these handlers too, and this is what refuses it there.
-    fn keyboard_held_elsewhere(&self, window: &Window, cx: &App) -> bool {
+    fn keyboard_held_elsewhere(&self, window: &mut Window, cx: &mut App) -> bool {
         layers::focus_layer_open(window, cx)
-            || self.session_pane.read(cx).terminal_is_composing(window, cx)
+            || SessionPane::surface_is_composing(&self.session_pane, window, cx)
     }
 
     /// The Delete shortcut on `platform`: on a Mac, Cmd+W closes the open session's shown shell tab when one is shown
@@ -351,7 +351,7 @@ impl Render for MainView {
             }))
             // Taken whatever the editor does with it, as a once-per-press shortcut's handler must be (`actions.rs`).
             .on_action(cx.listener(|main, _: &RenameSession, window, cx| {
-                if !main.session_pane.read(cx).terminal_is_composing(window, cx) {
+                if !SessionPane::surface_is_composing(&main.session_pane, window, cx) {
                     session_list::rename::open_for_selected(window, cx);
                 }
             }))
@@ -378,7 +378,7 @@ impl Render for MainView {
             // Check the focused terminal's marked text at dispatch. Native input handling may already have processed
             // the key by the time this action reaches the main view.
             .on_action(cx.listener(|main, _: &ShowKeyboardShortcuts, window, cx| {
-                if !main.session_pane.read(cx).terminal_is_composing(window, cx) {
+                if !SessionPane::surface_is_composing(&main.session_pane, window, cx) {
                     crate::shortcuts::open_from_chord(window, cx);
                 }
             }))
@@ -386,8 +386,9 @@ impl Render for MainView {
             .on_action(cx.listener(|main, _: &BeginSequence, window, cx| {
                 templates::begin_sequence(main.pane_anchor.clone(), window, cx)
             }))
-            // The terminal text size shortcut works wherever focus is while a terminal is open (R-WQ1JJ); the
-            // terminal area steps every open terminal together.
+            // The terminal text size shortcut works wherever focus is while a terminal is open (R-WQ1JJ), a direct
+            // agent's surface counting as one (R-Q52B9, `text_size::enroll`); the terminal area steps every open surface
+            // together.
             .on_action(|_: &crate::actions::IncreaseTerminalTextSize, _, cx| {
                 if crate::terminal::text_size::any_terminal_open(cx) {
                     crate::terminal::text_size::step(1, cx);

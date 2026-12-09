@@ -33,6 +33,15 @@ When a session's agent turns out to be one (after Restart with such a launch, sa
 the session keeps its conversation: Restart with a launch whose agent can continue it, naming the conversation (the
 failed Restart's error gives its ID, unless that Restart named another conversation), continues it.
 
+The desktop view (PR 4) draws the session as a transcript with a prompt editor: prompts typed while the agent works
+wait in a local queue; a permission question shows the whole command or diff and is answered with its buttons, with
+`y`, `a`, `n` or a digit while the editor is empty, or with Alt and a digit while a draft is typed; files and images
+pasted or dropped in upload to the host and ride the next prompt as removable chips; Up and Down recall earlier
+prompts; a drag across rows copies them as shown; web addresses open on click (in the Mac app, hovering a remote
+session's `localhost` address says whose port it is, and the transcript offers no tunnel for it); file paths offer the
+same checked download and copy as a path printed in a terminal. The transcript and the editor follow the terminal text
+size, and the transcript is a tab stop you can scroll with the keyboard.
+
 From `farhelm agent`, the agent type is `--agent antigravity-acp`; it accepts `--prompt` and `--conversation` and cannot
 be the declared agent type of a `--command` launch.
 

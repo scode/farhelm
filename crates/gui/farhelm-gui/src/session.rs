@@ -17,8 +17,9 @@
 //!
 //! Terminal streams are not on the UI channel (R-GTBE3), but they are opened through
 //! the UI session all the same ([`UiSession::terminal_opener`]), so that a terminal view made for a session that a
-//! reset retired cannot attach anything afterwards. The streams themselves stay with their owners, which close them
-//! when they see the session retire.
+//! reset retired cannot attach anything afterwards. A directly integrated agent's stream, the other codec on the same
+//! route, is opened the same way and under the same rule ([`UiSession::direct_agent_opener`]). The streams themselves
+//! stay with their owners, which close them when they see the session retire.
 //!
 //! The selected session's id lives outside the UI session ([`crate::local_state`]). The connection drops it only
 //! when a complete snapshot no longer has that session. The app also keeps the last chosen tab per session in
@@ -40,7 +41,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use farhelm_helm_client::terminal::{
-    TerminalAttach, TerminalEvents, TerminalHandle, closed_terminal,
+    DirectAgentAttach, DirectAgentEvents, DirectAgentHandle, TerminalAttach, TerminalEvents,
+    TerminalHandle, closed_direct_agent, closed_terminal,
 };
 use farhelm_helm_client::{
     ApiPath, ChannelConfig, ChannelEvent, ChannelEvents, ChannelHandle, ChannelState, Collections,
@@ -53,6 +55,7 @@ use gpui::{
 use serde_json::Value;
 
 use crate::actions;
+use crate::direct_agent::OpenDirectAgent;
 use crate::layers::{self, Subject};
 use crate::local_state;
 use crate::notices::{self, Notice};
@@ -71,6 +74,8 @@ pub struct Connection {
     lost: bool,
     /// Where each new UI session's terminal streams come from.
     terminals: TerminalSource,
+    /// Where each new UI session's direct-agent streams come from.
+    direct_agents: DirectAgentSource,
     /// Where each new UI session's file transfers go (a file link's hover check, its download): the helm client's, or
     /// `None` without one, in tests that serve no transfers.
     transfers: Option<Transfers>,
@@ -94,6 +99,8 @@ pub struct UiSession {
     handle: ChannelHandle,
     /// Where this session's terminal streams come from: the connection's source when the snapshot made the session.
     terminals: TerminalSource,
+    /// Where this session's direct-agent streams come from, taken from the connection as `terminals` is.
+    direct_agents: DirectAgentSource,
     /// Where this session's file transfers go: the connection's when the snapshot made the session.
     transfers: Option<Transfers>,
     /// Set once, when a reset retires the session. Shared so that a terminal opener handed out earlier, which runs
@@ -109,6 +116,11 @@ pub struct UiSession {
 /// Never fails: where no stream may be opened, the one it hands back is already over.
 type TerminalSource = Rc<dyn Fn(TerminalAttach) -> (TerminalHandle, TerminalEvents)>;
 
+/// Opens direct-agent streams for a connection's UI sessions, as [`TerminalSource`] opens terminal streams; each
+/// session's [`UiSession::direct_agent_opener`] calls it. Never fails: where no stream may be opened, the one it hands
+/// back is already over.
+type DirectAgentSource = Rc<dyn Fn(DirectAgentAttach) -> (DirectAgentHandle, DirectAgentEvents)>;
+
 /// The source of a connection that owns the helm client's connection `helm`. It holds `helm` weakly, so an opener a
 /// view keeps never keeps the helm client's runtime alive after the app's connection is gone; a stream asked for then
 /// is already closed.
@@ -117,6 +129,15 @@ fn helm_terminals(helm: &Rc<HelmConnection>) -> TerminalSource {
     Rc::new(move |attach| match helm.upgrade() {
         Some(helm) => helm.terminal(attach, ChannelConfig::default()),
         None => closed_terminal(),
+    })
+}
+
+/// The direct-agent source of a connection that owns `helm`, holding it weakly for the reason [`helm_terminals`] does.
+fn helm_direct_agents(helm: &Rc<HelmConnection>) -> DirectAgentSource {
+    let helm = Rc::downgrade(helm);
+    Rc::new(move |attach| match helm.upgrade() {
+        Some(helm) => helm.direct_agent(attach, ChannelConfig::default()),
+        None => closed_direct_agent(),
     })
 }
 
@@ -146,6 +167,10 @@ pub fn start(
         Some(helm) => helm_terminals(helm),
         None => Rc::new(|_| closed_terminal()),
     };
+    let direct_agents: DirectAgentSource = match &owner {
+        Some(helm) => helm_direct_agents(helm),
+        None => Rc::new(|_| closed_direct_agent()),
+    };
     let transfers = owner.as_ref().map(|helm| helm.transfers().clone());
     let connection = cx.new(|cx| {
         let weak = cx.entity().downgrade();
@@ -163,6 +188,7 @@ pub fn start(
             was_connected: false,
             lost: false,
             terminals,
+            direct_agents,
             transfers,
             _pump: pump,
             _owner: owner,
@@ -226,12 +252,14 @@ fn receive(connection: &WeakEntity<Connection>, event: ChannelEvent, cx: &mut Ap
                 let connection = connection.read(cx);
                 let handle = connection.handle.clone();
                 let terminals = connection.terminals.clone();
+                let direct_agents = connection.direct_agents.clone();
                 let transfers = connection.transfers.clone();
                 UiSession {
                     store: cx.new(|cx| HelmStore::from_snapshot(&snapshot, cx)),
                     operations: cx.new(|_| Operations::new(handle.clone())),
                     handle,
                     terminals,
+                    direct_agents,
                     transfers,
                     retired: Rc::new(Cell::new(false)),
                     pending: HashMap::new(),
@@ -524,6 +552,16 @@ impl Connection {
         self.terminals = Rc::new(open);
     }
 
+    /// Hand direct-agent streams out from `open` instead of the helm client, for UI sessions made from here on, as
+    /// [`Connection::serve_terminals`] does for terminals. Tests serve fake direct-agent streams through this.
+    #[cfg(test)]
+    pub(crate) fn serve_direct_agents(
+        &mut self,
+        open: impl Fn(DirectAgentAttach) -> (DirectAgentHandle, DirectAgentEvents) + 'static,
+    ) {
+        self.direct_agents = Rc::new(open);
+    }
+
     /// Send file transfers to `transfers` instead of the helm client, for UI sessions made from here on (a session
     /// takes them when a snapshot makes it). Tests serve fake transfers through this.
     #[cfg(test)]
@@ -588,6 +626,22 @@ impl UiSession {
                 closed_terminal()
             } else {
                 terminals(attach)
+            }
+        })
+    }
+
+    /// An opener for a direct-agent view's streams, under the same rule as [`UiSession::terminal_opener`]: it checks
+    /// the session each time it is called, and once a reset retired the session it hands back a stream that is
+    /// already closed. The reason is the same too: every attach displaces, so an opener kept across a reset must never
+    /// attach for a window that went inert.
+    pub fn direct_agent_opener(&self) -> OpenDirectAgent {
+        let retired = Rc::downgrade(&self.retired);
+        let direct_agents = self.direct_agents.clone();
+        Box::new(move |attach| {
+            if retired.upgrade().is_none_or(|retired| retired.get()) {
+                closed_direct_agent()
+            } else {
+                direct_agents(attach)
             }
         })
     }

@@ -39,6 +39,8 @@
 //! - [`root`]: a window's root view wiring, which attaches the layer manager and the focus coordinator together.
 //! - [`assets`]: the bundled fonts and icons.
 //! - [`terminal`]: a session terminal's renderer, an uncached view that owns its grid model.
+//! - [`direct_agent`]: a directly integrated agent's main surface, the terminal-styled transcript and prompt editor a
+//!   session shows in place of a terminal when its agent speaks a protocol (experimental).
 //! - [`marks`]: the agent harnesses' marks as plain geometry, kept from the old Dioxus UI.
 //! - [`permission`]: what a launch says about permission checks (the permission shield), the session list's
 //!   classification, kept apart so the agent approval cards can show the same shield.
@@ -85,6 +87,7 @@ pub mod components;
 #[cfg(feature = "agent")]
 mod demo_video;
 pub mod desktop;
+pub mod direct_agent;
 pub mod drafts;
 pub mod environment_ui;
 pub mod feedback;

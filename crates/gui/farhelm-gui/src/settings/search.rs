@@ -13,10 +13,11 @@ use gpui::{
 };
 
 use super::{
-    Choice, NO_AGENT_SETTINGS, NO_AGENT_SETTINGS_ID, SOUNDS_HELP, SOUNDS_ID, SOUNDS_LABEL, Section,
-    SettingsDialog, TrustAgent, agent_trust, app, appearance, card, checkout_field, checkouts,
-    containers, credentials, file_types, ntfy, recipes, tensorlake, tensorlake_key,
-    tensorlake_sandboxes, tensorlake_ssh_key, terminal,
+    Choice, EXPERIMENTAL_AGENT, EXPERIMENTAL_AGENT_ID, EXPERIMENTAL_AGENT_LABEL, NO_AGENT_SETTINGS,
+    NO_AGENT_SETTINGS_ID, SOUNDS_HELP, SOUNDS_ID, SOUNDS_LABEL, Section, SettingsDialog,
+    TrustAgent, agent_trust, app, appearance, card, checkout_field, checkouts, containers,
+    credentials, file_types, ntfy, recipes, tensorlake, tensorlake_key, tensorlake_sandboxes,
+    tensorlake_ssh_key, terminal,
 };
 use crate::actions::Dismiss;
 use crate::assets::Icon;
@@ -377,6 +378,15 @@ fn catalog(platform: Platform) -> Vec<Entry> {
             Section::Agent(harness) => {
                 let trust = TrustAgent::for_harness(*harness);
                 let hooks = HookAgent::for_harness(*harness);
+                // An experimental integration's note comes first, as drawn, so "experimental" finds the page.
+                if harness.is_experimental() {
+                    entries.push(add(
+                        EXPERIMENTAL_AGENT_ID,
+                        EXPERIMENTAL_AGENT_LABEL,
+                        &[EXPERIMENTAL_AGENT],
+                        Target::Top,
+                    ));
+                }
                 if let Some(agent) = trust {
                     entries.push(Entry::new(
                         section.clone(),

@@ -359,12 +359,24 @@ impl Launcher {
             } else {
                 format!("Use {label} for the session")
             };
-            RadioOption::new(
+            let option = RadioOption::new(
                 label,
                 HoverHelp::tooltip(help),
                 HarnessChoice::BuiltIn(harness),
-            )
-            .mark(
+            );
+            // An experimental integration draws its marker after its name but keeps the plain label as its key, so
+            // the chip's id stays `launcher-harness-<label>` (R-X7A0R).
+            let option = if harness.is_experimental() {
+                option.catalog_label(
+                    label,
+                    crate::host_text::Line::App(
+                        crate::launcher::words::choice_label(harness).into(),
+                    ),
+                )
+            } else {
+                option
+            };
+            option.mark(
                 harness::icon(glyph),
                 harness::ink(glyph, palette).unwrap_or(palette.fg_1),
             )

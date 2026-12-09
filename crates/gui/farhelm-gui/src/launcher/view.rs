@@ -72,7 +72,7 @@ use super::draft::{
 use super::launch::{self, Request, YoloTarget};
 use super::read_model_catalog;
 use super::request::{Account, Recipes, Refusal, SELECT_REPOSITORY, Target};
-use super::words::agent_note;
+use super::words::{EXPERIMENTAL_NOTE, agent_note};
 use crate::components::{
     Button, Checkbox, DialogFrame, HoverHelp, RadioGroup, RadioOption, Role, Select, SelectOption,
     TabOption, TabStrip, TextInput, TextInputEvent, TextInputState, Tier, return_key_content,
@@ -2112,6 +2112,9 @@ impl Launcher {
         }
         if let Some(note) = harness.and_then(agent_note) {
             fields.push(help_line(note, palette).into_any_element());
+        }
+        if harness.is_some_and(LaunchHarness::is_experimental) {
+            fields.push(help_line(EXPERIMENTAL_NOTE, palette).into_any_element());
         }
         fields.extend(self.more_options(harness, palette, cx));
         fields

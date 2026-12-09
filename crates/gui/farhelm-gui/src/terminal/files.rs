@@ -31,15 +31,22 @@
 //!
 //! Checks go through the UI session's transfers (`UiSession::transfers`), which the terminal hands over as it is made;
 //! tests serve fake ones through the connection, the same path (`Connection::serve_transfers`).
+//!
+//! A directly integrated agent's transcript has no grid, but its printed paths get this same check, disclosure and
+//! click ([`crate::direct_agent`]). What this module needs of a link is only its file and where it sits, so a hover is
+//! keyed by a [`LinkRange`]: the grid's link for a terminal, or a stretch of a transcript row for the direct surface.
+//! Everything past that (the check, the staged answer, the click's refusals, the download and the copy, the status
+//! line) is one code path for both surfaces.
 
 mod copy;
 mod download;
-pub(in crate::terminal) use download::ClickAction;
+pub(crate) use download::ClickAction;
 pub(crate) use download::StatusShown;
 #[cfg(test)]
 mod tests;
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use farhelm_grid_model::TerminalLink;
 use farhelm_helm_client::{FileStat, TransferError, Transfers};
@@ -86,10 +93,68 @@ pub(crate) struct FileLinks {
     copying: Option<Task<()>>,
 }
 
+/// Where a hovered file path sits on the surface that drew it, and its file: what a hover is keyed by and what a click
+/// must still find (see the module docs on why there are two kinds).
+///
+/// Equality is the hover's identity, as before the split: a redraw that finds an equal link keeps the check, anything
+/// else starts a new one. The looser identity a click uses is [`LinkRange::same_place`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum LinkRange {
+    /// A terminal's printed path, as the grid model found it ([`LinkKind::Path`](farhelm_grid_model::LinkKind::Path)).
+    /// A web link is a `Grid` too, but never has a file, so it never gets a check.
+    Grid(TerminalLink),
+    /// A path in a directly integrated agent's transcript: transcript row `row`, the byte range `range` of that row's
+    /// shown text (`HostSentence::shown_text`), and `path` the host's own text there. The owner drops a hover whose row
+    /// no longer holds the same link at that place when it draws, so equal rows, ranges and paths are the same printed
+    /// path.
+    Span {
+        row: usize,
+        range: Range<usize>,
+        path: String,
+    },
+}
+
+impl LinkRange {
+    /// The path the host is asked about, as printed; `None` for a link that names no file (a web link on the grid).
+    pub(crate) fn file_path(&self) -> Option<String> {
+        match self {
+            LinkRange::Grid(link) => link.file_path(),
+            LinkRange::Span { path, .. } => Some(path.clone()),
+        }
+    }
+
+    /// The grid's link, for the terminal's own comparisons; `None` for a transcript stretch.
+    pub(crate) fn grid(&self) -> Option<&TerminalLink> {
+        match self {
+            LinkRange::Grid(link) => Some(link),
+            LinkRange::Span { .. } => None,
+        }
+    }
+
+    /// Whether both sit in the same place: for the grid the same cell boundaries
+    /// ([`TerminalLink::same_range`]), for a transcript the same row and range. Looser than `==`, which also compares a
+    /// grid link's evidence; the file is compared separately ([`FileLinks::ready_stat`]).
+    fn same_place(&self, other: &LinkRange) -> bool {
+        match (self, other) {
+            (LinkRange::Grid(a), LinkRange::Grid(b)) => a.same_range(b),
+            (
+                LinkRange::Span { row, range, .. },
+                LinkRange::Span {
+                    row: other_row,
+                    range: other_range,
+                    ..
+                },
+            ) => row == other_row && range == other_range,
+            (LinkRange::Grid(_), LinkRange::Span { .. })
+            | (LinkRange::Span { .. }, LinkRange::Grid(_)) => false,
+        }
+    }
+}
+
 /// One hover over a file link, with its check.
 struct Hover {
-    /// The link as the grid model found it when the hover started: what a click must still find.
-    link: TerminalLink,
+    /// The link as the owner found it when the hover started: what a click must still find.
+    link: LinkRange,
     /// Whose modifier opens the save on a click. The disclosure's hint takes the owner's platform when it opens.
     platform: Platform,
     check: Check,
@@ -134,14 +199,14 @@ impl FileLinks {
     }
 
     /// The link whose check belongs to the current hover, including a pending or settled negative check.
-    pub(super) fn tracking(&self) -> Option<&TerminalLink> {
+    pub(crate) fn tracking(&self) -> Option<&LinkRange> {
         self.hover.as_ref().map(|hover| &hover.link)
     }
 
     /// Follow the hovered file independently of its popover. Leaving the link drops its task and abandons the request.
     pub(crate) fn follow(
         &mut self,
-        hovered: Option<TerminalLink>,
+        hovered: Option<LinkRange>,
         platform: Platform,
         cx: &mut Context<Self>,
     ) {
@@ -197,16 +262,16 @@ impl FileLinks {
     /// owner found it from the live text, is still the link that hover checked. Still the same means the same cells and
     /// the same file. A printed path's file is its text, so a partial redraw that changed the text over the same cells
     /// withdraws the click: the user has not seen the new file checked.
-    pub(super) fn ready_for(&self, link: &TerminalLink) -> bool {
+    pub(crate) fn ready_for(&self, link: &LinkRange) -> bool {
         self.ready_stat(link).is_some()
     }
 
     /// A ready answer for these cells and path, which a new disclosure snapshots when it opens.
-    pub(super) fn ready_stat(&self, link: &TerminalLink) -> Option<&FileStat> {
+    pub(crate) fn ready_stat(&self, link: &LinkRange) -> Option<&FileStat> {
         let hover = self.hover.as_ref()?;
         match &hover.check {
             Check::Ready(stat)
-                if link.same_range(&hover.link) && link.file_path() == hover.link.file_path() =>
+                if link.same_place(&hover.link) && link.file_path() == hover.link.file_path() =>
             {
                 Some(stat)
             }
@@ -220,9 +285,9 @@ impl FileLinks {
     /// At release an observed cover still refuses the click, though a hidden panel is normal after a press closes it,
     /// and the refusal names what the click asked for. If the host check no longer applies to these cells and path,
     /// the click stays silent.
-    pub(super) fn clicked(
+    pub(crate) fn clicked(
         &mut self,
-        link: &TerminalLink,
+        link: &LinkRange,
         pressed: Result<(), Hidden>,
         released: Result<(), Hidden>,
         modifiers: Modifiers,
@@ -419,10 +484,10 @@ fn words(id: &'static str, text: impl Into<SharedString>) -> gpui::Stateful<gpui
 }
 
 /// The ready stat for one popover. The owner supplies a fresh witness so only this panel's paint can admit a click.
-pub(super) struct FileDisclosureView {
-    pub(super) stat: FileStat,
-    pub(super) platform: Platform,
-    pub(super) drawn: Drawn,
+pub(crate) struct FileDisclosureView {
+    pub(crate) stat: FileStat,
+    pub(crate) platform: Platform,
+    pub(crate) drawn: Drawn,
 }
 
 impl Render for FileDisclosureView {

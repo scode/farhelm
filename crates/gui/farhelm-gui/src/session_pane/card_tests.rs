@@ -230,6 +230,86 @@ fn the_recovery_card_isolates_and_names_a_failed_hook_reason(cx: &mut TestAppCon
     );
 }
 
+/// R-1DHJ0 on the recovery card, which shares plain Restart's explanation: an interrupted directly integrated agent's
+/// session whose conversation Restart cannot resume says Farhelm has no conversation it can resume (never "never
+/// captured", which is false for a session that kept an earlier run's capture), invites feedback, and names Restart
+/// with before Replace, since naming a conversation there can be the way back to one a failed Restart kept while
+/// Replace starts over. The card has no Restart with of its own, so the pointer names the Restart menu, and that is
+/// only honest while the header row holding that menu is drawn above the card. A terminal agent's card must keep its
+/// words.
+///
+/// Specified: with interrupted sessions `a` (Antigravity (ACP) launch, no resume command) and `b` (Claude), both
+/// offered `not_captured`, `a`'s card is named "A host reboot or a Farhelm update ended this session's agent. Farhelm
+/// will wait for you to choose Replace — Farhelm has no conversation it can resume for this Antigravity (ACP)
+/// session;" then the Restart with pointer (naming the Restart menu and the launch condition), ", and Replace starts
+/// the session over." and the "If you expected Restart here" invitation, and the Restart menu's caret is drawn above
+/// the card. Opening `b` shows Claude's "never captured … can't resume it; Replace starts the session over." with no
+/// pointer, and the same invitation.
+#[gpui::test]
+fn a_direct_agents_recovery_card_points_to_restart_with_before_replace(cx: &mut TestAppContext) {
+    use farhelm_proto::ui_channel::Collection;
+
+    let mut state = snapshot(&[(interrupted("a"), 0), (interrupted("b"), 0)], false);
+    let rows = &mut state
+        .iter_mut()
+        .find(|collection| collection.collection == Collection::Sessions)
+        .expect("the premise: one session collection")
+        .entries;
+    for row in rows.iter_mut() {
+        let kind = if row.key == "a" {
+            // `a` is a directly integrated agent's launch, which never has a resume command (R-CWSC0).
+            row.value["launch"] = json!({
+                "kind": "agent",
+                "selection": {"harness": "antigravity-acp", "permissions": "guarded"},
+                "start": ["agy", "acp"],
+                "resume": null,
+            });
+            "antigravity-acp"
+        } else {
+            "claude"
+        };
+        row.value["agent_kind"] = json!(kind);
+        row.value["restart_offer"] = json!("not_captured");
+    }
+    let main = open_main(cx, state);
+    let lead = "A host reboot or a Farhelm update ended this session's agent. Farhelm will wait for you to choose \
+                Replace — ";
+    let invitation =
+        " (If you expected Restart here, please send feedback from the Help (?) menu.)";
+    assert_eq!(
+        selected(main.cx).as_deref(),
+        Some("a"),
+        "the premise: a is open"
+    );
+    assert_eq!(
+        label_of(main.cx, CARD),
+        Some(format!(
+            "{lead}Farhelm has no conversation it can resume for this Antigravity (ACP) session; Restart with… in the \
+             Restart menu can restart this session on a conversation you name by ID, with a launch whose agent can \
+             continue it (if a start or Restart could not continue a conversation, its error names the ID), and \
+             Replace starts the session over.{invitation}"
+        ))
+    );
+    assert!(
+        test_support::bounds(main.cx, "session-header-restart-options").bottom()
+            <= test_support::bounds(main.cx, CARD).top(),
+        "the Restart menu's caret, which the pointer sends the user to, is drawn above the card"
+    );
+    test_support::click(main.cx, "session-row-b");
+    assert_eq!(
+        selected(main.cx).as_deref(),
+        Some("b"),
+        "the premise: b is open"
+    );
+    assert_eq!(
+        label_of(main.cx, CARD),
+        Some(format!(
+            "{lead}Farhelm never captured this Claude session's conversation, so Restart can't resume it; Replace \
+             starts the session over.{invitation}"
+        ))
+    );
+}
+
 /// R-W0R12: "Nothing respawns unattended", so looking at an interrupted session is never a
 /// request to bring it back, and leaving it is no request to clean it up. The old `terminal-multihost.spec.ts` case
 /// "reboot-already-interrupted" (reference commit `24bc0580`) pinned that opening such a session mounts no terminal and

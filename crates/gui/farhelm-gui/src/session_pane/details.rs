@@ -186,6 +186,9 @@ pub(crate) struct CopyValue {
     pub(crate) raw: HostText,
     /// What the field draws and is named when `shown` would be blank ([`blank_placeholder`]).
     pub(crate) placeholder: Option<SharedString>,
+    /// The launch choices a directly integrated agent takes through its protocol rather than its command line, for the
+    /// command field's hover help ([`crate::permission::ProtocolSettings`]); `None` for every other field and launch.
+    pub(crate) protocol: Option<crate::permission::ProtocolSettings>,
 }
 
 /// A managed checkout as the bar's mark explains it.
@@ -300,7 +303,10 @@ impl Details {
             deleting,
             checkout: Checkout::of(row, collections),
             directory: CopyValue::new(directory_label(cwd), cwd),
-            command: CopyValue::new(row.info.invocation.clone(), &row.info.invocation),
+            command: CopyValue {
+                protocol: crate::permission::ProtocolSettings::of(&row.info.launch),
+                ..CopyValue::new(row.info.invocation.clone(), &row.info.invocation)
+            },
         }
     }
 
@@ -335,6 +341,7 @@ impl CopyValue {
             placeholder: blank_placeholder(&shown).map(SharedString::from),
             shown: HostText::from_host(shown),
             raw: HostText::from_host(raw),
+            protocol: None,
         }
     }
 }
@@ -493,9 +500,20 @@ fn copy_fields(directory: CopyValue, command: CopyValue, copies: &Copies) -> Div
 fn copy_field(id: &'static str, value: CopyValue, feedback: &Entity<CopyFeedback>) -> CopyField {
     // A placeholder names the field in place of this label (`CopyField::placeholder`).
     let label = HostSentence::new(id).host(&value.shown).accessible_name();
-    let help = HostSentence::new(format!("{id}-help"))
+    let mut help = HostSentence::new(format!("{id}-help"))
         .host(&value.raw)
         .text(" — click to copy");
+    if let Some(protocol) = &value.protocol {
+        help = help.text(". Set through the agent's protocol, not this command: model ");
+        help = match &protocol.model {
+            Some(model) => help.host(model),
+            None => help.text("default"),
+        };
+        help = help
+            .text(", effort ")
+            .host(&protocol.effort)
+            .text(format!(", permissions {}", protocol.permission));
+    }
     CopyField::new(
         id,
         label,

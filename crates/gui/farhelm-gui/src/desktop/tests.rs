@@ -16,9 +16,9 @@ use super::{
     title_band, when_closed,
 };
 use crate::actions::{
-    CopyTerminalSelection, DeleteSession, HideApp, HideOtherApps, MinimizeWindow,
-    OpenSourceNotices, Paste, PasteViaFileUpload, Quit, SelectAllInTerminal, ShowAllApps,
-    TERMINAL_CONTEXT, TERMINAL_KEYS, TEXT_INPUT_CONTEXT, ToggleFullScreen, ZoomWindow,
+    CopyTerminalSelection, DIRECT_AGENT_CONTEXT, DeleteSession, HideApp, HideOtherApps,
+    MinimizeWindow, OpenSourceNotices, Paste, PasteViaFileUpload, Quit, SelectAllInTerminal,
+    ShowAllApps, TERMINAL_CONTEXT, TERMINAL_KEYS, TEXT_INPUT_CONTEXT, ToggleFullScreen, ZoomWindow,
 };
 use crate::test_support;
 
@@ -87,8 +87,10 @@ fn item(name: &str, action: &'static str, os: Option<OsAction>) -> Item {
 /// that the first binding of all. The terminal's chords are bound in the terminal's context, so they show only as that
 /// fallback: a context-free binding of one of these actions would win over them. So each of the four must have exactly
 /// one Mac chord, its row of the terminal's key table (Cmd+C, Cmd+V, Shift+Cmd+V, Cmd+A), and no binding outside the
-/// terminal's context; otherwise the menu could show a chord that does something else, or none. The Mac chords are
-/// checked from the table rather than the keymap, since this test does not run on a Mac.
+/// terminal's context; otherwise the menu could show a chord that does something else, or none. The one exception is
+/// Paste via File Upload's binding on a direct agent's surface, which may exist only on the terminal's own chord, so
+/// whichever binding the menu shows, it shows the same chord. The Mac chords are checked from the table rather than
+/// the keymap, since this test does not run on a Mac.
 #[gpui::test]
 fn the_mac_menu_is_the_old_apps_with_no_close_window(cx: &mut TestAppContext) {
     test_support::install(cx);
@@ -180,14 +182,37 @@ fn the_mac_menu_is_the_old_apps_with_no_close_window(cx: &mut TestAppContext) {
                 .map(|(chord, _)| chord)
                 .collect();
             assert_eq!(mac, [shown], "the Edit item for {action} shows {shown}");
+            let terminal_chords: Vec<_> = keymap
+                .bindings()
+                .filter(|binding| binding.action().name() == action)
+                .filter(|binding| {
+                    binding.predicate().map(|predicate| predicate.to_string())
+                        == Some(TERMINAL_CONTEXT.to_string())
+                })
+                .map(|binding| binding.keystrokes().to_vec())
+                .collect();
             for binding in keymap.bindings() {
-                if binding.action().name() == action {
-                    assert_eq!(
-                        binding.predicate().map(|predicate| predicate.to_string()),
-                        Some(TERMINAL_CONTEXT.to_string()),
-                        "{action} is bound only in a focused terminal, so no other chord shows beside it"
-                    );
+                if binding.action().name() != action {
+                    continue;
                 }
+                let context = binding.predicate().map(|predicate| predicate.to_string());
+                // A direct agent's surface takes Paste via file upload on the terminal's own chord (R-MV5XQ): a second
+                // context, but never a second chord beside the menu item.
+                if action == PasteViaFileUpload.name()
+                    && context == Some(DIRECT_AGENT_CONTEXT.to_string())
+                {
+                    assert!(
+                        terminal_chords.contains(&binding.keystrokes().to_vec()),
+                        "{action} is bound on a direct agent's surface only on the terminal's chord"
+                    );
+                    continue;
+                }
+                assert_eq!(
+                    context,
+                    Some(TERMINAL_CONTEXT.to_string()),
+                    "{action} is bound only in a focused terminal (or, on its chord, a direct agent's surface), so \
+                     no other chord shows beside it"
+                );
             }
         }
         let fields = edit_actions
@@ -211,10 +236,10 @@ fn the_mac_menu_is_the_old_apps_with_no_close_window(cx: &mut TestAppContext) {
 /// click on it is never silently dropped. The Edit items are enabled exactly where their action is handled, which is
 /// what GPUI asks before macOS enables an item: in a focused text field every item but Paste via File Upload (Copy,
 /// Paste and Select All included, although they dispatch the terminal's actions, since the field hands them on to its
-/// own), while Paste via File Upload stays disabled there, since it uploads to a session's host and only a terminal has
-/// one; and none with a control focused, where nothing could be edited or copied. Asked in a real window wrapped in
-/// Kit's root, with the field focused and then a control. A focused terminal's Edit items are the terminal tests'
-/// (`the_edit_menus_copy_paste_and_select_all_reach_a_focused_terminal`).
+/// own), while Paste via File Upload stays disabled there, since it uploads to a session's host and only a terminal or
+/// a directly integrated agent's surface has one; and none with a control focused, where nothing could be edited or
+/// copied. Asked in a real window wrapped in Kit's root, with the field focused and then a control. A focused
+/// terminal's Edit items are the terminal tests' (`the_edit_menus_copy_paste_and_select_all_reach_a_focused_terminal`).
 #[gpui::test]
 fn the_menus_commands_are_handled_app_wide_and_the_edit_items_by_a_focused_field(
     cx: &mut TestAppContext,
@@ -287,7 +312,8 @@ fn the_menus_commands_are_handled_app_wide_and_the_edit_items_by_a_focused_field
         "the premise: the text field holds focus"
     );
     for (name, on) in available(cx) {
-        // Paste via File Upload is the terminal's alone: a text field has no host to upload to.
+        // Paste via File Upload belongs to a terminal or a directly integrated agent's surface: a text field has no
+        // host to upload to.
         let expected = name != "Edit > Paste via File Upload";
         assert_eq!(on, expected, "{name} in a focused text field");
     }

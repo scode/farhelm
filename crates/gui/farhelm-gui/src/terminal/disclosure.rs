@@ -72,7 +72,9 @@ pub(crate) type Drawn = Rc<Cell<Option<DrawnPanel>>>;
 /// the panel still belongs to the rendered frame before it relies on any overlap result.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct DrawnPanel {
-    pub(super) bounds: Bounds<Pixels>,
+    /// Where the panel was painted. Owners outside the terminal read it too: a directly integrated agent's transcript
+    /// tells a display drawn over the pointer from the pointer leaving by it.
+    pub(crate) bounds: Bounds<Pixels>,
     pub(super) area: Bounds<Pixels>,
     hitbox: HitboxId,
 }
@@ -80,14 +82,14 @@ pub(crate) struct DrawnPanel {
 /// What blocked the click. An absent or clipped panel has the old "not visible" explanation, even when a cover
 /// also overlaps it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Hidden {
+pub(crate) enum Hidden {
     NotVisible,
     Covered,
 }
 
 impl Hidden {
     /// The old app's `admitDisclosure` wording for a web or tunnel open.
-    pub(super) const fn link_words(self) -> &'static str {
+    pub(crate) const fn link_words(self) -> &'static str {
         match self {
             Self::NotVisible => {
                 "cannot open: full link details are not visible; enlarge the window and hover again"
@@ -100,7 +102,7 @@ impl Hidden {
 
     /// The same refusal for a file link, naming what the click asked for: the old app's download wording for a save
     /// (an opening click saves first), and the same sentence saying "copy" for a copy of the contents.
-    pub(super) const fn file_words(self, action: ClickAction) -> &'static str {
+    pub(crate) const fn file_words(self, action: ClickAction) -> &'static str {
         match (self, action) {
             (Self::NotVisible, ClickAction::Download | ClickAction::Open) => {
                 "cannot download: full file details are not visible; enlarge the window and hover again"
@@ -120,7 +122,7 @@ impl Hidden {
 
 /// The disclosure must fit inside the window's content area and remain uncovered in the last rendered frame.
 /// Checking the hitbox itself keeps a retained record from an earlier frame from admitting a click.
-pub(super) fn visibility(drawn: &Drawn, window: &Window) -> Result<(), Hidden> {
+pub(crate) fn visibility(drawn: &Drawn, window: &Window) -> Result<(), Hidden> {
     let panel = drawn.get().ok_or(Hidden::NotVisible)?;
     if !fits(panel.bounds, panel.area) {
         return Err(Hidden::NotVisible);

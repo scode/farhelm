@@ -576,10 +576,7 @@ impl SessionPane {
                 && !unavailable
                 && let Some(set) = &mounted.set
             {
-                let terminals: Vec<_> = set.read(cx).terminals().cloned().collect();
-                for terminal in terminals {
-                    terminal.update(cx, |terminal, cx| terminal.reconnect_now(cx));
-                }
+                set.update(cx, |set, cx| set.reconnect_now(cx));
             }
             mounted.stale = unavailable;
         }
@@ -614,15 +611,36 @@ impl SessionPane {
         }
     }
 
-    /// The session shortcuts can reach the main view before the terminal sees their keys. Ask the shown terminal
-    /// directly whether the focused input method still has marked text.
-    pub(crate) fn terminal_is_composing(&self, window: &Window, cx: &App) -> bool {
-        self.mounted
+    /// Whether an input method is composing in the shown surface: the shown terminal has marked text, or the shown
+    /// directly integrated agent's prompt editor does. The session shortcuts can reach the main view before the
+    /// surface sees their keys, so they ask the surface directly (R-VDCN9).
+    ///
+    /// An associated function on the pane's entity rather than a method: reading a text field's marked text takes the
+    /// window and the app mutably (`TextInputState::is_composing`), which a borrow of the pane would hold.
+    pub(crate) fn surface_is_composing(
+        pane: &Entity<SessionPane>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let Some(set) = pane
+            .read(cx)
+            .mounted
             .read(cx)
             .and_then(Option::as_ref)
-            .and_then(|mounted| mounted.set.as_ref())
-            .and_then(|set| set.read(cx).shown())
-            .is_some_and(|terminal| terminal.read(cx).is_composing(window))
+            .and_then(|mounted| mounted.set.clone())
+        else {
+            return false;
+        };
+        let set = set.read(cx);
+        if let Some(terminal) = set.shown() {
+            return terminal.read(cx).is_composing(window);
+        }
+        let editor = set
+            .shows_main()
+            .then(|| set.main().direct_agent())
+            .flatten()
+            .and_then(|view| view.read(cx).composer_state());
+        editor.is_some_and(|editor| editor.is_composing(window, cx))
     }
 
     /// Forward a tab shortcut only to the terminal set mounted under the current UI session. Cards without
@@ -898,10 +916,9 @@ impl Render for SessionPane {
         let agent_shown = notice.is_none()
             && !shows_card
             && !row.as_ref().is_some_and(retired::shows_row)
-            && terminals.as_ref().is_some_and(|set| {
-                let set = set.read(cx);
-                set.shown() == Some(set.agent())
-            });
+            && terminals
+                .as_ref()
+                .is_some_and(|set| set.read(cx).shows_main());
         let trust = row
             .as_ref()
             .and_then(|row| trust_band::draw(&self.trust_band, &key, row, agent_shown, cx));

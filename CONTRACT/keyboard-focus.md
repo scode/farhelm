@@ -38,7 +38,9 @@ the test in R-8E0C9.
   dialog is open (SSH question exceptions in R-2A0B1 and R-AMC9A).
 - R-54J4H: A waiting item is reached with the pointer or a shortcut that answers or focuses it (known gap: how each kind
   announces itself and which shortcuts reach it is not settled).
-- R-Y35VV: While a terminal has focus, Tab, Escape, Enter and ordinary keys go to its program, even while an item waits.
+- R-Y35VV: While a terminal has focus, Tab, Escape, Enter and ordinary keys go to its program, even while an item waits;
+  a waiting item takes none of a directly integrated agent's prompt editor's keys either (its own ask bar aside:
+  R-N40W8).
 - R-2A0B1: An SSH question from a host's first connection attempt at startup may open its popover on the answer field,
   only before the first key or click after opening Farhelm.
 - R-AMC9A: SSH questions from later connection attempts wait in the sidebar, except a sign-in the user just started and
@@ -48,7 +50,8 @@ the test in R-8E0C9.
 **Where focus rests**
 
 - R-S0XCJ: On the main screen with no dialog, menu or popup list open, whenever nothing holds focus it goes to the
-  selected session's terminal, whatever the cause (shell-tab exit and accepted gap in detail).
+  selected session's terminal (a directly integrated agent's surface, R-Y35VV), whatever the cause (shell-tab exit and
+  accepted gap in detail).
 - R-QTNR6: The terminal never takes focus from a control that holds it, such as the session filter or a header button.
 - R-R9CNH: With no terminal on screen and an empty fleet, focus rests on Welcome's Start a session in the main pane;
   while it is disabled the window has no home control.
@@ -259,9 +262,15 @@ enforced_by: review
 A waiting item does not capture them: Escape typed into a terminal while a question waits on that session goes to the
 terminal's program, not to the question.
 
+A directly integrated agent's surface stands where the agent's terminal would: it is the session's home surface for
+global and session shortcuts and for R-REG31's Escape guard, and its prompt editor, a text field, keeps Escape, Enter
+and ordinary keys for the surface rather than for a waiting item. Tab is not among them: as in any text field, it moves
+focus. The surface's own permission request answers to its keys only as R-N40W8 says.
+
 enforced_by:
 test:crates/gui/farhelm-gui/src/approvals/region_tests.rs::an_arriving_request_takes_no_focus_and_enter_answers_nothing,
 test:crates/gui/farhelm-gui/src/actions_tests.rs::escape_in_a_terminal_goes_to_the_program_and_leaves_a_tooltip_open,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_escape_right_after_a_dialog_closed_does_not_cancel_the_turn,
 review
 
 ### R-2A0B1: The startup SSH question may open
@@ -295,7 +304,8 @@ test:crates/gui/farhelm-gui/src/sign_in/tests.rs::an_ssh_question_mid_work_waits
 The causes include: the user closed or deleted the focused control; it went away on its own (the last notice was
 dismissed, a shell tab exited); or Farhelm selected the next session after a Delete, including a Delete from the command
 line or by an agent, whose terminal then takes the rest of the user's typing. When a shell tab exits on its own while
-the user types in it, the nearest earlier surviving tab takes focus, or the session's main terminal if there is none.
+the user types in it, the nearest earlier surviving tab takes focus, or the session's main terminal if there is none. In
+a directly integrated agent's session, its surface is home in place of the terminal (R-Y35VV).
 
 Accepted gap: because focus returns home on its own, a key can occasionally land in a terminal unexpectedly. That is
 accepted in exchange for never having to click back into the terminal. A short delay before the terminal takes focus

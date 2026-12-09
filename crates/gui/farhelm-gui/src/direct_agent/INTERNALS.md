@@ -1,0 +1,266 @@
+# Direct-agent surface: internals
+
+Rules for changing the direct-agent surface: when queued prompts go out, what Escape and Ctrl+C take back, how folds
+persist, how the transcript follows its newest rows and how much of it is kept, where focus goes and how the keyboard
+scrolls, which keys answer a permission request, how attachments reach a prompt, how a draft outlives the view, what a
+copy holds, and how a row's links are found and followed.
+
+## Summary
+
+**Prompts**
+
+- R-89Q4W: The oldest queued prompt goes out only while the attachment is live, the surface usable, no turn running, the
+  agent not ended, no prompt in flight, none of ours relayed without its turn's start and none held by the supervisor.
+- R-DBDAA: Escape in an empty editor drops the last queued prompt, then cancels the turn; Ctrl+C with nothing selected
+  clears the draft, then cancels the turn.
+
+**The transcript**
+
+- R-W4Y0S: A drawer the user folded or opened keeps that state as its call finishes and through a reattach's rebuild.
+- R-Q76YA: The transcript follows its newest rows while following is set: reaching the bottom or being clamped onto it,
+  End, the pill or sending a prompt sets it, and any upward scroll the user makes clears it; otherwise the rows appended
+  since, and not rows a fold opened, are counted on the `↓ N new lines` pill (rows that arrive while detached and come
+  back in the snapshot go uncounted: accepted gap in detail), and a trim keeps the reader's rows in place.
+- R-9AFFA: The model keeps at most 8192 items and 2 MiB of item text; past either it drops its oldest items to three
+  quarters of both, with a marker. The view's rows, sentences and link targets are a cache, made again when the model's
+  generation moves, in which an unchanged row keeps its sentence and link targets.
+
+**Focus**
+
+- R-40VYY: Focus that lands on the surface's own handle goes on to the prompt editor through the focus coordinator; an
+  inert or ended surface keeps none.
+- R-7Q1B1: The transcript is a named tab stop before the prompt editor, through the component layer's scroll stop, whose
+  scroll keys scroll it; the surface's own handle is no stop. Shift+PageUp/PageDown scroll it from the editor. Its fold
+  rows are clicked, not focused.
+
+**Keys, attachments, drafts and copy**
+
+- R-K1HWE: A permission request is answered by key only through the surface's capture-phase key listener and the
+  editor's arrow and Enter hooks, past a 400 ms guard on the executor's clock, with the option IDs the bar first drew.
+- R-1S9PD: An uploaded attachment becomes a chip whose host path the next prompt carries in `SendPrompt.attachments`, at
+  most 32 to a prompt; nothing is typed into the editor, and carried notices reach it only through the set.
+- R-F8PMQ: The editor's draft and chips are kept per UI session and session key, and a view made again opens on them.
+- R-NZ6AQ: A copy of selected rows is built from the same sentences the rows draw, through the tracked clipboard write.
+
+**Links**
+
+- R-NFHM0: A row's links are the terminal recognizers' finds in its unescaped host stretches, located under the pointer
+  through the drawn text's own layout; a path goes through the terminal's file links keyed by its row and range.
+
+## Rules
+
+### R-89Q4W: When a queued prompt goes out
+
+Beyond R-ATSYP (prompts typed while the agent works queue locally and go in order when the turn ends): the queue is
+checked after every batch of stream events, after a submit, and when the surface stops being inert. With one prompt in
+flight at a time, the supervisor never gets two prompts for one turn from this viewer.
+
+The gate reads the turn from the transcript, which learns of a turn from `TurnStarted`. The supervisor relays a prompt's
+`UserPrompt` as it sends it to the agent and that turn's `TurnStarted` right after, but the two can reach the view in
+different delivery batches. So a `UserPrompt` closes the gate itself (`turn_pending`) until the next `TurnStarted`,
+`TurnFinished`, `Exited` or snapshot, and the next queued prompt cannot slip out between them. Any `UserPrompt` closes
+it, not only one with this viewer's text: another viewer's prompt starts a turn just the same.
+
+The gate also stays closed while a snapshot shows prompts the supervisor holds for the agent's next turn
+(`DirectAgentSnapshot::queued_prompts`): they go first, and each leaves the held list when its `UserPrompt` comes.
+
+enforced_by: test:tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends,
+test:tests.rs::a_queue_of_two_waits_for_each_turn_even_when_its_start_comes_late,
+test:tests.rs::a_prompt_the_supervisor_holds_shows_as_queued_at_the_agent,
+test:transcript.rs::held_prompts_leave_when_they_are_sent_or_the_agent_ends
+
+### R-DBDAA: What Escape and Ctrl+C take back
+
+Escape in an empty editor takes back the most recent thing the user asked for first: the last queued prompt, and only
+with the queue empty does it cancel the turn. Ctrl+C keeps the terminal's meaning of interrupt without costing a draft
+by accident: with text in the editor it clears it, and with the editor empty it cancels the turn. Both send nothing
+while no turn runs or the surface cannot send. Prompts the supervisor already holds (shown queued at the agent) are not
+taken back; Escape drops only the local queue's last prompt.
+
+enforced_by: test:tests.rs::escape_drops_the_last_queued_prompt_before_it_cancels_the_turn,
+test:tests.rs::escape_with_only_held_prompts_cancels_the_turn_and_leaves_them,
+test:tests.rs::ctrl_c_clears_a_draft_and_then_cancels_the_turn
+
+### R-W4Y0S: Folds are the user's
+
+Beyond R-P2FZ3 (a fold the user changes stays as they left it): the fold state lives in the transcript model keyed by
+the tool call's ID, or a thought's turn and place, and a snapshot's rebuild carries it over, so the defaults never undo
+a choice. A thought outside any turn (one from before the first `TurnStarted`, or whose turn the bound cut away) is
+keyed by no turn at all, so it never shares a key with a real turn's thought.
+
+enforced_by: test:tests.rs::a_drawer_the_user_folded_stays_folded_when_its_call_finishes,
+test:transcript.rs::a_snapshot_rebuilds_the_transcript_and_keeps_the_users_folds,
+test:transcript.rs::a_thought_cut_from_its_turn_never_takes_a_real_turns_key
+
+### R-Q76YA: Following the newest rows
+
+Following is an explicit state, not a reading of the scroll position. Reaching the bottom sets it (a wheel or the scroll
+keys stopping within a 2 px rounding allowance of it, End), and so do the pill and sending a prompt; so does finding the
+offset exactly at the bottom, where a fold or a resize clamps a reader who was just above it, since they then see the
+newest row. Any upward scroll the user makes clears it, however small, so a gentle scroll up is never snapped back. The
+user's scrolling is told from the frame's own by comparing the offset at each draw with where the last frame left it,
+recorded after GPUI's clamp and scroll to the bottom, so a fold's clamp, a resize or a trim never reads as the user
+scrolling. The offset compared is clamped to the top first: GPUI's wheel handler leaves a turn unclamped until the next
+layout, so an upward wheel over a transcript too short to scroll would otherwise read as a scroll up though nothing
+moved. While following, the transcript is scrolled to its bottom on every frame, not only when rows are added, so a
+streaming reply that grows its last row by wrapping stays in view; otherwise output never moves the reader.
+
+The pill counts the rows appended since the reader left the bottom: the model's rows plus the rows its trims dropped
+(`Transcript::trimmed_rows`), less the marker and less the net rows fold changes added (`Transcript::fold_rows`: a
+drawer the user opened or folded, with every drawer an agent gave the same tool call ID, and a call whose finish flipped
+its drawer's default as it arrived, never again when a snapshot's rebuild replays it), against that count when the
+bottom was last seen. A trim or a fold therefore never hides new rows by shrinking the total, and a drawer opened above
+the reader is never counted as new. When a trim drops rows above a reader who scrolled up, the offset moves by the
+height those rows had in the last layout (less the marker's, when the trim added it), so the rows under the reader stay
+where they were. After a snapshot's rebuild the last layout says nothing about the new rows, so nothing is moved.
+
+A snapshot's rebuild counts its rows afresh, and a reattach's snapshot can bring back rows a trim dropped, which the
+trimmed count already holds. So the count is rebased as the snapshot is applied, not at the next draw: the rows counted
+as new just before the snapshot are still counted after it. The view goes on receiving output while it is not drawn (a
+shell tab or another session in front), and a snapshot can share a delivery with the output before it, so a rebase at
+the draw would drop whatever arrived since the last one. Accepted gap: rows that arrive while detached and come back in
+the snapshot cannot be told from the rest of it, so they go uncounted.
+
+enforced_by: test:tests.rs::a_reader_scrolled_up_stays_put_and_the_pill_counts_what_arrived,
+test:tests.rs::a_row_growing_at_the_bottom_stays_in_view, test:tests.rs::a_one_pixel_scroll_up_stops_following,
+test:tests.rs::a_trim_keeps_a_scrolled_up_readers_rows_and_counts_only_new_ones,
+test:tests.rs::an_upward_wheel_over_a_short_transcript_keeps_following,
+test:tests.rs::opening_a_drawer_above_a_scrolled_up_reader_is_not_new_output,
+test:tests.rs::a_call_folding_as_it_finishes_leaves_the_pill_counting_what_arrives,
+test:tests.rs::a_reattach_after_a_trim_keeps_the_pill_count,
+test:tests.rs::a_fold_at_the_bottom_while_following_keeps_following,
+test:tests.rs::a_clamp_to_the_exact_bottom_resumes_following,
+test:tests.rs::a_resize_that_clamps_a_reader_onto_the_bottom_resumes_following,
+test:tests.rs::output_just_before_a_reattachs_snapshot_is_still_counted,
+test:tests.rs::output_while_the_view_is_not_drawn_is_counted_across_a_reattach,
+test:tests.rs::opening_drawers_that_share_a_reused_id_is_not_new_output,
+test:transcript.rs::fold_changes_are_counted_apart_from_new_rows
+
+### R-9AFFA: The bounded model and the row cache
+
+The supervisor bounds its own transcript (R-6A50T's snapshot carries `earlier_omitted`), but a live view appends for as
+long as it stays attached, so the GUI's model has its own bound: at most 8192 items and 2 MiB of item text. Past either,
+it drops items from the front until it is under three quarters of both (the newest item stays whatever its size), counts
+the rows they made, and marks the cut above the first row as a cut snapshot does (`earlier_omitted`); the folds of what
+remains stay as they were. The slack keeps trims rare: trimming only to the budget would cut again on every later delta
+once a long session reached it, moving the rows under a reader and every row's index.
+
+Laying out rows, building their host sentences and finding their links is the costly part of a frame. The model counts a
+generation that every change to what it shows bumps (an applied event, a fold toggled, a trim), and the view lays its
+rows out again only when that generation moves. Even then the rows themselves are made again from the whole model, but a
+row equal to the row at the same index before keeps its sentence and link targets, which are made for that index, so
+while a reply streams only its last row's sentence is built and its links found again. Scrolling changes none of it;
+GPUI's own scroll handling redraws the view, so the view adds no notify of its own. The selection is dropped when the
+rows up to its last row change, since its indices would then name other rows.
+
+enforced_by: test:transcript.rs::the_model_drops_its_oldest_items_past_its_bounds_and_says_so,
+test:tests.rs::a_selection_goes_when_the_rows_above_it_change, review
+
+### R-40VYY: Focus goes on to the editor
+
+The surface's own handle is what the session view makes home, as an attached terminal's is, and focus that lands on it
+is handed to the editor through `focus::focus_control`, which leaves focus alone while a dialog holds it. An inert
+surface tracks no handle and draws no editor, and an ended one draws no editor, so neither keeps focus.
+
+enforced_by: test:tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends, review
+
+### R-7Q1B1: Keyboard scrolling
+
+The transcript holds nothing focusable, so by R-A06TZ it gets the component layer's one scroll stop (R-KNSJK): a tab
+stop named "Transcript" that the scroll keys scroll while it is focused. It is drawn above the prompt editor, and GPUI
+orders tab stops as they are drawn, so it comes before the editor: Shift+Tab from the editor reaches it, and Tab from
+the editor goes on to whatever the window draws next. The surface's own focus handle is not a tab stop: it is the
+programmatic home that R-40VYY hands on to the editor, and as a stop it would hand Shift+Tab straight back to the editor
+and trap it there.
+
+From the editor, Shift+PageUp and Shift+PageDown scroll the transcript as they scroll a terminal's scrollback, so a
+keyboard user can read back without leaving the prompt. Fold rows are clickable only: they are not tab stops, since a
+stop per drawer would put hundreds of stops between the editor and the rest of the window.
+
+enforced_by: test:tests.rs::tab_reaches_the_transcript_and_the_scroll_keys_scroll_it,
+test:tests.rs::a_reader_scrolled_up_stays_put_and_the_pill_counts_what_arrived
+
+### R-K1HWE: Where the answer keys are read
+
+Beyond R-N40W8 and the GUI's R-AMSNJ: `y`, `a`, `n`, digits and Alt with a digit are read by the surface's root
+`capture_key_down`, which stops a key it takes so it never types; Kit's field binds none of them. Up, Down and Enter are
+Kit's bindings, so they reach the surface through the editor's `on_vertical_if` hook and its `Submitted` event instead.
+Every one checks the guard against `cx.background_executor().now()`, the clock the tests advance, from when the bar
+first drew the request, and asks the editor whether an input method is composing. The options a key answers with are
+recorded as the bar first drew them and kept for that request, so a key acts on the ID the user saw.
+
+enforced_by: test:tests.rs::ask_keys_wait_out_the_guard_and_a_draft_takes_only_alt_digits,
+test:tests.rs::an_empty_editors_single_keys_and_arrows_answer_with_the_drawn_option,
+test:tests.rs::answer_keys_wait_while_an_input_method_composes
+
+### R-1S9PD: Attachments become chips
+
+Beyond R-PGWZB: the surface owns its own `Attachments` (the terminal's pipeline and strip) and takes its `Uploaded`
+events itself. Where a terminal types the shell-quoted path, the surface keeps the raw host path on a chip; `submit`
+sends the chips' paths with the text and clears them, and a chip removed before then is never sent. A paste in the
+editor hands files and images to the pipeline before Kit pastes; text stays Kit's.
+
+One prompt carries at most `DIRECT_AGENT_MAX_ATTACHMENTS` (32) files, the stream codec's bound. A file offered past it
+is refused before it uploads, with a note that names the count, and `submit` refuses an over-full set the same way (a
+kept draft can predate the bound); neither ever says the prompt is too long.
+
+Upload notices an old view left (carried lines) are the terminal set's to route, as for a terminal (R-6YTCT): the
+surface's `Attachments` does not take them itself, and the set hands them to whatever the pane shows once a remembered
+tab's restore settles, the surface only when no tab is chosen.
+
+enforced_by: test:tests.rs::a_dropped_file_rides_the_next_prompt_as_a_removable_chip,
+test:tests.rs::a_file_past_the_bound_is_refused_by_the_count,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_direct_agent_sessions_restored_tab_takes_the_carried_upload_notice
+
+### R-F8PMQ: The draft outlives the view, not the UI session
+
+Every edit, and every change the surface makes itself (`set_text` reports none), writes the draft and chips to
+`drafts::PromptDrafts` under the current UI session; the editor is seeded from it when made. A reset makes a new UI
+session, which finds nothing (R-PFA82). A history walk shows entries without touching the kept draft, so leaving the
+walk restores what the user had typed.
+
+enforced_by: test:tests.rs::up_and_down_walk_the_prompt_history_back_to_the_draft,
+test:tests.rs::a_remounted_view_opens_on_the_kept_draft
+
+### R-NZ6AQ: A copy is the drawn text
+
+Beyond R-Z6HX9: selection is by whole rows, by index into the view's cached rows, and is dropped when a snapshot
+rebuilds the rows, a fold opens or closes, or the rows it covers change (R-9AFFA). The copy joins each selected row's
+sentence as `HostSentence::shown_text` gives it (the same builder the row draws with, so markdown markers are gone and
+host values are escaped), plus its stat, and writes it with `components::write_clipboard`, which counts the write
+(R-1JGRX).
+
+enforced_by: test:tests.rs::a_drag_across_rows_copies_what_they_show,
+test:tests.rs::a_selection_goes_when_the_rows_above_it_change
+
+### R-NFHM0: How a row's links are found and followed
+
+Beyond R-Z6HX9: each host part of a row's sentence offers what `farhelm_grid_model::text_links` finds in its drawn
+spelling, kept only where the stretch neither contains nor touches an escape (`HostText::plain_stretches`), so the text
+a click acts on is the host's own bytes, exactly as drawn. A printed address that `web_target`'s strict rule refuses is
+no link. The ask bar's copy of a call's details is not the transcript and offers none.
+
+The pointer is mapped to a link by the row's drawn text itself (`TextProbe`: the GPUI text layout of the last painted
+frame), never by measuring the monospace face, so wrapping and emphasis cannot shift a link from where it is drawn. A
+probe answers nothing until its row has been painted. A hover is the row, the link's number in the row and what it does;
+a redraw in which the row does not hold that link at that number ends it.
+
+A path is a `LinkRange::Span` (the row, the byte range of the row's shown text, the path as printed) handed to the
+terminal's `FileLinks`, so the check, the display, the click's judgement and refusals, the save, the copy and the status
+line are the terminal's code. The display opens by the pointer as a terminal's does; a display drawn over the pointer
+keeps the hover rather than closing and reopening, and a click then lands on the display, never on the link under it. A
+press on a link still starts a row selection: a drag past the threshold drops the press, so it opens nothing.
+
+A web address opens on click as printed. Beyond R-99F5K: on hover, a loopback address (R-RN9SB's set) has the session's
+tunnels read through the terminal's code (`tunnels::follow_loopback_hover`), and in the Mac app, when the session is
+remote, the destination display opens with `Tunnels::port_hint`: the terminal's naming of host and port, saying a click
+opens it on this Mac (R-99F5K). A click on such an address waits for that display to have been visible, as a terminal's
+does; no modifier changes what it opens, and nothing here calls `Tunnels::open`. Any other web address has no display.
+
+enforced_by: test:tests.rs::a_printed_web_address_opens_on_click,
+test:tests.rs::a_remote_loopback_address_names_its_host_and_a_plain_click_opens_it_here,
+test:tests.rs::a_cmd_click_on_a_remote_loopback_address_opens_it_as_printed,
+test:tests.rs::a_local_sessions_loopback_address_gets_no_hover,
+test:tests.rs::a_hovered_path_shows_the_file_display_once_the_host_vouches_for_it,
+test:tests.rs::a_click_on_a_checked_path_saves_the_disclosed_file,
+test:tests.rs::a_link_inside_escaped_text_stays_escaped_and_plain

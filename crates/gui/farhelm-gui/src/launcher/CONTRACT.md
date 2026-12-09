@@ -2,7 +2,7 @@
 summary = "The session launcher (New, Clone, Replace with, Restart with): draft, recents, folder check, host picker, model field, escalation notice, YOLO and sandbox questions, launch and wake."
 depends = ["crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/harness","crates/gui/farhelm-gui/src/hosts","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/templates"]
 wire_depends = ["crates/farhelm-helm/src/ui_channel"]
-implements = ["launcher-composer","launcher-flow","launch-agent-options","session-creation","checkouts","environments-sandbox-sessions","environments-containers","sessions-restart","sessions-lifecycle","keyboard-focus","desktop-chrome-and-ui","harness-custom","agent-cli-launch","tensorlake-hosts","templates-quick-launch","agent-integration","templates","harness-shells"]
+implements = ["launcher-composer","launcher-flow","launch-agent-options","session-creation","checkouts","environments-sandbox-sessions","environments-containers","sessions-restart","sessions-lifecycle","keyboard-focus","desktop-chrome-and-ui","harness-custom","agent-cli-launch","tensorlake-hosts","templates-quick-launch","agent-integration","templates","harness-shells","direct-agents","session-view"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/launcher.rs"
@@ -12,12 +12,12 @@ reason = "module file beside its directory"
 [[allowance]]
 file = "INTERNALS.md"
 kind = "size"
-reason = "64 launcher rules from the composer, launch-template and wake units, one per reviewable promise"
+reason = "66 launcher rules from the composer, launch-template and wake units, one per reviewable promise"
 
 [[allowance]]
 file = "INTERNALS.md"
 kind = "summary"
-reason = "64 rule summaries come to 10.2 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
+reason = "66 rule summaries come to 10.7 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 
 [[allowance]]
 file = "CONTRACT.md"

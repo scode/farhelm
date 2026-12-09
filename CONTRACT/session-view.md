@@ -81,10 +81,11 @@ filters in the session-list part, and the terminal's own behavior in the termina
 **The attached terminal**
 
 - R-0BN45: The attached client owns input and terminal dimensions: the PTY resizes to it, and the last size sticks when
-  nothing is attached.
+  nothing is attached. A directly integrated agent's surface has no PTY; its shell tabs follow this rule.
 - R-RSRBF: Reconnecting replays the terminal so the session looks as if the client had stayed attached, apart from
-  redraws caused by dimension changes.
-- R-KXZG3: The host-side terminal retains, and replay covers, at least the current screen plus 10,000 lines of
+  redraws caused by dimension changes; a directly integrated agent's surface instead replays its bounded transcript
+  (R-VVYHG).
+- R-KXZG3: A host-side PTY terminal retains, and replay covers, at least the current screen plus 10,000 lines of
   scrollback.
 
 **The top row**
@@ -100,7 +101,9 @@ filters in the session-list part, and the terminal's own behavior in the termina
   tooltips and accessible descriptions giving the specific reason (an independently available Restart with stays
   available: R-CTR2H).
 - R-1DHJ0: For conversation-reporting agents, the reason names the agent and when Restart normally becomes available, or
-  says the conversation was never captured, and invites feedback.
+  says the conversation was never captured, and invites feedback; a directly integrated agent's reason instead says
+  Farhelm has no conversation it can resume for the session, points to Restart with… in the Restart menu, and invites
+  feedback.
 - R-C34JG: The supervisor's refusal of such a Restart and the agent instructions state the same timing, without the
   feedback invitation; a directly integrated agent's refusal names the conversation the session kept instead (R-A6JEC).
 - R-CTR2H: An unavailable plain Restart does not hide an independently available Restart with; the menu stays available
@@ -373,7 +376,8 @@ enforced_by: test:crates/farhelm/tests/e2e/session_lifecycle.rs::reattach_replay
 
 ### R-KXZG3: The scrollback floor
 
-This is a floor: the host-side terminal may keep more.
+This is a floor: the host-side terminal may keep more. A directly integrated agent's transcript is not a terminal and
+has its own bound (R-VVYHG); its shell tabs are PTY terminals and keep this floor.
 
 enforced_by: review
 
@@ -426,10 +430,21 @@ For an agent that reports conversations, a running session's explanation says, n
 becomes available for it (Codex, for instance, once the first prompt is submitted), and an ended session's explanation
 says its conversation was never captured. Both invite the user to send feedback if that is not what happened.
 
+A directly integrated agent's explanation is the same whether the session runs or ended: it names the agent, says
+Farhelm has no conversation it can resume for the session, and says that Restart with… in the Restart menu can restart
+the session on a conversation named by ID, with a launch whose agent can continue it, before saying Replace starts the
+session over. It invites feedback if the user expected Restart. It claims no timing and no capture, because the same
+offer stands for a run that has not reported yet, for one whose agent can continue no conversation, where the timing
+never comes true, and for a session that kept an earlier run's capture, where "never captured" is false
+(`crates/farhelm-supervisor/src/direct_agent`, R-A6JEC).
+
 Why: Farhelm cannot tell a report still to come from one that never will.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::restart_says_why_it_is_unavailable_and_sends_nothing,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_direct_agents_unavailable_restart_points_to_restart_with,
+test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::a_direct_agents_recovery_card_points_to_restart_with_before_replace,
+test:crates/gui/farhelm-gui/src/session_list/restart.rs::a_direct_agents_restart_reason_points_to_restart_with_before_replace,
 review
 
 ### R-C34JG: The same timing everywhere
@@ -451,7 +466,8 @@ review
 ### R-CTR2H: Restart with stays reachable
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::an_unavailable_choice_stays_in_its_menu_with_its_reason
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::an_unavailable_choice_stays_in_its_menu_with_its_reason,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_direct_agents_unavailable_restart_points_to_restart_with
 
 ### R-GG433: Replace's confirmation
 

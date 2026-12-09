@@ -39,7 +39,8 @@ displays and clicks, file copy, what the terminal carries across a UI-session re
   survives, and an explicit choice ends restoration.
 - R-6YTCT: A reset abandons the request of an upload it cut off, and nothing retries it; shown attachment failures and
   pending upload interruptions survive the reset and go to the restored terminal; interruptions with no terminal to take
-  them become window notices, so the user sees each once (conditions in detail).
+  them become window notices, so the user sees each once (conditions in detail). A direct agent's surface takes them as
+  a terminal does.
 - R-P79B4: While a remembered tab being restored is still attaching or automatically reconnecting, carried upload
   notices wait and go to the terminal finally shown; leaving before restoration settles promotes interrupted uploads to
   window notices.
@@ -188,6 +189,10 @@ the upload was sent. Once posted, those interruptions are out of `Carried`, so t
 listing that proves the session gone still prunes its already-shown failures when a terminal's attachments check the
 store.
 
+A directly integrated agent's session has the direct-agent surface as its main surface (R-GB343), whose own attachments
+take the carried notices as an agent terminal's do: the set hands them to the surface while no shell tab is chosen, and
+to the shown shell tab otherwise.
+
 enforced_by: test:attachments/tests.rs::a_reset_reports_a_cut_off_upload_in_the_new_agent_terminal,
 test:set/tests.rs::an_interrupted_upload_is_reported_once_across_a_tab_restore,
 test:set/tests.rs::leaving_during_tab_restore_posts_the_pending_upload_notice,
@@ -197,9 +202,11 @@ test:attachments/tests.rs::after_a_reset_the_lines_of_a_session_gone_from_the_li
 
 While a remembered tab is still attaching or automatically reconnecting, carried upload notices wait. They go to the
 terminal the desktop ends up showing. Leaving the session before restoration settles promotes pending interrupted
-uploads to the window's notices.
+uploads to the window's notices. A direct agent's session waits the same way, and its restored shell tab, not the hidden
+direct-agent surface, takes them.
 
 enforced_by: test:set/tests.rs::a_closed_remembered_tab_routes_the_upload_notice_to_main,
+test:set/tests.rs::a_direct_agent_sessions_restored_tab_takes_the_carried_upload_notice,
 test:set/tests.rs::leaving_during_tab_restore_posts_the_pending_upload_notice,
 test:set/tests.rs::a_restored_shell_tab_receives_its_interrupted_upload_notice
 
@@ -233,7 +240,13 @@ cells (`files.rs`). A redraw that finds the same link again is the same hover an
 settled non-actionable result. A changed link (other text over the same cells, a path that grew, other cells) is a new
 hover and checks again. Leaving drops the check, and dropping its future abandons the request on the helm.
 
+The file links key a hover by a `LinkRange`: the grid's link for a terminal, or, for a directly integrated agent's
+transcript, which has no cells, a transcript row with a byte range of its shown text and the path as printed. The same
+place and path is the same hover there too; everything after the key (the check, the display, the click and its
+refusals, the save and the copy) is one code path for both surfaces.
+
 enforced_by: test:files/tests.rs::each_hover_checks_afresh_and_leaving_cancels,
+test:files/tests.rs::ready_for_a_transcript_stretch_requires_the_same_row_range_and_file,
 test:files/tests.rs::a_rewrite_under_the_pointer_withdraws_the_check_only_when_the_paths_text_changes
 
 ### R-HS80C: Only a ready check makes a file link live

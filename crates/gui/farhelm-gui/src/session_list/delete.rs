@@ -77,7 +77,7 @@ use crate::session::{self, PerSession};
 /// Whether `row` shows nothing of the session still running: its agent has ended and it lists no terminal tab. Only
 /// then does Delete go ahead without asking.
 pub(super) fn shows_nothing_alive(row: &SessionRow) -> bool {
-    row.info.status.has_ended() && row.info.tabs.is_empty()
+    super::stop::shows_agent_ended(row) && row.info.tabs.is_empty()
 }
 
 /// The precondition a Delete sends when it goes ahead on `row` as drawn: what the question drawn from that row (or the
@@ -87,7 +87,7 @@ pub(super) fn shows_nothing_alive(row: &SessionRow) -> bool {
 pub(super) fn guard(row: &SessionRow) -> DeleteGuard {
     if shows_nothing_alive(row) {
         DeleteGuard::NothingAlive
-    } else if row.info.status.has_ended() {
+    } else if super::stop::shows_agent_ended(row) {
         DeleteGuard::AgentEnded
     } else {
         DeleteGuard::Unconditional
@@ -95,8 +95,9 @@ pub(super) fn guard(row: &SessionRow) -> DeleteGuard {
 }
 
 /// The question names what Delete will do to the session's terminal tabs and its agent or shell. The three live
-/// statuses share one wording because Delete kills the whole process tree in each case. Unknown status says the
-/// program may still be running. The ended wordings apply when the question is about remaining terminal tabs.
+/// statuses share one wording because Delete kills the whole process tree in each case. Unknown status says the program
+/// may still be running, and so does an Error that can leave a directly integrated agent running
+/// ([`super::stop::may_run_after_error`]). The ended wordings apply when the question is about remaining terminal tabs.
 pub(super) fn consequence(row: &SessionRow) -> String {
     use farhelm_proto::SessionStatus;
     // A shell session runs a shell where others run an agent; Stop and Replace name it the same way.
@@ -112,6 +113,11 @@ pub(super) fn consequence(row: &SessionRow) -> String {
         SessionStatus::Interrupted => format!(
             "interrupted by a host reboot or a Farhelm update, which ended the {program}; deleting discards the session:"
         ),
+        SessionStatus::Error { .. } if super::stop::may_run_after_error(row) => {
+            format!(
+                "the {program} failed and may still be running; deleting kills it and discards the session:"
+            )
+        }
         SessionStatus::Error { .. } => {
             format!("the {program} never started; deleting discards the session:")
         }
@@ -539,5 +545,72 @@ mod tests {
             assert_eq!(built.work(), Work::Delete(guard));
             assert_eq!(built.path().as_str(), path, "{guard:?}");
         }
+    }
+
+    /// A directly integrated agent's Error row never promises that nothing runs, while a terminal agent's still does.
+    ///
+    /// Why it matters: an Antigravity (ACP) session shows Error when its program started but its protocol session
+    /// failed, and that agent's process stays, idle, until the user stops, replaces or deletes the session (R-NDD3T, the
+    /// supervisor's R-N0Z5E). Treating that row as an ended agent made every consent drawn from it a guard the
+    /// supervisor refuses for the very agent the row showed (R-9BG71): Stop answered "running again", and Delete and
+    /// Replace answered "still running", so the app could not end it at all. A terminal agent's Error is a program that
+    /// never ran, so its row keeps the guards that refuse an agent started behind the user's back.
+    ///
+    /// Specified, for a row with no tabs: the ACP Error row's Stop sends no agent guard, its Delete does not show
+    /// nothing alive (so it asks unless confirmations are skipped), sends no guard and says the agent may still be
+    /// running, its Replace says the same, Restart's reason says the agent failed, and an environment's Stop names the
+    /// agent; the terminal agent's Error row keeps Stop's agent guard, deletes under the nothing-alive guard, and says
+    /// it never started, and an environment's Stop names nothing left to stop.
+    #[test]
+    fn a_direct_agents_error_row_does_not_promise_that_nothing_runs() {
+        let error =
+            json!({"state": "error", "detail": "the agent ended before its session opened"});
+        let direct = session("a")
+            .agent_kind("antigravity-acp")
+            .status(error.clone())
+            .row();
+        let terminal = session("a").agent_kind("claude").status(error).row();
+
+        assert!(!super::super::stop::guard(&direct).refuse_if_agent_running);
+        assert!(!shows_nothing_alive(&direct));
+        assert_eq!(guard(&direct), DeleteGuard::Unconditional);
+        assert_eq!(
+            consequence(&direct),
+            "The agent failed and may still be running; deleting kills it and discards the session:"
+        );
+        assert!(
+            super::super::replace::consequence(&direct)
+                .starts_with("The agent failed and may still be running"),
+            "{}",
+            super::super::replace::consequence(&direct)
+        );
+
+        assert!(
+            super::super::restart::menu_description(&direct)
+                .accessible_name()
+                .contains("agent failed"),
+            "Restart's reason must not say the agent never started"
+        );
+        assert_eq!(
+            super::super::environment::stop_target(&direct),
+            crate::environment_ui::StopTarget::Program("agent")
+        );
+
+        assert!(super::super::stop::guard(&terminal).refuse_if_agent_running);
+        assert!(
+            super::super::restart::menu_description(&terminal)
+                .accessible_name()
+                .contains("agent never started")
+        );
+        assert_eq!(
+            super::super::environment::stop_target(&terminal),
+            crate::environment_ui::StopTarget::EndedWithoutTabs
+        );
+        assert!(shows_nothing_alive(&terminal));
+        assert_eq!(guard(&terminal), DeleteGuard::NothingAlive);
+        assert_eq!(
+            consequence(&terminal),
+            "The agent never started; deleting discards the session:"
+        );
     }
 }

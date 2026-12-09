@@ -195,6 +195,12 @@ fn authored_help_and_radio_options_lead_to_their_settings() {
             Section::Agent(LaunchHarness::Antigravity),
             "settings-antigravity-hook-setup",
         ),
+        // An experimental integration's page note (R-X7A0R), found by the word that marks it.
+        (
+            "experimental",
+            Section::Agent(LaunchHarness::AntigravityAcp),
+            super::EXPERIMENTAL_AGENT_ID,
+        ),
         ("dashboard", Section::Credentials, super::tensorlake_key::ID),
         ("dashboard", Section::Tensorlake, super::tensorlake_key::ID),
         ("urgent", Section::Notifications, "ntfy-priority"),
@@ -229,6 +235,13 @@ fn authored_help_and_radio_options_lead_to_their_settings() {
             "{query:?} must find {section:?} {id}"
         );
     }
+    assert!(
+        entries
+            .iter()
+            .filter(|entry| entry.id == super::EXPERIMENTAL_AGENT_ID)
+            .all(|entry| matches!(entry.section, Section::Agent(harness) if harness.is_experimental())),
+        "only an experimental integration's page has the experimental note"
+    );
     assert!(entries.iter().any(|entry| {
         entry.section == Section::Agent(LaunchHarness::Antigravity)
             && entry.id == super::TrustAgent::Antigravity.id()

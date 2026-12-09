@@ -522,6 +522,40 @@ fn an_agent_launch_description_gives_the_mode_its_help_and_the_stored_command() 
     );
 }
 
+/// Why: R-X68AF shows the stored command under Launched with, and a directly integrated agent's stored command is the
+/// bare `agy acp`: its model, effort and mode go through the agent's protocol, so a hover that stopped at the command
+/// would under-describe the launch, a Guarded one in particular.
+///
+/// Spec: a Guarded Antigravity (ACP) launch with a model and an effort ends its description with "Set through the
+/// agent's protocol: model gemini-3-pro, effort High, permissions Guarded", after Launched with; a model-less one names
+/// the model as the default. A terminal agent's description has no such paragraph (the exact Codex text above).
+#[test]
+fn a_direct_agents_description_names_what_its_protocol_applies() {
+    let mut launch = agent("antigravity-acp", json!("guarded"), &["agy", "acp"]);
+    launch["selection"]["model"] = json!("gemini-3-pro");
+    launch["selection"]["effort"] = json!("high");
+    let paragraphs = hovered(launch.clone(), false);
+    assert_eq!(
+        paragraphs.last().map(String::as_str),
+        Some(
+            "Set through the agent's protocol: model gemini-3-pro, effort High, permissions Guarded"
+        ),
+        "{paragraphs:?}"
+    );
+    assert!(
+        paragraphs[paragraphs.len() - 2].starts_with("Launched with: agy acp"),
+        "{paragraphs:?}"
+    );
+    launch["selection"]["model"] = Value::Null;
+    let paragraphs = hovered(launch, false);
+    assert!(
+        paragraphs.last().is_some_and(
+            |last| last.starts_with("Set through the agent's protocol: model default, ")
+        ),
+        "{paragraphs:?}"
+    );
+}
+
 /// The hover help is the description's paragraphs, each a host sentence the paragraph tooltip draws with a line
 /// between them, as the old app drew help with paragraphs. A sentence lays its parts out as one wrapping row, so a host
 /// value after a line break would sit beside the line before it: the stored command was once drawn above its own

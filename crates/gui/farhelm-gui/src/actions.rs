@@ -133,6 +133,12 @@ pub const THIS_PLATFORM: Platform = if cfg!(target_os = "macos") {
 /// Farhelm binding applies in a terminal too, except the keys [`TERMINAL_KEYS`] gives the terminal or its program.
 pub const TERMINAL_CONTEXT: &str = "Terminal";
 
+/// The key context a directly integrated agent's surface sets on its root, around its prompt editor. It holds one
+/// binding, Paste via file upload's chord ([`direct_agent_bindings`]), so the key works there as in a terminal
+/// (R-MV5XQ); every other key the surface acts on is its own key listener's (R-AMSNJ: an ask's single-key answers
+/// must never be bindings).
+pub const DIRECT_AGENT_CONTEXT: &str = "DirectAgent";
+
 /// The key context GPUI Kit's text input sets on the element that holds its focus (`Input` in gpui-base, private
 /// there). Named here so Farhelm can bind keys that a text field must keep; the keymap tests check that a focused
 /// [`crate::components::TextInput`] really has it, so a Kit upgrade that renames it fails a test rather than silently
@@ -565,6 +571,7 @@ pub fn install(cx: &mut App) {
         let chord = key.chord(THIS_PLATFORM)?;
         key.bind.map(|bind| bind(chord))
     }));
+    cx.bind_keys(direct_agent_bindings(THIS_PLATFORM));
     install_interceptor(cx);
 }
 
@@ -1077,6 +1084,21 @@ pub const TERMINAL_KEYS: &[TerminalKey] = &[
 /// Paste's binding, for its rows of [`TERMINAL_KEYS`].
 fn bind_paste(chord: &'static str) -> KeyBinding {
     KeyBinding::new(chord, Paste, Some(TERMINAL_CONTEXT))
+}
+
+/// The bindings of [`DIRECT_AGENT_CONTEXT`] on `platform`: Paste via file upload, on the terminal's chord for it, so
+/// the one key does the same in both surfaces. The Mac Edit menu item dispatches the same action, which the surface
+/// handles while it holds focus.
+pub(crate) fn direct_agent_bindings(platform: Platform) -> [KeyBinding; 1] {
+    let chord = match platform {
+        Platform::Mac => PASTE_VIA_FILE_UPLOAD_MAC,
+        Platform::Linux => PASTE_VIA_FILE_UPLOAD_LINUX,
+    };
+    [KeyBinding::new(
+        chord,
+        PasteViaFileUpload,
+        Some(DIRECT_AGENT_CONTEXT),
+    )]
 }
 
 /// Paste via file upload's binding, for its row of [`TERMINAL_KEYS`].

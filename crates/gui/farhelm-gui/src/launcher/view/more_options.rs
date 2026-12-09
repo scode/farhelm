@@ -1,7 +1,7 @@
 //! The Agent tab's disclosure. Folding only removes editors from view. Values remain in the draft and in the
 //! folded summary, and a required or refused value keeps its editor and explanation reachable.
 
-use farhelm_proto::{LaunchHarness, NamedConversationCapture};
+use farhelm_proto::{LaunchHarness, NamedConversationCapture, StreamKind};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AnyElement, Context, Div, FontWeight, InteractiveElement as _, IntoElement as _,
@@ -99,11 +99,7 @@ impl Launcher {
             }
             if required && !waiting_for_registration {
                 fields.push(
-                    help_line(
-                        "Farhelm has no captured conversation to resume. Enter its ID or session file to restart here.",
-                        palette,
-                    )
-                    .into_any_element(),
+                    help_line(required_conversation_help(harness), palette).into_any_element(),
                 );
             }
             let warn_about_capture = match harness.named_conversation_capture() {
@@ -324,6 +320,41 @@ fn value_pill(id: &'static str, value: &HostText, mono: bool, palette: &theme::P
         .text_size(metrics::TEXT_SM)
         .text_color(theme::color(palette.accent))
         .child(sentence)
+}
+
+/// Why Restart with's conversation field is required (R-0B625: the field "explains why"), for the kind of session the
+/// restart relaunches.
+///
+/// The two kinds need different words because the app learns about the capture only from the session's offer, and
+/// the offer means different things for them:
+///
+/// - A terminal agent's launch takes a named conversation through its stored resume command, and an offer other than
+///   `resume` means Farhelm captured nothing it can resume.
+/// - A directly integrated agent resumes over its protocol and has no resume command (R-CWSC0). Its offer reads
+///   `not_captured` in several states the app cannot tell apart, among them: nothing is captured yet (the agent never
+///   answered its first session request); the current run's agent can continue no conversation, so it captures none;
+///   and the session keeps a conversation, captured by an earlier run, that its current run cannot continue (the
+///   supervisor's `direct_agent` R-A6JEC). So the words say only that Farhelm has nothing it can resume, which is true
+///   in every one of them. They claim neither that a conversation exists nor that none was captured, and name no
+///   resume command.
+///
+///   They also ask for a launch whose agent can continue the conversation: while the current run can continue none, the
+///   supervisor refuses a Restart with the same launch, named or not (R-A6JEC, and `service/core`'s R-8J5JV), and in
+///   the other states that condition holds anyway. And they point at the error of a start or Restart that could not
+///   continue a conversation (the session's error in the session list), which names the conversation's ID.
+///
+/// Decided by stream kind, the one answer to whether an agent is directly integrated, so no harness is named here.
+fn required_conversation_help(harness: LaunchHarness) -> &'static str {
+    match harness.agent_kind().stream_kind() {
+        StreamKind::Grid => {
+            "Farhelm has no captured conversation to resume. Enter its ID or session file to restart here."
+        }
+        StreamKind::DirectAgent => {
+            "Farhelm has no conversation it can resume for this session. Enter a conversation ID to restart on it \
+             here, with a launch whose agent can continue it; if a start or Restart could not continue a \
+             conversation, its error names the ID."
+        }
+    }
 }
 
 /// The selector's label uses the harness's own vocabulary, including when it is folded.

@@ -901,7 +901,7 @@ fn ready_for_requires_the_same_cells_and_file() {
     };
     let mut files = FileLinks::new("s1".into(), None);
     let hover = |check| Hover {
-        link: checked.clone(),
+        link: LinkRange::Grid(checked.clone()),
         platform: Platform::Linux,
         check,
         staged: false,
@@ -911,8 +911,9 @@ fn ready_for_requires_the_same_cells_and_file() {
     let with = |change: &dyn Fn(&mut TerminalLink)| {
         let mut link = checked.clone();
         change(&mut link);
-        link
+        LinkRange::Grid(link)
     };
+    let checked = LinkRange::Grid(checked.clone());
     assert!(files.ready_for(&checked));
     assert!(files.ready_for(&with(
         &|link| link.evidence = [3, 4, 5].into_iter().collect()
@@ -935,6 +936,55 @@ fn ready_for_requires_the_same_cells_and_file() {
     assert!(!files.ready_for(&checked), "a refusal admits nothing");
     files.hover = Some(hover(Check::Checking));
     assert!(!files.ready_for(&checked), "nor does a check in flight");
+}
+
+/// A directly integrated agent's transcript keys its file hovers by a stretch of a row rather than by cells, and that
+/// stretch must be judged as strictly as a grid link: a check vouches for one printed path in one place. Specified: a
+/// ready check on a transcript stretch admits the same row, range and path; another row, another range or another path
+/// is not admitted, and a grid link never matches a transcript stretch.
+#[test]
+fn ready_for_a_transcript_stretch_requires_the_same_row_range_and_file() {
+    let checked = LinkRange::Span {
+        row: 3,
+        range: 4..15,
+        path: "src/main.rs".into(),
+    };
+    let mut files = FileLinks::new("s1".into(), None);
+    files.hover = Some(Hover {
+        link: checked.clone(),
+        platform: Platform::Linux,
+        check: Check::Ready(ready("/work/src/main.rs", 3)),
+        staged: false,
+        _stat: None,
+    });
+    let span = |row, range, path: &str| LinkRange::Span {
+        row,
+        range,
+        path: path.into(),
+    };
+    assert!(files.ready_for(&checked));
+    assert!(
+        !files.ready_for(&span(4, 4..15, "src/main.rs")),
+        "another row"
+    );
+    assert!(
+        !files.ready_for(&span(3, 5..15, "src/main.rs")),
+        "another range"
+    );
+    assert!(
+        !files.ready_for(&span(3, 4..15, "src/lib.rs")),
+        "another path"
+    );
+    let grid = LinkRange::Grid(TerminalLink {
+        kind: LinkKind::Path,
+        uri: "src/main.rs".into(),
+        ranges: Vec::new(),
+        evidence: Default::default(),
+        label: String::new(),
+        osc_label_ambiguous: false,
+        unseen: false,
+    });
+    assert!(!files.ready_for(&grid), "a grid link is never a stretch");
 }
 
 /// Output under a resting pointer is the everyday case: a redraw that leaves the path's text as it was must keep the
@@ -2125,7 +2175,10 @@ impl Files<'_> {
         let owner = self.owner.clone();
         self.cx.update(|_, cx| {
             let files = owner.read(cx).files().read(cx);
-            files.hover.as_ref().map(|hover| hover.link.clone())
+            files
+                .hover
+                .as_ref()
+                .and_then(|hover| hover.link.grid().cloned())
         })
     }
 }

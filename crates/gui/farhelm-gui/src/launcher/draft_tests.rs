@@ -921,12 +921,19 @@ fn each_mode_holds_its_own_fields() {
     assert!(fields.iter().all(|field| restart.holds(*field)));
 }
 
-/// Restart with is offered for an agent launch with a stored resume command, and for a command launch that declared an
-/// agent type and opted into Resume; not for Cursor or OpenCode (no stored resume command), a command launch without
-/// Resume, or a launch from before launch kinds (R-0B625, R-GAJC1).
+/// Restart with is offered for an agent launch with a stored resume command or a directly integrated agent's launch,
+/// and for a command launch that declared an agent type and opted into Resume; not for Cursor or OpenCode (no stored
+/// resume command), a command launch without Resume, or a launch from before launch kinds (R-0B625, R-GAJC1).
 #[test]
 fn restart_with_is_offered_only_for_a_resumable_launch() {
     assert!(RestartBaseline::of(&agent_launch(selection(LaunchHarness::Codex), true)).is_some());
+    assert!(
+        RestartBaseline::of(&agent_launch(
+            selection(LaunchHarness::AntigravityAcp),
+            false
+        ))
+        .is_some()
+    );
     assert!(RestartBaseline::of(&agent_launch(selection(LaunchHarness::Cursor), false)).is_none());
     assert!(
         RestartBaseline::of(&SessionLaunch::Command(command(
@@ -950,6 +957,39 @@ fn restart_with_is_offered_only_for_a_resumable_launch() {
             resume_template: Some(vec!["x".into()]),
         })
         .is_none()
+    );
+}
+
+/// R-0B625's directly integrated half: a directly integrated agent resumes over its protocol, so its launch stores no
+/// resume command (R-CWSC0), and Restart with must not read that absence as "cannot resume". Without this the app
+/// offers no Restart with for an Antigravity (ACP) session at all, and a session whose current run cannot continue its
+/// conversation has no way back to it from the app.
+///
+/// Specified: an Antigravity (ACP) agent launch with no resume command has a baseline, its stored selection with the
+/// Guarded it ran with; its Restart with needs a named conversation while the session's offer is `not_captured`, and
+/// none once the offer is `resume`, exactly as for a launch with a resume command.
+#[test]
+fn restart_with_is_offered_for_a_directly_integrated_launch() {
+    let mut stored = selection(LaunchHarness::AntigravityAcp);
+    stored.permissions = Some(LaunchPermission::Guarded);
+    let launch = agent_launch(stored.clone(), false);
+    assert_eq!(
+        RestartBaseline::of(&launch),
+        Some(RestartBaseline::Agent(stored)),
+        "the premise of every case below: no resume command, yet offered"
+    );
+    let mut source = session(launch);
+    source.restart_offer = RestartOffer::NotCaptured;
+    let uncaptured = LaunchDraft::restart_with("s1", &source, Some(1)).expect("offered");
+    assert!(
+        matches!(&uncaptured.mode, Mode::RestartWith(restart) if restart.conversation_required),
+        "nothing the app can resume: the restart must name a conversation"
+    );
+    source.restart_offer = RestartOffer::Resume;
+    let captured = LaunchDraft::restart_with("s1", &source, Some(1)).expect("offered");
+    assert!(
+        matches!(&captured.mode, Mode::RestartWith(restart) if !restart.conversation_required),
+        "a resumable capture: the conversation field is optional"
     );
 }
 

@@ -92,6 +92,24 @@ pub enum WarningReason {
 }
 
 impl LinkDisclosure {
+    /// The display of a printed web address that is not on a terminal's grid (a directly integrated agent's
+    /// transcript prints addresses too): its host and its full destination, as a terminal's printed link gets them
+    /// ([`GridModel::link_disclosure`]), and never a warning, since printed text has no label that could name another
+    /// place than the one it opens. `None` for text the strict rule for printed addresses refuses ([`web_target`]).
+    pub fn printed(text: &str) -> Option<LinkDisclosure> {
+        web_target(text, true).map(|target| LinkDisclosure::of(&target, None))
+    }
+
+    /// The display of `target`, with `warning`: the one place a disclosure's host and destination are spelled from the
+    /// parsed address, so a terminal's link and a transcript's printed one read the same.
+    fn of(target: &Url, warning: Option<LinkWarning>) -> LinkDisclosure {
+        LinkDisclosure {
+            host: target[url::Position::BeforeHost..url::Position::AfterPort].into(),
+            target: target.as_str().into(),
+            warning,
+        }
+    }
+
     /// The part of [`target`](Self::target) the hover marks as differing from what the link text says, as a byte range
     /// into it.
     ///
@@ -259,11 +277,7 @@ impl GridModel {
             Some(label) => verdict(label, &target),
             None => None,
         };
-        Some(LinkDisclosure {
-            host: target[url::Position::BeforeHost..url::Position::AfterPort].into(),
-            target: target.as_str().into(),
-            warning,
-        })
+        Some(LinkDisclosure::of(&target, warning))
     }
 
     /// Read the hovered program hyperlink's label: every row the hyperlink continues on, outward from the hovered one.

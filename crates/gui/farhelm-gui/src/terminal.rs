@@ -17,11 +17,20 @@
 //!
 //! [`attached`] holds the owner that connects a view to a terminal stream: when to attach, which view receives a
 //! replay, and what the pane says while the stream is not live.
+//!
+//! [`chrome`] holds what that owner says about its stream (the red band, the reconnect card, the hold, the fault
+//! ladder, the host frame and the inert veil) in a form the session's other kind of main surface, a directly
+//! integrated agent's view ([`crate::direct_agent`]), draws too.
+//!
+//! [`attachments`] is the upload pipeline behind a paste or a drop. That view uses it too, taking each finished
+//! upload as an attachment chip rather than typing its path, so it is shared with the crate, not private to the
+//! terminal.
 
 pub mod attached;
-mod attachments;
+pub(crate) mod attachments;
 pub(crate) use attachments::{Carried, install_carried, post_window_uploads};
 mod blocks;
+pub(crate) mod chrome;
 pub(crate) mod disclosure;
 mod drag_notice;
 pub(crate) mod files;
@@ -202,9 +211,22 @@ impl CellMetrics {
         (f64::from(self.char_height) * f64::from(scale)).ceil() as f32
     }
 
-    /// The font size glyphs are shaped at.
-    fn font_size(self) -> Pixels {
+    /// The font size glyphs are shaped at. Crate-wide so a directly integrated agent's view
+    /// ([`crate::direct_agent`]) draws its monospace transcript at the terminal's size.
+    pub(crate) fn font_size(self) -> Pixels {
         px(self.font_size)
+    }
+
+    /// The font's line height in logical pixels, unrounded: the row height of a surface that lays monospace text out
+    /// in ordinary rows rather than as a grid (the direct-agent view), so its rows step as a terminal's do.
+    pub(crate) fn line_height(self) -> Pixels {
+        px(self.char_height)
+    }
+
+    /// The advance of one character in logical pixels, unrounded: the direct-agent view's gutter and indents are
+    /// whole characters wide.
+    pub(crate) fn char_width(self) -> Pixels {
+        px(self.char_width)
     }
 }
 

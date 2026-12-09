@@ -415,9 +415,9 @@ enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::shortcut_edits_obey
 Sequences compose templates without changing the single-chord shortcuts. Text fields outside the session launcher keep
 their normal Cut or text-direction key. In the launcher's own text fields the prefix starts a sequence only when no text
 is selected; with a selection it keeps that normal Cut or text-direction key. A focused terminal counts as the terminal,
-not as a text field, and accepts the prefix. The prefix arms nothing while a dialog other than the launcher holds the
-keyboard or the launcher is busy with a launch or a host change (R-66PF9), or while Save as template's panel is open
-(R-B589R).
+not as a text field, and accepts the prefix; a directly integrated agent's prompt editor is a text field and keeps its
+key. The prefix arms nothing while a dialog other than the launcher holds the keyboard or the launcher is busy with a
+launch or a host change (R-66PF9), or while Save as template's panel is open (R-B589R).
 
 enforced_by: test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::a_text_field_keeps_the_prefix,
 test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::the_prefix_from_a_terminal_arms_a_sequence_that_takes_every_key

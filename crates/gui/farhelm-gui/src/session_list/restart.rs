@@ -12,7 +12,11 @@
 //!
 //! - **Offered only when the conversation can be resumed.** The session's `restart_offer` (the supervisor's, never
 //!   re-derived here) decides. When it is not Resume, the header still draws Restart, greyed but focusable, and its
-//!   hover help and accessible name say why ([`offer_label`], [`hover_help`]), so the reason stays reachable.
+//!   hover help and accessible name say why ([`offer_label`], [`hover_help`]), so the reason stays reachable. For a
+//!   directly integrated agent, an uncaptured conversation's reason states no timing: it says Farhelm has no
+//!   conversation it can resume, then names Restart with, and the Restart menu it is in, before Replace
+//!   ([`not_captured_clause`], [`restart_with_pointer`]), since naming the conversation there, with a launch whose
+//!   agent can continue it, can be the way back to it.
 //! - **Ask only while the agent reads working.** A working agent (status Running) asks first, unless Skip session
 //!   confirmations is on; an idle, waiting or unknown agent is stopped and relaunched on the click, because a prompt
 //!   shown on every live agent gets clicked through unread.
@@ -36,7 +40,8 @@ use farhelm_helm_client::{ApiPath, Method, PathError};
 use farhelm_proto::session_requests::RestartSessionBody;
 use farhelm_proto::ui_channel::SessionRow;
 use farhelm_proto::{
-    LaunchKind, ReadinessWording, RestartHookBlocker, RestartOffer, SessionInfo, SessionStatus,
+    AgentKind, LaunchKind, ReadinessWording, RestartHookBlocker, RestartOffer, SessionInfo,
+    SessionStatus, StreamKind,
 };
 use gpui::{App, Window};
 use serde_json::json;
@@ -85,6 +90,10 @@ fn offer_continuation(sentence: HostSentence, row: &SessionRow, menu: bool) -> H
     let lead = match status {
         SessionStatus::Interrupted => {
             "interrupted by a host reboot or a Farhelm update — ".to_owned()
+        }
+        SessionStatus::Error { .. } if super::stop::may_run_after_error(row) => {
+            let program = super::stop::program_word(row);
+            format!("the {program} failed — ")
         }
         SessionStatus::Error { .. } => {
             let program = super::stop::program_word(row);
@@ -161,6 +170,13 @@ pub(crate) const REPLACE_STARTS_OVER: &str = "Replace starts the session over";
 /// the agent may still report, it says, naming the agent, when Restart normally becomes available (the agent kind's own
 /// timing, the one source of those facts); once the agent has ended that would be false, so it says the conversation
 /// was never captured. A kind that names no agent gets the same shape with no per-agent claim.
+///
+/// A directly integrated agent's reason is different (R-1DHJ0): running or ended, it says Farhelm has no conversation
+/// it can resume for the session, naming the agent, then [`restart_with_pointer`], then `start_over`, so the way back
+/// to a conversation comes before the way to start over. It states no timing and no capture, because its
+/// `not_captured` offer can also stand for a run whose agent can continue no conversation, where "Restart becomes
+/// available as soon as it starts" never comes true, and for a session that kept an earlier run's capture, where
+/// "never captured" is false. The hook blocker's wording stays first; no directly integrated agent has one.
 pub(crate) fn not_captured_clause(
     sentence: HostSentence,
     info: &SessionInfo,
@@ -175,29 +191,81 @@ pub(crate) fn not_captured_clause(
     {
         return append_restart_blocker(sentence, blocker).text(format!(". {start_over}"));
     }
-    let readiness = kind
-        .display_name()
-        .zip(kind.restart_readiness())
-        .map(|(name, readiness)| (name, readiness.clause(ReadinessWording::ToTheUser)));
-    let words = match (readiness, ended) {
-        (Some((name, timing)), false) => format!(
-            "for {name} sessions, Restart becomes available {timing}; until then, {start_over}"
-        ),
-        (None, false) => format!(
-            "Restart becomes available once Farhelm captures this session's conversation; until then, {start_over}"
-        ),
-        (Some((name, _)), true) => format!(
-            "Farhelm never captured this {name} session's conversation, so Restart can't resume it; {start_over}"
-        ),
-        (None, true) => format!(
-            "Farhelm never captured this session's conversation, so Restart can't resume it; {start_over}"
-        ),
+    let words = if let Some(pointer) = restart_with_pointer(kind) {
+        let session = kind.display_name().map_or_else(
+            || "this session".to_owned(),
+            |name| format!("this {name} session"),
+        );
+        format!(
+            "Farhelm has no conversation it can resume for {session}; {pointer}, and {start_over}"
+        )
+    } else {
+        let readiness = kind
+            .display_name()
+            .zip(kind.restart_readiness())
+            .map(|(name, readiness)| (name, readiness.clause(ReadinessWording::ToTheUser)));
+        match (readiness, ended) {
+            (Some((name, timing)), false) => format!(
+                "for {name} sessions, Restart becomes available {timing}; until then, {start_over}"
+            ),
+            (None, false) => format!(
+                "Restart becomes available once Farhelm captures this session's conversation; until then, {start_over}"
+            ),
+            (Some((name, _)), true) => format!(
+                "Farhelm never captured this {name} session's conversation, so Restart can't resume it; {start_over}"
+            ),
+            (None, true) => format!(
+                "Farhelm never captured this session's conversation, so Restart can't resume it; {start_over}"
+            ),
+        }
     };
     sentence.text(if capitalize {
         capitalize_validation(words)
     } else {
         words
     })
+}
+
+/// The words that send a directly integrated agent's user to Restart with when plain Restart is not offered, or `None`
+/// for a terminal agent, whose explanation is unchanged.
+///
+/// Why only a directly integrated agent: its `not_captured` offer can also mean the session keeps a conversation its
+/// current run cannot continue (the supervisor's `direct_agent` R-A6JEC). A Restart that could not continue it fails
+/// rather than starting a new conversation, as does a start that named a conversation it could not continue, and that
+/// error, which the session list keeps showing as the session's error, names the conversation's ID. Restart with naming
+/// that ID is the way back, and Restart with is always offered for such a launch (R-0B625, the launcher's R-AVXBQ).
+/// Without this pointer the explanation would steer the user to Replace, which starts the session over and loses that
+/// conversation.
+///
+/// What the words must hold to stay true:
+///
+/// - **The launch condition.** While the current run can continue no conversation, the supervisor refuses a plain
+///   Restart and a Restart with the same launch, named or not (R-A6JEC, and `service/core`'s R-8J5JV), so the words
+///   ask for a launch whose agent can continue the conversation. That is required in every state, so it stays true
+///   whichever one the offer stands for.
+/// - **No claim about the capture.** They claim neither that a conversation exists nor that none does, since the
+///   listing cannot tell those apart. Nor that the session has an error: the words also show for a running session
+///   and one that exited cleanly, so where the ID comes from is said conditionally.
+/// - **Where Restart with is.** It is a choice in the session's Restart menu (the caret beside the header's Restart),
+///   not on every surface that shows these words: the recovery card has no Restart with, and the header row with that
+///   menu is drawn above it. "In the Restart menu" is true from the card, from Restart's hover help, and from the
+///   menu's own description of plain Restart, where it names the menu already open, so one text serves all three.
+///
+/// Decided by stream kind, the one answer to whether an agent is directly integrated (the `agent_kind` map in
+/// `farhelm-supervisor`, R-48XTJ), so no harness is named here and a new kind must answer there.
+///
+/// Its `Some` is also the one test of whether a session's uncaptured reason states no timing: [`not_captured_clause`]
+/// takes its directly integrated wording on it, and [`feedback_note`] picks its invitation by it. Keep both on this
+/// one answer, so the invitation never asks about a timing the reason did not state.
+fn restart_with_pointer(kind: AgentKind) -> Option<&'static str> {
+    match kind.stream_kind() {
+        StreamKind::Grid => None,
+        StreamKind::DirectAgent => Some(
+            "Restart with… in the Restart menu can restart this session on a conversation you name by ID, with a \
+             launch whose agent can continue it (if a start or Restart could not continue a conversation, its \
+             error names the ID)",
+        ),
+    }
 }
 
 /// The CLI escapes the error as text. The desktop gives it a host part so hidden controls are escaped and the
@@ -217,13 +285,18 @@ pub(crate) fn append_restart_blocker(
 /// The invitation to send feedback when an uncaptured conversation's Restart never arrives, after the explanation's own
 /// period; empty for every other offer. The app cannot tell a report still coming from one that never will, so it says
 /// what normally happens and asks to hear about it when that is wrong (R-1DHJ0).
+///
+/// A directly integrated agent's reason claims nothing about Restart becoming available ([`not_captured_clause`]), so
+/// even while it runs it gets the invitation that asks to hear when Restart was expected, not the one about Restart
+/// failing to arrive.
 pub(crate) fn feedback_note(info: &SessionInfo, ended: bool) -> &'static str {
     if info.agent_kind.offers_persistent_hooks()
         && info.persistent_hook_setup != farhelm_proto::PersistentHookSetup::Installed
     {
         return "";
     }
-    match (info.restart_offer, ended) {
+    let expected_now = ended || restart_with_pointer(info.agent_kind).is_some();
+    match (info.restart_offer, expected_now) {
         (RestartOffer::NotCaptured, false) => {
             " (If Restart doesn't become available, please send feedback from the Help (?) menu.)"
         }
@@ -475,6 +548,77 @@ mod tests {
             hover_help(&row(json!({"state": "interrupted"}), "resume", "claude")),
             "Resume conversation — interrupted by a host reboot or a Farhelm update — restarting resumes this \
              session's own conversation."
+        );
+    }
+
+    /// The words [`restart_with_pointer`] puts before Replace, as they read inside the explanation.
+    const POINTER: &str = "Restart with… in the Restart menu can restart this session on a conversation you name by \
+                           ID, with a launch whose agent can continue it (if a start or Restart could not continue \
+                           a conversation, its error names the ID), and Replace starts the session over";
+
+    /// A directly integrated agent's session whose plain Restart is not offered may keep a conversation that only
+    /// Restart with, naming it on a launch whose agent can continue it, can get back to; an explanation that sent the
+    /// user straight to Replace would lose it, and one that left out the launch condition or where Restart with is
+    /// would send the user to a request the supervisor refuses or a control they cannot find. Its reason must also
+    /// claim no timing and no capture (R-1DHJ0): that offer can stand for a run whose agent can continue no
+    /// conversation, where "Restart becomes available as soon as it starts" never comes true, and for a session that
+    /// kept an earlier run's capture, where "never captured" is false. The feedback invitation stays, and a terminal
+    /// agent's words must not change.
+    ///
+    /// Specified, for an Antigravity (ACP) session offered `not_captured`, both as the hover help (after "— ") and as
+    /// the menu's description, running and exited alike: "Farhelm has no conversation it can resume for this
+    /// Antigravity (ACP) session; ", then [`POINTER`], then the "If you expected Restart here" invitation. A Claude
+    /// session in the same two states gets the old words (timing while running, "never captured" once exited), with
+    /// no mention of Restart with.
+    #[test]
+    fn a_direct_agents_restart_reason_points_to_restart_with_before_replace() {
+        let running = json!({"state": "running"});
+        let exited = json!({"state": "exited", "exit_code": 0});
+        let reason = format!(
+            "Farhelm has no conversation it can resume for this Antigravity (ACP) session; {POINTER}. (If you \
+             expected Restart here, please send feedback from the Help (?) menu.)"
+        );
+        for state in [running.clone(), exited.clone()] {
+            let direct = row(state.clone(), "not_captured", "antigravity-acp");
+            assert_eq!(
+                hover_help(&direct),
+                format!("Restart unavailable — {reason}"),
+                "{state}"
+            );
+            assert_eq!(
+                menu_description(&direct).accessible_name().to_string(),
+                reason,
+                "{state}"
+            );
+        }
+
+        let running_terminal = row(running, "not_captured", "claude");
+        let ended_terminal = row(exited, "not_captured", "claude");
+        let running_words = "or Claude sessions, Restart becomes available a few seconds after it starts; until then, \
+                             Replace starts the session over. (If Restart doesn't become available, please send \
+                             feedback from the Help (?) menu.)";
+        let ended_words = "Farhelm never captured this Claude session's conversation, so Restart can't resume it; \
+                           Replace starts the session over. (If you expected Restart here, please send feedback from \
+                           the Help (?) menu.)";
+        assert_eq!(
+            hover_help(&running_terminal),
+            format!("Restart unavailable — f{running_words}")
+        );
+        assert_eq!(
+            menu_description(&running_terminal)
+                .accessible_name()
+                .to_string(),
+            format!("F{running_words}")
+        );
+        assert_eq!(
+            hover_help(&ended_terminal),
+            format!("Restart unavailable — {ended_words}")
+        );
+        assert_eq!(
+            menu_description(&ended_terminal)
+                .accessible_name()
+                .to_string(),
+            ended_words
         );
     }
 

@@ -30,9 +30,12 @@ agent-cli-launch parts; its alerts are in notifications-alerts.
   only while the editor is empty, after a 400 ms guard, and `Alt+1/2/3` answer it with a draft typed.
 - R-ATSYP: Prompts typed while the agent works queue locally and are sent in order when the turn ends; `Esc` in an empty
   editor cancels the running turn or drops the last queued prompt.
-- R-Z6HX9: The agent's replies render as styled monospace markdown with clickable web links and file paths, and copying
-  copies what the surface shows.
+- R-Z6HX9: The agent's replies render as styled monospace markdown with clickable web links and file paths, a web link
+  opening on click, subject to hover disclosure (R-99F5K), whatever the terminals' web link choice, and copying copies
+  what the surface shows.
 - R-TVR0D: Every piece of host or agent text in the surface, controls and transcript alike, is escaped (R-07RYQ).
+- R-Q52B9: A directly integrated agent's transcript and prompt editor draw at the terminal text size and step with it,
+  and its surface counts as an open terminal for the text size shortcut.
 
 **Durability and the transcript**
 
@@ -50,6 +53,7 @@ The callouts are quiet: they cost no steady-state height in the session view (R-
 agent's display name (`Antigravity (ACP)`); its listing gains no field (R-WF3TF).
 
 enforced_by: test:crates/farhelm-proto/src/launch.rs::antigravity_acp_borrows_antigravity_models_and_is_experimental,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_direct_agents_main_surface_is_its_transcript_and_its_tabs_stay_terminals,
 review
 
 ### R-GB343: The main surface and its shell tabs
@@ -63,39 +67,74 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::a_shell_tab_runs_beside_a_direct
 ### R-P2FZ3: A local, terminal-styled surface
 
 Rendering, scrolling, selection, copying, folding and prompt editing happen in the desktop app, so none of them waits on
-the host. Running tools, edits (up to about twelve lines) and failures show open; finished reads and searches fold with
-their stats; thoughts fold to a dim preview; a fold the user changes stays as they left it.
+the host. A fold the user changes stays as they left it.
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_drawer_the_user_folded_stays_folded_when_its_call_finishes,
+review
 
 ### R-N40W8: The ask bar
 
 The ask bar shows the exact command, path or diff the agent asks about, untruncated, and the choice acts on the option
-the bar showed, never on a position the agent may since have reordered. Once answered, the request leaves one record
-line in the transcript.
+the bar showed, never on a position the agent may since have reordered.
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_ask_bar_shows_escaped_choices_and_answers_with_the_option_it_showed,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::ask_keys_wait_out_the_guard_and_a_draft_takes_only_alt_digits,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_empty_editors_single_keys_and_arrows_answer_with_the_drawn_option,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::the_ask_bar_shows_the_whole_call_it_asks_about, review
 
 ### R-ATSYP: The local prompt queue
 
-A queued prompt shows as queued until it is sent. `Esc` with an empty editor cancels the running turn or drops the last
-queued prompt.
+`Esc` with an empty editor cancels the running turn or drops the last queued prompt.
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::escape_drops_the_last_queued_prompt_before_it_cancels_the_turn,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::ctrl_c_clears_a_draft_and_then_cancels_the_turn, review
 
 ### R-Z6HX9: Markdown and copy
 
 Headings, emphasis and code blocks are styled within the monospace grid, and web links and file paths are clickable. A
 folded row copies its visible summary, an open one its content; the gutter is never copied.
 
-enforced_by: review
+Links are found by the terminal's own rules for printed web addresses and paths (`CONTRACT/terminal-links.md`,
+`CONTRACT/file-links.md`). A web address opens on click with no confirmation, subject to hover disclosure (R-99F5K),
+whatever Settings' web link choice, which is about PTY terminals (R-VSRPH): there is no program here to pass a click to.
+A file path is checked on the session's host and disclosed, clicked, refused, saved and copied exactly as a printed path
+in a terminal is. Only text drawn as the agent wrote it links: an address or path that contains or touches a visible
+escape (R-TVR0D) stays plain text.
+
+A copy of what the surface shows holds the escaped text it drew (R-07RYQ).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::markdown_spans_are_drawn_without_markers_and_still_escaped,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_drag_across_rows_copies_what_they_show,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_printed_web_address_opens_on_click,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_hovered_path_shows_the_file_display_once_the_host_vouches_for_it,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_click_on_a_checked_path_saves_the_disclosed_file,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::a_link_inside_escaped_text_stays_escaped_and_plain,
+test:crates/gui/farhelm-gui/src/direct_agent/transcript.rs::a_replys_markdown_loses_its_markers_and_keeps_its_text,
+review
 
 ### R-TVR0D: Escaping
 
 This covers permission prompts and their options, tool headers, slash commands, plan entries, notices and accessible
 names, and the transcript's prose and diffs.
 
-enforced_by: review
+enforced_by: test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::prompts_prose_and_diffs_are_drawn_escaped,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::markdown_spans_are_drawn_without_markers_and_still_escaped,
+review
+
+### R-Q52B9: The surface follows the terminal text size
+
+The transcript and the prompt editor are terminal-styled, so they follow the shared terminal text size (R-0VDWM) and
+change with every terminal (R-1G35Z). A directly integrated agent's session counts as having a terminal open for the
+text size shortcut (R-WQ1JJ) even with no shell tab.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_text_size_shortcut_steps_a_direct_agent_session_with_no_shell_tab,
+review
 
 ### R-RRTQ6: Host-side durability
 
@@ -114,4 +153,6 @@ test:crates/farhelm/tests/e2e/direct_agents.rs::an_output_gap_while_no_superviso
 
 ### R-0HQSX: The transcript after exit
 
-enforced_by: test:crates/farhelm/tests/e2e/direct_agents.rs::stop_leaves_the_final_transcript_viewable, review
+enforced_by: test:crates/farhelm/tests/e2e/direct_agents.rs::stop_leaves_the_final_transcript_viewable,
+test:crates/gui/farhelm-gui/src/direct_agent/tests.rs::an_agent_that_exited_leaves_its_transcript_and_a_calm_ended_line,
+review
