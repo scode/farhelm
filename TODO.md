@@ -91,11 +91,11 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 
 - **Review the two-lane desktop channel before moving more commands.** Check how the shared queue limit, per-lane
   watchdog and operation keys interact, and verify the boundaries in `Work::lane()`. Connecting N hosts and opening
-  Checkout Trash can send up to 2N reads in quick succession. Revisit the choices to stop rechecking after a failed read
-  and wait for the pushed epoch after a delete times out. If a post-delete read reports that removal is finished,
-  another read is pending when the old delete reply arrives, and that pending read fails, the can can still show removal
-  until the next refresh. If the first refresh fails before the delete reply arrives, Trash may show the read failure
-  without showing the accepted removal.
+  Checkout Trash can send up to 2N reads in quick succession. Revisit the choice to wait for the pushed epoch after a
+  delete times out. If a post-delete read reports that removal is finished, another read is pending when the old delete
+  reply arrives, and that pending read fails, the can shows removal that already ended for one more recheck interval
+  (three seconds). If the first refresh fails before the delete reply arrives, Trash may show the read failure without
+  showing the accepted removal.
 
 ## Near term
 

@@ -18,8 +18,8 @@
 //! - **Only hosts freeing space are rechecked.** A host whose last listing reported active removal is read again every
 //!   [`RECHECK`] ([`ticker::after`]) until a successful listing says removal ended. A failed read keeps the last
 //!   report, so an outage never looks like the space was freed (R-P4KQX: "A failed trash read keeps the last removal
-//!   report"), and ends the rechecks until the host's trash epoch moves or it reconnects ([`TrashButton::listed`] says
-//!   why).
+//!   report"), and the rechecks go on after it, so one failed read never leaves the can bobbing after the host has
+//!   finished (R-HHXP7; [`TrashButton::listed`] says more).
 //! - **The can.** An outline can when empty, an open-lid can and the count when reachable hosts hold checkouts. While
 //!   a delete of this window's is in flight or a host reports freeing space, the can turns upside down and bobs, a step
 //!   at a time from the ticker ([`ticker::animate`]), and stays upside down and still under reduced motion, where no
@@ -45,9 +45,9 @@
 //! NOTE: Deviations from the old button, both from what the GPUI app does not have: the old button was disabled while
 //! the page's launch-and-registry lock was held, a lock this app does not have (launches here are each on a key of their
 //! own), so the button is always available and the per-host guard is the host's own key instead; and the old app read
-//! every host again, without sizes, when the dialog closed, which no rule asks for and is not done here. A failed read
-//! also ends a host's rechecks, where the old page kept polling and retried the read after half a second
-//! ([`TrashButton::listed`] says why).
+//! every host again, without sizes, when the dialog closed, which no rule asks for and is not done here. One more
+//! deviation: the old reader's extra retry half a second after a failed read is not ported, since the next recheck is
+//! the retry (a failed read keeps a host on its rechecks, as the old page's poll did).
 
 pub(crate) mod cue;
 pub(crate) mod dialog;
@@ -334,15 +334,17 @@ impl TrashButton {
     }
 
     /// The answer to read `serial` of `host`: kept if it is the host's newest. A listing replaces what was kept and
-    /// says whether removal is active, and a host still reporting removal is rechecked after [`RECHECK`]. A failure
-    /// replaces the listing with its words, keeps the last removal report (R-P4KQX: "A failed trash read keeps the last
-    /// removal report") and schedules no recheck: the host is read again when its trash epoch moves, on a new
-    /// connection, or when the dialog opens.
+    /// says whether removal is active. A failure replaces the listing with its words but keeps the last removal report
+    /// (R-P4KQX: "A failed trash read keeps the last removal report"). Either way, a host whose kept report still says
+    /// removal is active is rechecked after [`RECHECK`], so only a successful listing that reports completion ends the
+    /// rechecks (R-HHXP7, R-63DS4).
     ///
-    /// DECISION (the other-dialogs area's coordinator, 2026-11-15): no recheck after any failed read. A read fails only
-    /// when the host or its connection is in trouble. A timeout still spends the host's full 20-second reply bound.
-    /// Keyless reads carry the refusal's words, so the window treats quick failures the same way. A reconnect reads
-    /// the host again.
+    /// Why a failure keeps the rechecks going: one passing failure (a network blip during a recheck) must not leave a
+    /// host that has since finished shown as freeing space until something unrelated reads it again. A host whose
+    /// first read fails has no removal report, so it is not polled, as no idle host is. A read that times out takes
+    /// the helm's 20-second host-wait bound before it fails, so a host that keeps timing out is asked about every 23
+    /// seconds (the bound plus [`RECHECK`]) rather than every three; the reads go on the unordered lane, so no ordered
+    /// command of the window's waits behind one.
     fn listed(
         &mut self,
         host: i64,
@@ -364,11 +366,8 @@ impl TrashButton {
                 entry.notice_error = reply.notice_error.map(HostText::from_host);
                 entry.listing = Some(Ok(Rc::new(reply.listing)));
             }
-            Err(words) => {
-                entry.listing = Some(Err(words));
-                cx.notify();
-                return;
-            }
+            // `removing` is left as it was: the failure says nothing about whether removal ended.
+            Err(words) => entry.listing = Some(Err(words)),
         }
         if entry.removing {
             entry.recheck = Some(ticker::after(RECHECK, cx, move |cx| {
