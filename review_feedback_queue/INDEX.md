@@ -27,10 +27,6 @@ consequences.
   report and exit, or reaching a queued row hidden from the list, starts over a session that could have resumed; bucket
   uncertain, the sub-second rule (R-5NHH8) may cover part.
 
-- [`trailing-close-tab-shortcut-acts-on-unshown-tab.md`](trailing-close-tab-shortcut-acts-on-unshown-tab.md) — With Skip
-  session confirmations on, Cmd+W (Ctrl+Shift+W on Linux) pressed just as the shown shell tab changes on its own (its
-  shell exited, another client closed it) closes the newly shown tab at once, ending its processes.
-
 - [`trailing-delete-guard-ends-unseen-tab.md`](trailing-delete-guard-ends-unseen-tab.md) — Deleting (or Replacing) a
   session whose row shows a running agent and no shell tabs authorizes ending everything, so a tab opened after the row
   was drawn is ended unasked, with or without the Delete question; R-MSEN9 says such a Delete should be refused.

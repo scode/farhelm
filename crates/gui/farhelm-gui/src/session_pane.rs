@@ -661,8 +661,11 @@ impl SessionPane {
     }
 
     /// Close terminal tab's shortcut: close the open session's shown shell tab as its × would
-    /// ([`TerminalSet::close_shown`]). Returns whether a shell tab is shown; `false` with no session open or no
-    /// terminal mounted, as on the main terminal.
+    /// ([`TerminalSet::close_shown`]). Returns whether the press was aimed at a shell tab, closed or refused, which is
+    /// whether the Mac's Cmd+W must not fall back to deleting the session: `false` only on the main terminal as the
+    /// user saw it, on the main terminal before the strip has ever been drawn, over an inert strip, or with no session
+    /// open or no terminal mounted. A press refused because the
+    /// shown tab changed on its own and that change is not on screen yet returns `true` (R-M0DN7).
     pub(crate) fn close_shown_terminal_tab(
         pane: &Entity<SessionPane>,
         window: &mut Window,

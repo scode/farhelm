@@ -167,7 +167,9 @@ frame callback the prompt holds an exception for, and the focus coordinator uses
 The shell tab close chord is such a handler: a press aimed at a tab drawn but not yet shown is refused even while that
 tab's close button is enabled (R-M0DN7).
 
-enforced_by: test:crates/gui/farhelm-gui/src/test_support.rs::show_next_frame_lets_a_reworded_question_answer, review
+enforced_by: test:crates/gui/farhelm-gui/src/test_support.rs::show_next_frame_lets_a_reworded_question_answer,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_close_chord_refuses_a_tab_shown_on_its_own_until_it_is_on_screen,
+review
 
 ### R-2TZ5M: Live state may still refuse
 
@@ -176,7 +178,9 @@ that asks a question or sends a request. That includes the shell tab close chord
 press whose tab is gone when the press is handled is refused (R-M0DN7). A question or request that goes ahead uses the
 snapshot that admitted the press.
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::cmd_w_aimed_at_a_tab_that_has_gone_does_not_delete_the_session,
+review
 
 ### R-QBE86: Answer order
 

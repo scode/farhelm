@@ -85,8 +85,8 @@ terminal-core part; process cleanup in general is the process-cleanup part.
 - R-XEHXG: Beyond R-X3S14, with the main terminal shown `Ctrl+Shift+W` does nothing, and with a shell tab's close in
   flight `Cmd+W` does nothing.
 - R-M0DN7: The new-tab and close chords act once per press, never reach a terminal program, and do nothing in listed
-  states, the close chord also when the tab it would close is not yet on screen or is gone (list, the Mac's `Cmd+W`
-  exception and a known gap in detail).
+  states, the close chord also when the tab it would close is not yet on screen or is gone (list and the Mac's `Cmd+W`
+  exception in detail).
 
 ## Rules
 
@@ -396,7 +396,7 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::new_terminal_names_its_sh
 ### R-453WA: The close chord
 
 The tab's close button is scrolled into view if needed before the question opens under it. The question, or a skipped
-one, authorizes closing only the tab on screen (R-MSEN9; R-M0DN7 names the known gap).
+one, authorizes closing only the tab on screen (R-MSEN9, R-M0DN7).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_close_chord_asks_under_the_shown_tabs_close_and_enter_closes_it,
@@ -412,7 +412,8 @@ R-X3S14 has `Cmd+W` delete the session when the main terminal is shown.
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::close_terminal_tab_on_the_main_terminal_does_nothing,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_delete_shortcut_closes_the_shown_tab_on_a_mac_and_deletes_elsewhere,
-test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_second_cmd_w_while_the_tabs_close_is_in_flight_does_nothing
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_second_cmd_w_while_the_tabs_close_is_in_flight_does_nothing,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_press_against_a_busy_close_is_not_retried_after_a_refusal_the_user_has_not_seen
 
 ### R-M0DN7: When the new-tab and close chords do nothing
 
@@ -425,13 +426,14 @@ shell exits, another window closes it, a remembered tab is restored), and the us
 
 Exception: while a card covers the terminal, the Mac's `Cmd+W` still deletes the session, as on the main terminal.
 
-Known gap: the close chord acts on the tab set's current tab, so a press handled before a tab that became current on its
-own is on screen closes that unseen tab, at once when session confirmations are skipped.
-
 Why: the chord closes the shown shell tab, and closing one the user never saw can end its processes unasked.
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_held_new_terminal_tab_chord_opens_one_tab,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_tab_shortcuts_leave_an_inert_strip_alone,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_new_terminal_tab_chord_is_refused_where_new_terminal_is,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_second_cmd_w_while_the_tabs_close_is_in_flight_does_nothing,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_close_chord_refuses_a_tab_shown_on_its_own_until_it_is_on_screen,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::cmd_w_aimed_at_a_tab_that_has_gone_does_not_delete_the_session,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_cmd_w_after_its_tabs_close_lands_is_refused_until_the_main_terminal_shows,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_press_against_a_busy_close_is_not_retried_after_a_refusal_the_user_has_not_seen,
 review

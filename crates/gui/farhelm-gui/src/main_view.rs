@@ -186,7 +186,11 @@ impl MainView {
     /// (R-453WA), as a terminal emulator's Cmd+W closes a tab, and deletes the session only from its main terminal
     /// (R-X3S14) or while a card covers the terminals (R-M0DN7); on Linux, Ctrl+Shift+Backspace always deletes, since
     /// closing a tab has its own chord there ([`CloseTerminalTab`]). Deleting goes through the header's Delete, with
-    /// its question and busy rules.
+    /// its question and busy rules. On a Mac the press does nothing at all, neither closing nor deleting, while the
+    /// shown tab's close is in flight; when it was made against that busy × and the helm's refusal has re-enabled the
+    /// × only in a frame not yet on screen; or when the shown terminal changed on its own and that change is not on
+    /// screen yet: a tab that became shown, or a shown tab that has gone, leaving the main terminal the user has not
+    /// seen yet ([`SessionPane::close_shown_terminal_tab`], R-XEHXG, R-M0DN7).
     /// The platform is a parameter, not the build's, so the tests, which run on Linux, can drive the Mac's path.
     pub(crate) fn delete_or_close_tab(
         &mut self,

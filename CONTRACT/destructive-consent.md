@@ -77,6 +77,7 @@ same guards (R-9BG71). R-A4QZ1 is the one exception.
 enforced_by: test:crates/gui/farhelm-gui/src/prompt_tests.rs::a_confirmation_acts_only_on_what_it_showed,
 test:crates/gui/farhelm-gui/src/session_list/bulk_tests.rs::a_batch_acts_only_on_the_marks_shown,
 test:crates/gui/farhelm-gui/src/session_list/menu_tests.rs::skipped_delete_keeps_the_shown_guard_after_an_agent_restarts,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_close_chord_refuses_a_tab_shown_on_its_own_until_it_is_on_screen,
 review
 
 ### R-9BG71: The supervisor refuses more than was shown
