@@ -30,8 +30,8 @@ reason = "report files, the hook command lines every running session holds, the 
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "many one-line consumer rules whose details are short; the summary runs above 27%"
+kind = "summary"
+reason = "24 rule summaries come to 4.2 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 
 [[allowance]]
 file = "INTERNALS.md"
@@ -40,8 +40,8 @@ reason = "about 69 rules for reconciliation, attribution, admission, provenance 
 
 [[allowance]]
 file = "INTERNALS.md"
-kind = "share"
-reason = "many one-line rules whose details are short; the summary runs above 27%"
+kind = "summary"
+reason = "69 rule summaries come to 10.9 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # Conversation capture

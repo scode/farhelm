@@ -2,7 +2,7 @@
 summary = "The helm-supervisor wire protocol (hello and skew, framing, multiplexing and flow control, request/reply and upcall vocabulary, TCP relay and file-read channels, session identity types, the rule that every wire type exists once, here) and the disposable-environment vocabulary (ProviderKind static policy, recipe shapes and validation grammar)."
 exports = ["crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
 implements = ["durability-and-upgrades","hosts-connection","agent-cli-core","security","environments-recipes","environments-containers","tensorlake-hosts","checkouts","open-url-and-tunnels","session-identity","hosts-ui","environments-sandbox-sessions","terminal-core"]
-mixed = ["crates/farhelm-proto/grid-fixtures/input/invalid","crates/farhelm-proto/grid-fixtures/input/tolerated","crates/farhelm-proto/grid-fixtures/input/valid","crates/farhelm-proto/grid-fixtures/output/binary/invalid","crates/farhelm-proto/grid-fixtures/output/binary/valid","crates/farhelm-proto/grid-fixtures/output/invalid","crates/farhelm-proto/grid-fixtures/output/tolerated","crates/farhelm-proto/grid-fixtures/output/valid","crates/farhelm-proto/src","crates/farhelm-proto/src/ui_channel"]
+mixed = ["crates/farhelm-proto/src","crates/farhelm-proto/src/ui_channel"]
 
 [[owns]]
 path = "crates/farhelm-proto/src/environment.rs"
@@ -61,8 +61,8 @@ reason = "about 60 atomic wire rules (hello and skew, framing and flow control, 
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "many one-line wire rules whose details are only their enforcers; the summary is most of the file"
+kind = "summary"
+reason = "62 rule summaries come to 9.2 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # The helm-supervisor protocol

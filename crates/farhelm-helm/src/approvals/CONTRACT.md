@@ -20,13 +20,13 @@ reason = "YOLO confirmation on every create path"
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "about thirty one-line consumer rules whose details are short; the summary runs over 27% of the file"
+kind = "size"
+reason = "about thirty consumer rules for the approval table, standing grants, the YOLO guard and links; splitting needs a module redesign"
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "size"
-reason = "about thirty consumer rules for the approval table, standing grants, the YOLO guard and links; splitting needs a module redesign"
+kind = "summary"
+reason = "35 rule summaries come to 5.8 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # Agent approvals

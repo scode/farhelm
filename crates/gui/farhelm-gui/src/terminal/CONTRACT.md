@@ -25,19 +25,9 @@ tag = "permanent"
 reason = "renderer fixtures (grid recordings through the real encoder) used by src/terminal/tests.rs"
 
 [[allowance]]
-file = "CONTRACT.md"
-kind = "share"
-reason = "one rule per ledger obligation with short details; the summary share runs over 22%"
-
-[[allowance]]
 file = "INTERNALS.md"
-kind = "share"
-reason = "one rule per ledger obligation (about 30 strip, link and copy rules), most with one-sentence details; the summary share runs over 29%"
-
-[[allowance]]
-file = "INTERNALS.md"
-kind = "size"
-reason = "the reset carry-over rules (remembered shell tab, carried upload notices) moved in from the store's INTERNALS put it about 19.1 KB over 20 KB, with no boundary to split along"
+kind = "summary"
+reason = "31 rule summaries come to 5.4 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # Session terminal: contract

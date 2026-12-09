@@ -30,13 +30,8 @@ reason = "two merged owners (focus coordinator, actions and keymap) with about 3
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "many one-line consumer rules whose details are short; the summary runs a few points over 19%"
-
-[[allowance]]
-file = "INTERNALS.md"
-kind = "share"
-reason = "one-line press, key and GPUI trap rules whose detail is barely longer than the summary line"
+kind = "summary"
+reason = "36 rule summaries come to 3.8 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # Keyboard and focus

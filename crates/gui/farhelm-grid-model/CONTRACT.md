@@ -2,16 +2,6 @@
 summary = "One terminal attachment's grid screen, history, selection and links from the supervisor's grid stream, without gpui: decode and order checks, link and file-path recognition, link-label disclosure verdicts, unseen-ink contrast."
 depends = ["crates/farhelm-proto/src/grid"]
 implements = ["terminal-core","terminal-links","file-links"]
-
-[[allowance]]
-file = "CONTRACT.md"
-kind = "share"
-reason = "one rule per ledger obligation with short details; the summary share runs over 24% although the file is under half its size budget"
-
-[[allowance]]
-file = "INTERNALS.md"
-kind = "share"
-reason = "one rule per ledger obligation with one-sentence details; the summary share runs over 24% although the file is far under its size budget"
 +++
 
 # Grid model: contract

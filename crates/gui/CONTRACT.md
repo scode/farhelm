@@ -12,11 +12,6 @@ reason = "enforces crates/gui/clippy.toml and holds the lint exception owners; r
 path = "scripts/test-check-gui-lints.py"
 tag = "permanent"
 reason = "tests of the GUI lint checker"
-
-[[allowance]]
-file = "INTERNALS.md"
-kind = "share"
-reason = "twelve one-sentence GUI-wide rules whose detail is barely longer than the summary line"
 +++
 
 # GUI crates

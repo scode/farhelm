@@ -8,16 +8,6 @@ implements = ["agent-cli-approvals","agent-cli-environments","destructive-consen
 path = "crates/gui/farhelm-gui/src/approvals.rs"
 tag = "permanent"
 reason = "module file beside its directory"
-
-[[allowance]]
-file = "CONTRACT.md"
-kind = "share"
-reason = "one rule per reviewable promise with short details, so honest summary lines exceed 33% of the file"
-
-[[allowance]]
-file = "INTERNALS.md"
-kind = "share"
-reason = "one rule per reviewable promise with short details, so honest summary lines exceed 31% of the file"
 +++
 
 # Agent approval cards: contract

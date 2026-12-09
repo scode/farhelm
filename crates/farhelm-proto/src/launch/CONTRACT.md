@@ -44,8 +44,8 @@ reason = "about 36 atomic rules about shared launch types and functions (resolve
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "many one-line rules naming a shared type or function whose details are short; the summary runs over 31%"
+kind = "summary"
+reason = "36 rule summaries come to 5.8 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # The launch vocabulary

@@ -71,11 +71,20 @@ and an error, and a leading `/` (`test:/scripts/test-x.py::name`) names a path f
 Ownership and resolution order
 ------------------------------
 
-A path belongs to the modules whose manifest claims it (`[[owns]]`, which names exact file paths only: a pattern or
-a directory would silently swallow new files), else to its nearest ancestor module. A docs page the website manifest
-maps to product parts also routes to those parts. A file directly inside a directory some manifest declares `mixed`
-must be claimed; falling back to the directory's module is exactly the silent drift `mixed` exists to stop. For the
-owners M of all input paths the listing is, de-duplicated with the first listing winning:
+A path belongs to the modules whose manifest claims it (`[[owns]]`), else to its nearest ancestor module. A claim
+names an exact file, because a pattern or a directory would silently swallow files nobody has looked at yet. The one
+exception is a directory claim, a `path` written with a trailing `/`, which claims every file under it, including
+files added later; it is for a test fixture or asset set that changes as a whole (golden frames, captured screens),
+never for a directory of code, and its required `reason` says which set it is. Whether a directory is such a set
+cannot be checked mechanically, so that rests on review of the reason; `check` does refuse one that does not exist,
+the repository root, and one with a module, a spec file or a Rust source file at or under it. Every claim covering a
+path counts, exact or directory, at any depth: a module claiming one file, or a deeper directory, inside another
+module's claimed directory is a second claimer of those files, not an override that quietly takes them out of the set.
+Claimers of one path share it only when each lists the others in `shared_with`; a module's own claims never conflict
+with each other. A docs page the website manifest maps to product parts also routes to those parts. A file directly
+inside a directory some manifest declares `mixed` must be claimed; falling back to the directory's module is exactly
+the silent drift `mixed` exists to stop. For the owners M of all input paths the listing is, de-duplicated with the
+first listing winning:
 
 1. root INTERNALS and `CONTRACT/global.md`, in full;
 2. the INTERNALS and CONTRACT of every ancestor of M (never the root's CONTRACT, which is the whole product spec);
@@ -122,6 +131,21 @@ mapping and prints the union, marking what only the base mapping produced, so a 
 drop an obligation silently. A deleted or renamed-away file in a mixed directory is not an unclaimed new file: under
 the head mapping it falls to its nearest module, and the base mapping still lists the module that claimed it.
 
+Budgets and summary caps
+------------------------
+
+Byte budgets keep a spec unit readable whole: 25 KB for root INTERNALS and each product part, 20 KB for the global
+part, and below the root 15 KB for a module's CONTRACT and 20 KB for its INTERNALS, each measured across its parts.
+Summary caps bound what every listing asks to be read in full, the `## Summary` section: 2.5 KB for a module's
+CONTRACT and 3 KB for its INTERNALS (again across parts), 5 KB for a product part. Root INTERNALS and the global part
+have no cap, since everyone reads them in full whatever their summaries hold; SHARED contracts have neither limit. A
+unit over either limit fails `check` unless its module's manifest records an `[[allowance]]` for it (`file`, `kind`
+and a required `reason`): `kind = "size"` waives only the byte budget and `kind = "summary"` only the summary cap.
+An allowance that waives nothing fails too, because its unit is within that limit, has no such limit, or is not a
+unit at all: nobody would otherwise notice when the overflow it recorded is gone, and a stale summary allowance would
+silently waive the next overflow of any size. Summary allowances carry no recorded ceiling; summary size is kept in
+check by maintenance of the tree, not by bumping a number on every summary edit.
+
 The checks
 ----------
 
@@ -130,14 +154,16 @@ open questions are input for the spec-compliance review.
 
 1. module shape: CONTRACT with INTERNALS, file or parts directory but not both, a global part at the root;
 2. manifests: keys and types, then every module, part, file and directory they name (a bookkeeping mark's path must
-   exist and fall to the module that marks it);
+   exist and fall to the module that marks it; a directory claim must name an existing directory with no module, spec
+   file or Rust source file at or under it);
 3. dependency visibility (`depends` only; `wire_depends` is exempt);
 4. spec file grammar, and rule IDs unique across all spec files;
 5. `enforced_by` targets exist, and a `test:` or `lint:` file holds its name;
 6. rule citations anywhere in the repository (frozen material, the ledger and this tool's own files aside) resolve
    to a rule or a retired ID;
 7. every product part other than `global` has an implementer;
-8. size budgets and the summary-share limit, each waived only by its own kind of `[[allowance]]`;
+8. size budgets and summary caps, each waived only by its own kind of `[[allowance]]` (`size` or `summary`), and no
+   allowance that waives nothing (see "Budgets and summary caps");
 9. paths a spec file names in backticks exist;
 10. a SHARED contract sits at its participants' nearest common module;
 11. every bullet of AGENTS.md "Instructions by path" yields an entry (one that does not would silently drop its
@@ -216,10 +242,14 @@ GLOBAL_PART_BUDGET = 20 * KB
 ROOT_PART_BUDGET = 25 * KB
 CONTRACT_BUDGET = 15 * KB
 INTERNALS_BUDGET = 20 * KB
-# A summary is the must-read part of a file; when it grows past this share it stops being a summary. Small files are
-# exempt because a handful of rules can legitimately be mostly summary.
-SUMMARY_SHARE_LIMIT = 0.15
-SUMMARY_SHARE_MIN_FILE = 4 * KB
+# Summary caps: the most `## Summary` bytes a routed spec unit may carry, since every listing that names the unit asks
+# its reader to read that summary in full. The caps are absolute, not a share of the file: one honest line per rule
+# put nearly every file over the 15% share that came before them, so that limit only collected allowances. A module's
+# CONTRACT and INTERNALS are measured as a whole, across parts, like their byte budgets; each product part on its own.
+# Root INTERNALS and the global part have no cap, because everyone reads them in full anyway.
+CONTRACT_SUMMARY_CAP = int(2.5 * KB)
+INTERNALS_SUMMARY_CAP = 3 * KB
+PART_SUMMARY_CAP = 5 * KB
 MAP_LIMIT = 10 * KB
 # The longest a module summary and a part scope are allowed to run in `--map`. The cuts shrink in steps from here,
 # down to the floor, until the map fits MAP_LIMIT: at the real tree's size (about 75 modules and 60 parts) one line
@@ -238,8 +268,8 @@ LEDGER_INDEX = LEDGER_DIR + "/old-index.jsonl"
 GLOBAL_PART = "global"
 PART_KINDS = frozenset({"global", "area", "spanning", "hub", "harness"})
 CLAIM_TAGS = frozenset({"move", "permanent"})
-# An allowance waives one dimension: "size" the byte budget, "share" the summary-share limit.
-ALLOWANCE_KINDS = frozenset({"size", "share"})
+# An allowance waives one dimension: "size" the byte budget, "summary" the summary cap.
+ALLOWANCE_KINDS = frozenset({"size", "summary"})
 TOOL_FILES = ("scripts/spec-for", "scripts/test-spec-for.py")
 
 # Crockford base32 without I, L, O and U, so an ID survives being read aloud or retyped.
@@ -591,7 +621,7 @@ class SpecFile:
 
     Both exclude the TOML front matter. A manifest is routing data for this tool, not text anyone reads as rules, and
     exact per-file claims can make it far larger than the rules (one CONTRACT has measured 53 KB, 9 KB of it rules), so
-    budgets, the summary share, must-read and DETAILS all measure the text after the closing `+++`.
+    budgets, the summary caps, must-read and DETAILS all measure the text after the closing `+++`.
     """
 
     path: str
@@ -954,7 +984,11 @@ def parse_instructions(text: str) -> tuple[list[Instruction], list[str]]:
 
 @dataclasses.dataclass
 class Claim:
-    """An `[[owns]]` entry: module `module` owns file `path` although the file may live elsewhere."""
+    """An `[[owns]]` entry: module `module` owns file `path` although the file may live elsewhere.
+
+    A `path` ending in `/` is a directory claim (normalized to exactly one trailing `/`), covering every file under the
+    directory; see "Ownership and resolution order" in the module docstring for what it may be used for.
+    """
 
     module: str
     path: str
@@ -979,7 +1013,7 @@ class Module:
     mixed: list[str] = dataclasses.field(default_factory=list)
     owns: list[Claim] = dataclasses.field(default_factory=list)
     # file (relative to the module, parts directories without a trailing slash) -> {kind: reason}, kind being "size"
-    # (waives the byte budget) or "share" (waives the summary-share limit); one never waives the other.
+    # (waives the byte budget) or "summary" (waives the summary cap); one never waives the other.
     allowances: dict[str, dict[str, str]] = dataclasses.field(default_factory=dict)
     # `[[bookkeeping]]` marks: path -> reason. A path ending in "/" marks a directory and every file under it; any
     # other path marks that one file. See "Bookkeeping paths" in the module docstring.
@@ -1022,7 +1056,7 @@ class Mapping:
     parts: dict[str, str]  # root part name -> path
     shared: dict[str, list[str]]  # SHARED file -> participants
     shared_parts: dict[str, list[str]]  # SHARED file -> the root parts it serves (front matter `parts`)
-    claims: dict[str, list[Claim]]  # exact path -> its claims
+    claims: dict[str, list[Claim]]  # exact path, or a claimed directory ending in "/", -> its claims
     mixed: dict[str, list[str]]  # directory -> modules declaring it mixed
     triggers: list[Trigger]
     docs: list[tuple[str, list[str]]]  # (page or directory, parts)
@@ -1282,6 +1316,8 @@ def read_manifest(module: Module, raw: dict, errors: list[str], triggers: list[T
             errors.append(f"{where}: [[owns]] {path or '?'} needs tag \"move\" or \"permanent\", has {tag!r}")
         reason = text(entry, "reason", f"[[owns]] {path} ")
         shared_with = [module_dir(p) for p in strings(entry, "shared_with", f"[[owns]] {path} ")]
+        # A directory claim is looked up as a prefix ending in exactly one "/", as a bookkeeping mark is.
+        path = path.rstrip("/") + "/" if path.endswith("/") else path
         if path:
             module.owns.append(Claim(module.path, path, str(tag), reason, shared_with))
     for entry in tables("allowance"):
@@ -1289,7 +1325,7 @@ def read_manifest(module: Module, raw: dict, errors: list[str], triggers: list[T
         file = text(entry, "file", "[[allowance]] ")
         kind = entry.get("kind")
         if not (isinstance(kind, str) and kind in ALLOWANCE_KINDS):
-            errors.append(f"{where}: [[allowance]] {file or '?'} needs kind \"size\" or \"share\", has {kind!r}")
+            errors.append(f"{where}: [[allowance]] {file or '?'} needs kind \"size\" or \"summary\", has {kind!r}")
             kind = None
         reason = text(entry, "reason", f"[[allowance]] {file} ")
         if file and kind:
@@ -1381,28 +1417,71 @@ def parent_module(mapping: Mapping, module: str) -> str | None:
     return found[-1] if found else None
 
 
+def covering_claims(mapping: Mapping, path: str) -> list[Claim]:
+    """Every claim that covers `path`: its exact claims first, then those of each claimed directory above it, deepest
+    first; [] when nothing claims it.
+
+    `path` is a file, or a directory written with a trailing `/`, whose own claims are its exact ones. A directory
+    claim covers the directory it names and everything below it, so `a/b/c.json` is covered by claims on
+    `a/b/c.json`, `a/b/` and `a/`. Nothing here ranks one claim over another: `owners_of` counts them all, so a claim
+    inside another module's claimed directory shows up as a second claimer rather than silently winning.
+    """
+    claims = list(mapping.claims.get(path, []))
+    current = parent_dir(path.rstrip("/"))
+    while current != ".":
+        claims += mapping.claims.get(current + "/", [])
+        current = parent_dir(current)
+    return claims
+
+
+SPEC_BASENAMES = frozenset({"CONTRACT.md", "INTERNALS.md", "HISTORY.md"})
+PARTS_DIRS = frozenset({"CONTRACT", "INTERNALS"})
+
+
+def directory_claim_intruder(mapping: Mapping, directory: str) -> str | None:
+    """Describe the first tracked file under claimed `directory` (with its trailing `/`) that no directory claim may
+    cover, or None when there is none.
+
+    A directory claim takes in files nobody has looked at, which is tolerable for fixtures and assets that change as a
+    set and not for what rules are written against or about: Rust source, and spec files (anything parsed as one, a
+    CONTRACT, INTERNALS or HISTORY file by name, or a file in a parts directory). Modules are refused before this runs.
+    """
+    for path in sorted(p for p in mapping.tree.paths if p.startswith(directory)):
+        if path.endswith(".rs"):
+            return f"Rust source {path}"
+        segments = path.split("/")
+        if path in mapping.specs or segments[-1] in SPEC_BASENAMES or PARTS_DIRS & set(segments[:-1]):
+            return f"spec file {path}"
+    return None
+
+
 def owners_of(mapping: Mapping, path: str, vanished: bool = False) -> Ownership:
     """Apply the ownership rules to one existing or planned path, first match wins.
 
-    1. Exact-path claims; several claimers are valid only when each lists the others in `shared_with`. 2. An
+    1. Claims: every claim covering the path, exact or by a directory at any depth above it, each claiming module
+       counted once; several claiming modules are valid only when each lists the others in `shared_with`. 2. An
        unclaimed file directly in a `mixed` directory is an error. 3. Otherwise the nearest ancestor module owns it.
 
     `vanished` marks a diff path that no longer exists in this mapping's tree (deleted, or the old name of a rename).
     Rule 2 is about new files; a file that left a mixed directory had to take its claim with it (claims must name
     existing files), so under the head mapping it falls through to rule 3 instead of failing, and the base mapping
-    still lists the module that claimed it.
+    still lists the module that claimed it. A vanished file under a directory claim that still stands stays claimed.
     """
-    claims = mapping.claims.get(path, [])
+    claims = covering_claims(mapping, path)
     if claims:
-        names = [c.module for c in claims]
+        # One module may cover a path twice (an exact claim inside its own directory claim); that is one claimer.
+        names = list(dict.fromkeys(c.module for c in claims))
         error = None
         if len(names) > 1:
             for claim in claims:
                 missing = [n for n in names if n != claim.module and n not in claim.shared_with]
                 if missing:
+                    # Naming the claim's own path matters when it is a directory: the file in the message is not
+                    # what the manifest to fix names.
+                    through = f" (its claim on {claim.path})" if claim.path != path else ""
                     error = (
                         f"{path} is claimed by {', '.join(names)}, but {claim.module} does not list "
-                        f"{', '.join(missing)} in shared_with"
+                        f"{', '.join(missing)} in shared_with{through}"
                     )
                     break
         return Ownership(names, True, error)
@@ -2815,10 +2894,33 @@ def run_checks(mapping: Mapping) -> CheckResult:
             if part not in mapping.parts:
                 errors.append(f"{where}: implements names {part!r}, which is not a root product part")
         for claim in module.owns:
-            # Claims are exact on purpose: a pattern or a directory would claim files nobody has seen yet, the
-            # same silent swallowing `mixed` directories exist to prevent.
-            if re.search(r"[*?\[]", claim.path) or claim.path.endswith("/"):
-                errors.append(f"{where}: [[owns]] path {claim.path} is a pattern or directory; claims name exact files")
+            # Claims are exact on purpose: a pattern would claim files nobody has seen yet, the same silent
+            # swallowing `mixed` directories exist to prevent. A directory claim does that too, which is why it is
+            # kept to fixture and asset sets. Whether a set is one rests on review of the reason, but the code and
+            # specs a claim must never swallow are refused here: a module (whose own files it would take over), a spec
+            # file, or Rust source.
+            if re.search(r"[*?\[]", claim.path):
+                errors.append(f"{where}: [[owns]] path {claim.path} is a pattern; claims name exact files or a "
+                              "fixture or asset directory")
+            elif claim.path.endswith("/"):
+                directory = claim.path.rstrip("/")
+                inner = sorted(m for m in mapping.modules if m != "." and (m == directory or child_of(m, directory)))
+                if not directory:
+                    errors.append(f"{where}: [[owns]] path {claim.path} claims the repository root")
+                elif directory not in tree.dirs:
+                    errors.append(f"{where}: [[owns]] path {claim.path} is not an existing directory")
+                elif inner:
+                    errors.append(
+                        f"{where}: [[owns]] directory {claim.path} holds module {inner[0]}; a directory claim is for a "
+                        "fixture or asset set"
+                    )
+                else:
+                    held = directory_claim_intruder(mapping, claim.path)
+                    if held:
+                        errors.append(
+                            f"{where}: [[owns]] directory {claim.path} holds {held}; a directory claim is for a "
+                            "fixture or asset set, never code or specs"
+                        )
             elif claim.path not in tree.paths:
                 errors.append(f"{where}: [[owns]] path {claim.path} is not a tracked file")
             for other in claim.shared_with:
@@ -2835,25 +2937,36 @@ def run_checks(mapping: Mapping) -> CheckResult:
         for mark in module.bookkeeping:
             if mark.endswith("/"):
                 directory = mark.rstrip("/")
-                owner = nearest_module(mapping, directory)
+                claimers = list(dict.fromkeys(c.module for c in covering_claims(mapping, mark)))
+                owners = claimers or [nearest_module(mapping, directory)]
                 if directory not in tree.dirs:
                     errors.append(f"{where}: [[bookkeeping]] path {mark} is not an existing directory")
-                elif owner != module.path:
-                    errors.append(f"{where}: [[bookkeeping]] path {mark} falls to module {owner}, not {module.path}")
+                elif module.path not in owners:
+                    errors.append(
+                        f"{where}: [[bookkeeping]] path {mark} falls to "
+                        f"{'the directory claim of' if claimers else 'module'} {', '.join(map(str, owners))}, "
+                        f"not {module.path}"
+                    )
             elif mark not in tree.paths:
                 errors.append(f"{where}: [[bookkeeping]] path {mark} is not a tracked file")
             elif module.path not in owners_of(mapping, mark).owners:
                 owners = ", ".join(owners_of(mapping, mark).owners) or "no module"
                 errors.append(f"{where}: [[bookkeeping]] path {mark} falls to {owners}, not {module.path}")
-    # Every file with more than one claimer must be shared mutually.
-    for path, claims in sorted(mapping.claims.items()):
-        if len(claims) > 1:
-            error = owners_of(mapping, path).error
-            if error:
-                errors.append(error)
+    # Every claimed path with more than one claiming module must be shared mutually. A second claimer may come from a
+    # directory claim above the path, so every claimed path is asked, not only those with several exact claims; files
+    # under a directory claim and nothing else share its claimers, so the directory's own entry speaks for them.
+    for path in sorted(mapping.claims):
+        error = owners_of(mapping, path).error
+        if error:
+            errors.append(error)
     for directory, declarers in sorted(mapping.mixed.items()):
         for path in sorted(tree.paths):
-            if parent_dir(path) == directory and path not in mapping.claims and owners_of(mapping, path).error:
+            if parent_dir(path) != directory:
+                continue
+            # A claimed file's own error is a sharing problem, reported above through its claim; this is about files
+            # nothing claims.
+            ownership = owners_of(mapping, path)
+            if not ownership.claimed and ownership.error:
                 errors.append(
                     f"{path}: file in mixed directory {directory} (declared by {', '.join(declarers)}) is not claimed"
                 )
@@ -3003,55 +3116,120 @@ def run_checks(mapping: Mapping) -> CheckResult:
     return CheckResult(errors, warnings, sorted(open_questions))
 
 
-def budget_errors(mapping: Mapping) -> list[str]:
-    """Check 8: size budgets and the summary-share limit, each waived only by its own kind of `[[allowance]]`.
+@dataclasses.dataclass
+class BudgetUnit:
+    """One thing check 8 measures: a spec file or a module's CONTRACT or INTERNALS taken whole, with its limits.
 
-    Allowance `file` names are relative to the module directory: a spec file (`CONTRACT/sessions.md`), or a parts
-    directory as a whole (`INTERNALS` or `INTERNALS/`). A `size` allowance does not excuse a bloated summary and a
-    `share` allowance does not excuse an oversized file; the two problems have different fixes.
+    `unit` is the name an `[[allowance]]` uses for it, relative to `module` (`INTERNALS.md`, `CONTRACT` for a parts
+    directory, `CONTRACT/sessions.md` for a root part). `summary_cap` is None where no summary cap applies.
     """
-    errors = []
 
-    def waived(module: Module, unit: str, kind: str) -> bool:
-        return kind in module.allowances.get(unit.rstrip("/"), {})
+    module: Module
+    unit: str
+    what: str
+    bytes: int
+    budget: int
+    summary_bytes: int
+    summary_cap: int | None
+    rules: int
 
-    def over(module: Module, unit: str, size: int, budget: int, what: str) -> None:
-        if size > budget and not waived(module, unit, "size"):
-            errors.append(
-                f"{join(module.path, unit)}: {what} is {kb(size)}, {size - budget} bytes over its {kb(budget)} size "
-                f"budget; fix it in place or record a [[allowance]] with kind = \"size\" for {unit!r} in "
-                f"{module.manifest_path or 'the manifest'}"
-            )
+
+def budget_units(mapping: Mapping) -> list[BudgetUnit]:
+    """Every unit check 8 measures, in module order: per module its INTERNALS and CONTRACT, or at the root its
+    INTERNALS and each product part.
+
+    A module's CONTRACT or INTERNALS split into parts is measured across its files, index intro included, because a
+    listing that names the module asks for all of them. The root's `CONTRACT/index.md` is no unit: it is the root
+    manifest and an intro no listing names. SHARED contracts have neither a budget nor a summary cap.
+    """
+    units = []
 
     def unit_name(module: Module, files: list[str], name: str) -> str:
         return f"{name}.md" if files == [join(module.path, f"{name}.md")] else name
 
+    def unit(module: Module, files: list[str], unit: str, what: str, budget: int, cap: int | None) -> None:
+        specs = [mapping.specs[p] for p in files]
+        units.append(BudgetUnit(
+            module, unit, what, sum(s.bytes for s in specs), budget, sum(s.summary_bytes for s in specs), cap,
+            sum(len(s.rules) for s in specs),
+        ))
+
     for module in mapping.modules.values():
-        internals_size = sum(mapping.specs[p].bytes for p in module.internals)
         if module.path == ".":
-            over(module, unit_name(module, module.internals, "INTERNALS"), internals_size, ROOT_INTERNALS_BUDGET,
-                 "root INTERNALS")
+            unit(module, module.internals, unit_name(module, module.internals, "INTERNALS"), "root INTERNALS",
+                 ROOT_INTERNALS_BUDGET, None)
             for name, path in mapping.parts.items():
-                budget = GLOBAL_PART_BUDGET if name == GLOBAL_PART else ROOT_PART_BUDGET
-                over(module, path, mapping.specs[path].bytes, budget, f"product part {name}")
+                if name == GLOBAL_PART:
+                    unit(module, [path], path, f"product part {name}", GLOBAL_PART_BUDGET, None)
+                else:
+                    unit(module, [path], path, f"product part {name}", ROOT_PART_BUDGET, PART_SUMMARY_CAP)
         else:
-            contract_size = sum(mapping.specs[p].bytes for p in module.contract)
-            over(module, unit_name(module, module.contract, "CONTRACT"), contract_size, CONTRACT_BUDGET, "CONTRACT")
-            over(module, unit_name(module, module.internals, "INTERNALS"), internals_size, INTERNALS_BUDGET,
-                 "INTERNALS")
-        for path in module.contract + module.internals:
-            spec = mapping.specs[path]
-            too_big = spec.bytes > SUMMARY_SHARE_MIN_FILE and spec.summary_bytes > spec.bytes * SUMMARY_SHARE_LIMIT
-            if spec.kind != "index" and too_big:
-                relative = path if module.path == "." else path[len(module.path) + 1:]
-                if not waived(module, relative, "share"):
-                    share = spec.summary_bytes * 100 / spec.bytes
-                    limit = SUMMARY_SHARE_LIMIT * 100
-                    errors.append(
-                        f"{path}: summary is {share:.1f}% of the file, {share - limit:.1f} percentage points over the "
-                        f"{limit:.0f}% share limit; shorten summary lines or record a [[allowance]] with "
-                        f"kind = \"share\" for {relative!r}"
-                    )
+            unit(module, module.contract, unit_name(module, module.contract, "CONTRACT"), "CONTRACT",
+                 CONTRACT_BUDGET, CONTRACT_SUMMARY_CAP)
+            unit(module, module.internals, unit_name(module, module.internals, "INTERNALS"), "INTERNALS",
+                 INTERNALS_BUDGET, INTERNALS_SUMMARY_CAP)
+    return units
+
+
+def waived(module: Module, unit: str, kind: str) -> bool:
+    """Whether `module`'s manifest records an `[[allowance]]` of `kind` for `unit` (a trailing `/` is ignored)."""
+    return kind in module.allowances.get(unit.rstrip("/"), {})
+
+
+def budget_errors(mapping: Mapping) -> list[str]:
+    """Check 8: size budgets and summary caps, each waived only by its own kind of `[[allowance]]`.
+
+    Allowance `file` names are relative to the module directory: a spec file (`CONTRACT/sessions.md`), or a parts
+    directory as a whole (`INTERNALS` or `INTERNALS/`). A `size` allowance does not excuse a bloated summary and a
+    `summary` allowance does not excuse an oversized file; the two problems have different fixes.
+
+    An allowance that waives nothing is an error as well, naming why: its unit is within that limit, the unit has no
+    such limit (a summary cap on root INTERNALS or the global part), or `file` names no unit at all (one part of a
+    module split into parts, say, which is measured only as a whole). Without that, an allowance outlives the overflow
+    it recorded unnoticed, and a stale `summary` allowance, which records no ceiling, would waive the next overflow of
+    any size. An allowance for a file that does not exist is check 2's error and is not reported again here.
+    """
+    errors = []
+    units = budget_units(mapping)
+    by_name = {(unit.module.path, unit.unit.rstrip("/")): unit for unit in units}
+    for module in mapping.modules.values():
+        for file, kinds in sorted(module.allowances.items()):
+            if not mapping.tree.exists(join(module.path, file)):
+                continue
+            unit = by_name.get((module.path, file))
+            for kind in sorted(kinds):
+                if unit is None:
+                    why = ("it names no unit check 8 measures (a module's CONTRACT or INTERNALS as a whole, root "
+                           "INTERNALS, or a product part)")
+                elif kind == "size" and unit.bytes <= unit.budget:
+                    why = f"{unit.what} is {kb(unit.bytes)}, within its {kb(unit.budget)} size budget"
+                elif kind == "summary" and unit.summary_cap is None:
+                    why = f"{unit.what} has no summary cap"
+                elif kind == "summary" and unit.summary_bytes <= unit.summary_cap:
+                    why = (f"{unit.what} summary is {kb(unit.summary_bytes)}, within its {kb(unit.summary_cap)} "
+                           "summary cap")
+                else:
+                    continue
+                errors.append(
+                    f"{module.manifest_path}: [[allowance]] {file} kind {kind!r} waives nothing: {why}; remove the "
+                    "allowance"
+                )
+    for unit in units:
+        module, name = unit.module, unit.unit
+        manifest = module.manifest_path or "the manifest"
+        if unit.bytes > unit.budget and not waived(module, name, "size"):
+            errors.append(
+                f"{join(module.path, name)}: {unit.what} is {kb(unit.bytes)}, {unit.bytes - unit.budget} bytes over "
+                f"its {kb(unit.budget)} size budget; fix it in place or record a [[allowance]] with kind = \"size\" "
+                f"for {name!r} in {manifest}"
+            )
+        cap = unit.summary_cap
+        if cap is not None and unit.summary_bytes > cap and not waived(module, name, "summary"):
+            errors.append(
+                f"{join(module.path, name)}: {unit.what} summary is {kb(unit.summary_bytes)}, "
+                f"{unit.summary_bytes - cap} bytes over its {kb(cap)} summary cap; shorten summary lines or record a "
+                f"[[allowance]] with kind = \"summary\" for {name!r} in {manifest}"
+            )
     return errors
 
 

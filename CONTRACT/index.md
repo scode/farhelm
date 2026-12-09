@@ -138,19 +138,9 @@ kind = "size"
 reason = "the cross-cutting principles, review policy and six concern triggers, one reviewable promise per rule; not folded to fit"
 
 [[allowance]]
-file = "INTERNALS.md"
-kind = "share"
-reason = "read in full by everyone, so the summary-share limit for routed files buys nothing here"
-
-[[allowance]]
 file = "CONTRACT/global.md"
 kind = "size"
 reason = "the always-read product constraints with their exceptions and accepted gaps kept whole; not folded to fit"
-
-[[allowance]]
-file = "CONTRACT/global.md"
-kind = "share"
-reason = "read in full by everyone, so the summary-share limit for routed files buys nothing here"
 
 [[allowance]]
 file = "CONTRACT/keyboard-focus.md"
@@ -159,8 +149,8 @@ reason = "the focus rulebook is 54 rules, one per reviewable promise; 34.9 KB, o
 
 [[allowance]]
 file = "CONTRACT/keyboard-focus.md"
-kind = "share"
-reason = "54 one-line rules put the summary at 24% of the file, over the 15% share"
+kind = "summary"
+reason = "54 rule summaries come to 8.2 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
 
 [[allowance]]
 file = "CONTRACT/sessions-restart.md"
@@ -169,8 +159,8 @@ reason = "Restart spans every harness and both supervisors; 49 rules, 28.6 KB, j
 
 [[allowance]]
 file = "CONTRACT/sessions-restart.md"
-kind = "share"
-reason = "49 one-line rules put the summary at 32% of the file, over the 15% share"
+kind = "summary"
+reason = "49 rule summaries come to 9.1 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
 
 [[allowance]]
 file = "CONTRACT/agent-cli-approvals.md"
@@ -178,9 +168,19 @@ kind = "size"
 reason = "79 approval rules, one per reviewable promise (who decides, same-host grant, card layout and content, waits, YOLO and prefix gates); 42.7 KB, over the 25 KB part budget"
 
 [[allowance]]
+file = "CONTRACT/agent-cli-approvals.md"
+kind = "summary"
+reason = "79 rule summaries come to 12.4 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+
+[[allowance]]
 file = "CONTRACT/agent-cli-core.md"
 kind = "size"
 reason = "84 rules covering every agent verb, discovery, the manual, parent metadata and the read-side acceptance; 38.2 KB, over the 25 KB part budget"
+
+[[allowance]]
+file = "CONTRACT/agent-cli-core.md"
+kind = "summary"
+reason = "84 rule summaries come to 12.3 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
 
 [[allowance]]
 file = "CONTRACT/agent-cli-launch.md"
@@ -188,9 +188,19 @@ kind = "size"
 reason = "70 rules, one per reviewable promise, across launch flags, keyed retries, prompts, template writes and host requests; 32.8 KB, over the 25 KB part budget"
 
 [[allowance]]
+file = "CONTRACT/agent-cli-launch.md"
+kind = "summary"
+reason = "70 rule summaries come to 10.1 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+
+[[allowance]]
 file = "CONTRACT/app-updates.md"
 kind = "size"
 reason = "57 rules covering schedule, verification, advisories, readout, on-demand checks and What's new; 31.7 KB, over the 25 KB part budget"
+
+[[allowance]]
+file = "CONTRACT/app-updates.md"
+kind = "summary"
+reason = "57 rule summaries come to 9.2 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
 
 [[allowance]]
 file = "CONTRACT/checkouts.md"
@@ -198,9 +208,19 @@ kind = "size"
 reason = "114 rules, one per reviewable promise; 50.9 KB, over the 25.0 KB budget; not folded to fit"
 
 [[allowance]]
+file = "CONTRACT/checkouts.md"
+kind = "summary"
+reason = "114 rule summaries come to 17.5 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+
+[[allowance]]
 file = "CONTRACT/desktop-chrome-and-ui.md"
 kind = "size"
 reason = "80 rules, one per reviewable promise; 40.8 KB, over the 25.0 KB budget; not folded to fit"
+
+[[allowance]]
+file = "CONTRACT/desktop-chrome-and-ui.md"
+kind = "summary"
+reason = "80 rule summaries come to 11.5 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
 
 [[allowance]]
 file = "CONTRACT/durability-and-upgrades.md"
@@ -208,9 +228,19 @@ kind = "size"
 reason = "66 rules spanning restarts, reboots, mixed versions, the upgrade floor, legacy sessions and old terminals; 37.3 KB, over the 25 KB part budget"
 
 [[allowance]]
+file = "CONTRACT/durability-and-upgrades.md"
+kind = "summary"
+reason = "66 rule summaries come to 10.3 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+
+[[allowance]]
 file = "CONTRACT/environments-containers.md"
 kind = "size"
 reason = "the container session feature spec is 74 rules (hosts, images, launch, Delete, Suspend, leftovers, retired sessions); 38.4 KB, over the 25 KB part budget"
+
+[[allowance]]
+file = "CONTRACT/environments-containers.md"
+kind = "summary"
+reason = "74 rule summaries come to 10.9 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
 
 [[allowance]]
 file = "CONTRACT/environments-recipes.md"
@@ -218,9 +248,19 @@ kind = "size"
 reason = "79 rules (catalog, credential delivery, list, editor, builds, preparation, unowned sandboxes); 45.7 KB; splitting means redrawing the part map"
 
 [[allowance]]
+file = "CONTRACT/environments-recipes.md"
+kind = "summary"
+reason = "79 rule summaries come to 12.6 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+
+[[allowance]]
 file = "CONTRACT/environments-sandbox-sessions.md"
 kind = "size"
 reason = "82 rules covering launch, failure, idling, Delete and the seal, bounded replies and Suspend; 40.1 KB; splitting means redrawing the part map"
+
+[[allowance]]
+file = "CONTRACT/environments-sandbox-sessions.md"
+kind = "summary"
+reason = "82 rule summaries come to 11.7 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
 
 [[allowance]]
 file = "CONTRACT/file-links.md"
@@ -228,9 +268,19 @@ kind = "size"
 reason = "38 rules across detection, hover, three click gestures, file-type warnings, trust and power loss; 28.4 KB, just over the 25 KB part budget"
 
 [[allowance]]
+file = "CONTRACT/file-links.md"
+kind = "summary"
+reason = "39 rule summaries come to 6.7 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+
+[[allowance]]
 file = "CONTRACT/hosts-connection.md"
 kind = "size"
 reason = "76 host-connection rules (reaching hosts, registry, identity, ownership, Tailscale, settings, SSH sign-in); 38.4 KB, over the 25 KB part budget"
+
+[[allowance]]
+file = "CONTRACT/hosts-connection.md"
+kind = "summary"
+reason = "76 rule summaries come to 12.0 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
 
 [[allowance]]
 file = "CONTRACT/hosts-provisioning.md"
@@ -238,9 +288,19 @@ kind = "size"
 reason = "setup, Update, automatic updates and uninstall in 53 rules; 29.0 KB, just over the 25 KB part budget"
 
 [[allowance]]
+file = "CONTRACT/hosts-provisioning.md"
+kind = "summary"
+reason = "53 rule summaries come to 8.8 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+
+[[allowance]]
 file = "CONTRACT/hosts-ui.md"
 kind = "size"
 reason = "68 rules, one per reviewable promise; 45.3 KB, over the 25.0 KB budget; not folded to fit"
+
+[[allowance]]
+file = "CONTRACT/hosts-ui.md"
+kind = "summary"
+reason = "68 rule summaries come to 10.3 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
 
 [[allowance]]
 file = "CONTRACT/install-local.md"
@@ -248,9 +308,19 @@ kind = "size"
 reason = "89 rules, one per reviewable promise; 40.3 KB, over the 25.0 KB budget; not folded to fit"
 
 [[allowance]]
+file = "CONTRACT/install-local.md"
+kind = "summary"
+reason = "90 rule summaries come to 14.0 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+
+[[allowance]]
 file = "CONTRACT/launch-agent-options.md"
 kind = "size"
 reason = "76 rules, one per reviewable promise; 39.1 KB, over the 25.0 KB budget; not folded to fit"
+
+[[allowance]]
+file = "CONTRACT/launch-agent-options.md"
+kind = "summary"
+reason = "76 rule summaries come to 11.5 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
 
 [[allowance]]
 file = "CONTRACT/launcher-composer.md"
@@ -258,9 +328,19 @@ kind = "size"
 reason = "44 rules, one per reviewable promise; 26.6 KB, over the 25.0 KB budget; not folded to fit"
 
 [[allowance]]
+file = "CONTRACT/launcher-composer.md"
+kind = "summary"
+reason = "44 rule summaries come to 7.0 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+
+[[allowance]]
 file = "CONTRACT/launcher-flow.md"
 kind = "size"
 reason = "51 rules, one per reviewable promise; 30.5 KB, over the 25.0 KB budget; not folded to fit"
+
+[[allowance]]
+file = "CONTRACT/launcher-flow.md"
+kind = "summary"
+reason = "51 rule summaries come to 7.5 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
 
 [[allowance]]
 file = "CONTRACT/session-creation.md"
@@ -268,9 +348,19 @@ kind = "size"
 reason = "82 rules, one per reviewable promise; 32.6 KB, over the 25.0 KB budget; not folded to fit"
 
 [[allowance]]
+file = "CONTRACT/session-creation.md"
+kind = "summary"
+reason = "82 rule summaries come to 11.7 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+
+[[allowance]]
 file = "CONTRACT/session-list.md"
 kind = "size"
 reason = "128 rules, one per reviewable promise; 55.5 KB, over the 25.0 KB budget; not folded to fit"
+
+[[allowance]]
+file = "CONTRACT/session-list.md"
+kind = "summary"
+reason = "128 rule summaries come to 17.6 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
 
 [[allowance]]
 file = "CONTRACT/session-status-row.md"
@@ -278,9 +368,19 @@ kind = "size"
 reason = "72 rules, one per reviewable promise; 39.8 KB, over the 25.0 KB budget; not folded to fit"
 
 [[allowance]]
+file = "CONTRACT/session-status-row.md"
+kind = "summary"
+reason = "72 rule summaries come to 10.6 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+
+[[allowance]]
 file = "CONTRACT/session-view.md"
 kind = "size"
 reason = "54 rules, one per reviewable promise; 27.7 KB, over the 25.0 KB budget; not folded to fit"
+
+[[allowance]]
+file = "CONTRACT/session-view.md"
+kind = "summary"
+reason = "54 rule summaries come to 8.1 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
 
 [[allowance]]
 file = "CONTRACT/sessions-lifecycle.md"
@@ -288,9 +388,19 @@ kind = "size"
 reason = "49 rules, one per reviewable promise; 29.8 KB, over the 25.0 KB budget; not folded to fit"
 
 [[allowance]]
+file = "CONTRACT/sessions-lifecycle.md"
+kind = "summary"
+reason = "49 rule summaries come to 7.4 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+
+[[allowance]]
 file = "CONTRACT/templates-quick-launch.md"
 kind = "size"
 reason = "59 rules, one per reviewable promise; 34.8 KB, over the 25.0 KB budget; not folded to fit"
+
+[[allowance]]
+file = "CONTRACT/templates-quick-launch.md"
+kind = "summary"
+reason = "59 rule summaries come to 8.8 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
 
 [[allowance]]
 file = "CONTRACT/tensorlake-hosts.md"
@@ -298,284 +408,104 @@ kind = "size"
 reason = "61 rules, one per reviewable promise; 29.1 KB, over the 25.0 KB budget; not folded to fit"
 
 [[allowance]]
+file = "CONTRACT/tensorlake-hosts.md"
+kind = "summary"
+reason = "61 rule summaries come to 9.6 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+
+[[allowance]]
 file = "CONTRACT/terminal-core.md"
 kind = "size"
 reason = "71 rules, one per reviewable promise; 38.1 KB, over the 25.0 KB budget; not folded to fit"
 
 [[allowance]]
-file = "CONTRACT/agent-cli-approvals.md"
-kind = "share"
-reason = "79 one-line rules put the summary at 30% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/agent-cli-core.md"
-kind = "share"
-reason = "84 one-line rules put the summary at 33% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/agent-cli-environments.md"
-kind = "share"
-reason = "37 one-line rules with short details put the summary at 34% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/agent-cli-launch.md"
-kind = "share"
-reason = "70 one-line rules put the summary at about 32% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/agent-integration.md"
-kind = "share"
-reason = "41 one-line rules with short details put the summary at about 31% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/app-updates.md"
-kind = "share"
-reason = "57 one-line rules put the summary at about 30% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/attachments.md"
-kind = "share"
-reason = "29 one-line rules with short details put the summary at about 30% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/checkouts-trash.md"
-kind = "share"
-reason = "47 one-line rule summaries put the summary at 30% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/checkouts.md"
-kind = "share"
-reason = "114 one-line rule summaries put the summary at 35% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/desktop-chrome-and-ui.md"
-kind = "share"
-reason = "80 one-line rule summaries put the summary at 29% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/destructive-consent.md"
-kind = "share"
-reason = "20 one-line rule summaries put the summary at 22% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/durability-and-upgrades.md"
-kind = "share"
-reason = "66 one-line rules put the summary at about 28% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/environments-containers.md"
-kind = "share"
-reason = "74 one-line rules put the summary at about 29% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/environments-credentials.md"
-kind = "share"
-reason = "38 one-line rules with short details put the summary at about 29% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/environments-recipes.md"
-kind = "share"
-reason = "79 one-line rules put the summary at 28% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/environments-sandbox-sessions.md"
-kind = "share"
-reason = "82 one-line rules put the summary at 30% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/feedback-announcements-help.md"
-kind = "share"
-reason = "47 one-line rules with short details put the summary at 30% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/file-links.md"
-kind = "share"
-reason = "38 one-line rules with short details put the summary at 24% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/harness-antigravity.md"
-kind = "share"
-reason = "15 one-line rules with short details put the summary at about 32% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/harness-claude.md"
-kind = "share"
-reason = "27 one-line rules put the summary at about 30% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/harness-codex.md"
-kind = "share"
-reason = "38 one-line rules, many with no detail beyond their fields, put the summary at about 34% of the file"
-
-[[allowance]]
-file = "CONTRACT/harness-custom.md"
-kind = "share"
-reason = "19 one-line rules, many with no detail beyond their fields, put the summary at about 40% of the file"
-
-[[allowance]]
-file = "CONTRACT/harness-grok.md"
-kind = "share"
-reason = "13 one-line rules with short details put the summary at about 28% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/harness-muse.md"
-kind = "share"
-reason = "17 one-line rules with short details put the summary at about 31% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/harness-omp.md"
-kind = "share"
-reason = "15 one-line rules put the summary at about 29% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/helm-connection.md"
-kind = "share"
-reason = "37 one-line rules with short details put the summary at 35% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/host-operation-waits.md"
-kind = "share"
-reason = "13 one-line waiting rules with short details put the summary at 37% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/hosts-connection.md"
-kind = "share"
-reason = "76 one-line rules put the summary at 32% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/hosts-provisioning.md"
-kind = "share"
-reason = "53 one-line rules put the summary at 31% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/hosts-supported-setup.md"
-kind = "share"
-reason = "31 one-line rules with short details put the summary at 38% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/hosts-ui.md"
-kind = "share"
-reason = "68 one-line rule summaries put the summary at 23% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/install-local.md"
-kind = "share"
-reason = "89 one-line rule summaries put the summary at 35% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/launch-agent-options.md"
-kind = "share"
-reason = "76 one-line rule summaries put the summary at 30% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/launcher-composer.md"
-kind = "share"
-reason = "44 one-line rule summaries put the summary at 27% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/launcher-flow.md"
-kind = "share"
-reason = "51 one-line rule summaries put the summary at 25% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/notifications-alerts.md"
-kind = "share"
-reason = "40 one-line rule summaries put the summary at 25% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/notifications-notices.md"
-kind = "share"
-reason = "56 one-line rule summaries put the summary at 35% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/open-url-and-tunnels.md"
-kind = "share"
-reason = "39 one-line rule summaries put the summary at 35% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/process-cleanup.md"
-kind = "share"
-reason = "28 one-line rule summaries put the summary at 25% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/security.md"
-kind = "share"
-reason = "41 one-line rule summaries put the summary at 34% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/session-creation.md"
-kind = "share"
-reason = "82 one-line rule summaries put the summary at 37% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/session-identity.md"
-kind = "share"
-reason = "19 one-line rule summaries put the summary at 34% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/session-list.md"
-kind = "share"
-reason = "128 one-line rule summaries put the summary at 33% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/session-status-row.md"
-kind = "share"
-reason = "72 one-line rule summaries put the summary at 27% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/session-view.md"
-kind = "share"
-reason = "54 one-line rule summaries put the summary at 30% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/sessions-delete.md"
-kind = "share"
-reason = "16 one-line rule summaries put the summary at 23% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/sessions-lifecycle.md"
-kind = "share"
-reason = "49 one-line rule summaries put the summary at 26% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/settings-and-preferences.md"
-kind = "share"
-reason = "34 one-line rule summaries put the summary at 26% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/templates-quick-launch.md"
-kind = "share"
-reason = "59 one-line rule summaries put the summary at 26% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/templates.md"
-kind = "share"
-reason = "44 one-line rule summaries put the summary at 25% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/tensorlake-hosts.md"
-kind = "share"
-reason = "61 one-line rule summaries put the summary at 34% of the file, over the 15% share"
-
-[[allowance]]
 file = "CONTRACT/terminal-core.md"
-kind = "share"
-reason = "71 one-line rule summaries put the summary at 30% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/terminal-links.md"
-kind = "share"
-reason = "43 one-line rule summaries put the summary at 28% of the file, over the 15% share"
-
-[[allowance]]
-file = "CONTRACT/terminal-tabs.md"
-kind = "share"
-reason = "32 one-line rule summaries put the summary at 21% of the file, over the 15% share"
+kind = "summary"
+reason = "71 rule summaries come to 11.2 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
 
 [[allowance]]
 file = "CONTRACT/terminal-tabs.md"
 kind = "size"
 reason = "32 rules, the close chord's unshown-tab refusal (R-M0DN7) among the longest; 26.0 KB, just over the 25 KB part budget"
+
+[[allowance]]
+file = "CONTRACT/terminal-tabs.md"
+kind = "summary"
+reason = "32 rule summaries come to 5.4 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+
+[[allowance]]
+file = "CONTRACT/agent-cli-environments.md"
+kind = "summary"
+reason = "37 rule summaries come to 5.9 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+
+[[allowance]]
+file = "CONTRACT/agent-integration.md"
+kind = "summary"
+reason = "41 rule summaries come to 6.5 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+
+[[allowance]]
+file = "CONTRACT/checkouts-trash.md"
+kind = "summary"
+reason = "47 rule summaries come to 7.3 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+
+[[allowance]]
+file = "CONTRACT/environments-credentials.md"
+kind = "summary"
+reason = "38 rule summaries come to 5.6 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+
+[[allowance]]
+file = "CONTRACT/feedback-announcements-help.md"
+kind = "summary"
+reason = "47 rule summaries come to 6.5 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+
+[[allowance]]
+file = "CONTRACT/harness-codex.md"
+kind = "summary"
+reason = "38 rule summaries come to 6.1 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+
+[[allowance]]
+file = "CONTRACT/helm-connection.md"
+kind = "summary"
+reason = "37 rule summaries come to 5.9 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+
+[[allowance]]
+file = "CONTRACT/hosts-supported-setup.md"
+kind = "summary"
+reason = "31 rule summaries come to 5.4 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+
+[[allowance]]
+file = "CONTRACT/notifications-alerts.md"
+kind = "summary"
+reason = "40 rule summaries come to 6.1 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+
+[[allowance]]
+file = "CONTRACT/notifications-notices.md"
+kind = "summary"
+reason = "56 rule summaries come to 8.2 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+
+[[allowance]]
+file = "CONTRACT/open-url-and-tunnels.md"
+kind = "summary"
+reason = "39 rule summaries come to 6.1 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+
+[[allowance]]
+file = "CONTRACT/security.md"
+kind = "summary"
+reason = "41 rule summaries come to 7.1 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+
+[[allowance]]
+file = "CONTRACT/settings-and-preferences.md"
+kind = "summary"
+reason = "34 rule summaries come to 5.6 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+
+[[allowance]]
+file = "CONTRACT/templates.md"
+kind = "summary"
+reason = "44 rule summaries come to 6.1 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
+
+[[allowance]]
+file = "CONTRACT/terminal-links.md"
+kind = "summary"
+reason = "43 rule summaries come to 6.9 KB, over the 5.0 KB summary cap for a product part; left for summary maintenance"
 +++
 
 # Farhelm product spec

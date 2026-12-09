@@ -15,13 +15,8 @@ reason = "the live trash-removal run; to src/checkouts/trash/ once it no longer 
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "many one-line consumer rules (listing fields, budgets, guards) whose details are short; the summary runs a few points over 25%"
-
-[[allowance]]
-file = "INTERNALS.md"
-kind = "share"
-reason = "short mechanism rules whose details are mostly their fields; the summary runs a few points over 25%"
+kind = "summary"
+reason = "18 rule summaries come to 3.3 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # Archived-checkout trash

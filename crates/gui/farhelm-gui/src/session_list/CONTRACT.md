@@ -50,19 +50,19 @@ tag = "move"
 reason = "checkout trash in the GUI (merged into session_list); trash/ moves under session_list/ later"
 
 [[allowance]]
-file = "INTERNALS.md"
-kind = "share"
-reason = "one rule per ledger obligation (trash reads and deletes, pins and drags, the quick switcher and naming dialogs), most with short details; the summary share runs over 26%"
-
-[[allowance]]
 file = "CONTRACT.md"
 kind = "size"
 reason = "user-visible trash, attention and Replace behavior moved here from INTERNALS so --part routes it; splitting needs submodules (trash, host rail, row operations), a redesign left to the maintainer"
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "one rule per ledger obligation with short details; the summary share runs over 28%"
+kind = "summary"
+reason = "31 rule summaries come to 5.8 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
+
+[[allowance]]
+file = "INTERNALS.md"
+kind = "summary"
+reason = "29 rule summaries come to 5.0 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # Session list: contract

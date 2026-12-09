@@ -50,8 +50,8 @@ reason = "about 85 consumer rules: the provider seam, dispatch rules for shared 
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "one rule per reviewable promise with short details, so honest summary lines exceed 31% of the file"
+kind = "summary"
+reason = "85 rule summaries come to 13.1 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 
 [[allowance]]
 file = "INTERNALS.md"
@@ -60,8 +60,8 @@ reason = "about 98 rules for both providers (rows and the seal, host removal, th
 
 [[allowance]]
 file = "INTERNALS.md"
-kind = "share"
-reason = "one rule per reviewable promise with short details, so honest summary lines exceed 36% of the file"
+kind = "summary"
+reason = "98 rule summaries come to 14.2 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # Disposable environments: contract

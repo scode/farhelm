@@ -60,8 +60,8 @@ reason = "mouse-encoding table pinned by grid_input tests; crate fixture dir"
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "many short pacing and input rules whose details are mostly their fields; the summary runs a few points over 27%"
+kind = "summary"
+reason = "19 rule summaries come to 3.1 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # The viewer pipeline

@@ -36,11 +36,6 @@ reason = "enforces this module's layering rules; repo tooling stays in scripts/"
 path = "scripts/test-check-crate-layering.py"
 tag = "permanent"
 reason = "tests of the layering checker"
-
-[[allowance]]
-file = "INTERNALS.md"
-kind = "share"
-reason = "fifteen layering, state-directory, test-support and lint rules with short details; their one-line summaries come to about 22% of a small file"
 +++
 
 # crates: what the workspace promises its consumers

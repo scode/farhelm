@@ -45,8 +45,8 @@ reason = "about 32 consumer rules: Delete's host and record teardown with its re
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "many short consumer rules whose details are only their fields; the summary runs about six points over 22%"
+kind = "summary"
+reason = "32 rule summaries come to 5.2 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 
 [[allowance]]
 file = "INTERNALS.md"
@@ -55,8 +55,8 @@ reason = "about 32 rules across the portable sweep, systemd scopes, Podman reapi
 
 [[allowance]]
 file = "INTERNALS.md"
-kind = "share"
-reason = "many one-line mechanism rules with short details; the summary runs about seven points over 22%"
+kind = "summary"
+reason = "32 rule summaries come to 5.4 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # Ending sessions: Delete's teardown and process cleanup

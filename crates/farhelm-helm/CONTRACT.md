@@ -62,13 +62,8 @@ reason = "stays in crates/farhelm-helm/src"
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "about twenty-five one-line consumer rules (loopback guard, auth, accepted actions, errors, feedback) whose details are short; the summary runs over 26%"
-
-[[allowance]]
-file = "INTERNALS.md"
-kind = "share"
-reason = "short review rules about how the helm's routes, feed and errors fit together; their details add little, so the summary runs over 32%"
+kind = "summary"
+reason = "23 rule summaries come to 3.4 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # The helm

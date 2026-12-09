@@ -78,8 +78,8 @@ reason = "the protocol server's consumer surface (ownership, hints, the session 
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "many one-line wire rules whose details are short; the summary runs above 30%"
+kind = "summary"
+reason = "31 rule summaries come to 4.9 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # The supervisor's protocol server

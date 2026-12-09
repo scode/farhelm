@@ -52,8 +52,8 @@ reason = "the taught CLI surface is about sixty one-promise rules (grammar, outp
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "most rules are fully stated by their summary line and carry only a test in detail, so the summary runs well over 33%"
+kind = "summary"
+reason = "55 rule summaries come to 9.9 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # The agent CLI

@@ -56,8 +56,8 @@ reason = "about 43 consumer rules (checkout configuration routes, trust and hook
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "many route and wire rules whose detail is little more than their tests; the summary runs well over 29%"
+kind = "summary"
+reason = "43 rule summaries come to 7.1 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 
 [[allowance]]
 file = "INTERNALS.md"
@@ -66,8 +66,8 @@ reason = "about 59 rules (checkout configuration storage, workspace trust, per-h
 
 [[allowance]]
 file = "INTERNALS.md"
-kind = "share"
-reason = "many one-line compiler and storage rules whose detail is short; the summary runs well over 31%"
+kind = "summary"
+reason = "59 rule summaries come to 9.3 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # Launches: intent, compilation and checkout configuration

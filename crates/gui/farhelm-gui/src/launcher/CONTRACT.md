@@ -10,19 +10,19 @@ tag = "permanent"
 reason = "module file beside its directory"
 
 [[allowance]]
-file = "CONTRACT.md"
-kind = "share"
-reason = "one rule per reviewable promise with short details, so honest summary lines exceed 34% of the file"
-
-[[allowance]]
 file = "INTERNALS.md"
 kind = "size"
 reason = "64 launcher rules from the composer, launch-template and wake units, one per reviewable promise"
 
 [[allowance]]
 file = "INTERNALS.md"
-kind = "share"
-reason = "one rule per reviewable promise with short details, so honest summary lines exceed 37% of the file"
+kind = "summary"
+reason = "64 rule summaries come to 10.2 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
+
+[[allowance]]
+file = "CONTRACT.md"
+kind = "summary"
+reason = "18 rule summaries come to 2.9 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # Session launcher: contract

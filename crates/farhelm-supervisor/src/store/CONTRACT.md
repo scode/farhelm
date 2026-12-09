@@ -25,13 +25,8 @@ reason = "about 46 consumer rules on durability, the schema ladder and the creat
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "one rule per ledger obligation, most stated whole in their summary line with short details; the summary runs over 34%"
-
-[[allowance]]
-file = "INTERNALS.md"
-kind = "share"
-reason = "one rule per ledger obligation (migration steps, terminal row fields) with short details; the summary runs over 29% although the file is far under its size budget"
+kind = "summary"
+reason = "46 rule summaries come to 7.6 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # Supervisor store: contract

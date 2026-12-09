@@ -65,13 +65,13 @@ reason = "about 72 consumer rules across host start, the client tag, liveness, d
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "many one-line consumer rules whose details are short; the summary runs a few points over 24%"
+kind = "summary"
+reason = "72 rule summaries come to 11.4 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 
 [[allowance]]
 file = "INTERNALS.md"
-kind = "share"
-reason = "many short runtime and replay rules whose details are mostly their fields; the summary runs a few points over 25%"
+kind = "summary"
+reason = "30 rule summaries come to 4.5 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # Terminal hosts

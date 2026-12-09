@@ -20,14 +20,9 @@ tag = "permanent"
 reason = "credential editor test fixture (staged auth file); test fixtures stay under tests/"
 
 [[allowance]]
-file = "CONTRACT.md"
-kind = "share"
-reason = "one rule per ledger obligation with short details; the summary share runs over 32% in a 5 KB file"
-
-[[allowance]]
 file = "INTERNALS.md"
-kind = "share"
-reason = "one rule per ledger obligation, most with one-sentence details; the summary share runs over 28% although the file is under its size budget"
+kind = "summary"
+reason = "27 rule summaries come to 4.5 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # Settings: contract

@@ -46,8 +46,8 @@ reason = "managed checkouts and spares merged into one module (about 33 consumer
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "many consumer rules whose detail is only a cited product rule or a test; the summary runs over 29%"
+kind = "summary"
+reason = "33 rule summaries come to 5.3 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 
 [[allowance]]
 file = "INTERNALS.md"
@@ -56,8 +56,8 @@ reason = "about 60 ordering and recovery rules across the registry, cache, spare
 
 [[allowance]]
 file = "INTERNALS.md"
-kind = "share"
-reason = "many short invariants whose detail is a few words or only enforcement; the summary runs over 33%"
+kind = "summary"
+reason = "63 rule summaries come to 9.9 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # Managed checkouts

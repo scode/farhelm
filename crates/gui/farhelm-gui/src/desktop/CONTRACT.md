@@ -101,8 +101,8 @@ reason = "(from help) upgrade highlights view; moves with whats_new.rs"
 
 [[allowance]]
 file = "INTERNALS.md"
-kind = "share"
-reason = "one rule per reviewable promise with short details, so honest summary lines exceed 29% of the file"
+kind = "summary"
+reason = "33 rule summaries come to 5.5 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # Desktop integration in the GUI: contract

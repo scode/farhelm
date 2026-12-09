@@ -24,11 +24,6 @@ reason = "generates crates/farhelm/notices/dependencies.txt that farhelm and far
 path = "scripts/test-dependency-notices.py"
 tag = "permanent"
 reason = "tests of the notices generator"
-
-[[allowance]]
-file = "CONTRACT.md"
-kind = "share"
-reason = "eight binary-level rules whose details are mostly a why or a test; their one-line summaries come to about a fifth of a small file"
 +++
 
 # farhelm: the multi-call binary

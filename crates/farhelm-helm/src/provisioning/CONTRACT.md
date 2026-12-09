@@ -212,8 +212,8 @@ reason = "about 91 consumer rules over setup, Update, Uninstall, two service man
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "many one-line consumer rules whose details are short (often only a Beyond clause and tests); the summary runs over 29%"
+kind = "summary"
+reason = "91 rule summaries come to 15.2 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 
 [[allowance]]
 file = "INTERNALS.md"
@@ -222,8 +222,8 @@ reason = "about 53 rules on transport, status records, service-manager mechanics
 
 [[allowance]]
 file = "INTERNALS.md"
-kind = "share"
-reason = "many one-line rules whose details are short; the summary runs over 32%"
+kind = "summary"
+reason = "53 rule summaries come to 8.4 KB, over the 3.0 KB summary cap for a module INTERNALS; left for summary maintenance"
 +++
 
 # Provisioning

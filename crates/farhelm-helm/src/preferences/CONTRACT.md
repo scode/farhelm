@@ -10,8 +10,8 @@ reason = "module file beside its directory"
 
 [[allowance]]
 file = "CONTRACT.md"
-kind = "share"
-reason = "a hub of short per-field rules whose details are mostly a Beyond clause and an enforced_by line; the summary runs over 29%"
+kind = "summary"
+reason = "21 rule summaries come to 3.7 KB, over the 2.5 KB summary cap for a module CONTRACT; left for summary maintenance"
 +++
 
 # Shared preferences

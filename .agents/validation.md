@@ -1097,18 +1097,20 @@ systemd or SSH substrate ran.
   the self-test when the script changes. Seconds, no network. CI runs it in the dprint job, which, unlike the formatting
   job, also runs for docs-only changes.
 - `python3 -B scripts/spec-for check` — the structural checks of the module spec tree, on the checkout as it stands:
-  module and manifest shape, claims that name tracked files and give each file one owner unless sharing is declared,
-  every file in a `mixed` directory claimed, every `implements` entry, dependency and rule-ID citation resolving,
-  dependencies that respect the tree's visibility, every product part implemented, summaries and detail sections
-  matching one to one with unique IDs, every `enforced_by` target and every path a spec file names existing, budgets
-  held or carrying a recorded allowance, shared contracts at their participants' nearest common module, every bullet of
-  the root `AGENTS.md` "Instructions by path" list parsing, and no citation of the old root specs outside the material
-  allowed to keep one. History words in current rules, code citing a part's rules that its module does not declare, and
-  old-citation allowlist entries whose line no longer exists are warnings (`--warnings` prints them) for the
-  spec-compliance review, never failures. Seconds, no network, nothing compiled. It is a gate, not a judgment call: run
-  it before creating or updating a PR that edits a spec file or manifest, adds, moves or deletes a file, or adds or
-  changes a rule-ID citation, and in every landing round after the careful rebase (`plans/.agents/landing.md`, "A
-  landing round", step 4). CI runs it in the dprint job with the self-test below.
+  module and manifest shape, claims that name tracked files (or, for a test fixture or asset set, a directory that holds
+  no module, spec file or Rust source) and give each file one owner unless every claimer, a directory claim above it
+  included, declares the sharing, every file in a `mixed` directory claimed, every `implements` entry, dependency and
+  rule-ID citation resolving, dependencies that respect the tree's visibility, every product part implemented, summaries
+  and detail sections matching one to one with unique IDs, every `enforced_by` target and every path a spec file names
+  existing, byte budgets and summary caps held or carrying a recorded allowance and no allowance that waives nothing,
+  shared contracts at their participants' nearest common module, every bullet of the root `AGENTS.md` "Instructions by
+  path" list parsing, and no citation of the old root specs outside the material allowed to keep one. History words in
+  current rules, code citing a part's rules that its module does not declare, and old-citation allowlist entries whose
+  line no longer exists are warnings (`--warnings` prints them) for the spec-compliance review, never failures. Seconds,
+  no network, nothing compiled. It is a gate, not a judgment call: run it before creating or updating a PR that edits a
+  spec file or manifest, adds, moves or deletes a file, or adds or changes a rule-ID citation, and in every landing
+  round after the careful rebase (`plans/.agents/landing.md`, "A landing round", step 4). CI runs it in the dprint job
+  with the self-test below.
 - `python3 -B scripts/test-spec-for.py` — the self-test of `scripts/spec-for`, the routing tool of the module spec tree
   (each module's contract and internals files, the product parts of the root contract, the shared contracts): the spec
   file grammar, ownership by directory, claims and mixed directories, the resolution order and its two tiers,

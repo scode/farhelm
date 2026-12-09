@@ -3,11 +3,6 @@ summary = "The desktop app's connection to its helm: UI channel client (heartbea
 depends = ["crates/farhelm-proto","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api"]
 wire_depends = ["crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel"]
 implements = ["helm-connection","terminal-core","attachments","file-links"]
-
-[[allowance]]
-file = "CONTRACT.md"
-kind = "share"
-reason = "one-line consumer rules whose details are mostly their enforcers; the summary runs over 26%"
 +++
 
 # The helm client
