@@ -20,10 +20,10 @@ part.
 - R-3XDE5: Restart is offered only when Farhelm knows the agent type, has captured the conversation and can resume it;
   otherwise Restart is unavailable, never a fresh start or another command (the one fresh start is R-KFY26's).
 - R-KFY26: When the transcript file Claude reported does not exist once the old agent has stopped, there is nothing to
-  preserve: Restart runs the session's start command (Restart with: the replacement launch's), and nothing tells the
-  user; this is the only case in which Restart starts fresh. The check is skipped for a named restart and for a capture
-  an older build stored as a bare ID (R-D91AD), and a start command that fails the pre-stop checks makes the Restart
-  resume unchecked (R-3NW63).
+  preserve: Restart runs the session's start command (Restart with: the replacement launch's) and clears the capture
+  (R-XV9Y4), and nothing tells the user; this is the only case in which Restart starts fresh. The check is skipped for a
+  named restart and for a capture an older build stored as a bare ID (R-D91AD), and a start command that fails the
+  pre-stop checks makes the Restart resume unchecked (R-3NW63).
 - R-8NVQA: Restart is the only relaunch mechanism: the resume offered on an interrupted session is the same operation,
   and there is no fresh-restart variant.
 - R-1B2H0: Bash and Zsh sessions have no conversation to resume: their Restart actions are unavailable, and Replace
@@ -96,8 +96,8 @@ part.
 - R-JY2D3: Unreliable heuristics such as correlating vendor files with a launch are not supported; checking the exact
   file a report names is verification, not identification.
 - R-S249S: A launch with no accepted report has no captured identity and cannot be restarted: Restart says why, and
-  Replace starts the session over; after a fresh Claude start whose new run never reports, offering no Restart is
-  preferred, and keeping the old capture so each Restart starts fresh again (R-XV9Y4) is permitted.
+  Replace starts the session over. That includes the run a fresh Claude start began, until it reports: the fresh start
+  clears the old capture (R-XV9Y4).
 - R-SMPC8: Identities stored by earlier versions remain usable under the same per-type Resume rules, whatever their
   source.
 
@@ -121,7 +121,8 @@ part.
   failure refuses that Restart and keeps Resume; none of these launches an agent (Claude's transcript excepted:
   R-8DKG3).
 - R-8DKG3: Claude's transcript check only tests whether the file exists and never refuses, withdraws or notifies; a
-  missing file makes Restart run the start command (R-KFY26) and an unreadable one resumes as usual.
+  missing file makes Restart run the start command (R-KFY26), and that fresh start clears the capture (R-XV9Y4); an
+  unreadable one resumes as usual.
 
 **Process layout**
 
@@ -157,8 +158,7 @@ Restart is offered for an agent launch of an agent type with conversation report
 such an agent type and opted into Resume. When Farhelm knows it cannot resume, Restart is unavailable rather than
 starting fresh or running some other command; Replace or Replace with is how such a session starts over. A Restart that
 silently loses the conversation is a bug, not a fallback, apart from the accepted cases R-BPTZ2, R-J0AV3, R-GC9N8 and
-R-WB6GW name and R-S249S's permitted kept capture after a fresh Claude start whose new run never reports. The only case
-in which Restart starts fresh is R-KFY26's.
+R-WB6GW name. The only case in which Restart starts fresh is R-KFY26's.
 
 enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::only_a_resume_offer_relaunches,
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::the_restart_offer_reflects_exactly_what_could_honestly_be_run
@@ -435,13 +435,14 @@ substitute identity. For Grok and Antigravity the Restart explanation follows th
 it directs a session without setup to the agent's Settings page and a new start, gives the reason for a failed setup, or
 says that an installed hook normally reports after the first prompt while the agent is still running.
 
-The run a fresh Claude Restart started (R-KFY26) may never report (its conversation hooks are off, say) and still save
-turns. The preferred behavior is that such a run, like any launch without an accepted report, offers no Restart. Keeping
-the preceding run's capture instead is permitted: each later Restart then checks the same missing file and starts fresh
-again (R-XV9Y4), leaving the new run's turns behind. Neither behavior violates this rule or R-3XDE5; the supervisor
-keeps the old capture.
+The run a fresh Claude Restart started (R-KFY26) is such a launch until its own report arrives, because the fresh start
+clears the preceding run's capture (R-XV9Y4). A new run that never reports (its conversation hooks are off, say) but
+saves turns therefore offers no Restart. Were the old capture kept, each later Restart would check the same missing file
+and start fresh again, silently leaving the new run's turns behind.
 
 enforced_by: test:crates/farhelm/tests/e2e/hook_identity.rs::an_unhooked_claude_session_cannot_be_restarted_after_input,
+test:crates/farhelm/tests/e2e/restart_with_resume.rs::a_claude_restart_starts_fresh_until_claude_saves_then_resumes,
+test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_restart_before_claude_saved_anything_runs_the_start_command,
 test:crates/gui/farhelm-gui/src/session_list/restart.rs::restart_hover_explains_grok_hook_setup_from_the_launch, review
 
 ### R-SMPC8: Stored identities stay usable
@@ -510,7 +511,8 @@ review
 
 ### R-8DKG3: Claude's transcript check
 
-It posts no notification.
+It posts no notification. The check itself withdraws nothing; the fresh start a missing file leads to clears the capture
+as it relaunches (R-XV9Y4), so Restart then waits for the new run's report (R-S249S).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_transcript_that_is_not_a_file_still_resumes,

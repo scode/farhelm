@@ -40,8 +40,8 @@ are the child module `crates/farhelm-supervisor/src/service/core/host_handover`.
   still verifies the artifact for injection on its ordinary path.
 - R-MK6MW: `PriorRun` keeps the cleared capture columns only for definitive-abort restoration, fenced by the new
   generation; success and ambiguous failures publish the cleared mirror.
-- R-JR4XM: No capture is ever seeded from request data; the named-restart clear needs no new report admission rule or
-  database schema.
+- R-JR4XM: No capture is ever seeded from request data; the named-restart and fresh-start clears need no new report
+  admission rule or database schema.
 
 **Restart when Claude saved nothing**
 
@@ -55,8 +55,8 @@ are the child module `crates/farhelm-supervisor/src/service/core/host_handover`.
   found" starts fresh, anything else resumes.
 - R-WEHG3: The relaunch carries which command it runs (`LaunchPhase`), so the start text and `{farhelm_args}` start
   expansion go with the start argv; no initial prompt is re-sent.
-- R-XV9Y4: A fresh Claude start keeps the old capture; the next Restart checks the same missing file and starts fresh
-  again until the new run reports, a permitted behavior beside R-S249S's preferred "no report, no Restart".
+- R-XV9Y4: A fresh Claude start clears the old capture in the generation-opening transaction, as a named restart's clear
+  does; a definitive pre-spawn abort restores it, and the new run's own report installs the next one.
 - R-D91AD: Named restarts and bare-ID Claude captures skip the saved-transcript check.
 
 **Shared report admission**
@@ -299,17 +299,23 @@ The start text is a command launch's. An initial prompt is never stored.
 
 enforced_by: review
 
-### R-XV9Y4: The old capture stays after a fresh start
+### R-XV9Y4: A fresh Claude start clears the capture
 
-The new Claude reports its own conversation through the ordinary path, which replaces the stale ID. Until it does, the
-kept capture names the preceding run's missing file. If the new run never reports but saves turns, the next Restart
-starts fresh again and leaves those turns behind. R-S249S permits this; its preferred behavior, which clears the capture
-so that such a run offers no Restart, is an improvement this rule does not require.
+The clear covers capture, source and ownership version, and publication gets a cleared in-memory mirror, through the
+same relaunch path a named restart's clear uses (R-MMHAC). Every fresh start clears, whether or not the new launch is
+known to report: the old capture names a transcript that does not exist (never saved, or removed after real turns), and
+the new run is a different conversation. Until the new Claude reports its own conversation through the ordinary path,
+the session has no captured identity and offers no Restart (R-S249S). A definitive failure before anything spawned
+restores the old capture with the old run's outcome; an ambiguous one leaves it cleared, as for a named restart.
 
-Why: the case is obscure, and the preferred behavior is not required before its cost is known.
+Why: a kept capture made each later Restart check the same missing file and start fresh again, so a new run that never
+reported lost its turns silently. Clearing only for launches known not to report would miss a run whose hook fails at
+runtime, while the new run's report replaces the capture anyway when it does report.
 
 enforced_by:
-test:crates/farhelm/tests/e2e/restart_with_resume.rs::a_claude_restart_starts_fresh_until_claude_saves_then_resumes
+test:crates/farhelm/tests/e2e/restart_with_resume.rs::a_claude_restart_starts_fresh_until_claude_saves_then_resumes,
+test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_restart_before_claude_saved_anything_runs_the_start_command,
+test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_fresh_start_that_fails_before_spawning_keeps_the_old_capture
 
 ### R-D91AD: What skips the check
 

@@ -360,8 +360,8 @@ async fn check_turn_reports(
 /// Restart at the idle composer before any prompt and require a fresh agent. The capture must name a transcript that
 /// does not exist yet (the premise that makes this the case under test); the Restart must start a new generation whose
 /// agent reaches its composer without printing Claude's failed-resume error, and that agent must report its own
-/// conversation before input as the first one did, under a new id (the session keeps the old capture across the
-/// Restart, so the old report must not count). Returns the new generation's terminal.
+/// conversation before input as the first one did, under a new id (the fresh start clears the old capture, and the
+/// old id must still not count if it came back). Returns the new generation's terminal.
 async fn restart_before_prompt<'a>(
     env: &DriftEnv<'a>,
     profile: &Harness,

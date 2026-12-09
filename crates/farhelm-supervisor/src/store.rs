@@ -870,7 +870,8 @@ pub struct OfferBasis {
 /// ([`SessionStore::abort_relaunch`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PriorRun {
-    /// The prior identity withdrawn when a named restart might receive no replacement report.
+    /// The prior identity withdrawn by a fresh Claude start, or by a named restart that might receive no replacement
+    /// report.
     /// Restored only when the existing abort boundary proves no external start.
     pub cleared_capture: Option<(Option<String>, Option<String>, i64)>,
     pub outcome: LastOutcome,
@@ -4911,8 +4912,9 @@ impl SessionStore {
                     let generation = generation + 1;
                     let (state, exit_code, annotation, error_detail) =
                         LastOutcome::Launching.columns();
-                    // Ordinary relaunches keep capture. A named start without
-                    // reports withdraws it below, in this same transaction.
+                    // Relaunches that resume keep capture. A fresh Claude
+                    // start, or a named start without reports, withdraws it
+                    // below, in this same transaction.
                     // The Codex pin and OMP launch-provenance
                     // columns clear — they describe the launch, not the conversation, so a
                     // resume must not inherit them. Its hook flag clears for
@@ -4978,7 +4980,8 @@ impl SessionStore {
     /// by the time this loses that race, the newer generation's own outcome
     /// is the truth and this one's prior run is ancient history.
     ///
-    /// When a named relaunch withdrew capture, an abort restores its capture columns alongside the prior outcome.
+    /// When a relaunch withdrew capture (a fresh Claude start or a named start), an abort restores its capture columns
+    /// alongside the prior outcome.
     /// When a Restart with stored its replacement launch, an abort restores the launch it replaced.
     /// The Codex reporting-process pin, OMP reporter asset and launch program stay cleared: they
     /// authorize one launch, not the conversation, so a later launch must

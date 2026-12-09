@@ -99,8 +99,8 @@ harness parts; the facts below are how this module implements them.
 
 - R-WY4BR: `capture_ownership_version` is 0 for every capture not proven under the ownership contract; only the
   authoritative admission transaction writes 1.
-- R-7BV4B: Relaunch keeps the capture and its provenance together; the restart claim compares the version too, so a
-  provenance change invalidates a stale claim.
+- R-7BV4B: Relaunch keeps or clears the capture and its provenance together; the restart claim compares the version too,
+  so a provenance change invalidates a stale claim.
 - R-7GN8N: `omp_reporter_asset` records the reporter asset a launch installed, written before spawn and fenced by
   generation, so no report precedes its provenance.
 - R-4AXTV: `omp_launch_program` records the program the launch's argv started, so admission classifies the current
@@ -496,10 +496,11 @@ test:crates/farhelm-supervisor/src/store.rs::admitting_a_proven_binding_commits_
 
 ### R-7BV4B: Relaunch and provenance
 
-Relaunch keeps the capture whether it resumes or, when the transcript file Claude reported is missing, runs the start
-command (R-KFY26).
+A relaunch that resumes keeps the capture. One that runs Claude's start command because the transcript file Claude
+reported is missing (R-KFY26) clears it with its provenance (R-XV9Y4), as a named restart's clear does.
 
-enforced_by: test:crates/farhelm-supervisor/src/store.rs::relaunch_preserves_capture_and_provenance_together
+enforced_by: test:crates/farhelm-supervisor/src/store.rs::relaunch_preserves_capture_and_provenance_together,
+test:crates/farhelm-supervisor/src/service/core/tests/claude_restart.rs::a_restart_before_claude_saved_anything_runs_the_start_command
 
 ### R-7GN8N: The OMP reporter asset column
 

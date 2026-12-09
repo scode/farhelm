@@ -2367,11 +2367,14 @@ pub fn locator_vendor(kind: AgentKind) -> Option<LocatorVendor> {
 /// conversation only once a prompt is submitted, so a Restart before that would
 /// run `claude --resume` for a conversation that does not exist. The path
 /// returned is judged by [`conversation_saved`]: when it says nothing was
-/// saved, Restart runs the session's start command instead (R-KFY26).
-/// A kind added here takes that same existence rule. Unlike
-/// [`verifies_resume_target`] this never refuses a Restart and never rewrites
-/// the capture; it only picks the command. A bare id (no transcript recorded)
-/// skips the check.
+/// saved, Restart runs the session's start command instead (R-KFY26), and that
+/// fresh start clears the captured conversation as it relaunches, so the
+/// session offers no Restart until the new run reports (R-XV9Y4). A kind added
+/// here inherits both: the same existence rule and the clear on a "start"
+/// answer. Unlike [`verifies_resume_target`] the check itself never refuses a
+/// Restart and never rewrites the capture before the relaunch; a "resume"
+/// answer keeps the capture as it is. A bare id (no transcript recorded) skips
+/// the check.
 #[warn(clippy::wildcard_enum_match_arm)]
 pub fn unsaved_conversation_check(
     kind: AgentKind,

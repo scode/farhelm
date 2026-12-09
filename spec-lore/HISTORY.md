@@ -601,6 +601,9 @@ retired: R-M5WZD
   no Restart" is the preferred behavior but not mandated, and keeping the old capture (each Restart starts fresh again)
   is permitted, settling the open question between P0433.10 and P0213.2 (no report, no Restart) and I0446.6 (keep the
   old capture); the supervisor keeps the old capture, which stays allowed; source: maintainer decision 2026-12-08
+- 2026-12-08 (R-S249S, R-3XDE5): the preferred behavior was simple enough to adopt, as the maintainer allowed: a fresh
+  Claude start clears the old capture (R-XV9Y4), so its new run offers no Restart until it reports, and the permitted
+  kept capture is gone from both rules; source: maintainer decision 2026-12-08
 - 2026-12-08 (R-THAT6, R-8885F): decided that in Restart with and Replace with, search results and recent setups that
   set a held field show disabled even when they name the current value, and a pick that still reaches one is refused
   with the reason, settling the open question between P0214.4 (shown disabled) and P0217.2 (refused) as one behavior

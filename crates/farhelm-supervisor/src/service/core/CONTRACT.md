@@ -75,8 +75,8 @@ admission decides is in this module's `INTERNALS.md`.
   is stopped (named Restart with bypasses the captured-target offer: R-RG0ME).
 - R-AB6EZ: A resume command must contain `{conversation}`; a legacy session that stored one without it keeps it, but it
   is never run.
-- R-CMP9H: Ordinary restarts keep the captured identity, its source and its ownership version; only the OMP
-  launch-provenance columns clear.
+- R-CMP9H: Ordinary restarts that resume keep the captured identity, its source and its ownership version; only the OMP
+  launch-provenance columns clear (a fresh Claude start clears the capture too, R-XV9Y4).
 - R-W4EKP: Plain Restart and capture use the saved custom-agent launch, even after the helm edits or deletes its
   registration.
 - R-JVJKA: The Claude saved-transcript check assumes the supervisor sees Claude's filesystem; a home-remapping wrapper
