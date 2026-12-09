@@ -64,3 +64,14 @@ version 11) and is not maintained as the protocol grows; source: I0306.4
 - undated (R-EAETN): tunnel hosts were limited to DNS names, IPv4 literals and bracketed IPv6 literals as the shape an
   ssh `-R` forward carries without quoting. Recipe tunnels have since moved onto the supervisor connection, so this
   reason may no longer hold; the rule stands until someone re-confirms or replaces its reason; source: I0648.3
+
+## Decisions
+
+- 2026-12-08 (R-5T2HF, R-7X9TB): decided that an absent `last_activity_at` falls back to `created_at` for the displayed
+  age, settling the open question between P0319.1 (which states both "show nothing" and the creation-time stand-in) and
+  I0306.2 (fall back to `created_at`); source: resolved on the maintainer's behalf 2026-12-08, at their request, as a
+  question needing no product judgment
+- 2026-12-08 (R-GHG95, R-62WE3): decided that a new optional field with a decode default may join a protocol version
+  that has already shipped, settling the open question between I0344.10 (a shipped version takes no wire-shape addition)
+  and I0306.1 (the additive rule every version since 3 has followed); source: resolved on the maintainer's behalf
+  2026-12-08, at their request, as a question needing no product judgment

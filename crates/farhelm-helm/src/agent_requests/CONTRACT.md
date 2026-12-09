@@ -154,8 +154,8 @@ see on the command line is in the agent-cli parts. Rules for changing the verb h
 - R-5A0QJ: An agent's environment launch is its own verb, `AgentVerb::CreateEnvironment` (protocol 75), so an older helm
   fails to decode it instead of creating an ordinary session.
 - R-4M20R: Clone of an environment session plans a new environment at the source's recipe and place with the source's
-  launch read live (a suspended or unreachable source is refused); whether it carries the source's repository intent or
-  keeps clone's existing-directory behavior is undecided (open question).
+  launch and repository intent read live (a suspended or unreachable source is refused), and starts the copy in the new
+  environment's home or its own checkout of the source's repository.
 - R-TQM8X: Before showing an environment launch's card the helm checks the place's cached availability and the
   launcher's validation, so the user is not asked to approve a launch those checks would refuse.
 - R-XRQAT: An environment launch's card is `ApprovalAction::LaunchEnvironment`, which `requires_direct_allow` and which
@@ -596,16 +596,13 @@ review
 
 ### R-4M20R: Cloning an environment session
 
-Common ground, beyond R-PQX7A (clone targets the source's recipe at the source's place, carrying its launch): the launch
-is read live from the owning supervisor as ordinary clone reads it, since a cached launch may no longer be the
-session's. A suspended or unreachable source is refused until it is resumed.
-
-open-question: I0627.3 says the clone "builds the same plan from the source's row (recipe and place) and its launch and
-repository intent, read live from its owning supervisor", matching P0525.5's "with the source's launch and repository
-intent"; P0168.9 says, without qualification, "`farhelm agent clone` keeps its existing-directory behavior". Today the
-helm reads the source's launch and repository intent live and starts the copy in the new environment's home, or in its
-own checkout of the source's repository when the source has one. Does the existing-directory behavior apply to clones of
-environment sessions? The other side is R-06X43 (see also R-PQX7A).
+Beyond R-PQX7A (clone targets the source's recipe at the source's place, carrying its launch and repository intent, and
+starts in the new environment): the clone builds the same plan as an environment launch from the source's row (recipe
+and place) and its launch and repository intent. The launch and repository intent are read live from the owning
+supervisor as ordinary clone reads them, since a cached launch may not be the session's current one. A suspended or
+unreachable source is refused until it is resumed. The copy starts in the new environment's home, or in its own checkout
+of the source's repository when the source has one, never in the source's directory (R-06X43 covers ordinary hosts
+only).
 
 enforced_by:
 test:crates/farhelm-helm/src/agent_requests.rs::an_environment_clone_rechecks_its_source_owner_after_the_allow,

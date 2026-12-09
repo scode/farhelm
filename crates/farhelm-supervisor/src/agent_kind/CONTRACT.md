@@ -801,8 +801,8 @@ is in the harness parts.
 - R-ZW5KV: Codex's `{farhelm_args}` always starts with `--no-daemon`, even when its hook is disabled or skipped.
 - R-FMHBT: Every spawn re-expands the stored `{farhelm_args}`, so an existing Codex session gains `--no-daemon` at its
   next start, restart or resume; a running process keeps its old command.
-- R-Y307A: A Goose resume carries no reporter argument, because Goose persists its reporter in the conversation; whether
-  `FARHELM_GOOSE_REPORTER_ENABLED` may switch that reporter through the environment is undecided (open question).
+- R-Y307A: A Goose resume carries no reporter argument, because Goose persists its reporter in the conversation;
+  `FARHELM_GOOSE_REPORTER_ENABLED` switches that reporter through the environment, R-SRHNS's one named exception.
 - R-1555T: A custom agent uses the generic screen reader and gets no injected arguments or hook assets.
 - R-A2G8C: The stored workspace-trust choice is applied to Claude launches by the supervisor's launch shim, as a
   best-effort settings edit.
@@ -887,17 +887,13 @@ enforced_by: review
 
 ### R-Y307A: Goose's reporter on resume
 
-Common ground: a fresh Goose launch gets its reporter as an argument; Goose persists that reporter in the conversation,
-so a resume carries no reporter argument.
+A fresh Goose launch gets its reporter as an argument; Goose persists that reporter in the conversation, so a resume
+carries no reporter argument. Only `FARHELM_GOOSE_REPORTER_ENABLED` on the launched process turns the saved reporter on
+or off, and both phases carry the reporter's environment even with hooks disabled. Goose is the one agent type whose
+integration the environment switches: a named exception to R-SRHNS, forced by a resume that takes no arguments, not a
+preferred mechanism. A nested Goose run inheriting the reporter can replace the Resume target (R-F0MC1, accepted).
 
-open-question: I0855.10 says "Goose is the one kind whose integration the environment still switches: its reporter is
-persisted in the resumed session, so a resume carries no argument and only `FARHELM_GOOSE_REPORTER_ENABLED` turns it on
-or off." P0128.11 says "Farhelm passes whatever turns its integration on as arguments, never through the environment",
-and names no exception. Today the code does what I0855.10 says: both phases carry the reporter's environment even with
-hooks disabled, and the code calls it the one accepted use of the environment to control integration. May the
-environment switch Goose's reporter on resume? The other side is R-SRHNS. Old precedence, not a resolution: under
-I0001.2 (now R-STXSN) the product spec governs observable behavior, which favours P0128.11's side (integration is never
-switched through the environment).
+Why: without the switch a resumed Goose's saved reporter could not be turned on or off at all.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::goose_injection_is_exact_for_fresh_and_resumed_launches, review

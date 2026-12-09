@@ -35,7 +35,8 @@ terminal-core part; process cleanup in general is the process-cleanup part.
 **Closing a tab that cannot confirm its cleanup**
 
 - R-W9PAV: A tab close that cannot confirm its host ended or its leftovers reaped (cases in detail) says what it could
-  not confirm, keeps the tab and retries on its own, backing off to about a minute apart.
+  not confirm, keeps the tab and retries on its own, backing off to about a minute apart; a user's close that fails
+  while the shell still runs is reported and retried only by the user.
 - R-BV9CM: A tab close's retry lives only while the supervisor runs; after a supervisor restart, what remains is left to
   the session's Delete (accepted).
 - R-SQN98: Beyond R-MP3CE and R-YQ043, tab close follows the cleanup policy: systemd scopes on Linux with a usable user
@@ -84,8 +85,8 @@ terminal-core part; process cleanup in general is the process-cleanup part.
 - R-XEHXG: Beyond R-X3S14, with the main terminal shown `Ctrl+Shift+W` does nothing, and with a shell tab's close in
   flight `Cmd+W` does nothing.
 - R-M0DN7: The new-tab and close chords act once per press, never reach a terminal program, and do nothing in listed
-  states (list and the Mac's `Cmd+W` exception in detail); whether the close chord may refuse an enabled close button
-  for a drawn but not yet shown tab or a missing target is undecided (open question).
+  states, the close chord also when the tab it would close is not yet on screen or is gone (list, the Mac's `Cmd+W`
+  exception and a known gap in detail).
 
 ## Rules
 
@@ -199,7 +200,16 @@ confirm, never that a sweep succeeded when it did not. Farhelm keeps the tab and
 or two, then less and less often, at most about a minute apart. Closing it by hand tries again too. This is R-A2RY0
 applied to tab close.
 
+A user's close (the close button or chord, confirmed or with the question skipped) whose first step, stopping what the
+still-running shell started, fails is the exception. The failure shows under the tab strip and the tab stays, but
+Farhelm does not try again on its own: the user retries by closing the tab again. If the shell later exits, the ordinary
+cleanup of an exited tab (R-X6VMT) closes it.
+
+Why: an automatic retry would end a shell that is still running without a click, perhaps after the user went back to
+typing in it.
+
 enforced_by: test:crates/farhelm/tests/e2e/host_tabs.rs::a_failed_tab_end_is_retried_by_the_reap_after_its_backoff,
+test:crates/farhelm/tests/e2e/host_tabs.rs::a_live_tabs_failed_first_close_is_not_taken_over_by_the_reap,
 test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_close_whose_end_and_last_sweep_fail_reports_both,
 test:crates/farhelm/tests/e2e/host_tabs.rs::a_tab_close_whose_last_sweep_fails_keeps_the_tab_for_the_reap,
 test:crates/farhelm/tests/e2e/host_tabs.rs::an_exited_tabs_failed_first_sweep_backs_off,
@@ -385,7 +395,8 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::new_terminal_names_its_sh
 
 ### R-453WA: The close chord
 
-The tab's close button is scrolled into view if needed before the question opens under it.
+The tab's close button is scrolled into view if needed before the question opens under it. The question, or a skipped
+one, authorizes closing only the tab on screen (R-MSEN9; R-M0DN7 names the known gap).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_close_chord_asks_under_the_shown_tabs_close_and_enter_closes_it,
@@ -407,21 +418,17 @@ test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_second_cmd_w_while_the_
 
 Both do nothing with no session open, while a card covers the terminal, while a dialog or menu holds the keyboard, or
 while the focused terminal has marked text from an input method. The new-tab chord also does nothing while a request on
-the session is pending, as New terminal does. The close chord is refused only where the tab's close button is disabled
-(an inert strip or a close already in flight).
+the session is pending, as New terminal does. The close chord does nothing where the tab's close button is disabled (an
+inert strip or a close already in flight), and also, with that button enabled, when the tab it would close was drawn but
+is not yet on screen, or is gone, when the press is handled (R-TS3VJ, R-2TZ5M): the shown tab can change on its own (its
+shell exits, another window closes it, a remembered tab is restored), and the user presses again once the new tab shows.
 
 Exception: while a card covers the terminal, the Mac's `Cmd+W` still deletes the session, as on the main terminal.
 
-open-question: P0239.4 says the close chord "is refused only where the tab's close button is disabled (an inert strip or
-a close already in flight)". I0129.2 (R-TS3VJ) says that, since GPUI can draw a dirty frame before dispatching a key, "a
-handler for a newly drawn frame may have to refuse the press", and I0129.3 (R-2TZ5M) that "live state may also refuse a
-missing or unavailable target"; I0129 states both for every control that asks a question or sends a request. They give
-different answers when the close button is enabled but the tab was drawn and not yet shown, or its target is missing
-when the press is handled: P0239.4 lets the chord act, I0129 lets it refuse. P0239.4 also has the chord close "the shown
-shell tab". May the close chord refuse an enabled close button in those cases? The open queue item
-`review_feedback_queue/trailing-close-tab-shortcut-acts-on-unshown-tab.md` depends on the answer, since its proposed fix
-refuses such presses. The other side is R-TS3VJ and R-2TZ5M. Old precedence, not a resolution: under I0001.2 (now
-R-STXSN) the product spec governs observable behavior, which favours P0239.4's side.
+Known gap: the close chord acts on the tab set's current tab, so a press handled before a tab that became current on its
+own is on screen closes that unseen tab, at once when session confirmations are skipped.
+
+Why: the chord closes the shown shell tab, and closing one the user never saw can end its processes unasked.
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_held_new_terminal_tab_chord_opens_one_tab,
 test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_tab_shortcuts_leave_an_inert_strip_alone,

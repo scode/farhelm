@@ -35,8 +35,7 @@ cover the Muse and Pi trust switches too.
 - R-0CBN3: A Codex command the user types into a tab uses the shell's ordinary Codex configuration, not Farhelm's
   endpoint provider.
 - R-XM628: On upgrade, a stamp from an earlier Farhelm endpoint authorizes one cleanup of Farhelm's entries in
-  ~/.codex/config.toml; afterwards delivery leaves that file alone; whether R-AHMF8's list of allowed agent
-  configuration changes permits this cleanup is undecided (open question).
+  ~/.codex/config.toml; afterwards delivery leaves that file alone; R-AHMF8 allows this cleanup.
 - R-0ZXXC: A tokenless Codex endpoint sends no Authorization header on a clean host or one whose only previous bearer
   was Farhelm's (not promised otherwise).
 - R-B45ZG: Codex Subscription writes the selected login atomically to ~/.codex/auth.json (mode 0600), only when its name
@@ -78,7 +77,8 @@ cover the Muse and Pi trust switches too.
 - R-BT2N4: A recorded ancestor's verified Codex report corrects the pin and resume target and posts one notification per
   launch saying what Restart could have resumed; unverified reports change nothing.
 - R-WB6GW: Codex runtime metadata must match the report; once bound, a different persistent thread cannot replace the
-  file's identity; Resume uses the persistent thread ID.
+  file's identity; Resume uses the persistent thread ID. Conversations Codex records as started through MCP or from an
+  unknown source are not followed (accepted gap).
 - R-DJSKB: The Codex pin survives a supervisor restart, clears on every relaunch, and is not restored by an aborted
   relaunch.
 - R-F4K1G: An unrelated rejected Codex report leaves the foreground identity untouched.
@@ -160,14 +160,6 @@ enforced_by: review
 
 The stamp authorizes clearing `model_provider` when it selects `farhelm`, and `experimental_bearer_token` from that
 provider table. The table itself and unrelated settings are preserved.
-
-open-question: P0433.12 (R-AHMF8) says "Farhelm may change an agent's configuration only for the opt-in Claude trust
-edit and the opt-in Grok and Antigravity hook files". P0060.4 lets a stamp for an earlier Farhelm endpoint authorize
-"one cleanup of `model_provider`" and `experimental_bearer_token` in `~/.codex/config.toml`, which is not opt-in and not
-on that list; today's code makes the cleanup. Does P0433.12's "only" cover this edit too, or only the capture and launch
-paths its paragraph describes? The other side is R-AHMF8 (see also R-9MA1H), and R-BEPWX, R-DJAXT and R-3TB7V carry the
-same question. Under I0001.2 (now R-STXSN) the product spec governs observable behavior, but both passages are product
-spec, so the old precedence picks neither.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::codex_none_cleans_legacy_endpoint_once_without_touching_auth,
@@ -308,6 +300,12 @@ test:crates/farhelm/tests/e2e/codex_identity.rs::child_first_codex_capture_corre
 
 Farhelm verifies the exact reported transcript's root-session metadata. The durable locator keeps the runtime session
 identity separate from the persistent thread identity, and Resume substitutes the persistent thread ID.
+
+Accepted gap: Farhelm follows a conversation only when Codex stamps it as started by its terminal UI, by `codex exec` or
+through an app server (R-B30XK). A conversation started by a program that drives Codex as an MCP tool, or one Codex
+records with an unknown source, is never adopted, whether the user resumes it in a new session or from inside Codex:
+Restart then resumes the conversation Farhelm last knew, or is not offered. Neither source is known to be unsafe. They
+stay refused because what Codex writes for them has not been examined.
 
 Why: process ancestry alone cannot distinguish threads sharing a process.
 

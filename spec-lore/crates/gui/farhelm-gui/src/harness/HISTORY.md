@@ -7,3 +7,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - undated (R-1BHCK): the old spec named OMP's session row glyph the Greek capital omega (Ω), chosen so it cannot read as
   Pi's "P" at sidebar size, while the code at the migration drew OMP's official block-style pi from omp.sh's favicon,
   which keeps that distinction; which mark is wanted is R-1BHCK's open question; source: I0512.19.
+
+## Decisions
+
+- 2026-12-08 (R-1BHCK): decided that OMP's session row mark is OMP's own block-style pi, settling the open question
+  between I0512.19 (the Greek capital omega) and the code's pi from OMP's favicon; source: resolved on the maintainer's
+  behalf 2026-12-08, at their request, as a question needing no product judgment

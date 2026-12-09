@@ -104,8 +104,8 @@ starts "Beyond R-..." adds only what the client does past that product rule.
 - R-0NXFM: Each host gets two shared ssh masters, supervisor (`<state dir>/%C`) and provisioning (`<state dir>/p%C`):
   the split is unconditional, on every host (either connection can run unshared under R-G3SZD).
 - R-G3SZD: Each connection decides its own socket fit and, where its socket cannot fit or the state path holds a literal
-  `${`, runs with sharing explicitly off instead of failing; whether that unshared fallback is acceptable for a
-  supported username of up to 20 characters is undecided (open question).
+  `${`, runs with sharing explicitly off instead of failing, which is the accepted outcome for the longest supported
+  macOS usernames.
 - R-G3NY6: On ordinary SSH hosts both masters use `ServerAliveInterval=15` and `ServerAliveCountMax=3`, so a master
   exits after about a minute of silence; Tensorlake keeps its own 30-second interval.
 - R-1F7R3: A master opened before the keepalive overrides existed keeps the options it was started with until it exits
@@ -118,8 +118,8 @@ starts "Beyond R-..." adds only what the client does past that product rule.
 - R-Q7XMP: Container routes leave sign-in to the host owning the connection; an over-long or `${` socket path takes the
   unshared batch path with no sign-in, and a failure before reaching the host names the state-directory constraint.
 - R-MX1T3: The sessions actor shows the waiting stage while a sign-in question is open; cancellation, expiry or failure
-  after a question ends the attempt and freezes it until Retry in the running helm; whether helm startup also retries it
-  is undecided (open question).
+  after a question ends the attempt and freezes it until an explicit retry, and a helm restart does not lift the freeze
+  (known gap in detail).
 
 **Tailscale**
 
@@ -322,22 +322,18 @@ test:/crates/farhelm-helm/src/ssh.rs::both_shared_connections_build_the_same_arg
 
 ### R-G3SZD: Where a socket cannot fit
 
-Common ground: provisioning's socket name is one character longer than the supervisor's, and each connection decides its
-own fit. Where a socket cannot fit, or the state path contains a literal `${` (which OpenSSH would expand even inside
-the quoted `ControlPath`), that connection runs with connection sharing explicitly off (`ControlMaster=no`,
-`ControlPath=none`) instead of failing; such a connection cannot sign in interactively (R-Q7XMP).
+Provisioning's socket name is one character longer than the supervisor's, and each connection decides its own fit. Where
+a socket cannot fit, or the state path contains a literal `${` (which OpenSSH would expand even inside the quoted
+`ControlPath`), that connection runs with connection sharing explicitly off (`ControlMaster=no`, `ControlPath=none`)
+instead of failing; such a connection cannot sign in interactively (R-Q7XMP).
 
-open-question: I0283.4 says "The supervisor socket fits the Unix socket limit for the usernames [P0694.1] supports on
-Linux and most of them on macOS", falling back to unshared connections where it does not fit. P0694.1 says "Usernames of
-up to 20 characters must work on Linux and macOS with Farhelm's default state directory locations ... including wherever
-Farhelm places sockets", and P0695.3 says "The shared socket's path must fit the operating system limit." Today, with
-the default state directory, the supervisor socket fits usernames up to 22 characters on Linux and 17 on macOS, and
-provisioning's up to 21 and 16; a longer username gets that connection unshared, so a 17-character macOS username has no
-shared provisioning master, and an 18- to 20-character one has neither shared master and no interactive sign-in. Is an
-unshared fallback for those usernames acceptable, or must both shared sockets fit for every supported username? The
-other side is R-6HYTC and R-VE1SC. Old precedence, not a resolution: P0694.1 and P0695.3 are in the old
-maintainer-confirmed decisions section, and under I0001.2 (now R-STXSN) the product spec governs observable behavior;
-both favour P0694.1's side, that usernames of up to 20 characters work wherever Farhelm places sockets.
+With the default state directory the supervisor socket fits usernames up to 22 characters on Linux and 17 on macOS, and
+provisioning's up to 21 and 16. So every supported Linux username keeps both shared masters, a 17-character macOS
+username has no shared provisioning master, and an 18- to 20-character one has neither shared master and no interactive
+sign-in. R-6HYTC and R-VE1SC accept that fallback within the supported 20 characters.
+
+Why: fitting both sockets for the longest macOS usernames would cost complexity out of proportion to how rare such names
+are.
 
 enforced_by: test:/crates/farhelm-helm/src/ssh.rs::sharing_is_used_where_the_socket_fits_and_turned_off_where_it_cannot,
 test:/crates/farhelm-helm/src/ssh.rs::each_shared_connection_decides_its_own_socket_fit,
@@ -380,17 +376,12 @@ review
 ### R-MX1T3: The waiting stage and a frozen attempt
 
 Beyond R-K0SBY (after a cancelled, expired or failed sign-in the host shows Sign-in needed and waits for an explicit
-retry): the actor publishes the waiting stage while a question is open. Common ground: cancellation, expiry or failure
-after a question ends the attempt and freezes it until Retry, for as long as the helm keeps running.
+retry): the actor publishes the waiting stage while a question is open. Cancellation, expiry or failure after a question
+ends the attempt and freezes it until an explicit retry or an edit of the host's connection settings (R-SKZ9H). The
+freeze outlives the running helm: a restarted helm starts such a host frozen, not trying it.
 
-open-question: P0696.2 says that after a question is cancelled, expires or sign-in fails, the host "waits for an
-explicit retry"; I0294.3 says the attempt freezes "until Retry or startup", and I0524.2 (now R-SKZ9H's sign-in needed
-state) says "an explicit retry, an edit of the host's connection settings or a new helm starts another attempt". Today
-the freeze lives only in the running host actor: a restarted helm starts each host's actor active, so it tries the host
-again (and can ask again) without a separate Retry. Should helm startup retry such a host, or must it keep waiting for
-an explicit Retry? The other side is R-K0SBY; R-SKZ9H states only the common ground and defers here. Old precedence, not
-a resolution: P0696.2 is in the old maintainer-confirmed decisions section, and under I0001.2 (now R-STXSN) the product
-spec governs observable behavior; both favour waiting for an explicit retry.
+Known gap: the freeze lives only in the running host actor. A restarted helm starts each host's actor active, so it
+tries the host again, and can ask again, without a retry.
 
 enforced_by:
 test:/crates/farhelm-helm/src/ssh_sign_in/tests.rs::cancellation_kills_the_owned_process_and_revokes_the_question,

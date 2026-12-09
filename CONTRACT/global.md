@@ -81,9 +81,8 @@ are the qualities Farhelm is built around.
   commands and wrapper prefixes; a Bash or Zsh session needs that shell on PATH; Farhelm neither requires nor looks for
   tmux.
 - R-6HYTC: With the default state directories, usernames up to 20 characters work on Linux and macOS, including wherever
-  Farhelm places sockets, and longer ones may fail on path-length limits but should name the limit; whether a macOS
-  username whose shared SSH socket cannot fit, so that connection runs unshared and cannot ask sign-in questions,
-  satisfies this is undecided (open question).
+  Farhelm places sockets, except that on macOS a shared SSH connection whose socket cannot fit runs unshared and cannot
+  ask sign-in questions; longer usernames may fail on path-length limits but should name the limit.
 - R-EF0DR: A configuration Farhelm does not support is refused with a clear message rather than left to undefined
   behavior, except the cases listed in detail.
 - R-RKENV: An install whose `farhelm` program path contains `$` is refused, and the supervisor refuses to start, naming
@@ -312,20 +311,15 @@ enforced_by: review
 
 ### R-6HYTC: Usernames up to 20 characters
 
-Apart from that open question, this holds on the helm's machine and on every host, including wherever Farhelm places
-sockets or other files whose paths the system limits in length. Beyond 20 characters, failures caused by those system
-limits are acceptable, but should say what limit was hit rather than reporting an unrelated error.
+This holds on the helm's machine and on every host, including wherever Farhelm places sockets or other files whose paths
+the system limits in length, with one exception: the helm's shared SSH connections on macOS (R-VE1SC). Where a macOS
+username is too long for a connection's socket path to fit, that connection runs unshared instead of failing (R-G3SZD).
+Hosts that sign in with a key still work over it; a host that needs an answer typed at sign-in (a password or a
+verification code) fails to connect, with an error that names the cause (R-Q7XMP). Beyond 20 characters, failures caused
+by those system limits are acceptable, but should say what limit was hit rather than reporting an unrelated error.
 
-open-question: P0694.1 says usernames of up to 20 characters "must work on Linux and macOS ... including wherever
-Farhelm places sockets", and P0695.3 (R-VE1SC) that the shared SSH connection's socket path must fit the operating
-system limit. I0283.4 (R-G3SZD) says the helm's shared-connection socket fits for the usernames supported on Linux and
-"most of them on macOS", and that a connection whose socket cannot fit runs with sharing off instead of failing. The
-code does the latter: `crates/farhelm-helm/src/ssh.rs` falls back to `ControlMaster=no`, `ControlPath=none` when the
-socket cannot fit. I0293.3 says such a path "takes the unshared batch path", which cannot prompt for an interactive
-sign-in. Whether that fallback satisfies "must work" for 20-character macOS usernames is unsettled. The other side is
-R-G3SZD; R-VE1SC holds the same question. Old precedence, not a resolution: P0694.1 and P0695.3 are in the old
-maintainer-confirmed decisions section, and under I0001.2 (now R-STXSN) the product spec governs observable behavior;
-both favour P0694.1's side, that usernames of up to 20 characters work wherever Farhelm places sockets.
+Why: fitting the shared sockets for the longest macOS usernames would cost complexity out of proportion to how rare such
+names are.
 
 enforced_by: review
 
@@ -451,7 +445,7 @@ enforced_by: review
 
 ### R-B9WN9: Non-goals for v1
 
-- Desktop or operating-system notifications other than configured ntfy waiting alerts.
+- Desktop or operating-system notifications other than configured ntfy waiting and blocked alerts.
 - Terminal history persistence beyond what the live terminal retains; v1 leans on agent conversation resume instead (a
   durable history store is a possible future add-on).
 - A prompt composer or message-level abstraction over the terminal.

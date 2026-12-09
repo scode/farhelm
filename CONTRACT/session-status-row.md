@@ -172,8 +172,8 @@ part; each harness's own status reading is in its harness part.
   with a newer age.
 - R-N0SK6: The age depends on two machines' clocks, so it is never the only place the underlying time is recorded.
 - R-3RDST: The age is independent of status: an unclassified session shows no status but still shows its age.
-- R-7X9TB: A session with neither an activity nor a creation stamp shows no age, never one counted from 1970; whether a
-  helm that sends no activity stamp shows the creation time as the age is undecided (open question).
+- R-7X9TB: A session from a helm that sends no activity stamp shows its age from its creation time; one with neither
+  stamp shows no age, never one counted from 1970.
 
 ## Rules
 
@@ -751,16 +751,9 @@ enforced_by: review
 
 ### R-7X9TB: When there is no activity stamp
 
-Common ground: a session with an activity stamp shows its age from that stamp, and a session with neither an activity
-stamp nor a creation time gets no age at all, never one counted from 1970.
-
-open-question: P0319.1's frozen text contradicts itself. It opens "Two cases have no age to show, and both show nothing
-rather than a guess", then says "A helm predating the last-activity field sends no stamp, and the session's creation
-time stands in as the displayed age." The code today takes the second reading: the age uses the last activity, else the
-creation time (`crates/gui/farhelm-gui/src/session_list/age.rs` module docs: "falling back to the session's creation
-time for a helm that sends no activity stamp"). Does a session from a helm that sends no last-activity stamp show its
-creation time as its age, or nothing? The other side is R-5T2HF, whose I0306.2 says an absent stamp is one "a receiver
-reads as 'unknown, fall back to `created_at`'". Under I0001.2 (now R-STXSN) the product spec governs observable
-behavior, but P0319.1 states both readings, so the old precedence picks neither.
+A session with an activity stamp shows its age from that stamp. A helm predating the last-activity field sends no stamp,
+and the session's creation time stands in as the displayed age, which the wire contract's reading of an absent stamp
+allows (R-5T2HF). A session with neither an activity stamp nor a creation time gets no age at all, never one counted
+from 1970.
 
 enforced_by: test:crates/gui/farhelm-gui/src/session_list/age.rs::a_missing_stamp_or_clock_produces_no_age_at_all

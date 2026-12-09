@@ -76,9 +76,9 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
 **Rows and status**
 
 - R-SH1ET: The helm serves the whole capped fleet, the store holds all of it, and every row is reachable by scrolling:
-  no paging, cursors or incremental listing (whether rows are built whole is the open question on R-WA74T).
-- R-FPE95: Whether assistive technology and the test bridge may see only the session-list rows currently drawn, as they
-  do today, is undecided (open question).
+  no paging, cursors or incremental listing, though only the rows near the view are built (R-WA74T).
+- R-FPE95: Assistive technology and the test bridge see only the session-list rows currently built, those in view and a
+  few beyond; every other row is reachable by scrolling.
 - R-12H9H: A blocked session reads as waiting only through `SessionRow::effectively_waiting` on the status surfaces
   (list in detail); lifecycle guards (Restart's working question R-ZHVGQ, Replace, Delete, Suspend) read the raw
   supervisor status, so a blocked mark never counts there.
@@ -91,12 +91,10 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
 - R-VBSGD: The attention list and the host rail read every host fact from the same source, per frame.
 - R-J2DFA: Always update requests the displayed Update rows, then saves the same automatic-update preference the
   Settings switch saves.
-- R-EQYJ5: Beyond R-JPHQX (resume and tunnel failures) and R-4S0RT (a sandbox being deleted or failing deletion is
-  shown): for a container, or beyond what R-4S0RT shows for a sandbox, whether a stopped or failed-to-delete environment
-  and undelivered credentials are problem rows, and an environment being destroyed a working "Deleting" row, is
-  undecided (open question).
+- R-EQYJ5: For a sandbox and a container alike, a failed resume, a stopped or failed-to-delete environment, undelivered
+  credentials and failed tunnels are problem rows, and an environment being destroyed is a working "Deleting" row.
 - R-936S3: Dismissing the attention list hides only optional Update rows, until a host outside the dismissed set gains
-  an update or a reset shows them again; whether a helm build change also ends it is undecided (open question).
+  an update or a reset shows them again; no helm-build condition applies.
 - R-DKCFE: The attention list's rows scroll within at most 280 px or 45% of the column height, keeping its heading and
   header actions reachable.
 - R-1WSEW: The attention classifier treats a routine lifecycle transition as neither a Problem nor an Update;
@@ -106,10 +104,10 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
 
 - R-GV0F6: Trash notices arrive through the pushed `Notices` collection; the trash mounts no timer or channel of its
   own; changes made through another helm are noticed on first connection, on reconnect, or when the dialog opens.
-- R-MM3BQ: The archive cue wiggles the trash can (R-TC7V5); whether the row's outline first flies into the can, which it
-  does not today, is undecided (open question).
-- R-63DS4: A host whose last good listing says `removing` is reread every 3 s until it says otherwise, only that host
-  and never while a read is out; whether a failed read ends the rechecks is undecided (open question).
+- R-MM3BQ: The archive cue's row outline flies into the trash can before the wiggle (R-TC7V5); the desktop app does not
+  draw the flight yet (known gap).
+- R-63DS4: A host whose last good listing says `removing` is reread every 3 s until it says otherwise, a failed read
+  included, only that host and never while a read is out (known gap).
 - R-61PDF: Unknown host counts stay unknown; the global cleanup needs settled listings from every reachable host and
   refuses a host above the 10,000-ID batch limit.
 - R-TJJMT: An immediate single-entry delete freezes only that ID and host incarnation, needs an eligible full host
@@ -159,14 +157,11 @@ enforced_by: test:list_tests.rs::only_the_rows_in_view_are_drawn_and_scrolling_r
 
 ### R-FPE95: What assistive technology and the test bridge see
 
-open-question: I0086.3: "Because rows are virtualized, assistive technology and the test bridge see only the rows
-drawn." P0285.1 (R-H5R6G): "The list is served and rendered WHOLE ... a client receives one array and renders all of
-it." The code today draws only the rows in view and a few beyond
-(list_tests.rs::only_the_rows_in_view_are_drawn_and_scrolling_reaches_every_row), so off-screen rows are absent from the
-accessibility tree and the test bridge. I0086.2 holds that the product promise (no paging, whole fleet held, every row
-reachable, R-SH1ET) is unchanged; whether "rendered" means drawn is for the maintainer. Other side: R-H5R6G. Old
-precedence, not a resolution: under I0001.2 (now R-STXSN) the product spec governs observable behavior, which favours
-P0285.1's side (the list is rendered whole), unless "rendered" does not mean drawn, as I0086.2 argues.
+Beyond R-H5R6G: Because rows are virtualized (R-WA74T), assistive technology and the test bridge see only the rows
+built, those in view and a few beyond; an off-screen row is absent from the accessibility tree and the test bridge until
+scrolling brings it near the view.
+
+Why: building only the rows near the view keeps an idle window's redraw cost flat as the fleet grows (R-WA74T).
 
 enforced_by: review
 
@@ -222,32 +217,18 @@ enforced_by: test:attention/tests.rs::always_update_asks_for_the_displayed_hosts
 
 ### R-EQYJ5: Environment hosts' own problems in the attention list
 
-Common ground: an environment host's failed resume and failed tunnels are problem rows (R-JPHQX), and while a sandbox is
-being deleted, or after its deletion failed, the sidebar attention area shows it (R-4S0RT).
-
-open-question: I0786.4: "A sandbox or container host's own problems (a failed resume, a stopped or failed-to-delete
-environment, undelivered credentials, failed tunnels) and its deletion as work going on are not classified yet: they
-wait for the environments work." P0300.1 (R-JPHQX) names only "a environment resume or tunnel failure" among the
-environment conditions of problem rows. The code today classifies all of them (`classify` and `problem_words` in
-`attention.rs`): "Resume failed", "Stopped", "Deleting failed", "Credentials not delivered" and "Tunnels failed" are
-problem rows, and an environment being destroyed is a working "Deleting" row. Which of the conditions beyond R-JPHQX and
-R-4S0RT the attention list must show is for the maintainer. Other side: R-JPHQX. Old precedence, not a resolution: under
-I0001.2 (now R-STXSN) the product spec governs observable behavior, and P0300.1 names no environment condition beyond
-resume and tunnel failures; neither old text makes the further conditions the code shows problem rows, beyond P0158.6
-(R-4S0RT) having the sidebar attention area show a sandbox's deletion and its failure, without naming the kind of row.
+Beyond R-JPHQX and R-4S0RT: `classify` and `problem_words` in `attention.rs` classify a sandbox or container host's own
+trouble. "Resume failed", "Stopped", "Deleting failed", "Credentials not delivered" and "Tunnels failed" are problem
+rows; an environment being destroyed is a working "Deleting" row with an empty bar and no button. A sandbox's deletion
+that R-4S0RT has the sidebar show is therefore a "Deleting" row, and its failure a "Deleting failed" row.
 
 enforced_by: test:attention/tests.rs::environment_phases_have_their_rows_and_routine_ones_none, review
 
 ### R-936S3: Dismissal hides only optional Update rows
 
-Beyond R-M8TK3: Problem, Working and required rows stay visible. The dismissal lives only in the UI session's memory.
-
-open-question: P0303.2 (R-M8TK3): "hides those reminders until a host outside the dismissed update set gains an update
-or the helm build changes." I0787.3: "until a host outside the set that had an update at the dismissal gains one ... It
-belongs to the UI session, so a reset shows the reminders again" (no helm-build condition). The code today has no
-helm-build condition: the UI channel reports no helm build, so a dismissal lasts its UI session (`attention.rs` module
-docs). Other side: R-M8TK3. Old precedence, not a resolution: under I0001.2 (now R-STXSN) the product spec governs
-observable behavior, which favours P0303.2's side (a helm build change ends the dismissal).
+Beyond R-M8TK3: Problem, Working and required rows stay visible. The dismissal lives only in the UI session's memory,
+and nothing ends it on a helm build change: the UI channel reports no helm build, and a helm restarted on another build
+starts a new UI session, which shows the reminders again.
 
 enforced_by: test:attention/tests.rs::dismissal_hides_only_optional_updates_until_a_new_host_has_one
 
@@ -273,11 +254,11 @@ enforced_by: test:crates/gui/farhelm-gui/src/trash/tests.rs::reads_follow_each_h
 
 ### R-MM3BQ: The archive cue's row flight
 
-open-question: P0198.1 (R-Z7E2H): "the row's dashed outline flies into the trash, which then wiggles briefly." I0424.15:
-"the row outline's flight into the can is not built yet, waiting for an overlay above the sidebar that only the layer
-manager may draw." The code today plays only the wiggle (`crates/gui/farhelm-gui/src/trash/cue.rs`). Other side:
-R-Z7E2H. Old precedence, not a resolution: under I0001.2 (now R-STXSN) the product spec governs observable behavior,
-which favours P0198.1's side (the outline flies into the trash).
+Beyond R-Z7E2H: The row's dashed outline flies from the row's place into the trash can, and the wiggle (R-TC7V5)
+follows. The flight draws above the sidebar, so it goes through an overlay that only the layer manager may draw.
+
+Known gap: no such overlay exists yet, so the desktop app plays only the wiggle
+(`crates/gui/farhelm-gui/src/trash/cue.rs`).
 
 enforced_by: review
 
@@ -285,14 +266,11 @@ enforced_by: review
 
 Beyond R-P4KQX: A host whose last successful listing says `removing` is read again every three seconds until a
 successful listing says otherwise. Only that host is rechecked, and not while a read of it is outstanding. A failed read
-keeps the last removal report (R-P4KQX). A settled delete reads its host again, with the exceptions in R-RN38S.
+keeps the last removal report (R-P4KQX) and the three-second rechecks go on. A settled delete reads its host again, with
+the exceptions in R-RN38S.
 
-open-question: I0423.2 says "A failed read keeps the last removal report and ends the rechecks until the host's trash
-epoch moves, it reconnects or the dialog opens." P0197.2 says the window rechecks those hosts "every few seconds until
-they report completion". Today the code pauses after a failed read until the epoch moves (R-BYVTG), the host reconnects
-or the dialog opens. Does a failed read stop the automatic rechecks? The other side is R-HHXP7. Old precedence, not a
-resolution: under I0001.2 (now R-STXSN) the product spec governs observable behavior, which favours P0197.2's side
-(rechecks every few seconds until the hosts report completion).
+Known gap: the code ends the rechecks after a failed read until the host's trash epoch moves (R-BYVTG), the host
+reconnects or the dialog opens, and `a_failed_recheck_ends_the_rechecks_until_the_trash_epoch_moves` pins that.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/trash/tests.rs::only_a_host_freeing_space_is_rechecked_until_it_reports_completion,

@@ -551,7 +551,7 @@ reason = "32 one-line rule summaries put the summary at 21% of the file, over th
 [[allowance]]
 file = "CONTRACT/terminal-tabs.md"
 kind = "size"
-reason = "32 rules plus the close chord's open question (R-M0DN7), which quotes both old sides; 26.3 KB, just over the 25 KB part budget"
+reason = "32 rules, the close chord's unshown-tab refusal (R-M0DN7) among the longest; 26.0 KB, just over the 25 KB part budget"
 +++
 
 # Farhelm product spec

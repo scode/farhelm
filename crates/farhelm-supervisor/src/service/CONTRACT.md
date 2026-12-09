@@ -115,7 +115,8 @@ session list, file reads, attachment uploads, and TCP relays and tunnel listener
   without waiting for room (a connection that owes one is tried at most once per two seconds, R-B18YY).
 - R-B18YY: A hint that meets a full queue is owed, not dropped, and retried every two seconds for that connection until
   queued; while it owes one, the connection gets at most one attempt per two seconds, fresh changes included, and one
-  slow connection never holds back another.
+  slow connection never holds back another. Terminal output can keep it owed until the helm's 30-second poll (accepted
+  gap).
 - R-FGV3A: Listing replies never run a capture sweep or commit outcomes; a terminal exit hints before observation and an
   outcome change hints again.
 
@@ -237,6 +238,12 @@ later on its own timer until one is queued. While a connection owes a hint it ge
 fresh changes included, so a queue that keeps filling and draining (a busy terminal over a slow link) costs the helm at
 most one refresh per two seconds rather than one per 200 ms. A healthy connection keeps the 200 ms pace, and one slow
 connection never holds back another.
+
+Accepted gap: an attempt only takes a free slot and never waits in line, while terminal output and replies wait for room
+and are handed each slot that frees. While a busy terminal keeps a slow link's queue full, every attempt can find it
+full, and the hint stays owed until the helm's 30-second backstop poll (R-9HWHF) reads the list anyway. That host's
+session list, the other sessions' statuses, exits and waiting states included, can then lag by up to about 30 seconds,
+and a waiting alert by as much. Nothing is lost: the poll's listing waits its turn and arrives.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/hints.rs::a_full_writer_queue_owes_the_hint_and_gets_it_at_the_retry,

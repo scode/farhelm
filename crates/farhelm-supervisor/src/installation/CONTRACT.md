@@ -92,8 +92,8 @@ the mac-bundle-layout shared contract; the user-visible install is the install-l
 - R-5GHFY: A busy installation lock refuses after a five-second wait; nothing ever tells the user to delete it.
 - R-GQ7VS: Under the kernel lock the installer also takes old installers' `.farhelm-app.lock` folder: marked with an
   extended attribute, renamed in only if absent, removed by rename then delete.
-- R-3WG6J: An unmarked old-installer lock folder refuses (for an updater-started update, as a failed check); whether a
-  marked leftover from an interrupted run is removed or refuses is undecided (open question).
+- R-3WG6J: An unmarked old-installer lock folder refuses (for an updater-started update, as a failed check); a marked
+  one left by an interrupted run is removed under the kernel lock and the run goes on.
 - R-SMXDR: `MacOS/` is flushed before the Installed record is written: older apps' updaters judge success by that
   record.
 - R-6WB2Y: An update stopped after any step leaves an app that launches the old or the new version; the record says
@@ -262,7 +262,8 @@ enforced_by: review
 if missing), held for exactly as long as it works and dropped by the kernel when it exits or is killed. A fixed lock
 file in `~/Applications` that is never deleted stands in where a folder cannot be locked, and where neither can be
 locked it refuses, saying the installation stays usable on its current version. Install, uninstall and the updater meet
-on this lock.
+on this lock. Another local account that can open `~/Applications` can take it too, and so hold off the user's installs
+and updates; that is accepted (R-1FC7C).
 
 enforced_by: test:mod.rs::the_installation_lock_excludes_a_second_holder_until_dropped,
 test:mod.rs::a_new_fallback_lock_file_is_private
@@ -284,21 +285,13 @@ enforced_by: test:mod.rs::the_compat_lock_folder_follows_the_marking_rules
 
 ### R-3WG6J: A leftover old-installer lock folder
 
-Common ground: under the kernel lock the installer also takes the lock folder older installers use (R-GQ7VS). An
-unmarked one is an older tool's and refuses, including for an update the app's updater starts, where it shows as a
-failed check rather than a quiet retry.
+Under the kernel lock the installer also takes the lock folder older installers use (R-GQ7VS). A marked one found there
+is a leftover of an interrupted run of a current installer: holding the kernel lock proves no such run is still alive,
+so the installer removes the folder and goes on, the start-up sweep R-1172X records as approved. An unmarked one is an
+older tool's and refuses, including for an update the app's updater starts, where it shows as a failed check rather than
+a quiet retry.
 
-Why: an unmarked folder may be a stuck leftover only the user can remove.
-
-open-question: I0735.5 says "A marked leftover is removed (the kernel lock proves no newer tool holds it); an unmarked
-one is an older tool's and refuses as before"; I0717.6 says "a run that finds `~/Applications/.farhelm-app.lock` held,
-or left by an interrupted run, refuses". Today the code follows I0735.5: the locked install removes a marked folder it
-finds while holding the kernel lock and refuses only an unmarked one
-(`crates/farhelm-supervisor/src/installation/mod.rs`, `CompatLockFolder`). Does a marked lock folder left by an
-interrupted run make the next installer run refuse? I0736.11 also says clearing a killed run's "marked lock folder at
-the next run" is a start-up sweep that "was approved as part of the race-free installer design" (R-1172X). The other
-side is R-9VYV9. Old precedence, not a resolution: the dated maintainer approval recorded in I0736.11 (R-1172X) covers
-clearing a killed run's marked lock folder at the next run, which favours I0735.5's side.
+Why: an unmarked folder may be a stuck leftover only the user can remove, while a marked one is provably stale.
 
 enforced_by: test:mod.rs::the_compat_lock_folder_follows_the_marking_rules,
 test:install/tests.rs::locks_held_by_others_refuse_before_anything_changes

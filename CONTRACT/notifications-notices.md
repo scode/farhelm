@@ -72,7 +72,7 @@ notifications-alerts part; Delete's own notices are in the sessions-delete part.
   10 most recent, no time expiry; Delete removes them.
 - R-AHHN1: Read and cleared state of session notifications is kept by the helm and shared by every client, like seen
   state.
-- R-7GGBZ: Apart from ntfy waiting alerts, desktop or operating-system notifications are not part of v1.
+- R-7GGBZ: Apart from ntfy waiting and blocked alerts, desktop or operating-system notifications are not part of v1.
 
 **The rail bell**
 
@@ -96,7 +96,7 @@ notifications-alerts part; Delete's own notices are in the sessions-delete part.
 - R-8P5AM: **Retry now** asks for one cleanup attempt through existing checks; unavailable without a current connected
   listing showing that checkout stuck, or while a guarded operation blocks it.
 - R-J7ZH8: **Open Trash** opens the existing Trash dialog, even while host management is visible or sessions are marked;
-  closing it returns focus to the rail bell.
+  closing it returns focus as R-DK175 says (the rail bell if it held focus; known gap).
 - R-B0B63: A trash cleanup notice keeps its identity and read state while the failure recurs; it never re-alerts just
   because Retry or a restart reports it again.
 - R-W86AT: Only a successful listing from a host able to report accepted cleanup can resolve a trash notice; a folder
@@ -116,7 +116,7 @@ notifications-alerts part; Delete's own notices are in the sessions-delete part.
 - R-K6E7G: One app-wide notice appears when the unfiltered merged fleet holds more than 500 sessions and the list shows
   only 500; it can coexist with host notices.
 - R-B3WX3: Session ceiling notices explain the limit and offer **Send feedback**, which opens the feedback dialog and
-  returns focus to the bell when closed.
+  returns focus as R-DK175 says when closed (the bell if it held focus; known gap).
 - R-C3EGT: A ceiling notice resolves when its list fits again; a retained notice that reopens keeps identity and read
   state; one cleared while resolved is raised anew.
 - R-FG2Z5: An older supervisor that does not identify its installation counts toward the merged fleet, but its own cut
@@ -341,7 +341,7 @@ test:crates/farhelm-helm/src/sessions_tests.rs::notification_routes_read_then_cl
 
 ### R-7GGBZ: No desktop notifications in v1
 
-ntfy waiting alerts are in the notifications-alerts part.
+ntfy waiting and blocked alerts are in the notifications-alerts part.
 
 enforced_by: review
 

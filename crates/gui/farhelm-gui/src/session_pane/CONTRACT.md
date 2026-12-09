@@ -25,9 +25,8 @@ pane's other promises are the root product parts it implements.
 
 **The interrupted card**
 
-- R-A8JR4: Restart on the interrupted card runs only when the user chooses it, and a legacy terminal whose cleanup
-  failed can leave a second agent beside a surviving one; whether it asks for confirmation first is undecided (open
-  question).
+- R-A8JR4: Restart on the interrupted card runs on the user's one click, with no confirmation, and a legacy terminal
+  whose cleanup failed can leave a second agent beside a surviving one.
 - R-CA47T: Replace on the interrupted card keeps its destructive confirmation inline and reuses the row's Replace; on
   success it opens the new session if the source is still the open one, and a refusal stays on the card.
 - R-BQP53: An acknowledged Restart that published a terminal can dismiss the recovery card before the listing catches
@@ -50,17 +49,10 @@ pane's other promises are the root product parts it implements.
 
 ### R-A8JR4: The interrupted card's Restart
 
-Beyond R-2DFP2: Restart on the interrupted card is the user's own choice; nothing restarts the agent unattended. If
-cleanup of a legacy terminal failed, a second agent can start beside a surviving one; that is the accepted exception for
-old terminals (R-7DM9B, R-XF4C5).
-
-open-question: P0432.6 (R-W0R12): "an agent (especially one launched with permissive flags) only restarts or replaces
-when the user chooses and confirms." I0431.2: "Restart on the interrupted card starts without confirmation." The code
-today restarts on one click without a question
-(card_tests.rs::the_cards_restart_is_one_click_and_its_wait_and_refusal_show_in_the_card). The ledger notes P0432.6 may
-be loose wording; whether the card's Restart needs a confirmation is for the maintainer. The other side is R-W0R12. Old
-precedence, not a resolution: under I0001.2 (now R-STXSN) the product spec governs observable behavior, which favours
-P0432.6's side (Restart is confirmed), though the ledger reads P0432.6 as possibly loose wording.
+Beyond R-2DFP2: Restart on the interrupted card is the user's own choice; nothing restarts the agent unattended. The
+click is that choice: the card's Restart starts without a confirmation, since an interrupted agent never reads working
+(R-W0R12, R-ZHVGQ). If cleanup of a legacy terminal failed, a second agent can start beside a surviving one; that is the
+accepted exception for old terminals (R-7DM9B, R-XF4C5).
 
 enforced_by: test:card_tests.rs::the_cards_restart_is_one_click_and_its_wait_and_refusal_show_in_the_card, review
 

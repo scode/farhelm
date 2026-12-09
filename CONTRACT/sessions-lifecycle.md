@@ -69,9 +69,8 @@ the environments-sandbox-sessions and environments-containers parts.
   held agent type, host and folder stay visible.
 - R-JCMPE: A template may repeat a held value as a no-op, but any actual change to a held field is refused without
   applying any edit (comparison rules in detail).
-- R-THAT6: In Restart with, search results and recent setups that set a held field never apply, even when they name its
-  current value, and their help says which field is fixed; whether they show disabled or are refused when taken is
-  undecided (open question).
+- R-THAT6: In Restart with, search results and recent setups that set a held field show disabled and never apply, even
+  when they name its current value; their help says which field is fixed, and a pick that reaches one is refused.
 - R-RXD4A: The Restart with launcher shows current settings, marks edited fields, and keeps its primary action inactive
   until a setting changes or a conversation is entered.
 - R-0B625: An agent launch with a stored resume command offers Restart with even without a captured conversation, then
@@ -119,8 +118,8 @@ the environments-sandbox-sessions and environments-containers parts.
 - R-VXX1F: Replace with opens the clone form pre-filled from the source to change what runs in place: agent or command,
   model, effort, permissions, prompt, title.
 - R-8885F: Replace, plain or with an override, never changes the source's host or destination; Replace with holds them
-  as Restart with does, a template may repeat them and is refused only when it would change them, and whether search
-  results and recent setups that set them show disabled or are refused when taken is undecided (open question).
+  as Restart with does, a template may repeat them and is refused only when it would change them, and search results and
+  recent setups that set them show disabled and never apply, as in Restart with.
 - R-FZD2N: Replace with creates then deletes the source under exactly Replace's contract and failure reporting, and is
   offered wherever Clone and Replace are.
 - R-KAVJ2: Clone, Replace with and New are one launcher, differing only in what is pre-filled, what is held, and what
@@ -332,16 +331,9 @@ test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::restart_with_refuses_c
 
 ### R-THAT6: Search results and recent setups against held fields
 
-Common ground: a search result or recent setup that sets a held field never applies, even when it names the field's
-current value, and its help explains which field stays fixed.
-
-open-question: P0214.4 says such rows "show as disabled even when they name its current value"; P0217.2 (R-8885F), for
-Replace with, says they "are refused even when they name the current values", "As there" (in Restart with). Shown
-disabled and refused may be the same behavior worded twice, or differ (selectable, then refused). Today the code does
-both: a recent setup that sets a held field is shown but cannot be taken by clicking, with help saying the field stays
-fixed (`replace_and_restart_show_recent_setups_disabled`), while a search result is refused when taken with Enter, the
-reason shown above the search box and the draft unchanged (`restart_with_refuses_a_held_field_and_says_why`). Which
-wording is the rule? The other side is R-8885F.
+A search result or recent setup that sets a held field shows disabled and never applies, even when it names the field's
+current value, and its help explains which field stays fixed. A keyboard pick or an outdated row that still reaches such
+a choice is refused with the same sentence beside the search box, and the draft stays unchanged.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/search_view_tests.rs::restart_with_refuses_a_held_field_and_says_why,
@@ -508,15 +500,9 @@ Beyond R-J31VM (Replace with keeps the source's directory and cannot choose a ma
 and the destination stay the source's, for plain Replace and for Replace with: its folder, and the managed checkout or
 repository that folder belongs to. In Replace with their controls are held as Restart with's are (Folder is shown
 read-only, with no Where switch, Browse or repository field). A template may repeat them, and is refused only when it
-would change them. A search result or recent setup that sets them never applies, even when it names the current values.
-Clone is the way to start a session in a different folder, repository or host.
-
-open-question: P0217.2 says search results and recent setups that set the held host or destination "are refused even
-when they name the current values", "As there" (in Restart with); P0214.4 (R-THAT6) says for Restart with that they
-"show as disabled even when they name its current value". Shown disabled and refused may be the same behavior worded
-twice, or differ (selectable, then refused). Today the code shows such a recent setup without letting a click take it,
-with help saying the destination stays fixed for replace (`replace_and_restart_show_recent_setups_disabled`), and
-refuses a search result when it is taken. Which wording is the rule? The other side is R-THAT6.
+would change them. A search result or recent setup that sets them shows disabled and never applies, even when it names
+the current values; a pick that still reaches one is refused with the reason, as in Restart with (R-THAT6). Clone is the
+way to start a session in a different folder, repository or host.
 
 enforced_by:
 test:crates/farhelm-helm/src/sessions_tests.rs::a_replace_with_body_naming_another_folder_is_refused_before_anything_is_created,

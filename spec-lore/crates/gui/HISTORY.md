@@ -19,3 +19,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - undated (R-WTHDF): the notice obligation was written as a future one ("when the desktop app first links the GUI
   crates' ports, the same change embeds their notices"); it was fulfilled by `farhelm_gui::PORTED_CODE_NOTICES` and the
   Open-Source Notices window before the split; source: I0189.3.
+
+## Decisions
+
+- 2026-12-08 (R-F7X9C): decided that any explicit reference from the binary's startup keeps a crate's actions linked and
+  no dedicated `init()` is required, settling the open question between I0215.1 (keep an `init()` the binary calls) and
+  the code, whose bootstrap reaches the actions through `actions::install`; source: resolved on the maintainer's behalf
+  2026-12-08, at their request, as a question needing no product judgment

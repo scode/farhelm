@@ -96,14 +96,12 @@ supervisor use the protocol; they live here because both ends must agree on them
 **Versions and compatibility**
 
 - R-X5BBH: The whole workspace carries one version number.
-- R-GHG95: Within one protocol version, a new optional field with a decode default whose omission a receiver can ignore
-  harmlessly is additive; a new tagged variant or required field is a bump. Whether an additive field may still be added
-  once the version has shipped is undecided (open question).
+- R-GHG95: Within one protocol version, shipped or not, a new optional field with a decode default whose omission a
+  receiver can ignore harmlessly is additive; a new tagged variant or required field is a bump.
 - R-BHMV9: The protocol version bumps for any incompatible change to frames, messages or relied-on behavior, including a
   serde-additive field that is semantically load-bearing.
 - R-62WE3: Once a protocol version has shipped, a new tagged variant, a required field or a non-additive edit (such as
-  making a field nullable) needs a version of its own; whether an additive field (R-GHG95) does too is undecided (open
-  question).
+  making a field nullable) needs a version of its own; an additive field (R-GHG95) does not.
 - R-5ED51: A new tagged agent request or reply needs an exact-version handshake refusal for older peers, as R-GHG95 and
   R-AF6SM give every new tagged variant (protocol 25's `Restart` and `Restarted`, say).
 - R-CQRM0: With a compatible hello, the helm compares build strings as SemVer for an advisory age signal; an unparsable
@@ -146,8 +144,7 @@ supervisor use the protocol; they live here because both ends must agree on them
 **Session fields**
 
 - R-5T2HF: SessionInfo.last_activity_at is unix seconds of the last observed agent terminal change; absent decodes to 0,
-  meaning unknown, never 1970; whether a receiver then falls back to `created_at` for the displayed age is undecided
-  (open question).
+  meaning unknown, never 1970, and a receiver then falls back to `created_at` for the displayed age.
 - R-0QZ1T: `last_work_started_at` orders work bursts; absent is zero, zero falls back to `created_at * 1000`, never to
   `last_activity_at`.
 - R-3YVZD: `AgentSession::host` is optional, so a reply can say a session exists without a host name the helm can vouch
@@ -285,20 +282,15 @@ review
 
 ### R-GHG95: The additive rule
 
-Common ground: an additive change may be made within a protocol version that has not shipped, and a new tagged variant
-or a required field is not additive.
+A new optional field with a decode default, whose omission a receiver can ignore harmlessly, is additive and may join a
+protocol version whether or not that version has shipped; a new tagged variant or a required field is not additive. A
+peer on an older build of the same version decodes the newer messages, ignoring the field, and the newer peer fills the
+default when the older one omits it, so the older host keeps working and its sessions simply lack the new detail.
+`todays_messages_decode_under_a_later_same_version_decoder` pins that today's messages still decode under a later build
+of the same version that grew an optional field.
 
-Why: a new tagged variant is exactly what an older decoder refuses outright instead of ignoring.
-
-open-question: I0306.1 calls this "the running rule every version since 3 has followed — a new optional field with a
-decode default, whose omission a receiver can ignore harmlessly, is additive; a new tagged variant or a required field
-is not", and I0306.3 and I0335.1 record `last_activity_at` and `last_work_started_at` added within versions 11 and 20
-under it, without saying whether those versions had shipped. I0344.10, about the tagged verbs and nullable `host` that
-the unshipped version 13 took in, says "once a protocol version has shipped, a wire-shape addition needs a version of
-its own, same as any other". Whether a harmless defaulted field may be added to a version that has already shipped is
-undecided. Today `todays_messages_decode_under_a_later_same_version_decoder` pins that today's messages still decode
-under a later build of the same version that grew an optional field, and its doc comment treats such an addition as
-allowed. The other side is R-62WE3.
+Why: a new tagged variant is exactly what an older decoder refuses outright instead of ignoring, while a harmless
+defaulted field forces no host update.
 
 enforced_by: test:crates/farhelm-proto/src/lib.rs::todays_messages_decode_under_a_later_same_version_decoder, review
 
@@ -311,17 +303,12 @@ tolerance is why such a bump is required, not why it is unnecessary.
 
 enforced_by: review
 
-### R-62WE3: Shipped versions are closed
+### R-62WE3: Shipped versions take only additive fields
 
-Adding to a protocol version in flight is a one-time allowance for a version that has not shipped, not a standing
-license. Once a protocol version has shipped, a new tagged variant or a required field needs a version of its own, and a
-non-additive edit made afterwards (such as making a field nullable) also needs a version of its own.
-
-open-question: I0344.10 says "once a protocol version has shipped, a wire-shape addition needs a version of its own,
-same as any other"; I0306.1 calls the additive rule (a new optional field with a decode default is additive) "the
-running rule every version since 3 has followed". Whether that rule still lets a harmless defaulted field join a shipped
-version is undecided. Today a test pins that a later same-version build with an extra optional field still reads today's
-messages (R-GHG95 has the detail). The other side is R-GHG95.
+Adding anything beyond R-GHG95's additive fields to a protocol version in flight is a one-time allowance for a version
+that has not shipped, not a standing license. Once a protocol version has shipped, only an additive field (R-GHG95) may
+join it: a new tagged variant or a required field needs a version of its own, and so does a non-additive edit (such as
+making a field nullable) or a semantically load-bearing field (R-BHMV9).
 
 enforced_by: review
 
@@ -455,17 +442,10 @@ review
 
 ### R-5T2HF: Last activity
 
-Common ground: `last_activity_at` sits beside `created_at` in `SessionInfo`: the last time the supervisor observed that
-session's agent terminal change. Absent means the sender predates the field; it decodes to 0, which means unknown and
-never an instant in 1970.
-
-open-question: I0306.2 says an absent stamp "decodes to 0, which a receiver reads as 'unknown, fall back to
-`created_at`'"; P0319.1 opens "Two cases have no age to show, and both show nothing rather than a guess", then says "A
-helm predating the last-activity field sends no stamp, and the session's creation time stands in as the displayed age."
-Today the protocol crate's effective activity falls back to the creation time when the stamp is unknown, and the session
-list shows that as the age. Does a session from a helm that sends no last-activity stamp show its creation time as its
-age, or nothing? The other side is R-7X9TB. Under I0001.2 (now R-STXSN) the product spec governs observable behavior,
-but P0319.1 states both readings, so the old precedence picks neither.
+`last_activity_at` sits beside `created_at` in `SessionInfo`: the last time the supervisor observed that session's agent
+terminal change. Absent means the sender predates the field; it decodes to 0, which means unknown and never an instant
+in 1970. A receiver reads unknown as "fall back to `created_at`": the protocol crate's effective activity is the
+creation time then, and the session list shows that as the age (R-7X9TB).
 
 enforced_by: test:crates/farhelm-proto/src/lib.rs::the_effective_activity_falls_back_to_creation_time_only_when_unknown
 

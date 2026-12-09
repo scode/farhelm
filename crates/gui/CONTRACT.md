@@ -29,8 +29,8 @@ the `crates/gui/farhelm-gui` CONTRACT.
 
 - R-WTHDF: Beyond R-973H7 (every binary carries the notices of the ported code it links), the desktop app embeds and
   shows the GUI crates' ported-code notices (`farhelm_gui::PORTED_CODE_NOTICES`).
-- R-F7X9C: The binary must reference every crate that declares actions, so the linker cannot drop its actions; whether
-  that takes a dedicated `init()` the binary calls is undecided (open question).
+- R-F7X9C: The binary must reference every crate that declares actions, so the linker cannot drop its actions; any
+  explicit reference from startup is enough, and no dedicated `init()` is required.
 
 ## Rules
 
@@ -50,9 +50,9 @@ Actions register through `inventory`, and a crate whose actions the binary never
 linker, so its actions vanish. The binary must therefore reference every crate that declares actions. The rule binds
 both sides: the crate that declares actions and the binary that links it.
 
-open-question: I0215.1 says "Keep an `init()` that the binary calls." Today the only crate that declares actions is
-`crates/gui/farhelm-gui` (its `actions!` in `crates/gui/farhelm-gui/src/actions.rs`), which has no `init()`, and the
-desktop binary reaches its actions through the bootstrap, which calls `actions::install` to bind the keymap. Is that
-reference enough, or must the crate add the `init()`?
+Any explicit reference from the binary's startup satisfies the rule; a crate need not provide a dedicated `init()` for
+it. The only crate that declares actions is `crates/gui/farhelm-gui` (its `actions!` in
+`crates/gui/farhelm-gui/src/actions.rs`), and the desktop binary reaches its actions through the bootstrap, which calls
+`actions::install` to bind the keymap.
 
 enforced_by: review

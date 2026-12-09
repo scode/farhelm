@@ -42,7 +42,7 @@ record.
   tries and fails only if the last-read version is still missing.
 - R-YMYVG: The forwarder execs `Contents/Versions/<version>/farhelm` with the caller's arguments and environment
   unchanged (shell additions in detail) and, for every invocation but a custom agent's conversation reporter, its
-  standard streams unchanged; whether that reporter may be quieted is undecided (open question).
+  standard streams unchanged; that reporter stays silent and exits 0 even when the forwarder fails.
 - R-4JG3T: The forwarder never takes or tests supervisor.lock.
 
 **The ownership record**
@@ -166,21 +166,15 @@ enforced_by: check:scripts/test-install-sh.sh
 
 ### R-YMYVG: What the forwarder passes through
 
-Common ground: the forwarder `exec`s `Contents/Versions/<version>/farhelm` with the arguments and the caller's
-environment variables as they are (the shell itself may add `PWD`, `SHLVL` and `_`, and a claimed start adds
-`FARHELM_VERSION_LOCK_FD`), and for every invocation other than a custom agent's conversation reporter it passes the
-standard streams through as they are.
+The forwarder `exec`s `Contents/Versions/<version>/farhelm` with the arguments and the caller's environment variables as
+they are (the shell itself may add `PWD`, `SHLVL` and `_`, and a claimed start adds `FARHELM_VERSION_LOCK_FD`), and for
+every invocation other than a custom agent's conversation reporter it passes the standard streams through as they are.
 
-open-question: I0741.6 says the forwarder `exec`s the version "with the arguments, the caller's environment variables
-and the standard streams as they are", with no exception. The forwarder `scripts/install.sh` writes (`write_forwarder`)
-special-cases `custom-agent report-conversation`: unless the only further argument is `--help` or `-h`, it sends its
-output to /dev/null before choosing a version and exits 0 even when the forwarder itself fails, which its comment ties
-to the custom agent contract's promise that the reporter always exits 0 and stays silent (R-6GZAH, P0434.2). Is the
-quiet reporter an accepted exception to this pass-through, or should the forwarder pass the reporter's streams and
-status through? The other side is the code, not a rule; R-V7BFG (anything between a session and its binary passes
-streams and exit status through unchanged) rests on the same question. Old precedence, not a resolution: under I0001.2
-(now R-STXSN) the product spec governs observable behavior, which favours P0434.2's silent reporter, which the
-forwarder's quieting serves.
+Exception: for `custom-agent report-conversation`, unless the only further argument is `--help` or `-h`, the forwarder
+sends its output to /dev/null before choosing a version and exits 0 even when it fails itself (R-V7BFG's exception).
+
+Why: the custom agent contract promises that the reporter stays silent and exits successfully (R-6GZAH), and a forwarder
+failure would otherwise print into the agent's terminal and fail the agent's script.
 
 enforced_by: check:scripts/test-install-sh.sh,
 test:crates/farhelm/tests/version_lock_forwarder.rs::the_forwarder_keeps_a_custom_report_quiet_during_an_exclusive_version_hold

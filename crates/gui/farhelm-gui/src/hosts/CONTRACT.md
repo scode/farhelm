@@ -46,7 +46,7 @@ setup, Update, sign-in, Tensorlake hosts) are the root parts this module impleme
 - R-PY5XD: Every host mark in the app is drawn by `host_mark`: one of sixteen Farhelm-owned shapes tinted with the
   host's color (an untouched local host shows the laptop, an untouched SSH host the cloud).
 - R-2RRB3: The seven host identity colors carry no state meaning.
-- R-D7QG0: Red has its own host identity token; whether its value matches the danger color is undecided (open question).
+- R-D7QG0: Red has its own host identity token, a shade distinct from the danger color in both themes.
 - R-XBDN6: Only the host mark's picture takes the host's tint (plus the optional terminal frame); its hover text
   describes the host's locality whatever icon and color the host chose.
 - R-D7K2G: An SSH sign-in answer form lives for one question ID and is dropped when that ID leaves the pending list; an
@@ -74,12 +74,12 @@ enforced_by: review
 
 ### R-D7QG0: Red is its own token
 
-The token is `Palette::host`'s seventh entry.
+The token is `Palette::host`'s seventh entry. Its value differs from `danger` in both themes
+(`crates/gui/farhelm-gui/src/theme.rs`: `0xe69c9c` against `0xee8a8a` dark, `0xa14646` against `0xa63e4d` light), so a
+change to either color keeps them apart.
 
-open-question: I0914.3 says "Red has its own identity token with the same value as `--danger`." Today
-`crates/gui/farhelm-gui/src/theme.rs` gives the red host token a different value from `danger` in both themes
-(`0xe69c9c` against `0xee8a8a` dark, `0xa14646` against `0xa63e4d` light). Should the red host identity token match the
-danger color?
+Why: host identity colors carry no state meaning (R-2RRB3), so the red host color is not the red that marks destructive
+actions and waiting sessions.
 
 enforced_by: review
 

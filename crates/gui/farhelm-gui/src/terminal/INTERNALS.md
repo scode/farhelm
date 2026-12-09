@@ -26,9 +26,9 @@ displays and clicks, file copy, what the terminal carries across a UI-session re
 - R-S44Q5: The strip's edge fades and scroll buttons never animate, and no fade covers the focused control; a scroll
   button jumps by a step.
 - R-QX4GS: A step that disables the focused scroll button moves focus to the other scroll button.
-- R-CVYYR: The all-tabs list is a menu layer (Tab and the arrows stay inside, Escape returns focus to its button) whose
-  rows are buttons, pressed when their tab is shown, each with a close button beside it: a group, never a control inside
-  a control.
+- R-CVYYR: The all-tabs list is a menu layer (Tab and the arrows stay inside, Escape returns focus as R-DK175 says)
+  whose rows are buttons, pressed when their tab is shown, each with a close button beside it: a group, never a control
+  inside a control.
 
 **Across a reset, and tab restoration**
 
@@ -150,9 +150,10 @@ enforced_by: test:set/tests.rs::a_scroll_button_reaching_its_end_hands_focus_to_
 
 ### R-CVYYR: The all-tabs list is a group of buttons in a menu layer
 
-The all-tabs list is a menu layer (`layers::panel`: Tab and the arrows stay inside, and focus returns to the button).
-Each row is drawn as a menu item but is a button reporting itself pressed when its tab is shown, with its close button
-beside it, never a control inside a control: the list is a group, since a menu could not hold the close buttons.
+The all-tabs list is a menu layer (`layers::panel`: Tab and the arrows stay inside, and focus returns to where it was
+before the list opened, the button only if it held focus then; R-DK175, whose known gap applies). Each row is drawn as a
+menu item but is a button reporting itself pressed when its tab is shown, with its close button beside it, never a
+control inside a control: the list is a group, since a menu could not hold the close buttons.
 
 enforced_by: test:set/tests.rs::the_all_tabs_list_lists_every_tab_and_shows_the_one_chosen,
 test:set/tests.rs::escape_closes_the_all_tabs_list_with_focus_back_on_its_button, review
@@ -207,8 +208,8 @@ test:set/tests.rs::a_restored_shell_tab_receives_its_interrupted_upload_notice
 Beyond R-S05N7: The GUI decides what reaches the clipboard from the bytes and the resolved path's extension
 (`files/copy.rs`): a listed raster extension must carry its format's signature and becomes a GPUI clipboard image on
 macOS; anything else must be UTF-8 with no NUL byte and becomes text. There is no sniffing: an image extension over
-other bytes is refused rather than copied as text, and nothing is decoded. Which raster formats are listed is an open
-product question on R-S05N7 and R-6WGM2.
+other bytes is refused rather than copied as text, and nothing is decoded. The listed raster extensions are R-S05N7's
+fixed built-in list, independent of the user's list of file types to open, so an AVIF file is refused.
 
 enforced_by: test:files/tests.rs::only_text_and_listed_images_reach_the_clipboard
 

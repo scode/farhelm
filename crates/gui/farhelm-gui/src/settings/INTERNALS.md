@@ -40,8 +40,8 @@ credential and Tensorlake key editors, the recipe editor, and the leftover-sandb
 - R-8YPQ2: When the helm refuses a checkout field save, the binding drops the edit and keeps the reason visible;
   checkout controls stay read-only until the setting is loaded again.
 - R-8WHZV: A trust hint's dismissal is a field of the pushed preference row that Settings and the hint band both read;
-  whether trust and dismissal saves queue behind other saves or are refused, and whether a still-pending dismissal shows
-  before it is stored, is undecided (open question).
+  trust and dismissal saves share the preference row's operation key, so one made while another is in flight is refused,
+  and only the stored dismissal shows.
 
 **Credential editors**
 
@@ -174,16 +174,17 @@ test:tests.rs::checkouts_reads_its_routes_once_and_stays_locked_until_they_answe
 
 ### R-8WHZV: How agent trust and its hint dismissal save
 
-Common ground: the trust switches are helm configuration behind their own routes. Whether a hint was dismissed is a
-field of the pushed preference row, which the session pane's hint band reads too, so the dismissal switches are ordinary
-Settings switches.
+The trust switches are helm configuration behind their own routes. Whether a hint was dismissed is a field of the pushed
+preference row, which the session pane's hint band reads too, so the dismissal switches are ordinary Settings switches.
 
-open-question: I0382.6: "UI saves use the configuration ordering funnel; dismissal uses the per-field preference queue
-and overlays a still-pending dismissal on fresh reads." The code today files a trust save, and a Don't show again from
-the hint band, through the operation store under the preference row's key, which admits one request per key: either is
-refused while another preference save is in flight, and the other way round; and only the stored dismissal shows, never
-a pending one (`agent_trust.rs` and `crates/gui/farhelm-gui/src/session_pane/trust_band.rs` module docs). Which is
-intended is for the maintainer; no other rule takes the code's side.
+A trust save, and a Don't show again from the hint band, go through the operation store under the preference row's key,
+which admits one request per key: either is refused with a "try again" reason while another preference save is in
+flight, and the other way round; they do not queue. The hint band follows only the stored dismissal, never a pending
+one, so after Don't show again the band stays until the helm confirms the save (`agent_trust.rs` and
+`crates/gui/farhelm-gui/src/session_pane/trust_band.rs` module docs).
+
+Why: the helm answers these saves within milliseconds, so a collision is rare enough that a refusal the user retries is
+accepted instead of a queue.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::the_band_follows_only_the_stored_dismissal, review

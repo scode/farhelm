@@ -92,8 +92,8 @@ launcher-composer part, launch templates and quick launch in the templates-quick
 - R-04C7G: Required confirmations remain modal until the launch is submitted.
 - R-1ZYR9: A failed launch or follow-up question restores the same launcher and draft if the user has not moved on;
   otherwise a notice offers it.
-- R-G2CDR: Whether an unopened notice offering a failed or questioned launch keeps New and other launches refused is
-  undecided (open question).
+- R-G2CDR: While a notice offering a failed or questioned launch is unopened, New and Clone stay available and bring
+  back that waiting launcher with its draft and error instead of a fresh one.
 - R-80E9X: Switching to a session on another host does not change a submitted launch's destination.
 - R-AVZ5E: The acted-on session's progress, actions, terminal attachment and row outcome settle as soon as the reply
   arrives.
@@ -420,18 +420,19 @@ enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_refused_launch_brings_the_launcher_back_with_the_helms_words,
 test:crates/gui/farhelm-gui/src/launcher/launch_tests.rs::a_refusal_the_user_moved_on_from_waits_behind_a_notice
 
-### R-G2CDR: Does an unopened launch notice block other launches?
+### R-G2CDR: An unopened launch notice comes back through New and Clone
 
-Common ground: a failed or questioned launch the user moved on from waits behind a notice (R-1ZYR9).
+A failed or questioned launch the user moved on from waits behind a notice (R-1ZYR9). While the notice is unopened, New
+and Clone are not refused: each brings back the waiting launcher with its draft and error instead of opening a fresh
+draft. A launcher a template prepared out of sight also waits behind the notice (R-680DB), and the Cmd+J list does not
+open while the launcher slot holds such an unseen launcher (R-BSNBS).
 
-open-question: P0139 says "Whether such a notice keeps New and other launches refused until it is opened is not settled
-yet." Today New and Clone stay available while the notice is unopened and bring back the waiting launcher with its
-refusal instead of a fresh draft (`new_waits_for_a_pending_launch_and_then_brings_back_its_refusal`,
-`clone_brings_back_a_refused_launch_waiting_behind_its_notice`); a launcher a template prepared out of sight waits
-behind the notice (R-680DB), and the Cmd+J list does not open while the launcher slot holds such an unseen launcher
-(R-BSNBS). Should the notice keep launches refused until opened?
+Why: a fresh draft would replace the waiting launch before the user has seen its error.
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::new_waits_for_a_pending_launch_and_then_brings_back_its_refusal,
+test:crates/gui/farhelm-gui/src/launcher/entry_tests.rs::clone_brings_back_a_refused_launch_waiting_behind_its_notice,
+review
 
 ### R-80E9X: The destination is captured at submission
 

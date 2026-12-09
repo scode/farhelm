@@ -17,3 +17,15 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   it had been about 1 MiB; source: I0324.2
 - undated (R-G3NY6, R-1F7R3): the shared masters gained the `ServerAliveInterval=15` and `ServerAliveCountMax=3`
   overrides; masters opened before that keep their original options until they exit; source: I0292.1, I0292.2
+
+## Decisions
+
+- 2026-12-08 (R-G3SZD): the maintainer decided that a connection whose socket cannot fit may run unshared, with no
+  interactive sign-in, for the longest supported macOS usernames (18 to 20 characters for the supervisor connection, 17
+  to 20 for provisioning's), choosing minimum complexity for such rare names, settling the open question between
+  P0694.1, P0695.3 (such usernames must work wherever Farhelm places sockets) and I0283.4 (a connection whose socket
+  cannot fit runs unshared); source: maintainer decision 2026-12-08
+- 2026-12-08 (R-MX1T3): the maintainer decided that a sign-in attempt frozen after a cancelled, expired or failed
+  sign-in stays frozen across a helm restart until an explicit retry, settling the open question between P0696.2 (the
+  host waits for an explicit retry) and I0294.3 (the attempt freezes until Retry or startup); a restarted helm still
+  tries the host again, a known gap for a later code change; source: maintainer decision 2026-12-08

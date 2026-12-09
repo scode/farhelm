@@ -14,8 +14,8 @@ pins and drags under the display hold, the attention list, and the quick switche
 
 **Rows**
 
-- R-WA74T: Every row stays reachable (R-SH1ET); whether the session list builds and draws every row or only the rows in
-  view is undecided (open question).
+- R-WA74T: The session list builds and draws only the rows in view and a few beyond its edges, and every row stays
+  reachable by scrolling (R-SH1ET).
 
 **Checkout trash reads and deletes**
 
@@ -93,18 +93,14 @@ test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::interruption_drops_t
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::an_interrupted_session_whose_host_drops_away_mounts_no_terminal,
 review
 
-### R-WA74T: Whether rows are built whole
+### R-WA74T: Only the rows near the view are built
+
+The session list builds only the rows in view and a few beyond its edges, through GPUI's variable-height `list`
+(`crates/gui/farhelm-gui/src/session_list.rs` module docs); scrolling builds the others. The store still holds the whole
+list (R-SH1ET), and what assistive technology and the test bridge see follows from this (R-FPE95).
 
 Why: An uncached view re-renders on every window redraw, and the running pulse and the terminal's cursor blink redraw
 the window several times a second, so building every row costs idle CPU in proportion to the fleet.
-
-open-question: I0086.1: "The session list builds only the rows in view and a few beyond its edges (GPUI's
-variable-height `list`)." P0285.1 (R-H5R6G): "The list is served and rendered WHOLE ... a client receives one array and
-renders all of it." The code today builds only the rows in view and a few beyond
-(`crates/gui/farhelm-gui/src/session_list.rs` module docs,
-list_tests.rs::only_the_rows_in_view_are_drawn_and_scrolling_reaches_every_row). Other side: R-H5R6G. Old precedence,
-not a resolution: under I0001.2 (now R-STXSN) the product spec governs observable behavior, which favours P0285.1's side
-(the list is rendered whole), unless "rendered" does not mean drawn, as I0086.2 argues.
 
 enforced_by: test:list_tests.rs::only_the_rows_in_view_are_drawn_and_scrolling_reaches_every_row
 

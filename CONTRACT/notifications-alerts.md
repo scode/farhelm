@@ -32,7 +32,7 @@ agent-integration part; the notice bell is in the notifications-notices part.
 **Waiting alerts**
 
 - R-5M4P1: With ntfy enabled and configured and the waiting switch on, the helm sends one alert per waiting spell, once
-  the session has waited 3 seconds, then subject to the grace period (R-8XZ82).
+  the session has waited 3 seconds, then subject to the grace period (R-8XZ82; accepted gap in detail).
 - R-XZV0T: A host's first successful observation after helm start or reconnect is a quiet baseline; sessions first seen
   waiting later do count.
 - R-VVY0N: While waiting alerts are off the helm keeps no evidence; turning them on takes a quiet baseline, so
@@ -44,8 +44,8 @@ agent-integration part; the notice bell is in the notifications-notices part.
 **Blocked alerts**
 
 - R-0880Z: With Agent is blocked on too, each blocked report sends "<title> on <host> is blocked: <reason>" through the
-  waiting alert's queue, rate cap and character rules; whether the reason may carry what R-645Y8 excludes is undecided
-  (open question).
+  waiting alert's queue and rate cap; the reason is the agent's own text as R-7CNC8 bounds it, unfiltered, so it may
+  name paths, commands or anything else the agent chose to say.
 - R-P9EN0: Beyond R-KFV1D, a blocked report marks the session blocked whatever the ntfy switches say.
 - R-8QPR7: The blocked reason appears only in the ntfy alert; in the app the agent explains itself in its own terminal.
 
@@ -65,8 +65,8 @@ agent-integration part; the notice bell is in the notifications-notices part.
 **What is sent, and limits**
 
 - R-645Y8: An alert carries the sanitized session title and host display name (each capped at 200 characters) and adds
-  no screen contents, prompts, command lines or other paths; a waiting alert reads "<title> on <host> is waiting for
-  you"; whether this binds a blocked alert's reason (R-0880Z) is undecided (open question).
+  no screen contents, prompts, command lines or other paths of its own; a waiting alert reads "<title> on <host> is
+  waiting for you"; a blocked alert also carries the agent-written reason, which Farhelm does not filter (R-0880Z).
 - R-B9485: Alerts use ntfy title Farhelm at the saved priority; during quiet hours (helm-local time at send) they use
   the quiet priority, or are not sent if that is Off.
 - R-ARH86: At most five background sends per minute across all hosts; excess and full-queue alerts are dropped, with no
@@ -175,6 +175,9 @@ test:crates/gui/farhelm-gui/src/sounds/rules.rs::many_events_play_once_and_are_a
 the waiting switch on, the helm sends one alert when a session becomes waiting and remains so for 3 seconds, once per
 waiting spell. Leaving and re-entering waiting starts another spell.
 
+Accepted gap: the 3 seconds count from when the helm sees the wait. On a host whose connection a busy terminal keeps
+full, the helm can see it up to about 30 seconds late, and the alert is late by as much.
+
 enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::settle_flicker_and_reentry,
 test:crates/farhelm-helm/src/ntfy_tests.rs::a_waiting_session_is_alerted_at_its_deadline_without_another_refresh,
 test:crates/farhelm-proto/src/ntfy.rs::waiting_alerts_need_the_master_switch_the_waiting_switch_and_a_topic
@@ -216,19 +219,13 @@ The **Agent is blocked** switch applies on top of ntfy being enabled and configu
 agent says it is blocked with `farhelm agent notify`. Blocked alerts are a second alert kind sharing the waiting alerts'
 queue, sender and rate window.
 
-open-question: P0326.1 makes a blocked alert read "<title> on <host> is blocked: <reason>", with the reason the agent
-wrote, sent through "the same queue, rate cap and character rules as the waiting alert". P0328.1 (R-645Y8), two
-paragraphs later, says "the alert contains the session's title and the host's display name", gives the waiting form as
-its example, and says "no screen contents, prompts, command lines or other paths are added"; it does not say whether
-that covers the reason. P0554.1 (R-TJ3KT) says the helm posts "waiting alerts and explicit test alerts" and "this
-connection sends session titles and host display names", naming neither blocked alerts nor their reason, without saying
-"only". The character rules cap the title and the host name at 200 characters each; P0482.1 (R-RJET0) refuses a reason
-longer than 500 characters, and no old text says how the 200-character cap applies to the reason. Two things are
-unsettled: whether a blocked alert's reason may carry the kinds of data P0328.1 excludes, and whether R-TJ3KT's
-disclosure must name blocked alerts and their reason. P0333.11 (R-7GGBZ), "Other than ntfy waiting alerts, desktop or
-operating-system notifications are not part of v1", is about desktop and operating-system notifications and is left out
-of this question. The open queue item `review_feedback_queue/trailing-ntfy-disclosure-omits-blocked-reason.md` raises
-the disclosure side. The other sides are R-645Y8 and R-TJ3KT.
+The title and host name follow the waiting alert's character rules (R-645Y8). The reason is sent as the agent wrote it,
+after the cleaning and the 500-character bound of R-7CNC8, not cut to the 200 characters of the title and host name.
+Farhelm does not filter its content: an agent asked for one short sentence can still name a file path, a command or an
+error message, and the alert carries it. The disclosures say so (R-TJ3KT).
+
+Why: the alert is the only place the reason appears (R-8QPR7), and it is what tells a user away from the screen why the
+agent stopped.
 
 enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::blocked_alerts_follow_their_switch_and_carry_the_reason
 
@@ -295,19 +292,9 @@ enforced_by: review
 The alert contains the session's title and the host's display name, with control and other invisible or reordering
 characters (those `farhelm_proto::text::is_presentation_unsafe` names) removed and each capped at 200 Unicode
 characters. The sender reads the host's display name and the saved ntfy settings when it sends the alert. A title
-generated from a directory is still sent as the title. No screen contents, prompts, command lines or other paths are
-added.
-
-open-question: P0328.1 says "the alert contains the session's title and the host's display name", with the waiting form
-as its example, and "no screen contents, prompts, command lines or other paths are added". Two paragraphs earlier,
-P0326.1 (R-0880Z) gives a blocked alert "<title> on <host> is blocked: <reason>", with the reason the agent wrote, under
-"the same ... character rules as the waiting alert". P0328.1 does not say whether its exclusions cover that reason, and
-no old text says how the 200-character cap on the title and the host name applies to it (P0482.1, R-RJET0, refuses a
-reason longer than 500 characters). Whether a blocked alert's reason may carry screen contents, prompts, command lines
-or paths is unsettled; so is whether the disclosure in R-TJ3KT, which names waiting and test alerts carrying session
-titles and host display names, must name blocked alerts and their reason. The open queue item
-`review_feedback_queue/trailing-ntfy-disclosure-omits-blocked-reason.md` raises the disclosure side. The other side is
-R-0880Z (see also R-TJ3KT and R-8QPR7).
+generated from a directory is still sent as the title. Farhelm adds no screen contents, prompts, command lines or other
+paths of its own. The one other text an alert carries is a blocked alert's reason: the agent wrote it, Farhelm sends it
+unfiltered, and it may contain any of those (R-0880Z).
 
 enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::titles_are_bounded_without_rewriting_their_meaning
 

@@ -21,3 +21,12 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - undated (R-NFHE1): busy lines with their own wording are those ported verbatim from the old app (the terminal's
   "Another tunnel action is still waiting"); the shared busy reason is for lines that had no old-app wording; source:
   I0143.4
+
+## Decisions
+
+- 2026-12-08 (R-51HMW): decided that the terminal text size is a second value held ahead of the store, beside the
+  sidebar width, settling the open question between I0054.2 and I0085.3, I0085.4; source: resolved on the maintainer's
+  behalf 2026-12-08, at their request, as a question needing no product judgment
+- 2026-12-08 (R-51X61): decided that a completion closing its own subject (a successful save closing its dialog) does
+  not ask whether the user moved on, settling the open question between I0141.4 and the code's own docs and behavior;
+  source: resolved on the maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment

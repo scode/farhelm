@@ -65,8 +65,7 @@ live in `crates/farhelm-proto/src/ui_channel.rs`.
 - R-6XCCZ: When a command completes, the channel sends any remaining collection changes before the reply, so on "done"
   the GUI's store already shows the result.
 - R-898GY: Because the store already shows a command's result at its reply, the GUI needs no optimistic updates except
-  the sidebar's width while the user moves it; whether the terminal text size may be a second such value is undecided
-  (open question).
+  the sidebar's width while the user moves it and the terminal text size after a step.
 - R-TBQ1Z: The GUI makes automatic picks from the preferences as last pushed, not from a fresh reread of shared
   preferences.
 - R-7RSVJ: Data the GUI polls is not turned into a replicated collection; it stays a query the GUI issues again, except
@@ -209,13 +208,9 @@ test:crates/farhelm-helm/src/ui_channel_tests.rs::an_ordinary_preference_patch_r
 
 ### R-898GY: No optimistic updates
 
-Common ground: because the store already shows a command's result when its reply arrives, the GUI needs no optimistic
-updates, and the sidebar's width while the user moves it is shown ahead of the store (R-Z9VG6).
-
-open-question: I0054.2 says the GUI "needs no optimistic updates (the sidebar's width while the user moves it is the one
-exception, under "The store, and how views redraw")". I0085.3 says "The terminal text size is the second such value,
-held the same way". The code holds both (`crates/gui/farhelm-gui/src/terminal/text_size.rs` holds the text size).
-Whether a second held value is permitted is undecided; the other side is R-51HMW and R-KG94Z.
+Because the store already shows a command's result when its reply arrives, the GUI needs no optimistic updates, with two
+exceptions held in the GUI: the sidebar's width while the user moves it (R-Z9VG6), and the terminal text size from a
+step until the helm replies to the latest write (R-KG94Z).
 
 enforced_by: review
 

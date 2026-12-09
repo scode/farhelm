@@ -520,6 +520,8 @@ test:crates/farhelm-supervisor/src/agent_kind/codex.rs::a_verified_codex_locator
 
 The accepted sources are `cli`, `exec` or `vscode` (the source a Codex app-server stamps by default, whatever the
 conversation's `originator`), rather than `mcp`, `unknown` or an object-valued subagent, internal or custom source.
+Refusing `mcp` and `unknown` is R-WB6GW's accepted gap, not a finding that they are unsafe: the object-valued sources
+are what mark Codex's internal and sub-agent threads.
 
 enforced_by:
 test:crates/farhelm-supervisor/src/agent_kind/codex.rs::root_sources_including_app_server_parse_and_others_never_do,
@@ -558,8 +560,8 @@ enforced_by: review
 
 ### R-EEHQN: Goose's reporter registration
 
-Beyond R-4XC14 and R-A3KJQ: the current launch's controls are its enablement, executable and instruction controls.
-Whether the environment may switch Goose's reporter on resume is an open question (R-Y307A).
+Beyond R-4XC14 and R-A3KJQ: the current launch's controls are its enablement, executable and instruction controls. The
+environment switches Goose's saved reporter on resume, R-Y307A's named exception to R-SRHNS.
 
 Why: Goose persists the declaration in its conversation, so adding it again would duplicate it.
 

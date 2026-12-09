@@ -56,8 +56,8 @@ checkouts-trash part.
   explicit repository, saved setup or template to use a checkout.
 - R-J31VM: Replace with keeps the source's directory and cannot choose a managed checkout; when the directory is in one,
   the launcher marks and names it and says the replacement keeps working in it.
-- R-06X43: For a session on an ordinary host, `farhelm agent clone` keeps its existing-directory behavior; whether that
-  also holds for sandbox and container sessions is undecided (open question).
+- R-06X43: For a session on an ordinary host, `farhelm agent clone` keeps its existing-directory behavior; a clone of a
+  sandbox or container session starts in its new environment instead (R-PQX7A).
 
 **Checkout folder and post-clone command**
 
@@ -371,16 +371,9 @@ test:crates/gui/farhelm-gui/src/launcher/replace_with_tests.rs::replace_with_doe
 
 ### R-06X43: `farhelm agent clone` and checkouts
 
-Common ground: for a session on an ordinary host, `farhelm agent clone` starts in the source's existing directory and
-does not adopt the GUI's managed-checkout Clone rule (R-KEN4X).
-
-open-question: P0168.9 says, unqualified, "`farhelm agent clone` keeps its existing-directory behavior." P0525.5 says
-"`farhelm agent clone` of a sandbox or container session takes no `--host` or `--cwd`; it targets the source's recipe at
-the source's place, with the source's launch and repository intent, never a copy of its disk." Probably a difference of
-scope (ordinary hosts against environment sessions), but P0168.9 does not say so. Today the helm sends an ordinary clone
-with the source's launch and directory, and handles an environment session's clone separately, targeting the source's
-recipe (`clone_environment_for_agent` in `crates/farhelm-helm/src/agent_requests.rs`). Is P0168.9 limited to
-ordinary-host sessions? The other side is R-PQX7A (see also R-4M20R).
+For a session on an ordinary host, `farhelm agent clone` starts in the source's existing directory and does not adopt
+the GUI's managed-checkout Clone rule (R-KEN4X). This covers ordinary hosts only: a clone of a sandbox or container
+session gets a new environment and starts in its home, or in its own checkout of the source's repository (R-PQX7A).
 
 enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::clone_sends_the_source_launch_verbatim, review
 

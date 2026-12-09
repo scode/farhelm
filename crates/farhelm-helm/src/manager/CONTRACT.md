@@ -338,7 +338,8 @@ The states are:
 - **connecting**: active retries in progress;
 - **unreachable-reprobing**: the active window is spent, background probes continue forever, with no give-up;
 - **sign-in needed**: SSH asked a question and did not connect; an explicit retry or an edit of the host's connection
-  settings starts another attempt; whether a new helm also does is R-MX1T3's open question;
+  settings starts another attempt; a restarted helm does not, and keeps the host waiting (R-MX1T3, which names the known
+  gap);
 - **connected**;
 - **version-skew**: the hello was answered and refused;
 - **identity-mismatch**: frozen, carrying both identities, connecting nothing until the user adopts or fixes the

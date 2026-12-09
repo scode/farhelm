@@ -20,8 +20,7 @@ Tensorlake hosts in the tensorlake-hosts part.
 - R-BDE4P: A recipe has a base, optional Ubuntu packages, Claude Code and Codex auth choices, an optional named GitHub
   token and outbound tunnels; its size applies only to Tensorlake.
 - R-88WM4: Base support: managed Ubuntu works on both providers; Tensorlake image/snapshot bases are Tensorlake-only;
-  container images are Podman-only; unsupported recipes show disabled; whether the recipe list's Build, Rebuild and
-  Retry apply to container bases is undecided (open question).
+  container images are Podman-only and offer no snapshot build; unsupported recipes show disabled.
 - R-SJ36M: Farhelm builds on every supported base, adding packages, Claude Code and Codex before saving the snapshot or
   image used for hosts or sessions.
 - R-M101V: Recipe names are lowercase letters, digits and hyphens (start with a letter, no trailing hyphen, ≤32 chars)
@@ -99,11 +98,11 @@ Tensorlake hosts in the tensorlake-hosts part.
 - R-3SH20: For Tensorlake, every recipe supplies a built snapshot and, on first use, a prepared snapshot for new hosts
   or sessions.
 - R-C9QCN: The UI calls recipe artifacts snapshots, never templates; "template" is reserved for launch templates.
-- R-VBYPY: Saving a recipe never builds a snapshot; the list offers Build snapshot, Rebuild snapshot or Retry, each
-  needing a saved API key and Farhelm's registered SSH key.
+- R-VBYPY: Saving a recipe never builds a snapshot; the list offers Build snapshot, Rebuild snapshot or Retry for the
+  bases Tensorlake can run (R-M56KF), each needing a saved API key and Farhelm's registered SSH key.
 - R-M56KF: The recipe list shows a running or interrupted build and pending cleanup for every recipe; Build, Rebuild and
-  Retry are available for every base Tensorlake can run (managed Ubuntu and the Tensorlake image and snapshot bases);
-  whether a container base offers them is undecided (open question).
+  Retry are available only for the bases Tensorlake can run (managed Ubuntu and the Tensorlake image and snapshot
+  bases), and a container base's row says why it offers none.
 - R-045QW: One build per recipe runs at a time; a second click joins it, and different recipes build concurrently.
 - R-ZK4YA: A build uses a billing builder sandbox `farhelm-build-<helm tag>-<recipe>` from the recipe's base and size,
   and stops at the first missing base requirement (steps in detail).
@@ -208,16 +207,8 @@ test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::sizes_are_bounded_and
 - A Tensorlake image name or snapshot ID supports Tensorlake only.
 - A container image reference and login user support Podman only.
 
-Recipes unsupported for a provider remain visible but disabled, with a reason.
-
-open-question: I0650.19 says "Build, Rebuild and Retry are available for every base"; P0055.3 (this rule) says "A
-container image reference and login user support Podman only", and P0074.2 makes the row promise nothing for a base
-Tensorlake cannot run. Today the recipe list offers no build for a container base and warns that the base cannot run on
-Tensorlake (`container_bases_explain_their_provider_and_offer_no_tensorlake_build` in
-`crates/gui/farhelm-gui/src/settings/recipe_tests.rs`), and the helm refuses one before any Tensorlake work. Does "every
-base" include container bases? The other side is R-M56KF. Old precedence, not a resolution: under I0001.2 (now R-STXSN)
-the product spec governs observable behavior, which favours P0055.3 and P0074.2 (no Tensorlake build for a container
-base).
+Recipes unsupported for a provider remain visible but disabled, with a reason. A container base offers no snapshot build
+(R-M56KF).
 
 enforced_by:
 test:crates/farhelm-proto/src/tensorlake/recipes_tests.rs::shared_bases_preserve_stored_tags_and_provider_compatibility,
@@ -514,18 +505,12 @@ test:crates/farhelm-helm/src/tensorlake/build_tests.rs::the_build_route_refuses_
 
 ### R-M56KF: Build state for every recipe
 
-Adds to R-ZK4YA (a build uses a billing builder sandbox from the recipe's base and size). Common ground: the list shows
-a running or interrupted build and pending cleanup for every recipe, and managed Ubuntu, Tensorlake image and snapshot
-bases all offer Build, Rebuild and Retry.
+Adds to R-ZK4YA (a build uses a billing builder sandbox from the recipe's base and size). The list shows a running or
+interrupted build and pending cleanup for every recipe. Managed Ubuntu, Tensorlake image and snapshot bases offer Build,
+Rebuild and Retry. A container base offers none of them: its row warns that the base cannot run on Tensorlake, and the
+helm refuses a build for it before any Tensorlake work.
 
-open-question: I0650.19 says "Build, Rebuild and Retry are available for every base"; P0055.3 says "A container image
-reference and login user support Podman only", and P0074.2 makes the row promise nothing for a base Tensorlake cannot
-run. Today the recipe list offers no build for a container base and warns that the base cannot run on Tensorlake
-(`container_bases_explain_their_provider_and_offer_no_tensorlake_build` in
-`crates/gui/farhelm-gui/src/settings/recipe_tests.rs`), and the helm refuses one before any Tensorlake work. Does "every
-base" include container bases? The other side is R-88WM4. Old precedence, not a resolution: under I0001.2 (now R-STXSN)
-the product spec governs observable behavior, which favours P0055.3 and P0074.2 (no Tensorlake build for a container
-base).
+Why: a snapshot build runs on Tensorlake, which cannot run a container base.
 
 enforced_by: test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::snapshot_status_follows_the_build_state,
 test:crates/gui/farhelm-gui/src/settings/recipe_tests.rs::container_bases_explain_their_provider_and_offer_no_tensorlake_build,

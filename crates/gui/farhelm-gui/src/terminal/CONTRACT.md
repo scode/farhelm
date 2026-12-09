@@ -75,9 +75,8 @@ hovers and clicks) is in `INTERNALS.md`.
 **Text size and host frame**
 
 - R-WNZFC: Terminal text size stays on the existing steps, every whole point size from 9 to 28.
-- R-KG94Z: A terminal text size step writes `terminal_text_size` to the helm, and the terminals then show the size it
-  stores; whether a step is shown at once and held ahead of the store until the helm replies to the latest write is
-  undecided (open question).
+- R-KG94Z: A terminal text size step writes `terminal_text_size` to the helm and shows at once, held ahead of the store
+  until the helm replies to the latest write; the terminals then show the size the helm stores.
 - R-4HZHE: An open terminal's frame follows host appearance and frame-preference changes at once from the helm's pushes,
   with no read of its own; whether it draws a frame at all is R-VRV5Q.
 - R-VRV5Q: A session's terminal frame takes its host's identity color while the shared frame preference is on, and has
@@ -187,21 +186,15 @@ memory without bound.
 
 enforced_by: test:tests.rs::text_sizes_are_whole_points_in_range_and_bad_geometry_is_refused
 
-### R-KG94Z: Whether the text size is held ahead of the store
+### R-KG94Z: The text size is held ahead of the store
 
-Common ground: a step, from the session pane's text size buttons or a held shortcut, writes `terminal_text_size` to the
-helm, and once the helm has replied the terminals show the size it stores.
+A step, from the session pane's text size buttons or a held shortcut, writes `terminal_text_size` to the helm and every
+terminal shows the new size at once. The GUI holds the stepped size ahead of the store until the helm replies to the
+latest `terminal_text_size` write; then the terminals show the size the helm stores, so a refused write falls back to
+it. It is the second value held this way, beside the sidebar width (R-Z9VG6, R-51HMW).
 
-open-question: I0054.2 says the GUI "needs no optimistic updates (the sidebar's width while the user moves it is the one
-exception)" (R-898GY). I0085.3 says "The terminal text size is the second such value, held the same way and for the same
-reasons": a step "is shown at once and held until the helm replies to the latest `terminal_text_size` write, because
-falling back for the round trip would refit every terminal twice per step and a held chord would step from a stale
-size", the same way as the sidebar width (R-Z9VG6). I0085.4 says "the two holds are separate code on purpose for now".
-The code holds the text size (`crates/gui/farhelm-gui/src/terminal/text_size.rs`); the session pane's header tests
-`the_text_size_buttons_step_the_shared_size_and_the_readout_follows` and
-`a_refused_text_size_falls_back_to_the_stored_one` pin the step showing before the reply and a refused write falling
-back to the stored size. Whether a second held value is permitted is for the maintainer; the other side is R-898GY, and
-R-51HMW carries the same question.
+Why: falling back for the round trip would refit every terminal twice per step, and a held chord would step from a stale
+size.
 
 enforced_by: review
 

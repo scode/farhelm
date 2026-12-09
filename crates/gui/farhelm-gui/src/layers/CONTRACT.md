@@ -360,9 +360,10 @@ test:crates/gui/farhelm-gui/src/layers_tests.rs::a_reset_or_its_anchor_going_clo
 ### R-6Z885: The tab-through popover
 
 A popover may take focus without trapping Tab (`Popover::tab_through`), for the product's tunnel list: it starts on its
-first control and Escape returns focus to the toggle its opener names, but Tab walks its controls as if they stood right
-after that toggle in the page and goes on out of it, and focus leaving it (Tab, a press elsewhere) closes it with no
-focus returned. Focus on the toggle is not leaving.
+first control and Escape returns focus to where it was before the popover opened (R-DK175, whose known gap applies: the
+code returns it to the toggle its opener names even when the toggle never held focus), but Tab walks its controls as if
+they stood right after the toggle that opened it in the page and goes on out of it, and focus leaving it (Tab, a press
+elsewhere) closes it with no focus returned. Focus on the toggle is not leaving.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/layers_tests.rs::tab_and_shift_tab_walk_a_list_that_lets_tab_through_in_page_order,

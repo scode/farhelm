@@ -66,10 +66,12 @@ of them can break it. Program hyperlinks and web addresses are in the terminal-l
 - R-3RJ9Q: Desktop Shift-Cmd-click (Shift-Ctrl-click elsewhere) copies the file's contents to the clipboard instead,
   saving and opening nothing.
 - R-S05N7: A contents copy reads at most 10 MB and accepts only UTF-8 text without NUL or, on macOS, signature-checked
-  images; which image formats it may put on the clipboard (a fixed list, or the user's list of types to open) is
-  undecided (open question).
+  images of a fixed built-in set of raster formats, independent of the user's list of types to open (AVIF refused).
 - R-NY7J3: Copy status reads "Copying…", then "Copied to clipboard" (fades) or "Copy failed:" with a reason (stays until
-  next click); a clipped-disclosure copy says it cannot copy.
+  next click); a clipped-disclosure copy says it cannot copy, and a cancelled one that it was skipped (R-1JGRX).
+- R-1JGRX: Any later clipboard write inside Farhelm (a selection, a copy shortcut or button, a program's clipboard
+  write) cancels a pending contents copy; copies in other apps are not seen (known gap: only a later contents copy
+  cancels).
 - R-4NRBB: The desktop app deliberately does not set the macOS quarantine flag on files it downloads.
 
 **File types to open with Cmd-click**
@@ -93,8 +95,7 @@ of them can break it. Program hyperlinks and web addresses are in the terminal-l
 - R-E25N5: The helm opens a saved file only when its final extension (ASCII case-insensitive) is on the shared list and
   matches the extension shown at hover; an empty list opens nothing, and any listed type, HTML included, can open.
 - R-6WGM2: A copy-contents click is the same cross-host transfer into the clipboard: no file saved, nothing opened, only
-  text or (macOS) a listed raster image; which image formats it may put on the clipboard (a fixed list, or the user's
-  list of types to open) is undecided (open question).
+  text or (macOS) an image of a built-in raster format (R-S05N7).
 
 **Power loss**
 
@@ -315,22 +316,15 @@ test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_copy_click_puts_the_c
 
 ### R-S05N7: What a contents copy accepts
 
-Common ground: a copy reads at most 10 MB (10,000,000 bytes), and only an explicit list of contents reaches the
-clipboard: valid UTF-8 text with no NUL byte (SVG included), and on macOS an image of a listed raster format. A file
-named as a listed image whose contents are not that image is refused, never copied as text, and anything else is refused
-with a reason. A file the hover measured over 10 MB is refused before anything is read, and so is an image on Linux.
+A copy reads at most 10 MB (10,000,000 bytes), and only an explicit list of contents reaches the clipboard: valid UTF-8
+text with no NUL byte (SVG included), and on macOS a .png, .jpg, .jpeg, .webp, .gif, .bmp, .tif, .tiff or .ico image
+whose contents begin with that format's signature (`crates/gui/farhelm-gui/src/terminal/files/copy.rs`). That image list
+is fixed: the user's **File types to open with Cmd-click** list (R-BTDV3) governs opening only, so an AVIF image is
+refused even though that list includes .avif by default, and emptying that list does not stop image copies. A file named
+as a listed image whose contents are not that image is refused, never copied as text, and anything else is refused with
+a reason. A file the hover measured over 10 MB is refused before anything is read, and so is an image on Linux.
 
 Accepted gap: Linux copies text only for now; images are refused there.
-
-open-question: P0365.20 says "on macOS a .png, .jpg, .jpeg, .webp, .gif, .bmp, .tif, .tiff or .ico image whose contents
-begin with that format's signature"; P0638.4 says a copy "puts on the clipboard only text or, on macOS, an image of a
-listed raster format", and the only list in that unit is the user-chosen list of file types to open (default .png, .jpg,
-.jpeg, .gif, .webp, .bmp, .avif). Read that way, the two disagree on .avif, .tif, .tiff and .ico and on whether the
-user's list governs copying. Today the code copies the fixed list of P0365.20 with a signature check, independent of the
-user's list, and refuses AVIF (`crates/gui/farhelm-gui/src/terminal/files/copy.rs`). Which image formats may a copy put
-on the macOS clipboard? The other side is R-6WGM2. Old precedence, not a resolution: P0638.4 is in the old
-maintainer-confirmed decisions section and P0365.20 is not, which favours P0638.4's wording, though that wording does
-not itself say which list it means.
 
 enforced_by: test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::only_text_and_listed_images_reach_the_clipboard,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::hopeless_copies_are_refused_before_reading,
@@ -342,12 +336,29 @@ test:crates/farhelm-helm-client/src/transfers/tests.rs::download_bytes_reads_exa
 
 A copy's status says "Copying…", then "Copied to clipboard", which fades like a save's success, or "Copy failed:" with
 the reason, which stays until the next click. "Copied" means Farhelm handed the contents to the system clipboard, which
-stays best-effort. A copy refused for a clipped or covered disclosure says it cannot copy.
+stays best-effort. A copy refused for a clipped or covered disclosure says it cannot copy. A copy cancelled by a newer
+clipboard write says it was skipped (R-1JGRX).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_copy_refused_for_a_clipped_display_says_it_could_not_copy,
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_copy_refused_for_a_held_back_display_says_it_could_not_copy,
 review
+
+### R-1JGRX: The newer copy wins
+
+A contents copy can take several seconds to read, a big file on a remote host especially. Any clipboard write inside
+Farhelm that comes after the click and before the read finishes cancels it: another contents copy, a completed selection
+in a terminal (R-TASG4), a copy shortcut, a copy button anywhere in the app, or a terminal program's clipboard write
+(R-FARNY). The cancelled copy puts nothing on the clipboard, and its status says the copy was skipped, so the next paste
+gives what the user copied last. Copies made in other apps are not seen, and a contents copy that finishes after one
+still replaces it.
+
+Known gap: the desktop app cancels a pending contents copy only for a later contents copy; the other writes above do not
+cancel it yet, so a slow read still overwrites them and reports "Copied to clipboard".
+
+Why: the last thing the user copied is what a paste should give, as everywhere else.
+
+enforced_by: test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::only_the_latest_copy_reaches_the_clipboard, review
 
 ### R-4NRBB: No quarantine flag
 
@@ -435,18 +446,10 @@ test:crates/farhelm-proto/src/open_extensions.rs::distinguishes_unset_empty_and_
 
 ### R-6WGM2: A copy is the same transfer
 
-Beyond R-3RJ9Q (Shift-Cmd-click, or Shift-Ctrl-click off macOS, copies instead of saving or opening). Common ground: a
-copy-contents click is the same transfer across the host boundary, with the bytes delivered to the local clipboard
-instead: it saves no file, opens nothing, and puts on the clipboard only text or, on macOS, an image of a listed raster
-format.
-
-open-question: P0638.4 says a copy "puts on the clipboard only text or, on macOS, an image of a listed raster format",
-and the only list in that unit is the user-chosen list of file types to open (default .png, .jpg, .jpeg, .gif, .webp,
-.bmp, .avif); P0365.20 gives its own fixed list, "a .png, .jpg, .jpeg, .webp, .gif, .bmp, .tif, .tiff or .ico image
-whose contents begin with that format's signature". Today the code copies that fixed list, independent of the user's
-list, and refuses AVIF. Does the user's list govern which images a copy accepts? The other side is R-S05N7. Old
-precedence, not a resolution: P0638.4 is in the old maintainer-confirmed decisions section and P0365.20 is not, which
-favours P0638.4's wording, though that wording does not itself say which list it means.
+Beyond R-3RJ9Q (Shift-Cmd-click, or Shift-Ctrl-click off macOS, copies instead of saving or opening): a copy-contents
+click is the same transfer across the host boundary, with the bytes delivered to the local clipboard instead: it saves
+no file, opens nothing, and puts on the clipboard only text or, on macOS, an image of one of the built-in raster formats
+R-S05N7 lists (not the user's list of types to open).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/terminal/files/tests.rs::a_copy_click_puts_the_contents_on_the_clipboard_without_saving,

@@ -84,14 +84,14 @@ consent for permanent deletion is in the destructive-consent part.
 
 - R-G5X23: While an accepted trash delete runs or a host reports freeing space, only the trash button's can turns upside
   down and bobs (static, still upside down, under Reduce Motion).
-- R-HHXP7: The window rechecks only hosts that last reported active removal, every few seconds, and idle hosts are not
-  polled; whether rechecks continue after a failed read is undecided (open question).
+- R-HHXP7: The window rechecks only hosts that last reported active removal, every few seconds until they report
+  completion, a failed read included, and idle hosts are not polled (known gap).
 - R-P4KQX: A failed trash read keeps the last removal report instead of implying removal finished.
 
 **The archive cue**
 
 - R-Z7E2H: Only the client that issued a session Delete plays the archive cue, only when the host confirms a checkout
-  moved, and never under reduced motion; whether the row's outline flies into the trash is undecided (open question).
+  moved, and never under reduced motion: the row's dashed outline flies into the trash, which then wiggles (known gap).
 
 **Permanent cleanup on the host**
 
@@ -353,17 +353,15 @@ review
 
 ### R-HHXP7: Only removing hosts are rechecked
 
-Common ground: only hosts whose last report says removal is active are rechecked, every few seconds; no poll runs for
-idle hosts; a listing that reports completion ends the rechecks; and a failed read keeps the last removal report
-(R-P4KQX).
+Only hosts whose last report says removal is active are rechecked, every few seconds, until a listing reports
+completion; no poll runs for idle hosts. A failed read keeps the last removal report (R-P4KQX) and does not end the
+rechecks: the window keeps asking every few seconds, so one failed read never leaves the can bobbing after the host has
+finished.
 
-open-question: P0197.2 says the window rechecks those hosts "every few seconds until they report completion". I0423.2
-says "A failed read keeps the last removal report and ends the rechecks until the host's trash epoch moves, it
-reconnects or the dialog opens." Today the code pauses the rechecks after a failed read until one of those events
-(`crates/gui/farhelm-gui/src/trash.rs`, tested in `crates/gui/farhelm-gui/src/trash/tests.rs`). Does a failed read stop
-the automatic rechecks, so a host can stay marked as removing with no further read until one of those events? The other
-side is R-63DS4. Old precedence, not a resolution: under I0001.2 (now R-STXSN) the product spec governs observable
-behavior, which favours P0197.2's side (rechecks every few seconds until the hosts report completion).
+Known gap: the desktop app pauses the rechecks after a failed read until the host's trash epoch moves, the host
+reconnects or the Trash dialog opens (`crates/gui/farhelm-gui/src/trash.rs`).
+
+Why: a brief network blip during one recheck must not leave a finished host shown as freeing space.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/trash/tests.rs::only_a_host_freeing_space_is_rechecked_until_it_reports_completion
@@ -375,14 +373,11 @@ test:crates/gui/farhelm-gui/src/trash/tests.rs::a_failed_recheck_ends_the_rechec
 
 ### R-Z7E2H: The archive cue
 
-Common ground: only the client that issued a session Delete plays an archive cue, and only when the host confirms that a
-checkout moved; the cue ends with the trash wiggling briefly; reduced motion skips the whole cue.
+Only the client that issued a session Delete plays an archive cue, and only when the host confirms that a checkout
+moved. The row's dashed outline flies into the trash, which then wiggles briefly; reduced motion skips the whole cue.
 
-open-question: P0198.1 says "the row's dashed outline flies into the trash, which then wiggles briefly." I0424.15 says
-"the row outline's flight into the can is not built yet, waiting for an overlay above the sidebar that only the layer
-manager may draw." Today the code plays only the wiggle (`crates/gui/farhelm-gui/src/trash/cue.rs`). Is the outline's
-flight part of the cue? The other side is R-MM3BQ. Old precedence, not a resolution: under I0001.2 (now R-STXSN) the
-product spec governs observable behavior, which favours P0198.1's side (the outline flies into the trash).
+Known gap: the desktop app plays only the wiggle (`crates/gui/farhelm-gui/src/trash/cue.rs`); the outline's flight waits
+for an overlay above the sidebar that only the layer manager may draw (R-MM3BQ).
 
 enforced_by: test:crates/gui/farhelm-gui/src/trash/cue/tests.rs::a_confirmed_archive_from_this_window_wiggles_the_can,
 test:crates/gui/farhelm-gui/src/trash/cue/tests.rs::nothing_but_a_confirmed_archive_wiggles,

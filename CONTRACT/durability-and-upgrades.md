@@ -54,8 +54,8 @@ container and sandbox specifics are in the environments parts.
 - R-2DFP2: An interrupted session shows a centered neutral card explaining that a reboot or update ended the agent, with
   no terminal; it offers Restart when resumable and Replace, otherwise only Replace with the reason (legacy exception in
   detail).
-- R-W0R12: Nothing respawns unattended: an agent restarts or is replaced only when the user chooses it; whether Restart
-  also needs a confirmation is undecided (open question).
+- R-W0R12: Nothing respawns unattended: an agent restarts or is replaced only when the user chooses it; Restart asks
+  first only about a working agent, so the interrupted card's Restart runs on one click.
 - R-M2A6W: The system never presumes the original OS process survived a reboot.
 
 **The failure model**
@@ -297,10 +297,10 @@ test:crates/farhelm/tests/e2e/restart_with_resume.rs::an_interrupted_session_res
 
 Opening an interrupted session shows a centered neutral card in the empty terminal area explaining that a host reboot or
 a Farhelm update ended the agent and that it needs an intentional restart. The terminal stays absent until the user
-restarts the session or confirms Replace (whether Restart also needs a confirmation is open in R-W0R12). The card offers
-Restart when the session can resume its conversation (R-3XDE5), and Replace, which starts a fresh session under the same
-settings and keeps its inline destructive confirmation. A session that cannot resume offers only Replace and says why;
-an interrupted legacy session that cannot be restarted offers Replace with in place of Replace (R-C6P0Z).
+restarts the session or confirms Replace (Restart needs no confirmation there, R-W0R12). The card offers Restart when
+the session can resume its conversation (R-3XDE5), and Replace, which starts a fresh session under the same settings and
+keeps its inline destructive confirmation. A session that cannot resume offers only Replace and says why; an interrupted
+legacy session that cannot be restarted offers Replace with in place of Replace (R-C6P0Z).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_pane/card_tests.rs::an_interrupted_session_opens_on_its_card_with_no_terminal,
@@ -308,17 +308,12 @@ review
 
 ### R-W0R12: Nothing respawns unattended
 
-Common ground: nothing respawns unattended. An agent, especially one launched with permissive flags, restarts or is
-replaced only when the user chooses it.
+Nothing respawns unattended. An agent, especially one launched with permissive flags, restarts or is replaced only when
+the user chooses it. The user's click is that choice: Restart asks for confirmation only when the agent's own status
+reads working (R-ZHVGQ), and an interrupted agent is never working, so Restart on the interrupted card starts on one
+click (R-A8JR4). Replace keeps its destructive confirmation.
 
-open-question: P0432.6 says "an agent (especially one launched with permissive flags) only restarts or replaces when the
-user chooses and confirms." I0431.2 says the interrupted card "keeps the terminal absent until the user chooses Restart
-or confirms Replace. Restart starts without confirmation." The ledger notes that P0432.6 may be loose wording. Today the
-interrupted card restarts on one click without a question
-(`the_cards_restart_is_one_click_and_its_wait_and_refusal_show_in_the_card`), and Restart elsewhere asks only about a
-working agent (R-ZHVGQ). Does Restart of an interrupted session need a confirmation? The other side is R-A8JR4. Old
-precedence, not a resolution: under I0001.2 (now R-STXSN) the product spec governs observable behavior, which favours
-P0432.6's side (Restart is confirmed), though the ledger reads P0432.6 as possibly loose wording.
+Why: a question shown on every Restart gets clicked through unread, so Restart asks only where it would cut off work.
 
 enforced_by: review
 

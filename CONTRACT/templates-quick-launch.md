@@ -38,7 +38,7 @@ terminal-core part.
 - R-Y78T9: With only the launcher open, the chord applies the template to its draft and leaves Launch to the user;
   presses apply in order (refusals and busy states in detail).
 - R-ESBSE: Applying by shortcut to the open launcher leaves focus and search text alone while the focused control
-  survives; where focus goes when the edits remove it is undecided (open question).
+  survives; when the edits remove it, focus returns to the launcher's search (known gap).
 
 **What a quick launch does**
 
@@ -112,11 +112,10 @@ terminal-core part.
   fixed banner (text in detail).
 - R-BK6BT: Bindings refresh when the prefix starts and Enter uses the names shown in the pill; Enter with nothing queued
   cancels and opens nothing.
-- R-CST41: A non-modal amber pill shows queued chips and the word, takes no focus or pointer input, and sits at the main
-  area's bottom over the launcher; its place beside an open session and its entrance motion are undecided (open
-  question).
-- R-RJXBB: While a word is typed, up to five matching names show below the pill (exact first) and never decide what
-  Enter launches; where they read the names is undecided (open question).
+- R-CST41: A non-modal amber pill shows queued chips and the word, takes no focus or pointer input, fades in, and sits
+  centered on the main area (a little lower on the Mac while a session is open) or at its bottom over the launcher.
+- R-RJXBB: While a word is typed, up to five matching names from the current template list show below the pill (exact
+  first), follow template changes live, and never decide what Enter launches.
 - R-APRGK: A sequence has no timeout; Escape, a click, a window switch, a dialog or any non-sequence key cancels it
   (lone modifiers do not).
 - R-22S0V: Repeated held keys add nothing to a sequence and never launch again.
@@ -236,15 +235,12 @@ review
 
 ### R-ESBSE: Focus when a shortcut applies a template
 
-Common ground: applying a template by shortcut to an open launcher leaves focus and the search text alone while the
-focused control survives the edits.
+Applying a template by shortcut to an open launcher leaves focus and the search text alone while the focused control
+survives the edits. When the edits remove the focused control (a launcher question the template clears, say), focus
+returns to the launcher's search, so typing continues there; it never leaves the launcher.
 
-open-question: P0130.4 says applying by shortcut "leaves focus and search text alone, unless its edits remove the
-focused control, when focus returns to the launcher's search"; I0860.5 says "a control the edits remove hands focus on
-through the focus coordinator, not yet to the search". Today the code leaves a removed control's focus to the focus
-coordinator's recovery, which does not return it to the launcher's search. Where does focus go? The other side is
-R-VYHXV. Old precedence, not a resolution: under I0001.2 (now R-STXSN) the product spec governs observable behavior,
-which favours P0130.4's side (focus returns to the launcher's search).
+Known gap: the launcher leaves a removed control's focus to the general recovery inside a dialog (R-KR9GC), which moves
+it to the closest remaining launcher control rather than the search.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/templates/dispatch_tests.rs::a_shortcut_clearing_the_yolo_question_keeps_focus_and_selection,
@@ -512,24 +508,13 @@ test:crates/gui/farhelm-gui/src/templates/sequence_tests.rs::enter_queues_the_wo
 
 ### R-CST41: The sequence pill
 
-Common ground: a non-modal amber status pill shows queued entries as chips and the word in progress, centered over the
-main area when no session is open. Its hint names typing, Tab, Enter and Escape. Neither the pill nor the candidate list
-takes focus or pointer input. Under the launcher the prefix arms the launcher's form of the sequence, whose pill says
-"apply" and stays at the bottom of the main area so it does not cover the launcher. The pill is larger, with a soft
-amber halo, never loops, and has no entrance motion under reduced motion.
-
-open-question: two points are undecided. Where the pill sits while a session is open: P0132.12 says it "is centered over
-the terminal area, or the main area with no session open"; I0861.7 (R-SG8P5) says it is "anchored to the main pane in
-every connected state ... 9 pixels lower in the Mac window while a session is open", which may be compatible (the offset
-approximating the terminal area). What its entrance is: P0132.12 says "a short fade/scale entrance that is disabled for
-reduced motion"; I0172.2 (R-20AN9) says "Only the fade is drawn (a deviation from the old entrance, to surface to the
-maintainer)"; I0861.9 (R-NHPWW) says "The old 200 ms entrance is not drawn". Today the code anchors the pill to the main
-pane, 9 pixels lower in the Mac window while a session is open, and fades it in once per armed sequence at full size,
-with no scale and no motion under reduced motion. Does the pill center over the terminal area while a session is open,
-and should its entrance fade and scale, fade only, or have no entrance animation? The other sides are R-SG8P5, R-20AN9
-and R-NHPWW. Old precedence, not a resolution: under I0001.2 (now R-STXSN) the product spec governs observable behavior,
-which favours P0132.12's side (centered over the terminal area while a session is open, with a short fade and scale
-entrance).
+A non-modal amber status pill shows queued entries as chips and the word in progress. It is centered over the main area;
+while a session is open it sits 9 pixels lower in the Mac window, which in the usual layout puts it at the terminal's
+center (lines above the terminal, such as a long notice or the stale band, leave it a little above the terminal's
+center). Its hint names typing, Tab, Enter and Escape. Neither the pill nor the candidate list takes focus or pointer
+input. Under the launcher the prefix arms the launcher's form of the sequence, whose pill says "apply" and stays at the
+bottom of the main area so it does not cover the launcher. The pill is larger, with a soft amber halo, and never loops.
+It fades in over 200 ms at full size, without scaling, and has no entrance motion under reduced motion.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::the_prefix_with_no_session_open_centers_the_pill_on_the_main_area,
@@ -539,16 +524,11 @@ test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::the_pill_fades_in_once
 
 ### R-RJXBB: The pill's candidates
 
-Common ground: while a word is in progress, a list below the pill shows at most five matching template names, exact
-matches before prefixes and catalog order within each tier; non-matches are absent. Candidates and Tab are advisory:
-they never gate Enter or decide what Enter launches.
-
-open-question: P0132.13 says "Candidates and Tab use an independent catalog read when the prefix starts, which never
-gates Enter or decides what Enter launches"; I0861.8 (R-NX9XK) says "Its candidates read the store's template names on
-every draw; Tab and the candidates have none while the templates collection is unavailable". Today the code reads the
-store's names on every draw. Which source holds? The other side is R-NX9XK. Old precedence, not a resolution: under
-I0001.2 (now R-STXSN) the product spec governs observable behavior, which favours P0132.13's side (an independent
-catalog read when the prefix starts).
+While a word is in progress, a list below the pill shows at most five matching template names, exact matches before
+prefixes and catalog order within each tier; non-matches are absent. The names come from the app's current template list
+each time the pill draws, so a template added or renamed while the pill is up shows at once; while the helm reports the
+templates unavailable there are no candidates and Tab does nothing. Candidates and Tab are advisory: they never gate
+Enter or decide what Enter launches.
 
 enforced_by: test:crates/gui/farhelm-gui/src/templates/armed_tests.rs::the_pill_shows_chips_the_word_and_its_candidates,
 test:crates/gui/farhelm-gui/src/templates/sequence_tests.rs::matching_names_are_ordered_by_tier_then_catalog, review

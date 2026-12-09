@@ -67,8 +67,8 @@ The merged list and the viewer marks are the session list module's.
   drop the read; the host's own operation may run on.
 - R-KG1D7: Trash routes are bounded the same way: a listing drops its read; a delete replies the host timed out while
   cleanup runs on (late answers in detail).
-- R-Z7VB7: The helm bounds its wait for a trash delete like other host commands, and supervisors of its protocol answer
-  once folders are moved aside; which deadline "sixty seconds" names is undecided (open question).
+- R-Z7VB7: The helm bounds its wait for a trash delete at the same 20 seconds as other host commands, and supervisors of
+  its protocol answer once folders are moved aside.
 
 **Routing**
 
@@ -137,9 +137,9 @@ The merged list and the viewer marks are the session list module's.
 
 **The terminal relay**
 
-- R-4DZA6: The helm relays one grid message per data frame without reading it, admitting outbound frames to 1 MiB, 4,096
-  frames and 16 MiB per attachment; client messages over 64 KiB end the attachment; whether it may read a forwarded
-  input frame's tag and mouse fields (R-QFDQ8) is undecided (open question).
+- R-4DZA6: The helm relays one grid message per data frame unchanged, reading of an input message only its kind and
+  mouse fields (R-QFDQ8), admitting outbound frames to 1 MiB, 4,096 frames and 16 MiB per attachment; client messages
+  over 64 KiB end the attachment.
 - R-9Z1BY: The helm, not the client, pauses the supervisor: `PauseOutput` at 2 MiB or 512 queued messages,
   `ResumeOutput` at 1.5 MiB and 384; client pause and resume are ignored.
 - R-G31KT: A paused grid stream is sent nothing, history included, until resumed, then what it owes; pausing costs
@@ -218,13 +218,9 @@ review
 
 ### R-Z7VB7: The trash delete's wait
 
-Common ground: the helm bounds its wait for a trash delete's answer as it does for other host commands (R-JEEEJ); it
-only talks to supervisors of its own protocol, and those answer once the folders are moved aside.
-
-open-question: I0424.5 adds "the ordinary mutation deadline is sixty seconds". The helm's host wait is 20 seconds
-(R-JEEEJ, `HOST_REPLY_BOUND`), and no sixty-second mutation deadline was found in the helm or the GUI; the sentence may
-name the GUI's own watchdog, which R-JEEEJ only says waits longer than 20 seconds. Which deadline is sixty seconds, and
-is it a promise?
+The helm bounds its wait for a trash delete's answer as it does for other host commands: at most 20 seconds (R-JEEEJ,
+`HOST_REPLY_BOUND`). It only talks to supervisors of its own protocol, and those answer once the folders are moved
+aside.
 
 enforced_by:
 test:crates/farhelm-helm/src/sessions_tests.rs::a_trash_delete_on_a_slow_host_answers_at_the_bound_and_its_late_result_shows,
@@ -469,15 +465,12 @@ An attachment carries one message per data frame in each direction. One row of t
 hundreds of KiB, hence the 1 MiB frame bound. The helm forwards each client message as one data frame and ends the
 attachment on a message over the 64 KiB input bound rather than forward it.
 
-open-question: I0301.1 says the helm relays an attachment's messages "without reading them". I0563.7 makes each input
-frame the terminal WebSocket forwards that the user's hand produced clear the session's blocked mark, and says "the
-terminal path reads only a frame's tag and mouse fields"; I0563.11 (R-1CJ8X) sends each such counted frame to the ntfy
-sender's attention hook, which withdraws the session's held waiting and blocked alerts during their grace period. Today
-the relay reads an input frame's tag and mouse fields for this (`crates/farhelm-helm/src/terminal.rs`) and forwards the
-frame unchanged. May the relay read those fields of an input frame it forwards? Neither passage has the relay change or
-withhold the bytes it forwards, and the outbound direction is not in question. This rule's test
-`a_grid_stream_is_relayed_unread_in_both_directions` checks that the bytes are forwarded whole and unchanged, not that
-input goes unread. The other side is R-QFDQ8.
+The relay forwards every message whole and unchanged in both directions, and never withholds one. It reads nothing of
+the outbound messages. Of each input message it reads only the message's kind and, for mouse input, its mouse fields, to
+tell whether the user's hand produced it (R-QFDQ8); it never reads what the user typed or pasted.
+
+Why: input the user produced clears the session's blocked mark and withdraws its held alerts (R-1CJ8X), and the relay is
+where the helm sees that input.
 
 enforced_by: test:crates/farhelm-helm/src/terminal.rs::a_grid_stream_is_relayed_unread_in_both_directions,
 test:crates/farhelm-helm/src/terminal.rs::an_oversized_grid_input_message_ends_the_attachment,

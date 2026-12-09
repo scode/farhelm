@@ -3,6 +3,13 @@
 Protocol changes, migrations and vendor observations behind the rules of the supervisor's lifecycle verbs and report
 admission. Read before changing or removing a cited rule; nothing here is a current rule.
 
+## Decisions
+
+- 2026-12-08 (R-XV9Y4): the maintainer decided that after a fresh Claude start whose new run never reports, offering no
+  Restart is preferred but not mandated, and keeping the old capture (each Restart starts fresh again) is permitted,
+  settling the open question between I0446.6 (keep the old capture) and P0433.10 and P0213.2 (no report, no Restart);
+  the supervisor keeps the old capture, which stays allowed; source: maintainer decision 2026-12-08
+
 ## Restart only resumes
 
 - undated (R-F9K19, R-28TJF, R-8J5JV, R-AB6EZ, R-JB9SF): protocol 37 removed the `mode` field from `RestartSession` and

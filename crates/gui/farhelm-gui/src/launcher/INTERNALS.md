@@ -20,10 +20,9 @@ in the templates INTERNALS.
 - R-MN60Z: Settings and the launcher's first-pick question write the setting through the same route, and the launcher
   sends a launch that accepted setup only after a successful write.
 - R-SK9D8: A launch answer can act only once its source warning has been shown; the YOLO answer carries that permission
-  through a setting write or a preview wait, the hook-setup answer through its setting write; which answer a
-  still-loading checkout preview refuses is undecided (open question).
-- R-NGHY8: A launch answer that continues while the checkout preview is still loading is refused until a fresh press
-  after the preview is ready; which answer this covers is undecided (open question).
+  through a setting write or a preview wait, the hook-setup answer through its setting write.
+- R-NGHY8: A hook-setup answer that continues while the checkout preview is still loading is refused until a fresh press
+  after the preview is ready; the YOLO answer waits for the preview instead.
 
 **Permission escalation notice**
 
@@ -194,35 +193,19 @@ enforced_by: test:view_tests.rs::hook_setup_success_continues_the_launch_once, r
 
 ### R-SK9D8: Answers act after their source warning
 
-Common ground: each launch answer can act once its source warning has been shown; the YOLO answer carries that
-permission through a setting write or a wait for the checkout preview, and the hook-setup answer through its setting
-write.
-
-open-question: I0131.2 adds "If the checkout preview is still loading when it continues, the launcher refuses the
-attempt and requires a fresh press after the preview is ready", directly after the sentence about the hook-setup answer,
-while this rule's I0131.1 gives only the YOLO answer a preview wait, which suggests "it" may be the YOLO answer. Today
-the code applies the refusal to the hook-setup answer: one that continues while a connected checkout's preview is still
-loading does not launch (`continue_launch` in `crates/gui/farhelm-gui/src/launcher/view/hook_question.rs`), while the
-YOLO answer waits for a loading preview and then submits (`Launcher::submit_or_wait_for_preview` in
-`crates/gui/farhelm-gui/src/launcher/view/checkout.rs`). Which answer the refusal applies to is not settled here; the
-other side is R-NGHY8.
+Each launch answer can act once its source warning has been shown. The YOLO answer carries that permission through a
+setting write or a wait for the checkout preview: it waits for a loading preview and then submits
+(`Launcher::submit_or_wait_for_preview` in `crates/gui/farhelm-gui/src/launcher/view/checkout.rs`). The hook-setup
+answer carries it through its setting write, and a loading preview refuses it (R-NGHY8).
 
 enforced_by: test:replace_with_tests.rs::a_hook_setup_answer_keeps_the_replace_warning_it_showed, review
 
 ### R-NGHY8: A loading preview refuses a continuation
 
-Common ground: a launch answer that continues while the checkout preview is still loading is refused, and the user must
-press again after the preview is ready.
-
-open-question: I0131.2 says "If the checkout preview is still loading when it continues, the launcher refuses the
-attempt and requires a fresh press after the preview is ready", directly after the hook-setup answer's sentence; the
-ledger read "it" as the hook-setup answer. I0131.1 (R-SK9D8) says the YOLO answer instead carries its permission through
-a wait for the checkout preview, so "it" may be the YOLO answer, which would then both wait for and be refused by a
-loading preview. Today the code applies the refusal to the hook-setup answer: one that continues while a connected
-checkout's preview is still loading does not launch (`continue_launch` in
-`crates/gui/farhelm-gui/src/launcher/view/hook_question.rs`), and the YOLO answer waits for the preview instead
-(`Launcher::submit_or_wait_for_preview` in `crates/gui/farhelm-gui/src/launcher/view/checkout.rs`). Which answer is
-meant is not settled here; the other side is R-SK9D8.
+A hook-setup answer that continues while a connected checkout's preview is still loading is refused, and the user must
+press Launch again after the preview is ready (`continue_launch` in
+`crates/gui/farhelm-gui/src/launcher/view/hook_question.rs`). The YOLO answer is not refused this way; it waits for the
+preview (R-SK9D8).
 
 enforced_by: review
 

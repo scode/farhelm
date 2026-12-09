@@ -10,6 +10,9 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-11-16 (R-FAKFJ): the migration's orchestrator decided that re-reading the time zone starts no timer and adds no
   wakeup to an idle app (dated in `crates/gui/farhelm-gui/src/local_time.rs`'s module docs; the old spec gave no date);
   source: I0177.2.
+- 2026-12-08 (R-20AN9, R-WFSDX): decided that the sequence pill fades in over 200 ms at full size without scaling,
+  settling the open question between P0132.12 (fade and scale) and I0172.2 (fade only; I0861.9 said no entrance);
+  source: resolved on the maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment
 
 ## How the port compared with the old app
 

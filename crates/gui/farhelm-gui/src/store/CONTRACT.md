@@ -102,8 +102,8 @@ code is `crates/gui/farhelm-gui/src/session.rs`, `crates/gui/farhelm-gui/src/sto
 - R-PQZHY: The store is fed only by the UI channel.
 - R-H800G: The store holds what the helm pushed; views read it when they draw and never keep their own copy of shared
   state (exceptions in detail).
-- R-51HMW: Besides the sidebar width while the user moves it, no view keeps a copy of a value ahead of the store;
-  whether the terminal text size is a second such value is undecided (open question).
+- R-51HMW: Besides the sidebar width while the user moves it and the terminal text size after a step, no view keeps a
+  copy of a value ahead of the store.
 - R-NY4Y2: Shared GUI state changes only through store methods that notify.
 - R-KDK16: A view is cached only through the cache wrapper, which computes its inputs from the store and redraws only
   when they differ.
@@ -121,7 +121,7 @@ code is `crates/gui/farhelm-gui/src/session.rs`, `crates/gui/farhelm-gui/src/sto
   keep their completion handling until they settle or the UI resets.
 - R-1ZM6T: Dropping a waiter never cancels work the helm accepted.
 - R-51X61: A completion that would focus, open or select something first asks the focus coordinator whether the user has
-  moved on; whether a completion that closes something must ask too is undecided (open question).
+  moved on; one that closes its own subject (a successful save closing its dialog) does not ask.
 - R-RY5HT: Work is filed under a typed key naming what it acts on; a key admits one request at a time, and keys of
   different kinds never collide.
 - R-SFGWP: The feature that sends a command builds it with its route's API semantics; the store knows no routes.
@@ -252,22 +252,16 @@ test:crates/gui/farhelm-gui/src/store_tests.rs::a_snapshot_fills_the_store_and_a
 ### R-H800G: No private copies of shared state
 
 The exceptions: a session terminal's grid (R-WZMRH), and the values a view shows ahead of the store until its write's
-reply: the sidebar width (R-Z9VG6) and the terminal text size (R-KG94Z; see R-51HMW's open question).
+reply: the sidebar width (R-Z9VG6) and the terminal text size (R-KG94Z).
 
 enforced_by: review
 
 ### R-51HMW: Values held ahead of the store
 
-Common ground: the sidebar width is shown ahead of the store while the user moves it and until its write's reply
-(R-Z9VG6), and no other view keeps such a copy except as below. As written in I0085, the terminal text size is a second
-value held the same way (R-KG94Z), the two holds are separate code on purpose, and one shared mechanism waits until a
-third such value needs it.
-
-open-question: I0054.2 says the GUI "needs no optimistic updates (the sidebar's width while the user moves it is the one
-exception)" (R-898GY). I0085.3 and I0085.4 say "The terminal text size is the second such value, held the same way" and
-that "the two holds are separate code on purpose for now". The code holds both (`crates/gui/farhelm-gui/src/sidebar.rs`
-and `crates/gui/farhelm-gui/src/terminal/text_size.rs`). Whether a second hold is permitted is not settled here; the
-other side is R-898GY, and R-KG94Z carries the same question.
+The sidebar width is shown ahead of the store while the user moves it and until its write's reply (R-Z9VG6), and the
+terminal text size is held the same way from a step until the helm replies to the latest write (R-KG94Z). No other view
+keeps such a copy. The two holds are separate code on purpose, and one shared mechanism waits until a third such value
+needs it.
 
 enforced_by: review
 
@@ -350,15 +344,10 @@ test:crates/gui/farhelm-gui/src/operations_tests.rs::a_reset_drops_pending_compl
 
 ### R-51X61: Completions ask whether the user moved on
 
-Common ground: beyond R-V4P1S (once the user moved on, a later result moves no focus, opens no dialog and switches no
-session), a completion that would focus, open or select something asks the focus coordinator whether the user has moved
-on since the work started.
-
-open-question: I0141.4 says "A completion that would focus, open, select or close something asks the focus coordinator
-whether the user has moved on", including "close". The code's docs (`crates/gui/farhelm-gui/src/operations.rs`, "A
-completion asks the focus coordinator") say "Closing its own subject is not on that list: a successful Rename closes its
-editor either way", and the code behaves that way. There is no other rule on the code's side; which is intended is not
-settled here.
+Beyond R-V4P1S (once the user moved on, a later result moves no focus, opens no dialog and switches no session), a
+completion that would focus, open or select something asks the focus coordinator whether the user has moved on since the
+work started. Closing its own subject is not on that list: a successful save closes its dialog even if the user clicked
+or typed elsewhere meanwhile, as a successful Rename closes its editor.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/operations_tests.rs::a_completion_says_whether_the_user_moved_on_since_the_work_started,

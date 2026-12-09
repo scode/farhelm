@@ -9,6 +9,21 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - 2026-11-16 (R-HJR7J, R-53Q3V): the maintainer directed that a refusal not take focus back from a user who moved on,
   with presses on the question itself not counting; the product rule on moving on does not record the departure (open
   question on both rules); source: I0138.4, I0138.6.
+- 2026-12-08 (R-HJR7J, R-53Q3V): the maintainer decided that any key press or click inside Farhelm since the answer was
+  pressed counts as moving on before a refusal, including presses on the question's backdrop or empty space, an Escape
+  or Close the busy question held, and macOS clicks that focus nothing, so the refusal then does not move focus to
+  Cancel; this settles the open question between P0379.1 and I0138.4, I0138.5, and replaces the 2026-11-16 direction;
+  the code still moves focus to Cancel while focus stayed on the answer pressed; source: maintainer decision 2026-12-08
+- 2026-12-08 (R-GQ2XD): the maintainer decided that an anchored question closes when its anchor goes, even while its
+  subject remains (a tab close question under the all-tabs button closes when that button hides), settling the open
+  question between P0394.1 and I0138.11; source: maintainer decision 2026-12-08
+- 2026-12-08 (R-PT006): decided that a connection reset closes a centered question, mid-attempt too and while its
+  subject and opener remain, settling the open question between P0394.1 and I0138.12; source: resolved on the
+  maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment
+- 2026-12-08 (R-TS3VJ, R-2TZ5M): decided that the tab close chord ignores a press aimed at a tab drawn but not yet
+  shown, or gone, even while its close button is enabled, settling the open question between P0239.4 and I0129.2,
+  I0129.3; the code still acts on the current tab (queue item trailing-close-tab-shortcut-acts-on-unshown-tab.md);
+  source: resolved on the maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment
 
 ## Earlier behavior
 

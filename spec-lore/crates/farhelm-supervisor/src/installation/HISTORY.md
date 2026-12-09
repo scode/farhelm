@@ -18,3 +18,10 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   launch's `.held` / `.launched` marks as a start-up cleanup; source: I0747.6.
 - 2026-10-31 (R-5CNBG, R-7NVTN): the maintainer chose `desktop-supervisor.json` as an ownership marker between
   processes, with the Mac supervisor outliving the app; source: I0745.5.
+- 2026-12-08 (R-3WG6J): decided on the maintainer's behalf that a marked lock folder left by an interrupted run is
+  removed under the kernel lock and the run goes on, as the 2026-10-11 approval of the start-up sweep covers, settling
+  the open question between I0735.5 (a marked leftover is removed) and I0717.6 (a lock folder left by an interrupted run
+  refuses); source: resolved on the maintainer's behalf 2026-12-08, at their request, as a question needing no product
+  judgment
+- 2026-12-08 (R-B7QRR): the maintainer accepted that another local account can take the installation lock on
+  `~/Applications`, as the root module's R-1FC7C records, with no code change; source: maintainer decision 2026-12-08

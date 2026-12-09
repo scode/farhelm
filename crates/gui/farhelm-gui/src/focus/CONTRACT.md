@@ -64,8 +64,8 @@ run the one keystroke interceptor.
   (exception in detail).
 - R-MGT79: Area code never defers a focus move with `window.defer`; it calls `focus::focus_in_layer` from the action,
   which waits for the frame.
-- R-60DWB: A dialog or menu opened from a button does not focus that button first; whether closing returns focus to that
-  button or to where focus was before it opened, when they differ, is undecided (open question).
+- R-60DWB: A dialog or menu opened from a button does not focus that button first; closing returns focus to where it was
+  before the layer opened, the button only if it held focus then (known gap).
 - R-BW0PR: `focus::move_within_control` scrolls nothing.
 - R-4XB1H: A keyboard or app focus move scrolls opted-in containers around the control by the least distance.
 - R-7XZJY: Virtualized lists keep their own reveal.
@@ -73,8 +73,8 @@ run the one keystroke interceptor.
 - R-WXCAY: Tabbing to a control below the fold can leave its help hidden (accepted gap).
 - R-8GH0R: After every in-process test step exactly one drawn element holds focus; while a modal is open it is in the
   topmost modal, a layer opened above it, or an agent approval card.
-- R-C6Q1P: With nothing else focused, focus rests on the home the product names or on the unavailable card, and on the
-  window root only when none is on screen; which control is home with an empty fleet is undecided (open question).
+- R-C6Q1P: With nothing else focused, focus rests on the home the product names (Welcome's Start a session over an empty
+  fleet) or on the unavailable card, and on the window root only when none is on screen.
 - R-QA2VK: The focus ring and focus help show only while the latest press in the window was a key.
 - R-HS3P1: A menu item the pointer highlights after keyboard use keeps the ring but shows pointer help.
 
@@ -191,20 +191,14 @@ enforced_by: review
 
 ### R-60DWB: Where focus returns to an opening button
 
-Common ground: opening a dialog or menu from a button (a session row's menu toggle) does not first focus that button;
-closing returns focus to the button if it already held focus when the layer opened.
+Opening a dialog or menu from a button (a session row's menu toggle) does not first focus that button. Closing returns
+focus to where it was before the layer opened (R-DK175): to the button if it held focus then, and otherwise to whatever
+held it, as on macOS, where a click leaves a button unfocused.
+
+Known gap: the opener names the button through `focus::ReturnTo::Control`, and closing focuses the named button even
+when it never held focus (`a_dialog_returns_focus_to_the_control_its_opener_names`; R-R42A3).
 
 Why: a focus move made first costs a whole-window refresh and is refused from inside another dialog.
-
-open-question: I0094.10 says such a layer "names that button as where closing returns focus (`focus::ReturnTo::Control`)
-rather than focusing it before opening: on macOS a click leaves a button unfocused, so what held focus before the click
-would get it back". P0392.1 (R-DK175) says closing "returns focus to where it was before it opened, on every platform,
-including those where clicking the button that opened it did not move focus to the button". Today the opener names the
-button through `focus::ReturnTo::Control`, and the named button gets focus even when it never held it
-(`a_dialog_returns_focus_to_the_control_its_opener_names`). The other side is R-DK175. Old precedence, not a resolution:
-P0376.1 (now R-ZQNZD) makes the focus rulebook the maintainer confirmed the intended behavior where the UI differs, and
-under I0001.2 (now R-STXSN) the product spec governs observable behavior; both favour P0392.1's side (focus returns to
-where it was before the opening).
 
 enforced_by: test:crates/gui/farhelm-gui/src/focus_tests.rs::a_menu_returns_focus_to_the_toggle_its_opener_names,
 test:crates/gui/farhelm-gui/src/focus_tests.rs::a_dialog_returns_focus_to_the_control_its_opener_names
@@ -268,19 +262,11 @@ test:crates/gui/farhelm-gui/src/focus_tests.rs::the_invariant_catches_focus_on_a
 ### R-C6Q1P: Where focus rests
 
 Beyond R-S0XCJ (focus goes home when nothing holds it): when nothing else holds focus it rests on the home the product's
-keyboard focus rules name (the selected session's terminal, a stopped session's card), or on the unavailable card while
-it shows in the open session's terminal area, and on the window's root view only when none of those is on screen. Which
-control is home with an empty fleet is the open question.
+keyboard focus rules name (the selected session's terminal, a stopped session's card, and Welcome's Start a session with
+no terminal on screen and an empty fleet, R-R9CNH), or on the unavailable card while it shows in the open session's
+terminal area, and on the window's root view only when none of those is on screen.
 
 Why: so a key press always reaches Farhelm's own key bindings rather than GPUI Kit's.
-
-open-question: with an empty fleet, I0095.3 has focus rest on "New" ("the selected session's terminal, New, a stopped
-session's card"), while P0385.1 (R-R9CNH) says "With no terminal on screen and an empty fleet, focus rests on **Start a
-session** in the main pane". Today the session pane makes Welcome's Start a session home over a proven empty fleet
-(`crates/gui/farhelm-gui/src/session_pane.rs`), while `focus.rs`'s module docs still say "New when there are no
-sessions". Which control is home with an empty fleet? The other side is R-R9CNH. Old precedence, not a resolution:
-P0376.1 (now R-ZQNZD) makes the focus rulebook the maintainer confirmed the intended behavior where the UI differs, and
-under I0001.2 (now R-STXSN) the product spec governs observable behavior; both favour P0385.1's side (Start a session).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/focus_tests.rs::focus_goes_home_when_nothing_holds_it_and_never_takes_it_from_a_control

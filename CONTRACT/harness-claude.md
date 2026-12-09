@@ -16,13 +16,11 @@ sessions-restart part (R-KFY26, R-8DKG3). Muse shares Claude's positional attrib
 
 - R-7GQP7: Claude Code authenticates directly with a consumer subscription, unmodified.
 - R-BEPWX: On each host made from a recipe, Farhelm adds Claude Code's missing first-run setting to the default
-  ~/.claude.json once, in all three credential modes; existing choices win; whether R-AHMF8's list of allowed agent
-  configuration changes permits this edit is undecided (open question).
+  ~/.claude.json once, in all three credential modes; existing choices win; R-AHMF8 allows this edit.
 - R-DJAXT: For disposable session hosts, setup also seeds the missing home-directory workspace trust entry for Claude;
-  whether R-AHMF8's list of allowed agent configuration changes permits this edit is undecided (open question).
+  R-AHMF8 allows this edit.
 - R-3TB7V: On upgrade, Farhelm removes the three legacy keys from ~/.claude/settings.json once, and only when a previous
-  Farhelm delivery stamped that file; whether R-AHMF8's list of allowed agent configuration changes permits this cleanup
-  is undecided (open question).
+  Farhelm delivery stamped that file; R-AHMF8 allows this cleanup.
 - R-C9DAM: Claude Code on Linux was observed to read BROWSER as an executable name, so Farhelm's BROWSER template does
   not forward its opener; its agents can call `farhelm agent open-url` directly (known gap).
 
@@ -88,14 +86,6 @@ that selects a different Claude config file can provide its own first-run choice
 
 Why: this lets Claude skip its introductory setup when it has credentials.
 
-open-question: P0433.12 (R-AHMF8) says "Farhelm may change an agent's configuration only for the opt-in Claude trust
-edit and the opt-in Grok and Antigravity hook files". P0059.6 has Farhelm add "Claude Code's missing first-run setting
-to its default `~/.claude.json` once on each host made from a recipe, in all three credential modes", which is not
-opt-in and not on that list; today's code makes the edit. Does P0433.12's "only" cover this edit too, or only the
-capture and launch paths its paragraph describes? The other side is R-AHMF8, and R-DJAXT, R-3TB7V and R-XM628 carry the
-same question. Under I0001.2 (now R-STXSN) the product spec governs observable behavior, but both passages are product
-spec, so the old precedence picks neither.
-
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::claude_onboarding_retries_without_interrupting_credentials,
 review
@@ -106,25 +96,12 @@ Existing choices take precedence, as for the first-run setting: setup only adds 
 
 Why: so Claude can inherit that trust in checkouts below home.
 
-open-question: P0433.12 (R-AHMF8) says "Farhelm may change an agent's configuration only for the opt-in Claude trust
-edit and the opt-in Grok and Antigravity hook files". P0059.7 has setup seed "the missing home workspace trust entry" on
-disposable session hosts, which is not the opt-in Claude trust edit and not on that list; today's code makes the edit.
-Does P0433.12's "only" cover this edit too, or only the capture and launch paths its paragraph describes? The other side
-is R-AHMF8, and R-BEPWX, R-3TB7V and R-XM628 carry the same question. Under I0001.2 (now R-STXSN) the product spec
-governs observable behavior, but both passages are product spec, so the old precedence picks neither.
-
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/credential_delivery_tests.rs::disposable_claude_onboarding_adds_only_the_home_trust_key
 
 ### R-3TB7V: One cleanup of Claude's legacy keys
 
-open-question: P0433.12 (R-AHMF8) says "Farhelm may change an agent's configuration only for the opt-in Claude trust
-edit and the opt-in Grok and Antigravity hook files". P0059.5 has the upgrade make "a one-time cleanup of the three
-legacy keys in `~/.claude/settings.json`" when a previous Farhelm delivery stamped that file, which is not opt-in and
-not on that list; today's code makes the cleanup. Does P0433.12's "only" cover this edit too, or only the capture and
-launch paths its paragraph describes? The other side is R-AHMF8 (see also R-9MA1H), and R-BEPWX, R-DJAXT and R-XM628
-carry the same question. Under I0001.2 (now R-STXSN) the product spec governs observable behavior, but both passages are
-product spec, so the old precedence picks neither.
+An automatic edit R-AHMF8 allows: it removes only what an earlier Farhelm delivery left.
 
 enforced_by:
 test:crates/farhelm-helm/src/provisioning/agent_endpoints.rs::claude_cleanup_preserves_unrelated_and_absent_settings,
