@@ -1,0 +1,737 @@
++++
+kind = "area"
+scope = "Agent-launch choices: permission vocabulary (Guarded/Custom/YOLO...), Guarded defaults, wrapper prefix, model catalog and family words, danger banner, permission and prefix memory, YOLO classification and host confirmation, workspace-trust policy and hints"
++++
+
+# Agent launch options
+
+The choices an agent launch carries besides its folder and host: model, effort, permission mode and wrapper prefix; what
+each permission word means and which launches count as YOLO; the host's YOLO confirmation; what Farhelm remembers
+between launches; and workspace trust with its hints. The launcher's layout and keys are in the launcher-composer and
+launcher-flow parts, the `farhelm` command line's launch flags in agent-cli-launch, the agent YOLO rule and approval
+cards in agent-cli-approvals, and each harness's own models, efforts and permission flags in its harness part.
+
+## Summary
+
+**What an agent launch carries**
+
+- R-GGZXH: Agent launches for the ten built-in agent types (list in detail) carry the agent type plus supported model,
+  effort and permission choices and an optional wrapper prefix.
+- R-65SFS: Model is optional for every harness and omitted models/efforts leave their flags out; OpenCode, Cursor and
+  Grok offer no effort choice, and Grok accepts no model choice.
+- R-EGCND: A requested effort may be clamped or rejected by the provider's capabilities (known gap; stated for Goose, Pi
+  and OMP, scope in detail).
+- R-KRCHY: An invalid harness/model/effort/permission combination cannot launch.
+
+**The wrapper prefix**
+
+- R-ERPMS: The wrapper prefix is a shell-style word list placed before both start and resume commands (also before
+  Goose's `env` words), each word kept exactly as typed.
+- R-A2100: At execution the prefix words are joined with spaces, followed by Farhelm's launch arguments as single-quoted
+  words, and run by non-login, non-interactive `bash -c`.
+- R-2EJVX: The wrapper editor refuses empty prefixes, NUL and Farhelm placeholder words; placeholders are never
+  substituted in a wrapper.
+- R-EK891: Templates, remembered prefixes, approvals and fingerprints keep the raw wrapper words; editors show them
+  joined with spaces.
+- R-85Y2P: Farhelm does not inspect what a wrapper does; the user asserts it runs the selected program with Farhelm's
+  arguments and environment passed through (accepted).
+- R-7KVGS: A wrapper prefix is not tied to an agent type; whoever composes the launch chooses both and is responsible
+  for matching them.
+- R-6H6E6: A named template's prefix stays user-configured if a later CLI flag changes the agent type; that needs no
+  separate wrapper approval.
+
+**Permission words and their meaning**
+
+- R-BCYZQ: The visible permission vocabulary is Guarded, Custom, Approve, Smart approve, Chat and YOLO.
+- R-QJB3P: Guarded means approvals pass a safety mechanism that can still refuse or escalate (classifier, AI reviewer,
+  sandbox or asking); YOLO means no such check.
+- R-53A55: Guarded is the default permission for every agent type that supports it when none is chosen; this does not
+  change when defaults apply or override a remembered choice.
+- R-ANTM3: Guarded compiles to a per-harness flag set (list in detail), and every supported resume keeps it.
+- R-BFYED: Cursor, Pi, OpenCode and Goose default to YOLO.
+- R-QTED7: Custom (for Claude, Antigravity, Codex, Grok, Muse, Cursor, OMP) takes user permission flags, split into
+  literal previewed words with no expansion; empty lists and incomplete quotes are refused.
+- R-RRFDG: Farhelm neither checks Custom flags' effect nor infers a safety mode; every Custom session counts as YOLO,
+  and the user keeps the flags limited to permissions.
+- R-P2C21: Custom words persist in templates and recent setups, are editable in Clone/Replace with/Restart with, reused
+  by plain Restart/Replace, and cleared on agent-type change (details in detail).
+
+**Models**
+
+- R-N4N6K: The helm owns the released model catalog and validates every agent-launch choice; the GUI never turns a model
+  identifier into an argv fragment.
+- R-79PS0: The catalog keeps older and current IDs with one latest model per family and agent type; a replaced model
+  keeps its ID and efforts, and a model leaves the catalog only by deliberate removal once it is clearly obsolete.
+- R-58YZZ: Typing a model never changes a selected harness: the typed id is read as that harness spells it (for
+  OpenCode, a bare Zen name means `opencode/<model>`).
+- R-98DHP: Picking another harness's model from the full list switches harness; with no harness chosen, a typed known
+  model fills in its owner; custom or shared IDs need an explicit harness.
+- R-PZTP9: Typing a family's versionless name exactly (ASCII case-insensitive) in the model field highlights its latest
+  model for the harness; Enter picks the full ID (owner rules in detail).
+- R-0WA5C: A family word or current model ID offered only by other agents gets a fixed refusal, naming the agent only
+  when a single agent offers it (wording in detail).
+- R-XB084: An older model ID can still be used as a custom model on an explicitly chosen harness that has no entry for
+  it.
+- R-SBTHP: The launcher and template editor list current models first and earlier family members under Older models;
+  launcher search uses the same heading and still offers past-launch matches.
+
+**Switching agents and the danger banner**
+
+- R-8RFZD: Replacing a harness clears incompatible choices and a permission equal to the previous harness's default.
+- R-2456G: When an agent switch automatically makes the shown permission more dangerous, a red banner names both modes,
+  with Undo and dismiss (timing and motion in detail).
+- R-5RZZ4: Danger order is chat/approve, then smart approve/Guarded, then YOLO/custom; only a move to a later group
+  triggers the banner, never a direct permission choice (first-agent rule in detail).
+
+**What is remembered**
+
+- R-RMC2Y: The permission mode of the last successful agent launch is remembered helm-wide across clients, except a
+  harness default or forced YOLO clears the memory instead.
+- R-XTM9M: The last wrapper prefix of a successful user agent launch is remembered helm-wide per agent type and per
+  custom agent; a launch without one clears only that agent's memory.
+- R-9ADRH: Deleting a custom agent forgets its remembered prefix (re-registering the same ID starts with none); a launch
+  finishing after its agent was deleted remembers nothing.
+- R-KQFHG: Switching agent types or custom agents loads the new agent's remembered prefix over the old one, typed or
+  not; reselecting the same agent keeps the prefix.
+- R-TN5FC: Agent-origin launches and command launches do not change the remembered prefix.
+- R-QGM1Z: Reset choices returns permissions and the wrapper prefix to their remembered values; a recent setup's saved
+  choices override them when used, but its historical trust value is ignored.
+
+**Which launches are YOLO**
+
+- R-6PJ1J: An agent launch is YOLO when its saved permission is YOLO, Custom, missing, or unsupported by its agent
+  (incl. cached/older records).
+- R-5F6PH: A plain shell has no permission mode, so its create, clone and replace never ask for YOLO consent.
+- R-JKY2M: Guarded launches need a host that understands protocol 48 or later.
+
+**The host's YOLO confirmation**
+
+- R-NDFEJ: A YOLO launch on a host that asks before YOLO launches needs explicit confirmation.
+- R-YA7TT: On a host that asks before YOLO launches, the helm refuses every YOLO create, clone, replace, replace with
+  and restart with that lacks the override, before it sends a launch or restart request to the supervisor.
+- R-B42JS: On a host that asks before YOLO launches, an agent may not start a command launch or a YOLO launch at all.
+- R-XJ5AA: The `farhelm` command line has no YOLO override; a request from inside a session is an agent's and follows
+  the agent rule.
+- R-1QBY8: The GUI answers a YOLO refusal with a prominent confirmation at the starting control, naming the host and
+  explaining the classification.
+- R-V6G9Y: The YOLO question is inline with no Close; answers read Cancel, guarded, permanent, one-time; Cancel has
+  initial focus (exception in detail).
+- R-M95NG: A one-time YOLO answer applies to the refusing connection for identity-less hosts; a verified installation
+  can keep it through a wake or reconnect to that same installation.
+- R-W3WBW: "Stop asking" first sets the host to start YOLO sessions without asking, then retries; if the setting fails,
+  nothing starts.
+- R-Y0FQK: If the launch changed before a YOLO answer could start it, nothing starts and the launcher says why (wording
+  depends on whether the setting was saved).
+- R-F8ZQN: An explicit YOLO choice on an agent with a guarded mode also offers launching guarded instead; Restart with
+  offers it only when the resulting draft still differs from the stored launch.
+- R-W7PNN: A plain Replace of a saved YOLO agent launch, except one with Custom flags, offers Replace as guarded instead
+  when the agent supports Guarded (compile details in detail).
+- R-T8V44: A plain restart relaunches the stored launch and needs no YOLO confirmation again.
+- R-JW1F1: Usual Replace answers, agent clone and inherited spawn copy the stored command; old launches without
+  permission flags keep it and get the YOLO gate.
+- R-MHZA5: Clone, Replace with and Restart with compile new choices; for a missing/unsupported mode Clone and Replace
+  with prefill the default (Guarded if offered).
+
+**Workspace trust**
+
+- R-3WWNF: Codex, Muse and Pi workspace trust comes from the destination policy and off-by-default Settings switches;
+  there is no per-launch trust choice, and the old remembered trust value is ignored.
+- R-ZTZX0: New, Clone, Restart with, Replace with and agent-requested launches use the destination's workspace trust
+  policy.
+- R-VP1QF: An inherited spawn uses the same destination trust policy as Clone.
+- R-WCNA4: Structured launches in a session's own sandbox or container trust the workspace automatically where Claude
+  Code, Codex, Muse, Pi or Antigravity support it.
+- R-DAWVX: Local hosts, SSH hosts and persistent hosts created with Add host follow Settings for workspace trust.
+- R-6CA7Y: For launches with Custom permission flags, Farhelm best-effort detects trust overrides and then skips its own
+  trust argument (known gap in detail).
+- R-JRBR8: Plain Restart and Replace answers that reuse the saved command keep the stored trust choice; Replace as
+  guarded instead uses Replace with's policy.
+- R-Q301Y: An accepted fresh-checkout retry keeps its original trust choice; an ordinary keyed retry whose resolved
+  launch changes may refuse the reused key (accepted gap in detail).
+- R-84Y3C: Without an override, Codex, Muse, Claude and Cursor may still ask for directory trust (Cursor even with
+  --force); Farhelm sends no answers to their terminal prompts.
+- R-7X2TV: A failed corrective read leaves trust settings unavailable; unknown trust is never treated as off.
+
+**Workspace trust hints**
+
+- R-ND4KD: Farhelm offers Claude's trust hint for a structured Claude launch.
+- R-AB9VF: Codex, Muse and Antigravity show a nonmodal discovery hint while their recognized trust question is current,
+  their switch is off and their hint is not dismissed.
+- R-HBHEW: All workspace trust hints apply only on hosts where trust follows Settings.
+- R-45MFK: While Claude's trust question is visible, the setting is off and the hint is not dismissed, an informational
+  band appears above the terminal, below its tabs.
+- R-1SNM2: The trust band takes layout space instead of covering the question, is announced without taking focus, and
+  explains automatic answering needs editing Claude's settings.
+- R-FX96Y: Band actions: Settings and caveats opens the trust switch; Don't show again stores a shared, reversible
+  dismissal; × hides only the current occurrence.
+- R-RR75A: The hint names the agent and offers Settings at its switch, Don't show again, and an occurrence-only ×.
+- R-YP0AY: Each agent's hint dismissal is shared, independent of the others, and reversible beside its switch.
+- R-436ME: A trust-setting or dismissal change made elsewhere updates the band live; Settings reads the current shared
+  values when opened.
+- R-FPC4P: A failed settings read never counts as an off switch.
+- R-0G3BT: A failed Don't show again restores the band with an adjacent error while the session is shown (error-handling
+  details in detail).
+- R-CJ2QS: A trust hint's Don't show again save that fails after its session left the screen is logged, not surfaced.
+- R-T9ZDC: Older stored session snapshots default the new hint evidence to absent; the legacy Claude hint stays
+  Claude-only.
+
+## Rules
+
+### R-GGZXH: What an agent launch carries
+
+The ten built-in agent types are Codex, Claude, Antigravity, Muse, Cursor, Grok, Goose, Pi, OpenCode and OMP. Model,
+effort and permission are carried where that agent type supports them.
+
+enforced_by: test:crates/farhelm-proto/src/launch.rs::each_harness_offers_exactly_its_permissions, review
+
+### R-65SFS: Omitted and unavailable choices
+
+Grok's own rule is R-DGSFQ.
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::opencode_refuses_an_unsupported_effort,
+test:crates/farhelm-proto/src/launcher.rs::free_text_effort_needs_a_compatible_agent, review
+
+### R-EGCND: Providers may clamp effort
+
+Farhelm passes the requested effort (thinking level) but does not promise the provider honors it. The statement sits
+with Goose's, Pi's and OMP's thinking levels; whether it covers the other harnesses is not stated.
+
+enforced_by: review
+
+### R-KRCHY: Invalid combinations cannot launch
+
+enforced_by:
+test:crates/farhelm-helm/src/launches.rs::custom_permissions_refuse_unsupported_modes_and_placeholder_words,
+test:crates/farhelm-helm/src/launches.rs::opencode_refuses_an_unsupported_effort, review
+
+### R-ERPMS: The prefix is a word list
+
+Each word keeps its quotes and escapes exactly as typed.
+
+enforced_by: test:crates/farhelm-proto/src/launch.rs::wrapper_prefix_preserves_raw_spelling_and_join_roundtrips,
+test:crates/farhelm-helm/src/launches.rs::wrapper_prefix_surrounds_every_agent_start_and_resume
+
+### R-A2100: How the prefix runs
+
+The words are interpreted by non-login, non-interactive `bash -c` on the host or inside the container, which gives the
+prefix full Bash expansion and operator meaning. Stored wrappers use the same interpretation without migration.
+
+enforced_by: test:crates/farhelm-supervisor/src/service/core.rs::wrapper_shell_line_interprets_only_the_raw_prefix,
+test:crates/farhelm-supervisor/src/scope.rs::a_dollar_sign_in_an_argument_survives_the_wrapper
+
+### R-2EJVX: What the wrapper editor refuses
+
+enforced_by: test:crates/farhelm-proto/src/launch.rs::wrapper_prefix_refuses_invalid_shape_nul_and_dequoted_placeholders
+
+### R-EK891: Raw words are kept
+
+enforced_by: test:crates/farhelm-proto/src/launch.rs::wrapper_prefix_preserves_raw_spelling_and_join_roundtrips, review
+
+### R-85Y2P: The wrapper's behavior is the user's assertion
+
+enforced_by: review
+
+### R-7KVGS: Prefix and agent type are chosen together
+
+This holds whether the launch is composed directly or through an agent.
+
+enforced_by: review
+
+### R-6H6E6: A template's prefix stays user-configured
+
+enforced_by: review
+
+### R-BCYZQ: The permission words
+
+The visible permission vocabulary is `Guarded`, `Custom`, `Approve`, `Smart approve`, `Chat` and `YOLO`.
+
+enforced_by: test:crates/farhelm-proto/src/launch.rs::all_permissions_lists_every_variant_once,
+test:crates/farhelm-proto/src/launch.rs::permission_wire_words_match_serde
+
+### R-QJB3P: Guarded and YOLO
+
+Guarded does not mean the agent asks about everything.
+
+enforced_by: review
+
+### R-53A55: Guarded is the default
+
+enforced_by: test:crates/farhelm-proto/src/launch.rs::every_harness_offering_guarded_defaults_to_guarded,
+test:crates/farhelm-helm/src/launches.rs::request_defaults_compile_to_guarded_flags
+
+### R-ANTM3: Guarded flags per harness
+
+Claude and Grok use `--permission-mode auto`, Codex `-a on-request -s workspace-write`, Muse
+`--permission-profile :auto-review`, Antigravity `--mode auto`, and OMP `--approval-mode write`.
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::request_defaults_compile_to_guarded_flags,
+test:crates/farhelm-helm/src/launches.rs::guarded_modes_pin_fresh_and_resume_argv
+
+### R-BFYED: The harnesses that default to YOLO
+
+When no permission is chosen. Pi has only the YOLO mode (R-4BWJH).
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::goose_maps_every_permission_without_unsolicited_overrides,
+test:crates/farhelm-helm/src/launches.rs::pi_accepts_only_its_yolo_label_without_an_approve_flag, review
+
+### R-QTED7: Custom permission flags
+
+Custom is offered for Claude, Antigravity, Codex, Grok, Muse, Cursor and OMP: the user supplies permission flags instead
+of Farhelm's own. The launcher splits quotes and escapes into literal words and previews those words; it evaluates no
+expansions.
+
+enforced_by: test:crates/farhelm-proto/src/launch.rs::custom_flags_preserve_literal_words_and_require_a_complete_choice,
+test:crates/farhelm-helm/src/launches.rs::custom_permission_words_replace_flags_on_every_supported_harness,
+test:crates/gui/farhelm-gui/src/launcher/custom_flags_tests.rs::empty_flags_refuse_launch_and_say_why
+
+### R-RRFDG: Custom counts as YOLO
+
+enforced_by:
+test:crates/farhelm-helm/src/yolo_guard.rs::custom_flags_require_the_yolo_gate_and_cannot_be_agent_preapproved
+
+### R-P2C21: Where Custom words go
+
+Templates and recent setups keep the Custom words; Clone, Replace with and Restart with allow editing them; plain
+Restart or Replace reuses the stored command. Changing agent type clears Custom and its words, even when the new agent
+type also offers Custom; a later template setting another permission clears them. Custom never becomes the remembered
+default permission.
+
+Why: the words belong to the previous agent type's command line.
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/custom_flags_tests.rs::clone_sends_the_stored_words_then_an_edits,
+test:crates/gui/farhelm-gui/src/launcher/custom_flags_tests.rs::replace_with_sends_the_stored_words_then_an_edits,
+test:crates/gui/farhelm-gui/src/launcher/custom_flags_tests.rs::reset_then_another_agents_custom_starts_empty,
+test:crates/farhelm-proto/src/launcher.rs::custom_templates_and_harness_switches_preserve_the_permission_contract
+
+### R-N4N6K: The helm owns the catalog
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::composer_catalog_and_history_routes_serve_helm_owned_choices, review
+
+### R-79PS0: Catalog policy
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::each_catalog_family_has_one_latest_per_harness,
+test:crates/farhelm-helm/src/launches.rs::an_older_astra_keeps_its_efforts_and_custom_cursor_spelling,
+test:crates/farhelm-helm/src/launches.rs::grok_family_keeps_the_older_id_and_uses_its_successor, review
+
+### R-58YZZ: A typed model keeps the harness
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/model_tests.rs::bare_opencode_names_stay_opencode_models,
+test:crates/gui/farhelm-gui/src/launcher/model_tests.rs::a_bare_opencode_name_in_another_case_is_its_catalog_row
+
+### R-98DHP: A model can choose its harness
+
+Choosing another harness's model from the full model list switches the harness on purpose. With no harness selected yet,
+a typed known model fills in its owning harness (a bare `gpt-6-luna` picks Codex).
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::model_choices_follow_their_owning_agent,
+test:crates/farhelm-helm/src/launches.rs::a_retired_catalog_model_requires_an_explicit_agent, review
+
+### R-PZTP9: Family words in the model field
+
+Every model family has a versionless name such as `sol` or `glm-flash`. Typing that name exactly in the launcher's model
+field, ignoring ASCII case, highlights the family's latest model for the chosen harness, and Enter stores its full model
+ID, not the family word. Without a chosen harness, a family with one owner supplies that harness; a family with several
+owners asks the user to choose one. Prefixes and full IDs keep their usual model-text behavior. Model words in the
+template editor and the command line are literal IDs, with no family shorthand. Launcher search treats an exact family
+word differently (the launcher-composer part).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::a_family_word_highlights_and_applies_only_the_current_model,
+test:crates/farhelm-helm/src/launches.rs::catalog_families_match_the_launchers_reserved_words
+
+### R-0WA5C: Model offered only by other agents
+
+For a family word or current model ID offered only by other agents, the launcher says “Claude has no sol model; choose
+an agent that offers it.” If only one agent offers it, the message names that agent, as in “Codex has no fable model;
+choose Claude to use it.”
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/model_tests.rs::wrong_agent_refusal_names_a_sole_owner_without_listing_multiple_owners
+
+### R-XB084: Older IDs as custom models
+
+Why: it preserves existing launches that used the same spelling.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/model_tests.rs::an_older_id_is_recognized_when_typed_without_reserving_its_spelling,
+test:crates/farhelm-helm/src/launches.rs::an_older_astra_keeps_its_efforts_and_custom_cursor_spelling
+
+### R-SBTHP: Older models
+
+The launcher and template editor offer the current models first and put earlier members of each family under **Older
+models**. Launcher search uses the same heading and still offers past-launch matches for older IDs.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/search_tests.rs::older_model_search_groups_known_rows_and_keeps_past_launches,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::the_editor_groups_older_models_for_the_selected_agent
+
+### R-8RFZD: A harness switch clears what does not fit
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::a_switch_clears_what_the_new_agent_cannot_use_and_says_so,
+test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::a_default_yolo_does_not_follow_to_the_next_agent
+
+### R-2456G: The danger banner
+
+When an agent switch automatically makes the shown permission more dangerous, a red banner slides down across the top of
+the launcher, naming both modes and explaining that the new agent does not support the previous mode. Undo restores the
+draft before the switch; dismiss closes the banner. The banner lasts about eight seconds, paused while hovered or
+focused, and is announced to screen readers. The permission control gets a thick red outline that fades after about two
+and a half seconds. Under reduced motion the banner does not slide, and the outline stays, without fading, for as long
+as the banner shows.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::an_escalating_switch_shows_the_banner_and_undo_restores_the_draft,
+test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::the_banner_shows_eight_seconds_unless_hovered_or_focused,
+test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::dismiss_keeps_the_switch,
+test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::under_reduced_motion_the_outline_lasts_as_long_as_the_banner
+
+### R-5RZZ4: The danger order
+
+Chat and approve are safest, then smart approve and Guarded, then YOLO and custom flags. Only a move to a later group
+triggers the banner, and choosing a permission directly never does. Choosing the first agent triggers it only when a
+permission was explicitly chosen before that agent; a displayed default or a remembered permission alone does not.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::an_equally_safe_switch_raises_no_banner_but_reports_the_switch,
+test:crates/gui/farhelm-gui/src/launcher/escalation_tests.rs::a_direct_permission_choice_raises_no_banner,
+test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::the_first_agent_escalates_only_a_deliberate_choice
+
+### R-RMC2Y: Permission memory
+
+The memory is helm-wide, across every client. A harness's default or a forced YOLO clears it instead of preselecting
+YOLO for another harness; an explicit YOLO on a harness with a non-YOLO default is remembered.
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::a_successful_structured_launch_remembers_its_permissions_choice,
+test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::a_default_yolo_does_not_follow_to_the_next_agent
+
+### R-XTM9M: Prefix memory
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::custom_agent_wrappers_are_remembered_per_registration,
+test:crates/farhelm-helm/src/sessions_tests.rs::a_custom_agent_create_remembers_its_wrapper_for_that_registration,
+review
+
+### R-9ADRH: A deleted custom agent's prefix
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::deleting_a_custom_agent_forgets_its_wrapper_and_fences_late_launches
+
+### R-KQFHG: A switch loads the new agent's prefix
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::an_agent_switch_loads_its_remembered_wrapper,
+test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::each_custom_agent_loads_its_own_remembered_wrapper
+
+### R-TN5FC: Launches that leave the prefix memory alone
+
+Agent-origin launches are the ones agents request.
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::only_an_explicit_selection_shapes_history_and_remembered_defaults,
+review
+
+### R-QGM1Z: Reset choices
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::reset_choices_returns_to_the_remembered_permission, review
+
+### R-6PJ1J: What counts as YOLO
+
+Cached or older records with no permission follow the same rule.
+
+enforced_by: test:crates/farhelm-proto/src/yolo.rs::structured_selections_are_classified_by_permission_and_sole_mode,
+test:crates/farhelm-helm/src/yolo_guard.rs::old_no_flag_launches_and_their_copies_require_confirmation
+
+### R-5F6PH: Shells have no permission mode
+
+The explicit approval rule for an agent-supplied wrapper still applies (the agent-cli-approvals part).
+
+enforced_by: test:crates/farhelm-helm/src/yolo_guard.rs::shell_launches_do_not_require_yolo_confirmation
+
+### R-JKY2M: Guarded needs protocol 48
+
+enforced_by: review
+
+### R-NDFEJ: Asking hosts confirm YOLO
+
+Whether a host asks is one of its host settings.
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::a_yolo_create_on_a_host_that_asks_is_refused_until_confirmed
+
+### R-YA7TT: The helm enforces the confirmation
+
+No client can skip it: on a host that asks before YOLO launches, every create, clone, replace, replace with and restart
+with that counts as YOLO and reaches the helm without the override is refused before the helm sends a launch or restart
+request to the supervisor.
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::a_yolo_create_on_a_host_that_asks_is_refused_until_confirmed,
+test:crates/farhelm-helm/src/sessions_tests.rs::restart_with_yolo_rejects_a_stale_connection_before_dispatch
+
+### R-B42JS: Agents cannot start YOLO or command launches there
+
+R-8C1PK is the agent rule in full.
+
+Why: an agent's assertion cannot be checked.
+
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::the_agent_yolo_rule_refuses_without_a_card,
+test:crates/farhelm-helm/src/yolo_guard.rs::the_agent_rule_vouches_only_for_launches_farhelm_composed
+
+### R-XJ5AA: No YOLO override on the command line
+
+Whatever the request claims.
+
+enforced_by: test:crates/farhelm/src/main.rs::the_yolo_override_is_refused_under_both_names
+
+### R-1QBY8: The YOLO question
+
+The confirmation is shown with the control or surface that started the launch, scrolled into view, names the host and
+explains the launch's classification. A saved YOLO permission, an agent whose supported choices all count as YOLO,
+unverified custom flags, and a command asserted to be YOLO each get an explanation. Farhelm retries with the override
+only when the user confirms.
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::each_yolo_launch_gets_its_own_reason,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::a_yolo_question_that_takes_focus_scrolls_its_row_into_view,
+test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::cancel_starts_nothing_and_keeps_the_launcher
+
+### R-V6G9Y: The question's answers
+
+The answers read, in order: Cancel, the guarded option when offered, the outlined permanent YOLO answer, then the filled
+one-time YOLO answer. Tab follows the same order.
+
+Exception: a plain Replace's question, which arrives after its reply, takes focus only if the user has not moved on
+since answering Replace (the keyboard-focus part).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::a_yolo_refusal_asks_the_question_with_cancel_focused,
+test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::the_plain_replace_question_leaves_focus_once_the_user_moved_on,
+test:crates/gui/farhelm-gui/src/prompt_tests.rs::the_yolo_question_does_not_open_as_a_layer
+
+### R-M95NG: Which connection a one-time answer covers
+
+This applies to New, Clone, Replace with and Restart with. On a host that reports no installation identity, after a wake
+or reconnect the user launches again to answer for the new connection. A verified installation can keep the one-time
+answer through a wake or reconnect to that same installation.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::an_unverified_yolo_answer_cannot_follow_a_reconnect,
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::new_keeps_one_yolo_confirmation_through_wake,
+test:crates/gui/farhelm-gui/src/launcher/wake_tests.rs::a_stale_yolo_answer_cannot_wake_a_replacement_installation
+
+### R-W3WBW: Stop asking
+
+The answer sets the host exactly as its settings would, then retries with the override. If changing the setting fails,
+the confirmation stays up with the reason.
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::the_permanent_answer_stops_asking_then_launches,
+test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::a_failed_stop_asking_starts_nothing_and_keeps_the_question
+
+### R-Y0FQK: A launch that changed under the answer
+
+Before the host setting is written, the launcher writes nothing and gives the reason the launch cannot go ahead. Once
+the host has saved the setting, it says that the host now starts YOLO sessions without asking, beside any newer question
+or refusal, until the next edit or launch.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::a_stale_permanent_answer_does_not_write_after_reconnect, review
+
+### R-F8ZQN: The guarded alternative
+
+In the session launcher, the guarded answer starts the same launch guarded, without YOLO confirmation.
+
+enforced_by: test:crates/gui/farhelm-gui/src/launcher/yolo_tests.rs::only_an_explicit_yolo_choice_offers_guarded,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_offers_guarded_only_when_it_changes_the_launch
+
+### R-W7PNN: Replace as guarded instead
+
+This includes older agent launches classified as YOLO because their mode is missing or unsupported. The guarded answer
+uses Replace with to compile the same agent, model, effort and wrapper in Guarded, using the destination's workspace
+trust policy. It keeps the source host and directory, uses the source's current title, and keeps the original Delete
+precondition. It sends no YOLO consent and no host-setting write. Custom flags and commands get only the YOLO answers,
+with no guarded alternative. What plain Replace launches is R-QK6P5.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::guarded_answer_replaces_with_the_saved_choices_and_delete_guard,
+test:crates/gui/farhelm-gui/src/session_list/lifecycle_tests.rs::replace_with_saved_custom_flags_offers_no_guarded_answer
+
+### R-T8V44: Plain Restart does not ask again
+
+enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::own_host_permission_preserves_yolo_refusals_and_plain_restart, review
+
+### R-JW1F1: Copies of the stored command
+
+enforced_by: test:crates/farhelm-helm/src/yolo_guard.rs::old_no_flag_launches_and_their_copies_require_confirmation
+
+### R-MHZA5: New choices for a missing mode
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::guarded_over_an_older_launch_with_no_permission_is_an_edit,
+review
+
+### R-3WWNF: Where workspace trust comes from
+
+The switches add per-launch trust arguments. The old remembered trust value is neither read nor written. Claude's
+separate switch edits its own configuration (the harness-claude part).
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::workspace_trust_memory_is_inert_for_all_admitted_launches,
+test:crates/farhelm-helm/src/sessions.rs::settings_supply_workspace_trust_for_new_launches,
+test:crates/gui/farhelm-gui/src/launcher/request_tests.rs::a_stored_trust_choice_is_never_sent_again
+
+### R-ZTZX0: The destination's policy
+
+The policy is resolved per destination, not copied from the source.
+
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::create_normalizes_workspace_trust_at_destination_dispatch,
+test:crates/farhelm-helm/src/sessions_tests.rs::replace_with_normalizes_workspace_trust_before_create_and_delete,
+test:crates/farhelm-helm/src/sessions_tests.rs::restart_with_normalizes_workspace_trust_before_named_resume,
+test:crates/farhelm-helm/src/agent_requests.rs::ordinary_agent_create_and_spawn_normalize_trust_before_approval_and_dispatch
+
+### R-VP1QF: Inherited spawns
+
+An inherited spawn is an agent-requested spawn that inherits its source's launch.
+
+enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::inherited_spawn_normalizes_trust_before_approval_and_dispatch
+
+### R-WCNA4: Own sandboxes and containers trust automatically
+
+enforced_by: test:crates/farhelm-helm/src/workspace_trust.rs::disposable_launches_grant_each_supported_harness_trust,
+test:crates/farhelm-helm/src/sessions_tests.rs::disposable_restart_with_and_replace_with_apply_workspace_trust
+
+### R-DAWVX: Other hosts follow Settings
+
+The per-agent switches in Settings decide.
+
+enforced_by: test:crates/farhelm-helm/src/sessions_tests.rs::a_persistent_sandbox_uses_its_workspace_trust_setting,
+test:crates/farhelm-helm/src/sessions.rs::settings_supply_workspace_trust_for_new_launches
+
+### R-6CA7Y: Custom flags and trust
+
+Known gap: the check is best effort, so an unrecognized override in Custom flags can coexist with Farhelm's trust
+argument.
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::custom_trust_detection_respects_option_boundaries,
+test:crates/farhelm-helm/src/workspace_trust.rs::codex_custom_trust_option_suppresses_automatic_trust
+
+### R-JRBR8: Reused commands keep their trust
+
+They do not re-resolve trust from current settings.
+
+enforced_by:
+test:crates/farhelm-helm/src/sessions_tests.rs::plain_replace_retains_stored_workspace_trust_and_historical_words
+
+### R-Q301Y: Retries and trust
+
+Accepted gap: this includes a keyed retry across the workspace-trust upgrade when the original attempt used a symlink
+and stored its canonical path.
+
+enforced_by: review
+
+### R-84Y3C: Trust questions Farhelm does not answer
+
+enforced_by: review
+
+### R-7X2TV: Unknown trust is not off
+
+The corrective read is the one after a failed trust save.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/tests.rs::a_failed_trust_read_leaves_the_switch_unavailable_with_its_reason
+
+### R-ND4KD: Claude's hint
+
+The hint is R-45MFK's band.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::a_plain_folders_agent_terminal_shows_the_claude_band
+
+### R-AB9VF: The other agents' hints
+
+They show the same nonmodal discovery hint as Claude's band (R-45MFK) while their recognized trust question is current
+in the agent terminal.
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::codexs_band_is_its_own,
+test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::muses_band_is_its_own,
+test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::antigravitys_band_shows_in_an_ordinary_directory
+
+### R-HBHEW: Hints only where trust follows Settings
+
+This covers Claude's hint and the other agents'.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::the_hint_applies_only_when_the_hosts_trust_follows_settings
+
+### R-45MFK: Claude's band
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::every_condition_withdraws_the_band_on_its_own,
+test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::the_band_reads_trust_then_shows_above_the_terminal_without_taking_focus
+
+### R-1SNM2: How the band shows
+
+It is announced to assistive technology without taking focus, and its explanation of automatic answering comes with
+caveats.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::the_band_reads_trust_then_shows_above_the_terminal_without_taking_focus,
+review
+
+### R-FX96Y: The band's actions
+
+**Settings and caveats** opens Claude's Settings page at its trust switch. **Don't show again** stores a shared
+dismissal, reversible beside the switch. **×** hides only the current occurrence, until the question leaves the screen.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::dont_show_again_stores_the_shared_dismissal,
+test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::hide_lasts_until_the_question_leaves,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::the_trust_hint_entry_point_focuses_its_agents_switch_once_known
+
+### R-RR75A: The other agents' hint actions
+
+Settings opens at that agent's switch on its Settings page.
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::codexs_band_is_its_own, review
+
+### R-YP0AY: Per-agent dismissals
+
+enforced_by:
+test:crates/farhelm-helm/src/checkout_config.rs::agent_trust_routes_are_independent_and_keep_claude_compatibility,
+review
+
+### R-436ME: Changes elsewhere show live
+
+A change made in another window or client updates the hint band as it happens.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::the_band_follows_only_the_stored_dismissal,
+test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::closing_settings_reads_trust_again, review
+
+### R-FPC4P: A failed read is not an off switch
+
+So a hint is never shown on that basis.
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::only_the_newest_trust_read_counts, review
+
+### R-0G3BT: A failed Don't show again
+
+A failed **Don't show again** save restores the band with an adjacent error while that session is still shown; leaving
+the session drops the error. If the corrective settings read also fails, only the save error appears, without the normal
+explanation or its actions, until trust is known to be off again. A stored dismissal also drops the error.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_pane/trust_band_tests.rs::a_refused_dont_show_again_says_so_only_while_its_session_is_open,
+review
+
+### R-CJ2QS: A late failure is only logged
+
+Why: that session's adjacent error has no place to appear.
+
+enforced_by: review
+
+### R-T9ZDC: Older snapshots have no hint evidence
+
+These are snapshots written before the per-agent hint evidence existed.
+
+enforced_by: test:crates/farhelm-proto/src/lib.rs::workspace_trust_hint_defaults_off_and_roundtrips_independently,
+review

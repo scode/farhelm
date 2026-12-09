@@ -1,0 +1,478 @@
++++
+kind = "area"
+scope = "Launch templates: helm-wide catalog with no built-ins, application order and stacking, base vs fixed names, Save as template, Templates editor, delete with undo, refused characters, last-write-wins with agents"
++++
+
+# Launch templates
+
+A launch template is a named, partial set of launcher edits. This part covers what a template is, how applying one
+works, Save as template, the Templates dialog, what a template save accepts, and how template writes from the GUI, the
+command line and agents meet. Launching from templates by keyboard (quick launch, number keys, sequences, the Cmd+J
+list) is the templates-quick-launch part, and the agent's template commands are in the agent CLI parts.
+
+## Summary
+
+**What a template is**
+
+- R-VBXRE: Applying a template is exactly the same as making its edits by hand: it sets only its own fields, the result
+  stays editable, and templates can be applied in sequence.
+- R-BHA7C: A session records the launch that resulted, never which templates produced it, so editing or deleting a
+  template cannot affect any session.
+- R-CYBYP: Launch templates belong to the helm in one catalog for every managed host; a command a template carries must
+  still exist on the host that runs it.
+- R-95D6P: Farhelm ships no built-in templates.
+- R-GGHZ4: Fields a template omits keep the launcher's current values, so templates stack and the later one wins on
+  overlap.
+- R-WVAEC: A field the launch requires that no applied template set must still be filled in by hand; that friction is
+  accepted.
+
+**Applying a template**
+
+- R-5D77E: `tl:name` in launcher search offers templates by name; accepting one applies it.
+- R-DSP39: Applying a template makes its edits exactly as hand edits would, in order: launch kind, agent type, then
+  every other field.
+- R-RP52A: A template may set any launcher field (list in detail).
+- R-YT3JS: A template session name is a base name by default: in a managed checkout it is numbered -2..-50 when taken;
+  fixed names never number (detail).
+- R-ATHWC: A template's wrapper-prefix field is absent (keep current), present with words (replace) or present empty
+  (clear).
+- R-CM2KA: Quick launch applies a template's edits in the same way before starting the agent.
+- R-94924: A template with an inapplicable field, or one changing a field the launcher mode holds, is refused naming the
+  field and applies nothing.
+- R-N5PTQ: A template names an ordinary host by recorded install identity; a retargeted registry row makes the host
+  field inapplicable.
+- R-82KPV: An environment target in a template uses a separate immutable recipe name and place and never reinterprets a
+  host identity string.
+- R-SAH4H: A launch after applying templates equals the same hand-edited launch for remembered defaults and recent
+  setups; choices count as explicit selection.
+- R-DAS1X: In a managed checkout a template-supplied base name shows resolved with a "From template · numbered if taken"
+  pill; typing a name disables numbering.
+
+**Save as template**
+
+- R-MRGZF: New, Clone and Restart with offer "Save as template" (inline name and checklist); Replace with does not.
+- R-VB8K5: Save as template pre-checks each field by a fixed rule; remembered defaults start unchecked (list in detail).
+- R-XHRZ4: Save as template's name row offers base or fixed (typed names default to base); a base is saved as its
+  original text, never the numbered name.
+- R-0ZDVS: A saved template contains exactly the checked fields plus always the active launch kind; a host without
+  usable install identity is omitted.
+- R-THAAP: Save as template refuses a taken name without overwriting; Enter in the name field saves without launching;
+  success opens the template in the editor.
+
+**The Templates dialog**
+
+- R-7TM3J: Templates are managed in the Templates dialog beside New: a list of names and summaries beside the selected
+  template's editor.
+- R-TPMHP: The template editor shows only the fields the template sets, with labeled controls and explicit add and
+  remove actions.
+- R-2FT2A: The editor's session-name row offers "base name | fixed name" with help; adding starts on base; undo and
+  duplicate retain the kind.
+- R-867CZ: The editor's "switches launcher to" is agent, command or don't switch; don't switch offers only host,
+  destination and session name.
+- R-2AMC4: In the editor, choices follow the agent type when set; other fields need no agent type; the model takes free
+  text.
+- R-FFS9P: The editor's initial prompt is a growing multiline box, offered when the agent supports it or none is set; it
+  says it is sent on every launch.
+- R-BKGDB: Incompatible template fields stay visible and prevent saving until corrected or removed.
+- R-1RSBF: Template saving is explicit; Save is greyed and inert with no unsaved changes and keeps focus after saving.
+- R-ZMCGP: A save the helm refuses is reported and the editor keeps the draft, never treating it as saved and never
+  retrying it.
+- R-W310D: Leaving the editor asks Keep editing, Discard or Save only when Save would store edits; focus starts on Save
+  (exceptions in detail).
+- R-KRDZQ: The Templates dialog's shared header supplies Close, and the whole editor, including its action footer,
+  scrolls within the dialog.
+- R-F39RC: Duplicate opens an unsaved copy named `<name>-copy`, then `<name>-copy-2` and so on, with whitespace replaced
+  by `-`.
+- R-F116A: Template Delete is immediate with about ten seconds of in-dialog undo (not Delete permanently); undo refuses
+  if the name was taken; closing ends the undo.
+- R-NNAQK: A template failing current save rules shows "Delete permanently" with no undo; the label the user saw decides
+  whether undo is offered.
+
+**What a template save accepts**
+
+- R-MHSFN: Template session names, launch commands and resume commands cannot contain control or invisible formatting
+  characters; saving one is refused from GUI, CLI or agent.
+- R-GAE06: A template saved before the character rule still launches, but saving any change to it is refused until those
+  fields are fixed.
+- R-1EEKC: Every template save checks that placeholders in launch and resume commands stand alone unquoted;
+  setup-dependent rules are checked at launch.
+- R-G1759: Template names are unique; creating or renaming refuses any whitespace (Unicode included); existing names
+  with whitespace stay usable.
+- R-5YPHQ: An older template's workspace-trust field stays readable but is ignored when applied and omitted on every
+  save.
+- R-HBESS: A template choosing the custom agent type or naming a registration checks its model against the custom agent
+  grammar on save.
+
+**Concurrent template writes**
+
+- R-RDBA3: Template edits are last-write-wins with no optimistic-concurrency check, except an agent's own template
+  write, refused if the template changed while its card waited.
+- R-TSDZ2: GUI saves of launch templates and number-key bindings are last-write-wins against agent and CLI edits; the
+  resulting overwrites are accepted (cases in detail).
+
+## Rules
+
+### R-VBXRE: A template is hand edits
+
+A launch template is a named, partial set of launcher edits. Applying one is exactly the same as making its edits by
+hand in the launcher, and nothing more.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::templates_stack_with_the_later_winning_where_they_overlap,
+review
+
+### R-BHA7C: Sessions do not remember templates
+
+enforced_by: review
+
+### R-CYBYP: One catalog on the helm
+
+The template does not install the command it carries.
+
+enforced_by: review
+
+### R-95D6P: No built-in templates
+
+enforced_by: review
+
+### R-GGHZ4: Templates stack
+
+Applying `my-codex` and then `myproject-webbuilder` applies both, the later one winning where they overlap.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::templates_stack_with_the_later_winning_where_they_overlap,
+test:crates/farhelm-proto/src/launcher.rs::templates_stack_and_null_resets_a_choice
+
+### R-WVAEC: Required fields no template set
+
+A template pins only what it contains.
+
+enforced_by: review
+
+### R-5D77E: Finding templates in the launcher's search
+
+enforced_by: test:crates/gui/farhelm-gui/src/templates/rows_tests.rs::a_leading_tl_label_makes_a_template_query, review
+
+### R-DSP39: Application order and effects
+
+A template can switch the launch kind, and choosing an agent type clears choices incompatible with it exactly as picking
+that agent type by hand does. Its agent-launch fields and command-launch fields apply to the launch kind that is active
+once the template's own launch kind, if any, has been applied.
+
+enforced_by: test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::the_launch_kind_applies_before_the_agent_type,
+test:crates/farhelm-proto/src/launcher.rs::a_template_applies_kind_then_agent_type_then_the_rest
+
+### R-RP52A: The fields a template may set
+
+Launch kind, agent type, model, effort, permissions (including Custom and its words together), wrapper prefix, initial
+prompt, command, YOLO assertion, resume command, host, destination (a folder or a managed checkout), and session name.
+
+enforced_by: review
+
+### R-YT3JS: Base and fixed session names
+
+A template's session name is a base name by default, including names in existing templates. For a managed checkout a
+base name is used as-is when free, otherwise numbered `-2` through `-50` until a free folder is found; the session title
+and checkout folder use the same number. A fixed name keeps its exact spelling and reports a clash instead of numbering.
+Ordinary folder destinations use a base name as-is, without numbering. When several applied templates set a name, the
+last one decides both its text and its kind (base or fixed).
+
+enforced_by: test:crates/farhelm-proto/src/launcher.rs::template_name_policy_defaults_and_stacks_with_the_name,
+test:crates/farhelm-helm/src/agent_requests.rs::template_base_checkout_names_are_previewed_before_approval_and_replayed,
+review
+
+### R-ATHWC: The wrapper prefix's three states
+
+Absent leaves the current prefix unchanged, including a remembered one; present with words replaces it; present with no
+prefix (an explicit null) clears it.
+
+enforced_by: test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_wrapper_prefix_field_has_three_states,
+test:crates/farhelm-proto/src/launcher.rs::wrapper_template_distinguishes_unset_prefix_and_explicit_none
+
+### R-CM2KA: Quick launch applies templates the same way
+
+The same order and effects.
+
+enforced_by: review
+
+### R-94924: Refused templates apply nothing
+
+A field that does not apply to what the launcher holds when the template is applied is, for example, a model while the
+launch kind is command, or a model the chosen agent type does not offer. The refusal names the field. The same refusal
+applies to a template that changes a field the current launcher mode holds, such as Replace with's host or folder, or a
+field held by Restart with (R-JCMPE).
+
+enforced_by: test:crates/farhelm-proto/src/launcher.rs::a_field_that_does_not_apply_refuses_the_template_naming_it,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_refusal_anywhere_in_the_batch_leaves_the_draft_unchanged,
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::restart_with_refuses_a_change_to_a_held_field
+
+### R-N5PTQ: Templates name hosts by install identity
+
+Exactly like the launcher's host default, so a retargeted registry row makes the host field inapplicable rather than
+silently aiming at the successor. An environment target does not use the host field (R-82KPV).
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::a_host_is_matched_only_by_a_usable_install_identity
+
+### R-82KPV: Environment targets in templates
+
+enforced_by: test:crates/farhelm-proto/src/launcher.rs::environment_templates_keep_place_and_reject_missing_place,
+review
+
+### R-SAH4H: Templates leave the same trace as hand edits
+
+Managed-checkout previews additionally apply a template base name's numbering policy. A template that changes host,
+installation, destination, title or agent invalidates a pending checkout preview as the equivalent hand edit does.
+
+enforced_by: review
+
+### R-DAS1X: The template name pill in a managed checkout
+
+The Name field shows the resolved, possibly numbered, name. An advanced (numbered) name also shows "(<base> is taken)".
+Typing in Name or accepting `name:` makes it the user's exact name and removes the pill.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/templates/checkout_name_tests.rs::only_a_template_base_in_a_checkout_has_the_pill,
+test:crates/gui/farhelm-gui/src/templates/checkout_name_tests.rs::the_name_row_shows_the_pill_until_the_user_types,
+test:crates/gui/farhelm-gui/src/templates/checkout_name_tests.rs::a_taken_base_says_so_under_the_field
+
+### R-MRGZF: Where Save as template is offered
+
+The checklist captures the current tab's choices, host, destination and session name.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::the_footer_offers_save_as_template_before_the_main_action,
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::replace_with_offers_no_save_as_template
+
+### R-VB8K5: Save as template's checklist defaults
+
+Agent type, model and effort are checked whenever set, including Clone's launch choices. A nonempty initial prompt is
+checked too, shown by its escaped first line with an ellipsis when more lines follow. Command, YOLO and opted-in resume
+are checked when set. Permissions and a wrapper prefix are checked only after an explicit choice (the user changed or
+cleared them); host only after a hand pick; a folder only after typing or picking it; session name after typing it or
+applying a template that sets it. A GitHub repository is always checked. Remembered defaults and Clone's inherited host
+and folder are offered unchecked.
+
+Why: a passive remembered value must not become a template edit.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::new_checks_its_choices_and_offers_passive_values_unchecked,
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::hand_edits_check_permissions_wrapper_host_folder_and_name,
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_remembered_wrapper_prefix_is_offered_unchecked_until_edited,
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::clone_checks_its_launch_choices_and_offers_its_placement_unchecked,
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::the_initial_prompt_is_checked_by_its_first_line_where_it_can_be_sent,
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_chosen_repository_is_offered_checked_and_the_folder_is_not
+
+### R-XHRZ4: Saving a name's kind
+
+A template-supplied name keeps its kind. Base, being the default, is absent from the saved definition and from the
+reply.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_template_name_keeps_its_kind_and_an_unidentified_host_is_omitted,
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::save_as_template_keeps_the_unnumbered_base_after_the_name_moved_on,
+test:crates/farhelm-helm/src/templates.rs::template_name_base_is_absent_in_reply_and_storage
+
+### R-0ZDVS: What Save as template stores
+
+The omitted host comes with an explanation.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::unchecking_a_field_and_choosing_fixed_change_what_is_saved,
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_template_name_keeps_its_kind_and_an_unidentified_host_is_omitted
+
+### R-THAAP: Saving from the launcher
+
+Escape returns to the launcher. Successful saving closes the launcher and opens the new template in the Templates
+editor; errors preserve the launcher draft.
+
+enforced_by: test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_spaced_or_taken_name_is_refused_without_a_write,
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::enter_saves_the_checked_fields_and_opens_the_new_template,
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::a_refused_save_is_reported_and_keeps_the_launcher,
+test:crates/gui/farhelm-gui/src/templates/save_tests.rs::escape_closes_the_panel_and_keeps_the_launcher
+
+### R-7TM3J: The Templates dialog
+
+Templates are created, edited, duplicated and deleted there. The list is a bounded column beside the editor, side by
+side at every window size the desktop app allows.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/templates/dialog_tests.rs::the_button_opens_the_list_of_names_and_summaries,
+test:crates/gui/farhelm-gui/src/templates/dialog_tests.rs::the_dialog_fits_the_narrowest_window
+
+### R-TPMHP: The editor shows what the template sets
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::add_field_offers_unset_fields_and_escape_closes_only_its_menu,
+test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::presence_decides_and_adding_chooses_nothing_else
+
+### R-2FT2A: The editor's name kind
+
+The help explains numbering and conflicts. Removing the name field removes its kind. Duplicate and delete undo retain
+the kind, and saving a base name leaves no unsaved changes.
+
+enforced_by: test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::a_session_name_owns_its_kind,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::saving_a_base_name_leaves_no_unsaved_changes, review
+
+### R-867CZ: What a template switches the launcher to
+
+Agent and command store their matching launch kind, so applying the template switches tabs. Existing kindless templates
+keep applying as stored; opening one infers its switch in the draft only, marked unsaved against its original baseline,
+and saving stores that switch.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_kindless_template_opens_with_its_inferred_switch_unsaved,
+test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::the_switch_and_agent_decide_what_is_offered
+
+### R-2AMC4: Editor choices and the agent type
+
+Choices are model, effort, permissions and similar.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::incompatible_fields_refuse_saving_but_any_model_text_fits,
+test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::the_switch_and_agent_decide_what_is_offered
+
+### R-FFS9P: The editor's initial prompt
+
+The box grows with its text up to a cap and then scrolls, and is offered on the agent tab. It explains that the message
+is sent on every launch from the template and can be edited in the launcher first; the list summary mentions it. Newline
+and tab remain editable. Invisible formatting is shown escaped and read-only, retaining its raw value through unrelated
+saves; removing and adding the field replaces it.
+
+enforced_by: test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::the_initial_prompt_keeps_its_line_breaks,
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::an_escaped_field_keeps_its_raw_value_until_replaced, review
+
+### R-BKGDB: Incompatible fields block saving
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_field_that_no_longer_fits_stays_and_refuses_saving,
+test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::incompatible_fields_refuse_saving_but_any_model_text_fits
+
+### R-1RSBF: Explicit saving
+
+There is no autosave.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::save_writes_the_whole_template_once_and_keeps_focus, review
+
+### R-ZMCGP: A refused save
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::a_refused_save_is_reported_kept_and_never_retried
+
+### R-W310D: Leaving with unsaved edits
+
+The answers read Keep editing, Discard, Save, in that order, and the question asks only when the draft has edits since
+opening or saving that Save would store. It is centered over the dialog.
+
+Exceptions: an inferred launch-kind switch or a removed legacy workspace-trust field enables Save but never makes
+leaving ask.
+
+enforced_by: test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::every_departure_from_an_unsaved_draft_asks_first,
+test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::untouched_legacy_template_closes_without_asking,
+test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::an_edit_back_to_the_stored_template_leaves_without_asking
+
+### R-KRDZQ: The dialog's frame
+
+enforced_by: test:crates/gui/farhelm-gui/src/templates/dialog_tests.rs::the_header_close_closes_the_dialog, review
+
+### R-F39RC: Duplicate's name
+
+The suggestion counts up until a free name is found.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/templates/editor_tests.rs::duplicate_opens_an_unsaved_copy_of_the_saved_template,
+test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::duplicate_replaces_unicode_whitespace,
+test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::duplicate_names_are_free_unspaced_and_fit_the_limit
+
+### R-F116A: Delete and its undo
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::delete_takes_effect_at_once_and_undo_restores_the_loaded_copy,
+test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::undo_lasts_ten_seconds_a_later_delete_replaces_it_and_closing_ends_it,
+test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::undo_refuses_a_taken_name_and_keeps_a_spaced_one
+
+### R-NNAQK: Delete permanently
+
+For a stored template that fails current save rules, the control says "Delete permanently" before deletion and no undo
+is offered. A click on "Delete permanently" never offers undo, and a click on plain "Delete" always does, even if the
+stored copy changed in between: a press never carries out a kind whose label the user did not see. Delete removes the
+named template at whatever revision is currently stored.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::a_template_failing_save_rules_is_deleted_permanently,
+test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::the_label_the_user_saw_decides_the_undo
+
+### R-MHSFN: No control or invisible formatting characters
+
+The refusal has a clear message.
+
+Why: the template editor's single-line fields can neither show nor keep them.
+
+enforced_by: test:crates/farhelm-proto/src/launcher.rs::template_commands_refuse_controls_and_invisible_formatting,
+test:crates/farhelm-proto/src/launcher.rs::template_session_names_refuse_hidden_characters_only_when_saved,
+test:crates/farhelm-helm/src/templates.rs::template_writes_refuse_hidden_command_characters_without_storing
+
+### R-GAE06: Older templates with such characters
+
+enforced_by: test:crates/farhelm-proto/src/launcher.rs::legacy_template_commands_still_apply_but_cannot_be_saved
+
+### R-1EEKC: Placeholder placement
+
+Rules that depend on the assembled setup, such as requiring a declared agent for `{farhelm_args}`, are checked at
+launch, not at template save.
+
+enforced_by: test:crates/farhelm-proto/src/launcher.rs::template_save_checks_placeholder_placement_in_both_commands,
+test:crates/farhelm-helm/src/templates.rs::template_put_refuses_bad_placeholder_placement_without_writing
+
+### R-G1759: Template names
+
+Existing names with whitespace can keep their name when other fields are saved, and retain delete undo. The agent's
+template create command follows the same new-name rule.
+
+enforced_by: test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::new_and_renamed_names_must_be_free_and_unspaced,
+test:crates/gui/farhelm-gui/src/templates/fields_tests.rs::spaced_historical_names_keep_their_undo,
+test:crates/farhelm-proto/src/launcher.rs::new_template_names_are_words_without_rejecting_stored_names,
+test:crates/farhelm-helm/src/agent_requests.rs::agent_template_create_refuses_whitespace_but_edit_preserves_legacy_names
+
+### R-5YPHQ: Legacy workspace trust in templates
+
+Every save includes duplicate and delete undo.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/templates/apply_tests.rs::an_old_templates_workspace_trust_is_ignored_when_applied,
+test:crates/farhelm-proto/src/launcher.rs::historical_template_trust_is_ignored_on_application,
+test:crates/farhelm-helm/src/templates.rs::template_saves_drop_legacy_trust_from_reply_and_storage
+
+### R-HBESS: Custom agent models in templates
+
+A template that leaves both choices open can still carry a built-in model name, for use with another template.
+
+enforced_by: test:crates/farhelm-proto/src/launcher.rs::a_custom_agent_template_checks_its_model_at_save_time
+
+### R-RDBA3: Template edits are last-write-wins
+
+A GUI save that lands after an agent's or the command line's edit of the same template (one UI at a time, the
+helm-connection part) is not a case Farhelm guards, and no optimistic-concurrency check on template writes is wanted.
+The agent's write and its card are in the agent CLI parts.
+
+Exception: an agent's own template write is refused if the template changed while the agent's approval card waited.
+
+Why: a GUI save racing a CLI or agent edit is one user's rare action.
+
+enforced_by:
+test:crates/farhelm-helm/src/agent_requests.rs::an_approved_template_write_lands_only_on_what_its_card_showed, review
+
+### R-TSDZ2: GUI saves may undo agent edits
+
+This is an exception to the rule that a GUI write does not undo an agent's change (the settings-and-preferences part).
+The Templates editor saves its whole draft of a template, so saving any field can put back a template field an agent
+changed while that editor was open. A rename saves that draft under the new name and then deletes the old one. Undo of a
+delete restores the copy the Templates dialog had loaded rather than the one deleted. A number-key change re-reads the
+bindings before it saves and then writes the whole map, so an agent's or the command line's binding change that lands
+between that read and the write can be undone. That overwriting is accepted, and the GUI's template and binding writes
+keep this last-write-wins behavior.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/templates/leave_tests.rs::delete_takes_effect_at_once_and_undo_restores_the_loaded_copy,
+review

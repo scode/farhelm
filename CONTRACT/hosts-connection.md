@@ -1,0 +1,741 @@
++++
+kind = "area"
+scope = "How the helm reaches hosts (IPC/SSH/Podman exec), registry and host identity, one owning helm and Take over, Tailscale verification, short names, host settings, SSH baseline and sign-in questions, connection state, accepted host-clutter/abuse gaps"
++++
+
+# Reaching hosts
+
+This part covers how the helm reaches each host and what a host entry is: the registry, host identity and the one owning
+helm, Tailscale hosts, short names, the host settings dialog, connection state, the SSH client Farhelm relies on and the
+sign-in questions it shows, and what a misbehaving host may and may not do. Setting a host up, updating and uninstalling
+it are in part `hosts-provisioning`; which setups are supported is in part `hosts-supported-setup`; the rail and Hosts
+panel's layout is in part `hosts-ui`; Tensorlake sandboxes add their own rules in part `tensorlake-hosts`.
+
+## Summary
+
+**Reaching hosts**
+
+- R-N7N6P: The helm connects to each registered supervisor itself, through local IPC, the user's own SSH, or a Podman
+  exec pipe (over SSH to the container host for a remote container).
+- R-H6T42: The helm's machine must be able to reach every registered supervisor over the user's network fabric (for
+  example Tailscale or an SSH tunnel).
+- R-FN54D: There is no supervisor-to-supervisor connection or transitive aggregation; a container host's supervisor does
+  not relay the container's protocol.
+- R-QMF7T: The supervisor's protocol is transport-independent and does not know the provider or host kind it runs on.
+- R-V1HRE: Supervisors listen on no network port except IPv4 loopback ports a helm claims for an environment host's
+  recipe tunnels, which belong to the claiming connection and close with it.
+- R-2CT9W: The helm's own machine is a host without registration, reached locally (no SSH to self) and managed through
+  discovery; the panel never touches the unit file that runs its supervisor.
+- R-8E43S: The panel never installs or updates a supervisor on the helm's own machine; with none answering, the local
+  row tells the user to quit Farhelm and open it again.
+- R-V0EFW: When an ordinary SSH host asks for sign-in, the desktop app shows its question.
+
+**The registry**
+
+- R-ER0B2: The host registry belongs to the helm; an SSH entry carries its destination, an environment entry its
+  provider binding and place.
+- R-JHRV0: The helm sees exactly the hosts in its registry, session-owned hosts included, which take part in host
+  management and aggregation with their rail icons hidden.
+- R-SD8RV: A host's optional alias replaces its destination everywhere except host details; aliases are unique among
+  host display names, and the local host may have one.
+- R-F3FBJ: The add host dialog takes an optional alias beside the destination, and the host is added with it.
+- R-0JSSM: Adding a destination that is already a host entry (exactly as typed) is refused, naming that entry, before
+  anything contacts it.
+- R-ZXKT0: An SSH entry's destination can be corrected without touching the host's identity or sessions (not for
+  Tensorlake sandboxes).
+- R-NJ35R: Removing a host from the registry merely forgets it, leaving its supervisor and sessions untouched; removing
+  an environment host destroys its resource instead.
+- R-5P8XB: The last-known sessions of a permanently gone host are disposed of by removing the host from the registry.
+- R-JM5AR: Pins, group membership, seen stamps, mutes and notification marks belong to the session on its host entry;
+  they survive edits to the entry, and re-adding a removed host starts them fresh (known gap in detail).
+
+**Short names**
+
+- R-0380F: A host's short name comes from that host alone: its alias exactly as stored, else `Local` for the local host,
+  else the first label of its SSH hostname.
+- R-SB75R: Short-name parsing of an SSH destination strips the scheme, user, brackets and some ports, and keeps IP
+  addresses and dot-less names whole (rules in detail).
+- R-G048R: Short names may coincide and are display only: never a key for finding a host, and deriving one never stores
+  an alias or changes the helm's display name.
+- R-Z97BQ: If the derived short name is empty, the UI shows the full display name, including for a host kind with no
+  destination.
+
+**Tailscale hosts**
+
+- R-KAS2T: An SSH entry can opt into **Tailscale host** in Add host, Host settings → Connection, `--ensure-hosts` or the
+  host registration API; an agent can ask for it with `farhelm agent host add --tailscale`.
+- R-8NGCK: The helm resolves a Tailscale host's node through Tailscale on its own machine; the destination is a node
+  name, Tailscale DNS name or Tailscale IP, with an optional SSH login.
+- R-FQ3VN: A Tailscale host's SSH host key is checked against the keys Tailscale advertises, without touching
+  known-hosts files; a host Tailscale cannot verify gets an actionable error (known gap in detail).
+- R-J6JCW: Changing the Tailscale setting reconnects the host, keeping its identity and sessions; it dismisses a sign-in
+  opened only for an automatic update but not one a user's Update or Uninstall awaits.
+- R-G12EN: A host that still owns Podman resources has its SSH route protected from edits.
+
+**Host identity**
+
+- R-VDHBP: A host's identity is generated by its supervisor at install time and survives address changes; wiping and
+  reinstalling makes a new identity without the old sessions.
+- R-NEN0F: If a destination presents a different identity than recorded, the helm says so and asks whether to adopt the
+  new host or fix the destination; it never silently merges.
+- R-JWFRY: An entry reaching a machine another entry holds connects nothing, names that entry and asks the user to fix
+  one; Farhelm never connects two entries to one machine or resolves this on its own.
+- R-NQMYN: Adopting a new identity for a host resets all five host permissions to asking.
+- R-MXNY1: A host entry is one logical host: approvals, settings changes and confirmed operations follow the entry when
+  its destination or identity changes, with no installation check (exceptions in detail).
+- R-N4JZD: An agent's host edit or removal is refused if the destination changed while its approval card waited.
+- R-T9NMW: A destination change that does not adopt a new identity keeps the host's settings, even on a host never
+  contacted.
+- R-505C2: The New session dialog's default host and recent setups stay tied to the install the user saw; they do not
+  follow the entry to a new identity.
+- R-HG9BC: Uninstall of a Tailscale host with an unchanged destination verifies at confirmation that Tailscale still
+  identifies the same peer, and uses that peer throughout the run.
+
+**One owning helm**
+
+- R-JBJRM: Exactly one helm can own each supervisor and all of its sessions.
+- R-231E4: A host with no owner records the first helm that connects to manage it, including after an upgrade from a
+  version without ownership.
+- R-D4WDY: A helm keeps its ownership identity across updates, restarts and reconnects.
+- R-FS03P: The supervisor refuses a helm other than its owner and reports who owns it and when that helm last connected.
+- R-T95MM: Take over is an explicit user action that moves the host and its sessions to this Farhelm and ends the
+  previous helm's connection.
+- R-QPEP8: A listed host owned by another helm shows Take over in Hosts and refuses Setup, Update and uninstall until it
+  is taken over.
+- R-D625E: An agent's request to add a host cannot take it over; when the supervisor reports an install identity, the
+  refusal directs the user to Add host.
+- R-X43PM: Adding a host whose supervisor reports no install identity is refused, for users and agents alike, explaining
+  why takeover is unavailable.
+- R-QEC6R: Ownership guards against connecting two helms by accident and is not a security boundary: local tools running
+  as the same user still reach the supervisor socket (accepted).
+
+**Host settings**
+
+- R-G8CKR: Every host, the local one included, has a settings dialog holding its destination, alias, icon and color,
+  checkout folder and five permissions (list in detail).
+- R-FDMZZ: In the host settings dialog the header and footer stay visible while only the settings between them scroll.
+- R-MQYRV: The host settings' Checkouts section sits between Appearance and Permissions, needs an explicit Save, checks
+  only the path's shape, and affects only new checkouts.
+- R-2W26P: Hosts offer sixteen icons and seven identity colors, kept by the helm; the color tints the icon and
+  optionally terminal frames, never a status or the host name.
+- R-DF4WV: New Tensorlake and container hosts allow YOLO launches without asking; every other permission, and YOLO on
+  other hosts, starts off until the user turns it on.
+
+**Connection state and Hosts**
+
+- R-8E8QE: Each host's connection state is always visible on its rail avatar, with its name and connection phase on
+  hover and to screen readers.
+- R-HJNNB: Reconnecting to a host uses bounded retries, then periodic low-frequency re-probing, so a host that comes
+  back resurfaces by itself.
+- R-72Z0W: Hosts replaces the session content with the complete host management surface; each host row and its rail
+  avatar share one actions menu.
+- R-Q9DND: Leaving or hiding Hosts never stops a running host operation or hides its confirmation dialog.
+- R-RKE1Q: Remove works while a registered SSH host's Setup, Update or Uninstall check waits for a sign-in answer;
+  removing closes the question and ends the check.
+- R-R1GH5: A discovery result or setup confirmation that arrives later still belongs to the host entry it started from.
+- R-790N1: The final step of a successful Uninstall forgets the host under the same rules as Remove.
+
+**The SSH client**
+
+- R-8VFFN: Farhelm supports an OpenSSH client at least as new as the one Ubuntu 24.04 LTS or the previous major macOS
+  version ships.
+- R-S63TE: Farhelm uses two shared connections per SSH host, one for sessions and one for setup and updates, and reuses
+  an existing shared connection, even one the user started by hand.
+- R-VE1SC: Farhelm never uses a shared-connection socket path longer than the operating system allows; whether a
+  supported username whose shared socket cannot fit may have that connection run unshared, without interactive sign-in,
+  is undecided (open question).
+- R-GX5EV: Two host aliases reaching the same host, user and port through different `ProxyCommand` routes are
+  unsupported and may share one connection; Farhelm does not look for this (accepted).
+
+**SSH sign-in**
+
+- R-REZPK: Session sign-in can ask for a verification code, password, key passphrase or unknown host key's confirmation
+  through OpenSSH's askpass, and show a security-key notice; Tensorlake never prompts.
+- R-K0SBY: After a sign-in question is cancelled, expires after two minutes, or sign-in fails, the host waits for an
+  explicit retry in the running helm, while a failure before any question still retries automatically; whether helm
+  startup also retries it is undecided (open question).
+- R-9AFPY: Answers to sign-in questions are sent to SSH without being stored or logged.
+- R-1DB87: A sign-in question can open beside a visible **Answer** or **Sign in** control in the attention row, Hosts or
+  the unavailable session card; pressing one opens the pending question there.
+- R-D1FSJ: The sign-in popover shows the purpose and the host's question with line breaks kept and control characters
+  escaped; the answer is masked until **Show**; **Send** or Enter answers and **Cancel** stops the attempt.
+- R-CVWH9: A security-key notice gives the touch instruction and **Cancel**, and closes when SSH stops waiting for the
+  touch.
+- R-GN80N: A host's rail avatar carries an amber key while sign-in is waiting or needed.
+- R-KX694: An open sign-in question can play a chime, controlled by **Settings → Notifications → SSH sign-in**, on by
+  default.
+- R-Q2R2Z: Add host shows the setup connection's sign-in question in the dialog below the destination; cancelling it
+  stops the check and keeps the destination and alias.
+- R-17698: Setup, Update and Uninstall can ask for the setup connection through the attention row; an expired setup
+  connection can need another sign-in after confirming.
+- R-1664T: A sign-in question opened by a manual action takes focus only while the user still waits on that action; an
+  automatic Update's Setup question waits in the attention row.
+- R-RRYM6: The sign-in popover opens on **Answer**, on a manual action needing the same connection, or on an answer that
+  hands focus to it under the focus rules (handoff targets in detail).
+
+**Misbehaving hosts**
+
+- R-RZ399: A host that crowds or clutters the helm's and GUI's views is remedied by removing it; Farhelm need not defend
+  against that (accepted).
+- R-HHDYN: A host must still never compromise the helm, corrupt the helm's own state, or affect other hosts' security or
+  data.
+- R-NE2D6: A terminal made slow, or a viewer whose memory is exhausted, by hostile escape sequences through the bundled
+  terminal library is accepted; the remedy is upgrading the library, never a Farhelm workaround.
+- R-JY959: A supervisor can fill the helm's log with large unexpected messages; Farhelm need not limit that (accepted).
+
+## Rules
+
+### R-N7N6P: How the helm reaches each supervisor
+
+Beyond R-AN2WP (which transport reaches which supervisor, all carrying one protocol): the helm holds a connection of its
+own to every registered supervisor, which is why R-H6T42 asks the network to reach each of them.
+
+enforced_by: review
+
+### R-H6T42: The helm's machine reaches every supervisor
+
+The helm connects directly to each supervisor; how the network carries that is the user's (R-9TEP1).
+
+enforced_by: review
+
+### R-FN54D: No relaying between supervisors
+
+The helm reaches a container's own supervisor directly.
+
+enforced_by: review
+
+### R-QMF7T: A transport-independent protocol
+
+Local IPC, SSH and Podman exec carry the same protocol, and nothing in it depends on which one, or on what kind of host
+or provider the supervisor runs on.
+
+enforced_by: review
+
+### R-V1HRE: No network listeners but recipe tunnels
+
+Only a full-authority helm connection can claim those ports, and the helm limits claims to environment hosts. They are
+not protocol doorways: the supervisor's only connection doorway is its Unix socket. The supervisor knows neither the
+environment provider nor the recipe's destinations.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/tcp_relays.rs::dropping_claims_closes_pending_sockets_and_releases_listeners,
+test:crates/farhelm/tests/e2e/tcp_relays.rs::supervisor_refuses_non_loopback_zero_port_and_missing_session, review
+
+### R-2CT9W: The helm's own machine
+
+Its supervisor is the one the desktop app starts or reuses. The helm manages it through the same discovery-first flow as
+remote hosts, minus SSH: a supervisor that answers is discovered and registered like any other.
+
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::a_running_local_supervisor_is_still_discovered, review
+
+### R-8E43S: No install on the helm's own machine
+
+The desktop app starts that machine's supervisor itself whenever it opens and none answers, so the panel never builds a
+second installation beside the app's. Until a supervisor exists, the local host appears with that instruction, not as a
+phantom unreachable host. The local row's unreachable state tells "no supervisor is running on this machine" apart from
+a generic transport failure, and any detail the helm gives is shown as evidence, never as the instruction.
+
+Why: that is the one case whose remedy is something the user does on the machine they are already sitting at.
+
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::an_absent_local_supervisor_is_answered_with_reopen_the_app,
+test:crates/farhelm-helm/src/provisioning.rs::an_absent_local_supervisor_cannot_be_installed_through_update,
+test:crates/farhelm-helm/src/manager.rs::the_local_row_with_no_supervisor_says_so,
+test:crates/gui/farhelm-gui/src/hosts/identity/phase/tests.rs::the_local_remedy_is_the_apps_sentence_alone_and_the_helms_detail_stays_evidence,
+test:crates/gui/farhelm-gui/src/hosts/offers/tests.rs::the_local_host_without_a_supervisor_offers_no_install
+
+### R-V0EFW: SSH sign-in questions are shown
+
+The sign-in question is an interactive authentication prompt; R-REZPK and the rules after it say which and how.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/sign_in/tests.rs::startup_opens_the_question_and_send_can_focus_the_next_one
+
+### R-ER0B2: The registry belongs to the helm
+
+enforced_by: review
+
+### R-JHRV0: Exactly the registry's hosts
+
+Session-owned hosts are the sandbox and container session hosts of parts `environments-sandbox-sessions` and
+`environments-containers`.
+
+enforced_by: test:crates/farhelm-helm/src/manager.rs::sync_registry_starts_and_stops_actors_to_match_the_registry,
+test:crates/farhelm-helm/src/hosts.rs::session_owned_hosts_stay_listed_with_offline_manager_metadata, review
+
+### R-SD8RV: Aliases
+
+The host details view keeps the real destination visible.
+
+enforced_by:
+test:crates/farhelm-helm/src/hosts.rs::setting_an_alias_renames_the_listing_without_touching_the_destination,
+test:crates/farhelm-helm/src/hosts.rs::aliasing_onto_another_hosts_name_is_a_conflict,
+test:crates/farhelm-helm/src/hosts.rs::the_local_host_accepts_an_alias,
+test:crates/gui/farhelm-gui/src/hosts/identity/phase/tests.rs::the_destination_shows_only_behind_an_alias
+
+### R-F3FBJ: An alias when adding
+
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::a_setup_confirmation_registers_the_dialogs_alias,
+test:crates/gui/farhelm-gui/src/hosts/add/tests.rs::a_blank_alias_is_sent_as_none_and_a_malformed_one_is_refused_before_contact
+
+### R-0JSSM: Adding an existing destination is refused
+
+An existing entry is set up again from its own row instead. What counts as already present is the destination exactly as
+typed, plus R-JWFRY's identity check, which refuses a second entry reaching a machine another entry holds.
+
+Why: it is almost certainly a mistake.
+
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::an_add_of_an_existing_destination_is_refused_before_ssh,
+test:crates/gui/farhelm-gui/src/hosts/add/tests.rs::a_destination_already_added_is_refused_naming_it_without_a_probe
+
+### R-ZXKT0: Correcting a destination
+
+Exception: a Tensorlake sandbox Farhelm created cannot have its destination corrected (part `tensorlake-hosts`).
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::update_ssh_destination_preserves_everything_else,
+test:crates/farhelm-helm/src/hosts.rs::retargeting_a_host_reconnects_it_to_the_new_destination
+
+### R-NJ35R: Removing forgets
+
+The supervisor and its sessions reappear on re-registration. Environment hosts (Tensorlake sandboxes and containers) are
+the exception: removing one destroys its resource, as parts `tensorlake-hosts` and `environments-containers` describe.
+
+enforced_by: test:crates/farhelm-helm/src/hosts.rs::removing_a_host_forgets_it_and_its_cached_sessions, review
+
+### R-5P8XB: Disposing of a gone host's sessions
+
+enforced_by: test:crates/farhelm-helm/src/hosts.rs::removing_a_host_forgets_it_and_its_cached_sessions
+
+### R-JM5AR: Viewer state belongs to the host entry
+
+The marks are notification read and cleared marks. They survive editing, retargeting or adopting the entry.
+
+Known gap: on upgrading to per-host-entry storage, viewer state the helm cannot attribute to one host starts fresh.
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::viewer_state_is_paired_and_follows_only_the_entry_lifetime
+
+### R-0380F: Where a short name comes from
+
+This holds whenever a surface uses a host's short name.
+
+enforced_by: test:crates/farhelm-proto/src/host_name.rs::explicit_alias_is_preserved,
+test:crates/gui/farhelm-gui/src/hosts/identity/tests.rs::only_the_local_hosts_own_name_reads_local
+
+### R-SB75R: Parsing the first label
+
+For the first-label case, parsing removes `ssh://`, a user prefix through the last `@`, brackets, and a port only in an
+SSH URI or after a bracketed address. In SSH URIs the port can be a service name or empty, and a trailing slash is
+removed. All-digit-and-dot destinations stay whole, including abbreviated IPv4 spellings. IPv6 addresses stay whole,
+including any scope suffix. A dot-less name stays as it is. A leading dot keeps the whole remainder.
+
+enforced_by: test:crates/farhelm-proto/src/host_name.rs::hostnames_use_the_first_label_after_destination_syntax,
+test:crates/farhelm-proto/src/host_name.rs::addresses_remain_whole
+
+### R-G048R: Short names are display only
+
+enforced_by: review
+
+### R-Z97BQ: An empty short name
+
+enforced_by: test:crates/gui/farhelm-gui/src/session_list/tests.rs::a_host_without_a_short_name_shows_its_registry_name
+
+### R-KAS2T: Opting into Tailscale
+
+The configuration and API spelling is `tailscale: true`; the agent command is in part `agent-cli-launch`.
+
+enforced_by: review
+
+### R-8NGCK: Resolving a Tailscale node
+
+enforced_by: test:crates/farhelm-helm/src/ssh/tailscale.rs::finds_peers_by_ip_and_name
+
+### R-FQ3VN: Verifying a Tailscale host
+
+The peer must advertise the host key its SSH server presents. The user's SSH credentials and interactive sign-in still
+apply.
+
+Known gap: a peer running only an ordinary SSH server may advertise no key, so it cannot be verified this way.
+
+enforced_by: test:crates/farhelm-helm/src/ssh/tailscale.rs::requires_one_node_with_a_key, review
+
+### R-J6JCW: Changing the Tailscale setting
+
+The change answers busy if a question that an Update or Uninstall the user started is waiting on still holds the
+connection after a few seconds.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning/tests/automatic_sign_in.rs::tailscale_route_edit_retires_automatic_only_checks_and_preserves_manual_questions,
+test:crates/farhelm-helm/src/hosts.rs::tailscale_toggle_releases_the_old_route_before_writing
+
+### R-G12EN: Podman resources protect the route
+
+The resources are containers, images and helpers.
+
+enforced_by: review
+
+### R-VDHBP: Identity is the supervisor's
+
+Hosts carry stable identifiers independent of their address. A reinstalled supervisor's predecessor's sessions are gone
+with the old install.
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/connection.rs::supervisor_hello_carries_a_real_stable_host_identity, review
+
+### R-NEN0F: A changed identity is asked about
+
+Examples: a wiped and reinstalled host, a recycled address.
+
+enforced_by: test:crates/farhelm-helm/src/manager.rs::an_identity_mismatch_freezes_the_host_and_writes_nothing,
+test:crates/farhelm-helm/src/manager.rs::adopting_a_mismatched_identity_purges_the_old_cache_and_reconnects
+
+### R-JWFRY: Two entries never share a machine
+
+The entry says which entry holds the machine, by name, and asks the user to remove that entry or change this one's
+destination and then press Retry.
+
+enforced_by: test:crates/farhelm-helm/src/manager.rs::a_second_entry_reaching_a_known_identity_is_a_duplicate,
+test:crates/farhelm-helm/src/hosts.rs::a_second_entry_for_one_install_is_marked_duplicate_and_serves_nothing,
+test:crates/farhelm-helm/src/manager.rs::a_frozen_duplicate_never_dials_again_on_its_own
+
+### R-NQMYN: A new identity is asked about again
+
+The five are the permissions of R-G8CKR. This still holds under R-MXNY1.
+
+Why: each permission is a judgment about the install the user knew, and a new identity, whether a reinstall or a
+different machine, is one they have not judged.
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::adoption_resets_the_host_to_asking_before_yolo_launches,
+test:crates/farhelm-helm/src/store.rs::adoption_resets_the_host_to_asking_before_farhelm_commands,
+test:crates/farhelm-helm/src/store.rs::browser_permissions_are_identity_bound_and_reset_on_adoption, review
+
+### R-MXNY1: One logical host
+
+Correcting an entry's destination, or adopting a new identity for it, changes the machine or installation behind the
+entry, not which host it is to the user; a user who wants a different host replaces the entry instead. An operation
+still in flight when the destination changes or a new identity is adopted (an approved stop, restart, rename, create or
+clone, an "Always allow" answer, a change to the setting for running `farhelm` commands without asking, a confirmed
+uninstall) may be carried out against the entry's new machine, and Farhelm adds no check of the installation identity to
+prevent that.
+
+Exceptions: agent host edits and removals (R-N4JZD), and a Tailscale host's Uninstall (R-HG9BC).
+
+enforced_by: review
+
+### R-N4JZD: Agent host edits pin the destination
+
+The agent host requests are in part `agent-cli-launch`.
+
+Why: their approval cards show the destination explicitly, so the user approved that destination.
+
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_host_remove_racing_a_gui_retarget_is_refused
+
+### R-T9NMW: A destination change keeps settings
+
+enforced_by: review
+
+### R-505C2: The New dialog stays with the install
+
+Beyond R-5QZ93 (recent setups are kept per target install): the New session dialog's default host is tied to the install
+the user saw too, and, unlike approvals and settings, neither follows the entry to a new identity.
+
+enforced_by: review
+
+### R-HG9BC: A Tailscale host's Uninstall checks its peer
+
+The run keeps that peer's address, advertised SSH keys and connection policy for its checks and removals. This narrows
+R-MXNY1.
+
+Why: the same name can come to resolve to another machine.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning.rs::tailscale_uninstall_pins_the_confirmed_peer_or_refuses_peer_drift
+
+### R-JBJRM: One owning helm
+
+enforced_by: test:crates/farhelm-supervisor/src/service/connection.rs::helm_owner_admission_probe_and_takeover
+
+### R-231E4: The first helm becomes the owner
+
+enforced_by: test:crates/farhelm-supervisor/src/service/connection.rs::helm_owner_admission_probe_and_takeover, review
+
+### R-D4WDY: A helm's identity is stable
+
+enforced_by: review
+
+### R-FS03P: Refusing another helm
+
+enforced_by:
+test:crates/farhelm-supervisor/src/service/connection.rs::supervisor_hello_reports_the_owners_identity_to_a_claimless_reader,
+test:crates/farhelm-supervisor/src/service/connection.rs::helm_owner_admission_probe_and_takeover
+
+### R-T95MM: Take over
+
+A new Farhelm can recover a host after the old registry is lost by adding the host again and confirming Take over.
+
+enforced_by: test:crates/farhelm-supervisor/src/service/connection.rs::helm_owner_admission_probe_and_takeover,
+test:crates/farhelm-helm/src/provisioning.rs::takeover_discovery_waits_for_one_user_confirmation,
+test:crates/gui/farhelm-gui/src/hosts/add/tests.rs::a_discovered_owner_requires_takeover_confirmation
+
+### R-QPEP8: A host owned elsewhere
+
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::an_owned_elsewhere_host_refuses_setup_update_and_uninstall
+
+### R-D625E: Agents cannot take over
+
+enforced_by: review
+
+### R-X43PM: No install identity, no takeover
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning.rs::a_new_owned_host_without_install_identity_explains_the_refusal
+
+### R-QEC6R: Ownership is not a security boundary
+
+Accepted: local tools running as the same user keep access to the supervisor socket, because the local security boundary
+is the Unix account (R-0T985).
+
+enforced_by: review
+
+### R-G8CKR: The host settings dialog
+
+The dialog holds: the destination (SSH hosts); the alias; a chosen icon and color; the checkout folder; whether the host
+starts YOLO sessions without asking; whether its sessions manage sessions on this same host without asking; whether it
+runs `farhelm` commands from its sessions without asking; and separate permissions to open public links and
+local-network links without asking (what each allows is in the agent command-line and link parts).
+
+enforced_by: test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::each_permission_saves_its_own_route_and_field,
+review
+
+### R-FDMZZ: The settings dialog's fixed header and footer
+
+The header and footer include the close controls and the note that the checkout folder needs an explicit Save while
+other changes save as they are made.
+
+enforced_by: review
+
+### R-MQYRV: The Checkouts section
+
+This holds for every host kind. An empty folder uses the default from Settings → Checkouts, shown as a placeholder;
+**Use default** clears a saved override. Saving checks the path's shape without contacting the host. Existing checkouts
+stay where they are. The checkout folder needs an explicit Save, while the other host settings save as they are changed.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::the_checkouts_section_sits_between_appearance_and_permissions_on_every_host,
+test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::the_host_folder_saves_under_the_hosts_key_and_use_default_clears_it,
+review
+
+### R-2W26P: Host icons and colors
+
+A remote host offers sixteen icons, with the cloud as the default, and the default foreground or one of seven identity
+colors: lavender, orchid, teal, steel, sand, copper and red. The local host starts with the laptop in red but offers the
+same choices. The choice is shared with every client. The terminal frames are tinted when **Color terminal frames by
+host** is on. Red identifies a host and says nothing about its state.
+
+enforced_by: test:crates/gui/farhelm-gui/src/hosts/identity/tests.rs::each_host_color_tints_with_its_palette_entry,
+test:crates/gui/farhelm-gui/src/hosts/settings/tests.rs::an_appearance_choice_saves_icon_and_color_together,
+test:crates/farhelm-helm/src/hosts.rs::appearance_route_validates_stores_and_announces_only_changes, review
+
+### R-DF4WV: Permission defaults
+
+New Tensorlake and container hosts start with **Start YOLO sessions without asking** on; other hosts ask first. Every
+host asks before carrying out an acting `farhelm` command from one of its sessions. **Manage sessions on this host
+without asking** and both link permissions start off on every host, Tensorlake sandboxes included, until the user
+explicitly turns them on, including hosts that existed before the settings did.
+
+enforced_by: test:crates/farhelm-helm/src/store.rs::hosts_start_asking_and_yolo_without_asking_is_set_per_host,
+test:crates/farhelm-helm/src/store.rs::hosts_start_asking_and_commands_without_asking_is_set_per_host,
+test:crates/farhelm-helm/src/store.rs::own_sessions_without_asking_is_independent_and_default_off,
+test:crates/farhelm-helm/src/store.rs::browser_permissions_are_independent_and_default_off, review
+
+### R-8E8QE: Connection state on the rail
+
+R-CF9KE in the hosts-ui part states the same promise; a change to one is a change to both.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/host_rail/tests.rs::each_avatar_draws_its_dot_and_names_its_phase,
+test:crates/gui/farhelm-gui/src/session_list/host_rail/tests.rs::an_avatars_hover_help_is_its_name, review
+
+### R-HJNNB: Bounded retries, then re-probing
+
+For example, a host that comes back overnight reappears without user action.
+
+enforced_by: test:crates/farhelm-helm/src/manager.rs::active_retries_follow_the_ladder_then_settle_into_reprobing,
+test:crates/farhelm-helm/src/manager.rs::a_returning_host_reconnects_on_the_reprobe_cadence
+
+### R-72Z0W: The Hosts surface
+
+The older-host update button is also available inline in Hosts. A global details switch shows the evidence and remedies
+behind each host's phase.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/host_rail/tests.rs::hosts_swaps_the_list_for_the_panel_and_back_keeping_focus,
+test:crates/gui/farhelm-gui/src/hosts/tests.rs::details_open_and_close_every_row, review
+
+### R-Q9DND: Hiding Hosts stops nothing
+
+enforced_by: review
+
+### R-RKE1Q: Remove during a sign-in
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/hosts/setup/tests.rs::remove_starts_during_host_setup_sign_in_and_defers_ready_replay
+
+### R-R1GH5: Late results keep their entry
+
+This holds after a removal or any re-registration: a late result never belongs to a newer entry.
+
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::remove_host_rejects_stale_install_confirmations,
+test:crates/farhelm-helm/src/provisioning.rs::stale_setup_confirmation_preserves_retargeted_host_paths
+
+### R-790N1: Uninstall's last step is a Remove
+
+The rules are R-09A25, R-RKE1Q and R-R1GH5.
+
+enforced_by: test:crates/farhelm-helm/src/provisioning.rs::a_confirmed_uninstall_runs_in_order_and_forgets_the_host
+
+### R-8VFFN: The supported OpenSSH client
+
+enforced_by: review
+
+### R-S63TE: Two shared connections
+
+Existing shared connections are reused, including one the user started by hand.
+
+Why: so the two can each work on a server that only allows one session per connection.
+
+enforced_by: test:crates/farhelm-helm/src/ssh.rs::the_supervisor_connection_and_provisioning_use_different_sockets,
+review
+
+### R-VE1SC: The shared connection's socket
+
+Common ground: Farhelm never uses a shared-connection socket whose path exceeds the operating system's limit.
+
+open-question: P0695.3 says "The shared socket's path must fit the operating system limit", and P0694.1 (R-6HYTC) that
+usernames of up to 20 characters "must work on Linux and macOS ... including wherever Farhelm places sockets". I0283.4
+(R-G3SZD) says "The supervisor socket fits the Unix socket limit for the usernames [P0694.1] supports on Linux and most
+of them on macOS; provisioning's is one character longer, and each connection decides its own fit", and that where a
+socket cannot fit, "that connection runs with connection sharing explicitly off (`ControlMaster=no`, `ControlPath=none`)
+instead of failing". The code does the latter (`crates/farhelm-helm/src/ssh.rs`): the supervisor connection's socket
+fits usernames up to 22 characters on Linux and 17 on macOS with the default state directory, one fewer for
+provisioning's, and an unshared connection runs in batch mode, so it cannot show sign-in questions. Must every supported
+username's socket fit, or is the unshared fallback acceptable? The other side is R-G3SZD; R-6HYTC holds the same
+question. Old precedence, not a resolution: P0694.1 and P0695.3 are in the old maintainer-confirmed decisions section,
+and under I0001.2 (now R-STXSN) the product spec governs observable behavior; both favour P0694.1's side, that usernames
+of up to 20 characters work wherever Farhelm places sockets.
+
+enforced_by: test:crates/farhelm-helm/src/ssh.rs::sharing_is_used_where_the_socket_fits_and_turned_off_where_it_cannot,
+review
+
+### R-GX5EV: Aliases through different proxy routes
+
+Such aliases may share one connection, and an operation meant for one can reach the other machine.
+
+Why: the helm shares SSH connections by OpenSSH's connection hash, which does not include the proxy command.
+
+enforced_by: review
+
+### R-REZPK: What sign-in may ask
+
+The security-key presence notice appears when OpenSSH can show it. Tensorlake uses Farhelm's key without prompting.
+
+enforced_by: review
+
+### R-K0SBY: After a failed sign-in
+
+Beyond R-9ZQ3Y (the attention row's **Sign-in needed** with **Sign in**): after a cancelled, expired or failed sign-in
+the host shows **Sign-in needed** and waits for an explicit retry. A connection that drops after a successful sign-in
+can ask again on reconnect.
+
+open-question: P0696.2 says the host "waits for an explicit retry"; I0294.3 says the attempt freezes "until Retry or
+startup". Today a restarted helm starts each host's actor active and tries the host again without a separate Retry.
+Should helm startup retry such a host? The other side is R-MX1T3. Old precedence, not a resolution: P0696.2 is in the
+old maintainer-confirmed decisions section, and under I0001.2 (now R-STXSN) the product spec governs observable
+behavior; both favour waiting for an explicit retry.
+
+enforced_by:
+test:crates/farhelm-helm/src/ssh_sign_in/tests.rs::cancellation_kills_the_owned_process_and_revokes_the_question, review
+
+### R-9AFPY: Sign-in answers are never kept
+
+enforced_by: review
+
+### R-1DB87: Where a sign-in question opens
+
+The question meant here is one that opened automatically. Hosts and the unavailable session card each offer **Sign in**.
+
+enforced_by: test:crates/gui/farhelm-gui/src/sign_in/tests.rs::explicit_sign_in_waits_for_the_requested_hosts_question,
+review
+
+### R-D1FSJ: The sign-in popover
+
+enforced_by: review
+
+### R-CVWH9: The security-key notice
+
+enforced_by: review
+
+### R-GN80N: The amber key
+
+enforced_by: review
+
+### R-KX694: The sign-in chime
+
+enforced_by: review
+
+### R-Q2R2Z: Sign-in inside Add host
+
+The sessions connection may ask again after the dialog closes.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/hosts/add/tests.rs::cancel_inline_ssh_sign_in_keeps_the_destination_and_alias
+
+### R-17698: The setup connection's sign-in
+
+A setup connection that expired while a confirmation was open can require another sign-in before work starts.
+
+enforced_by: review
+
+### R-1664T: When a sign-in question takes focus
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/sign_in/tests.rs::an_automatic_setup_question_keeps_focus_in_an_untouched_window,
+test:crates/gui/farhelm-gui/src/sign_in/tests.rs::add_run_focuses_the_sessions_question_while_setup_waits_for_it
+
+### R-RRYM6: When the sign-in popover opens
+
+The focus rules are part `keyboard-focus`'s. The handoff may open the next question of the same sign-in or an
+already-waiting question from another sign-in.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/sign_in/tests.rs::a_touch_and_answer_only_hand_focus_to_the_same_attempt_or_already_waiting_hosts,
+test:crates/gui/farhelm-gui/src/sign_in/tests.rs::startup_opens_the_question_and_send_can_focus_the_next_one
+
+### R-RZ399: Removing the host is the remedy for clutter
+
+Confirmed by the maintainer on 2026-10-01.
+
+The allowance covers a misbehaving host whose effect is limited to what the helm and the GUI show. For example, a host
+may report enough sessions that sort first to push every other host's sessions out of the merged all-hosts list, which
+is capped, and so out of agents' fleet listings, which have no per-host option. In the GUI, per-host views still show
+the others, routing by session id still reaches them, and removing the host restores the list. R-HHDYN bounds this.
+
+enforced_by: review
+
+### R-HHDYN: What a host must never do
+
+This bounds R-RZ399, R-NE2D6 and R-JY959, as R-S4PS3 does for denial of service.
+
+enforced_by: review
+
+### R-NE2D6: Terminal-library slowness is accepted
+
+Escape sequences with huge repeat counts, link records or combining characters that pile up, and the library's own
+caches, can do this. Upgrading the library applies when upstream fixes such a problem. This does not extend to a host
+gaining execution, reading secrets, or changing what Farhelm does on other hosts.
+
+enforced_by: review
+
+### R-JY959: A host may fill the helm's log
+
+This does not extend to a host gaining execution, reading secrets, or changing what Farhelm does on other hosts.
+
+enforced_by: review

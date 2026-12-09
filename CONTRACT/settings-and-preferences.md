@@ -1,0 +1,410 @@
++++
+kind = "hub"
+scope = "Helm preferences: one shared preference row, no per-client copies, the roster of shared preferences, Settings dialog shell, search, save/close flow, GUI writes not undoing agent changes, failed-save reporting and the best-effort preference-save exceptions"
++++
+
+# Settings and shared preferences
+
+This part is the hub for the helm's shared preferences and the Settings dialog that edits them: which choices the helm
+keeps for every client, how changes travel, what a GUI save may and may not overwrite, how a failed save is reported,
+and the Settings dialog's shell, search, saving and closing. What each setting does belongs to its feature's part: a
+default, validation or migration that changes one feature's behavior is that feature's rule as well. The always-read
+error rule and its full list of best-effort exceptions are in the global part.
+
+## Summary
+
+**The shared preferences**
+
+- R-QSAZ4: The helm keeps shared preferences for every client, among them web-link click ownership, the quick-launch
+  template, naming and number keys, the confirmation opt-outs, frame coloring, download-opening types and automatic
+  remote-host updates (list in detail).
+- R-NYP2Z: The two host confirmation choices apply to every host and client of the helm; controls with a natural place
+  in the main UI stay there.
+- R-6R5W6: No client keeps its own copy of shared preferences: the helm pushes them on connect and change, and the
+  window writes each change back.
+- R-FF3JB: Per-client persistence is not wanted for shared preferences, including announcement and upgrade-highlight
+  dismissals and rail expansion.
+- R-A39SS: Preference changes, by an agent or the CLI included, reach the open window live; selection, template
+  shortcuts and file opening read the current values.
+
+**GUI writes and failed saves**
+
+- R-EJJ1R: A GUI write must not undo a change an agent or the CLI made while that view was open; the display may lag
+  until the next interaction (exceptions in detail).
+- R-C4076: Saving a checkout folder or post-clone command (Use default included) sends the loaded value; the helm
+  refuses if it changed, and the editor reports and reloads.
+- R-ZAXXN: By default a failed GUI save is reported, the attempted change discarded, and the next view or save starts
+  from the helm's report (exceptions in detail).
+- R-9VCZC: The GUI never retries or replays a failed save on its own.
+- R-D9AFP: Failed saves of helm-side preferences (list order, last selection, compact layout, feedback contact) are
+  logged, not surfaced; the choice lasts until the next helm read.
+- R-WTXW1: Sidebar width, terminal text size and navigation rail expansion save best effort; if the latest save fails
+  the control falls back to the saved value.
+- R-GP73S: Failed newest saves of quick-launch naming, frame colors, link-click behavior, trust-hint visibility, host
+  confirmations and opt-out-on revert and show an adjacent error (exceptions in detail).
+- R-MX3GK: For naming, frame colors and link clicks a failed newest save also reverts the shared choice used by mounted
+  terminals and later actions.
+- R-FN7TM: A superseded save result neither reports an error nor reverts a newer choice.
+- R-P8E54: A trust-hint choice copied into a reopened Settings or another mounted hint stops being current when its save
+  fails; reopening never inherits the failed choice or alert.
+
+**The Settings dialog**
+
+- R-AP3N5: The rail's gear opens Settings, whose sidebar has General, Where sessions run and Agents groups (list in
+  detail); App shows only with an active updater.
+- R-N04HD: Settings section icons sit on blue, teal or orchid tiles by group; the selected row uses the solid selection
+  fill; page headings stay above the scroll (heading contents and Notifications' sub-headings in detail).
+- R-4YYYY: Settings keeps one height capped by the window, fixed header, footer and search; at 620px wide or less it
+  shows the section or the list, with **‹ Settings** back.
+- R-7GS15: The gear always opens the Sessions section and focuses its first switch, even at phone width; trust hints
+  open the agent's page at its trust switch.
+- R-JAXZF: When Settings closes, focus returns to the control that opened it if that is still available.
+
+**Search**
+
+- R-JTDBW: Settings **Search** finds settings by section, label or help text; while active, the list shows matching
+  sections under group headings with counts.
+- R-BD379: Cmd+F (Mac) or Ctrl+F (Linux) moves focus to Settings search, except where a Linux text field uses Ctrl+F to
+  move its caret.
+- R-2KR14: A click or Enter on a search result opens it and reveals its control, or the top of its section for a choice
+  group or help entry (result cards and marking in detail).
+- R-X1F3D: Escape in the Settings search field clears the query before it closes the dialog.
+
+**Saving and closing**
+
+- R-EV4ZQ: Settings keeps unsaved fields, outcome lines and pending saves across section switches, dots each edited
+  field and section, and keeps its footer visible; section buttons follow the platform's normal Tab rules.
+- R-2743Q: Switches outside forms save at once; forms have one footer Save and Discard on pages with unsaved changes
+  (the recipe and credential editors' actions too); Checkouts saves folder then command.
+- R-NR1D5: Closing Settings first waits for an outstanding save, Test, Clear or Delete; a refusal keeps it open, and any
+  input meanwhile cancels the close (exceptions in detail).
+- R-NS0X3: Closing Settings with unsaved changes asks once, naming the affected forms, with **Keep editing**,
+  **Discard** and **Save** (page shown in detail).
+- R-MBG7X: A saving close sends saves one at a time; the first failure, a credential replacement that missed hosts while
+  closing, or two different unsaved Tensorlake keys keep Settings open (details).
+- R-7HPJ6: Settings close answers and page Saves apply only to the drafts present when they started; new or changed
+  drafts stay in Settings for a fresh action.
+- R-56SP9: If a dialog or menu opened from Settings still awaits input when the saves finish, both stay open (a form's
+  own footer Delete confirmation is not one: R-T2QB1).
+- R-T2QB1: A form's own unanswered Delete confirmation in its pinned footer never holds Settings open (R-56SP9): a close
+  that saves that form takes it away.
+- R-V4FJX: Treat the helm as a low-latency, reliable remote for Settings: add no asynchronous flows or dialog-outliving
+  notices to let someone move on early.
+- R-32JTB: Waiting for a helm round trip after Save or similar before Settings closes or an editor is left is accepted,
+  not a defect.
+
+## Rules
+
+### R-QSAZ4: The roster of shared preferences
+
+Besides the session list's order, last selection, visits and compact-row choice (the session-list part), the shared helm
+preferences carry: terminal web-link click ownership; the quick-launch template name and number-key bindings; the
+session-confirmation opt-out; the quick-launch naming choice; terminal-frame coloring; the desktop download-opening
+types; automatic remote-host updates; and whether host setup or host removal confirmation should be skipped after an
+explicit permanent answer. Appearance, sidebar width, terminal text size, rail expansion, the sound switches,
+Announcements and upgrade-highlight dismissals are shared helm preferences too (their own parts). The list is not
+exhaustive: a feature part that makes a choice a helm preference adds it.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/tests.rs::each_switch_saves_its_own_preference_field_under_the_preferences_key,
+review
+
+### R-NYP2Z: Helm-wide host confirmation choices
+
+The two host confirmation choices (skip host setup confirmation, skip host removal confirmation) apply to every host and
+client of this helm. Existing controls that have a natural place in the main UI stay there rather than moving into
+Settings.
+
+enforced_by: review
+
+### R-6R5W6: No per-client copies
+
+The helm pushes its preferences to the window when it connects and whenever they change, and the window writes one on
+change, so a window opens in the same order and on the same session after a reconnect as before it.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/tests.rs::rows_follow_the_pushed_order_and_the_selection_follows_its_session,
+review
+
+### R-FF3JB: No per-client persistence
+
+Per-client persistence means a desktop state file, or anything that lets two clients remember different answers. It is
+not wanted for these shared preferences, including Announcements and upgrade-highlight dismissals and the host rail's
+expansion.
+
+enforced_by: review
+
+### R-A39SS: Changes reach the open window live
+
+A change to these preferences, by an agent or the command line included, reaches the open window as it happens.
+Automatic session selection chooses from the visits as the helm last pushed them, template shortcuts read their bindings
+on each invocation, and the desktop helm reads the current file-opening list for each hover and open request.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/tests.rs::an_open_dialog_follows_a_change_made_elsewhere_with_its_help,
+test:crates/gui/farhelm-gui/src/shortcuts/tests.rs::the_template_rows_follow_the_pushed_preferences_while_open_and_at_each_opening,
+review
+
+### R-EJJ1R: GUI writes never undo agent or CLI changes
+
+The command line and the agent skill are a fully supported surface alongside the GUI, also while a GUI is open, so a GUI
+write must not undo a change an agent or the command line made while that view was open. The view's display may lag
+until the next interaction.
+
+Exceptions: GUI saves of launch templates and of number-key bindings are last-write-wins (R-TSDZ2).
+
+enforced_by: review
+
+### R-C4076: Checkout settings saves are guarded
+
+A save of a checkout folder or the post-clone command carries the stored value the editor loaded; this includes Use
+default on a host's folder. The helm refuses the save if that field has changed, and the editor reports the refusal and
+reloads the stored value before another save.
+
+enforced_by: test:crates/farhelm-helm/src/checkout_config.rs::a_stale_global_folder_save_cannot_overwrite_a_cli_edit,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::a_stale_post_clone_save_waits_for_a_fresh_base_before_editing_again
+
+### R-ZAXXN: The default for a failed GUI save
+
+By default, the GUI reports a failed save, discards the attempted change, and starts the next view or save from what the
+helm reports.
+
+Exceptions: best-effort saves (R-D9AFP, R-WTXW1 and the others the global part lists) are not reported; where a draft
+stays editable, as in the Templates editor and Credentials, the user can correct it and save again.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/tests.rs::a_refused_save_restores_the_stored_value_and_shows_the_error_beside_the_switch,
+review
+
+### R-9VCZC: No automatic retry
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/order/tests.rs::a_refused_write_keeps_the_stored_order_and_shows_nothing,
+review
+
+### R-D9AFP: Best-effort helm-side preferences
+
+Saving the helm-side preference for list order, last selection, compact layout, or the feedback contact is best effort:
+a failure is logged but not surfaced. A helm that lost the preference falls back to the defaults. When the save fails,
+the choice stays in effect only until the next read from the helm and is never resent. This is an exception to R-ZAXXN.
+
+Why: losing next-launch convenience must not turn a choice that already took effect into a failed current operation.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/session_list/order/tests.rs::a_refused_write_keeps_the_stored_order_and_shows_nothing,
+test:crates/gui/farhelm-gui/src/session_list/order/tests.rs::a_refused_compact_write_keeps_the_stored_density_and_shows_nothing,
+review
+
+### R-WTXW1: Best-effort layout preferences
+
+enforced_by: test:crates/gui/farhelm-gui/src/sidebar/tests.rs::a_refused_write_shows_what_the_helm_stores,
+test:crates/gui/farhelm-gui/src/session_pane/header_tests.rs::a_refused_text_size_falls_back_to_the_stored_one,
+test:crates/gui/farhelm-gui/src/session_list/host_rail/expansion/tests.rs::a_refused_expansion_leaves_the_rail_as_stored_and_shows_nothing
+
+### R-GP73S: Failed saves that revert and say so
+
+When the newest save fails, these settings put back the saved choice and show an adjacent error: quick-launch naming,
+terminal-frame colors, terminal link-click behavior, trust-hint visibility, the host setup and removal confirmation
+choices, and turning the session-confirmation opt-out on.
+
+Exceptions: a trust hint's Don't show again save that fails after its session has left the screen is best effort and
+surfaces no error (R-CJ2QS).
+
+Why: for the host confirmation choices and opt-out-on there is no optimistic copy, so a failed save never took effect,
+and silence would hide why the switch snapped back.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/tests.rs::a_refused_save_restores_the_stored_value_and_shows_the_error_beside_the_switch,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::a_refused_link_choice_shows_the_stored_choice_and_a_failure_line,
+review
+
+### R-MX3GK: A failed newest save reverts the shared choice
+
+For quick-launch naming, terminal-frame colors and terminal link clicks, a failed newest save also reverts the shared
+(app-wide) choice, so mounted terminals and later actions cannot keep using a failed save.
+
+enforced_by: review
+
+### R-FN7TM: Superseded save results are silent
+
+When a newer choice has been made since a save was sent, that older save's result (success or failure) neither reports
+an error nor reverts the newer choice.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/hosts/status/tests.rs::a_newer_choice_in_settings_or_elsewhere_retires_the_failed_save,
+review
+
+### R-P8E54: Copied trust-hint choices after a failed save
+
+A trust-hint choice copied by a reopened Settings dialog or another mounted hint also stops being current when its save
+fails. Reopening Settings while that save is pending does not keep the failed choice alive or inherit the closed
+dialog's alert.
+
+enforced_by: review
+
+### R-AP3N5: The Settings sections
+
+The gear at the foot of the host rail opens a settings dialog. Its left sidebar groups **Sessions**, **Appearance**,
+**Terminal**, **Notifications**, **Credentials** and **App** under **General**; App appears only in a desktop app whose
+updater is active. **Where sessions run** holds **Hosts**, **Checkouts**, **Containers**, **Recipes** and
+**Tensorlake**. **Agents** has a page for every launch agent, and an agent without controls has a page that says so.
+Bash and Zsh are shell choices, not agent pages.
+
+Why: an agent without controls still has a page so users looking for that agent can find it and know they have reached
+the right place.
+
+enforced_by: test:crates/gui/farhelm-gui/src/settings/tests.rs::the_dialog_lists_only_the_sections_this_build_has,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::app_is_listed_under_general_while_the_desktop_updater_runs, review
+
+### R-N04HD: The Settings sidebar and page heading
+
+The selected row's solid selection fill comes with a white-tinted tile. The selected page's heading stays above its
+scrollable content and shows its icon, name, description and scope. Notifications keeps **Sounds** and **ntfy alerts**
+sub-headings.
+
+enforced_by: review
+
+### R-4YYYY: The Settings layout
+
+The dialog keeps one height across sections, capped by the window. The header, footer and search field stay in place
+while the page and the section list scroll independently. At 620px wide and below, the dialog shows either the selected
+section or the list, and **‹ Settings** returns to the list.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/tests.rs::the_frame_keeps_one_size_across_sections_capped_by_the_window,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::long_settings_navigation_scrolls_without_moving_search_or_page,
+review
+
+### R-7GS15: Where Settings opens
+
+Trust hints focus the agent's trust switch when it is available.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/tests.rs::the_gear_opens_settings_at_sessions_with_focus_on_its_first_switch,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::the_trust_hint_entry_point_focuses_its_agents_switch_once_known,
+review
+
+### R-JAXZF: Focus after Settings closes
+
+The opener is, for example, the gear or the Settings button in a hook hint.
+
+enforced_by: test:crates/gui/farhelm-gui/src/settings/tests.rs::escape_and_both_close_controls_return_focus_to_the_gear,
+review
+
+### R-JTDBW: Settings search
+
+The **Search** field sits above the section list.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/search/tests.rs::settings_search_narrows_sections_and_reports_their_match_counts
+
+### R-BD379: The search shortcut
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/search/tests.rs::the_search_shortcut_reaches_the_field_from_dialog_fallback_focus,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::ctrl_f_keeps_focus_in_a_settings_field_at_its_end
+
+### R-2KR14: Opening a search result
+
+The results are grouped in cards by section, with matching words emphasized and the current result marked with the
+selection fill.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/search/tests.rs::search_skips_hidden_sections_and_enters_the_selected_switch,
+test:crates/gui/farhelm-gui/src/settings/search/tests.rs::a_top_result_reveals_the_start_of_the_current_scrolled_page,
+review
+
+### R-X1F3D: Escape in search
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/search/tests.rs::escape_restores_the_prior_section_and_close_controls_close
+
+### R-EV4ZQ: Section switches keep work
+
+Section buttons follow the platform's normal Tab rules.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/tests.rs::switching_sections_keeps_a_pending_save_and_a_failure_line,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::an_unsaved_draft_survives_a_section_switch_and_goes_with_the_dialog,
+review
+
+### R-2743Q: How Settings saves
+
+The recipe and credential editors place their own actions in the footer as well. For Checkouts, the same Save writes the
+changed folder and command in order.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/tests.rs::each_switch_saves_its_own_preference_field_under_the_preferences_key,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::one_checkout_save_writes_both_changed_fields_in_order, review
+
+### R-NR1D5: Closing waits for outstanding work
+
+Closing, from Escape or either Close control, first waits for a save, Test, Clear or Delete still out, a switch's save
+included. Recipe builds and deletes, leftover cleanup and Create SSH key carry on by themselves and do not hold it. A
+refusal among the awaited operations keeps Settings open on its page, and any input in the meantime cancels that close.
+
+enforced_by: test:crates/gui/farhelm-gui/src/settings/tests.rs::escape_waits_for_a_switch_save_then_closes,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::a_refused_switch_save_keeps_a_waiting_close_open_on_its_page,
+test:crates/gui/farhelm-gui/src/settings/tests.rs::input_after_a_waiting_close_cancels_it, review
+
+### R-NS0X3: The unsaved-changes question
+
+After any outstanding work (R-NR1D5), closing with unsaved changes asks once. It names the affected forms, each custom
+agent draft by its own name. When the affected forms are on one page, that page is shown behind the question; otherwise
+the shown page stays.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/tests.rs::the_close_question_names_each_custom_agent_draft_and_stays_put,
+test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::two_drafts_on_credentials_show_that_page_behind_the_close_question
+
+### R-MBG7X: A close that saves
+
+A close that saves sends the saves one at a time. The first failure keeps Settings open and shows the affected page with
+its error. A credential replacement that missed hosts while Settings was closing keeps it open on the Credentials
+overview, where those hosts are listed. Two different unsaved Tensorlake keys leave Settings open on Credentials with a
+message to save the desired key first.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/tests.rs::close_save_stops_at_the_first_failure_and_shows_that_page,
+test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::missed_hosts_reported_while_closing_keep_settings_on_the_overview,
+test:crates/gui/farhelm-gui/src/settings/tensorlake_tests.rs::closing_with_two_different_key_drafts_never_chooses_one
+
+### R-7HPJ6: Answers apply to the drafts they started with
+
+The close answers apply to the drafts listed when the question opened, and a page Save to the drafts it started with.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/tests.rs::close_save_leaves_unlisted_forms_and_later_versions_unsaved
+
+### R-56SP9: A newer dialog keeps Settings open
+
+The user closes Settings again after finishing with the newer action.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::a_completed_close_save_keeps_the_newer_tunnel_question,
+test:crates/gui/farhelm-gui/src/settings/credential_tests.rs::a_close_save_does_not_close_over_work_started_while_it_ran
+
+### R-T2QB1: A form's own Delete confirmation does not hold Settings open
+
+Beyond R-2805S (a save chosen for that form takes the unanswered confirmation away): a form's own Delete confirmation in
+its pinned footer does not count as a dialog awaiting input under R-56SP9, so it never keeps Settings open after a
+closing save.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/settings/recipe_leave_tests.rs::a_close_save_takes_an_unanswered_delete_question_away,
+review
+
+### R-V4FJX: The helm is a nearby remote for Settings
+
+For Settings edits and saves, the helm is presumed a low-latency, ordinarily reliable remote. Do not add asynchronous
+flows to Settings editing to account for a helm far away, or notices that outlive the dialog, just so someone can move
+on before a helm round trip settles.
+
+enforced_by: review
+
+### R-32JTB: Waiting for a round trip is accepted
+
+Making someone wait for that round trip after Save or a similar action, before Settings closes or an editor is left, is
+accepted, not a defect.
+
+enforced_by: review
