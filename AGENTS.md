@@ -208,11 +208,12 @@ exhaustive UI module. Adding a provider must require an implementation and a dec
 ## TODO.md and FLAKES.md
 
 `TODO.md` is the maintainer's running list of wanted fixes and features. When a PR addresses an entry, remove that entry
-in the same PR. Do not add entries on your own initiative. Three narrow exceptions: a deflake run (`deflake/AGENTS.md`)
-records the flakes it finds as Deflake entries, recording a newly established open flake in `FLAKES.md` adds its Deflake
-entry, and the plans landing monitor records each judgment call it makes when it answers a blocked plan on the
-maintainer's behalf as an entry in the "Plan decisions to revisit" bucket (`plans/.agents/landing.md`, "Answering
-blocks"). When a Deflake entry is removed, remove the matching line in `deflake/known-flakes.txt` in the same PR.
+in the same PR. Do not add entries on your own initiative. Four exceptions: a deflake run (`deflake/AGENTS.md`) records
+the flakes it finds as Deflake entries, recording a newly established open flake in `FLAKES.md` adds its Deflake entry,
+the plans landing monitor records each call it makes for the maintainer on a blocked plan in "Plan decisions to revisit"
+(`plans/.agents/landing.md`, "Answering blocks"), and a drift run files real drift in "Immediate"
+(`docs/harness-drift-tests.md`). When a Deflake entry is removed, remove the matching line in `deflake/known-flakes.txt`
+in the same PR.
 
 Before adding or revising an entry, and before answering any question about what TODO.md currently holds (a "tldr todo"
 included), fetch and rebase the working copy onto the latest main per jjstack: `jj git fetch`, then rebase the
