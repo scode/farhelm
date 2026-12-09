@@ -72,12 +72,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   hosts. For TOS reasons. For now, the only kind of support for automatic authentication setup we provide is the port
   forwarding when the user uses an API. Plan: `plans/queue/remove-oauth-credential-shipping.md`.
 
-- **Fix unsupported `--effort` flag warning on Antigravity sessions with high reasoning level.** Chose high reasoning
-  level with an Antigravity session and it seems like it is being passed an argument it doesn't support for the model.
-  On Antigravity CLI 1.5.27 with `Gemini 4 Neon (High)`, it prints:
-  `Warning: --effort is not supported for the current model. Ignoring the flag.` Plan:
-  `plans/queue/fix-antigravity-effort-flag.md`.
-
 ## Plan follow-ups
 
 - **Drift tests: isolate Codex's `--no-daemon` in the process-tree check.** The base drift case now checks that a shell

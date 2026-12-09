@@ -748,6 +748,11 @@ retired: R-M5WZD
   conversations recorded as started through MCP or from an unknown source are not followed for Restart, an exception to
   never learning a conversation being a defect; preferred over also admitting MCP, or every top-level source; source:
   maintainer decision 2026-12-08
+- 2026-12-08 (R-EJJFQ, R-MM2GQ, R-GSEYX): the maintainer decided to keep an Antigravity effort allowed with no model
+  chosen and to document its saved-model caveat as an accepted gap, rather than refusing that launch, and approved
+  narrowing the suggestions to `gemini-4-neon`, `gemini-4-carbon` and `gemini-4-hydrogen`, dropping `gemini-4-argon` and
+  `gemini-3.8-flash`, which the current `agy` no longer accepts; source: maintainer decision 2026-12-08, on the planning
+  questions page of the `fix-antigravity-effort-flag` plan
 
 ## Agent CLI
 
@@ -887,6 +892,14 @@ retired: R-A39DB
   vendor-output exception was documented for Muse; source: P0452.3
 - undated (R-3325K, R-4TKCD, R-J9N9H): the first-record (explicit user input) check was verified with Antigravity CLI
   1.5.13; source: P0444.3
+- 2026-12-08 (R-GSEYX, R-EJJFQ, R-MM2GQ): with Antigravity CLI 1.5.27, `agy --model gemini-4-neon --effort high` ran
+  with no warning, while `Warning: --effort is not supported for the current model. Ignoring the flag.` appeared only
+  when `--model` was left out, for two upstream reasons: a startup race in which an internal model lookup gave up before
+  sign-in and the model list finished loading (the effort was still applied once the models loaded), and a saved
+  Orchestrator model, which rejects `--effort` while its status line can still read `Gemini 4 Neon (High)`. That version
+  accepted `gemini-4-neon` (low to xhigh), `gemini-4-carbon` (low to high) and `gemini-4-hydrogen` (low to xhigh), and
+  rejected `gemini-4-argon` and `gemini-3.8-flash` as unrecognized; source: planning investigation for the
+  `fix-antigravity-effort-flag` plan
 - undated (R-X27CD): OMP 18.2.4 persists a new conversation eagerly, so after `/new` the fresh conversation can be
   resumable at once instead of waiting for a first assistant message; source: P0447.7
 - undated (R-A4311): the fixed-width 256-byte title slot that the OMP pre-resume check skips was observed in OMP 18.2.4,

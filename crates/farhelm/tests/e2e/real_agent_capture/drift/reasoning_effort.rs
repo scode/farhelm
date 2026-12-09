@@ -25,10 +25,7 @@ fn boundary_choices(
             })
             .min_by_key(|model| {
                 // Prefer inexpensive current families for the real turn, while letting the catalog own model IDs.
-                !matches!(
-                    model.family.as_str(),
-                    "flash" | "glm-flash" | "hydrogen" | "luna"
-                )
+                !matches!(model.family.as_str(), "glm-flash" | "hydrogen" | "luna")
             })
             .map(|model| (model.id.as_str(), effort))
     };

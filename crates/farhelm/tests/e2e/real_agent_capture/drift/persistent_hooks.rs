@@ -381,7 +381,7 @@ fn the_outside_argv_is_the_vendors_own_launch() {
     assert_eq!(
         argv(LaunchHarness::Antigravity),
         Some(
-            ["agy", "--effort", "low", "--model", "gemini-3.8-flash"]
+            ["agy", "--effort", "low", "--model", "gemini-4-hydrogen"]
                 .map(String::from)
                 .to_vec()
         )

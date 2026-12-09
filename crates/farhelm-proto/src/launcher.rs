@@ -53,12 +53,11 @@ impl LaunchCatalogModel {
 /// Shorthand words the launcher waits for before it has the release catalog.
 /// The helm tests that this list exactly matches the families it serves.
 pub const CATALOG_FAMILIES: &[&str] = &[
-    "argon",
     "astra",
     "auto",
+    "carbon",
     "composer",
     "fable",
-    "flash",
     "glm",
     "glm-flash",
     "grok",
