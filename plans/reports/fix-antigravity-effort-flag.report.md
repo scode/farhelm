@@ -90,3 +90,79 @@ battery, and the website build (one bullet added to an existing page, with no li
   clean. The three approved rule edits match the approved wording, and every must-honor rule complies. Fixed along the
   way: the "Harness default" wording, the test docstring citing R-GSEYX, and R-GSEYX's detail using the summary's word
   "refuses" for the Orchestrator case.
+
+### Landing
+
+#### What landed with it
+
+Nothing reached main between the executor's last rebase of this plan and its landing, apart from the queue's own
+bookkeeping, and it was the only plan in this round, so its one PR landed exactly as delivered.
+
+An independent reviewer and I read the change against the rest of main, looking for anything that still relied on what
+it removes. We checked:
+
+- **The removed models and short model words.** Nothing in the app, the launcher, its tests, the docs site or the
+  screenshot scenes still names Gemini 4 Argon or Gemini 3.8 Flash, or uses `argon` or `flash` as a short model word.
+  The remaining uses of "flash" are the GLM family's `glm-flash` and unrelated wording.
+- **The session launcher in the desktop app.** It gets the short model words and the model suggestions from the helm
+  instead of keeping its own copy, so Gemini 4 Carbon shows up with no change to the app.
+- **The real-agent drift tests.** The model-selection test reads the suggestions as they are, so it now covers Carbon on
+  its own. The effort test already picked Gemini 4 Hydrogen for Antigravity, so dropping the dead `flash` entry changes
+  nothing it runs.
+- **Saved templates, recent setups and agent requests.** One that names Argon or Flash together with Antigravity still
+  starts, passing the model as a custom one, which Antigravity refuses as before this change. One that names only the
+  old model, with no agent chosen, is refused because it needs an agent type. Only a saved template or a
+  `farhelm agent create` or `farhelm spawn` request can be in that state: the reviewer found that a recent setup always
+  records its agent.
+- **The Antigravity rules.** The two changed rules and the new one match the wording you approved on the planning page,
+  word for word.
+
+We found nothing that had to be fixed before landing. The spec-compliance review came back clean.
+
+Worth knowing, from the review:
+
+- **The new rule's summary says Antigravity responds to an effort with a saved Orchestrator model with "a refusal".**
+  The session still starts, and Antigravity only ignores the effort, as the rule's detail and the docs page say. The
+  report already offers the one-word follow-up ("ignores the effort"). I agree it is worth doing, since a reader of the
+  summary alone could think the launch fails.
+- **The changelog fragment's second paragraph says a recent setup can name only the old model.** As above, only a saved
+  template or an agent request can. Release curation rewrites fragments anyway.
+- **Two other plans may meet small text conflicts at their next rebase.** `drift-codex-no-daemon-isolation` (delivered
+  during this round, so it lands in the next one) touches the same drift test files, and
+  `remove-oauth-credential-shipping` (in flight) touches the TODO entry next to the one this plan removed. Neither
+  conflicts in what it does.
+- **Main has carried a clippy warning since #5120** (an unused method in the helm's notification settings), which makes
+  the strict clippy check fail on any branch. It is unrelated to this plan and a candidate for a small follow-up.
+
+#### Fixes made while landing
+
+None.
+
+#### What the landing made untrue in the report
+
+Nothing changed by the landing. The review found one sentence that was already imprecise: the "Things you should know"
+bullet says a recent setup can name only the old model; as above, only a saved template or an agent request can.
+
+#### Checks
+
+Run once, on the plan's one PR as it landed (main had gained only queue bookkeeping, and main's tree after the merge
+matches the tree these checks ran on). The plan changes the helm's list of Antigravity model suggestions, the short
+model words, three drift test files, the Antigravity rules and their history, one docs page, TODO.md and a changelog
+fragment, so the checks stay on those:
+
+- `python3 -B scripts/spec-for check`: no errors.
+- `cargo clippy -p farhelm-helm -p farhelm-proto -p farhelm --all-targets`, without `-D warnings`, because one warning
+  already on main since #5120 (an unused method in the helm's notification settings) would fail that flag. That was the
+  only warning.
+- The launcher tests in the helm and in its shared protocol library
+  (`cargo nextest run -p farhelm-helm -p farhelm-proto --lib` with the filter
+  `test(/^launches::/) | test(/launcher/) | test(/launch::/)`), recorded run 39003ea9-0e22-4ddb-a5c1-1a0bd98934a7: 121
+  passed, the changed test of the Antigravity model suggestions and the tests that pin the short model words among them.
+- `cargo fmt --all -- --check`, the test-sleep check (`scripts/check-test-sleeps.py`), `dprint check` on the changed
+  Markdown files and `python3 releasing/check-changelog.py format`: passed.
+
+Reused: the executor's run of the drift tests' own checks
+(`cargo nextest run -p farhelm --test e2e -E 'test(/^real_agent_capture::drift::/)'`, recorded run 588f4109, 70 passed),
+since the rebase changed nothing in the plan's diff. Skipped: the opt-in real-agent drift tests, which spend real
+Antigravity turns; the workspace test battery, since nothing outside the launcher's model list changed behavior; and the
+docs site build, since the page gained one bullet with no links or headings.
