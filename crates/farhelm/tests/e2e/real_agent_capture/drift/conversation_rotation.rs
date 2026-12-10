@@ -29,15 +29,12 @@
 //! For every other rotation the contract is only that the next prompt's turn commits the new conversation and Restart
 //! resumes it.
 //!
-//! NOTE: The checks that compare a hook runtime ID ([`Capture::holds`], and [`committed_report`] as the startup,
-//! [`BeforePrompt::NewCapture`] and `source` checks call it) go through `reported_runtime_identity`, which extracts
-//! the ID only from Codex, Grok and Claude locators. A Pi or OMP locator comes back whole, so for those two harnesses
-//! these checks could not match. No Pi or OMP rotation uses them today (a resume's return check compares the resume
-//! target instead); one that does needs that parser extended first.
+//! The checks that compare a hook runtime ID ([`Capture::holds`], and [`committed_report`] as the startup,
+//! [`BeforePrompt::NewCapture`] and `source` checks call it) go through `reported_runtime_identity`, the drift suite's
+//! shared runtime-ID reader, so every category compares the same ID for a given locator.
 
 use super::*;
 use farhelm_helm::CreateExtras;
-use farhelm_proto::SessionStatus;
 
 /// How long a slash command may take to show its menu, and then to leave it after Enter.
 const COMMAND_LIMIT: Duration = Duration::from_secs(60);
@@ -540,8 +537,7 @@ impl<'a> Capture<'a> {
 
     /// Whether the row still offers to resume the conversation whose hook runtime ID is `runtime`.
     ///
-    /// Reliable only for harnesses whose locator `reported_runtime_identity` parses (Codex, Grok, Claude); see the
-    /// module doc. Only Codex's [`BeforePrompt::OldCaptureStays`] calls it.
+    /// Only Codex's [`BeforePrompt::OldCaptureStays`] calls it.
     fn holds(&self, runtime: &str) -> bool {
         self.offer == RestartOffer::Resume
             && self
@@ -554,9 +550,9 @@ impl<'a> Capture<'a> {
 /// acknowledgment counts: a `written` line proves only that the hook ran, and an ignored one changed nothing. A Stop
 /// callback carries no source, which the log spells `-`.
 ///
-/// `runtime` must be a bare runtime ID. Callers derive it with `reported_runtime_identity`, which yields one only for
-/// Codex, Grok and Claude locators (see the module doc). The driver calls it only for Claude and Codex, the two
-/// harnesses with a startup source, a [`BeforePrompt::NewCapture`] or a pinned rotation `source`.
+/// `runtime` must be a bare runtime ID, which callers derive with `reported_runtime_identity`. The driver calls it
+/// only for Claude and Codex, the two harnesses with a startup source, a [`BeforePrompt::NewCapture`] or a pinned
+/// rotation `source`.
 fn committed_report(log: &str, runtime: &str, source: Option<&str>) -> bool {
     acknowledged_reports(log).any(|entry| {
         matches!(entry.admission, Some(ReportAdmission::Committed { .. }))
@@ -745,49 +741,6 @@ async fn seed(
         hook_witness,
     };
     wait_for_capture(term, env, id, log, &expected, previous, turned).await
-}
-
-/// Whether the agent will take a command: Farhelm's own status detection reads it at rest and the vendor shows none
-/// of its running-turn markers. Either alone has let a command in too early, and a refused command closes the menu
-/// just as an accepted one does.
-fn at_rest(status: &SessionStatus, screen: &str, busy: &[&str]) -> bool {
-    matches!(status, SessionStatus::Idle | SessionStatus::Waiting)
-        && !busy.iter().any(|marker| screen.contains(marker))
-}
-
-/// Wait until [`at_rest`] holds. A reply renders before the vendor's turn ends, so the capture that follows it says
-/// nothing about whether the composer takes commands yet.
-async fn wait_until_at_rest(
-    term: &mut Terminal<'_>,
-    env: &DriftEnv<'_>,
-    id: &str,
-    spec: &RotationSpec,
-) -> DriftResult {
-    let deadline = tokio::time::Instant::now() + TURN_LIMIT;
-    loop {
-        let screen = term.host.screen_tail(SCREEN_BYTES).to_lowercase();
-        term.check(&screen, true).await?;
-        let status = env
-            .client
-            .list_sessions()
-            .await?
-            .sessions
-            .into_iter()
-            .find(|session| session.id == id)
-            .ok_or_else(|| anyhow::anyhow!("the rotation session vanished"))?
-            .status;
-        if at_rest(&status, &screen, spec.busy) {
-            return Ok(());
-        }
-        if tokio::time::Instant::now() >= deadline {
-            return Err(anyhow::anyhow!(
-                "the agent never came to rest after its turn (status {status:?})\n{}",
-                term.diagnostics()
-            )
-            .into());
-        }
-        pace().await;
-    }
 }
 
 /// Type the command until it echoes and its menu matches it, then press Enter until the menu closes. A menu still open
@@ -1101,7 +1054,7 @@ async fn rotate(
         .into());
     };
     let previous_runtime = reported_runtime_identity(conversation);
-    wait_until_at_rest(term, env, id, spec).await?;
+    wait_until_settled(term, env.client, id, spec.busy).await?;
     // Only a fork reads this baseline, but it has to be sampled before the command runs.
     let notices_before = match rotation.operation {
         Operation::Fork(fork) => term

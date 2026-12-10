@@ -255,11 +255,6 @@ fn turn_identity(snapshot: &SessionSnapshot, conversation: &str) -> anyhow::Resu
             .map(str::to_owned)
             .ok_or_else(|| anyhow::anyhow!("the Grok Resume command omitted its conversation"));
     }
-    for (prefix, vendor) in [("omp:", LocatorVendor::Omp), ("pi:", LocatorVendor::Pi)] {
-        if conversation.starts_with(prefix) {
-            return Ok(parse_locator(vendor, conversation)?.session_id);
-        }
-    }
     Ok(reported_runtime_identity(conversation))
 }
 
