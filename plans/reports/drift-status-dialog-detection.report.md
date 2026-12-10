@@ -148,3 +148,95 @@ Skipped:
     - The Antigravity look-alike-row gap had been documented only in code. It is now an accepted gap in the spec.
   - The re-review found nothing more to fix. One record-only note: the plan's goal file cites the wrong rule ID for
     "test hooks are never shipped". The hooks are still compiled only for tests, so nothing follows from it.
+
+### Landing
+
+#### What landed with it
+
+Nothing that interacts with it. Since the stack was based, main gained the boat test harness rework (#5254), which also
+narrowed the rule against startup sweeps and locks (R-7NVTN) to the user-facing product, plus plan bookkeeping. This was
+the only plan in the round. None of that touches the screen rules, the drift tests or anything this plan relies on.
+
+#### Review
+
+An independent reviewer and I read the stack against main and against the plans still being built, with a skeptical eye
+on whether the three widened rules now misread some other screen:
+
+- **Antigravity:** no new false reading beyond the accepted gap the report describes. The trust menu's own key-hint line
+  has the same `<a> · <b>` shape as the model-and-effort row, and the rule correctly refuses to set it aside.
+- **Codex:** only the menu that offers "Back" accepts the new "^c quit" hint, as the live screen showed.
+- **Claude:** two misreadings remain, both of the same kind as with the old wording, so not new. The model picker would
+  read as waiting again if its footer wraps in a pane narrower than about 79 columns. And any other Claude screen whose
+  bottom two rows contain "s to use this session only" would be taken for the model picker, so the session would keep
+  its previous status (idle, say) instead of showing waiting.
+
+The drift test is long, but each of its mechanisms has a stated reason. The spec-compliance review was clean. It found
+no root product promise changed, only module rules the plan's answered block asked for, and the test hooks compiled only
+for tests.
+
+#### The fix the landing made
+
+The independent reviewer found that the Antigravity accepted gap, in both the spec (R-PQ813) and the code comment, said
+a model-and-effort-shaped row "directly below" a stale trust menu keeps it recognized. The code also accepts blank rows
+between the menu and that row. The landing reworded both to say the row must be the last one, with only blank rows
+between. Only wording changed; the reviewer confirmed the new text matches the code. The same correction applies to the
+report's description of that gap, which says the row sits right under "enter Confirm".
+
+#### Possible follow-ups
+
+- The test resends Enter when an agent ignores it (the Codex startup window the report describes). The resend is sent
+  only after the screen stayed idle for five seconds, but if `/model`'s picker opened in the instant between the last
+  check and the resend, the resent Enter would choose a model in the picker. In Claude Code that saves the default model
+  for new sessions. The test keeps private copies only of the files where Claude records workspace trust, and uses the
+  user's own Claude settings otherwise, so this would change the default model of whoever runs the drift tests. That
+  qualifies the report's statement that no real vendor configuration is touched. In Codex it would select a model too.
+  It has not been seen, and the window is small. Resending only while the typed command is still in the input box would
+  close it.
+- The report's own follow-ups stand: re-capturing the agent screens, and Codex's brief working status at startup.
+
+#### For plans still being built
+
+- `directly-integrated-harnesses-acp` (#5245 to #5249) adds a second Antigravity harness, which Farhelm drives over the
+  Agent Client Protocol instead of through Antigravity's terminal interface. Four exhaustive matches this plan added
+  (one in the screen-reader test hooks, three in the `screen_status` drift test) will stop compiling when it rebases.
+  The right resolution is to put the new harness in their "no screen or trust rules" arms. The reviewer checked that the
+  category's coverage test then passes.
+- `crates/farhelm/CONTRACT.md` has one `depends` line that this plan, `drift-subagent-report-rejection` (#5240) and
+  `drift-bracketed-paste-delivery` (#5253) each edit. Their rebases must keep every entry.
+- Smaller mechanical conflicts are waiting for the same two plans: the drift tests' shared imports against #5240, and
+  the per-harness module's map at the top of `agent_kind/mod.rs` against #5253.
+
+#### Checks
+
+These checks ran on the rebased stack just before the landing's one fix, which changed only a code comment and one spec
+sentence, so the build and test results still apply to the landed tree. `cargo fmt --all -- --check`, `dprint check` on
+the edited spec file and `spec-for check` ran again after the fix, with the same results. Main after the merges is the
+landed tree plus plan bookkeeping. The Rust builds and tests ran on the maintainer's SSH test worker, an arm64 (aarch64)
+Ubuntu machine, to keep them off the shared development host; the source checks ran locally.
+
+- `cargo clippy -p farhelm-supervisor --all-targets`, with and without the test hooks (`--features test-seams`), on the
+  test worker: no warnings.
+- `cargo clippy -p farhelm --all-targets` and `cargo clippy -p farhelm --bins` (the shipped binary, hooks off), on the
+  test worker: only the unused `save_ntfy_config` warning in the helm that main already has.
+- The screen rules' unit tests, the captured-screen tests and the drift tests that need no live agent
+  (`cargo nextest run -p farhelm-supervisor -p farhelm --lib --test e2e`, filtered to the tests under `agent_kind::` and
+  `real_agent_capture::drift::`), on the test worker: recorded run 083f0344-85c1-491b-a3d8-7b79459c3aa9, 199 passed,
+  with no runtime skips. They include the three new rule tests and the new check that every agent with screen or trust
+  rules is in the `screen_status` category. The count is higher than the report's 118 because this filter takes every
+  per-harness test, not only the screen rules' and the captured screens'.
+- `cargo fmt --all -- --check`, the test-sleep check, the changelog format check, and `dprint check` on the seven
+  changed Markdown files: passed.
+- `python3 -B scripts/spec-for check`: eight errors, none from this plan. All eight are in plan files already on main,
+  citing two rules that other plans' unlanded PRs add: R-4FXJF (`ssh-host-credentials`) and R-A6JEC
+  (`directly-integrated-harnesses-acp`). One of them is in this plan's own report, which names both rule IDs where it
+  explains the errors; that is why the report counts seven and the landing eight. Main before this plan's PRs reports
+  the same eight, and they go away as those two plans land with their rules.
+
+Reused: the executor's live `screen_status` drift runs on Claude Code 2.1.341, Codex 0.175.0, Muse 1.4.28 and
+Antigravity 1.5.27. The full-category runs (antigravity 8ab0a8ef, claude f0e417cf, codex cbe38533, muse a34ce924) ran on
+the final screen rules and test, before the executor's last test change, which only prints the screen's last rows when
+the trust-question hold ends. The two Antigravity-only runs (1c3e6230 and 2dbd79fd) ran with that printout. After them,
+the executor changed only comments, spec text and the changelog entry, and pushed the stack as 87dae9db. These runs
+spend real vendor turns and run only by opt-in, and nothing they exercise has changed since: the landing rebased the
+stack onto a main that gained only the boat test harness, and its fix is wording. Skipped: every other suite and drift
+category, since the product change is confined to the supervisor's screen rules, whose tests all ran above.
