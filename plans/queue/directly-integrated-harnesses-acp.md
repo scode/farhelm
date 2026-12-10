@@ -1153,3 +1153,50 @@ Why (b): (a) would ship a message that is false for every Antigravity (ACP) sess
 neither resume nor load. (c) adds a protocol state that agents reading the CLI must handle, all for one experimental
 agent. With (b), every sentence the app and the CLI show is true in all these cases, for a few hours of work inside this
 plan.
+
+## Blocked
+
+Blocked on 2026-12-10 (claim 59d0c8).
+
+### Text size in an Antigravity (ACP) session: which wording do you approve?
+
+An Antigravity (ACP) session shows a transcript and a prompt editor that Farhelm draws in a terminal style, instead of a
+terminal. The plan's design has both follow the terminal text size: the **Larger terminal text** and **Smaller terminal
+text** shortcuts (and the magnifier buttons) change the transcript and the editor along with every terminal. In an
+Antigravity (ACP) session with no shell tab open, the shortcut still works, since the transcript is what you read there.
+All of this is built in the stack, tested, and described on the Work in a session docs page.
+
+The spec-compliance review before delivery found that two product rules about text size still say otherwise, and no
+approval covers new wording for them:
+
+- R-7V91N: "Text size changes only the terminal text; the rest of the UI keeps its size."
+- R-WQ1JJ: "While a terminal is open, the text size shortcut works wherever focus is and never reaches the terminal's
+  program." (This is the rule the shortcut working with no shell tab open contradicts.)
+
+The new product part for directly integrated agents says an Antigravity (ACP) session's main surface is "not a
+terminal", so read literally, both rules are now false for these sessions. The plan listed them as rules to keep, not
+rules to change; the desktop app's own module spec currently bridges the gap by reading "terminal text" to include the
+transcript, which a module spec may not do for a product rule. So the behavior is the plan's, but the wording needs your
+approval.
+
+### Options
+
+1. **Approve one sentence in the directly integrated agents' product part** (recommended): "A directly integrated
+   agent's transcript and prompt editor draw at the terminal text size and step with it, and its surface counts as an
+   open terminal for the text size shortcut." R-7V91N and R-WQ1JJ stay as they are, the exception sits beside the other
+   promises about these sessions, and the app's module rule cites it. Nothing a user sees changes. The sentence says
+   "directly integrated agent" rather than Antigravity (ACP) on purpose, so a later agent of the same kind gets the same
+   text size behavior without another rule change. The cost: read on their own, R-7V91N and R-WQ1JJ still say only
+   terminal text changes and only an open terminal counts; the exception is visible only to someone who also reads the
+   directly integrated agents' part.
+2. **Reword R-7V91N and R-WQ1JJ themselves** to name the transcript and editor of an Antigravity (ACP) session (or of
+   directly integrated agents in general) next to terminal text. Same behavior, and the text size rules are complete
+   where they are stated; the cost is that the terminal rules then carry a mention of a surface that is not a terminal.
+3. **Keep both rules as written and change the app**: the transcript and editor stay at a fixed size, and the text size
+   shortcut does nothing in an Antigravity (ACP) session until a shell tab is open. Someone who enlarged their terminal
+   text for readability would get a small transcript in exactly the sessions where they read the most text.
+
+Recommendation: option 1. It records what the plan already intended, in the place a reader of these sessions' promises
+looks, and leaves the terminal rules untouched.
+
+Everything else the review raised is fixed in the stack, which is pushed as it stands.
