@@ -1,5 +1,5 @@
 +++
-participants = ["crates/farhelm-common","crates/farhelm-helm/src/credentials","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/checkouts","crates/farhelm-proto"]
+participants = ["crates/farhelm-common","crates/farhelm-helm/src/credentials","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/checkouts","crates/farhelm-proto","crates/farhelm-supervisor/src/agent_kind"]
 parts = ["environments-credentials"]
 +++
 

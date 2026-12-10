@@ -214,11 +214,16 @@ fn muse_trust_prompt(text: &str) -> bool {
 /// Plan mode is deliberately not a non-YOLO reading: Claude says a session
 /// started with bypass permissions keeps bypassing in plan mode ("plan mode
 /// won't ask before most edits or commands"), so it keeps the last reading.
+///
+/// Guarded launches with `--permission-mode auto` (R-ANTM3), which Claude Code
+/// 2.1.332 and later draw as `⏵⏵ auto mode on`. The older `⏸ auto mode on`
+/// spelling is gone rather than kept beside it, because no supported Claude
+/// Code draws it any more (R-J5SR4).
 fn claude_permission_footer(lines: &[&str]) -> Option<bool> {
     let line = *lines.last()?;
     if line.starts_with("⏵⏵ bypass permissions on") {
         Some(true)
-    } else if ["⏸ manual mode on", "⏸ auto mode on", "⏵⏵ accept edits on"]
+    } else if ["⏸ manual mode on", "⏵⏵ auto mode on", "⏵⏵ accept edits on"]
         .iter()
         .any(|prefix| line.starts_with(prefix))
     {

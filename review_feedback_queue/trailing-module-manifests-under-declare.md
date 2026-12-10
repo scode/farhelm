@@ -541,11 +541,8 @@ promises hold, and an under-declared implements must be reported even when the c
 "crates/farhelm-supervisor/src/launch.rs (owned by crates/farhelm-supervisor/src/launch) cites rules of part
 terminal-tabs, which crates/farhelm-supervisor/src/launch does not implement". The same check warns that launch.rs cites
 checkouts-trash (R-W0T59), but there the comment explains the identity check is deliberately not R-W0T59's; that one
-looks like a citation, not an implementation, and is weaker. A sibling warning:
-crates/farhelm-supervisor/src/agent_kind/mod.rs defines HOOKS_DISABLED_REASON, which decides whether a hook skip becomes
-a session notification (it cites R-MN1BR of part notifications-notices), while agent_kind's manifest does not implement
-notifications-notices; agent_kind can therefore change whether R-MN1BR holds. Fix: add "terminal-tabs" to launch's
-implements (and consider "notifications-notices" for agent_kind), or record why not.
+looks like a citation, not an implementation, and is weaker. Fix: add "terminal-tabs" to launch's implements, or record
+why not.
 
 Reviewer's suggested bucket: other (manifest/routing honesty; no direct user impact).
 
@@ -971,37 +968,23 @@ proposed_drop: none
 
 possible_cover: none
 
-### The supervisor's agent-kind module does not declare that it implements the OpenCode harness part.
+### The supervisor's status module may not declare the OpenCode and shells harness parts.
 
-Reviewer record `p05/f1` (finding); location: crates/farhelm-supervisor/src/agent_kind/CONTRACT.md:4.
+Reviewer record `p05/f1` (finding, narrowed); location: crates/farhelm-supervisor/src/service/status/CONTRACT.md.
 
-Reviewer's TLDR: A spec reader or the routing tool that asks which code keeps OpenCode's promises (generic status, no
-hooks, no capture, no waiting recognition, no trust argument) is not pointed at the supervisor's per-harness layer,
-which is where those decisions are made. A change there that gives OpenCode a hook, a trust edit or a waiting reader
-would not route to CONTRACT/harness-opencode.md for review.
-
-crates/farhelm-supervisor/src/agent_kind/CONTRACT.md:4 implements lists harness-claude, -codex, -muse, -grok,
--antigravity, -omp, -goose, -pi, -cursor, -custom and -shells, but not harness-opencode. Yet the module makes OpenCode's
-decisions through exhaustive matches: crates/farhelm-supervisor/src/agent_kind/screen_reader.rs:87 and :128 (no
-permission-footer reader, StatusLineYoloSupport::None), :174 (OpenCode uses the kind's generic trust-prompt reader),
-crates/farhelm-supervisor/src/agent_kind/mod.rs:2028 (OpenCode does not edit config for workspace trust) and :2700, and
-the module map at mod.rs:50 and :119 (OpenCode runs as AgentKind::Generic; its {farhelm_args} adds nothing). Those
-decisions are exactly what CONTRACT/harness-opencode.md R-ZMSBZ promises ("generic activity status with no hooks,
-conversation capture or resume, or waiting-state recognition"). Cursor, whose part makes the same kind of promise
-(R-9BQA6), is declared; OpenCode is the one built-in harness missing, which looks like an oversight rather than a
-decision. .agents/spec-compliance-review.md, "Manifest honesty": an under-declared implements is invisible to every
-other check and lightens the module's obligations. Verify: grep harness-opencode in crates/**/CONTRACT.md (only proto
-launch, helm launches and gui harness declare it). Fix: add "harness-opencode" to the agent_kind implements list (and
-consider whether crates/farhelm-supervisor/src/service/status, which implements harness-omp for its status logic, should
-also name harness-opencode and harness-shells).
+What remains of this record after agent_kind's manifest gained `harness-opencode`: the reviewer also asked whether
+crates/farhelm-supervisor/src/service/status, which implements harness-omp for its status logic, should also name
+harness-opencode and harness-shells. OpenCode's part (CONTRACT/harness-opencode.md R-ZMSBZ) promises "generic activity
+status with no hooks, conversation capture or resume, or waiting-state recognition"; whether the status module can
+change whether that holds was not checked. Fix: add those parts to service/status's implements, or record why not.
 
 Reviewer's suggested bucket: other (manifest/routing defect, no runtime consequence).
 
-Confidence: confirmed (manifest text and code arms read).
+Confidence: unverified for the remainder (the reviewer raised it as a question, not a confirmed gap).
 
 proposed_drop: none
 
-possible_cover: the m-sup group (agent_kind) may record the same manifest gap.
+possible_cover: none
 
 ### Several supervisor modules under-declare the harness parts they implement.
 
@@ -1041,8 +1024,8 @@ Confidence: confirmed for the manifest text and the code/summary references.
 
 proposed_drop: none
 
-possible_cover: the m-sup group may record the same manifest gaps; f1 is the same kind of defect for
-agent_kind/OpenCode.
+possible_cover: the m-sup group may record the same manifest gaps; f1's remainder is the same kind of defect for
+service/status.
 
 ### The helm provisioning module's manifest does not claim host-operation-waits, though its code and tests carry two of that part's rules.
 
