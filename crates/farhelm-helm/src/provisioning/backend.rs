@@ -3280,13 +3280,13 @@ impl ProvisioningBackend for SystemBackend {
     ) -> Result<ActionOutcome, BackendFailure> {
         require_remote(
             target,
-            "stopping the launchd supervisor and its terminal hosts",
+            "stopping the launchd supervisor and its terminal and agent hosts",
         )?;
         let script = super::macos::stop_script(domain, label, farhelm, state)?;
         self.require_shell_within(
             target,
             &script,
-            "stopping the launchd supervisor and its terminal hosts",
+            "stopping the launchd supervisor and its terminal and agent hosts",
             MAC_STOP_SUPERVISOR_TIMEOUT,
         )
         .await?;
@@ -3502,10 +3502,10 @@ resolve() {
         })
     }
 
-    /// End the service and the state directory's terminal hosts. A retry
-    /// may find the unit forgotten but its hosts still alive, or all of them
-    /// gone and the lib directory, with the installed `farhelm` in it,
-    /// already removed.
+    /// End the service and the state directory's terminal and agent hosts.
+    /// A retry may find the unit forgotten but its hosts still alive, or all
+    /// of them gone and the lib directory, with the installed `farhelm` in
+    /// it, already removed.
     async fn stop(
         &self,
         target: &ProvisioningTarget,
@@ -3513,7 +3513,7 @@ resolve() {
         farhelm_program: &Path,
         state_dir: &Path,
     ) -> Result<ActionOutcome, BackendFailure> {
-        const CONTEXT: &str = "stopping the supervisor and its terminal hosts";
+        const CONTEXT: &str = "stopping the supervisor and its terminal and agent hosts";
         require_remote(target, CONTEXT)?;
         // Stop the supervisor before ending its hosts directly. The
         // daemon-reload before this step has already dropped the removed
@@ -3523,76 +3523,92 @@ resolve() {
         // end what outlived the supervisor, such as hosts left running by a
         // stop under the old policy.
         //
-        // Terminal hosts come first of those, through the installed
-        // farhelm's `internal stop-terminal-hosts`, whose command line and
-        // the meaning of its exit status 0 every release keeps (R-MAH6H). That
-        // 0 is the only proof that every host is stopped, so any other status,
-        // 2 included (a farhelm from before the command), fails the step and
-        // leaves the host listed for a retry.
-        // The command runs whenever the state directory has a `hosts`, of any
-        // kind and whatever it holds: the command's contract has callers
-        // decide by whether `hosts` exists and leaves judging its contents to
-        // the command. Only a missing `hosts` (an install from before
-        // terminal hosts, or one that never started any) skips it.
+        // Terminal and agent hosts come first of those, through the installed
+        // farhelm's `internal stop-terminal-hosts`, which ends both kinds
+        // (agent hosts in `agents`, terminal hosts in `hosts`) and whose
+        // command line and the meaning of its exit status 0 every release
+        // keeps (R-MAH6H). That 0 is the only proof that every host is
+        // stopped, so any other status, 2 included (a farhelm from before the
+        // command), fails the step and leaves the host listed for a retry.
+        // The command runs whenever the state directory has a `hosts` or an
+        // `agents`, of any kind and whatever it holds: the command's contract
+        // has callers decide by whether those exist and leaves judging their
+        // contents to the command. Only a state directory with neither (an
+        // install from before hosts, or one that never started any) skips
+        // it. An `agents` alone runs it too: agent hosts with no terminal
+        // host beside them must not be left running.
         //
         // That makes the retry after the lib removal, which deletes this
-        // farhelm, depend on `hosts` being gone. So once the command has
+        // farhelm, depend on both being gone. So once the command has
         // confirmed every host stopped, the step removes what the hosts left
-        // (socket files the command could not remove, which it reports only
-        // as a note) and then `hosts` itself, and fails, while the farhelm is
-        // still there to run again, if anything else is in it or the removal
-        // fails. A `hosts` whose farhelm is already gone can only follow a
-        // removal from outside; it fails the step with a way to end the hosts
-        // by hand, never reading as success. The state directory is absolute,
-        // as the command requires: planning refuses any other.
+        // in each (socket files the command could not remove, which it
+        // reports only as a note) and then the directory itself, and fails,
+        // while the farhelm is still there to run again, if anything else is
+        // in one or a removal fails. A socket directory whose farhelm is
+        // already gone can only follow a removal from outside; it fails the
+        // step with a way to end the hosts by hand, never reading as success.
+        // The state directory is absolute, as the command requires: planning
+        // refuses any other.
         //
         // Lookups go through `stat` in the C locale rather than shell
         // existence predicates, which collapse every error into false: only
         // the known GNU, uutils and BusyBox missing-path diagnostics excuse
-        // treating `hosts`, or the `farhelm` a lib-gone retry no longer has,
-        // as absent. Other lookup errors retain the host.
+        // treating `hosts` or `agents`, or the `farhelm` a lib-gone retry no
+        // longer has, as absent. Other lookup errors retain the host, failing
+        // the step before `stop-terminal-hosts` runs (the unit is already
+        // stopped by then). The two directory names are fixed words, so
+        // `$present`, the list of those that exist, splits safely unquoted.
         let script = format!(
             "export LC_ALL=C; farhelm={farhelm}; \
-             data={data}; hosts=$data/{hosts}; changed=no; \
+             data={data}; changed=no; present=; \
              state=$(systemctl --user show -p ActiveState --value -- {unit}) || exit 1; \
              case \"$state\" in inactive|failed) ;; \
                *) systemctl --user stop -- {unit} || exit 1; changed=yes ;; esac; \
-             if inspection=$(stat -c '%F' -- \"$hosts\" 2>&1); then \
+             for name in {hosts} {agents}; do dir=$data/$name; \
+               if inspection=$(stat -c '%F' -- \"$dir\" 2>&1); then present=\"$present $name\"; \
+               else status=$?; case \"$inspection\" in \
+                 {missing}) ;; \
+                 *) printf '%s\\n' \"$inspection\" >&2; exit \"$status\" ;; esac; fi; done; \
+             kinds() {{ case \"$1\" in {hosts}) what='terminal hosts'; one='terminal host' ;; \
+               *) what='agent hosts'; one='agent host' ;; esac; }}; \
+             if [ -n \"$present\" ]; then \
                if program=$(stat -L -c '%F' -- \"$farhelm\" 2>&1); then :; else status=$?; \
                  case \"$program\" in \
-                   {missing}) printf '%s\\n' \"terminal hosts may still be running: $hosts exists, \
+                   {missing}) for name in $present; do kinds \"$name\"; dir=$data/$name; \
+                     printf '%s\\n' \"$what may still be running: $dir exists, \
              but $farhelm, which would stop them, is gone; end every process whose command line \
-             names a socket in $hosts, remove $hosts, and run uninstall again\" >&2; exit 1 ;; \
+             names a socket in $dir, remove $dir, and run uninstall again\" >&2; done; exit 1 ;; \
                    *) printf '%s\\n' \"$program\" >&2; exit \"$status\" ;; esac; fi; \
                if error=$(\"$farhelm\" internal stop-terminal-hosts --state-dir \"$data\" 2>&1); \
                then changed=yes; else status=$?; \
                  if [ -n \"$error\" ]; then printf '%s\\n' \"$error\" >&2; fi; \
-                 printf '%s\\n' \"$farhelm internal stop-terminal-hosts exited with status $status; \
-             terminal hosts in $hosts may still be running\" >&2; \
+                 for name in $present; do kinds \"$name\"; \
+                   printf '%s\\n' \"$farhelm internal stop-terminal-hosts exited with status $status; \
+             $what in $data/$name may still be running\" >&2; done; \
                  exit \"$status\"; fi; \
-               others=$(find \"$hosts\" -mindepth 1 -maxdepth 1 ! -type s -print 2>&1) || {{ \
-                 printf '%s\\n' \"$others\" \"cannot list $hosts to remove what its stopped terminal \
-             hosts left\" >&2; exit 1; }}; \
-               if [ -n \"$others\" ]; then \
-                 printf '%s\\n' \"the terminal hosts stopped, but $hosts holds entries that are not \
-             terminal host sockets, which uninstall does not remove; remove them and run uninstall \
+               for name in $present; do kinds \"$name\"; dir=$data/$name; \
+                 others=$(find \"$dir\" -mindepth 1 -maxdepth 1 ! -type s -print 2>&1) || {{ \
+                   printf '%s\\n' \"$others\" \"cannot list $dir to remove what its stopped $what \
+             left\" >&2; exit 1; }}; \
+                 if [ -n \"$others\" ]; then \
+                   printf '%s\\n' \"the $what stopped, but $dir holds entries that are not \
+             $one sockets, which uninstall does not remove; remove them and run uninstall \
              again:\" \"$others\" >&2; exit 1; fi; \
-               removal=$(find \"$hosts\" -mindepth 1 -maxdepth 1 -type s \
+                 removal=$(find \"$dir\" -mindepth 1 -maxdepth 1 -type s \
              -exec rm -f -- {{}} \\; 2>&1); \
-               if error=$(rmdir -- \"$hosts\" 2>&1); then :; else \
-                 left=$(ls -A -- \"$hosts\" 2>&1); \
-                 for line in \"$removal\" \"$error\"; do \
-                   if [ -n \"$line\" ]; then printf '%s\\n' \"$line\" >&2; fi; done; \
-                 printf '%s\\n' \"the terminal hosts stopped, but $hosts could not be removed; \
-             left in it:\" \"$left\" >&2; exit 1; fi; \
-             else status=$?; case \"$inspection\" in \
-                 {missing}) ;; \
-                 *) printf '%s\\n' \"$inspection\" >&2; exit \"$status\" ;; esac; fi; \
+                 if error=$(rmdir -- \"$dir\" 2>&1); then :; else \
+                   left=$(ls -A -- \"$dir\" 2>&1); \
+                   for line in \"$removal\" \"$error\"; do \
+                     if [ -n \"$line\" ]; then printf '%s\\n' \"$line\" >&2; fi; done; \
+                   printf '%s\\n' \"the $what stopped, but $dir could not be removed; \
+             left in it:\" \"$left\" >&2; exit 1; fi; done; \
+             fi; \
              if [ \"$changed\" = no ]; then printf absent; fi",
             unit = crate::ssh::shell_quote(unit),
             farhelm = shell_path(farhelm_program)?,
             data = shell_path(state_dir)?,
             hosts = farhelm_common::terminal_hosts::HOSTS_DIR_NAME,
+            agents = farhelm_common::terminal_hosts::AGENTS_DIR_NAME,
             missing = STAT_MISSING_PATH_PATTERNS,
         );
         let output = self
@@ -3600,7 +3616,7 @@ resolve() {
             .await?;
         Ok(if output.stdout == b"absent" {
             ActionOutcome::Skipped(
-                "the supervisor and its terminal hosts were already gone".to_string(),
+                "the supervisor and its terminal and agent hosts were already gone".to_string(),
             )
         } else {
             ActionOutcome::Completed

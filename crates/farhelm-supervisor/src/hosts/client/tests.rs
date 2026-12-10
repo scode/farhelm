@@ -1190,3 +1190,162 @@ async fn shutdown_reports_whether_the_host_acknowledged() {
     );
     assert_eq!(pair.client.shutdown().await, Err(ClientError::Closed));
 }
+
+// ---- The lifecycle-only client --------------------------------------------------
+
+/// What a stand-in does once it has read a lifecycle client's `Hello`.
+#[derive(Debug, Clone, Copy)]
+enum LifecycleScript {
+    /// `Welcome` and `Goodbye` in one write, before any `Shutdown`.
+    GoodbyeBeforeShutdown,
+    /// `Welcome`; then, once it has read `Shutdown`, `Error` 1.
+    ErrorAfterShutdown,
+    /// `Welcome`; then, once it has read `Shutdown`, an `InfoReply`.
+    InfoReplyAfterShutdown,
+    /// `Welcome`; then, once it has read `Shutdown`, nothing, with the
+    /// connection held open.
+    SilentAfterShutdown,
+    /// `Welcome`, then a close at once.
+    CloseAfterWelcome,
+}
+
+/// A stand-in for one lifecycle connection on `listener`, following
+/// `script`. It returns its side of the connection, still open, unless the
+/// script closes it.
+fn lifecycle_stand_in(
+    listener: UnixListener,
+    script: LifecycleScript,
+) -> tokio::task::JoinHandle<Option<UnixStream>> {
+    tokio::spawn(async move {
+        let (mut server, _) = listener.accept().await.unwrap();
+        let mut buf = Vec::new();
+        assert_eq!(
+            read_frame(&mut server, &mut buf).await,
+            ClientMessage::Hello {
+                version: 1,
+                take_over: true
+            }
+        );
+        let mut welcome = encode_host(&HostMessage::Welcome { version: 1 });
+        let after_shutdown = match script {
+            LifecycleScript::GoodbyeBeforeShutdown => {
+                welcome.extend(encode_host(&HostMessage::Goodbye));
+                server.write_all(&welcome).await.unwrap();
+                return Some(server);
+            }
+            LifecycleScript::CloseAfterWelcome => {
+                server.write_all(&welcome).await.unwrap();
+                return None;
+            }
+            LifecycleScript::ErrorAfterShutdown => Some(HostMessage::Error {
+                code: ErrorCode::Malformed,
+                message: "stand-in refusal".into(),
+            }),
+            LifecycleScript::InfoReplyAfterShutdown => {
+                Some(HostMessage::InfoReply(info_numbered(1)))
+            }
+            LifecycleScript::SilentAfterShutdown => None,
+        };
+        server.write_all(&welcome).await.unwrap();
+        assert_eq!(
+            read_frame(&mut server, &mut buf).await,
+            ClientMessage::Shutdown
+        );
+        if let Some(answer) = after_shutdown {
+            send(&mut server, &answer).await;
+        }
+        Some(server)
+    })
+}
+
+/// `LifecycleConnection::shutdown` turns every answer other than a
+/// `Goodbye` to its `Shutdown` into the error the connection's own
+/// `shutdown` would give, and never takes a broken exchange for a stop.
+///
+/// Why: the stop command and the supervisor's stop paths end every host
+/// through this hand-written client, and they count a host as stopped, or
+/// fall back to the verified signal, by these outcomes alone
+/// (`super::stop`); its decoding of the exchange is its own code, not the
+/// terminal client's, so nothing else tests these branches. Spec: against
+/// a stand-in that answers `Hello` with `Welcome` and, by script, `Goodbye`
+/// in the same write, before any `Shutdown`, the result is `Malformed` and
+/// the stand-in never receives a `Shutdown`; `Error` 1 after `Shutdown` is
+/// `Host` with that code and message; a terminal host's `InfoReply` after
+/// `Shutdown` is `Malformed`; silence after `Shutdown` is `Timeout` once
+/// the shutdown deadline (here 2 s) passes; and a stand-in that closes
+/// right after `Welcome`, before the `Shutdown` can be written, gives
+/// `Closed`.
+#[farhelm_testtrace::test]
+async fn lifecycle_shutdown_refuses_every_answer_but_goodbye() {
+    let deadlines = ClientDeadlines {
+        shutdown: Duration::from_secs(2),
+        ..deadlines()
+    };
+    let cases = [
+        (
+            LifecycleScript::GoodbyeBeforeShutdown,
+            Err(ClientError::Malformed("Goodbye without Shutdown".into())),
+        ),
+        (
+            LifecycleScript::ErrorAfterShutdown,
+            Err(ClientError::Host {
+                code: ErrorCode::Malformed,
+                message: "stand-in refusal".into(),
+            }),
+        ),
+        (
+            LifecycleScript::InfoReplyAfterShutdown,
+            Err(ClientError::Malformed(
+                "kind 0x83 in the lifecycle exchange".into(),
+            )),
+        ),
+        (
+            LifecycleScript::SilentAfterShutdown,
+            Err(ClientError::Timeout),
+        ),
+        (LifecycleScript::CloseAfterWelcome, Err(ClientError::Closed)),
+    ];
+    for (script, expected) in cases {
+        let (_dir, socket, listener) = bind();
+        let stand_in = lifecycle_stand_in(listener, script);
+        let connection = lifecycle::LifecycleConnection::connect_with(&socket, deadlines)
+            .await
+            .unwrap_or_else(|error| {
+                panic!("{script:?}: the stand-in welcomed the client: {error}")
+            });
+        if matches!(script, LifecycleScript::CloseAfterWelcome) {
+            // The close must have happened before `shutdown` writes, or it
+            // would be the read after the write that meets it.
+            let server = tokio::time::timeout(WAIT, stand_in)
+                .await
+                .expect("the stand-in closed in time")
+                .unwrap();
+            assert!(server.is_none(), "premise: the stand-in closed");
+            let outcome = tokio::time::timeout(WAIT, connection.shutdown())
+                .await
+                .expect("shutdown ended in time");
+            assert_eq!(outcome, expected, "{script:?}");
+            continue;
+        }
+        let outcome = tokio::time::timeout(WAIT, connection.shutdown())
+            .await
+            .expect("shutdown ended in time");
+        assert_eq!(outcome, expected, "{script:?}");
+        let mut server = tokio::time::timeout(WAIT, stand_in)
+            .await
+            .expect("the stand-in finished in time")
+            .unwrap()
+            .expect("the stand-in kept its side open");
+        if matches!(script, LifecycleScript::GoodbyeBeforeShutdown) {
+            // `shutdown` consumed the connection, so the stand-in reads to
+            // its end: nothing, not even a `Shutdown`, was sent after
+            // `Hello`.
+            let mut rest = Vec::new();
+            tokio::time::timeout(WAIT, server.read_to_end(&mut rest))
+                .await
+                .expect("the client's close in time")
+                .unwrap();
+            assert!(rest.is_empty(), "no Shutdown after a Goodbye: {rest:?}");
+        }
+    }
+}

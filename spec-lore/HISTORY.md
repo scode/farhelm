@@ -225,6 +225,11 @@ where a later entry describes one of those decisions at more length, it repeats 
   Restart asks only about a working agent, settling the open question between P0432.6 (an agent restarts or is replaced
   only when the user chooses and confirms) and I0431.2 (the interrupted card's Restart starts without confirmation);
   source: resolved on the maintainer's behalf 2026-12-08, at their request, as a question needing no product judgment
+- 2026-12-09 (R-6D400): the terminal host wire trigger began to cover agent hosts and their checkpoints, since an agent
+  host outlives releases the same way and shares the terminal host's connection frames; its title became "Concern
+  trigger: terminal and agent host wire" to match. The supervisor's fixed lifecycle codec (`hosts/lifecycle.rs`), which
+  holds the stop bytes both kinds share, joined the paths of both host wire triggers in `CONTRACT/index.md`; source: PR
+  1 of plan directly-integrated-harnesses-acp and its third review.
 
 ## Cleanup on quit
 
@@ -481,6 +486,16 @@ retired: R-976QA
   base) and P0055.3, P0074.2 (container bases are Podman-only and the row promises nothing for a base Tensorlake cannot
   run); source: resolved on the maintainer's behalf 2026-12-08, at their request, as a question needing no product
   judgment
+- 2026-12-08 (R-D9RM5, R-8TA7N): the maintainer approved that remote uninstall ends agent hosts as well as terminal
+  hosts, through the same `stop-terminal-hosts`, and keeps the lib directory when either kind cannot be confirmed ended;
+  before agent hosts, these rules named terminal hosts only; source: plan directly-integrated-harnesses-acp, "Must
+  change" item 11, approved on its planning questions page
+- 2026-12-09 (R-D9RM5): uninstall's plan step that stops the supervisor became "Stop the supervisor and its terminal and
+  agent hosts" (it was "Stop the supervisor and its terminal hosts"), and the rule now names agent hosts beside terminal
+  hosts. The step ends agent hosts too since they were added, so a label naming only terminal hosts would have said less
+  than the step does; an earlier draft of the change kept the label and had the rule say so outright, and naming both
+  kinds was found simpler than a promise that the label leaves some out; source: second review of PR 1 of plan
+  directly-integrated-harnesses-acp.
 
 ## Local install and uninstall
 

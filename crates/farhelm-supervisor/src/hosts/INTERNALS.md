@@ -8,8 +8,8 @@ the test seams for starting hosts.
 
 **Sockets**
 
-- R-R41GB: Host socket names are 8 random base32 characters, so a host socket path is always shorter than the
-  supervisor's own socket path.
+- R-R41GB: Host socket names are 8 random base32 characters, so a terminal host socket path is always shorter than the
+  supervisor's own socket path, and an agent host's never longer.
 - R-S6111: Host socket names carry no meaning; what a host is for is in its client tag.
 
 **Discovery's bounds**
@@ -83,14 +83,16 @@ the test seams for starting hosts.
 
 ### R-R41GB: Socket names fit where the supervisor's socket does
 
-Socket names are 8 random base32 characters. `hosts/` plus 8 is one byte shorter than `supervisor.sock`, so a host
-socket path is always shorter than the supervisor's own.
+Socket names are 8 random base32 characters. `hosts/` plus 8 is one byte shorter than `supervisor.sock`, so a terminal
+host socket path is always shorter than the supervisor's own. `agents/` plus 8 is exactly as long as `supervisor.sock`,
+so an agent host socket path is never longer than it, which is all the limit needs.
 
 Why: every state directory that works for the supervisor's socket then works for hosts under macOS's 104-byte socket
 path limit.
 
 enforced_by: test:names.rs::names_are_eight_random_base32_characters,
 test:names.rs::a_host_socket_path_fits_wherever_the_supervisor_socket_does,
+test:names.rs::an_agent_socket_path_fits_wherever_the_supervisor_socket_does,
 test:crates/farhelm/tests/e2e/host_processes.rs::a_state_directory_at_the_socket_path_bound_holds_its_hosts
 
 ### R-S6111: Names mean nothing

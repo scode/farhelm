@@ -107,8 +107,8 @@ sandboxes add their own setup in part `tensorlake-hosts`.
   counterpart.
 - R-D9RM5: Uninstall shows its plan, naming each path, before touching the host, and changes nothing until confirmed;
   the data directory stays (plan contents in detail).
-- R-8TA7N: When terminal hosts cannot be confirmed ended, uninstall keeps the lib directory and leaves the host listed
-  for a retry.
+- R-8TA7N: When terminal hosts or agent hosts cannot be confirmed ended, uninstall keeps the lib directory and leaves
+  the host listed for a retry.
 - R-YWC78: Uninstall has no tmux step: an earlier release's private tmux server that outlived a supervisor stopped
   before uninstall keeps running (accepted).
 - R-ZCG2R: Setup and uninstall planning show in the folded row; confirming expands the run once, the user may fold it,
@@ -407,17 +407,22 @@ enforced_by: review
 ### R-D9RM5: Uninstall's plan
 
 The helm plans the removal over SSH. The plan: the supervisor's user service and its unit file or launchd plist go; any
-terminal hosts are ended; Farhelm's private lib directory with the binary is removed, together with any tmux binary an
-earlier release left there. Each file or directory is named by its path on the host, terminal hosts without their socket
-paths. The host's Farhelm data directory stays, named by its path, with a note that deleting it by hand removes the data
-too.
+terminal hosts and agent hosts are ended; Farhelm's private lib directory with the binary is removed, together with any
+tmux binary an earlier release left there. Each file or directory is named by its path on the host, hosts without their
+socket paths. The host's Farhelm data directory stays, named by its path, with a note that deleting it by hand removes
+the data too.
 
 enforced_by: test:crates/farhelm-helm/src/provisioning.rs::uninstall_plans_the_removals_and_names_the_kept_data,
 test:crates/gui/farhelm-gui/src/hosts/uninstall/tests.rs::the_menus_uninstall_plans_asks_runs_and_leaves_a_notice
 
-### R-8TA7N: Terminal hosts that cannot be confirmed ended
+### R-8TA7N: Hosts that cannot be confirmed ended
 
-enforced_by: review
+This holds for terminal hosts and agent hosts alike, and for a data directory that holds only agent hosts: uninstall
+keeps the lib directory when either kind cannot be confirmed ended.
+
+enforced_by:
+test:crates/farhelm-helm/src/provisioning.rs::uninstall_stop_runs_the_host_stop_whenever_a_host_directory_exists,
+test:crates/farhelm-helm/src/provisioning/macos.rs::an_agents_directory_alone_runs_the_host_stop, review
 
 ### R-YWC78: No tmux step in uninstall
 

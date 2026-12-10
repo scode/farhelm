@@ -1,0 +1,37 @@
+[package]
+name = "agent-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "A tiny long-lived process that keeps one program on plain pipes alive and journals its output for a client"
+
+# Shipped only inside the `farhelm` binary (`farhelm internal agent-host`),
+# never as an artifact of its own; see `farhelm-helm/Cargo.toml` for why
+# every non-shipping member says so explicitly.
+[package.metadata.dist]
+dist = false
+
+# CONTRACT.md is the contract; it lives with the crate so the crate could be
+# lifted out as a project of its own without carrying anything from around it.
+
+[dependencies]
+# Pipes, fork/exec, poll, signals and socket credentials. Nothing else: every
+# dependency is another reason to rebuild a program that must almost never
+# change (CONTRACT.md, "Change policy").
+libc.workspace = true
+
+[dev-dependencies]
+# Property tests for the codec and the journal. Dev-only: never part of a host.
+proptest = "1"
+# Private socket directories for the integration tests.
+tempfile.workspace = true
+# The shared-envelope tests check that `Hello`, `Welcome`, `Busy`, `Error`,
+# `Shutdown` and `Goodbye` encode to exactly the terminal host's bytes, which
+# is what lets one stop client end both kinds of host. Dev-only: the host
+# itself depends on no other Farhelm crate (INTERNALS.md).
+terminal-host.workspace = true
+
+[lints.rust]
+# `cargo llvm-cov` on nightly sets `coverage_nightly`; see src/lib.rs.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(coverage_nightly)"] }

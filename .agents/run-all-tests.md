@@ -92,7 +92,8 @@ second clippy run on floating stable is needed.
 - `python3 -B scripts/check-gui-lints.py` and `python3 -B scripts/test-check-gui-lints.py` (every GUI lint ban fires,
   only its owners switch one off, and no crate switches one off as a whole)
 - `python3 -B scripts/check-crate-layering.py` and `python3 -B scripts/test-check-crate-layering.py` (the GUI crates
-  never reach the helm, the helm and the supervisor never link each other, the shared crate links no workspace crate)
+  never reach the helm, the helm and the supervisor never link each other, the shared crate and the host crates link no
+  workspace crate)
 - `sh -n scripts/install.sh && shellcheck scripts/install.sh scripts/test-install-sh.sh`
 - `bash -n scripts/devbuild-mac.sh && bash -n scripts/test-provision-centos.sh`, and `shellcheck` on both scripts. The
   scripts handle an absent pin in the CentOS setup and multiline active-toolchain output in Mac devbuild. The workspace

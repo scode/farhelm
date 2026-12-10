@@ -1,6 +1,7 @@
 //! `farhelm internal stop-terminal-hosts` against real terminal hosts,
 //! started by the supervisor's spawn from the real `farhelm` binary and
-//! stopped by that same binary's command.
+//! stopped by that same binary's command, and against real agent hosts
+//! (`farhelm internal agent-host`), which the same command stops.
 //!
 //! The command is what removes a host's last chance of outliving an
 //! install: a newer helm runs it on remote hosts whose `farhelm` may be
@@ -28,8 +29,12 @@
 //! Sections: fixtures (starting hosts, the guard, stand-ins, running the
 //! command); the tests.
 
+mod terminal_host_support;
+
 use farhelm_supervisor::hosts::stop::COMMAND_BUDGET;
-use farhelm_supervisor::hosts::{ChildSpec, HostConnection, HostRole, HostTag, spawn_host};
+use farhelm_supervisor::hosts::{
+    ChildSpec, HostConnection, HostName, HostRole, HostTag, ensure_agents_dir, spawn_host,
+};
 use std::io::{Read as _, Write as _};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
@@ -96,6 +101,79 @@ async fn start_host(state_dir: &Path, script: &str) -> HostGuard {
     HostGuard {
         socket: spawned.socket,
         pid,
+    }
+}
+
+/// Start an agent host running `script` in `state_dir`'s agent socket
+/// directory and take charge of it, with its child's pid (from the agent
+/// host's own `Info`).
+///
+/// The supervisor starts no agent host yet, so this goes through
+/// `farhelm internal agent-host` directly. Its pid comes from the terminal
+/// host's client, whose connect and `peer` an agent host answers exactly as
+/// a terminal host does (the shared envelope); its child's pid needs the
+/// agent host's own `Info`.
+async fn start_agent_host(state_dir: &Path, script: &str) -> (HostGuard, u32) {
+    let socket = std::path::absolute(ensure_agents_dir(state_dir).unwrap())
+        .unwrap()
+        .join(HostName::random().unwrap().as_str());
+    terminal_host_support::start_raw_agent_host(
+        &socket,
+        &agent_host::protocol::Spawn {
+            argv: vec![b"/bin/sh".to_vec(), b"-c".to_vec(), script.into()],
+            cwd: b"/".to_vec(),
+            env: vec![b"PATH=/usr/bin:/bin".to_vec()],
+            journal_cap: 1024 * 1024,
+            tag: b"agent host tag".to_vec(),
+            initial_checkpoint: None,
+        },
+    )
+    .await;
+    let connection = HostConnection::connect(&socket)
+        .await
+        .expect("connecting to the new agent host");
+    let pid = connection
+        .peer()
+        .expect("the agent host's pid from its socket")
+        .pid;
+    drop(connection);
+    let child = agent_child_pid(&socket);
+    (HostGuard { socket, pid }, child)
+}
+
+/// The pid of the agent host's child at `socket`, from its `InfoReply`,
+/// through the agent host's own codec, within [`WAIT`].
+fn agent_child_pid(socket: &Path) -> u32 {
+    use agent_host::protocol::{
+        ClientMessage, HostMessage, MAX_FRAME, decode_host, encode_client, split_frame,
+    };
+    let mut stream = std::os::unix::net::UnixStream::connect(socket).unwrap();
+    stream.set_read_timeout(Some(WAIT)).unwrap();
+    let mut bytes = encode_client(&ClientMessage::Hello {
+        version: 1,
+        take_over: true,
+    });
+    bytes.extend(encode_client(&ClientMessage::Info));
+    stream.write_all(&bytes).unwrap();
+    let deadline = Instant::now() + WAIT;
+    let mut buf = Vec::new();
+    loop {
+        while let Some(frame) = split_frame(&buf, MAX_FRAME).unwrap() {
+            let message = decode_host(frame, 1).unwrap();
+            let consumed = frame.consumed;
+            buf.drain(..consumed);
+            if let HostMessage::InfoReply(info) = message {
+                return info.child_pid;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no InfoReply from the agent host"
+        );
+        let mut chunk = [0u8; 4096];
+        let n = stream.read(&mut chunk).expect("reading the agent host");
+        assert!(n > 0, "the agent host closed before its InfoReply");
+        buf.extend_from_slice(&chunk[..n]);
     }
 }
 
@@ -378,6 +456,79 @@ async fn live_hosts_are_shut_down_and_their_programs_get_the_hangup() {
     assert!(
         eventually(|| !exists(program)),
         "the program outlived its host"
+    );
+}
+
+/// Agent hosts are shut down beside terminal hosts, their programs get end
+/// of file on their input, and the run succeeds only once both kinds are
+/// gone; an `agents` directory alone is stopped too.
+///
+/// Why: an agent host outlives its supervisor exactly as a terminal host
+/// does, and uninstall relies on this command to end it (R-D9RM5,
+/// R-8TA7N); one it missed would keep running an agent with its install
+/// removed under it. The command reaches it with the terminal host's client
+/// (the shared envelope), so this also pins that the client's connect and
+/// `Shutdown` work against a real agent host. Spec: with a terminal host
+/// and an agent host running `cat` in one state directory, the command
+/// exits 0 within its bound; when it returns both host processes and both
+/// socket files are gone; `cat` ends (its stdin closed); stderr says the
+/// agent host, named as one, and the terminal host were stopped through the
+/// protocol. Then, with only an agent host in a fresh state directory (no
+/// `hosts` directory), the command exits 0 and the host is gone.
+#[farhelm_testtrace::test]
+async fn agent_hosts_are_stopped_beside_terminal_hosts() {
+    let state = farhelm_teststate::tempdir().expect("state dir");
+    let terminal = start_host(state.path(), "exec /bin/sleep 600").await;
+    let (agent, program) = start_agent_host(state.path(), "exec /bin/cat").await;
+    assert!(
+        terminal.is_ours() && agent.is_ours() && exists(program),
+        "premise: both hosts and the agent's program run"
+    );
+
+    let run = run_stop(state.path());
+    let gone = [!exists(terminal.pid), !exists(agent.pid)];
+    assert!(run.status.success(), "{:?}: {}", run.status, run.stderr);
+    assert_eq!(gone, [true, true], "a host outlived the command's success");
+    assert!(within_budget(run.took), "{:?}", run.took);
+    for host in [&terminal, &agent] {
+        assert!(!host.socket.exists(), "{} was left", host.socket.display());
+    }
+    assert!(
+        run.stderr.contains(&format!(
+            "agent host {}: stopped through the protocol",
+            agent.socket.display()
+        )),
+        "{}",
+        run.stderr
+    );
+    assert!(
+        run.stderr.contains(&format!(
+            "terminal host {}: stopped through the protocol",
+            terminal.socket.display()
+        )),
+        "{}",
+        run.stderr
+    );
+    assert!(
+        eventually(|| !exists(program)),
+        "the agent's program outlived its host"
+    );
+
+    let alone = farhelm_teststate::tempdir().expect("state dir");
+    // `cat`, not `sleep`: a program that never reads its input would
+    // outlive its host's end by as long as it sleeps.
+    let (agent, program) = start_agent_host(alone.path(), "exec /bin/cat").await;
+    assert!(
+        !alone.path().join("hosts").exists(),
+        "premise: only agents/ exists"
+    );
+    let run = run_stop(alone.path());
+    let gone = !exists(agent.pid);
+    assert!(run.status.success(), "{:?}: {}", run.status, run.stderr);
+    assert!(gone, "the agent host outlived the command's success");
+    assert!(
+        eventually(|| !exists(program)),
+        "the agent's program outlived its host"
     );
 }
 

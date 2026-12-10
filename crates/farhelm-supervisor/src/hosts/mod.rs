@@ -19,6 +19,9 @@
 //! - [`client`]: connecting to a host (what a socket holds: a usable host,
 //!   nothing, or a host that cannot be used) and the requests a host
 //!   terminal's runtime drives over the connection.
+//! - [`lifecycle`]: the lifecycle-only client, which can only end the host
+//!   it reaches, a terminal host or an agent host of any version, with a
+//!   fixed codec of its own.
 //! - [`process`]: the host as a process, pinned by pid and start identity
 //!   from the connection's peer credentials, and the verified SIGTERM for a
 //!   host the protocol cannot end.
@@ -52,6 +55,7 @@
 
 pub mod client;
 pub mod dir;
+pub mod lifecycle;
 pub mod names;
 pub mod process;
 pub mod registry;
@@ -68,7 +72,10 @@ pub use client::{
 };
 pub use process::{HostProcess, TerminateError, Termination, terminate_verified};
 
-pub use dir::{HOSTS_DIR_NAME, HostsDirError, ensure_hosts_dir, existing_hosts_dir, hosts_dir};
+pub use dir::{
+    AGENTS_DIR_NAME, HOSTS_DIR_NAME, HostsDirError, SocketDir, agents_dir, ensure_agents_dir,
+    ensure_hosts_dir, existing_agents_dir, existing_hosts_dir, hosts_dir,
+};
 pub use names::HostName;
 pub use registry::{
     DuplicateAgents, DuplicateTab, GoneHost, HostRegistry, LiveHost, NamedHost, ScanError,

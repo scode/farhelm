@@ -1,5 +1,5 @@
 +++
-participants = ["crates/farhelm","crates/farhelm/src/agent","crates/farhelm/src/hook","crates/farhelm/src/uninstall","packaging/installer","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/installation","crates/farhelm-supervisor/src/hosts","crates/terminal-host","crates/farhelm-terminal-emulator","crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/provisioning","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/store","crates/farhelm-desktop","packaging"]
+participants = ["crates/farhelm","crates/farhelm/src/agent","crates/farhelm/src/hook","crates/farhelm/src/uninstall","packaging/installer","crates/farhelm-supervisor/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/procs","crates/farhelm-supervisor/src/service/capture","crates/farhelm-supervisor/src/installation","crates/farhelm-supervisor/src/hosts","crates/terminal-host","crates/agent-host","crates/farhelm-terminal-emulator","crates/farhelm-helm/src/agent_requests","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/provisioning","crates/farhelm-supervisor/src/service/core","crates/farhelm-supervisor/src/service/core/host_launch","crates/farhelm-supervisor/src/service/core/host_handover","crates/farhelm-supervisor/src/store","crates/farhelm-desktop","packaging"]
 parts = ["sessions-restart","durability-and-upgrades","agent-integration","agent-cli-core","terminal-core","harness-goose","harness-pi","harness-omp"]
 +++
 
@@ -9,7 +9,8 @@ Sessions outlive the binary that started them. This file is the umbrella promise
 session was handed keeps working under any newer `farhelm`, the practice that keeps it so, and the decided exceptions.
 The rules for each surface live with the module that owns it and are listed in R-A2BX8; the terminal host's permanent
 surfaces are its own: its CONTRACT holds the rules that keep them permanent, and its `crates/terminal-host/SPEC.md`
-binds any change to the host or to code that starts or talks to one.
+binds any change to the host or to code that starts or talks to one. The agent host's are likewise its own, in
+`crates/agent-host/CONTRACT.md`.
 
 ## Summary
 
@@ -21,7 +22,7 @@ binds any change to the host or to code that starts or talks to one.
 - R-KGEXY: Every path a session holds (hook program, reporter variables, PATH entry, `-e` asset, supervisor socket) must
   keep naming a working `farhelm` or file; nothing may move or remove one while a session can reach it.
 - R-SNEXS: Supervisor-private state (database, launch records, scope unit names) follows its own migration and adoption
-  rules, and terminal hosts have their own permanent surfaces, outside this surface.
+  rules, and terminal and agent hosts have their own permanent surfaces, outside this surface.
 - R-PR8CE: The supervisor's `LaunchSpec` JSON under `launch/` and its status file are outside the surface: in the Mac
   versioned layout the shim is the supervisor's own versioned program, never removed while it runs.
 - R-8373X: On Linux, a session launched between provisioning's binary rename and the supervisor restart runs the new
@@ -83,7 +84,9 @@ state its part of the surface:
 The terminal host is the exception that outlives every binary; its protocol, client tag and snapshots are permanent
 surfaces with rules of their own in its CONTRACT: R-66XZH, R-57NB0, R-MAH6H, R-X6EM7, R-AY60M and R-F9ZKP
 (`crates/terminal-host`). Its `crates/terminal-host/SPEC.md` binds any change to the host or to code that starts or
-talks to one.
+talks to one. The agent host outlives every binary the same way: its protocol, child spec, journal and process setup are
+permanent surfaces in its CONTRACT, R-D5JYH and the rules it governs, with R-7T27V for how it is started
+(`crates/agent-host`).
 
 Why: sessions outlive the binary that started them, nothing re-issues their values, and the protocol hello does not
 help, since no handshake stands between a session's command line and the program it ends up running.
@@ -111,7 +114,8 @@ review
 State the supervisor keeps for itself, such as its database, its launch records and its scope unit names, follows its
 own migration and adoption rules instead of this surface. A terminal host is the exception that outlives every binary:
 its protocol, its client tag and the snapshots it keeps are permanent surfaces with rules of their own (R-66XZH,
-R-57NB0; R-A2BX8 lists them).
+R-57NB0; R-A2BX8 lists them). An agent host is the same kind of exception, with its protocol, child spec and journal
+permanent under its own change policy (R-D5JYH).
 
 enforced_by: review
 

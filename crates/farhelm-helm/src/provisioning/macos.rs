@@ -158,16 +158,22 @@ fi
     Ok(script)
 }
 
-/// Remove the exact job, then confirm every terminal host stopped before cleanup.
+/// Remove the exact job, then confirm every terminal and agent host stopped
+/// before cleanup.
 ///
 /// The caller has already removed the plist and checked uninstall authority.
-/// Terminal hosts are stopped only once launchd no longer lists the job
+/// Hosts are stopped only once launchd no longer lists the job
 /// ([`bootout_job_sh`]), which is after the supervisor process has exited.
 /// Bootout alone deliberately preserves children; the installed command's exit
-/// status 0 is the stable proof for hosts. Only leftover socket files are removed
-/// afterwards. A retry after lib removal succeeds only if `hosts` is absent;
-/// permission errors, unsupported commands and unexpected entries remain failures.
-/// Stdout is `absent` only when neither the job nor the hosts entry existed.
+/// status 0 is the stable proof for hosts, and it ends both kinds. It runs
+/// when either socket directory, `hosts` or `agents`, exists, so agent hosts
+/// with no terminal host beside them are not left running. Only leftover
+/// socket files are removed afterwards. A retry after lib removal succeeds
+/// only if both directories are absent; permission errors, unsupported
+/// commands and unexpected entries remain failures, and a lookup error on
+/// either directory fails the step before `stop-terminal-hosts` runs (the job
+/// is already booted out by then). Stdout is `absent`
+/// only when neither the job nor either socket directory existed.
 pub(super) fn stop_script(
     domain: &str,
     label: &str,
@@ -178,9 +184,13 @@ pub(super) fn stop_script(
     absolute_path(state_dir)?;
     let mut script = job_inspection_script(domain, label)?;
     script.push_str(&format!(
-        "farhelm={}\ndata={}\nhosts=$data/{}\nchanged=no\n",
+        "farhelm={}\ndata={}\nhost_dirs='{} {}'\nterminal_dir='{}'\nchanged=no\npresent=\n",
         shell_path(farhelm_program)?,
         shell_path(state_dir)?,
+        farhelm_common::terminal_hosts::HOSTS_DIR_NAME,
+        farhelm_common::terminal_hosts::AGENTS_DIR_NAME,
+        // The one directory `kinds` names terminal hosts for, from the same
+        // constant as `host_dirs`, so the two can never disagree.
         farhelm_common::terminal_hosts::HOSTS_DIR_NAME,
     ));
     script.push_str(&bootout_job_sh());
@@ -189,11 +199,34 @@ pub(super) fn stop_script(
     bootout_job || exit 1
     changed=yes
 fi
-if inspection=$(/usr/bin/stat -f '%HT' "$hosts" 2>&1); then
+# The directory names are fixed words, so `$host_dirs` and `$present`
+# (those of them that exist) split safely unquoted.
+for name in $host_dirs; do
+    dir=$data/$name
+    if inspection=$(/usr/bin/stat -f '%HT' "$dir" 2>&1); then
+        present="$present $name"
+    else
+        case "$inspection" in
+            "stat: $dir: stat: No such file or directory") ;;
+            *) printf '%s\n' "$inspection" >&2; exit 1 ;;
+        esac
+    fi
+done
+kinds() {
+    case "$1" in
+        "$terminal_dir") what='terminal hosts'; one='terminal host' ;;
+        *) what='agent hosts'; one='agent host' ;;
+    esac
+}
+if [ -n "$present" ]; then
     if program=$(/usr/bin/stat -L -f '%HT' "$farhelm" 2>&1); then :; else
         case "$program" in
             "stat: $farhelm: stat: No such file or directory")
-                printf '%s\n' "terminal hosts may still be running: $hosts exists, but $farhelm, which would stop them, is gone; end every process whose command line names a socket in $hosts, remove $hosts, and run uninstall again" >&2 ;;
+                for name in $present; do
+                    kinds "$name"
+                    dir=$data/$name
+                    printf '%s\n' "$what may still be running: $dir exists, but $farhelm, which would stop them, is gone; end every process whose command line names a socket in $dir, remove $dir, and run uninstall again" >&2
+                done ;;
             *) printf '%s\n' "$program" >&2 ;;
         esac
         exit 1
@@ -203,31 +236,33 @@ if inspection=$(/usr/bin/stat -f '%HT' "$hosts" 2>&1); then
     else
         status=$?
         [ -z "$error" ] || printf '%s\n' "$error" >&2
-        printf '%s\n' "$farhelm internal stop-terminal-hosts exited with status $status; terminal hosts in $hosts may still be running" >&2
+        for name in $present; do
+            kinds "$name"
+            printf '%s\n' "$farhelm internal stop-terminal-hosts exited with status $status; $what in $data/$name may still be running" >&2
+        done
         exit "$status"
     fi
-    others=$(find "$hosts" -mindepth 1 -maxdepth 1 ! -type s -print 2>&1) || {
-        printf '%s\n' "$others" "cannot list $hosts to remove what its stopped terminal hosts left" >&2
-        exit 1
-    }
-    if [ -n "$others" ]; then
-        printf '%s\n' "the terminal hosts stopped, but $hosts holds entries that are not terminal host sockets, which uninstall does not remove; remove them and run uninstall again:" "$others" >&2
-        exit 1
-    fi
-    removal=$(find "$hosts" -mindepth 1 -maxdepth 1 -type s -exec rm -f -- {} \; 2>&1) || {
-        printf '%s\n' "$removal" >&2
-        exit 1
-    }
-    if error=$(rmdir -- "$hosts" 2>&1); then :; else
-        left=$(ls -A -- "$hosts" 2>&1)
-        printf '%s\n' "$error" "the terminal hosts stopped, but $hosts could not be removed; left in it:" "$left" >&2
-        exit 1
-    fi
-else
-    case "$inspection" in
-        "stat: $hosts: stat: No such file or directory") ;;
-        *) printf '%s\n' "$inspection" >&2; exit 1 ;;
-    esac
+    for name in $present; do
+        kinds "$name"
+        dir=$data/$name
+        others=$(find "$dir" -mindepth 1 -maxdepth 1 ! -type s -print 2>&1) || {
+            printf '%s\n' "$others" "cannot list $dir to remove what its stopped $what left" >&2
+            exit 1
+        }
+        if [ -n "$others" ]; then
+            printf '%s\n' "the $what stopped, but $dir holds entries that are not $one sockets, which uninstall does not remove; remove them and run uninstall again:" "$others" >&2
+            exit 1
+        fi
+        removal=$(find "$dir" -mindepth 1 -maxdepth 1 -type s -exec rm -f -- {} \; 2>&1) || {
+            printf '%s\n' "$removal" >&2
+            exit 1
+        }
+        if error=$(rmdir -- "$dir" 2>&1); then :; else
+            left=$(ls -A -- "$dir" 2>&1)
+            printf '%s\n' "$error" "the $what stopped, but $dir could not be removed; left in it:" "$left" >&2
+            exit 1
+        fi
+    done
 fi
 if [ "$changed" = no ]; then printf absent; fi
 "#,
@@ -973,41 +1008,211 @@ esac"#,
         assert!(String::from_utf8_lossy(&result.stderr).contains("unknown subcommand"));
     }
 
-    /// A lib-gone retry may skip the command only for a positively missing hosts.
+    /// A stand-in for macOS's `stat` that answers by the path it is asked
+    /// about (its last argument): `Directory` for a path `answers` gives,
+    /// and otherwise BSD stat's own missing-path diagnostic for that path.
+    /// Path-aware because the stop script looks up `hosts`, `agents` and the
+    /// `farhelm` separately, and a diagnostic naming the wrong path is not
+    /// absence.
+    fn path_aware_stat(answers: &[(&str, &str)]) -> String {
+        let mut cases = String::new();
+        for (path, answer) in answers {
+            cases.push_str(&format!("    {}) {answer} ;;\n", shell_quote(path)));
+        }
+        format!(
+            "for path; do :; done\ncase \"$path\" in\n{cases}    *) printf 'stat: %s: stat: No such file or directory\\n' \"$path\" >&2; exit 1 ;;\nesac"
+        )
+    }
+
+    /// A lib-gone retry may skip the command only when both socket
+    /// directories are positively missing; a denied lookup of either keeps
+    /// the host.
+    ///
+    /// Why: the retry after the lib removal has no `farhelm` to stop hosts
+    /// with, so skipping on anything less than proof that neither `hosts`
+    /// nor `agents` exists could leave hosts running with their install
+    /// gone. Spec: with the other directory missing, a lookup of `hosts` or
+    /// of `agents` that fails with "No such file or directory" lets the step
+    /// succeed as `absent`; one that fails with "Permission denied" fails
+    /// it; neither runs the host stop.
     #[test]
     fn stop_retry_distinguishes_missing_hosts_from_a_denied_lookup() {
-        for (message, succeeds) in [
-            ("No such file or directory", true),
-            ("Permission denied", false),
-        ] {
-            let fixture = ShellFixture::new();
-            fixture.launchctl(
-                0,
-                113,
-                "Bad request.\nCould not find service \"io.farhelm.test\" in domain for uid: 501",
-            );
-            fixture.tool(
-                "native-stat",
-                &format!(
+        for dir in ["hosts", "agents"] {
+            for (message, succeeds) in [
+                ("No such file or directory", true),
+                ("Permission denied", false),
+            ] {
+                let fixture = ShellFixture::new();
+                fixture.launchctl(
+                    0,
+                    113,
+                    "Bad request.\nCould not find service \"io.farhelm.test\" in domain for uid: 501",
+                );
+                let path = format!("/owned/state/{dir}");
+                let answer = format!(
                     "printf '%s\\n' {} >&2; exit 1",
-                    shell_quote(&format!("stat: /owned/state/hosts: stat: {message}"))
-                ),
-            );
-            let result = fixture.run(
-                &stop_script(
-                    "user/501",
-                    "io.farhelm.test",
-                    Path::new("/owned/lib/farhelm"),
-                    Path::new("/owned/state"),
-                )
-                .unwrap(),
-            );
-            assert_eq!(result.status.success(), succeeds);
-            if succeeds {
-                assert_eq!(result.stdout, b"absent");
+                    shell_quote(&format!("stat: {path}: stat: {message}"))
+                );
+                fixture.tool("native-stat", &path_aware_stat(&[(&path, &answer)]));
+                let result = fixture.run(
+                    &stop_script(
+                        "user/501",
+                        "io.farhelm.test",
+                        Path::new("/owned/lib/farhelm"),
+                        Path::new("/owned/state"),
+                    )
+                    .unwrap(),
+                );
+                assert_eq!(result.status.success(), succeeds, "{dir}: {message}");
+                if succeeds {
+                    assert_eq!(result.stdout, b"absent", "{dir}");
+                }
+                assert!(
+                    !fixture.commands().contains("internal stop-terminal-hosts"),
+                    "{dir}: {message}"
+                );
             }
-            assert!(!fixture.commands().contains("internal stop-terminal-hosts"));
         }
+    }
+
+    /// An `agents` directory alone runs the host stop and is cleaned up
+    /// after it, and with its `farhelm` gone fails with a way to end the
+    /// agent hosts by hand.
+    ///
+    /// Why: agent hosts outlive their supervisor like terminal hosts, and a
+    /// state directory may hold only agent hosts; an uninstall that keyed
+    /// the stop on `hosts` alone would leave them running and remove their
+    /// install (R-D9RM5, R-8TA7N). Spec: with `agents` a directory and
+    /// `hosts` missing, the step runs `farhelm internal stop-terminal-hosts
+    /// --state-dir /owned/state`, then removes `/owned/state/agents` (and
+    /// never touches `hosts`), and succeeds as a change; with the
+    /// `farhelm` missing as well, it fails without running it, saying agent
+    /// hosts may still be running in `/owned/state/agents`.
+    #[test]
+    fn an_agents_directory_alone_runs_the_host_stop() {
+        let fixture = ShellFixture::new();
+        fixture.launchctl(
+            0,
+            113,
+            "Bad request.\nCould not find service \"io.farhelm.test\" in domain for uid: 501",
+        );
+        let farhelm = fixture.directory.path().join("farhelm");
+        let farhelm_path = farhelm.to_str().unwrap().to_owned();
+        fixture.tool(
+            "native-stat",
+            &path_aware_stat(&[
+                ("/owned/state/agents", "printf '%s\\n' Directory"),
+                (&farhelm_path, "printf '%s\\n' 'Regular File'"),
+            ]),
+        );
+        fixture.tool("farhelm", ":");
+        fixture.tool("find", ":");
+        fixture.tool("rmdir", ":");
+        let result = fixture.run(
+            &stop_script(
+                "user/501",
+                "io.farhelm.test",
+                &farhelm,
+                Path::new("/owned/state"),
+            )
+            .unwrap(),
+        );
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(result.stdout.is_empty(), "a host stop is a change");
+        let commands = fixture.commands();
+        let host_stop = commands
+            .find("farhelm internal stop-terminal-hosts --state-dir /owned/state\n")
+            .expect("the agent hosts were never stopped");
+        let removal = commands
+            .find("rmdir -- /owned/state/agents\n")
+            .expect("agents was never removed");
+        assert!(host_stop < removal, "{commands}");
+        assert!(
+            !commands.contains("find /owned/state/hosts")
+                && !commands.contains("rmdir -- /owned/state/hosts"),
+            "{commands}"
+        );
+
+        let fixture = ShellFixture::new();
+        fixture.launchctl(
+            0,
+            113,
+            "Bad request.\nCould not find service \"io.farhelm.test\" in domain for uid: 501",
+        );
+        fixture.tool(
+            "native-stat",
+            &path_aware_stat(&[("/owned/state/agents", "printf '%s\\n' Directory")]),
+        );
+        let result = fixture.run(
+            &stop_script(
+                "user/501",
+                "io.farhelm.test",
+                Path::new("/owned/lib/farhelm"),
+                Path::new("/owned/state"),
+            )
+            .unwrap(),
+        );
+        assert_eq!(result.status.code(), Some(1));
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            stderr.contains(
+                "agent hosts may still be running: /owned/state/agents exists, but /owned/lib/farhelm"
+            ),
+            "{stderr}"
+        );
+        assert!(!fixture.commands().contains("internal stop-terminal-hosts"));
+    }
+
+    /// The stop script names each socket directory's hosts by their kind:
+    /// terminal hosts for the terminal hosts' directory, agent hosts for the
+    /// other.
+    ///
+    /// Why: the script tells the kinds apart by comparing a directory's name
+    /// with the terminal hosts' directory name, which it gets from the same
+    /// constant as the list of directories it looks at; a hard-coded name
+    /// there could drift from that constant and call terminal hosts agent
+    /// hosts in the one message that tells a person what may still run.
+    /// Spec: with both `hosts` and `agents` present and the `farhelm` that
+    /// would stop them missing, the step fails without running the host stop,
+    /// saying terminal hosts may still be running in `/owned/state/hosts` and
+    /// agent hosts in `/owned/state/agents`.
+    #[test]
+    fn each_socket_directory_is_named_by_its_kind_of_host() {
+        let fixture = ShellFixture::new();
+        fixture.launchctl(
+            0,
+            113,
+            "Bad request.\nCould not find service \"io.farhelm.test\" in domain for uid: 501",
+        );
+        fixture.tool(
+            "native-stat",
+            &path_aware_stat(&[
+                ("/owned/state/hosts", "printf '%s\\n' Directory"),
+                ("/owned/state/agents", "printf '%s\\n' Directory"),
+            ]),
+        );
+        let result = fixture.run(
+            &stop_script(
+                "user/501",
+                "io.farhelm.test",
+                Path::new("/owned/lib/farhelm"),
+                Path::new("/owned/state"),
+            )
+            .unwrap(),
+        );
+        assert_eq!(result.status.code(), Some(1));
+        let stderr = String::from_utf8_lossy(&result.stderr);
+        for expected in [
+            "terminal hosts may still be running: /owned/state/hosts exists",
+            "agent hosts may still be running: /owned/state/agents exists",
+        ] {
+            assert!(stderr.contains(expected), "{stderr}");
+        }
+        assert!(!fixture.commands().contains("internal stop-terminal-hosts"));
     }
 
     /// Positive nested-mount evidence survives skipped lines, while unreadable

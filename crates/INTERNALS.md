@@ -20,6 +20,8 @@ The crate map, one line each (`scripts/spec-for --map` prints the full module tr
 - `crates/farhelm-terminal-emulator`: the supervisor's terminal emulator for terminals in terminal hosts and their
   snapshot format, over the patched crates in `vendor/`.
 - `crates/terminal-host`: the terminal host, with its own specification (`crates/terminal-host/SPEC.md`).
+- `crates/agent-host`: the agent host, the terminal host's sibling for a program on plain pipes, with its wire contract
+  in `crates/agent-host/CONTRACT.md`.
 - `crates/gui/`: the GPUI app and its framework-free crates.
 - `crates/farhelm-fixtures`, `crates/farhelm-teststate`, `crates/farhelm-testtrace`, `crates/farhelm-testtrace-macros`:
   test support, governed by this file.
@@ -38,6 +40,7 @@ The crate map, one line each (`scripts/spec-for --map` prints the full module tr
 - R-8F135: The helm and the supervisor talk to each other only over the wire, through the proto crate's types, even
   in-process, and neither crate links the other as a library outside tests.
 - R-3P6FJ: The terminal host crate depends on no other Farhelm crate.
+- R-M6VSZ: The agent host crate depends on no other Farhelm crate; only its tests may use the terminal host crate.
 - R-K4WGF: Which build is newer is always decided by the helm's SemVer precedence, `farhelm_helm::build_is_newer`.
 - R-M19G2: No dependency comes from a git source.
 - R-N5DRS: GPUI is pinned exactly to gpui-pre 0.3.12 and GPUI Kit to 0.9.1, with the lockfile committed (exception in
@@ -51,8 +54,8 @@ The crate map, one line each (`scripts/spec-for --map` prints the full module tr
 
 **Test support**
 
-- R-B7SE2: `farhelm-teststate` ends the terminal hosts of owned run directories and keeps a directory it cannot confirm
-  (refusal window and which suites use it in detail).
+- R-B7SE2: `farhelm-teststate` ends the terminal and agent hosts of owned run directories with version 1's lifecycle
+  frames as fixed bytes, and keeps a directory it cannot confirm (refusal window and which suites use it in detail).
 - R-1W173: In agent-relay tests everything on either side of one link is the real product; the only stand-in is the fake
   agent, which decides that a conversation started.
 - R-TPVZ8: Rust integration tests exercise the supervisor with real terminal hosts and the framing protocol with golden
@@ -119,7 +122,19 @@ test:scripts/test-check-crate-layering.py::test_the_supervisor_reaching_the_helm
 
 It is a self-contained process per terminal, specified by `crates/terminal-host/SPEC.md`.
 
-enforced_by: review
+enforced_by: check:scripts/check-crate-layering.py,
+test:scripts/test-check-crate-layering.py::test_a_host_crate_reaching_a_member_fails_even_transitively, review
+
+### R-M6VSZ: The agent host stands alone
+
+It is a self-contained process per directly integrated agent, specified by `crates/agent-host/CONTRACT.md`. No normal or
+build dependency of it reaches another workspace crate. Its tests may depend on the terminal host crate, to prove that
+the connection frames the two hosts share are the same bytes (R-6Z86Z).
+
+Why: a running host outlives every release that started it, as a terminal host does.
+
+enforced_by: test:scripts/test-check-crate-layering.py::test_a_host_crate_reaching_a_member_fails_even_transitively,
+test:scripts/test-check-crate-layering.py::test_the_real_shape_passes, check:scripts/check-crate-layering.py, review
 
 ### R-K4WGF: One rule for which build is newer
 
@@ -160,23 +175,28 @@ joins started blocking work before the claim can be released).
 
 enforced_by: review
 
-### R-B7SE2: Test harnesses end their terminal hosts
+### R-B7SE2: Test harnesses end their terminal and agent hosts
 
-`farhelm-teststate` ends every host whose socket is in a `hosts` directory within an owned run directory, in its
-dead-run sweep and on every `TestDir` drop, through a small blocking client: take over, `Shutdown`, then wait for the
-end of the connection and for the host's socket file to go. It keeps the directory for a later sweep when it cannot
-confirm a host ended or could not read the whole tree. A socket that only refuses connections counts as left by a killed
-host after three seconds of refusals, never sooner, and then only when no process of the same user still serves that
-socket by its command line. The e2e fixtures and the supervisor's own unit tests keep their state in such directories.
+`farhelm-teststate` ends every host whose socket is in a `hosts` or `agents` directory within an owned run directory
+(terminal hosts and agent hosts, whose connection frames are the same), in its dead-run sweep and on every `TestDir`
+drop, through a small blocking client: take over, `Shutdown`, then wait for the end of the connection and for the host's
+socket file to go. Its request is version 1's lifecycle frames as fixed bytes, not a host crate's codec, so no later
+protocol version can change what it sends. It keeps the directory for a later sweep when it cannot confirm a host ended
+or could not read the whole tree. A socket that only refuses connections counts as left by a killed host after three
+seconds of refusals, never sooner, and then only when no process of the same user still serves that socket by its
+command line. The e2e fixtures and the supervisor's own unit tests keep their state in such directories.
 
 Why: The three-second wait exists because on macOS a live host with a full backlog refuses connections too.
 
-Coverage: the tests pin ending a host, the refusal window and keeping the socket on brief refusals; which suites use
-owned run directories is review.
+Coverage: the tests pin ending a host, the refusal window, keeping the socket on brief refusals, finding sockets in both
+directories, and the sweep ending a real agent host; which suites use owned run directories is review.
 
 enforced_by: test:crates/farhelm-teststate/src/hosts.rs::a_host_that_shuts_down_is_ended,
 test:crates/farhelm-teststate/src/hosts.rs::a_stale_socket_is_gone_and_removed_after_the_window,
-test:crates/farhelm-teststate/src/hosts.rs::brief_refusals_keep_the_socket, review
+test:crates/farhelm-teststate/src/hosts.rs::brief_refusals_keep_the_socket,
+test:crates/farhelm-teststate/src/hosts.rs::the_walk_finds_sockets_in_hosts_directories_within_its_depth,
+test:crates/farhelm-teststate/src/hosts.rs::the_shutdown_request_is_the_hosts_lifecycle_frames,
+test:crates/farhelm/tests/agent_host_entry.rs::the_test_state_sweep_ends_agent_hosts, review
 
 ### R-1W173: One stand-in in relay tests
 

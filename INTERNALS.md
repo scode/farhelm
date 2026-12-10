@@ -52,8 +52,8 @@ where the reason is known; dated decisions and retired designs are in `spec-lore
 
 - R-YNDD0: Farhelm logs with `tracing` everywhere, with `tracing-subscriber` env-filter semantics; the intended shape is
   spans carrying session and host ids, so the required diagnostic trails come from structured context.
-- R-AC1JV: Processes log to stderr, never to stdout, and the starter picks where stderr goes; a terminal host logs
-  nothing once ready, and the supervisor that drives it logs what happens to it.
+- R-AC1JV: Processes log to stderr, never to stdout, and the starter picks where stderr goes; a terminal or agent host
+  logs nothing once ready, and the supervisor that drives it logs what happens to it.
 - R-R9AQJ: File logging and a `--log-level` flag are intended but not built; today verbosity comes only from
   `RUST_LOG`-style environment (accepted gap).
 
@@ -103,9 +103,10 @@ where the reason is known; dated decisions and retired designs are in `spec-lore
 
 - R-3BX7G: Ask of every change: does it change what an older or newer helm or supervisor sends or accepts (messages,
   framing, the hello, the grid stream, stored launches)? If so, read the contracts in detail.
-- R-6D400: Ask of every change: does it change what a running terminal host, its client tag, the client's hello
-  negotiation, adoption and replay, or a stored terminal snapshot means to a newer or older build? If so, read
-  `crates/terminal-host/SPEC.md` in full and the contracts in detail.
+- R-6D400: Ask of every change: does it change what a running terminal or agent host, its client tag, the client's hello
+  negotiation, adoption and replay, or a stored terminal snapshot or agent checkpoint means to a newer or older build?
+  If so, read `crates/terminal-host/SPEC.md` in full, and `crates/agent-host/CONTRACT.md` for an agent host or a change
+  to the terminal host's kinds or frames, and the contracts in detail.
 - R-RDJKN: Ask of every change: does it change what the app or helm fetches from get.farhelm.io or farhelm.io, or what
   the feedback endpoint accepts? If so, read the contracts in detail.
 - R-ZM4W8: Ask of every change: does it change what survives a restart, or what an older or newer build reads back (a
@@ -303,7 +304,7 @@ enforced_by: review
 The systemd journal for a setup-managed supervisor, the terminal for one started by hand, and `supervisor.log` in its
 state directory for the desktop app's detached supervisor, because that supervisor outlives the app whose stderr it
 would otherwise share. A terminal host's standard streams are on `/dev/null` once ready (`crates/terminal-host/SPEC.md`,
-"Start and readiness").
+"Start and readiness"), and so are an agent host's (R-Q3EPQ).
 
 Why: Under `farhelm internal stdio` the process's stdout is the protocol channel, so a stray line there corrupts frames.
 
@@ -463,10 +464,13 @@ answering the question is review.
 enforced_by: check:scripts/spec-for --diff,
 test:crates/farhelm-proto/src/grid_tests.rs::valid_fixtures_decode_and_encode_back_to_the_same_json, review
 
-### R-6D400: Concern trigger: terminal host wire
+### R-6D400: Concern trigger: terminal and agent host wire
 
 Read the CONTRACT of the terminal host, of the supervisor's hosts module and of `crates/farhelm-terminal-emulator`, the
-running-sessions shared contract, and part `durability-and-upgrades`.
+running-sessions shared contract, and part `durability-and-upgrades`. A change to the terminal host's kinds or frames
+also reads `crates/agent-host/CONTRACT.md`, whose R-6Z86Z reserves kind ranges that bind the terminal host too. For an
+agent host, read its CONTRACT (which holds its whole wire contract) and the terminal host's, whose connection frames it
+shares.
 
 Source: the module map's `[[trigger]]` entries, the concern-trigger layer of the spec-tree design the maintainer
 approved; no old spec unit. The automatic diff signals are in `CONTRACT/index.md`.

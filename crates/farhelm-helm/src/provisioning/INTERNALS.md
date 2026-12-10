@@ -59,12 +59,13 @@ payload cache and key files, and the one test that runs it against another distr
   nothing is re-derived at run time.
 - R-VFTYR: Reloading the user manager after removing the unit file makes the stop use systemd's default control-group
   kill, ending the supervisor and everything in its group.
-- R-W9YGA: The stop action then ends the state directory's terminal hosts with the plan's
+- R-W9YGA: The stop action then ends the state directory's terminal and agent hosts with the plan's
   `farhelm internal stop-terminal-hosts --state-dir`, before the lib directory goes.
-- R-D5CQS: `stop-terminal-hosts` runs whenever the state directory's `hosts` exists, whatever kind of entry it is; only
-  exit 0 counts, and anything else fails the step and keeps the host for a retry.
-- R-9JSRZ: After exit 0 the step removes leftover sockets and then `hosts` itself; anything else left, or a failed
-  removal, fails the step naming what is left.
+- R-D5CQS: `stop-terminal-hosts` runs whenever the state directory's `hosts` or `agents` exists, whatever kind of entry
+  it is, and is skipped only when both are positively missing (any other lookup failure fails the step); only exit 0
+  counts, and anything else fails the step and keeps the host for a retry.
+- R-9JSRZ: After exit 0 the step removes leftover sockets and then `hosts` and `agents` themselves; anything else left,
+  or a failed removal, fails the step naming what is left.
 - R-2Y9Q9: The helm allows `stop-terminal-hosts` 30 seconds plus start-up room on top of the step's other bounds; this
   is this build's bound, not a promise across releases.
 - R-F8F56: Home normalization replaces only a resolved path's home-equivalent prefix with the login home's spelling, and
@@ -295,29 +296,34 @@ behavior on every retry, including one whose preceding stop failed.
 
 enforced_by: review
 
-### R-W9YGA: Ending the terminal hosts
+### R-W9YGA: Ending the terminal and agent hosts
 
-This covers an inactive supervisor whose process-only policy left hosts alive before systemd forgot its removed unit.
-The command is the installed `farhelm internal stop-terminal-hosts --state-dir <state dir>`, run with the binary the
-plan names, which is still in place because the lib directory goes after this step.
+The one command ends agent hosts too (their sockets are in the state directory's `agents`). This covers an inactive
+supervisor whose process-only policy left hosts alive before systemd forgot its removed unit. The command is the
+installed `farhelm internal stop-terminal-hosts --state-dir <state dir>`, run with the binary the plan names, which is
+still in place because the lib directory goes after this step.
 
 enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::uninstall_stop_ends_a_live_terminal_host
 
 ### R-D5CQS: When `stop-terminal-hosts` runs
 
-The command's own contract has callers decide by whether `hosts` exists, and judges what is there; it refuses an entry
-that is not a real directory. Only a missing `hosts`, an install from before terminal hosts, skips it. Any status other
-than 0, including the 2 of a `farhelm` from before the command, fails the step with the command's lines.
+The command's own contract has callers decide by whether `hosts` or `agents` exists, and judges what is there; it
+refuses an entry that is not a real directory. Only both missing (an install from before terminal hosts, say) skips it:
+a state directory with agent hosts and no `hosts` still runs the stop. A lookup of either that fails for any reason but
+its absence fails the step before `stop-terminal-hosts` runs. Any status other than 0, including the 2 of a `farhelm`
+from before the command, fails the step with the command's lines.
 
-enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::uninstall_stop_runs_the_host_stop_whenever_hosts_exists
+enforced_by:
+test:/crates/farhelm-helm/src/provisioning.rs::uninstall_stop_runs_the_host_stop_whenever_a_host_directory_exists,
+test:/crates/farhelm-helm/src/provisioning.rs::a_failed_agents_lookup_fails_before_the_host_stop_runs
 
-### R-9JSRZ: Cleaning up `hosts`
+### R-9JSRZ: Cleaning up `hosts` and `agents`
 
-The command only notes a socket file it could not remove. Removing `hosts` lets the retry after the lib directory's
-removal, which has no `farhelm` to run, find no `hosts` and skip. Anything else in `hosts` (a file, a symlink, a
-directory), or a removal or listing that fails, fails the step while the `farhelm` is still there. A `hosts` whose
-`farhelm` is already gone, which only a removal from outside uninstall leaves, fails the step with how to end the hosts
-by hand.
+The same cleanup applies to `hosts` and `agents`, each on its own. The command only notes a socket file it could not
+remove. Removing the directory lets the retry after the lib directory's removal, which has no `farhelm` to run, find
+neither and skip. Anything else in one (a file, a symlink, a directory), or a removal or listing that fails, fails the
+step while the `farhelm` is still there. A `hosts` or `agents` whose `farhelm` is already gone, which only a removal
+from outside uninstall leaves, fails the step with how to end the hosts by hand.
 
 enforced_by: test:/crates/farhelm-helm/src/provisioning.rs::uninstall_stop_accepts_only_known_missing_hosts_diagnostics,
 test:macos.rs::stop_retry_distinguishes_missing_hosts_from_a_denied_lookup, review
