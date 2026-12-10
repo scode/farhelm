@@ -1446,3 +1446,66 @@ mark's rule looks for it, and matches the alerts rule R-8XZ82. The code stays as
 
 Apply both texts with a spec history entry citing this answer, re-run the spec-compliance review on the whole stack, and
 deliver. This answer approves only this wording; any other product rule change still blocks.
+
+## Blocked
+
+Blocked while landing on 2026-12-10 (claim aa6d3f).
+
+### Blocked at landing: what Error means for an Antigravity (ACP) session
+
+The landing monitor blocked this plan while landing it (round 419). None of its five PRs (#5245 to #5249) has merged,
+and main holds none of the plan's code.
+
+Antigravity (ACP) is the new agent type this plan adds: Farhelm starts `agy acp` and drives it over the Agent Client
+Protocol (ACP) instead of through a terminal. The plan's rules call agents driven this way "directly integrated agents";
+Antigravity (ACP) is the first.
+
+#### The problem
+
+The session list shows each session's status. Two product rules define two of those statuses in terms of the agent's
+process:
+
+- R-NDD3T (session status row), detail: "**Exited**: the process ended." and "**Error**: the agent process could not be
+  started at all."
+- R-158VX (session creation), summary: "A created session's launch failure shows on it: Error if the program handed to
+  exec could not start, Exited if it started then ended (detail)."
+
+An Antigravity (ACP) session can fail although its program started. After starting `agy acp`, Farhelm has to open a
+conversation with it over the protocol. The plan shows Error when:
+
+- `agy` does not answer the protocol's opening exchange properly;
+- a Restart or a start that names a conversation cannot continue that conversation;
+- a Guarded launch cannot be guarded, because the agent offers no mode in which it asks before acting;
+- the agent closes its output without exiting. This one can also happen mid-conversation, not only at the start.
+
+In the first three cases the agent's process is left running, idle, until the user stops, restarts, replaces or deletes
+the session; in the fourth it has stopped talking to Farhelm and may or may not end on its own. The session shows Error
+throughout, with a message naming the cause, and keeps showing it after the process ends.
+
+By the letter of the two rules none of these is Error, since the process did start. A failed session whose process is
+still running would read as Idle (alive, at rest), and as Exited once the process ends. The plan always meant Error
+here: its outline says the supervisor derives Error "directly from protocol state", and the supervisor rules this plan
+adds say "Error for a failed start" (R-N0Z5E). But no approval covers new text for either product rule, and neither was
+edited. The spec-compliance review run at landing therefore flags it as your decision, because it changes what a product
+status means.
+
+#### Options
+
+1. **Widen Error to cover these failures (recommended).** The code stays as built. Approve this wording:
+   - R-NDD3T's Error becomes: "**Error**: the agent process could not be started at all, or, for a directly integrated
+     agent, it started but its protocol session could not be opened or kept (R-N0Z5E); that Error stays after the
+     process ends."
+   - R-158VX's summary becomes: "A created session's launch failure shows on it: Error if the program handed to exec
+     could not start, Exited if it started then ended; a directly integrated agent whose protocol session cannot be
+     opened or kept shows Error, also after its process ends (detail)."
+   - R-158VX's detail gains: "A directly integrated agent's program can start and its launch still fail: when its
+     protocol session cannot be opened or kept (R-N0Z5E), the session shows Error with a message naming the cause, and
+     keeps it after the process ends." ("Or kept" covers the agent closing its output mid-conversation.)
+2. **Keep the rules' wording and change the code.** A failed session would show Idle while its idle agent process stays,
+   and Exited with an exit code once it ends. The session list would no longer show that anything went wrong; the user
+   would have to open the session to find the cause. A variant ends the agent's process at once on a failed start, so
+   the session shows Exited straight away; that also changes the plan's own rule that the process stays until the user
+   acts.
+
+I recommend option 1. It is what the plan intended, it keeps a failed session visibly failed in the list, and it needs
+only the wording above, no code change.
