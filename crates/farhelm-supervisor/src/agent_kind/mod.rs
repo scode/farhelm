@@ -135,7 +135,11 @@
 //!   Screen readers:
 //!   `screen_reader.rs`, including exhaustive launch-harness permission-footer
 //!   and workspace-trust readers (separate from activity kinds so Muse and
-//!   Cursor remain distinguishable).
+//!   Cursor remain distinguishable). Its `test-seams` functions
+//!   (`read_screen_for_test`, `has_screen_rules_for_test`,
+//!   `recognizes_trust_prompt_for_test`, and the footer ones) are how the live
+//!   drift tests read a real agent's screen the way the sampler does; a reader
+//!   that gains screen or trust rules is picked up there without a second list.
 //! - **Stateful per-kind behavior in the supervisor** (report admission,
 //!   resume verification, launch provenance):
 //!   `service/core/vendor/<kind>.rs`, dispatched from `service/core.rs` by
@@ -299,6 +303,13 @@ pub(crate) mod report_pin;
 #[cfg(test)]
 mod screen_fixtures;
 pub(crate) mod screen_reader;
+/// The drift tests' view of the screen readers: what a live screen reads as, whether that reading rests on recognized
+/// content, and which kinds and harnesses have screen and workspace-trust rules to check; see the items' own docs.
+#[cfg(feature = "test-seams")]
+pub use screen_reader::{
+    Reading, ScreenState, has_screen_rules_for_test, read_screen_for_test,
+    recognizes_trust_prompt_for_test,
+};
 /// The drift tests' view of the permission-footer readers: which footers each harness has a reader for, and the reading
 /// the sampler takes from a screen; see the items' own docs.
 #[cfg(feature = "test-seams")]
