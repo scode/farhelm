@@ -63,7 +63,7 @@ const OMP_CHILD_LIMIT: u64 = 90;
 // ---------------------------------------------------------------------------------------------------------------------
 
 /// What proves that the native phase's subagent actually ran. The delegated command's witness file proves the command
-/// ran; this proves a subagent, not the foreground agent, ran it.
+/// ran; this proves a subagent ran too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum NativeWitness {
     /// The hook dropped a callback carrying the vendor's sub-agent marker (`bad-payload subagent-report`, R-86WE2).

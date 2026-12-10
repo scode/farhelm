@@ -180,7 +180,7 @@ Antigravity. A native subagent, or a second copy of the agent started from its s
 its reporting credential, and if Farhelm accepted such a child's report, Restart would resume the child's conversation
 instead of the user's. Each case runs one YOLO session. A first turn seeds a code word and waits for an accepted report,
 so the session's own agent has reported before any child exists. The agent is then asked to hand a small script to its
-own subagent tool, and the case requires evidence that a subagent, not the foreground agent, ran it: the sub-agent
+own subagent tool, and besides the script's own trace the case requires evidence that a subagent ran: the sub-agent
 callback Farhelm's hook drops (Grok), the subagent's report refused as not a main conversation (Antigravity), the
 subagent's own transcript in the vendor's store (Claude and OMP), or the subagent tool's trace on screen (Codex and
 Muse). Next a script starts a second copy of the vendor's CLI carrying Farhelm's hook (`claude -p`, `codex exec`,
@@ -196,6 +196,11 @@ committed in the hook log and the session's notifications unchanged. It does not
 already shows that Restart resumes what the session names. A case spends three of the agent's turns (two for Codex;
 Claude can add one when its background subagent finishes), the subagent's own turns, and one headless turn for the child
 (none for OMP's).
+
+Claude's case is expected to fail on Claude Code 2.1.341 until the TODO.md "Immediate" entry **Claude sessions that ran
+a background subagent can stay Running while idle.** is fixed: the session never comes to rest after the subagent's
+turn, so the case stops before its nested child. A drift run reports that failure as this known one and does not file it
+again; any other failure of the case, or a change in how it fails, is triaged as usual.
 
 An agent may save a trust choice for the temporary directory. Claude, the Muse launcher and OMP can update themselves
 during startup, so these cases disable their updaters for the test invocations using an environment variable for Claude

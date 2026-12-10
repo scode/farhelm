@@ -155,6 +155,23 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   `--no-daemon` (`farhelm_args` in `crates/farhelm-supervisor/src/agent_kind/mod.rs`), plus a drift check that a tool
   command stays in its session.
 
+- **Claude sessions that ran a background subagent can stay Running while idle.** The `subagent_rejection` drift case
+  `drift_claude` on Claude Code 2.1.341 fails because the session never comes to rest after a turn that used Claude's
+  Agent tool (runs `4cda496f-041f-46c1-87ca-ce826df9db31`, `99a81e17-a4f3-423f-bcd1-1b118e3306b0`,
+  `c7460c86-d8f0-48d7-927a-647ed77e0303` and, on the final test code, `67ca6f84-3b56-43db-84d0-d7df2ffad751`). In every
+  one of these runs Claude ran the Agent-tool subagent in the background, even when the prompt asked it to wait, and the
+  finished turn left its progress line in the transcript: `✻ Waiting for 1 background agent to finish`, then
+  `● Agent "Run native.sh script" finished · 4s`, the reply, and `✻ Cogitated for 6s · done`, with the empty input box
+  below. Farhelm's Claude reader counts a `Waiting for N background ...` line within the six non-blank lines above the
+  input box as work (`CLAUDE_SPINNER_LINES_ABOVE_BOX` in `crates/farhelm-supervisor/src/agent_kind/screen_reader.rs`),
+  so when the reply below it is short (three rows or fewer, as the test's one-word reply is) the session reads Running
+  while Claude waits for the user, until enough new output pushes the line out of that window. Farhelm should read it
+  Idle once a turn-end line sits below the stale one. The refusal of a nested `claude -p`'s report itself works: a
+  throwaway build that skipped only that wait passed the whole case (run `9df99dd4-0e7f-4813-a25b-37b52c32aade`). The
+  fix probably goes in Claude's status reading, with a unit test on this screen; the drift case then passes unchanged.
+  The reader already departs from its rule here: R-SGKRV (`crates/farhelm-supervisor/src/agent_kind/INTERNALS.md`)
+  counts the announcement as working only directly above the input box, in the spinner's position.
+
 ## Plan follow-ups
 
 - **Review the two-lane desktop channel before moving more commands.** Check how the shared queue limit, per-lane
