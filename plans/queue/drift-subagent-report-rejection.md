@@ -356,73 +356,105 @@ No rule text changes. Explicit manifest routing step (in PR 1, validated with `p
 
 No release note needed.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-10 (claim af1f86).
+### 2026-12-10: answer to a blocked question
 
-### What this plan is for
+The question, as the executor put it:
 
-Claude, Codex, Muse, OMP, Grok and Antigravity can all start children inside a Farhelm session: a native subagent, or a
-second copy of the agent CLI run from the agent's shell tool. Those children run in the session's process tree with its
-reporting credential. If Farhelm accepted a child's conversation report, Restart would resume the child's conversation
-instead of the one the user was working in. This plan adds a live drift-test category (`subagent_rejection`) that, for
-each of the six agents, has one session start a native subagent and a nested copy of the agent, and checks that the
-session still offers to resume exactly its own conversation afterwards. The plan's settled rule for the live run: a case
-that fails because Farhelm no longer matches the agent is drift, and blocks the plan rather than being worked around by
-loosening the test or changing product code.
+> Blocked on 2026-12-10 (claim af1f86).
+>
+> ### What this plan is for
+>
+> Claude, Codex, Muse, OMP, Grok and Antigravity can all start children inside a Farhelm session: a native subagent, or
+> a second copy of the agent CLI run from the agent's shell tool. Those children run in the session's process tree with
+> its reporting credential. If Farhelm accepted a child's conversation report, Restart would resume the child's
+> conversation instead of the one the user was working in. This plan adds a live drift-test category
+> (`subagent_rejection`) that, for each of the six agents, has one session start a native subagent and a nested copy of
+> the agent, and checks that the session still offers to resume exactly its own conversation afterwards. The plan's
+> settled rule for the live run: a case that fails because Farhelm no longer matches the agent is drift, and blocks the
+> plan rather than being worked around by loosening the test or changing product code.
+>
+> ### What execution found
+>
+> Five of the six cases pass live: Codex 0.175.0, Muse 1.4.28, OMP 19.4.10, Grok 1.0.106 and Antigravity 1.5.27 each ran
+> a real subagent, and Farhelm refused every nested child's report.
+>
+> Claude Code 2.1.341 fails, and the cause is a Farhelm bug that any user of that Claude version can hit, not a test
+> problem. Claude now always runs its subagents in the background, even when asked to wait for them. While a subagent
+> runs, Claude shows the line "Waiting for 1 background agent to finish" above its input box, and Farhelm's Claude
+> status reading correctly treats that line as work. But when the subagent finishes and the turn ends, that line stays
+> in the transcript, a few lines above the "Worked for 6s · done" line and the empty input box. Farhelm's status reading
+> looks at the few lines just above the input box, still finds the old "Waiting for" line there, and keeps showing the
+> session as Running while Claude sits idle waiting for the user. It stays that way until enough new output pushes the
+> line out of that window. In the test, the session never left Running within the three-minute turn limit (retained runs
+> 4cda496f-041f-46c1-87ca-ce826df9db31, 99a81e17-a4f3-423f-bcd1-1b118e3306b0 and, on the final code,
+> c7460c86-d8f0-48d7-927a-647ed77e0303).
+>
+> The child-rejection behavior itself works for Claude. On a throwaway build that skipped only that one wait (not part
+> of any PR), the whole Claude case passed: the subagent ran, the nested `claude -p` started with Farhelm's hook, and
+> Farhelm refused its report (run 9df99dd4-0e7f-4813-a25b-37b52c32aade).
+>
+> What is pushed: the shared test helpers (draft #5240) and the new category with all six cases, the Claude one included
+> and unloosened (draft #5244). Both passed their review gate; the final live run passed Antigravity, Codex, Grok, Muse
+> and OMP (runs 5e7ff86c-c546-4733-a620-cb3a1c85857d, b11cf4e6-e78d-44d7-ac6f-b86329bc1756,
+> f554d681-9d51-4d6e-baa7-0cdf9f2334ed, 60ec54d2-7a6d-4fee-b318-fb1e1aa0fb69 and 69542c1b-181d-494f-973f-520d186c67c3).
+> Not yet built: the last PR, which retires the old standalone Claude-only check of the same thing, documents the
+> category in the drift-test docs and removes the TODO entry.
+>
+> The plan counts as done only when all six cases pass live, and it settled two things that bear on the options below:
+> no product code changes, and no release note.
+>
+> ### The question
+>
+> How should this plan handle the Claude status bug?
+>
+> - **A. File it and finish the plan as a test-only change (recommended).** Add the bug to TODO.md's "Plan follow-ups"
+>   bucket (where every TODO entry that comes out of a plan goes), written the way a drift run files drift: the Claude
+>   version, the failing case, what Claude now draws against what Farhelm expects, the run IDs, and where the fix
+>   probably goes (Claude's status reading). Then build the last PR as planned and deliver. This delivers short of the
+>   plan's done test: the Claude case fails live until the fix lands, knowingly. Retiring the old standalone check loses
+>   nothing that ran routinely, because it was never part of the drift runner, and the new Claude case does the same
+>   nested-child check once the status bug is fixed. If you want the bug treated as more urgent, say so and the entry
+>   goes in "Immediate" instead.
+> - **B. Fix it in this plan.** Add a product PR that stops Claude's status reading from counting a "Waiting for ...
+>   background ..." line that a finished turn has left behind (for example, by ignoring it when a later turn-end line
+>   sits below it), with unit tests for the screens seen here and a changelog entry. Then the Claude case should pass
+>   and the plan delivers with all six green. This reverses both settled points above (it changes product code and needs
+>   a release note), and it widens a test plan into a change to how Farhelm reads Claude's status, the part of the
+>   product that decides Running versus idle for every Claude session.
+> - **C. Like A, but keep the old standalone Claude check** until the status fix lands, and retire it in that fix's plan
+>   instead. The point would be to keep a live Claude check of the nested-child refusal that can pass in the meantime.
+>   It was not re-run against Claude Code 2.1.341 during this plan; it starts no subagent, so it should not meet the
+>   stale line, but that is unverified. The cost is leaving the plan's retirement step for later.
+>
+> I recommend A. The bug is real and users will see it, so it should be fixed soon, but it deserves its own plan with a
+> review focused on Claude's status reading rather than riding inside a test plan.
 
-### What execution found
+The maintainer's answer:
 
-Five of the six cases pass live: Codex 0.175.0, Muse 1.4.28, OMP 19.4.10, Grok 1.0.106 and Antigravity 1.5.27 each ran a
-real subagent, and Farhelm refused every nested child's report.
+The landing monitor answered this block on the maintainer's behalf, under `plans/.agents/landing.md`, "Answering
+blocks". If the maintainer later decides differently, that is a follow-up, not a reason to stop this plan.
 
-Claude Code 2.1.341 fails, and the cause is a Farhelm bug that any user of that Claude version can hit, not a test
-problem. Claude now always runs its subagents in the background, even when asked to wait for them. While a subagent
-runs, Claude shows the line "Waiting for 1 background agent to finish" above its input box, and Farhelm's Claude status
-reading correctly treats that line as work. But when the subagent finishes and the turn ends, that line stays in the
-transcript, a few lines above the "Worked for 6s · done" line and the empty input box. Farhelm's status reading looks at
-the few lines just above the input box, still finds the old "Waiting for" line there, and keeps showing the session as
-Running while Claude sits idle waiting for the user. It stays that way until enough new output pushes the line out of
-that window. In the test, the session never left Running within the three-minute turn limit (retained runs
-4cda496f-041f-46c1-87ca-ce826df9db31, 99a81e17-a4f3-423f-bcd1-1b118e3306b0 and, on the final code,
-c7460c86-d8f0-48d7-927a-647ed77e0303).
+Take option A, with the entry filed in "Immediate".
 
-The child-rejection behavior itself works for Claude. On a throwaway build that skipped only that one wait (not part of
-any PR), the whole Claude case passed: the subagent ran, the nested `claude -p` started with Farhelm's hook, and Farhelm
-refused its report (run 9df99dd4-0e7f-4813-a25b-37b52c32aade).
+- File the Claude status bug as a TODO.md entry in "Immediate", not "Plan follow-ups". This is real drift found by a
+  drift test, and users of Claude Code 2.1.341 see it: a session that ran a subagent stays listed as Running while
+  Claude waits for them. `docs/harness-drift-tests.md` files real drift in "Immediate", and this entry follows the same
+  rule. Write it the way a drift run files drift: the Claude version, the failing case, what Claude now draws ("Waiting
+  for 1 background agent to finish" left above "Worked for 6s · done" and the empty input box) against what Farhelm
+  expects, the run IDs (4cda496f, 99a81e17, c7460c86, and the passing throwaway 9df99dd4), and where the fix probably
+  goes (Claude's status reading).
+- Leave the Claude case as it is, without loosening it, so it fails live until the fix lands. Build the last PR as
+  planned: retire the old standalone Claude check, document the category, and remove the TODO entry this plan
+  implements. Then deliver.
+- The done criterion changes for this plan only: five of the six cases pass live, and the Claude case fails only on the
+  status bug filed above. The report says so plainly. It names the passing runs, the failing Claude run on the final
+  code, and the throwaway run showing that the refusal of nested reports itself works on Claude.
+- No product code and no release note, as the plan settled.
 
-What is pushed: the shared test helpers (draft #5240) and the new category with all six cases, the Claude one included
-and unloosened (draft #5244). Both passed their review gate; the final live run passed Antigravity, Codex, Grok, Muse
-and OMP (runs 5e7ff86c-c546-4733-a620-cb3a1c85857d, b11cf4e6-e78d-44d7-ac6f-b86329bc1756,
-f554d681-9d51-4d6e-baa7-0cdf9f2334ed, 60ec54d2-7a6d-4fee-b318-fb1e1aa0fb69 and 69542c1b-181d-494f-973f-520d186c67c3).
-Not yet built: the last PR, which retires the old standalone Claude-only check of the same thing, documents the category
-in the drift-test docs and removes the TODO entry.
-
-The plan counts as done only when all six cases pass live, and it settled two things that bear on the options below: no
-product code changes, and no release note.
-
-### The question
-
-How should this plan handle the Claude status bug?
-
-- **A. File it and finish the plan as a test-only change (recommended).** Add the bug to TODO.md's "Plan follow-ups"
-  bucket (where every TODO entry that comes out of a plan goes), written the way a drift run files drift: the Claude
-  version, the failing case, what Claude now draws against what Farhelm expects, the run IDs, and where the fix probably
-  goes (Claude's status reading). Then build the last PR as planned and deliver. This delivers short of the plan's done
-  test: the Claude case fails live until the fix lands, knowingly. Retiring the old standalone check loses nothing that
-  ran routinely, because it was never part of the drift runner, and the new Claude case does the same nested-child check
-  once the status bug is fixed. If you want the bug treated as more urgent, say so and the entry goes in "Immediate"
-  instead.
-- **B. Fix it in this plan.** Add a product PR that stops Claude's status reading from counting a "Waiting for ...
-  background ..." line that a finished turn has left behind (for example, by ignoring it when a later turn-end line sits
-  below it), with unit tests for the screens seen here and a changelog entry. Then the Claude case should pass and the
-  plan delivers with all six green. This reverses both settled points above (it changes product code and needs a release
-  note), and it widens a test plan into a change to how Farhelm reads Claude's status, the part of the product that
-  decides Running versus idle for every Claude session.
-- **C. Like A, but keep the old standalone Claude check** until the status fix lands, and retire it in that fix's plan
-  instead. The point would be to keep a live Claude check of the nested-child refusal that can pass in the meantime. It
-  was not re-run against Claude Code 2.1.341 during this plan; it starts no subagent, so it should not meet the stale
-  line, but that is unverified. The cost is leaving the plan's retirement step for later.
-
-I recommend A. The bug is real and users will see it, so it should be fixed soon, but it deserves its own plan with a
-review focused on Claude's status reading rather than riding inside a test plan.
+Why not B: another plan in flight, `drift-status-dialog-detection`, is changing Claude's screen-reading rules right now.
+A second change to the same reader, made inside a test plan, would collide with it and get only a test plan's review.
+The fix decides Running versus idle for every Claude session, so it deserves its own plan and a review focused on that.
+Why not C: the old standalone check was never part of the drift runner, so keeping it saves nothing that runs routinely,
+and it is unverified on Claude Code 2.1.341.
