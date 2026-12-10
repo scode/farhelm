@@ -175,6 +175,16 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   mark, which would make the blocked mark and the alerts rule disagree about the same act. Plan:
   `plans/queue/directly-integrated-harnesses-acp.md`.
 
+- **Revisit showing Error for an Antigravity (ACP) session whose agent started but whose protocol session failed.** On
+  2026-12-10 the landing monitor answered `directly-integrated-harnesses-acp`'s landing block on your behalf. Farhelm
+  starts `agy acp` and then opens a conversation with it over the protocol; when that fails (a broken opening exchange,
+  a conversation a Restart cannot continue, a Guarded launch the agent cannot guard) or the agent stops answering, the
+  session shows Error naming the cause, and keeps it after the process ends. The status rules R-NDD3T and R-158VX
+  defined Error as a process that could not be started at all, so the monitor approved widening both to cover these
+  failures, with no code change. The alternative was keeping the rules' wording and changing the code, so that such a
+  session shows Idle while its idle agent process stays and Exited once it ends, with the cause no longer visible in the
+  session list. Plan: `plans/queue/directly-integrated-harnesses-acp.md`.
+
 ## Immediate
 
 - **Replace Grok support with the unified Grok Build CLI.** Build support for the new Grok Build CLI (2.x, announced
