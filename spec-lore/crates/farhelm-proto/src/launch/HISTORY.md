@@ -22,3 +22,15 @@ Read before changing or removing a cited rule; nothing here is a current rule.
   the desktop app keeps no mirror; source: I0498.8
 - undated (R-53JY9): `reconcile_harness_selection` moved into the protocol crate from the UI, together with the
   model-catalog row type; source: I0866.2
+
+## Decisions
+
+- 2026-12-09 (R-7K330, R-8TTK1, R-4R0NA): when `antigravity-acp` became a built-in agent type's word, the custom agent
+  ID reservation was confined to creating a registration and to the agent CLI's `--agent`, and stored launches,
+  templates and saved registrations kept a shape-only check, so a registration saved under such an ID keeps loading,
+  launching and being editable; that `--agent` with the word names the built-in type, and that the agents listing can
+  show both, was accepted as the narrow exception to R-8TTK1 and R-4R0NA rather than a change to either; source: PR 2 of
+  the `directly-integrated-harnesses-acp` plan, settled in its review
+- 2026-12-10 (R-7K330, R-8TTK1): the exception R-7K330 described moved into the product rule R-8TTK1, which the
+  maintainer's answer approved; R-7K330 now cites it rather than making it; source: answered on the maintainer's behalf
+  2026-12-10 by the plans landing monitor, on a block of the `directly-integrated-harnesses-acp` plan

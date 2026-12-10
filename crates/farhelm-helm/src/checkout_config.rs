@@ -155,6 +155,7 @@ fn trust_column(harness: LaunchHarness) -> anyhow::Result<&'static str> {
         | LaunchHarness::Omp
         | LaunchHarness::OpenCode
         | LaunchHarness::Grok
+        | LaunchHarness::AntigravityAcp
         | LaunchHarness::Bash
         | LaunchHarness::Zsh
         | LaunchHarness::Custom => {
@@ -188,6 +189,7 @@ fn agent_trust_state(
         | LaunchHarness::Omp
         | LaunchHarness::OpenCode
         | LaunchHarness::Grok
+        | LaunchHarness::AntigravityAcp
         | LaunchHarness::Bash
         | LaunchHarness::Zsh
         | LaunchHarness::Custom => {

@@ -312,6 +312,7 @@ declare_execution_classes! {
             terminal: farhelm_proto::TerminalSelector::Tab { id: c.tab_id.into() },
             lease: "conformance".into(),
             if_unowned: false,
+            stream: farhelm_proto::StreamKind::Grid,
         };
         Detach => InlineControl => |c| ControlMsg::Detach { channel: c.channel };
         Resize => InlineControl => |c| ControlMsg::Resize {

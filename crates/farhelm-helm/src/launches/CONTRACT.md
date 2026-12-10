@@ -2,7 +2,7 @@
 summary = "Turning launch intent into a launch: the release-owned model catalog and argv compiler (start and resume), workspace-trust policy, custom agents compiled at admission, the templates catalog, conversation-hook consent, composer history; and checkout configuration (where fresh checkouts go, post-clone command, preview resolution, compare_on_save, per-harness agent-trust switches, repository history, the checkout-config CLI)."
 depends = ["crates/farhelm-common","crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/launch"]
 wire_depends = ["crates/farhelm-supervisor","crates/farhelm-supervisor/src/agent_kind"]
-implements = ["launcher-flow","launch-agent-options","templates","templates-quick-launch","session-creation","sessions-restart","agent-integration","checkouts","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","agent-cli-launch","durability-and-upgrades"]
+implements = ["launcher-flow","launch-agent-options","templates","templates-quick-launch","session-creation","sessions-restart","agent-integration","checkouts","harness-claude","harness-codex","harness-muse","harness-grok","harness-antigravity","harness-omp","harness-goose","harness-pi","harness-cursor","harness-opencode","harness-custom","harness-shells","agent-cli-launch","durability-and-upgrades","direct-agents"]
 
 [[owns]]
 path = "crates/farhelm-helm/src/agent_hook_setup.rs"
@@ -111,15 +111,15 @@ R-..." adds only what this module promises on top of that product rule.
 
 **Agent trust and hook-setup switches**
 
-- R-P8B0C: The Codex, Muse, Pi and Antigravity trust switches are independent checkout settings that default off and
-  leave the path-preview revision unchanged.
+- R-P8B0C: The Codex, Muse, Pi and Antigravity (TUI) trust switches are independent checkout settings that default off
+  and leave the path-preview revision unchanged.
 - R-FTYYM: `GET /api/checkout-claude-trust` returns `enabled` and `hint_dismissed`; its PUT takes only an `enabled`
   bool.
 - R-F6ZGS: Protected `GET`/`PUT /api/checkout-agent-trust/{harness}` exposes one harness's switch and its dismissal; the
   original Claude route keeps its exact request body and reply.
 - R-VX02Y: `GET`/`PUT /api/checkout-spare` exposes only an explicit `enabled` boolean through the protected
   owned-mutation router; writes announce invalidation and keep the path-preview revision.
-- R-1MZQ5: The helm stores an off-by-default hook-setup switch per agent (Grok, Antigravity) behind
+- R-1MZQ5: The helm stores an off-by-default hook-setup switch per agent (Grok, Antigravity (TUI)) behind
   `GET`/`PUT /api/agent-hook-setup/{kind}`; the shared dismissal is a separate preference.
 - R-RFSYZ: A supervisor older than protocol 51 applies a Claude launch's trust in a fresh checkout without recording it,
   so archiving that checkout leaves the trust entry behind (known gap).
@@ -141,7 +141,7 @@ R-..." adds only what this module promises on top of that product rule.
   carries its own, and a legacy session keeps its stored one.
 - R-DHX8N: The helm composes an agent start command with `{farhelm_args}` last and, for agent types with conversation
   reporting, a resume command of the start choices, the resume selector, then `{farhelm_args}`; Cursor and OpenCode get
-  no resume command.
+  no resume command, and a directly integrated agent gets neither (detail).
 - R-KXBBT: `{farhelm_args}` sits where the previous release appended Farhelm's arguments, so an upgraded session and a
   new one spawn alike.
 - R-0BF8P: A named conversation start travels as a transient `NamedConversationStart { conversation, argv }`; the raw
@@ -153,7 +153,8 @@ R-..." adds only what this module promises on top of that product rule.
 **Custom agents**
 
 - R-128QJ: Authenticated CRUD under `/api/custom-agents` updates the pushed `Collection::CustomAgents`, which the
-  desktop uses for the editor and the agent's current name.
+  desktop uses for the editor and the agent's current name; a create refuses a reserved ID, and a save of an existing
+  registration checks only the ID's shape (detail).
 - R-8B4V6: A registered custom agent (`LaunchHarness::Custom`) is compiled once, at launch admission, as literal argv
   with its optional model and effort.
 - R-H36J6: The custom agent ID travels with the launch selection, and a template may store it as part of its agent
@@ -297,8 +298,8 @@ test:crates/farhelm-helm/src/store/repository_history.rs::github_repo_history_ev
 ### R-P8B0C: Per-agent trust switches
 
 Beyond R-83YSA (the Codex, Muse and Pi Settings pages each offer their own off-by-default trust switch): the helm stores
-independent `codex_trust`, `muse_trust`, `pi_trust` and `antigravity_trust` checkout settings (Antigravity also has a
-nullable hint dismissal) beside the existing per-agent preferences. Each defaults off, and changing one leaves the
+independent `codex_trust`, `muse_trust`, `pi_trust` and `antigravity_trust` checkout settings (Antigravity (TUI) also
+has a nullable hint dismissal) beside the existing per-agent preferences. Each defaults off, and changing one leaves the
 path-preview revision unchanged.
 
 enforced_by:
@@ -323,9 +324,10 @@ test:crates/farhelm-helm/src/checkout_config.rs::spare_http_choice_is_global_typ
 
 ### R-1MZQ5: Hook-setup switches
 
-Beyond R-KPPX6 (hook setup for Grok and Antigravity is opt-in per agent): the helm saves an off-by-default switch for
-each of the two agents in `checkout_config` and exposes one `GET` and `PUT /api/agent-hook-setup/{kind}` setting per
-agent. The launcher prompt's and session hint's shared dismissal is a separate sparse preference per agent.
+Beyond R-KPPX6 (hook setup for Grok and Antigravity (TUI) is opt-in per agent): the helm saves an off-by-default switch
+for each of the two agents in `checkout_config` and exposes one `GET` and `PUT /api/agent-hook-setup/{kind}` setting per
+agent. Antigravity (ACP) needs no hooks. The launcher prompt's and session hint's shared dismissal is a separate sparse
+preference per agent.
 
 enforced_by:
 test:crates/farhelm-helm/src/agent_hook_setup.rs::hook_setup_routes_keep_each_agent_and_its_dismissal_independent,
@@ -376,9 +378,12 @@ review
 ### R-DHX8N: Composed start and resume commands
 
 Each harness's resume selector is R-Q5K2X's: OMP's resume command, for example, is the start command's choices followed
-by `--resume <verified-absolute-file>`.
+by `--resume <verified-absolute-file>`. A directly integrated agent (Antigravity (ACP)) speaks its protocol on its
+standard streams, so its start command has no `{farhelm_args}` and it has no resume command: Farhelm's arguments and the
+conversation to resume reach it over the protocol (R-TW6AZ).
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::every_agent_type_composes_start_and_resume_with_farhelm_args,
+test:crates/farhelm-helm/src/launches.rs::antigravity_acp_compiles_to_agy_acp_with_choices_as_launch_data,
 test:crates/farhelm-helm/src/launches.rs::cursor_launches_preserve_intent_without_conversation_integration
 
 ### R-KXBBT: Where Farhelm's arguments go
@@ -410,7 +415,10 @@ enforced_by: review
 
 ### R-128QJ: The custom agent catalog routes
 
-enforced_by: test:crates/farhelm-helm/src/custom_agents.rs::the_catalog_keeps_registration_ids_stable, review
+A create refuses a reserved ID; a save of an existing registration checks only the ID's shape (R-7K330).
+
+enforced_by: test:crates/farhelm-helm/src/custom_agents.rs::the_catalog_keeps_registration_ids_stable,
+test:crates/farhelm-helm/src/custom_agents.rs::a_registration_whose_id_became_a_built_in_word_stays_editable, review
 
 ### R-8B4V6: Custom agents compile at admission
 

@@ -705,7 +705,7 @@ impl LaunchDraft {
             catalog
                 .unwrap_or_default()
                 .iter()
-                .any(|entry| entry.harness == selection.harness && entry.id == id)
+                .any(|entry| entry.offered_by(selection.harness) && entry.id == id)
         });
         self.agent.model_owner = selection
             .model
@@ -812,6 +812,10 @@ impl LaunchDraft {
     /// model does not offer; a model of another type (picked from the full model list) switches the agent type on
     /// purpose, with everything [`Self::choose_harness`] does (R-98DHP: "choosing another harness's model from the full
     /// model list switches the harness on purpose").
+    ///
+    /// `owner` is the agent type the pick is for, which for a borrowed catalog is the borrower, not the row's owner:
+    /// the list builds its rows that way ([`super::model::ModelOption::for_chosen`]), so a Gemini model picked while
+    /// Antigravity (ACP) is chosen arrives here as Antigravity (ACP)'s and switches nothing.
     pub fn choose_catalog_model(
         &mut self,
         owner: LaunchHarness,
@@ -912,7 +916,7 @@ impl LaunchDraft {
         if catalog
             .unwrap_or_default()
             .iter()
-            .any(|model| model.harness == owner && model.id == catalog_id)
+            .any(|model| model.offered_by(owner) && model.id == catalog_id)
         {
             return self.choose_catalog_model(owner, id, catalog, remembered_wrapper);
         }
@@ -1565,6 +1569,7 @@ pub const fn harness_label(harness: LaunchHarness) -> &'static str {
         LaunchHarness::Codex => "Codex",
         LaunchHarness::Claude => "Claude",
         LaunchHarness::Antigravity => "Antigravity",
+        LaunchHarness::AntigravityAcp => "Antigravity (ACP)",
         LaunchHarness::Muse => "Muse",
         LaunchHarness::Cursor => "Cursor",
         LaunchHarness::Grok => "Grok",

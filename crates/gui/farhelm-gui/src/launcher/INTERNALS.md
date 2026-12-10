@@ -128,6 +128,12 @@ in the templates INTERNALS.
 - R-84YN8: The launcher footer keeps its own bounded notices and names the launch target through the main action's
   accessible name.
 
+**Command tab**
+
+- R-NTGC2: Of the built-in agent types, the Command tab's declared agent type offers only those a command launch may
+  declare: no shell (R-8TXJ4) and no directly integrated agent (R-YHNGN); None, Custom and registered custom agents stay
+  (R-XR5J9).
+
 **Host picker**
 
 - R-FXEER: The host picker is a button with a list on the layer manager's non-focusing popover, so focus and every key
@@ -374,7 +380,9 @@ selected harness's catalog filtered by the typed text, and the full list suffixe
 Why: this keeps known ownership visible while preserving the custom-model contract without a separate disclosure.
 
 enforced_by: test:view_tests.rs::show_all_lists_every_agents_models_and_picking_one_switches_the_agent,
-test:model_tests.rs::model_options_filter_and_keep_harness_defaults
+test:model_tests.rs::model_options_filter_and_keep_harness_defaults,
+test:model_tests.rs::a_borrowed_catalog_is_offered_as_the_borrowers_own,
+test:view_tests.rs::antigravity_acp_offers_antigravitys_models_as_its_own
 
 ### R-95K17: Enter takes the highlighted model
 
@@ -486,6 +494,15 @@ enforced_by: review
 ### R-84YN8: The footer
 
 enforced_by: test:view_tests.rs::the_launch_action_names_its_target_without_a_footer_summary, review
+
+### R-NTGC2: The declared agent type offers only declarable types
+
+For the built-in types, the list asks `LaunchHarness::declarable_by_command`, the same answer the create and template
+refusals use.
+
+Why: a create declaring any other type is refused, so offering one would only lead to a refusal after Launch.
+
+enforced_by: test:view_tests.rs::the_commands_agent_type_offers_only_declarable_types
 
 ### R-FXEER: The host picker keeps focus
 

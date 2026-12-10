@@ -124,7 +124,8 @@ impl TrustAgent {
             LaunchHarness::Muse => Some(Self::Muse),
             LaunchHarness::Pi => Some(Self::Pi),
             LaunchHarness::Antigravity => Some(Self::Antigravity),
-            LaunchHarness::Cursor
+            LaunchHarness::AntigravityAcp
+            | LaunchHarness::Cursor
             | LaunchHarness::Goose
             | LaunchHarness::Omp
             | LaunchHarness::OpenCode

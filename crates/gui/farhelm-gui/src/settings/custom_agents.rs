@@ -432,12 +432,19 @@ impl Editor {
             return false;
         }
         let draft = self.draft(cx);
-        if let Err(reason) = draft.validate() {
+        let add = self.stored.is_none();
+        let existing = !add && !self.removed;
+        // An edit keeps the stored row's ID, which may be a word a later release reserved; only a create (Add, or
+        // Register again after the row was deleted) must pass the reservation (R-7K330).
+        let checked = if existing {
+            draft.validate_saved()
+        } else {
+            draft.validate()
+        };
+        if let Err(reason) = checked {
             self.fail(reason, cx);
             return false;
         }
-        let add = self.stored.is_none();
-        let existing = !add && !self.removed;
         let path = if existing {
             ApiPath::api(&["custom-agents", &draft.id])
         } else {

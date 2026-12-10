@@ -89,7 +89,10 @@ impl FakeHarness {
                     LaunchHarness::OpenCode => "opencode",
                     LaunchHarness::Grok => "grok",
                     LaunchHarness::Antigravity => "agy",
-                    LaunchHarness::Bash | LaunchHarness::Zsh | LaunchHarness::Custom => {
+                    LaunchHarness::Bash
+                    | LaunchHarness::Zsh
+                    | LaunchHarness::Custom
+                    | LaunchHarness::AntigravityAcp => {
                         unreachable!("the vendor fixture covers built-in agent executables")
                     }
                 })
@@ -131,7 +134,8 @@ impl FakeHarness {
                 LaunchHarness::Grok
                 | LaunchHarness::Bash
                 | LaunchHarness::Zsh
-                | LaunchHarness::Custom => {
+                | LaunchHarness::Custom
+                | LaunchHarness::AntigravityAcp => {
                     unreachable!("the fixture has no model flag for this launch type")
                 }
             }
@@ -160,7 +164,8 @@ impl FakeHarness {
                 LaunchHarness::Grok
                 | LaunchHarness::Bash
                 | LaunchHarness::Zsh
-                | LaunchHarness::Custom => {
+                | LaunchHarness::Custom
+                | LaunchHarness::AntigravityAcp => {
                     unreachable!("the fixture has no effort flag for this launch type")
                 }
             }
@@ -179,7 +184,8 @@ impl FakeHarness {
                 | LaunchHarness::Omp
                 | LaunchHarness::Bash
                 | LaunchHarness::Zsh
-                | LaunchHarness::Custom => None,
+                | LaunchHarness::Custom
+                | LaunchHarness::AntigravityAcp => None,
             };
             if let Some(flag) = flag {
                 argv.push(flag.to_string());
@@ -315,7 +321,8 @@ pub(crate) fn fake_agent_launch(
         | LaunchHarness::OpenCode
         | LaunchHarness::Bash
         | LaunchHarness::Zsh
-        | LaunchHarness::Custom => None,
+        | LaunchHarness::Custom
+        | LaunchHarness::AntigravityAcp => None,
     };
     let resume = suffix.map(|suffix| {
         let mut resume = argv.clone();
@@ -632,7 +639,8 @@ fn assert_forwarded(argv: &str, selection: &LaunchSelection) {
             LaunchHarness::Grok
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
-            | LaunchHarness::Custom => {
+            | LaunchHarness::Custom
+            | LaunchHarness::AntigravityAcp => {
                 unreachable!("the fixture has no model flag for this launch type")
             }
         };
@@ -663,7 +671,8 @@ fn assert_forwarded(argv: &str, selection: &LaunchSelection) {
             LaunchHarness::Grok
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
-            | LaunchHarness::Custom => {
+            | LaunchHarness::Custom
+            | LaunchHarness::AntigravityAcp => {
                 unreachable!("the fixture has no effort flag for this launch type")
             }
         };
@@ -678,7 +687,8 @@ fn assert_forwarded(argv: &str, selection: &LaunchSelection) {
             LaunchHarness::Grok
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
-            | LaunchHarness::Custom => {
+            | LaunchHarness::Custom
+            | LaunchHarness::AntigravityAcp => {
                 unreachable!("the fixture has no effort flag for this launch type")
             }
         };
@@ -732,7 +742,8 @@ fn assert_forwarded(argv: &str, selection: &LaunchSelection) {
             | LaunchHarness::Omp
             | LaunchHarness::Bash
             | LaunchHarness::Zsh
-            | LaunchHarness::Custom => return,
+            | LaunchHarness::Custom
+            | LaunchHarness::AntigravityAcp => return,
         };
         assert!(
             words.iter().any(|word| word == flag),
@@ -1178,6 +1189,157 @@ async fn restricted_raw_data_is_refused() {
         .sessions;
     assert_eq!(sessions.len(), 1, "a refused raw request creates no child");
     assert_eq!(sessions[0].id, parent.id);
+}
+
+/// Spec: a stored session whose launch is a directly integrated agent's
+/// (Antigravity (ACP)) loads through an ordinary supervisor restart, and a
+/// plain Restart of it through the client is refused with the supervisor's
+/// "cannot run directly integrated agents yet" message; the session stays
+/// listed with its launch unchanged. An `Attach` of its agent terminal that
+/// asks for the grid stream is refused as an invalid request naming the
+/// terminal's own stream, `direct_agent` (R-HJEGZ).
+///
+/// Why: create refuses these launches, but plain Restart reads the launch
+/// from the stored row rather than from the request, so only a check on the
+/// stored launch keeps a row from another build (or a later rollback) from
+/// starting `agy acp` with nobody reading its standard streams. Restart with
+/// is covered by the unit test beside `validate_restart_with`; this proves
+/// the plain path over the real wire and the real store. The row is seeded
+/// by rewriting a created session's stored launch, because no create on this
+/// build can make one. The same row is the only way to reach the attach
+/// handler's stream-mismatch branch on this build: every other terminal
+/// streams as the grid, and an attach asking for `direct_agent` is refused
+/// earlier, as unsupported, so this branch would otherwise go unexercised
+/// until the supervisor can run such a session.
+#[farhelm_testtrace::test]
+async fn a_stored_direct_agent_session_refuses_a_plain_restart() {
+    let h = harness_with_seams(SupervisorTimeouts::default(), scopeless_seams()).await;
+    let cwd = farhelm_teststate::tempdir().expect("workdir");
+    let session = h
+        .client
+        .create_session(cwd.path().to_str().unwrap(), "true", None, WIDE_COLS, ROWS)
+        .await
+        .expect("create the session whose row is rewritten");
+    let direct = farhelm_proto::SessionLaunch::Agent {
+        custom_reporting: None,
+        selection: LaunchSelection {
+            custom_agent: None,
+            harness: LaunchHarness::AntigravityAcp,
+            model: None,
+            effort: None,
+            permissions: None,
+            permission_flags: None,
+            wrapper_prefix: None,
+            workspace_trust: None,
+            container: None,
+        },
+        start: vec!["agy".into(), "acp".into()],
+        resume: None,
+    };
+    // The rewrite happens between the old supervisor's retirement and the new
+    // one's start, so no running supervisor holds the store while it changes
+    // and the new one reads the row only as stored.
+    let rewritten = (serde_json::to_string(&direct).unwrap(), session.id.clone());
+    let h = h
+        .restart_supervisor(|state| async move {
+            let conn = farhelm_supervisor::db::open_private_existing(
+                &state.join("supervisor.db"),
+                "direct agent fixture",
+            )
+            .expect("open the stopped supervisor's store");
+            assert_eq!(
+                conn.execute(
+                    "UPDATE sessions SET session_launch = ?1 WHERE id = ?2",
+                    [rewritten.0, rewritten.1],
+                )
+                .expect("rewrite the stored launch"),
+                1
+            );
+            drop(conn);
+            Supervisor::new_with_seams(
+                &state,
+                farhelm_bin().into(),
+                SupervisorTimeouts::default(),
+                scopeless_seams(),
+            )
+            .await
+            .expect("the restarted supervisor loads the rewritten row")
+        })
+        .await;
+    let stored_launch = |listed: farhelm_helm::SessionListing| {
+        listed
+            .sessions
+            .into_iter()
+            .find(|row| row.id == session.id)
+            .expect("the session is still listed")
+            .launch
+    };
+    assert_eq!(
+        stored_launch(h.client.list_sessions().await.expect("list")),
+        direct,
+        "premise: the direct agent launch loaded through restart"
+    );
+
+    let error = h
+        .client
+        .restart_session(&session.id, true)
+        .await
+        .expect_err("a plain Restart of a direct agent session must be refused");
+    assert!(
+        error
+            .to_string()
+            .contains("cannot run directly integrated agents yet"),
+        "{error:#}"
+    );
+    assert_eq!(
+        error
+            .downcast_ref::<SupervisorError>()
+            .expect("a refusal carries a SupervisorError")
+            .kind(),
+        farhelm_proto::ErrorKind::InvalidRequest
+    );
+    assert_eq!(
+        stored_launch(h.client.list_sessions().await.expect("list")),
+        direct,
+        "a refused Restart leaves the stored launch as it was"
+    );
+
+    // A raw peer, because the client only ever asks for the stream the
+    // session's kind has; this asks for the other one.
+    let mut peer = RawPeer::connect(&h.sup).await;
+    peer.control(&ControlMsg::Attach {
+        req_id: 1,
+        session_id: session.id.clone(),
+        channel: 7,
+        cols: 80,
+        rows: 24,
+        terminal: TerminalSelector::Agent,
+        lease: "grid-lease".to_string(),
+        if_unowned: false,
+        stream: farhelm_proto::StreamKind::Grid,
+    })
+    .await;
+    let reply = peer.next_control(15).await;
+    let ControlMsg::Error {
+        req_id: 1,
+        kind: ErrorKind::InvalidRequest,
+        message,
+        ..
+    } = reply
+    else {
+        panic!(
+            "a grid attach of a direct agent terminal must be refused as a bad request: {reply:?}"
+        );
+    };
+    assert!(
+        message.contains("streams as direct_agent, not grid"),
+        "the mismatch branch names the terminal's own stream: {message}"
+    );
+
+    h.client
+        .delete_session(&session.id)
+        .await
+        .expect("a refused session can still be deleted");
 }
 
 #[cfg(test)]

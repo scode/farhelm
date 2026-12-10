@@ -91,14 +91,18 @@ pub enum SessionLaunch {
     /// `selection`.
     Agent {
         selection: LaunchSelection,
-        /// The start projection, with [`FARHELM_ARGS_PLACEHOLDER`] exactly once.
+        /// The start projection, with [`FARHELM_ARGS_PLACEHOLDER`] exactly once,
+        /// or not at all for a directly integrated agent
+        /// ([`SessionLaunch::resumable_without_cli_template`]).
         /// An optional wrapper occupies the first selection-prefix-count words
         /// with raw shell spelling; every word after that boundary is literal argv.
         start: Vec<String>,
         /// The resume argv, with [`CONVERSATION_PLACEHOLDER`] and
         /// [`FARHELM_ARGS_PLACEHOLDER`] exactly once each, or `None` for an
-        /// agent type without conversation reporting. It has the same raw-prefix
-        /// boundary as `start`, so Restart never re-splits stored wrapper text.
+        /// agent type without conversation reporting and always for a directly
+        /// integrated agent, which resumes through its protocol instead. It has
+        /// the same raw-prefix boundary as `start`, so Restart never re-splits
+        /// stored wrapper text.
         resume: Option<Vec<String>>,
         /// The registered custom agent's reporting capability at launch time.
         /// A later catalog edit or deletion cannot change a running session's contract.
@@ -165,6 +169,19 @@ impl CommandLaunch {
         if self.agent.is_some_and(LaunchHarness::is_shell) {
             return Err("command: choose Bash or Zsh as a shell session instead of declaring it as an agent type".into());
         }
+        // A directly integrated agent is driven over its protocol, which a
+        // command line cannot declare: Farhelm would have to speak the
+        // protocol to whatever the user's command starts (R-YHNGN). The
+        // refusal also names the launcher's Agent tab, because the same text
+        // reaches the launcher, the agent CLI and a template, and only the
+        // launcher's reader knows the tab.
+        if let Some(agent) = self.agent.filter(|agent| !agent.declarable_by_command()) {
+            return Err(format!(
+                "command: {} cannot be declared on a command launch; choose it as an agent \
+                 launch (the launcher's Agent tab) instead",
+                agent.display_name()
+            ));
+        }
         self.validate_stored()?;
         crate::command_shell::validate_command_placeholders("command", &self.command)?;
         if let Some(resume) = &self.resume {
@@ -193,7 +210,9 @@ impl CommandLaunch {
             if !custom {
                 return Err("custom agent: an ID needs the custom agent type".into());
             }
-            crate::custom_agents::validate_id(id).map_err(str::to_owned)?;
+            // Shape only: the supervisor re-runs this on every stored row, and an ID a later release reserved
+            // must not make the session unloadable (`custom_agents::validate_id`).
+            crate::custom_agents::validate_id_shape(id).map_err(str::to_owned)?;
         }
         let start = split("command", &self.command)?;
         check_argv("command", &start)?;
@@ -479,16 +498,41 @@ impl SessionLaunch {
         }
     }
 
-    /// Whether this launch has a resume command at all. Restart still needs
-    /// a captured conversation; this answers only whether one could ever be
-    /// resumed.
+    /// Whether this launch can resume a conversation at all: through a resume
+    /// command, or through a directly integrated agent's own protocol. Restart
+    /// still needs a captured conversation; this answers only whether one
+    /// could ever be resumed.
     pub fn has_resume(&self) -> bool {
         match self {
-            SessionLaunch::Agent { resume, .. } => resume.is_some(),
+            SessionLaunch::Agent { resume, .. } => {
+                resume.is_some() || self.resumable_without_cli_template()
+            }
             SessionLaunch::Command(command) => command.resume.is_some(),
             SessionLaunch::Legacy {
                 resume_template, ..
             } => resume_template.is_some(),
+        }
+    }
+
+    /// Whether this launch resumes its conversation through the agent's
+    /// protocol rather than a CLI resume command: true exactly for an agent
+    /// launch whose agent kind streams as [`crate::StreamKind::DirectAgent`].
+    ///
+    /// Such a launch stores no resume argv and no `{farhelm_args}`: the
+    /// supervisor hands the agent its conversation ID, instructions and
+    /// reporting in protocol messages. Nothing about it is serialized, so
+    /// every existing launch keeps its exact JSON, and with it its create
+    /// fingerprint (R-MD34X, R-W1XCE). A PTY agent's launch is always
+    /// false here, so its resume still needs a command (R-AB6EZ).
+    pub fn resumable_without_cli_template(&self) -> bool {
+        match self {
+            SessionLaunch::Agent { selection, .. } => {
+                match selection.harness.agent_kind().stream_kind() {
+                    crate::StreamKind::DirectAgent => true,
+                    crate::StreamKind::Grid => false,
+                }
+            }
+            SessionLaunch::Command(_) | SessionLaunch::Legacy { .. } => false,
         }
     }
 
@@ -515,7 +559,8 @@ impl SessionLaunch {
                         .custom_agent
                         .as_deref()
                         .ok_or("custom agent: select a catalog entry")?;
-                    crate::custom_agents::validate_id(id).map_err(str::to_owned)?;
+                    // Shape only, as in `CommandLaunch::validate_stored`: the supervisor's load re-runs this.
+                    crate::custom_agents::validate_id_shape(id).map_err(str::to_owned)?;
                     if custom_reporting.is_none() {
                         return Err(
                             "custom agent: the compiled launch needs a reporting capability".into(),
@@ -533,6 +578,30 @@ impl SessionLaunch {
                 )?;
                 if let Some(container) = &selection.container {
                     container.validate()?;
+                }
+                if self.resumable_without_cli_template() {
+                    // A directly integrated agent's argv carries none of
+                    // Farhelm's markers: there is no hook expansion to place
+                    // and no CLI resume to fill.
+                    check_argv("the agent launch's start command", start)?;
+                    refuse_present(
+                        "the agent launch's start command",
+                        start,
+                        FARHELM_ARGS_PLACEHOLDER,
+                    )?;
+                    refuse_present(
+                        "the agent launch's start command",
+                        start,
+                        CONVERSATION_PLACEHOLDER,
+                    )?;
+                    if resume.is_some() {
+                        return Err(
+                            "the agent launch resumes through its protocol and takes no \
+                                    resume command"
+                                .into(),
+                        );
+                    }
+                    return Ok(());
                 }
                 Self::validate_start_argv("the agent launch's start command", start)?;
                 if let Some(resume) = resume {
@@ -1321,5 +1390,159 @@ mod tests {
             serde_json::from_value::<LaunchRequest>(smuggled).is_err(),
             "an agent's request never carries composed commands"
         );
+    }
+
+    /// An Antigravity (ACP) agent launch as the helm composes it: `agy acp`, YOLO adding
+    /// `--dangerously-skip-permissions`, no markers and no resume command.
+    fn direct_launch(start: &[&str], resume: Option<&[&str]>) -> SessionLaunch {
+        SessionLaunch::Agent {
+            selection: LaunchSelection {
+                harness: LaunchHarness::AntigravityAcp,
+                permissions: Some(LaunchPermission::Yolo),
+                ..selection_for_muse()
+            },
+            start: start.iter().map(|word| word.to_string()).collect(),
+            resume: resume.map(|resume| resume.iter().map(|word| word.to_string()).collect()),
+            custom_reporting: None,
+        }
+    }
+
+    /// Spec: a directly integrated agent's launch carries no `{farhelm_args}`, no
+    /// `{conversation}` and no resume command, and still counts as resumable, because it
+    /// resumes through its protocol (direct-agents; R-AB6EZ stays for PTY agents).
+    ///
+    /// Why: the ordinary agent-launch shape requires `{farhelm_args}` and a CLI resume
+    /// command for Restart. Without this exemption every Antigravity (ACP) launch would be
+    /// refused at create, or `Restart with` would refuse it for lacking a resume command;
+    /// with a looser one, a PTY agent's launch could lose its hook marker unnoticed.
+    #[test]
+    fn direct_agent_launches_resume_over_their_protocol() {
+        let launch = direct_launch(&["agy", "acp", "--dangerously-skip-permissions"], None);
+        assert_eq!(launch.validate_new(), Ok(()));
+        assert!(launch.resumable_without_cli_template());
+        assert!(launch.has_resume());
+        assert_eq!(launch.resume_argv(), Ok(None));
+
+        for (start, resume, refusal) in [
+            (
+                &["agy", "acp", "{farhelm_args}"][..],
+                None,
+                "must not contain {farhelm_args}",
+            ),
+            (
+                &["agy", "acp", "{conversation}"][..],
+                None,
+                "must not contain {conversation}",
+            ),
+            (
+                &["agy", "acp"][..],
+                Some(&["agy", "acp", "{conversation}"][..]),
+                "takes no resume command",
+            ),
+        ] {
+            let error = direct_launch(start, resume).validate_new().unwrap_err();
+            assert!(error.contains(refusal), "{error}");
+        }
+
+        // A PTY agent's launch is untouched: no protocol resume, and a missing
+        // `{farhelm_args}` is still refused.
+        let pty = SessionLaunch::Agent {
+            selection: LaunchSelection {
+                harness: LaunchHarness::Antigravity,
+                ..selection_for_muse()
+            },
+            start: vec!["agy".into()],
+            resume: None,
+            custom_reporting: None,
+        };
+        assert!(!pty.resumable_without_cli_template());
+        assert!(!pty.has_resume());
+        assert!(pty.validate_new().is_err());
+    }
+
+    /// Spec: an agent launch and a command launch of a custom agent whose ID is `antigravity-acp`
+    /// pass the validation the supervisor re-runs on every stored row (`validate_new` for the
+    /// agent form, `validate_stored` for the command form), while a malformed ID still fails
+    /// both; a catalog write of that ID is still refused.
+    ///
+    /// Why: `antigravity-acp` was a valid custom ID until it became a built-in word, and every
+    /// later built-in word does the same to some ID. One stored row failing this check fails
+    /// the supervisor's whole session load, so the reservation must stay a catalog-write rule.
+    #[test]
+    fn a_stored_custom_launch_keeps_an_id_a_later_built_in_reserved() {
+        let reserved = "antigravity-acp";
+        assert!(
+            crate::custom_agents::validate_id(reserved).is_err(),
+            "premise: the word is reserved for catalog writes"
+        );
+        let agent = |id: &str| SessionLaunch::Agent {
+            selection: LaunchSelection {
+                harness: LaunchHarness::Custom,
+                custom_agent: Some(id.into()),
+                permissions: Some(LaunchPermission::Yolo),
+                ..selection_for_muse()
+            },
+            start: vec!["acme-code".into(), FARHELM_ARGS_PLACEHOLDER.into()],
+            resume: None,
+            custom_reporting: Some(false),
+        };
+        let command = |id: &str| CommandLaunch {
+            custom_agent: Some(id.into()),
+            command: format!("acme-code {FARHELM_ARGS_PLACEHOLDER}"),
+            yolo: true,
+            agent: Some(LaunchHarness::Custom),
+            resume: None,
+        };
+        assert_eq!(agent(reserved).validate_new(), Ok(()));
+        assert_eq!(command(reserved).validate_stored(), Ok(()));
+        assert!(agent("Not-An-Id").validate_new().is_err());
+        assert!(command("Not-An-Id").validate_stored().is_err());
+    }
+
+    /// Spec: a command launch cannot declare Antigravity (ACP) as its agent type, in the
+    /// launcher, the agent CLI and the supervisor alike, because all three call
+    /// [`CommandLaunch::validate`].
+    ///
+    /// Why: a declared agent type promises the type's integration, and a directly
+    /// integrated agent's integration is its protocol, which Farhelm cannot speak to an
+    /// arbitrary command line.
+    #[test]
+    fn command_launches_refuse_direct_agents() {
+        let error = command(
+            "agy acp {farhelm_args}",
+            Some(LaunchHarness::AntigravityAcp),
+            None,
+        )
+        .validate_new()
+        .unwrap_err();
+        assert!(
+            error.contains("Antigravity (ACP) cannot be declared on a command launch"),
+            "{error}"
+        );
+        assert!(
+            error.contains("as an agent launch (the launcher's Agent tab)"),
+            "{error}"
+        );
+    }
+
+    /// Spec: existing launches decode and re-encode to exactly the bytes they were stored
+    /// as, so adding protocol resume changed no create fingerprint (R-MD34X, R-W1XCE).
+    ///
+    /// Why: a create's fingerprint is the launch's JSON. Protocol resume is derived from
+    /// the agent kind rather than stored, and this pins that choice: a new serialized field,
+    /// even a defaulted one, would change these bytes and make a retried create from the
+    /// previous build read as a different request.
+    #[test]
+    fn existing_launch_json_is_byte_stable() {
+        for json in [
+            r#"{"kind":"command","command":"claude {farhelm_args}","yolo":true,"agent":"claude","resume":"claude --resume {conversation} {farhelm_args}"}"#,
+            r#"{"kind":"agent","selection":{"harness":"codex","model":"gpt-6-astra","effort":"high","permissions":"yolo"},"start":["codex","--yolo","{farhelm_args}"],"resume":["codex","--yolo","resume","{conversation}","{farhelm_args}"]}"#,
+            r#"{"kind":"command","command":"sh","yolo":false,"agent":null,"resume":null}"#,
+            r#"{"kind":"legacy","invocation":"claude","agent_kind":"claude","resume_template":["claude","--resume","{conversation}"]}"#,
+        ] {
+            let launch: SessionLaunch = serde_json::from_str(json).unwrap();
+            assert_eq!(serde_json::to_string(&launch).unwrap(), json);
+            assert!(!launch.resumable_without_cli_template());
+        }
     }
 }

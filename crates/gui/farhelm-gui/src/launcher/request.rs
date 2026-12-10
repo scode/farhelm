@@ -893,7 +893,7 @@ fn selection_is_compatible(selection: &LaunchSelection, catalog: &[LaunchCatalog
         let mut known = catalog.iter().filter(|candidate| candidate.id == id);
         owned = known
             .clone()
-            .find(|model| model.harness == selection.harness);
+            .find(|model| model.offered_by(selection.harness));
         if owned.is_none() && known.any(|model| model.latest) {
             return false;
         }

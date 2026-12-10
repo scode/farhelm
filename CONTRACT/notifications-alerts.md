@@ -18,8 +18,8 @@ agent-integration part; the notice bell is in the notifications-notices part.
   default on except turn finished.
 - R-EPBN2: **Sounds** has four switches saving separate helm preferences, each row with its own play button.
 - R-XJ4F9: The sound switches are helm preferences shared by every client, not per-device settings.
-- R-E7RV8: Only Claude and Codex report Waiting generally; Muse and Antigravity report it for workspace trust only and
-  may show Idle while awaiting an answer (accepted).
+- R-E7RV8: Only Claude, Codex and Antigravity (ACP) report Waiting generally; Muse and Antigravity (TUI) report it for
+  workspace trust only and may show Idle while awaiting an answer (accepted).
 - R-KTGQA: The open session stays quiet while its window is active.
 - R-J5VZS: Initial session and approval state is silent; status sounds follow the sidebar's host selector and filters,
   and changing that view silently records statuses.
@@ -38,7 +38,8 @@ agent-integration part; the notice bell is in the notifications-notices part.
 - R-VVY0N: While waiting alerts are off the helm keeps no evidence; turning them on takes a quiet baseline, so
   already-waiting sessions alert only on their next wait.
 - R-EQPCR: Unknown readings add no waiting evidence and send nothing.
-- R-5TEBF: Waiting-alert detection is heuristic, with the same per-agent limits as the waiting sound (accepted).
+- R-5TEBF: Waiting-alert detection is heuristic for agents read from their screens, with the same per-agent limits as
+  the waiting sound (accepted); a directly integrated agent's protocol makes it exact.
 - R-3CS6X: No ntfy alerts for Farhelm approval cards, finished turns or session-tracking notifications.
 
 **Blocked alerts**
@@ -52,7 +53,7 @@ agent-integration part; the notice bell is in the notifications-notices part.
 **Grace period and withdrawal**
 
 - R-8XZ82: Every alert waits a grace period (default 10 s, Off sends at once, at most 10 min) and is not sent if the
-  user attends to that session meanwhile.
+  user attends to that session meanwhile (a directly integrated agent's surface included; evidence in detail).
 - R-Q43TG: Attention counts from the moment the wait or report began, the 3-second settling time included; earlier
   attention does not.
 - R-JGNN8: An alert is withdrawn when what it reports ends first: wait ends or host disconnects (waiting), mark clears
@@ -83,7 +84,7 @@ agent-integration part; the notice bell is in the notifications-notices part.
 - R-WDN9G: **ntfy alerts** has an off-by-default **Enable ntfy alerts**, an on-by-default waiting switch and an
   off-by-default **Agent is blocked** switch.
 - R-GY219: The waiting switch says which agents it covers, worded from what Farhelm can read on each built-in agent's
-  screen.
+  screen or learn from a directly integrated agent's protocol.
 - R-0FQV5: Beyond R-8XZ82, **Grace period** offers Off, 5 s, 10 s, 30 s, 1 min and 2 min (default 10 s), plus any value
   up to 10 minutes saved some other way.
 - R-8BSR6: Blocked agents and ntfy alerts are one form with one Save: server URL (default `https://ntfy.sh`), topic,
@@ -125,10 +126,12 @@ enforced_by: test:crates/gui/farhelm-gui/src/sounds/owner/tests.rs::the_switches
 
 ### R-E7RV8: Which agents can trigger the waiting sound
 
-Claude and Codex report Waiting. Muse and Antigravity report Waiting for the workspace trust question only.
+Claude and Codex report Waiting. Antigravity (ACP) reports Waiting exactly while it asks a permission question over its
+protocol (R-CGZ9J). Muse and Antigravity (TUI) report Waiting for the workspace trust question only.
 
-Accepted gap: Muse and Antigravity can show Idle while waiting for an answer to an in-conversation question, so that
-wait plays no waiting sound. Which screens each agent's reader recognizes is in the agent-integration part (R-FN3KM).
+Accepted gap: Muse and Antigravity (TUI) can show Idle while waiting for an answer to an in-conversation question, so
+that wait plays no waiting sound. Which screens each agent's reader recognizes is in the agent-integration part
+(R-FN3KM).
 
 enforced_by: review
 
@@ -201,9 +204,10 @@ test:crates/farhelm-helm/src/ntfy_tests.rs::alerts_off_keep_no_evidence_and_turn
 
 enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::unknown_exit_and_removal
 
-### R-5TEBF: Waiting detection is heuristic
+### R-5TEBF: Waiting detection from screens is heuristic
 
-The limits are R-E7RV8's and the agent-integration part's (R-FN3KM).
+The limits are R-E7RV8's and the agent-integration part's (R-FN3KM). A directly integrated agent's waits come from its
+protocol rather than its screen, so they are exact.
 
 Accepted gap: an agent whose waits are never read as waiting never triggers a waiting alert.
 
@@ -246,12 +250,16 @@ enforced_by: review
 Every alert, waiting or blocked, waits out the grace period before it is sent. It is not sent if the user shows
 meanwhile that they are attending to that session: switching to it in an active window; typing into or clicking in its
 terminal; or pressing a key, clicking or scrolling inside it while it is open in an active window and shows as waiting.
+For a directly integrated agent, sending a prompt, answering a permission question or cancelling the turn counts as
+typing into its terminal, and a key, click or scroll inside its waiting direct-agent surface counts the same way;
+changing its mode or a setting such as its model does not.
 
 enforced_by: test:crates/farhelm-helm/src/ntfy_tests.rs::an_alert_is_held_until_its_grace_period_ends,
 test:crates/farhelm-helm/src/ntfy_tests.rs::a_zero_grace_period_sends_at_once,
 test:crates/farhelm-helm/src/ntfy_tests.rs::the_grace_period_saves_within_its_bound,
 test:crates/farhelm-helm/src/ntfy_tests.rs::attention_keeps_a_held_alert_from_being_sent,
-test:crates/gui/farhelm-gui/src/session_pane/interaction_tests.rs::acting_inside_a_waiting_open_session_tells_the_helm
+test:crates/gui/farhelm-gui/src/session_pane/interaction_tests.rs::acting_inside_a_waiting_open_session_tells_the_helm,
+test:crates/farhelm-helm/src/attention.rs::only_acting_on_the_agent_counts_as_direct_attention
 
 ### R-Q43TG: When attention counts
 
@@ -353,8 +361,8 @@ enforced_by: test:crates/farhelm-proto/src/ntfy.rs::a_missing_waiting_switch_rea
 
 ### R-GY219: The waiting switch names what it covers
 
-The wording comes from what Farhelm can read on each built-in agent's screen: questions and approvals for some, only the
-folder-trust question for others, none for the rest.
+The wording comes from what Farhelm can read on each built-in agent's screen, or learn from a directly integrated
+agent's protocol: questions and approvals for some, only the folder-trust question for others, none for the rest.
 
 enforced_by: test:crates/gui/farhelm-gui/src/settings/ntfy.rs::the_waiting_switch_names_the_agents_whose_waits_are_read
 

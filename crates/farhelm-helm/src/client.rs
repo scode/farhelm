@@ -19,7 +19,8 @@ use farhelm_proto::io::{
 };
 use farhelm_proto::{
     ControlMsg, CredentialFileSlot, ErrorKind, Frame, FrameKind, HelmHello, HelmOwnerRefusal,
-    SecretText, SessionInfo, TabInfo, TerminalSelector, UPLOAD_CHUNK_BYTES, UPLOAD_WINDOW_BYTES,
+    SecretText, SessionInfo, StreamKind, TabInfo, TerminalSelector, UPLOAD_CHUNK_BYTES,
+    UPLOAD_WINDOW_BYTES,
 };
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -4104,7 +4105,27 @@ impl SupervisorClient {
         terminal: TerminalSelector,
         lease: &str,
     ) -> anyhow::Result<(u32, TermStream)> {
-        self.attach_with_policy(session_id, cols, rows, terminal, lease, false)
+        self.attach_terminal_stream(session_id, cols, rows, terminal, lease, StreamKind::Grid)
+            .await
+    }
+
+    /// Attach as [`Self::attach_terminal`] does, asking for the stream the
+    /// viewer reads ([`StreamKind`]). The supervisor refuses a stream that is
+    /// not the terminal's own (an agent terminal's is its kind's, a tab's is
+    /// always the grid) before it takes anything over, and echoes the stream
+    /// in `Attached` (`farhelm-proto` R-HJEGZ); a reply naming another stream
+    /// is refused here too, so a viewer never reads frames in a format it did
+    /// not ask for.
+    pub async fn attach_terminal_stream(
+        &self,
+        session_id: &str,
+        cols: u16,
+        rows: u16,
+        terminal: TerminalSelector,
+        lease: &str,
+        stream: StreamKind,
+    ) -> anyhow::Result<(u32, TermStream)> {
+        self.attach_with_policy(session_id, cols, rows, terminal, lease, false, stream)
             .await
     }
 
@@ -4136,12 +4157,21 @@ impl SupervisorClient {
         terminal: TerminalSelector,
         lease: &str,
     ) -> anyhow::Result<(u32, TermStream)> {
-        self.attach_with_policy(session_id, cols, rows, terminal, lease, true)
-            .await
+        self.attach_with_policy(
+            session_id,
+            cols,
+            rows,
+            terminal,
+            lease,
+            true,
+            StreamKind::Grid,
+        )
+        .await
     }
 
-    /// The shared body of the two attach entry points above; `if_unowned`
-    /// is the one thing they differ in, and it goes straight onto the wire.
+    /// The shared body of the attach entry points above; `if_unowned` and
+    /// `stream` are what they differ in, and both go straight onto the wire.
+    #[allow(clippy::too_many_arguments)]
     async fn attach_with_policy(
         &self,
         session_id: &str,
@@ -4150,6 +4180,7 @@ impl SupervisorClient {
         terminal: TerminalSelector,
         lease: &str,
         if_unowned: bool,
+        stream_kind: StreamKind,
     ) -> anyhow::Result<(u32, TermStream)> {
         let channel = allocate_channel(&self.next_channel)?;
         let (events_tx, events_rx) = mpsc::channel(GRID_EVENT_QUEUE);
@@ -4187,6 +4218,7 @@ impl SupervisorClient {
                     terminal,
                     lease: lease.to_string(),
                     if_unowned,
+                    stream: stream_kind,
                 },
             )
             .await;
@@ -4198,13 +4230,22 @@ impl SupervisorClient {
         // attachment, or the caller waits on a terminal nobody is
         // feeding.
         match result? {
-            ControlMsg::Attached { .. } => {
+            ControlMsg::Attached { stream: echoed, .. } if echoed == stream_kind => {
                 // Frames the demultiplexer routed before the reply already
                 // count, so the pause decides from them at once.
                 if let Some(decisions) = stream.gauge.start_grid_flow() {
                     self.spawn_grid_flow(channel, decisions);
                 }
                 Ok((channel, stream))
+            }
+            // An `Attached` for the other stream kind still means the
+            // supervisor took this channel and is feeding it, in a format
+            // this caller cannot read. Release it upstream as `detach` does,
+            // so the supervisor stops streaming to a channel nobody owns.
+            other @ ControlMsg::Attached { .. } => {
+                self.terminals.lock().await.remove(&channel);
+                let _ = self.release_upstream(channel).await;
+                Err(wrong_reply("Attach", &other))
             }
             other => {
                 self.terminals.lock().await.remove(&channel);
@@ -6461,7 +6502,11 @@ mod tests {
                 .await
                 .unwrap();
             writer
-                .write_control(&ControlMsg::Attached { req_id, channel })
+                .write_control(&ControlMsg::Attached {
+                    req_id,
+                    channel,
+                    stream: farhelm_proto::StreamKind::Grid,
+                })
                 .await
                 .unwrap();
 
@@ -6500,7 +6545,11 @@ mod tests {
                 .await
                 .unwrap();
             writer
-                .write_control(&ControlMsg::Attached { req_id, channel })
+                .write_control(&ControlMsg::Attached {
+                    req_id,
+                    channel,
+                    stream: farhelm_proto::StreamKind::Grid,
+                })
                 .await
                 .unwrap();
         });
@@ -6543,6 +6592,70 @@ mod tests {
             "a terminal frame exactly at the shared limit must still be delivered"
         );
 
+        peer.await.unwrap();
+    }
+
+    /// An `Attached` echo naming the other stream kind is refused locally, and the channel the supervisor took is
+    /// released upstream with a `Detach` for it. Why: the supervisor answered with a live attachment, so without the
+    /// release it would keep streaming to a channel this client has already forgotten, and keep the session's
+    /// attachment slot taken from every other viewer.
+    #[farhelm_testtrace::test]
+    async fn a_mismatched_attached_echo_releases_the_channel_upstream() {
+        let (client_side, peer_side) = tokio::io::duplex(64 * 1024);
+        let peer = tokio::spawn(async move {
+            let (r, w) = tokio::io::split(peer_side);
+            let mut reader = FrameReader::new(r);
+            let mut writer = FrameWriter::new(w);
+            handshake(&mut reader, &mut writer, "supervisor")
+                .await
+                .unwrap();
+            let attach = parse_control(
+                &reader
+                    .read_frame()
+                    .await
+                    .unwrap()
+                    .expect("the attach request must arrive"),
+            )
+            .unwrap();
+            let ControlMsg::Attach {
+                req_id,
+                channel,
+                stream,
+                ..
+            } = attach
+            else {
+                panic!("expected an Attach request, got {attach:?}");
+            };
+            assert_eq!(
+                stream,
+                farhelm_proto::StreamKind::Grid,
+                "the premise: the client asked for a grid"
+            );
+            writer
+                .write_control(&ControlMsg::Attached {
+                    req_id,
+                    channel,
+                    stream: farhelm_proto::StreamKind::DirectAgent,
+                })
+                .await
+                .unwrap();
+            let detach = timeout(Duration::from_secs(5), reader.read_frame())
+                .await
+                .expect("the mismatched echo never released the channel")
+                .unwrap()
+                .expect("the peer closed before receiving the release");
+            assert!(
+                matches!(parse_control(&detach).unwrap(), ControlMsg::Detach { channel: got } if got == channel),
+                "the release must name the attach's channel: {detach:?}"
+            );
+        });
+
+        let (r, w) = tokio::io::split(client_side);
+        let client = SupervisorClient::start(r, w).await.unwrap();
+        let refused = client
+            .attach_terminal("session", 80, 24, TerminalSelector::default(), "")
+            .await;
+        assert!(refused.is_err(), "a mismatched echo is not an attachment");
         peer.await.unwrap();
     }
 
@@ -6676,7 +6789,11 @@ mod tests {
             panic!("expected an Attach, got {request:?}");
         };
         writer
-            .write_control(&ControlMsg::Attached { req_id, channel })
+            .write_control(&ControlMsg::Attached {
+                req_id,
+                channel,
+                stream: farhelm_proto::StreamKind::Grid,
+            })
             .await
             .unwrap();
         channel

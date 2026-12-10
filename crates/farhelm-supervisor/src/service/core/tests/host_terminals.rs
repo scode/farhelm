@@ -3404,6 +3404,7 @@ impl GridPeer {
             terminal: TerminalSelector::default(),
             lease: lease.to_string(),
             if_unowned: false,
+            stream: farhelm_proto::StreamKind::Grid,
         })
         .await;
     }

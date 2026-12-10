@@ -1,7 +1,7 @@
 +++
 summary = "The helm-supervisor wire protocol (hello and skew, framing, multiplexing and flow control, request/reply and upcall vocabulary, TCP relay and file-read channels, session identity types, the rule that every wire type exists once, here) and the disposable-environment vocabulary (ProviderKind static policy, recipe shapes and validation grammar)."
-exports = ["crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
-implements = ["durability-and-upgrades","hosts-connection","agent-cli-core","security","environments-recipes","environments-credentials","environments-containers","tensorlake-hosts","checkouts","open-url-and-tunnels","session-identity","hosts-ui","environments-sandbox-sessions","terminal-core"]
+exports = ["crates/farhelm-proto/src/grid","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
+implements = ["durability-and-upgrades","hosts-connection","agent-cli-core","security","environments-recipes","environments-credentials","environments-containers","tensorlake-hosts","checkouts","open-url-and-tunnels","session-identity","hosts-ui","environments-sandbox-sessions","terminal-core","direct-agents"]
 mixed = ["crates/farhelm-proto/src","crates/farhelm-proto/src/ui_channel"]
 
 [[owns]]
@@ -69,9 +69,10 @@ reason = "63 rule summaries come to 9.8 KB, over the 2.5 KB summary cap for a mo
 
 What the helm, the supervisor and the other crates may rely on from the shared protocol crate: the hello and version
 skew, framing and flow control on the one connection per host, the session identity types, the environment-host
-heartbeat, browser forwarding, and the recipe vocabulary. The grid stream, the GUI's API types and the launch vocabulary
-are the exported children `src/grid`, `src/gui_api` and `src/launch`. Several rules here describe how the helm or the
-supervisor use the protocol; they live here because both ends must agree on them.
+heartbeat, browser forwarding, and the recipe vocabulary. The grid stream, the direct-agent stream, the GUI's API types
+and the launch vocabulary are the exported children `src/grid`, `src/direct_agent`, `src/gui_api` and `src/launch`.
+Several rules here describe how the helm or the supervisor use the protocol; they live here because both ends must agree
+on them.
 
 ## Summary
 
@@ -135,8 +136,9 @@ supervisor use the protocol; they live here because both ends must agree on them
   downloads when the helm's consumer takes a chunk from its queue.
 - R-YX8B6: Uploads are rechunked independent of HTTP body boundaries; downloads fill frames across short reads (partial
   only at EOF); relays forward short reads at once.
-- R-1RGP7: Grid messages target 32 KiB and may need a larger frame for one row; terminals use pause and resume, not
-  transfer credit.
+- R-1RGP7: Grid messages target 32 KiB and may need a larger frame for one row; terminals and direct-agent streams use
+  pause and resume, not transfer credit; a direct-agent stream never drops the agent's events to relieve backpressure
+  (refusals of a viewer's own input are bounded, detail).
 - R-NVBSA: Terminal output toward the helm deliberately outranks downloads and tunnel data, which can slow or stall
   under heavy output; upload/tunnel credit toward the host outranks output (accepted gap).
 - R-A265B: On either writer, 60 s without byte progress ends the whole connection and its channels; progress rearms it
@@ -144,8 +146,9 @@ supervisor use the protocol; they live here because both ends must agree on them
 
 **Session fields**
 
-- R-5T2HF: SessionInfo.last_activity_at is unix seconds of the last observed agent terminal change; absent decodes to 0,
-  meaning unknown, never 1970, and a receiver then falls back to `created_at` for the displayed age.
+- R-5T2HF: SessionInfo.last_activity_at is unix seconds of the last observed agent terminal change, or protocol event
+  for a directly integrated agent; absent decodes to 0, meaning unknown, never 1970, and a receiver then falls back to
+  `created_at` for the displayed age.
 - R-0QZ1T: `last_work_started_at` orders work bursts; absent is zero, zero falls back to `created_at * 1000`, never to
   `last_activity_at`.
 - R-3YVZD: `AgentSession::host` is optional, so a reply can say a session exists without a host name the helm can vouch
@@ -433,7 +436,12 @@ test:crates/farhelm/tests/e2e/tcp_relays.rs::short_http_request_receives_respons
 
 ### R-1RGP7: Grid messages and terminals' flow control
 
-Pause and resume is the grid stream's (`src/grid`).
+Pause and resume is the grid stream's (`src/grid`). A direct-agent stream (`src/direct_agent`) rides the same attachment
+machinery, so it pauses and resumes the same way and never drops the agent's events to relieve backpressure: a viewer
+that cannot keep up is detached instead, as one paused past the stall timeout is (R-HXE7S), and a new attach starts from
+a fresh snapshot. The supervisor's notices refusing a viewer's own input are not the agent's events: an attachment holds
+a few of them, and while its viewer sends faster than they go out, refusals past that are dropped, whatever their
+reason; the viewer already has warnings waiting.
 
 enforced_by: test:crates/farhelm-helm/src/client.rs::a_grid_stream_is_paused_and_bounded_by_its_reply, review
 
@@ -458,9 +466,10 @@ review
 ### R-5T2HF: Last activity
 
 `last_activity_at` sits beside `created_at` in `SessionInfo`: the last time the supervisor observed that session's agent
-terminal change. Absent means the sender predates the field; it decodes to 0, which means unknown and never an instant
-in 1970. A receiver reads unknown as "fall back to `created_at`": the protocol crate's effective activity is the
-creation time then, and the session list shows that as the age (R-7X9TB).
+terminal change, or, for a directly integrated agent, the last protocol event from it. Absent means the sender predates
+the field; it decodes to 0, which means unknown and never an instant in 1970. A receiver reads unknown as "fall back to
+`created_at`": the protocol crate's effective activity is the creation time then, and the session list shows that as the
+age (R-7X9TB).
 
 enforced_by: test:crates/farhelm-proto/src/lib.rs::the_effective_activity_falls_back_to_creation_time_only_when_unknown
 

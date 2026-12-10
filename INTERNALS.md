@@ -102,7 +102,7 @@ where the reason is known; dated decisions and retired designs are in `spec-lore
 **Concern triggers**
 
 - R-3BX7G: Ask of every change: does it change what an older or newer helm or supervisor sends or accepts (messages,
-  framing, the hello, the grid stream, stored launches)? If so, read the contracts in detail.
+  framing, the hello, the grid and direct-agent streams, stored launches)? If so, read the contracts in detail.
 - R-6D400: Ask of every change: does it change what a running terminal or agent host, its client tag, the client's hello
   negotiation, adoption and replay, or a stored terminal snapshot or agent checkpoint means to a newer or older build?
   If so, read `crates/terminal-host/SPEC.md` in full, and `crates/agent-host/CONTRACT.md` for an agent host or a change
@@ -452,8 +452,8 @@ enforced_by: review
 
 ### R-3BX7G: Concern trigger: supervisor wire
 
-Read the CONTRACT of `crates/farhelm-proto` and of its grid and launch submodules, the agent-relay and agent-credentials
-shared contracts under `crates/`, and part `durability-and-upgrades`.
+Read the CONTRACT of `crates/farhelm-proto` and of its grid, direct-agent and launch submodules, the agent-relay and
+agent-credentials shared contracts under `crates/`, and part `durability-and-upgrades`.
 
 Source: the module map's `[[trigger]]` entries, the concern-trigger layer of the spec-tree design the maintainer
 approved; no old spec unit. The automatic diff signals (paths, changed-line patterns) are in `CONTRACT/index.md`.

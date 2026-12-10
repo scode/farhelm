@@ -15,8 +15,8 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
 
 **What an agent launch carries**
 
-- R-GGZXH: Agent launches for the ten built-in agent types (list in detail) carry the agent type plus supported model,
-  effort and permission choices and an optional wrapper prefix.
+- R-GGZXH: Agent launches for the eleven built-in agent types (list in detail, one experimental) carry the agent type
+  plus supported model, effort and permission choices and an optional wrapper prefix.
 - R-65SFS: Model is optional for every harness and omitted models/efforts leave their flags out; OpenCode, Cursor and
   Grok offer no effort choice, and Grok accepts no model choice.
 - R-EGCND: A requested effort may be clamped or rejected by the provider's capabilities (known gap; stated for Goose, Pi
@@ -47,10 +47,11 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
   sandbox or asking); YOLO means no such check.
 - R-53A55: Guarded is the default permission for every agent type that supports it when none is chosen; this does not
   change when defaults apply or override a remembered choice.
-- R-ANTM3: Guarded compiles to a per-harness flag set (list in detail), and every supported resume keeps it.
+- R-ANTM3: Guarded compiles to a per-harness flag set or a protocol mode (list in detail), and every supported resume
+  keeps it.
 - R-BFYED: Cursor, Pi, OpenCode and Goose default to YOLO.
-- R-QTED7: Custom (for Claude, Antigravity, Codex, Grok, Muse, Cursor, OMP) takes user permission flags, split into
-  literal previewed words with no expansion; empty lists and incomplete quotes are refused.
+- R-QTED7: Custom (for Claude, Antigravity (TUI), Codex, Grok, Muse, Cursor, OMP) takes user permission flags, split
+  into literal previewed words with no expansion; empty lists and incomplete quotes are refused.
 - R-RRFDG: Farhelm neither checks Custom flags' effect nor infers a safety mode; every Custom session counts as YOLO,
   and the user keeps the flags limited to permissions.
 - R-P2C21: Custom words persist in templates and recent setups, are editable in Clone/Replace with/Restart with, reused
@@ -65,7 +66,7 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
 - R-58YZZ: Typing a model never changes a selected harness: the typed id is read as that harness spells it (for
   OpenCode, a bare Zen name means `opencode/<model>`).
 - R-98DHP: Picking another harness's model from the full list switches harness; with no harness chosen, a typed known
-  model fills in its owner; custom or shared IDs need an explicit harness.
+  model fills in its owner; custom or shared IDs need an explicit harness (a borrowed catalog is not shared, detail).
 - R-PZTP9: Typing a family's versionless name exactly (ASCII case-insensitive) in the model field highlights its latest
   model for the harness; Enter picks the full ID (owner rules in detail).
 - R-0WA5C: A family word or current model ID offered only by other agents gets a fixed refusal, naming the agent only
@@ -140,7 +141,7 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
   policy.
 - R-VP1QF: An inherited spawn uses the same destination trust policy as Clone.
 - R-WCNA4: Structured launches in a session's own sandbox or container trust the workspace automatically where Claude
-  Code, Codex, Muse, Pi or Antigravity support it.
+  Code, Codex, Muse, Pi or Antigravity (TUI) support it.
 - R-DAWVX: Local hosts, SSH hosts and persistent hosts created with Add host follow Settings for workspace trust.
 - R-6CA7Y: For launches with Custom permission flags, Farhelm best-effort detects trust overrides and then skips its own
   trust argument (known gap in detail).
@@ -155,8 +156,8 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
 **Workspace trust hints**
 
 - R-ND4KD: Farhelm offers Claude's trust hint for a structured Claude launch.
-- R-AB9VF: Codex, Muse and Antigravity show a nonmodal discovery hint while their recognized trust question is current,
-  their switch is off and their hint is not dismissed.
+- R-AB9VF: Codex, Muse and Antigravity (TUI) show a nonmodal discovery hint while their recognized trust question is
+  current, their switch is off and their hint is not dismissed.
 - R-HBHEW: All workspace trust hints apply only on hosts where trust follows Settings.
 - R-45MFK: While Claude's trust question is visible, the setting is off and the hint is not dismissed, an informational
   band appears above the terminal, below its tabs.
@@ -179,8 +180,9 @@ cards in agent-cli-approvals, and each harness's own models, efforts and permiss
 
 ### R-GGZXH: What an agent launch carries
 
-The ten built-in agent types are Codex, Claude, Antigravity, Muse, Cursor, Grok, Goose, Pi, OpenCode and OMP. Model,
-effort and permission are carried where that agent type supports them.
+The eleven built-in agent types are Codex, Claude, Antigravity (TUI), the experimental Antigravity (ACP) (part
+`direct-agents`), Muse, Cursor, Grok, Goose, Pi, OpenCode and OMP. Model, effort and permission are carried where that
+agent type supports them.
 
 enforced_by: test:crates/farhelm-proto/src/launch.rs::each_harness_offers_exactly_its_permissions, review
 
@@ -262,7 +264,8 @@ test:crates/farhelm-helm/src/launches.rs::request_defaults_compile_to_guarded_fl
 ### R-ANTM3: Guarded flags per harness
 
 Claude and Grok use `--permission-mode auto`, Codex `-a on-request -s workspace-write`, Muse
-`--permission-profile :auto-review`, Antigravity `--mode auto`, and OMP `--approval-mode write`.
+`--permission-profile :auto-review`, Antigravity (TUI) `--mode auto`, and OMP `--approval-mode write`. Antigravity
+(ACP)'s Guarded is a protocol mode the supervisor sets once the agent starts, with no flag (R-X38P6).
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::request_defaults_compile_to_guarded_flags,
 test:crates/farhelm-helm/src/launches.rs::guarded_modes_pin_fresh_and_resume_argv
@@ -276,9 +279,9 @@ test:crates/farhelm-helm/src/launches.rs::pi_accepts_only_its_yolo_label_without
 
 ### R-QTED7: Custom permission flags
 
-Custom is offered for Claude, Antigravity, Codex, Grok, Muse, Cursor and OMP: the user supplies permission flags instead
-of Farhelm's own. The launcher splits quotes and escapes into literal words and previews those words; it evaluates no
-expansions.
+Custom is offered for Claude, Antigravity (TUI), Codex, Grok, Muse, Cursor and OMP: the user supplies permission flags
+instead of Farhelm's own. The launcher splits quotes and escapes into literal words and previews those words; it
+evaluates no expansions.
 
 enforced_by: test:crates/farhelm-proto/src/launch.rs::custom_flags_preserve_literal_words_and_require_a_complete_choice,
 test:crates/farhelm-helm/src/launches.rs::custom_permission_words_replace_flags_on_every_supported_harness,
@@ -324,17 +327,22 @@ test:crates/gui/farhelm-gui/src/launcher/model_tests.rs::a_bare_opencode_name_in
 Choosing another harness's model from the full model list switches the harness on purpose. With no harness selected yet,
 a typed known model fills in its owning harness (a bare `gpt-6-luna` picks Codex).
 
+An experimental directly integrated variant that offers a primary harness's catalog does not make those models shared:
+Antigravity (ACP) offers Antigravity (TUI)'s Gemini models, Antigravity (TUI) stays their owner, and a bare
+`gemini-4-neon` picks Antigravity (TUI).
+
 enforced_by: test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::model_choices_follow_their_owning_agent,
-test:crates/farhelm-helm/src/launches.rs::a_retired_catalog_model_requires_an_explicit_agent, review
+test:crates/farhelm-helm/src/launches.rs::a_retired_catalog_model_requires_an_explicit_agent,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::antigravity_acp_offers_antigravitys_models_as_its_own, review
 
 ### R-PZTP9: Family words in the model field
 
 Every model family has a versionless name such as `sol` or `glm-flash`. Typing that name exactly in the launcher's model
 field, ignoring ASCII case, highlights the family's latest model for the chosen harness, and Enter stores its full model
 ID, not the family word. Without a chosen harness, a family with one owner supplies that harness; a family with several
-owners asks the user to choose one. Prefixes and full IDs keep their usual model-text behavior. Model words in the
-template editor and the command line are literal IDs, with no family shorthand. Launcher search treats an exact family
-word differently (the launcher-composer part).
+owners asks the user to choose one. A variant borrowing another harness's catalog is not an owner (R-98DHP). Prefixes
+and full IDs keep their usual model-text behavior. Model words in the template editor and the command line are literal
+IDs, with no family shorthand. Launcher search treats an exact family word differently (the launcher-composer part).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::a_family_word_highlights_and_applies_only_the_current_model,
@@ -344,10 +352,13 @@ test:crates/farhelm-helm/src/launches.rs::catalog_families_match_the_launchers_r
 
 For a family word or current model ID offered only by other agents, the launcher says “Claude has no sol model; choose
 an agent that offers it.” If only one agent offers it, the message names that agent, as in “Codex has no fable model;
-choose Claude to use it.”
+choose Claude to use it.” A variant borrowing a catalog does not count as another agent offering it, so the message for
+a Gemini model still names Antigravity alone.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/launcher/model_tests.rs::wrong_agent_refusal_names_a_sole_owner_without_listing_multiple_owners
+test:crates/gui/farhelm-gui/src/launcher/model_tests.rs::wrong_agent_refusal_names_a_sole_owner_without_listing_multiple_owners,
+test:crates/gui/farhelm-gui/src/launcher/model_tests.rs::a_borrowed_catalog_is_offered_as_the_borrowers_own,
+test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::antigravity_acp_offers_antigravitys_models_as_its_own
 
 ### R-XB084: Older IDs as custom models
 

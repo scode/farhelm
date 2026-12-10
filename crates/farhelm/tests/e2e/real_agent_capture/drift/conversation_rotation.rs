@@ -336,7 +336,7 @@ fn rotation_spec(harness: LaunchHarness) -> Option<RotationSpec> {
         // Cursor and OpenCode report no conversation, so a rotation has nothing to change.
         Cursor | OpenCode => return None,
         // Shells and custom agents have no vendor command; a custom agent's own reporter owns its timing.
-        Bash | Zsh | Custom => return None,
+        Bash | Zsh | Custom | AntigravityAcp => return None,
     })
 }
 

@@ -13,7 +13,9 @@ use super::{
 };
 use crate::harness::*;
 use farhelm_proto::session_launch::CONVERSATION_PLACEHOLDER;
-use farhelm_proto::{LaunchEffort, LaunchHarness, LaunchSelection, RestartOffer, SessionStatus};
+use farhelm_proto::{
+    LaunchEffort, LaunchHarness, LaunchSelection, RestartOffer, SessionStatus, StreamKind,
+};
 use farhelm_supervisor::agent_kind::AgentHooks;
 use farhelm_supervisor::hook_report::{HookLogLine, ReportAdmission, parse_log_line};
 use farhelm_supervisor::hosts::{HostTerminal, Liveness};
@@ -241,7 +243,7 @@ fn profile(kind: LaunchHarness) -> Option<Harness> {
             false,
             None,
         ),
-        Bash | Zsh | Custom => return None,
+        Bash | Zsh | Custom | AntigravityAcp => return None,
     };
     Some(Harness {
         binary,
@@ -252,6 +254,20 @@ fn profile(kind: LaunchHarness) -> Option<Harness> {
         trust_at_launch,
         update_override,
     })
+}
+
+/// Whether the drift suite can check this built-in agent at all: it drives a vendor CLI in a terminal and reads the
+/// screen, so only agents that stream as a grid qualify.
+///
+/// A directly integrated agent (Antigravity (ACP)) speaks a protocol over pipes instead, and until the supervisor can
+/// run one this suite has no way to start it. The coverage tests filter their expected agents through this so that
+/// adding a direct agent does not demand a terminal case it could never pass. The match is on the stream kind, never on
+/// a named harness (`AGENTS.md`, "Code rules"), so the next direct agent is exempted the same way.
+fn drifts_in_a_terminal(harness: LaunchHarness) -> bool {
+    match harness.agent_kind().stream_kind() {
+        StreamKind::Grid => true,
+        StreamKind::DirectAgent => false,
+    }
 }
 
 /// The profile's ordinary launch: its model, effort and workspace-trust choice, with the agent's default permissions.
@@ -1099,7 +1115,7 @@ fn hook_protocol_reply(harness: LaunchHarness) -> Option<&'static str> {
         // Antigravity's hook answers on stdout with `{}`.
         Antigravity => Some("{}"),
         Claude | Codex | Goose | Grok | Muse | Pi | Omp | Cursor | OpenCode | Bash | Zsh
-        | Custom => None,
+        | Custom | AntigravityAcp => None,
     }
 }
 
@@ -1477,7 +1493,7 @@ fn drift_launch_env(harness: LaunchHarness) -> Vec<String> {
             vec![shell_words::quote(&entry).into_owned()]
         }
         Claude | Codex | Antigravity | Goose | Grok | Muse | Pi | Omp | Cursor | Bash | Zsh
-        | Custom => Vec::new(),
+        | Custom | AntigravityAcp => Vec::new(),
     }
 }
 

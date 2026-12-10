@@ -125,7 +125,7 @@ agent-cli-launch, and what an agent inside a sandbox or container may do in agen
 **Discovery**
 
 - R-WF3TF: `farhelm agent agents` lists the built-in types, then the registered custom agents in ID order, each with its
-  ID, kind, name and launch capabilities (list in detail).
+  ID, kind, name and launch capabilities (list in detail; a built-in and a custom entry can share an ID, R-8TTK1).
 - R-NRZ7M: The listed conversation capability is about starting with `--conversation`; a running session reports its own
   Restart readiness.
 - R-V2D8N: The agents listing omits configured custom commands.

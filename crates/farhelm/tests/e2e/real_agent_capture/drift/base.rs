@@ -152,7 +152,7 @@ fn probes_command_tree(kind: LaunchHarness) -> bool {
     match kind {
         Codex => true,
         Claude | Antigravity | Goose | Grok | Muse | Pi | Omp | Cursor | OpenCode | Bash | Zsh
-        | Custom => false,
+        | Custom | AntigravityAcp => false,
     }
 }
 
@@ -699,11 +699,19 @@ drift_cases! {
     drift_opencode => OpenCode,
 }
 
-/// The base category is the default, so every built-in agent must have a case there.
+/// The base category is the default, so every built-in agent this suite can drive in a terminal must have a case there.
+/// The shells and the directly integrated agents ([`drifts_in_a_terminal`]) are the exemptions, and neither may have a
+/// case: the suite has no way to start a direct agent.
 #[farhelm_testtrace::test]
 fn base_covers_all_builtin_agent_harnesses() {
     let mut kinds = HARNESSES.to_vec();
     kinds.extend([LaunchHarness::Bash, LaunchHarness::Zsh]);
+    for &harness in LaunchHarness::BUILT_INS {
+        if !drifts_in_a_terminal(harness) {
+            assert!(!HARNESSES.contains(&harness), "{harness:?}");
+            kinds.push(harness);
+        }
+    }
     assert!(LaunchHarness::is_ordering_of_built_ins(&kinds));
 }
 

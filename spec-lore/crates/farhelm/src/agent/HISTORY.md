@@ -27,3 +27,14 @@ Read before changing or removing a cited rule; nothing here is a current rule.
 - undated (R-T5BK9): before free-text values refused a separate hyphen-leading word, `host add dev --alias --tailscale`
   asked for a host aliased `--tailscale`, and `--effort --yolo` launched a custom agent with `--yolo` as its effort;
   source: I0711.12.
+
+## Reserved agent words
+
+- 2026-12-09 (R-RH61W, R-7K330): the detail's "a built-in name is never a custom agent ID" became "never becomes a new
+  custom agent ID" when `antigravity-acp` turned into a built-in word, because a registration saved under that ID before
+  keeps its sessions and templates while `--agent antigravity-acp` selects the built-in type; source: PR 2 of the
+  `directly-integrated-harnesses-acp` plan, settled in its review.
+- 2026-12-10 (R-ZZXEG, R-RH61W): R-ZZXEG's detail records the surfaced decision that an agent taught to pass a custom
+  agent's ID to `--agent` reaches the built-in type once a later release makes that ID a built-in word, and R-RH61W
+  cites R-8TTK1, which now states that exception; both summaries point to it; source: answered on the maintainer's
+  behalf 2026-12-10 by the plans landing monitor, on a block of the `directly-integrated-harnesses-acp` plan.

@@ -651,13 +651,15 @@ pub fn search(inputs: &Inputs<'_>) -> Results {
                 .catalog
                 .unwrap_or_default()
                 .iter()
-                .filter(|model| harness.is_none_or(|chosen| chosen == model.harness))
+                .filter(|model| harness.is_none_or(|chosen| model.offered_by(chosen)))
                 .filter(|model| {
                     matches(&model.id.to_ascii_lowercase()) || model.matches_family_word(value)
                 })
+                // A row is for the agent type taking it selects: the chosen one, which may borrow the row's owner's
+                // catalog (`LaunchHarness::model_catalog`), or else the owner.
                 .map(|model| Row::Model {
                     id: model.id.clone(),
-                    harness: model.harness,
+                    harness: harness.unwrap_or(model.harness),
                     latest: model.latest,
                 }),
         );
@@ -675,7 +677,9 @@ pub fn search(inputs: &Inputs<'_>) -> Results {
                     continue;
                 }
                 let suggested = catalog.iter().any(|model| {
-                    model.latest && model.harness == owner && model.id == owner.catalog_model_id(id)
+                    model.latest
+                        && model.offered_by(owner)
+                        && model.id == owner.catalog_model_id(id)
                 });
                 let row = Row::HistoryModel {
                     id: id.clone(),
@@ -791,7 +795,7 @@ pub fn search(inputs: &Inputs<'_>) -> Results {
     // added in, the rows still come out in group order, and the stable sort keeps each group's rows as built.
     rows.sort_by_key(|row| row.group() as u8);
     let family = inputs.catalog.unwrap_or_default().iter().find(|model| {
-        harness.is_none_or(|chosen| chosen == model.harness) && model.matches_family_word(value)
+        harness.is_none_or(|chosen| model.offered_by(chosen)) && model.matches_family_word(value)
     });
     let default = default_index(scope, &lower, &rows, family, preferred_harness);
     let message = if rows.is_empty() && reason.is_none() {
@@ -859,7 +863,7 @@ fn default_index(
                 row.group() == *group
                     && (row.exact_word().is_some_and(|word| word == lower)
                         || matches!(row, Row::Model { id, harness, latest: true } if
-                            family.is_some_and(|model| model.harness == *harness && model.id == *id)))
+                            family.is_some_and(|model| model.offered_by(*harness) && model.id == *id)))
             })
         })
         .unwrap_or(0)

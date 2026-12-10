@@ -54,9 +54,9 @@ the helm store (`crates/farhelm-helm/src/store.rs`, `crates/farhelm-helm/src/sto
 - R-K0V5Y: Pi trust true adds `--approve` and false adds `--no-approve`, independent of Pi's YOLO tool mode.
 - R-Q3STY: The trust-false compile branches remain only for old stored launches (plain Restart and Replace included);
   new composition uses true or omits the field.
-- R-BK5AV: Antigravity trust true adds `--settings` with a canonical-directory JSON slot the supervisor fills, for plain
-  folders and managed checkouts alike.
-- R-72T7N: For Antigravity the compiler puts the trust option and the conversation selector before a bare `--`.
+- R-BK5AV: Antigravity (TUI) trust true adds `--settings` with a canonical-directory JSON slot the supervisor fills, for
+  plain folders and managed checkouts alike.
+- R-72T7N: For Antigravity (TUI) the compiler puts the trust option and the conversation selector before a bare `--`.
 - R-B6R2W: Editing a stored launch's trust choice keeps its literal Custom tail and the selector placement already saved
   for that session.
 
@@ -72,8 +72,12 @@ the helm store (`crates/farhelm-helm/src/store.rs`, `crates/farhelm-helm/src/sto
   empty and they get no resume command or agent option.
 - R-EQPCN: Grok's dedicated agent kind keeps its ownership policy across helm and supervisor storage; status comes from
   the generic classifier and conversation capture from its reporter.
-- R-YPZ4N: Antigravity launches `agy` with optional `--model`/`--effort`, new requests default to `--mode auto`, YOLO is
-  `--dangerously-skip-permissions`, Custom uses the submitted words, and named starts and Restart use `--conversation`.
+- R-YPZ4N: Antigravity (TUI) launches `agy` with optional `--model`/`--effort`, new requests default to `--mode auto`,
+  YOLO is `--dangerously-skip-permissions`, Custom uses the submitted words, and named starts and Restart use
+  `--conversation`.
+- R-TW6AZ: Antigravity (ACP) compiles to `agy acp` after any wrapper prefix, plus `--dangerously-skip-permissions` for
+  YOLO; model, effort and Guarded mode stay in the stored selection, an initial prompt or named conversation travels
+  with the create and is never stored in the launch, and the supervisor applies all of them over the protocol.
 - R-Y5W0R: An explicit OMP model compiles to `omp --provider openrouter --model <id>` with the ID as one verbatim argv
   element; an omitted model passes no model or provider flag (accepted gap in detail).
 - R-RW6WD: An omitted OMP permission means Guarded for new launches; older stored OMP launches without one keep their
@@ -85,7 +89,7 @@ the helm store (`crates/farhelm-helm/src/store.rs`, `crates/farhelm-helm/src/sto
 **Named starts**
 
 - R-5JQT6: The helm validates a named selector with the supervisor's ID and token checks and fills the ordinary resume
-  templates through `fill_slots`, without parsing captured locator provenance.
+  templates through `fill_slots`, without parsing captured locator provenance; a direct launch keeps its start argv.
 - R-DV4XK: Muse named starts use its ordinary `resume <uuid>` template; a Muse fallback suffix remains only for older
   stored launches with no resume command.
 - R-96WEK: Cursor and OpenCode get one-time named-start suffixes in the helm only (`--resume`, `--session`); their
@@ -100,7 +104,7 @@ the helm store (`crates/farhelm-helm/src/store.rs`, `crates/farhelm-helm/src/sto
 - R-KPES3: When a family gets a new model, move the latest marker to it on that harness and keep the previous row and
   its efforts; removing an obsolete ID is an explicit catalog edit.
 - R-T25SQ: Model-only templates and CLI flag edits fold against the whole catalog: a foreign latest model reserves its
-  spelling, a foreign older one stays usable as a custom spelling.
+  spelling, a foreign older one stays usable as a custom spelling; a borrowed catalog is folded as the lender's.
 
 **Custom agent catalog**
 
@@ -297,14 +301,14 @@ enforced_by: test:crates/farhelm-helm/src/launches.rs::workspace_trust_compiles_
 enforced_by: test:crates/farhelm-helm/src/launches.rs::stored_trust_replacement_preserves_historical_nontrust_words,
 test:crates/farhelm-helm/src/sessions_tests.rs::plain_replace_retains_stored_workspace_trust_and_historical_words
 
-### R-BK5AV: Antigravity trust
+### R-BK5AV: Antigravity (TUI) trust
 
 Where trust follows the Settings switch, it applies to structured launches in plain folders as well as in managed
 checkouts. The supervisor resolves the directory when it fills the slot.
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::workspace_trust_compiles_only_for_supported_harnesses, review
 
-### R-72T7N: Antigravity options stay before `--`
+### R-72T7N: Antigravity (TUI) options stay before `--`
 
 enforced_by:
 test:crates/farhelm-supervisor/src/agent_kind/mod.rs::helm_shaped_launches_get_the_restart_the_helm_composed_for,
@@ -354,13 +358,24 @@ conversation capture.
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::grok_compiles_native_launch_and_resume_template, review
 
-### R-YPZ4N: Antigravity
+### R-YPZ4N: Antigravity (TUI)
 
 Beyond R-BEGHB (Antigravity's flags): both named starts and Restart use `--conversation {conversation}` with a literal
 ID.
 
 enforced_by:
 test:crates/farhelm-helm/src/launches.rs::antigravity_catalog_and_compiler_preserve_model_effort_and_conversation
+
+### R-TW6AZ: Antigravity (ACP)
+
+Beyond R-GXK7M and R-X38P6 (the product's `agy acp` and its permissions): a direct-stream agent type's start command
+holds only the wrapper prefix, the program, its protocol subcommand and the YOLO flag. The model, effort and Guarded
+choice stay in the stored selection, validated against the lender's catalog rows. An initial prompt or a named
+conversation travels with the create and is never stored in the launch (R-EA1D2, R-0BF8P). The supervisor applies all of
+them over the protocol; no `{farhelm_args}` and no resume command are composed, and the launch still counts as resumable
+(`SessionLaunch::resumable_without_cli_template`).
+
+enforced_by: test:crates/farhelm-helm/src/launches.rs::antigravity_acp_compiles_to_agy_acp_with_choices_as_launch_data
 
 ### R-Y5W0R: OMP models
 
@@ -400,7 +415,9 @@ test:crates/farhelm-helm/src/launches.rs::older_muse_launches_keep_named_start_w
 ### R-5JQT6: Validating and filling a named selector
 
 The named `conversation` is checked with the supervisor's existing ID and token checks, and the helm fills the existing
-ordinary resume templates through `fill_slots` (in `crates/farhelm-proto/src/session_launch.rs`).
+ordinary resume templates through `fill_slots` (in `crates/farhelm-proto/src/session_launch.rs`). A directly integrated
+launch has no template to fill: its named start keeps the start argv, and the supervisor opens the conversation over the
+protocol.
 
 enforced_by: test:crates/farhelm-proto/src/session_launch.rs::a_named_selector_fills_whole_conversation_slots_only,
 test:crates/farhelm-helm/src/launches.rs::named_start_refuses_flag_and_placeholder_inputs,
@@ -439,10 +456,13 @@ test:crates/farhelm-helm/src/launches.rs::an_older_astra_keeps_its_efforts_and_c
 
 An explicit harness uses its own row when it has one. A foreign latest model (another harness's latest) reserves its
 spelling, while a foreign older entry allows the same explicit custom spelling the harness accepted before that model
-was recognized. The GUI and the helm compiler apply the same rule to typed models and launches.
+was recognized. The GUI and the helm compiler apply the same rule to typed models and launches. An agent type that
+borrows another's rows (Antigravity (ACP) reads Antigravity (TUI)'s) is folded as the lender: those rows are its own
+models, not foreign ones, and they never reserve a spelling against the lender.
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::an_older_astra_keeps_its_efforts_and_custom_cursor_spelling,
-test:crates/farhelm-helm/src/launches.rs::shared_models_keep_owner_and_goose_modes_do_not_cross_harnesses, review
+test:crates/farhelm-helm/src/launches.rs::shared_models_keep_owner_and_goose_modes_do_not_cross_harnesses,
+test:crates/farhelm-proto/src/launcher.rs::a_direct_variant_shares_its_drivers_models_without_owning_them, review
 
 ### R-BRQ2H: Registrations are never reused
 

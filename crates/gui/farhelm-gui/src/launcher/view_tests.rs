@@ -2915,6 +2915,60 @@ fn a_family_word_highlights_and_applies_only_the_current_model(cx: &mut TestAppC
     assert_eq!(draft(cx).agent.model.as_deref(), Some("gpt-6.2-sol"));
 }
 
+/// Antigravity (ACP) offers Antigravity's Gemini models as its own (R-98DHP, R-0WA5C, R-CE2QH). Specified: with it
+/// chosen, the model list shows the Gemini rows and no other agent's; the family word `neon` highlights the current
+/// Gemini model, and Enter applies it without switching the agent type; the picked model survives switching to
+/// Antigravity and back (R-TZYXB). Why this matters: the catalog's rows name only their one owner, Antigravity (TUI),
+/// so a list that compared rows against the chosen type itself would offer Antigravity (ACP) no models, refuse `neon`
+/// as another agent's model, or switch the agent type on a pick.
+#[gpui::test]
+fn antigravity_acp_offers_antigravitys_models_as_its_own(cx: &mut TestAppContext) {
+    let (mut helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None));
+    answer_catalog(
+        &mut helm,
+        cx,
+        Some(serde_json::json!([
+            {"id":"gemini-4-neon", "family":"neon", "harness":"antigravity", "efforts":["low", "high"]},
+            {"id":"gemini-4-carbon", "family":"carbon", "harness":"antigravity", "efforts":["low", "high"]},
+            {"id":"gpt-5", "harness":"codex", "efforts":["high"]}
+        ])),
+    );
+    test_support::click(cx, "launcher-harness-Antigravity (ACP)");
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::AntigravityAcp));
+    click_in_body(cx, "launcher-model");
+    assert!(
+        has_node(cx, "launcher-model-list"),
+        "the premise: the list is open"
+    );
+    let neon = "launcher-model-option-Antigravity (ACP)-gemini-4-neon";
+    assert!(has_node(cx, neon), "the Gemini rows are listed");
+    assert!(has_node(
+        cx,
+        "launcher-model-option-Antigravity (ACP)-gemini-4-carbon"
+    ));
+    assert!(
+        !has_node(cx, "launcher-model-option-Codex-gpt-5"),
+        "another agent's models wait for show-all"
+    );
+    keys(cx, "n e o n");
+    assert_eq!(selected_state(cx, neon), Some(true), "neon is highlighted");
+    keys(cx, "enter");
+    assert_eq!(name_of(cx, "launcher-model-error"), None);
+    assert_eq!(
+        draft(cx).agent.harness,
+        Some(LaunchHarness::AntigravityAcp),
+        "the pick kept the agent type"
+    );
+    assert_eq!(draft(cx).agent.model.as_deref(), Some("gemini-4-neon"));
+
+    test_support::click(cx, "launcher-harness-Antigravity");
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::Antigravity));
+    assert_eq!(draft(cx).agent.model.as_deref(), Some("gemini-4-neon"));
+    test_support::click(cx, "launcher-harness-Antigravity (ACP)");
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::AntigravityAcp));
+    assert_eq!(draft(cx).agent.model.as_deref(), Some("gemini-4-neon"));
+}
+
 /// Typing either spelling leaves the chosen agent alone. A named owner gives the user a specific next choice,
 /// while a model offered by several agents keeps the refusal short. Under Pi the same Grok word picks 4.6.
 #[gpui::test]
@@ -3740,6 +3794,37 @@ fn declaring_the_commands_agent_type_offers_resume(cx: &mut TestAppContext) {
     test_support::click(cx, "launcher-command-agent-option-none");
     assert_eq!(draft(cx).command.agent, None);
     assert!(!drawn(cx, "launcher-resume"), "and goes with None");
+}
+
+/// The Command tab's agent type lists exactly the built-in types a command may declare: every other agent, and
+/// neither the shells nor a directly integrated agent such as Antigravity (ACP) (R-NTGC2). Why this matters:
+/// create refuses an undeclarable type, so offering one in the list would only lead to a refusal after Launch.
+#[gpui::test]
+fn the_commands_agent_type_offers_only_declarable_types(cx: &mut TestAppContext) {
+    let (_helm, cx) = launcher_on(cx, LaunchDraft::new(Some(1), "~".into(), None));
+    test_support::click(cx, "launcher-tabs-Command");
+    test_support::click(cx, "launcher-command-agent");
+    assert!(
+        has_node(cx, "launcher-command-agent-option-none"),
+        "the premise: the list is open"
+    );
+    assert!(
+        LaunchHarness::BUILT_INS
+            .iter()
+            .any(|harness| !harness.is_shell() && !harness.declarable_by_command()),
+        "the premise: some agent type is not declarable"
+    );
+    for &harness in LaunchHarness::BUILT_INS {
+        let option = format!(
+            "launcher-command-agent-option-{}",
+            super::draft::harness_label(harness)
+        );
+        assert_eq!(
+            has_node(cx, &option),
+            harness.declarable_by_command(),
+            "{harness:?}"
+        );
+    }
 }
 
 /// Enter on the closed agent type select or on the Resume checkbox presses Launch with the values shown, changing

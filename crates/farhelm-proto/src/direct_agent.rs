@@ -1,0 +1,804 @@
+//! The direct-agent stream: how a directly integrated agent's session reaches its viewer, and what the viewer sends
+//! back. Experimental.
+//!
+//! A directly integrated agent (today only Antigravity (ACP), [`crate::AgentKind::AntigravityAcp`]) has no terminal
+//! as its main surface. The supervisor speaks the agent's own protocol and turns what the agent reports into
+//! [`DirectAgentOutput`] events; the desktop app renders them as a terminal-styled transcript with a local prompt
+//! editor, and sends [`DirectAgentInput`] messages for what the user does. An attachment's data channel carries one
+//! stream or the other, never both: [`crate::AgentKind::stream_kind`] says which, and `Attach`/`Attached` name it.
+//!
+//! ## Layers
+//!
+//! These types are the general direct-integration layer, the only one on the wire. They name no protocol and no
+//! vendor: an ACP `session/update`, a Codex `app-server` notification or a Claude `stream-json` line would all map onto
+//! the same events, and that mapping is the supervisor's (its protocol driver and harness adapter). The vocabulary
+//! is deliberately the intersection those protocols share: text and thought deltas, tool calls with a coarse
+//! [`ToolKind`] and a diff or text body, a plan, permission requests with option IDs, turns with a stop reason, and
+//! the session's advertised modes, configuration choices and commands.
+//!
+//! ## Framing and bounds
+//!
+//! Each message is one JSON object in one data frame, tagged by `"t"` like `GridInput`, in both directions. The
+//! stream belongs to the helm–supervisor–desktop protocol, not to any permanent host surface: it changes with an
+//! ordinary `PROTOCOL_VERSION` bump, and a peer of another version is refused at the hello, so nothing here decodes
+//! another version's messages.
+//!
+//! Decoding is hardened the way the grid's is (R-29ZYE): the byte length is checked before parsing, the message must
+//! be a JSON object, an unknown `"t"` is an error, and every string and list has a bound checked before the value is
+//! used. An output message is at most [`DIRECT_AGENT_MAX_OUTPUT_MESSAGE`] (the helm's outbound frame bound) and an
+//! input message at most [`DIRECT_AGENT_MAX_INPUT_MESSAGE`] (the 64 KiB client frame ceiling, R-4DZA6). A
+//! [`DirectAgentInput::SendPrompt`] is held to [`DIRECT_AGENT_MAX_PROMPT_MESSAGE`], strictly below that ceiling, so
+//! the composer can refuse an over-long prompt itself rather than have the helm end the attachment for it.
+//!
+//! The helm relays both directions whole and unread, except that it reads an input message's `"t"` alone, to tell
+//! whether the user's hand produced it (R-QFDQ8).
+//!
+//! ## Text is untrusted
+//!
+//! Every string an output message carries came from the agent or the host. Nothing here escapes it: the desktop app
+//! renders all of it, structured controls and transcript prose alike, through its host-text escaping (R-07RYQ).
+//! Identifiers (tool call, request, option, mode, configuration and command IDs) are opaque, refused when they hold
+//! control characters, and only ever echoed back.
+
+use serde::{Deserialize, Serialize};
+
+/// The largest output message: the helm's outbound frame bound (R-4DZA6), shared with the grid.
+pub const DIRECT_AGENT_MAX_OUTPUT_MESSAGE: usize = crate::grid::GRID_MAX_MESSAGE;
+
+/// The largest input message: the client frame ceiling the helm enforces on every terminal socket (R-4DZA6).
+pub const DIRECT_AGENT_MAX_INPUT_MESSAGE: usize = crate::grid::GRID_MAX_INPUT_MESSAGE;
+
+/// The largest encoded [`DirectAgentInput::SendPrompt`] message, strictly below [`DIRECT_AGENT_MAX_INPUT_MESSAGE`].
+///
+/// Measured on the encoded message, not on the text, because JSON escaping can multiply a prompt's length (a control
+/// character becomes six bytes): a cap on the text alone could not promise the frame fits. The 4 KiB of headroom
+/// keeps a prompt the composer accepted from ever meeting the helm's attachment-ending bound.
+pub const DIRECT_AGENT_MAX_PROMPT_MESSAGE: usize = DIRECT_AGENT_MAX_INPUT_MESSAGE - 4 * 1024;
+
+/// The most attachments one prompt carries.
+pub const DIRECT_AGENT_MAX_ATTACHMENTS: usize = 32;
+
+/// The longest attachment path: the common `PATH_MAX`.
+pub const DIRECT_AGENT_MAX_PATH_BYTES: usize = 4096;
+
+/// The longest opaque identifier (tool call, permission request, option, mode, configuration and command IDs).
+pub const DIRECT_AGENT_MAX_ID_BYTES: usize = 256;
+
+/// The longest short label: a tool call's title, an option's or mode's name, a command's description.
+pub const DIRECT_AGENT_MAX_LABEL_BYTES: usize = 4 * 1024;
+
+/// The most entries in any one list an output message carries other than a snapshot's transcript (plan entries,
+/// options, modes, configuration options and their choices, commands, tool locations and bodies).
+pub const DIRECT_AGENT_MAX_LIST: usize = 512;
+
+/// The most transcript events one [`DirectAgentSnapshot`] carries.
+pub const DIRECT_AGENT_MAX_SNAPSHOT_EVENTS: usize = 4096;
+
+/// Why a direct-agent message was refused. Callers never branch on the text.
+#[derive(Debug, thiserror::Error)]
+pub enum DirectAgentError {
+    /// The message is larger than its direction, or its kind, allows.
+    #[error("direct-agent message is {len} bytes, over the {max}-byte limit")]
+    TooLarge { len: usize, max: usize },
+    /// Not JSON, an unknown `t`, or a missing or mistyped field.
+    #[error("direct-agent message is malformed: {0}")]
+    Json(#[from] serde_json::Error),
+    /// A field breaks a bound.
+    #[error("direct-agent message breaks a bound: {0}")]
+    Bound(String),
+}
+
+/// Shorthand for a [`DirectAgentError::Bound`] with a formatted message.
+macro_rules! bound {
+    ($($arg:tt)*) => {
+        DirectAgentError::Bound(format!($($arg)*))
+    };
+}
+
+// ---- Supervisor to viewer ------------------------------------------------------------------------------------------
+
+/// One supervisor-to-viewer message on a direct-agent stream.
+///
+/// An attach's catch-up is one [`DirectAgentOutput::Snapshot`], then the ordinary `ReplayComplete` marker, then live
+/// events: nothing is replayed after the snapshot, so whatever happened before the attach is in it. Every event other
+/// than the snapshot can also appear inside a snapshot's transcript, so a viewer renders replayed and live events with
+/// the same code.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum DirectAgentOutput {
+    /// The session's current state and the most recent transcript that fits, sent first on every attach.
+    Snapshot(DirectAgentSnapshot),
+    /// A prompt the supervisor sent the agent, as it sent it: the user's own, or a launch's initial prompt. It comes
+    /// when the prompt goes to the agent, followed by that turn's `TurnStarted`; a prompt the supervisor holds until
+    /// the agent is free is in the snapshot's `queued_prompts` until then, with no event of its own. A viewer clears
+    /// its matching `sending…` slot when it sees this, live or replayed.
+    UserPrompt {
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<String>,
+    },
+    /// More of the agent's visible reply.
+    AssistantTextDelta { text: String },
+    /// More of the agent's reasoning, which the viewer shows collapsed.
+    ThoughtDelta { text: String },
+    /// The agent started a tool call.
+    ToolCallStarted {
+        id: String,
+        kind: ToolKind,
+        title: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        locations: Vec<ToolLocation>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        body: Vec<ToolBody>,
+    },
+    /// The agent changed a running tool call. An absent field is unchanged; a present list replaces the old one.
+    ToolCallUpdated {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        locations: Option<Vec<ToolLocation>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        body: Option<Vec<ToolBody>>,
+    },
+    /// A tool call ended. A present body replaces the old one.
+    ToolCallFinished {
+        id: String,
+        outcome: ToolOutcome,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        body: Option<Vec<ToolBody>>,
+    },
+    /// The agent's plan, whole: each update replaces the previous plan.
+    PlanUpdated { entries: Vec<PlanEntry> },
+    /// The agent asks the user to choose before it goes on (the session's status while it waits: R-CGZ9J). The
+    /// viewer answers with [`DirectAgentInput::RespondPermission`] naming one of `options`.
+    PermissionRequested(PermissionRequest),
+    /// A permission request was answered or withdrawn, from this viewer, another, or the agent itself.
+    PermissionResolved {
+        request_id: String,
+        outcome: PermissionOutcome,
+    },
+    /// The agent began working on a prompt.
+    TurnStarted {
+        /// Supervisor-minted, increasing within one agent run.
+        turn: u64,
+        /// Unix milliseconds, for the viewer's elapsed-time display.
+        started_at_ms: u64,
+    },
+    /// The agent finished a turn and waits for the next prompt.
+    TurnFinished {
+        turn: u64,
+        stop_reason: StopReason,
+        finished_at_ms: u64,
+    },
+    /// The session's advertised modes, configuration options and commands changed; the new value replaces the old.
+    SessionMetaUpdated(SessionMeta),
+    /// A line from Farhelm or the agent that is not part of the conversation.
+    Notice { kind: NoticeKind, text: String },
+    /// Earlier events were lost because the agent produced more than the supervisor keeps; the transcript before
+    /// this point is incomplete. A permission request lost in the gap is resolved explicitly, never left hanging.
+    OutputGap {
+        /// How many events were lost, when the supervisor knows.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        omitted: Option<u64>,
+    },
+    /// The agent process ended. The transcript stays viewable.
+    Exited {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<i32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        signal: Option<i32>,
+    },
+}
+
+/// The state a fresh attach starts from: what the session looks like now, and the transcript that led here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DirectAgentSnapshot {
+    /// The session's advertised modes, configuration options and commands.
+    pub meta: SessionMeta,
+    /// The agent's current plan, empty when it has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plan: Vec<PlanEntry>,
+    /// The turn in progress, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<ActiveTurn>,
+    /// Every permission request still waiting for an answer, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending_permissions: Vec<PermissionRequest>,
+    /// Prompts the supervisor accepted and holds until the agent is free (a turn is running, or the session is not
+    /// ready yet), oldest first. Each goes to the agent, and its `UserPrompt` comes, when the agent can take it. A
+    /// viewer whose prompt's fate a reconnect cut off finds it here rather than calling it unsent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub queued_prompts: Vec<QueuedPrompt>,
+    /// The most recent transcript events that fit, oldest first. Never holds a snapshot.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub transcript: Vec<DirectAgentOutput>,
+    /// Events before `transcript` exist but are not here: the supervisor's transcript bound or this message's size
+    /// bound dropped them. The viewer says so above the first event.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub earlier_omitted: bool,
+}
+
+/// A prompt the supervisor holds for the agent, as a snapshot lists it: the text and attachments it was sent with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QueuedPrompt {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<String>,
+}
+
+/// A turn in progress, as a snapshot reports it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActiveTurn {
+    pub turn: u64,
+    pub started_at_ms: u64,
+}
+
+/// What a tool call does, coarsely, for the viewer's icon and default folding (which the desktop app's direct-agent
+/// module specifies). Protocol-neutral: a driver maps its protocol's kinds onto these and anything else onto
+/// [`ToolKind::Other`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolKind {
+    Read,
+    Edit,
+    Delete,
+    Move,
+    Search,
+    Execute,
+    Think,
+    Fetch,
+    Other,
+}
+
+/// A file a tool call touches, for the viewer's clickable path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolLocation {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+}
+
+/// One part of what a tool call shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum ToolBody {
+    /// A file change. `old_text` is absent for a new file.
+    Diff {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        old_text: Option<String>,
+        new_text: String,
+    },
+    /// Text output, such as a command's.
+    Text { text: String },
+}
+
+/// How a tool call ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolOutcome {
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+/// One step of the agent's plan.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanEntry {
+    pub content: String,
+    pub status: PlanStatus,
+}
+
+/// Where one plan step stands; the viewer's `plan n/m` counts the completed ones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanStatus {
+    Pending,
+    InProgress,
+    Completed,
+}
+
+/// A question the agent asks before it goes on, usually whether a tool call may run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PermissionRequest {
+    /// Supervisor-assigned, unique among the session's requests while it waits; echoed back in the answer.
+    pub request_id: String,
+    /// The tool call the request is about, when it is about one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_call: Option<String>,
+    /// What the agent wants to do, untruncated (a command, a path), for the ask bar.
+    pub title: String,
+    /// The choices, in the agent's order. An answer names one by its ID, never by position (R-N40W8).
+    pub options: Vec<PermissionOption>,
+}
+
+/// One answer a permission request offers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PermissionOption {
+    pub id: String,
+    pub label: String,
+    pub kind: PermissionOptionKind,
+}
+
+/// What an answer means, for the viewer's single-key shortcuts (`y`, `a`, `n`) and colors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PermissionOptionKind {
+    AllowOnce,
+    AllowAlways,
+    RejectOnce,
+    RejectAlways,
+}
+
+/// How a permission request ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum PermissionOutcome {
+    /// Someone chose this option.
+    Selected { option_id: String },
+    /// The request was withdrawn without an answer: its turn was cancelled, the agent exited, or it was lost in an
+    /// output gap.
+    Cancelled,
+}
+
+/// Why the agent ended a turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StopReason {
+    /// The agent finished its reply.
+    EndTurn,
+    /// The model hit its output limit.
+    MaxTokens,
+    /// The agent hit its own limit on requests in one turn.
+    MaxTurnRequests,
+    /// The model refused to go on.
+    Refusal,
+    /// The user cancelled the turn.
+    Cancelled,
+    /// The turn failed; a [`NoticeKind::Error`] notice says why.
+    Error,
+}
+
+/// What the session advertises: the choices the viewer can offer and the commands it can complete.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionMeta {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modes: Vec<ModeInfo>,
+    /// The current mode's ID, when the agent has modes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub config_options: Vec<ConfigOption>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commands: Vec<CommandInfo>,
+}
+
+/// One of the agent's modes (Antigravity's Guarded is its `auto` mode).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModeInfo {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// One configuration choice the agent offers, such as its model or reasoning effort.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfigOption {
+    pub id: String,
+    pub name: String,
+    /// What the choice is, so the viewer can show the model and effort where a launch shows them.
+    pub category: ConfigCategory,
+    /// The current value's ID.
+    pub current: String,
+    pub choices: Vec<ConfigChoice>,
+}
+
+/// What a configuration option chooses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConfigCategory {
+    Model,
+    Effort,
+    Other,
+}
+
+/// One value a configuration option accepts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConfigChoice {
+    pub id: String,
+    pub name: String,
+}
+
+/// A slash command the agent accepts in a prompt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommandInfo {
+    /// The command's name, without the slash.
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// Where a [`DirectAgentOutput::Notice`] comes from, for how the viewer shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoticeKind {
+    /// A dim informational line, such as an agent update this build does not handle.
+    Info,
+    /// Output from preparing a managed checkout before the agent started.
+    CheckoutPrep,
+    Warning,
+    Error,
+}
+
+impl DirectAgentOutput {
+    /// Decode one data frame's payload, refusing anything a viewer must refuse: too large, not a JSON object,
+    /// malformed, an unknown `t`, or a broken bound.
+    pub fn decode(bytes: &[u8]) -> Result<DirectAgentOutput, DirectAgentError> {
+        check_len(bytes.len(), DIRECT_AGENT_MAX_OUTPUT_MESSAGE)?;
+        check_object(bytes)?;
+        let message: DirectAgentOutput = serde_json::from_slice(bytes)?;
+        message.validate()?;
+        Ok(message)
+    }
+
+    /// Encode as one data frame's payload, refusing what a viewer would refuse.
+    pub fn encode(&self) -> Result<Vec<u8>, DirectAgentError> {
+        self.validate()?;
+        let bytes = serde_json::to_vec(self)?;
+        check_len(bytes.len(), DIRECT_AGENT_MAX_OUTPUT_MESSAGE)?;
+        Ok(bytes)
+    }
+
+    /// Check every bound of this message. Free text (prompts, replies, diffs, notices) is bounded only by the message
+    /// size; identifiers and labels have their own bounds, and identifiers refuse control characters.
+    pub fn validate(&self) -> Result<(), DirectAgentError> {
+        match self {
+            DirectAgentOutput::Snapshot(snapshot) => {
+                snapshot.meta.validate()?;
+                validate_plan(&snapshot.plan)?;
+                check_list("pending permissions", snapshot.pending_permissions.len())?;
+                for request in &snapshot.pending_permissions {
+                    request.validate()?;
+                }
+                check_list("queued prompts", snapshot.queued_prompts.len())?;
+                for prompt in &snapshot.queued_prompts {
+                    validate_attachments(&prompt.attachments)?;
+                }
+                if snapshot.transcript.len() > DIRECT_AGENT_MAX_SNAPSHOT_EVENTS {
+                    return Err(bound!(
+                        "snapshot transcript of {} events, over {DIRECT_AGENT_MAX_SNAPSHOT_EVENTS}",
+                        snapshot.transcript.len()
+                    ));
+                }
+                for event in &snapshot.transcript {
+                    if matches!(event, DirectAgentOutput::Snapshot(_)) {
+                        return Err(bound!("a snapshot's transcript holds another snapshot"));
+                    }
+                    event.validate()?;
+                }
+            }
+            DirectAgentOutput::UserPrompt { attachments, .. } => validate_attachments(attachments)?,
+            DirectAgentOutput::AssistantTextDelta { .. }
+            | DirectAgentOutput::ThoughtDelta { .. }
+            | DirectAgentOutput::Notice { .. }
+            | DirectAgentOutput::TurnStarted { .. }
+            | DirectAgentOutput::TurnFinished { .. }
+            | DirectAgentOutput::OutputGap { .. }
+            | DirectAgentOutput::Exited { .. } => {}
+            DirectAgentOutput::ToolCallStarted {
+                id,
+                title,
+                locations,
+                body,
+                ..
+            } => {
+                check_id("tool call id", id)?;
+                check_label("tool call title", title)?;
+                validate_locations(locations)?;
+                validate_body(body)?;
+            }
+            DirectAgentOutput::ToolCallUpdated {
+                id,
+                title,
+                locations,
+                body,
+            } => {
+                check_id("tool call id", id)?;
+                if let Some(title) = title {
+                    check_label("tool call title", title)?;
+                }
+                if let Some(locations) = locations {
+                    validate_locations(locations)?;
+                }
+                if let Some(body) = body {
+                    validate_body(body)?;
+                }
+            }
+            DirectAgentOutput::ToolCallFinished { id, body, .. } => {
+                check_id("tool call id", id)?;
+                if let Some(body) = body {
+                    validate_body(body)?;
+                }
+            }
+            DirectAgentOutput::PlanUpdated { entries } => validate_plan(entries)?,
+            DirectAgentOutput::PermissionRequested(request) => request.validate()?,
+            DirectAgentOutput::PermissionResolved {
+                request_id,
+                outcome,
+            } => {
+                check_id("permission request id", request_id)?;
+                match outcome {
+                    PermissionOutcome::Selected { option_id } => {
+                        check_id("permission option id", option_id)?
+                    }
+                    PermissionOutcome::Cancelled => {}
+                }
+            }
+            DirectAgentOutput::SessionMetaUpdated(meta) => meta.validate()?,
+        }
+        Ok(())
+    }
+}
+
+impl PermissionRequest {
+    /// Check the request's identifiers, labels and option list; a request with no option could never be answered.
+    fn validate(&self) -> Result<(), DirectAgentError> {
+        check_id("permission request id", &self.request_id)?;
+        if let Some(tool_call) = &self.tool_call {
+            check_id("tool call id", tool_call)?;
+        }
+        if self.options.is_empty() {
+            return Err(bound!("a permission request offers no option"));
+        }
+        check_list("permission options", self.options.len())?;
+        for option in &self.options {
+            check_id("permission option id", &option.id)?;
+            check_label("permission option label", &option.label)?;
+        }
+        Ok(())
+    }
+}
+
+impl SessionMeta {
+    /// Check every advertised mode, configuration option and command.
+    fn validate(&self) -> Result<(), DirectAgentError> {
+        check_list("modes", self.modes.len())?;
+        for mode in &self.modes {
+            check_id("mode id", &mode.id)?;
+            check_label("mode name", &mode.name)?;
+            if let Some(description) = &mode.description {
+                check_label("mode description", description)?;
+            }
+        }
+        if let Some(current) = &self.current_mode {
+            check_id("current mode id", current)?;
+        }
+        check_list("configuration options", self.config_options.len())?;
+        for option in &self.config_options {
+            check_id("configuration option id", &option.id)?;
+            check_label("configuration option name", &option.name)?;
+            check_id("configuration value id", &option.current)?;
+            check_list("configuration choices", option.choices.len())?;
+            for choice in &option.choices {
+                check_id("configuration value id", &choice.id)?;
+                check_label("configuration value name", &choice.name)?;
+            }
+        }
+        check_list("commands", self.commands.len())?;
+        for command in &self.commands {
+            check_id("command name", &command.name)?;
+            if let Some(description) = &command.description {
+                check_label("command description", description)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Check a plan's length and each step's label.
+fn validate_plan(entries: &[PlanEntry]) -> Result<(), DirectAgentError> {
+    check_list("plan entries", entries.len())?;
+    for entry in entries {
+        check_label("plan entry", &entry.content)?;
+    }
+    Ok(())
+}
+
+/// Check a tool call's locations: bounded paths without NUL.
+fn validate_locations(locations: &[ToolLocation]) -> Result<(), DirectAgentError> {
+    check_list("tool locations", locations.len())?;
+    for location in locations {
+        check_path("tool location", &location.path)?;
+    }
+    Ok(())
+}
+
+/// Check a tool call's body parts; their text is bounded only by the message.
+fn validate_body(body: &[ToolBody]) -> Result<(), DirectAgentError> {
+    check_list("tool body parts", body.len())?;
+    for part in body {
+        match part {
+            ToolBody::Diff { path, .. } => check_path("diff path", path)?,
+            ToolBody::Text { .. } => {}
+        }
+    }
+    Ok(())
+}
+
+// ---- Viewer to supervisor ------------------------------------------------------------------------------------------
+
+/// One viewer-to-supervisor message on a direct-agent stream: what the user did in the direct surface.
+///
+/// The helm reads only `t` (R-QFDQ8). The supervisor validates each message against the session's current state
+/// (an unknown request or option ID is refused there, not here).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum DirectAgentInput {
+    /// Send a prompt. `attachments` are host paths the attachment pipeline already uploaded, never file contents.
+    SendPrompt {
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<String>,
+    },
+    /// Cancel the turn in progress. Nothing happens when none is.
+    CancelTurn,
+    /// Answer a permission request with one of its options, by the IDs the viewer rendered.
+    RespondPermission {
+        request_id: String,
+        option_id: String,
+    },
+    /// Set a configuration option, such as the model, to one of its advertised values.
+    SetConfigOption { option_id: String, value: String },
+    /// Switch the agent's mode.
+    SetMode { mode_id: String },
+}
+
+impl DirectAgentInput {
+    /// Decode one data frame's payload, refusing anything the supervisor must refuse.
+    pub fn decode(bytes: &[u8]) -> Result<DirectAgentInput, DirectAgentError> {
+        check_len(bytes.len(), DIRECT_AGENT_MAX_INPUT_MESSAGE)?;
+        check_object(bytes)?;
+        let message: DirectAgentInput = serde_json::from_slice(bytes)?;
+        message.validate()?;
+        if matches!(message, DirectAgentInput::SendPrompt { .. }) {
+            check_len(bytes.len(), DIRECT_AGENT_MAX_PROMPT_MESSAGE)?;
+        }
+        Ok(message)
+    }
+
+    /// Encode as one data frame's payload, refusing what the supervisor would refuse. The composer calls this
+    /// before it sends a prompt, so an over-long one is refused in the composer rather than by the helm.
+    pub fn encode(&self) -> Result<Vec<u8>, DirectAgentError> {
+        self.validate()?;
+        let bytes = serde_json::to_vec(self)?;
+        let max = match self {
+            DirectAgentInput::SendPrompt { .. } => DIRECT_AGENT_MAX_PROMPT_MESSAGE,
+            DirectAgentInput::CancelTurn
+            | DirectAgentInput::RespondPermission { .. }
+            | DirectAgentInput::SetConfigOption { .. }
+            | DirectAgentInput::SetMode { .. } => DIRECT_AGENT_MAX_INPUT_MESSAGE,
+        };
+        check_len(bytes.len(), max)?;
+        Ok(bytes)
+    }
+
+    /// Check every bound of this message other than its encoded size.
+    pub fn validate(&self) -> Result<(), DirectAgentError> {
+        match self {
+            DirectAgentInput::SendPrompt { attachments, .. } => validate_attachments(attachments),
+            DirectAgentInput::CancelTurn => Ok(()),
+            DirectAgentInput::RespondPermission {
+                request_id,
+                option_id,
+            } => {
+                check_id("permission request id", request_id)?;
+                check_id("permission option id", option_id)
+            }
+            DirectAgentInput::SetConfigOption { option_id, value } => {
+                check_id("configuration option id", option_id)?;
+                check_id("configuration value id", value)
+            }
+            DirectAgentInput::SetMode { mode_id } => check_id("mode id", mode_id),
+        }
+    }
+}
+
+/// Check a prompt's attachments: a bounded number of absolute host paths, each bounded and free of NUL and control
+/// characters. A relative path or file contents in their place is refused, so a prompt can never smuggle bytes the
+/// upload pipeline did not write.
+fn validate_attachments(attachments: &[String]) -> Result<(), DirectAgentError> {
+    if attachments.len() > DIRECT_AGENT_MAX_ATTACHMENTS {
+        return Err(bound!(
+            "{} attachments, over {DIRECT_AGENT_MAX_ATTACHMENTS}",
+            attachments.len()
+        ));
+    }
+    for path in attachments {
+        check_path("attachment", path)?;
+        if !path.starts_with('/') {
+            return Err(bound!("an attachment is not an absolute host path"));
+        }
+        if path.chars().any(char::is_control) {
+            return Err(bound!("an attachment path holds a control character"));
+        }
+    }
+    Ok(())
+}
+
+// ---- Shared checks -------------------------------------------------------------------------------------------------
+
+/// Refuse an encoded payload larger than `max`, before parsing it.
+fn check_len(len: usize, max: usize) -> Result<(), DirectAgentError> {
+    if len > max {
+        return Err(DirectAgentError::TooLarge { len, max });
+    }
+    Ok(())
+}
+
+/// Refuse a message that is not a JSON object, before parsing it: serde reads an internally tagged enum from an
+/// array too, which no peer sends (the grid's `check_object` explains the same trap).
+fn check_object(bytes: &[u8]) -> Result<(), DirectAgentError> {
+    match bytes
+        .iter()
+        .find(|b| !matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
+    {
+        Some(b'{') => Ok(()),
+        _ => Err(bound!("the message is not a JSON object")),
+    }
+}
+
+/// Check an opaque identifier: non-empty, bounded, and free of control characters, since a viewer echoes it back
+/// and may show it.
+fn check_id(name: &str, id: &str) -> Result<(), DirectAgentError> {
+    if id.is_empty() {
+        return Err(bound!("an empty {name}"));
+    }
+    if id.len() > DIRECT_AGENT_MAX_ID_BYTES {
+        return Err(bound!(
+            "{name} of {} bytes, over {DIRECT_AGENT_MAX_ID_BYTES}",
+            id.len()
+        ));
+    }
+    if id.chars().any(char::is_control) {
+        return Err(bound!("{name} holds a control character"));
+    }
+    Ok(())
+}
+
+/// Check a short label's length. Its characters are the renderer's to escape.
+fn check_label(name: &str, label: &str) -> Result<(), DirectAgentError> {
+    if label.len() > DIRECT_AGENT_MAX_LABEL_BYTES {
+        return Err(bound!(
+            "{name} of {} bytes, over {DIRECT_AGENT_MAX_LABEL_BYTES}",
+            label.len()
+        ));
+    }
+    Ok(())
+}
+
+/// Check a path's length and that it holds no NUL, which no host path can.
+fn check_path(name: &str, path: &str) -> Result<(), DirectAgentError> {
+    if path.is_empty() || path.len() > DIRECT_AGENT_MAX_PATH_BYTES {
+        return Err(bound!(
+            "{name} path of {} bytes, outside 1 to {DIRECT_AGENT_MAX_PATH_BYTES}",
+            path.len()
+        ));
+    }
+    if path.contains('\0') {
+        return Err(bound!("{name} path holds NUL"));
+    }
+    Ok(())
+}
+
+/// Check a list's length against [`DIRECT_AGENT_MAX_LIST`].
+fn check_list(name: &str, len: usize) -> Result<(), DirectAgentError> {
+    if len > DIRECT_AGENT_MAX_LIST {
+        return Err(bound!("{len} {name}, over {DIRECT_AGENT_MAX_LIST}"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

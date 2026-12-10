@@ -160,7 +160,8 @@ fn checks(harness: LaunchHarness) -> HarnessChecks {
             restart_before_prompt: true,
             ..none
         },
-        Antigravity | Muse | Grok | Pi | Cursor | OpenCode | Bash | Zsh | Custom => none,
+        Antigravity | Muse | Grok | Pi | Cursor | OpenCode | Bash | Zsh | Custom
+        | AntigravityAcp => none,
     }
 }
 
@@ -170,7 +171,8 @@ fn identity_is_resume_selector(kind: AgentKind) -> bool {
     use AgentKind::*;
     match kind {
         Grok => true,
-        Claude | Codex | Goose | Pi | Omp | Antigravity | Muse | Custom | Generic => false,
+        Claude | Codex | Goose | Pi | Omp | Antigravity | Muse | Custom | AntigravityAcp
+        | Generic => false,
     }
 }
 
@@ -239,7 +241,8 @@ fn turn_reports(harness: LaunchHarness) -> &'static [&'static str] {
         | LaunchHarness::OpenCode
         | LaunchHarness::Bash
         | LaunchHarness::Zsh
-        | LaunchHarness::Custom => &[],
+        | LaunchHarness::Custom
+        | LaunchHarness::AntigravityAcp => &[],
     }
 }
 
@@ -708,7 +711,9 @@ fn capture_timing_covers_every_tracked_builtin_agent() {
     let expected: Vec<_> = LaunchHarness::BUILT_INS
         .iter()
         .copied()
-        .filter(|harness| harness.agent_kind().restart_readiness().is_some())
+        .filter(|&harness| {
+            drifts_in_a_terminal(harness) && harness.agent_kind().restart_readiness().is_some()
+        })
         .collect();
     assert_eq!(HARNESSES.len(), expected.len());
     for harness in expected {

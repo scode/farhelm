@@ -15,9 +15,8 @@ fn uses_openrouter(harness: LaunchHarness) -> bool {
     use LaunchHarness::*;
     match harness {
         Goose | Pi | Omp => true,
-        Claude | Codex | Antigravity | Muse | Cursor | OpenCode | Grok | Bash | Zsh | Custom => {
-            false
-        }
+        Claude | Codex | Antigravity | Muse | Cursor | OpenCode | Grok | Bash | Zsh | Custom
+        | AntigravityAcp => false,
     }
 }
 
@@ -141,7 +140,7 @@ fn model_cols(harness: LaunchHarness) -> u16 {
     match harness {
         Muse => MUSE_MODEL_COLS,
         Claude | Codex | Antigravity | Cursor | OpenCode | Goose | Pi | Omp | Grok | Bash | Zsh
-        | Custom => COLS,
+        | Custom | AntigravityAcp => COLS,
     }
 }
 
@@ -158,7 +157,7 @@ fn startup_interruption(
             .is_some_and(|id| codex_retirement_prompt(screen, id))
             .then_some("Codex asks whether to switch models before drawing the composer"),
         Claude | Antigravity | Muse | Cursor | OpenCode | Goose | Pi | Omp | Grok | Bash | Zsh
-        | Custom => None,
+        | Custom | AntigravityAcp => None,
     }
 }
 
@@ -227,7 +226,7 @@ fn screen_proves_model(harness: LaunchHarness, screen: &str, expected: Option<&s
                 })
                 .is_some_and(|model| display_matches(model, id))
         }),
-        Grok | Bash | Zsh | Custom => false,
+        Grok | Bash | Zsh | Custom | AntigravityAcp => false,
     })
 }
 
@@ -308,7 +307,7 @@ fn model_selection_covers_every_built_in_harness_that_offers_models() {
     let expected: Vec<_> = LaunchHarness::BUILT_INS
         .iter()
         .copied()
-        .filter(|harness| harness.offers_model())
+        .filter(|&harness| drifts_in_a_terminal(harness) && harness.offers_model())
         .collect();
     assert_eq!(HARNESSES.len(), expected.len());
     for harness in expected {

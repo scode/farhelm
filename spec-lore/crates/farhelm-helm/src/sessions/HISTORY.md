@@ -22,3 +22,8 @@ current rule.
   bound and that no sixty-second deadline exists, settling the open question between I0424.5 ("the ordinary mutation
   deadline is sixty seconds") and the code, which has no such deadline; source: resolved on the maintainer's behalf
   2026-12-08, at their request, as a question needing no product judgment
+- 2026-12-08 (R-4DZA6, R-4DGJ9): the maintainer approved extending the relay to the direct-agent stream, reading of each
+  direct-agent input message only its `t` tag (never the prompt, answer or setting it carries) while forwarding it
+  unchanged; this reconciles the same day's decision above (kind and mouse fields only) with the new stream rather than
+  reopening it; source: maintainer decision 2026-12-08, on the planning questions page of the
+  `directly-integrated-harnesses-acp` plan

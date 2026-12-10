@@ -123,6 +123,9 @@ in the root parts `templates` and `templates-quick-launch`.
   false approval assertions survive editing, and add/remove changes presence.
 - R-72V1B: The template editor's per-harness choices use the shared capability answers and release catalog; model text
   is free, other incompatible choices stay visible and block save, and fields need not form a complete launch.
+- R-GFBK1: Of the built-in agent types, a Command template's agent type offers only those a command launch may declare:
+  no shell (R-8TXJ4) and no directly integrated agent (R-YHNGN); None, Custom and registered custom agents stay
+  (R-XR5J9).
 - R-1AB5B: Opening another row, new, duplicate, close and Escape share one pending departure and the same centered
   save/discard/keep-editing question.
 - R-QXHSW: Save keeps the selected editor and refreshes its baseline; duplicate opens an unsaved copy with a free name.
@@ -547,6 +550,15 @@ template can supply what they omit.
 
 enforced_by: test:fields_tests.rs::incompatible_fields_refuse_saving_but_any_model_text_fits,
 test:fields_tests.rs::explicit_permissions_stay_saveable_and_partial_templates_offer_all
+
+### R-GFBK1: A Command template offers only declarable types
+
+For the built-in types, the list asks `LaunchHarness::declarable_by_command`. A stored template that already declares
+another type keeps it as the "not offered" entry, so the editor shows what the template holds (R-72V1B).
+
+Why: applying a command template that declares such a type is refused, so the editor must not offer to write one.
+
+enforced_by: test:editor_tests.rs::a_command_templates_agent_type_offers_only_declarable_types, review
 
 ### R-1AB5B: One departure question
 

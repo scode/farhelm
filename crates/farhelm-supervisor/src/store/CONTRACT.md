@@ -1,7 +1,7 @@
 +++
 summary = "supervisor.db: schema ladder and downgrade fence, durability policy, host identity, create/checkout reservations and their frozen fingerprint encodings, over the SQLite plumbing in farhelm-common."
 depends = ["crates/farhelm-common","crates/farhelm-proto","crates/farhelm-proto/src/launch","crates/farhelm-supervisor/src/agent_kind","crates/farhelm-supervisor/src/checkouts"]
-implements = ["durability-and-upgrades","session-creation","sessions-lifecycle","agent-cli-core","environments-sandbox-sessions","sessions-restart","notifications-notices","session-status-row","sessions-delete","agent-cli-launch","checkouts"]
+implements = ["durability-and-upgrades","session-creation","sessions-lifecycle","agent-cli-core","environments-sandbox-sessions","sessions-restart","notifications-notices","session-status-row","sessions-delete","agent-cli-launch","checkouts","harness-custom"]
 
 [[owns]]
 path = "crates/farhelm-supervisor/src/store.rs"

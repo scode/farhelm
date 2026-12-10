@@ -810,11 +810,18 @@ fn screen_fixtures_read_the_same_from_the_emulator() {
 /// Specified: for every agent kind, a captured Waiting screen its reader does not take for the trust question means
 /// questions and approvals; Waiting screens that are all the trust question mean workspace trust only; no captured
 /// Waiting screen means none; and that is what `waiting_alert_support` answers.
+///
+/// A direct-integration kind has no screen and so no captured screens: its waits are the permission requests of its
+/// protocol, read exactly rather than by a screen reader, so this pin does not apply to it.
 #[test]
 fn waiting_alert_support_matches_the_captured_waiting_screens() {
     use farhelm_proto::WaitingAlertSupport;
     let fixtures = load_fixtures();
     for &kind in AgentKind::ALL {
+        match kind.stream_kind() {
+            farhelm_proto::StreamKind::Grid => {}
+            farhelm_proto::StreamKind::DirectAgent => continue,
+        }
         let waiting: Vec<&ScreenFixture> = fixtures
             .iter()
             .filter(|fixture| agent_kind(&fixture.harness) == kind && fixture.expected == "waiting")

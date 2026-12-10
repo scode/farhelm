@@ -147,6 +147,14 @@ const fn guarded_mode(harness: LaunchHarness) -> Option<&'static str> {
         LaunchHarness::Omp => Some(
             "Guarded · OMP write mode\nOMP approves workspace edits on its own and asks before other actions.",
         ),
+        // Antigravity (ACP)'s Guarded is the same auto mode as the TUI's (falling back to the default mode), but
+        // set over the protocol once the agent starts rather than by a flag (R-X38P6). Approval cards and template
+        // summaries name a guarded choice for every harness that offers one, so it needs words even before the
+        // direct surface exists.
+        LaunchHarness::AntigravityAcp => Some(
+            "Guarded · Antigravity auto mode\nFarhelm sets Antigravity's auto mode over its protocol once it starts. \
+             Where auto mode is unavailable on your account or host, it uses its default mode.",
+        ),
         LaunchHarness::Cursor
         | LaunchHarness::Goose
         | LaunchHarness::Pi

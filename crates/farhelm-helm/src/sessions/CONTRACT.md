@@ -1,7 +1,7 @@
 +++
 summary = "Session routes and per-session byte paths: owner routing with uniform refusal, create (managed checkouts, one-time initial prompt), Restart with, Replace, Delete, best-effort recording of mutation results, browse-directory; the terminal WebSocket relay, attachment uploads, file stat/download/save/open, and desktop loopback tunnel listeners with consent."
-depends = ["crates/farhelm-common","crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/store","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
-implements = ["session-creation","sessions-lifecycle","sessions-restart","sessions-delete","destructive-consent","checkouts","terminal-core","attachments","file-links","open-url-and-tunnels","session-identity","host-operation-waits","session-list","notifications-notices","session-view","environments-sandbox-sessions","session-status-row"]
+depends = ["crates/farhelm-common","crates/farhelm-helm/src/approvals","crates/farhelm-helm/src/client","crates/farhelm-helm/src/environment","crates/farhelm-helm/src/launches","crates/farhelm-helm/src/manager","crates/farhelm-helm/src/preferences","crates/farhelm-helm/src/session_list","crates/farhelm-helm/src/store","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch"]
+implements = ["session-creation","sessions-lifecycle","sessions-restart","sessions-delete","destructive-consent","checkouts","terminal-core","attachments","file-links","open-url-and-tunnels","session-identity","host-operation-waits","session-list","notifications-notices","session-view","environments-sandbox-sessions","session-status-row","helm-connection","direct-agents","notifications-alerts"]
 mixed = ["crates/farhelm-helm/src/sessions"]
 
 [[owns]]
@@ -132,13 +132,13 @@ The merged list and the viewer marks are the session list module's.
 
 **The terminal relay**
 
-- R-4DZA6: The helm relays one grid message per data frame unchanged, reading of an input message only its kind and
-  mouse fields (R-QFDQ8), admitting outbound frames to 1 MiB, 4,096 frames and 16 MiB per attachment; client messages
-  over 64 KiB end the attachment.
+- R-4DZA6: The helm relays one grid or direct-agent message per data frame unchanged, reading of an input message only
+  its kind and mouse fields (R-QFDQ8), admitting outbound frames to 1 MiB, 4,096 frames and 16 MiB per attachment;
+  client messages over 64 KiB end the attachment.
 - R-9Z1BY: The helm, not the client, pauses the supervisor: `PauseOutput` at 2 MiB or 512 queued messages,
   `ResumeOutput` at 1.5 MiB and 384; client pause and resume are ignored.
-- R-G31KT: A paused grid stream is sent nothing, history included, until resumed, then what it owes; pausing costs
-  screen frames, never output.
+- R-G31KT: A paused grid or direct-agent stream is sent nothing, history included, until resumed, then what it owes;
+  pausing costs screen frames, never output or direct-agent events.
 - R-M6373: The helm reports a tab attach refused as `NotFound` as `tab_closed`; the agent terminal's `NotFound` stays
   `other`.
 
@@ -454,7 +454,7 @@ test:crates/farhelm-helm/src/sessions_tests.rs::a_browse_prepared_against_a_repl
 test:crates/farhelm-helm/src/sessions_tests.rs::browse_directory_routes_to_the_named_host_and_preserves_its_reply,
 test:crates/farhelm-helm/src/sessions_tests.rs::folder_checks_do_not_list_or_refine_history
 
-### R-4DZA6: Grid relay bounds
+### R-4DZA6: Terminal relay bounds
 
 An attachment carries one message per data frame in each direction. One row of the widest grid with its links can run to
 hundreds of KiB, hence the 1 MiB frame bound. The helm forwards each client message as one data frame and ends the
@@ -467,13 +467,21 @@ tell whether the user's hand produced it (R-QFDQ8); it never reads what the user
 Why: input the user produced clears the session's blocked mark and withdraws its held alerts (R-1CJ8X), and the relay is
 where the helm sees that input.
 
+A directly integrated agent's terminal streams direct-agent messages instead of grid messages (`?stream=direct_agent` on
+the `/term` WebSocket, part `direct-agents`), over the same WebSocket with the same lease, bounds and flow control. Of
+each direct-agent input message the relay reads only its `t` tag, never the prompt, answer or setting it carries.
+
 enforced_by: test:crates/farhelm-helm/src/terminal.rs::a_grid_stream_is_relayed_unread_in_both_directions,
+test:crates/farhelm-helm/src/attention.rs::every_direct_agent_input_variant_has_a_known_tag,
+test:crates/farhelm-helm/src/terminal.rs::term_ws_selector_and_lease_reach_the_attach_frame,
+test:crates/farhelm-helm/src/terminal.rs::a_direct_agent_attachments_prompt_clears_the_blocked_mark,
 test:crates/farhelm-helm/src/terminal.rs::an_oversized_grid_input_message_ends_the_attachment,
 test:crates/farhelm-helm/src/client.rs::a_grid_stream_is_paused_and_bounded_by_its_reply
 
-### R-9Z1BY: The helm owns grid flow control
+### R-9Z1BY: The helm owns stream flow control
 
-The client sends no pause or resume, and the helm reads its supervisor connection without waiting on any one terminal.
+The client sends no pause or resume, and the helm reads its supervisor connection without waiting on any one terminal. A
+direct-agent stream is paused and resumed the same way.
 
 Why: without it, a client slower than the supervisor's link would fill its attachment's queue at the first large
 catch-up (a full scrollback can be thousands of messages) and be detached as stalled.

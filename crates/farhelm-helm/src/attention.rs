@@ -24,7 +24,7 @@ use crate::{AppState, http_error};
 use axum::extract::{Path as AxPath, State};
 use axum::response::IntoResponse;
 use farhelm_proto::grid::MouseEventKind;
-use farhelm_proto::{SessionAttention, SessionAttentionRequest};
+use farhelm_proto::{SessionAttention, SessionAttentionRequest, StreamKind};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -134,15 +134,65 @@ fn counts_as_attention(frame: &[u8]) -> bool {
     }
 }
 
+/// Just the `t` of a direct-agent input message (`farhelm_proto::direct_agent::DirectAgentInput`): the helm reads
+/// nothing else of it (R-QFDQ8), so a prompt's text and attachments are skipped without being copied.
+#[derive(serde::Deserialize)]
+struct DirectInputShape {
+    t: DirectInputTag,
+}
+
+/// The `t` of a `DirectAgentInput` message. As with [`InputTag`], an unknown tag counts for nothing, and the test
+/// `every_direct_agent_input_variant_has_a_known_tag` stops compiling until a new variant is added here.
+#[derive(Debug, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum DirectInputTag {
+    SendPrompt,
+    CancelTurn,
+    RespondPermission,
+    SetConfigOption,
+    SetMode,
+}
+
+/// Whether one direct-agent input frame is evidence that the user is attending to its session.
+///
+/// Sending a prompt, answering a permission request and cancelling a turn count: each is the user acting on the
+/// agent from the direct surface, the way typing is in a terminal, and answering a permission request is exactly the
+/// "user answered it" a blocked mark waits for. Changing a configuration option or mode does not:
+/// R-8XZ82's detail names only those three direct-agent inputs, and a mode or model change answers nothing the
+/// agent is waiting for.
+fn direct_input_counts_as_attention(frame: &[u8]) -> bool {
+    let Ok(shape) = serde_json::from_slice::<DirectInputShape>(frame) else {
+        return false;
+    };
+    match shape.t {
+        DirectInputTag::SendPrompt
+        | DirectInputTag::RespondPermission
+        | DirectInputTag::CancelTurn => true,
+        DirectInputTag::SetConfigOption | DirectInputTag::SetMode => false,
+    }
+}
+
 /// Hand one input frame the terminal socket has just forwarded to one of `key`'s terminals to the attention rules.
+///
+/// `stream` is the stream the attachment negotiated, which says how to read the frame: a grid input message or a
+/// direct-agent input message. The two vocabularies never mix on one attachment.
 ///
 /// Never waits, so the socket's input loop keeps forwarding keystrokes at once: it judges the frame
 /// ([`counts_as_attention`]), tells the awareness hook, asks the store's in-memory gate whether the session may be
 /// blocked, and only then hands the clear to a task of its own ([`Clears`] keeps that to one at a time per session,
 /// and spaces out retries after a failure). The ordinary frame therefore costs one scan of its bytes and two memory
 /// checks.
-pub(crate) fn terminal_input(state: &Arc<AppState>, key: &SessionKey, frame: &[u8]) {
-    if !counts_as_attention(frame) {
+pub(crate) fn terminal_input(
+    state: &Arc<AppState>,
+    key: &SessionKey,
+    stream: StreamKind,
+    frame: &[u8],
+) {
+    let counts = match stream {
+        StreamKind::Grid => counts_as_attention(frame),
+        StreamKind::DirectAgent => direct_input_counts_as_attention(frame),
+    };
+    if !counts {
         return;
     }
     state.ntfy.note_attention(key);
@@ -572,6 +622,90 @@ mod tests {
         }
     }
 
+    /// On a direct-agent stream, only what the user does to the agent may count as attention, and the helm may read
+    /// only the message's tag (R-QFDQ8). Specified: sending a prompt, answering a permission request and cancelling a
+    /// turn count; setting a configuration option or mode, an unknown tag, a grid message and a frame that is not JSON
+    /// do not.
+    #[farhelm_testtrace::test]
+    fn only_acting_on_the_agent_counts_as_direct_attention() {
+        use farhelm_proto::direct_agent::DirectAgentInput;
+        let frame = |input: DirectAgentInput| input.encode().unwrap();
+        for counted in [
+            DirectAgentInput::SendPrompt {
+                text: "x".repeat(1024),
+                attachments: vec!["/tmp/upload/a.png".into()],
+            },
+            DirectAgentInput::RespondPermission {
+                request_id: "r".into(),
+                option_id: "o".into(),
+            },
+            DirectAgentInput::CancelTurn,
+        ] {
+            assert!(
+                direct_input_counts_as_attention(&frame(counted.clone())),
+                "{counted:?}"
+            );
+        }
+        for ignored in [
+            DirectAgentInput::SetConfigOption {
+                option_id: "model".into(),
+                value: "m".into(),
+            },
+            DirectAgentInput::SetMode {
+                mode_id: "auto".into(),
+            },
+        ] {
+            assert!(
+                !direct_input_counts_as_attention(&frame(ignored.clone())),
+                "{ignored:?}"
+            );
+        }
+        assert!(!direct_input_counts_as_attention(br#"{"t":"teleport"}"#));
+        assert!(!direct_input_counts_as_attention(
+            &GridInput::Text { data: "y".into() }.encode().unwrap()
+        ));
+        assert!(!direct_input_counts_as_attention(b"not json"));
+    }
+
+    /// A direct-agent input message whose tag `DirectInputShape` does not know never counts as attention, so a new
+    /// `DirectAgentInput` variant would go unnoticed silently. The exhaustive match below stops compiling when one is
+    /// added. Specified: one sample of every variant decodes as `DirectInputShape` with its tag.
+    #[farhelm_testtrace::test]
+    fn every_direct_agent_input_variant_has_a_known_tag() {
+        use farhelm_proto::direct_agent::DirectAgentInput;
+        fn tag(input: &DirectAgentInput) -> DirectInputTag {
+            match input {
+                DirectAgentInput::SendPrompt { .. } => DirectInputTag::SendPrompt,
+                DirectAgentInput::CancelTurn => DirectInputTag::CancelTurn,
+                DirectAgentInput::RespondPermission { .. } => DirectInputTag::RespondPermission,
+                DirectAgentInput::SetConfigOption { .. } => DirectInputTag::SetConfigOption,
+                DirectAgentInput::SetMode { .. } => DirectInputTag::SetMode,
+            }
+        }
+        for sample in [
+            DirectAgentInput::SendPrompt {
+                text: "y".into(),
+                attachments: vec![],
+            },
+            DirectAgentInput::CancelTurn,
+            DirectAgentInput::RespondPermission {
+                request_id: "r".into(),
+                option_id: "o".into(),
+            },
+            DirectAgentInput::SetConfigOption {
+                option_id: "o".into(),
+                value: "v".into(),
+            },
+            DirectAgentInput::SetMode {
+                mode_id: "m".into(),
+            },
+        ] {
+            let shape: DirectInputShape = serde_json::from_slice(&sample.encode().unwrap())
+                .unwrap_or_else(|error| panic!("{sample:?} does not decode: {error}"));
+            assert_eq!(shape.t, tag(&sample), "{sample:?}");
+        }
+    }
+
     /// Typing into a blocked session's terminal is the user answering it. The clear runs on a task of its own, so the
     /// test waits for it on the fleet feed. Specified: after a text frame, the session's mark leaves the table.
     #[farhelm_testtrace::test]
@@ -590,6 +724,7 @@ mod tests {
         terminal_input(
             &harness.state,
             &key,
+            StreamKind::Grid,
             &GridInput::Text {
                 data: "y".to_string(),
             }

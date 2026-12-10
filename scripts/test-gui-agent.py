@@ -1429,14 +1429,26 @@ class ScenarioTest(unittest.TestCase):
         have worked). Specified against crates/farhelm-proto/src/launch.rs: the harnesses are every `LaunchHarness`
         variant but `custom`, which needs a registered custom agent a scenario cannot name, the efforts every
         `LaunchEffort`, and the permissions every `LaunchPermission` but `custom`, which needs flags a scenario cannot
-        give, each in snake_case."""
+        give, each in snake_case unless the variant carries its own `#[serde(rename = "...")]` (Antigravity (ACP)'s
+        `antigravity-acp`), which the app reads instead."""
         source = (REPO / "crates/farhelm-proto/src/launch.rs").read_text()
 
         def variants(name: str) -> list[str]:
             body = source[source.index(f"pub enum {name} {{"):]
             body = body[: body.index("\n}")]
-            words = re.findall(r"^\s*([A-Z]\w*),", body, re.MULTILINE)
-            return [re.sub(r"(?<!^)([A-Z])", r"_\1", word).lower() for word in words]
+            names: list[str] = []
+            rename = None
+            for line in body.splitlines():
+                line = line.strip()
+                attribute = re.fullmatch(r'#\[serde\(rename = "([^"]+)"\)\]', line)
+                if attribute:
+                    rename = attribute.group(1)
+                    continue
+                variant = re.match(r"([A-Z]\w*)\s*,", line)
+                if variant:
+                    names.append(rename or re.sub(r"(?<!^)([A-Z])", r"_\1", variant.group(1)).lower())
+                    rename = None
+            return names
 
         self.assertEqual(sorted(gui_agent.LAUNCH_HARNESSES + ("custom",)), sorted(variants("LaunchHarness")))
         self.assertEqual(sorted(gui_agent.LAUNCH_EFFORTS), sorted(variants("LaunchEffort")))

@@ -39,3 +39,8 @@ nothing here is a current rule.
   fields while the relay forwards it unchanged, settling the open question between I0563.7 (the terminal path reads only
   a frame's tag and mouse fields) and I0301.1 (the helm relays an attachment's messages without reading them); source:
   maintainer decision 2026-12-08
+- 2026-12-08 (R-QFDQ8, R-X79PX, R-4DGJ9): the maintainer approved that on a direct-agent stream the clearing path reads
+  only the message's `t` tag, counting a sent prompt, a permission answer and a cancelled turn as the user's own input
+  and a mode or setting change as not; this reconciles the same day's decision above (tag and mouse fields) with the new
+  stream rather than reopening it; source: maintainer decision 2026-12-08, on the planning questions page of the
+  `directly-integrated-harnesses-acp` plan

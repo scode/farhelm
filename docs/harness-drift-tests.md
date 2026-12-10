@@ -204,19 +204,20 @@ turn, so the case stops before its nested child. A drift run reports that failur
 again; any other failure of the case, or a change in how it fails, is triaged as usual.
 
 The `prompt_delivery` category covers how Farhelm hands a prompt to an agent that is already running: one bracketed
-paste, then a submit key, Enter for Claude and Tab for Codex, the only agents it delivers to. The case calls the
-supervisor's delivery directly, so the helm's `farhelm agent prompt`, which stays turned off, plays no part. Each case
-starts one YOLO session and checks that the agent has bracketed paste mode on once its composer is idle. At idle it then
-delivers a two-line prompt with a tab inside it, whose expected reply needs both lines and the word right after the tab:
-an agent that read the newline or the tab as a key instead of pasted text would split the message, and the second line
-alone asks for a different reply. The agent's own echo of the prompt also has to show both lines together, the word on
-the second. Last, it asks the agent to run a small script in the workspace that waits for the test to release it (and
-gives up after 30 seconds). While the session reads Running and the script still waits, the test delivers a second
-prompt. That prompt has to appear on screen with no reply to either prompt yet, and the script has to run until its
-release. Once both are answered and the agent is idle, its transcript has to show the first prompt's reply above the
-second prompt's own message, which is where a queued prompt lands. An agent that hands the second prompt to the model
-inside the running turn draws it before that reply, so the case fails whatever the model answered, as it does for one
-that interrupts the turn. A case spends three short turns.
+paste, then a submit key, Enter for Claude and Tab for Codex, the only agents it types prompts into (a directly
+integrated agent takes them over its protocol). The case calls the supervisor's delivery directly, so the helm's
+`farhelm agent prompt`, which stays turned off, plays no part. Each case starts one YOLO session and checks that the
+agent has bracketed paste mode on once its composer is idle. At idle it then delivers a two-line prompt with a tab
+inside it, whose expected reply needs both lines and the word right after the tab: an agent that read the newline or the
+tab as a key instead of pasted text would split the message, and the second line alone asks for a different reply. The
+agent's own echo of the prompt also has to show both lines together, the word on the second. Last, it asks the agent to
+run a small script in the workspace that waits for the test to release it (and gives up after 30 seconds). While the
+session reads Running and the script still waits, the test delivers a second prompt. That prompt has to appear on screen
+with no reply to either prompt yet, and the script has to run until its release. Once both are answered and the agent is
+idle, its transcript has to show the first prompt's reply above the second prompt's own message, which is where a queued
+prompt lands. An agent that hands the second prompt to the model inside the running turn draws it before that reply, so
+the case fails whatever the model answered, as it does for one that interrupts the turn. A case spends three short
+turns.
 
 Claude's case is expected to fail the busy check for now. Claude Code 2.1.341 hands the second prompt to the model
 inside the running turn, and whether Farhelm should accept that is open in TODO.md's entry **Decide how a follow-up

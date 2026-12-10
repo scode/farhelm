@@ -1,6 +1,6 @@
 +++
 summary = "The merged multi-host session list and helm-local viewer marks: whole-list serving with per-host truncation, the session cache, sort vocabulary and counts; seen stamps, timed mutes, blocked marks and their clearing, pins and manual order, session groups, read marks on session notifications (never sent to supervisors)."
-depends = ["crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api"]
+depends = ["crates/farhelm-helm/src/store","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api"]
 implements = ["session-list","session-status-row","notifications-notices","hosts-ui","session-identity","host-operation-waits","environments-containers","hosts-connection","notifications-alerts"]
 
 [[owns]]
@@ -160,8 +160,8 @@ to a supervisor.
 
 - R-13P8M: `farhelm agent notify` upserts the blocked row; a host keeps only its `LIST_SESSIONS_CAP` newest marks
   because the session id comes from an untrusted supervisor.
-- R-X79PX: The blocked mark clears on user-produced terminal input, a successful Stop or Restart, confirmed Delete,
-  Replace's source removal, and accepted listings (list in detail).
+- R-X79PX: The blocked mark clears on user-produced terminal input (a direct agent's prompt, answer or cancel included),
+  a successful Stop or Restart, confirmed Delete, Replace's source removal, and accepted listings (list in detail).
 
 **Notification read marks**
 
@@ -487,7 +487,9 @@ Beyond R-KAMR0 (the product's clearing rules), the clearing paths are:
 
 1. Each input frame the terminal WebSocket forwards that the user's hand produced: a key, text, a paste part, or a mouse
    press, release or drag. Focus reports, motion with no button held, wheel reports and undecodable frames do not count,
-   since the app sends the first by itself and the others can reach a window that is not active.
+   since the app sends the first by itself and the others can reach a window that is not active. On a direct-agent
+   stream, sending a prompt, answering a permission question or cancelling the turn counts; changing the agent's mode or
+   a setting such as its model does not, since neither acts on what the agent is waiting for.
 2. A successful Stop or Restart.
 3. Confirmed Delete and Replace's removal of its source.
 4. Each accepted listing on the current connection, which clears a session reported ended or, when the listing is not
@@ -496,6 +498,7 @@ Beyond R-KAMR0 (the product's clearing rules), the clearing paths are:
 The attention route's switch (R-7MAKJ) clears it too.
 
 enforced_by: test:crates/farhelm-helm/src/attention.rs::only_the_users_own_terminal_input_counts_as_attention,
+test:crates/farhelm-helm/src/attention.rs::only_acting_on_the_agent_counts_as_direct_attention,
 test:crates/farhelm-helm/src/attention.rs::terminal_input_clears_the_mark,
 test:crates/farhelm-helm/src/attention.rs::a_refresh_clears_the_marks_of_ended_and_vanished_sessions_only, review
 

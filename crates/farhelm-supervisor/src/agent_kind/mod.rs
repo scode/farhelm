@@ -117,6 +117,26 @@
 //!   (`farhelm-helm/src/launches.rs`): the start command from the choices,
 //!   and `resume_arguments`, the per-harness resume selector the resume
 //!   command adds (none for Cursor and OpenCode).
+//! - **Directly integrated agents** (an agent driven over its own protocol,
+//!   such as Antigravity (ACP), rather than through a terminal). Whether a
+//!   kind is one is `AgentKind::stream_kind` in the `farhelm-proto` crate
+//!   root (`StreamKind::Grid` or `StreamKind::DirectAgent`); code that
+//!   treats the two kinds of session differently matches on that, never on
+//!   named kinds. The launch side's questions are `LaunchHarness` methods in
+//!   `farhelm-proto/src/launch.rs`: `is_experimental` (whether the GUI
+//!   labels the type experimental), `model_catalog` (whose release-catalog
+//!   rows the type offers, so a borrowing variant is never a second owner)
+//!   and `declarable_by_command` (whether a command launch may declare the
+//!   type). The helm compiles such a launch in `compile_direct`, with
+//!   `direct_protocol_arguments` (the words that make the program speak its
+//!   protocol) and the shared `yolo_flag`, in `farhelm-helm/src/launches.rs`.
+//!   In this module, `DirectAgentIntegration` is the [`AgentIntegration`]
+//!   such a kind uses (no `{farhelm_args}`, hooks or record parsing) and
+//!   [`PromptDelivery::Direct`] its prompt route. Until the supervisor has a
+//!   protocol driver, every path that would run one (create, Restart, an
+//!   attach asking for its stream, prompt delivery) refuses with
+//!   [`DIRECT_AGENTS_UNSUPPORTED`]. A new direct harness answers each of
+//!   those methods and matches, and gets its `stream_kind` arm.
 //! - **Pure per-kind decisions in the supervisor.** This module: one
 //!   [`prompt_delivery`] strategy for supported running-agent prompts (today
 //!   bracketed paste plus a kind-specific submit key),
@@ -132,7 +152,7 @@
 //!   the vendor-file verification some locators need. The
 //!   `delivers_instructions` test seam reads the start expansion to
 //!   determine which integrations need a live instructions-delivery case,
-//!   and `supports_prompt_delivery_for_test` reads [`prompt_delivery`] to
+//!   and `types_prompts_for_test` reads [`prompt_delivery`] to
 //!   determine which need a live prompt-delivery case.
 //!   Screen readers:
 //!   `screen_reader.rs`, including exhaustive launch-harness permission-footer
@@ -240,7 +260,20 @@ pub(crate) enum PromptDelivery {
     /// while busy; what the agent then does with a busy prompt is on
     /// `prompt_delivery`.
     Typed { submit: &'static [u8] },
+    /// A prompt turn in the agent's own protocol: a directly integrated agent
+    /// has no terminal composer to type into. This build has no protocol
+    /// driver, so delivery refuses it with [`DIRECT_AGENTS_UNSUPPORTED`]; a
+    /// session of such a kind cannot be created here in the first place.
+    Direct,
 }
+
+/// The refusal for anything that would run a directly integrated agent
+/// ([`farhelm_proto::StreamKind::DirectAgent`]) on this supervisor: creating,
+/// restarting or delivering a prompt to one. The protocol, helm and CLI know
+/// these agents before the supervisor's protocol driver exists, so the
+/// supervisor says so plainly instead of starting a program it cannot drive.
+pub(crate) const DIRECT_AGENTS_UNSUPPORTED: &str =
+    "this supervisor cannot run directly integrated agents yet";
 
 /// The submit key per kind, the same at idle and while busy (R-D8ZF7). Codex's
 /// Enter steers the current turn, so Codex gets Tab, which queues behind a
@@ -250,13 +283,15 @@ pub(crate) enum PromptDelivery {
 /// rather than after the turn, so it can replace that turn's reply; whether to
 /// accept that is open (TODO.md, **Decide how a follow-up prompt reaches a
 /// working Claude.**). The live `prompt_delivery` drift category checks both.
-/// Unsupported kinds must stay explicit so adding a kind requires deciding
-/// its delivery contract.
+/// A directly integrated agent has no composer to type into: its prompts are
+/// protocol turns (`PromptDelivery::Direct`). Unsupported kinds must stay
+/// explicit so adding a kind requires deciding its delivery contract.
 #[warn(clippy::wildcard_enum_match_arm)]
 pub(crate) fn prompt_delivery(kind: AgentKind) -> Option<PromptDelivery> {
     match kind {
         AgentKind::Claude => Some(PromptDelivery::Typed { submit: b"\r" }),
         AgentKind::Codex => Some(PromptDelivery::Typed { submit: b"\t" }),
+        AgentKind::AntigravityAcp => Some(PromptDelivery::Direct),
         AgentKind::Goose
         | AgentKind::Pi
         | AgentKind::Omp
@@ -268,24 +303,29 @@ pub(crate) fn prompt_delivery(kind: AgentKind) -> Option<PromptDelivery> {
     }
 }
 
-/// Test seam: whether running-agent prompt delivery supports `kind`, so the live drift suite can check that it runs a
-/// prompt-delivery case for exactly the kinds the supervisor would deliver to.
+/// Test seam: whether running-agent prompt delivery types into `kind`'s terminal, so the live drift suite can check
+/// that it runs a prompt-delivery case for exactly the kinds the supervisor would type to.
 ///
 /// The drift suite's prompt-delivery category keeps its own list of harnesses with a live case, and a guard test there
-/// compares that list with this answer for every built-in launch harness. A built-in kind that gains a delivery route
-/// here therefore fails the guard until it also gets a live case. It answers only whether a route exists; which submit
-/// key the route types stays private to [`prompt_delivery`].
+/// compares that list with this answer for every built-in launch harness. A built-in kind that gains a typed route
+/// here therefore fails the guard until it also gets a live case. A directly integrated agent's route is a protocol
+/// turn with no terminal composer to paste into, which is not what that category checks, so it answers false. It
+/// answers only whether a typed route exists; which submit key the route types stays private to [`prompt_delivery`].
 #[cfg(feature = "test-seams")]
-pub fn supports_prompt_delivery_for_test(kind: AgentKind) -> bool {
-    prompt_delivery(kind).is_some()
+pub fn types_prompts_for_test(kind: AgentKind) -> bool {
+    match prompt_delivery(kind) {
+        Some(PromptDelivery::Typed { .. }) => true,
+        Some(PromptDelivery::Direct) | None => false,
+    }
 }
 
 #[cfg(test)]
 mod prompt_delivery_tests {
     /// A single submit key per kind must cover idle and busy composers;
     /// selecting Enter for busy Codex would steer its current turn instead.
-    /// Every other kind is checked to have no route, so a kind added to
-    /// `AgentKind` cannot gain prompt delivery without this test naming it.
+    /// Antigravity (ACP) takes prompts as protocol turns. Every other kind is
+    /// checked to have no route, so a kind added to `AgentKind` cannot gain
+    /// prompt delivery without this test naming it.
     #[test]
     fn prompt_strategies_pin_the_verified_submit_keys_and_supported_kinds() {
         use super::{AgentKind, PromptDelivery, prompt_delivery};
@@ -293,6 +333,7 @@ mod prompt_delivery_tests {
             let expected = match kind {
                 AgentKind::Claude => Some(PromptDelivery::Typed { submit: b"\r" }),
                 AgentKind::Codex => Some(PromptDelivery::Typed { submit: b"\t" }),
+                AgentKind::AntigravityAcp => Some(PromptDelivery::Direct),
                 _ => None,
             };
             assert_eq!(prompt_delivery(kind), expected, "{kind:?}");
@@ -965,6 +1006,7 @@ pub fn integration_for(kind: AgentKind) -> Option<&'static dyn AgentIntegration>
         AgentKind::Omp => Some(&OmpIntegration),
         AgentKind::Grok => Some(&GrokIntegration),
         AgentKind::Antigravity => Some(&AntigravityIntegration),
+        AgentKind::AntigravityAcp => Some(&DirectAgentIntegration),
         AgentKind::Muse => Some(&MuseIntegration),
         AgentKind::Custom => Some(&CustomIntegration),
         AgentKind::Generic => None,
@@ -1053,6 +1095,32 @@ struct GrokIntegration;
 
 /// Antigravity reports from user-installed hooks, independent of launch flags.
 struct AntigravityIntegration;
+
+/// A directly integrated agent reports its conversation over its own protocol, which the supervisor speaks, so it
+/// takes no launch arguments, no hooks and no record parsing. Its capture lands with the protocol driver.
+struct DirectAgentIntegration;
+
+impl AgentIntegration for DirectAgentIntegration {
+    fn record_header_has_prelude(&self, _first_line: &str) -> bool {
+        false
+    }
+
+    fn farhelm_args(&self, _phase: LaunchPhase, _policy: &HookPolicy<'_>) -> FarhelmArgs {
+        FarhelmArgs::none()
+    }
+
+    fn inject_hooks(&self, argv: Vec<String>, _policy: &HookPolicy<'_>) -> HookInjection {
+        HookInjection {
+            argv,
+            hooked: false,
+            log: HookLog::Silent,
+        }
+    }
+
+    fn parse_record(&self, _text: &str) -> anyhow::Result<Option<RecordCorrelators>> {
+        Ok(None)
+    }
+}
 
 /// Custom agents supply their own reporter. Injecting hooks or expecting a report on a timer
 /// would let Farhelm's assumptions about an unfamiliar program affect its terminal.
@@ -2043,6 +2111,7 @@ pub(crate) fn edits_config_for_workspace_trust(harness: LaunchHarness) -> bool {
     match harness {
         LaunchHarness::Claude => true,
         LaunchHarness::Antigravity
+        | LaunchHarness::AntigravityAcp
         | LaunchHarness::Bash
         | LaunchHarness::Codex
         | LaunchHarness::Cursor
@@ -2191,6 +2260,7 @@ impl IntegrationSnapshot {
             AgentKind::Goose
             | AgentKind::Muse
             | AgentKind::Antigravity
+            | AgentKind::AntigravityAcp
             | AgentKind::Custom
             | AgentKind::Generic => self.plain_id_offer(captured),
         }
@@ -2275,6 +2345,7 @@ impl IntegrationSnapshot {
             AgentKind::Goose
             | AgentKind::Muse
             | AgentKind::Antigravity
+            | AgentKind::AntigravityAcp
             | AgentKind::Custom
             | AgentKind::Generic => {
                 if is_reserved_locator_token(conversation)
@@ -2338,7 +2409,11 @@ pub fn ownership_proof_implemented(kind: AgentKind) -> bool {
     match kind {
         AgentKind::Codex | AgentKind::Grok | AgentKind::Omp => true,
         AgentKind::Claude | AgentKind::Goose | AgentKind::Pi => false,
-        AgentKind::Muse | AgentKind::Antigravity | AgentKind::Custom | AgentKind::Generic => false,
+        AgentKind::Muse
+        | AgentKind::Antigravity
+        | AgentKind::AntigravityAcp
+        | AgentKind::Custom
+        | AgentKind::Generic => false,
     }
 }
 
@@ -2359,6 +2434,7 @@ fn accepts_unversioned_ownership(kind: AgentKind) -> bool {
         | AgentKind::Omp
         | AgentKind::Grok
         | AgentKind::Antigravity
+        | AgentKind::AntigravityAcp
         | AgentKind::Muse
         | AgentKind::Custom
         | AgentKind::Generic => false,
@@ -2385,6 +2461,7 @@ pub fn locator_vendor(kind: AgentKind) -> Option<LocatorVendor> {
         | AgentKind::Goose
         | AgentKind::Grok
         | AgentKind::Antigravity
+        | AgentKind::AntigravityAcp
         | AgentKind::Muse
         | AgentKind::Custom
         | AgentKind::Generic => None,
@@ -2420,6 +2497,7 @@ pub fn unsaved_conversation_check(
         | AgentKind::Omp
         | AgentKind::Grok
         | AgentKind::Antigravity
+        | AgentKind::AntigravityAcp
         | AgentKind::Muse
         | AgentKind::Custom
         | AgentKind::Generic => None,
@@ -2453,6 +2531,7 @@ pub fn verifies_resume_target(kind: AgentKind) -> bool {
         | AgentKind::Goose
         | AgentKind::Muse
         | AgentKind::Antigravity
+        | AgentKind::AntigravityAcp
         | AgentKind::Custom
         | AgentKind::Generic => false,
     }
@@ -2477,6 +2556,7 @@ pub fn unverified_resume_refusal(kind: AgentKind) -> Option<&'static str> {
         | AgentKind::Omp
         | AgentKind::Grok
         | AgentKind::Antigravity
+        | AgentKind::AntigravityAcp
         | AgentKind::Muse
         | AgentKind::Custom
         | AgentKind::Generic => None,
@@ -2596,6 +2676,7 @@ pub fn accepts_stored_conversation(kind: AgentKind, value: &str) -> bool {
         | AgentKind::Goose
         | AgentKind::Muse
         | AgentKind::Antigravity
+        | AgentKind::AntigravityAcp
         | AgentKind::Custom
         | AgentKind::Generic => accepts_reported_conversation(kind, value),
     }
@@ -2614,6 +2695,7 @@ pub fn accepts_reported_conversation(kind: AgentKind, value: &str) -> bool {
         | AgentKind::Goose
         | AgentKind::Muse
         | AgentKind::Antigravity
+        | AgentKind::AntigravityAcp
         | AgentKind::Custom => {
             !is_reserved_locator_token(value) && is_plausible_conversation_id(value)
         }
@@ -2724,6 +2806,7 @@ fn antigravity_trust_slot(
         | LaunchHarness::Omp
         | LaunchHarness::OpenCode
         | LaunchHarness::Pi
+        | LaunchHarness::AntigravityAcp
         | LaunchHarness::Bash
         | LaunchHarness::Zsh
         | LaunchHarness::Custom => None,
@@ -2952,9 +3035,11 @@ impl AgentHooks {
             | AgentKind::Pi
             | AgentKind::Omp
             | AgentKind::Muse => !self.allows(kind),
-            AgentKind::Grok | AgentKind::Antigravity | AgentKind::Custom | AgentKind::Generic => {
-                false
-            }
+            AgentKind::Grok
+            | AgentKind::Antigravity
+            | AgentKind::AntigravityAcp
+            | AgentKind::Custom
+            | AgentKind::Generic => false,
         }
     }
 }
@@ -3123,7 +3208,7 @@ pub fn executable_basename(kind: AgentKind) -> Option<&'static str> {
         AgentKind::Pi => Some("pi"),
         AgentKind::Omp => Some("omp"),
         AgentKind::Grok => Some("grok"),
-        AgentKind::Antigravity => Some("agy"),
+        AgentKind::Antigravity | AgentKind::AntigravityAcp => Some("agy"),
         AgentKind::Muse | AgentKind::Custom | AgentKind::Generic => None,
     }
 }
@@ -3138,10 +3223,17 @@ mod tests {
     /// must not carry them at all. Specified: for every kind, a start expansion with hooks on, instructions on and an
     /// extra instruction holds that instruction exactly once across its arguments and environment when the kind
     /// supports instruction injection and never otherwise, and never with instructions off.
+    ///
+    /// A direct-integration kind is exempt: it gets its instructions in the system prompt it sends over its
+    /// protocol, not in a start expansion, so its expansion carries none whatever the kind answers.
     #[test]
     fn extra_instructions_ride_the_start_expansion_once_where_instructions_are_delivered() {
         const MARK: &str = "extra-instruction-mark";
         for &kind in AgentKind::ALL {
+            match kind.stream_kind() {
+                farhelm_proto::StreamKind::Grid => {}
+                farhelm_proto::StreamKind::DirectAgent => continue,
+            }
             let Some(integration) = integration_for(kind) else {
                 assert!(!kind.supports_instruction_injection(), "{kind:?}");
                 continue;
@@ -3185,9 +3277,16 @@ mod tests {
     /// pin `AgentKind::supports_instruction_injection`, which Settings names the agents under "Ask agents to notify
     /// when blocked" from, to what each integration's start expansion actually carries. Specified: for every kind, the
     /// start expansion differs with instructions on and off exactly when `supports_instruction_injection` says so.
+    ///
+    /// A direct-integration kind is exempt for the reason the test above gives: its delivery is over its protocol,
+    /// which the supervisor's direct-agent runtime owns and tests.
     #[test]
     fn instruction_delivery_follows_the_start_expansion() {
         for &kind in AgentKind::ALL {
+            match kind.stream_kind() {
+                farhelm_proto::StreamKind::Grid => {}
+                farhelm_proto::StreamKind::DirectAgent => continue,
+            }
             assert_eq!(
                 delivers_instructions(kind),
                 kind.supports_instruction_injection(),

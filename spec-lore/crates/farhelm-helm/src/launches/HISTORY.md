@@ -46,6 +46,9 @@ nothing here is a current rule.
 - undated (R-8B4V6, R-CMJ6R, R-D2NYC, R-K6R66, R-VFZYM, R-W4EKP): protocol 88 introduced the custom launch and report
   types; protocol 89 added the named selector to the agent create request so an older peer could not silently drop the
   selector and start the wrong conversation; source: I0852.7.
+- 2026-12-09 (R-128QJ, R-7K330): a save of an existing registration stopped checking its ID's reservation, which only a
+  create still does, so a registration saved before `antigravity-acp` became a built-in word stays editable; source: PR
+  2 of the `directly-integrated-harnesses-acp` plan, settled in its review.
 
 ## Templates
 

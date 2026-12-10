@@ -22,12 +22,13 @@ The spec also calls an agent type a harness, after the vendor program behind it.
 - R-QH23V: An agent launch carries that agent type's own choices, such as model and permissions.
 - R-Z9SJZ: Custom permission flags replace Farhelm's permission flags and always count as YOLO.
 - R-1R3C6: An optional wrapper prefix puts user-written Bash text before the composed command and keeps the selected
-  launch type and its choices.
+  launch type and its choices, a directly integrated agent's included, whose wrapper must not write to standard output.
 - R-68T8R: A shell launch shares the Agent tab's launch path and may use a wrapper, but has no agent settings or resume
   command.
 - R-M92Q2: A command launch is a command line the user writes with an assertion of whether it bypasses safety checks
   (YOLO); a custom agent declaration supplies that assertion.
-- R-TG9PR: The optional agent type on a command launch accepts only agent programs, not shells.
+- R-TG9PR: The optional agent type on a command launch accepts only agent programs, not shells and not directly
+  integrated agent types.
 - R-A5AER: Declaring an agent type on a command launch gives it status reading and conversation reporting, and Resume
   when the user also writes a resume command.
 - R-RH97X: Built-in agent types select Farhelm's own status reading and conversation reporting; a command launch with no
@@ -55,8 +56,8 @@ The spec also calls an agent type a harness, after the vendor program behind it.
 - R-ZHT0B: Selecting a different agent type or a shell clears the conversation selector.
 - R-TGTSF: The selector is never saved in templates, recent setups, defaults or the session's stored launch, so a later
   Clone starts fresh.
-- R-EKYNT: The selector's value is passed literally as one argument, with no shell and no check that the conversation
-  exists.
+- R-EKYNT: The selector's value is passed literally as one argument, or for a directly integrated agent as its
+  protocol's session resume or load, with no shell and no check that the conversation exists.
 - R-Q5V18: Selector values with a leading dash, reserved locator tokens, placeholders, spaces, quotes, backslashes or
   control characters, or oversized, are refused.
 - R-2H1PS: A session-file selector may be absolute or relative to the session directory; a leading `~` is refused.
@@ -71,7 +72,7 @@ The spec also calls an agent type a harness, after the vendor program behind it.
 - R-W7G0Z: The box's label says it is sent once as the first message; its hover help says Restart, Clone and Replace do
   not send it again.
 - R-BE9N5: Enter in the Initial prompt box inserts a line break and does not launch.
-- R-0Z8G0: Goose, Pi, shells and command launches offer no Initial prompt box.
+- R-0Z8G0: Goose, Pi, shells and command launches offer no Initial prompt box; a directly integrated agent offers one.
 - R-VR614: The prompt draft survives recent-setup selection and tab switches, is not sent for a selection that does not
   support it, and is cleared by a Clone or Replace with prefill.
 - R-C4JRZ: A template prompt holding invisible formatting shows escaped and read-only until cleared; plain newlines and
@@ -79,7 +80,7 @@ The spec also calls an agent type a harness, after the vendor program behind it.
 - R-KY4QV: The initial prompt travels with the create request; under an idempotency key its exact value is part of the
   retry identity.
 - R-Y27QW: A supported agent receives the initial prompt in its start argv, after Farhelm's own arguments, without
-  waiting for terminal readiness.
+  waiting for terminal readiness; a directly integrated agent receives it as its first protocol turn.
 - R-P62NG: The initial prompt is not part of the stored launch, so Restart, Clone and Replace never repeat it; templates
   may supply one on every create.
 
@@ -115,7 +116,7 @@ The spec also calls an agent type a harness, after the vendor program behind it.
 **Resume commands**
 
 - R-Q5K2X: An agent launch's resume command is composed from its start command's choices plus a per-harness resume
-  selector (list in detail).
+  selector (list in detail); a directly integrated agent has none and resumes over its protocol.
 - R-C1SZ9: A command launch opting into Resume supplies its own resume command, never derived from the start command;
   Farhelm fills its placeholders and runs the rest through `bash -c`.
 - R-T396D: For Pi, OMP, Codex, Grok and Claude, `{conversation}` is the harness's verified resume selector, never
@@ -207,7 +208,8 @@ enforced_by: review
 
 ### R-1R3C6: Wrapper prefixes
 
-A wrapper does not turn the launch into a command launch.
+A wrapper does not turn the launch into a command launch. A directly integrated agent keeps its wrapper too, and the
+supervisor isolates the protocol on the agent's standard output, so the wrapper must not write there itself.
 
 enforced_by: test:crates/farhelm-helm/src/launches.rs::wrapper_prefix_surrounds_every_agent_start_and_resume, review
 
@@ -222,7 +224,10 @@ test:crates/gui/farhelm-gui/src/launcher/request_tests.rs::the_command_tab_needs
 
 ### R-TG9PR: Declared types are agents
 
-enforced_by: review
+A directly integrated agent type is refused (R-YHNGN): its integration is a protocol Farhelm cannot speak to an
+arbitrary command line.
+
+enforced_by: test:crates/farhelm-proto/src/session_launch.rs::command_launches_refuse_direct_agents, review
 
 ### R-A5AER: What declaring an agent type gives
 
@@ -288,8 +293,8 @@ test:crates/gui/farhelm-gui/src/launcher/view_tests.rs::prompt_and_conversation_
 
 ### R-QD59H: Selector labels
 
-Claude, Antigravity, Codex, Grok and Muse label it **conversation id**; Goose and OpenCode **session id**; Cursor **chat
-id**; Pi and OMP **session file**.
+Claude, Antigravity (TUI), Antigravity (ACP), Codex, Grok and Muse label it **conversation id**; Goose and OpenCode
+**session id**; Cursor **chat id**; Pi and OMP **session file**.
 
 enforced_by: review
 
@@ -304,6 +309,9 @@ enforced_by: test:crates/farhelm-helm/src/launches.rs::named_start_uses_resume_a
 test:crates/farhelm/tests/e2e/restart_with_resume.rs::named_create_runs_once_and_reports_identity_without_changing_saved_launch
 
 ### R-EKYNT: Passed literally
+
+For a directly integrated agent the selector never becomes an argument: the supervisor asks the agent to resume or load
+that conversation over its protocol (R-JE2Q9).
 
 enforced_by: review
 
@@ -369,7 +377,8 @@ test:crates/farhelm-supervisor/src/service/core.rs::initial_prompt_retry_keeps_r
 
 ### R-Y27QW: The prompt in the start argv
 
-With no initial prompt, the user types the first message into the agent's terminal.
+With no initial prompt, the user types the first message into the agent's terminal. A directly integrated agent's
+initial prompt is not an argument: the supervisor sends it as the session's first protocol turn (R-JE2Q9).
 
 enforced_by:
 test:crates/farhelm-supervisor/src/service/core.rs::initial_prompt_is_appended_after_expansion_only_for_its_create,
@@ -494,9 +503,13 @@ The resume selector Farhelm adds:
 - Pi `--session <verified-absolute-file>`;
 - OMP `--resume <verified-absolute-file>`;
 - Grok `--no-leader --resume <verified-conversation-id>`;
-- Antigravity `--conversation <conversation-id>`.
+- Antigravity (TUI) `--conversation <conversation-id>`.
 
-enforced_by: review
+A directly integrated agent (Antigravity (ACP)) has no resume command and no `{conversation}`: its stored launch is its
+start command alone, and Restart resumes the captured conversation over the agent's protocol.
+
+enforced_by: test:crates/farhelm-proto/src/session_launch.rs::direct_agent_launches_resume_over_their_protocol,
+test:crates/farhelm-helm/src/launches.rs::antigravity_acp_compiles_to_agy_acp_with_choices_as_launch_data, review
 
 ### R-C1SZ9: Command resume commands
 

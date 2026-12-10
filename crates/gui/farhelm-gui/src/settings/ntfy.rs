@@ -1520,15 +1520,17 @@ mod tests {
 
     /// The waiting switch's wording must name exactly the agents whose waits Farhelm can see, from the same answer the
     /// supervisor's readers are pinned to, and must not promise alerts for an agent read by change counting alone.
-    /// Specified: Claude Code and Codex are named for questions and approvals, Muse Code and Antigravity for the
-    /// folder-trust question only, and Goose, Pi, Cursor and the shells are not named.
+    /// Specified: Claude Code, Codex and Antigravity (ACP) are named for questions and approvals (the ACP variant's
+    /// permission requests are read from its protocol), Muse Code and the TUI Antigravity for the folder-trust
+    /// question only, and Goose, Pi, Cursor and the shells are not named.
     #[test]
     fn the_waiting_switch_names_the_agents_whose_waits_are_read() {
         let words = waiting_agents();
         assert!(
             words.starts_with("Covers questions and approvals in ")
                 && words.contains("Claude Code")
-                && words.contains("Codex"),
+                && words.contains("Codex")
+                && words.contains("Antigravity (ACP)"),
             "{words}"
         );
         assert!(
@@ -1551,15 +1553,26 @@ mod tests {
     }
 
     /// The blocked switch says which agents Farhelm asks to notify, from the same answer the supervisor's delivery is
-    /// pinned to. Specified: Claude Code, Codex, Muse Code, Goose, Pi and OMP are named; Cursor, Grok, Antigravity,
-    /// OpenCode and the shells are not.
+    /// pinned to. Specified: Claude Code, Codex, Muse Code, Goose, Pi, OMP and Antigravity (ACP) are named; Cursor,
+    /// Grok, the TUI Antigravity, OpenCode and the shells are not. Antigravity (ACP) gets the instruction in its
+    /// system prompt, while the TUI Antigravity gets none, so the check strips the ACP variant's name before looking
+    /// for a bare "Antigravity".
     #[test]
     fn the_blocked_switch_names_the_agents_that_get_the_instruction() {
         let words = blocked_agents();
-        for named in ["Claude Code", "Codex", "Muse Code", "Goose", "Pi", "OMP"] {
+        for named in [
+            "Claude Code",
+            "Codex",
+            "Muse Code",
+            "Goose",
+            "Pi",
+            "OMP",
+            "Antigravity (ACP)",
+        ] {
             assert!(words.contains(named), "{named} missing from {words}");
         }
-        let listed: Vec<&str> = words
+        let without_acp = words.replace("Antigravity (ACP)", "");
+        let listed: Vec<&str> = without_acp
             .split(|c: char| !c.is_alphanumeric())
             .filter(|word| !word.is_empty())
             .collect();

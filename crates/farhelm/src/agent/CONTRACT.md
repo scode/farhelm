@@ -97,7 +97,8 @@ here add the command-line surface on top of them. Agents are taught this surface
   stays 8.
 - R-59EY3: Host rows carry an additive `tailscale` flag (schema stays 8); the table shows it as a last `TAILSCALE`
   column (`yes` or `no`), and `KIND` stays the host's kind.
-- R-7XYR0: A listed session's `agent` is its agent type's word or `custom`, never a profile name.
+- R-7XYR0: A listed session's `agent` is its agent type's word (the one `--agent` takes, `antigravity-acp` included) or
+  `custom`, never a profile name.
 - R-NW1CY: A session row's `OFFER` is `resume` or the reason Restart cannot resume (spellings in detail), and never
   discloses the template, the captured conversation locator or a live-stop recommendation.
 - R-Q21HW: The sessions listing's restart offer has no `fresh_only` or `fallback_template` value; `resume` keeps its
@@ -165,8 +166,9 @@ here add the command-line surface on top of them. Agents are taught this surface
   separate hyphen-leading value, for callers from earlier releases.
 - R-5D35T: The help of a verb that also takes a positional (rename, template writes, host add and edit) names the `=`
   form for hyphen-leading option values.
-- R-RH61W: `--permissions` has a closed set of values; `--agent` accepts built-in agent names and registered
-  custom-agent IDs, which start with a lowercase letter or digit.
+- R-RH61W: `--permissions` has a closed set of values; `--agent` accepts built-in agent names (the experimental
+  `antigravity-acp` included) and registered custom-agent IDs (except one a built-in type's word took over, R-8TTK1),
+  which start with a lowercase letter or digit.
 
 **Refused flags and commands**
 
@@ -200,7 +202,8 @@ here add the command-line surface on top of them. Agents are taught this surface
 
 - R-ZZXEG: What agents were taught (`farhelm spawn`, the `farhelm agent` verbs, their flags and aliases, and the output
   agents are told to read) is part of the cross-version surface newer binaries keep accepting; breaks already decided
-  stay as they were (the refusals above), and a new retirement is a decision to surface (R-V6CP2).
+  stay as they were (the refusals above, and R-8TTK1's exception in detail), and a new retirement is a decision to
+  surface (R-V6CP2).
 
 ## Rules
 
@@ -291,7 +294,11 @@ test:crates/farhelm/tests/agent_cli.rs::hosts_json_has_the_exact_discovery_envel
 
 ### R-7XYR0: A session's agent label
 
-enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_sessions_agent_is_its_agent_kind_or_custom
+Antigravity (ACP)'s agent kind and launch harness share the word `antigravity-acp`, so the label is one `--agent`
+accepts.
+
+enforced_by: test:crates/farhelm-helm/src/agent_requests.rs::a_sessions_agent_is_its_agent_kind_or_custom,
+test:crates/farhelm-proto/src/lib.rs::agent_kind_restart_and_terminal_selector_vocabulary_json_shapes_are_pinned
 
 ### R-NW1CY: The OFFER cell
 
@@ -544,9 +551,14 @@ enforced_by: review
 
 ### R-RH61W: Closed and well-formed launch choices
 
-Neither can begin with `-`, so R-T5BK9 need not cover them.
+Neither can begin with `-`, so R-T5BK9 need not cover them. A built-in name never becomes a new custom agent ID:
+registration refuses any ID the built-in decoder accepts, hyphenated `antigravity-acp` included. A registration saved
+before its ID became a built-in word keeps its sessions and templates, but `--agent` with that word selects the built-in
+type (R-8TTK1, R-7K330).
 
-enforced_by: test:crates/farhelm/src/main.rs::an_unknown_launch_choice_lists_the_choices, review
+enforced_by: test:crates/farhelm/src/main.rs::an_unknown_launch_choice_lists_the_choices,
+test:crates/farhelm/src/main.rs::antigravity_acp_is_a_built_in_agent_word,
+test:crates/farhelm-proto/src/launch.rs::antigravity_acp_has_its_hyphenated_wire_word, review
 
 ### R-YM73E: No agent-confirmed YOLO
 
@@ -623,6 +635,9 @@ enforced_by: review
 Beyond R-A2BX8 (a newer `farhelm` accepts everything a running or resumable session was handed): the output agents are
 told to read includes the `--json` fields and values the instructions name, the `*` that marks the agent's own session
 or host, the session id that spawn, create and clone print, and the flags a refusal tells them to add.
+
+One such decision was surfaced and taken: an agent told to pass a custom agent's ID to `--agent` reaches the built-in
+type once a later release makes that ID a built-in type's word (R-8TTK1).
 
 Why: the instructions pointer and `farhelm agent instructions` put that text in the agent's context, and in a resumed
 conversation's, so the agent keeps typing and parsing what it was told after the binary behind it has changed.

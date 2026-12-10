@@ -250,6 +250,7 @@ async fn queued_download_bytes_cannot_enter_a_reused_channel() {
         rows: 24,
         if_unowned: false,
         lease: "reuse-refused".into(),
+        stream: farhelm_proto::StreamKind::Grid,
     })
     .await;
     peer.control(&ControlMsg::BeginUpload {

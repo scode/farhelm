@@ -230,7 +230,8 @@ fn outside_argv(harness: LaunchHarness, profile: &Harness) -> Option<Vec<String>
                 argv.extend(["--model".into(), model.into()]);
             }
         }
-        Claude | Codex | Goose | Muse | Pi | Omp | Cursor | OpenCode | Bash | Zsh | Custom => {
+        Claude | Codex | Goose | Muse | Pi | Omp | Cursor | OpenCode | Bash | Zsh | Custom
+        | AntigravityAcp => {
             return None;
         }
     }
