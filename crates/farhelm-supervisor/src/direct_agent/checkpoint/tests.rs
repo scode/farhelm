@@ -110,6 +110,15 @@ pub(crate) fn mid_turn_core() -> Core {
         &line(json!({ "jsonrpc": "2.0", "id": 2, "result": {} })),
         1_003,
     );
+
+    // The fixture starts the turn after the host has written the setup
+    // messages. The initialize message includes this build's version, so its
+    // byte count must not determine the golden checkpoint's input position.
+    core.assign(0);
+    while let Some((start, bytes)) = core.next_unsent() {
+        core.acknowledged(start + bytes.len() as u64, InputOutcome::Written);
+    }
+
     core.on_input(
         DirectAgentInput::SendPrompt {
             text: "add a test".to_string(),
@@ -154,18 +163,9 @@ pub(crate) fn mid_turn_core() -> Core {
         1_007,
     )
     .expect("queued");
-    // Everything sent so far was written, except the prompt's message.
-    core.assign(0);
-    let body = core.checkpoint_body();
-    let prompt_start = body
-        .runtime
-        .intents
-        .iter()
-        .rev()
-        .find(|intent| intent.kind == OutboundKind::Prompt)
-        .and_then(|intent| intent.start)
-        .expect("the prompt has a position");
-    core.acknowledged(prompt_start, InputOutcome::Written);
+    // Use the host position captured in the golden fixture. The prompt is
+    // assigned but still unwritten, so restoring has to recover its position.
+    core.assign(539);
     stdout(
         &mut core,
         b"{\"jsonrpc\":\"2.0\",\"method\":\"session/upd",
