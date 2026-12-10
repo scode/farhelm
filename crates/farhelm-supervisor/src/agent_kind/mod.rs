@@ -131,7 +131,9 @@
 //!   that kind's own helpers: argv grammar, record and locator parsing, and
 //!   the vendor-file verification some locators need. The
 //!   `delivers_instructions` test seam reads the start expansion to
-//!   determine which integrations need a live instructions-delivery case.
+//!   determine which integrations need a live instructions-delivery case,
+//!   and `supports_prompt_delivery_for_test` reads [`prompt_delivery`] to
+//!   determine which need a live prompt-delivery case.
 //!   Screen readers:
 //!   `screen_reader.rs`, including exhaustive launch-harness permission-footer
 //!   and workspace-trust readers (separate from activity kinds so Muse and
@@ -238,10 +240,11 @@ pub(crate) enum PromptDelivery {
     Typed { submit: &'static [u8] },
 }
 
-/// The experimentally verified submit route, including busy-turn queueing.
-/// Codex Enter steers the current turn; Tab queues it and also submits at idle.
-/// Claude Enter submits at idle and queues while working. Unsupported kinds
-/// must stay explicit so adding a kind requires deciding its delivery contract.
+/// The experimentally verified submit route, including busy-turn queueing
+/// (R-D8ZF7). Codex Enter steers the current turn; Tab queues it and also
+/// submits at idle. Claude Enter submits at idle and queues while working.
+/// Unsupported kinds must stay explicit so adding a kind requires deciding
+/// its delivery contract.
 #[warn(clippy::wildcard_enum_match_arm)]
 pub(crate) fn prompt_delivery(kind: AgentKind) -> Option<PromptDelivery> {
     match kind {
@@ -258,30 +261,34 @@ pub(crate) fn prompt_delivery(kind: AgentKind) -> Option<PromptDelivery> {
     }
 }
 
+/// Test seam: whether running-agent prompt delivery supports `kind`, so the live drift suite can check that it runs a
+/// prompt-delivery case for exactly the kinds the supervisor would deliver to.
+///
+/// The drift suite's prompt-delivery category keeps its own list of harnesses with a live case, and a guard test there
+/// compares that list with this answer for every built-in launch harness. A built-in kind that gains a delivery route
+/// here therefore fails the guard until it also gets a live case. It answers only whether a route exists; which submit
+/// key the route types stays private to [`prompt_delivery`].
+#[cfg(feature = "test-seams")]
+pub fn supports_prompt_delivery_for_test(kind: AgentKind) -> bool {
+    prompt_delivery(kind).is_some()
+}
+
 #[cfg(test)]
 mod prompt_delivery_tests {
     /// A single submit key per kind must cover idle and busy composers;
     /// selecting Enter for busy Codex would steer its current turn instead.
+    /// Every other kind is checked to have no route, so a kind added to
+    /// `AgentKind` cannot gain prompt delivery without this test naming it.
     #[test]
     fn prompt_strategies_pin_the_verified_submit_keys_and_supported_kinds() {
         use super::{AgentKind, PromptDelivery, prompt_delivery};
-        assert_eq!(
-            prompt_delivery(AgentKind::Claude),
-            Some(PromptDelivery::Typed { submit: b"\r" })
-        );
-        assert_eq!(
-            prompt_delivery(AgentKind::Codex),
-            Some(PromptDelivery::Typed { submit: b"\t" })
-        );
-        for kind in [
-            AgentKind::Goose,
-            AgentKind::Pi,
-            AgentKind::Omp,
-            AgentKind::Grok,
-            AgentKind::Muse,
-            AgentKind::Generic,
-        ] {
-            assert_eq!(prompt_delivery(kind), None, "{kind:?}");
+        for &kind in AgentKind::ALL {
+            let expected = match kind {
+                AgentKind::Claude => Some(PromptDelivery::Typed { submit: b"\r" }),
+                AgentKind::Codex => Some(PromptDelivery::Typed { submit: b"\t" }),
+                _ => None,
+            };
+            assert_eq!(prompt_delivery(kind), expected, "{kind:?}");
         }
     }
 }
