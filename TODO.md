@@ -61,6 +61,16 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   this test plan (a product change and a release note it had ruled out), or also keeping the old standalone Claude check
   until the fix lands. Plan: `plans/queue/drift-subagent-report-rejection.md`.
 
+- **Revisit the Restart reason wording for Antigravity (ACP) sessions.** On 2026-12-10 the landing monitor answered
+  `directly-integrated-harnesses-acp`'s block on your behalf. When Antigravity (ACP)'s agent cannot continue a
+  conversation, the Restart reason the rules required ("Restart becomes available as soon as it starts", or "never
+  captured") would be false, possibly for every such session if `agy` supports neither resume nor load. The monitor
+  approved rewording two product rules: R-1DHJ0, so a directly integrated agent's reason says Farhelm has no
+  conversation it can resume, points to Restart with…, and still invites feedback; and R-C34JG, so its refusal names the
+  conversation the session kept. The app and the CLI say the same, with no protocol change. The alternatives were
+  shipping the false wording with a follow-up to fix it, or adding a separate restart-offer reason to the protocol.
+  Plan: `plans/queue/directly-integrated-harnesses-acp.md`.
+
 - **Revisit pinning New terminal at the right end of the session's tab area.** On 2026-11-27 the landing monitor,
   landing `terminal-tab-hover-close` (#5096), blocked it because pressing `+` (New terminal) twice without moving the
   pointer pressed the new tab's close button the second time (the new tab's left slot lands where `+` was), and answered
