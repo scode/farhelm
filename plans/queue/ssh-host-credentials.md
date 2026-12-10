@@ -813,3 +813,87 @@ conflicts; no PR merged):
   Take over's credential settlement fails (a database error or the 30 second wait for the host's delivery lock), the
   pending mark is cleared anyway, so an unchanged next pass sends nothing and older connections stay unfenced until the
   next change. Keeping the mark set on failure, as a cancelled settlement already does, would close that window.
+
+## Blocked
+
+Blocked on 2026-12-10 (claim ced247).
+
+### Two product rule wordings need your approval before this plan can deliver
+
+This plan lets ordinary SSH hosts use the credentials saved in Settings → Credentials (a GitHub token, and API endpoint
+tokens for Claude Code and Codex), chosen per host in a new Credentials section of Host settings. They reach a host as
+two private files in its supervisor's state directory, which agents and terminal tabs read when they start. Both PRs are
+built: #5226 (delivery) and #5234 (Host settings and Settings → Credentials). Nothing has landed.
+
+The last answer (adding the Take over rule R-QXX9C) is applied, and the final spec review then found two product rule
+questions. Your earlier answers approve specific wordings only, and say any other change to a product rule blocks, so
+both come to you. Neither needs a code change if you take the recommendation.
+
+### 1. How a managed checkout clone gets the GitHub token (R-TJCEE)
+
+When a session starts with a managed checkout (a GitHub repository Farhelm clones for it), the clone uses the host's Git
+credentials. The checkouts rule R-TJCEE said, before this plan: summary "The clone uses the constructed HTTPS GitHub URL
+with the target user's ordinary credentials", detail "Farhelm manages no credentials for it."
+
+That was already untrue before this plan: the GitHub token rule (R-865TB) says the token Farhelm delivers reaches agents
+as `GH_TOKEN` "so managed checkout clones see it too", and on environment hosts Farhelm sets up `gh` as Git's credential
+helper (R-2DMB9). This plan extends the delivered token to ordinary SSH hosts, where only `GH_TOKEN` is used and `gh` is
+never set up (approved at planning). The supervisor runs a managed checkout's clone with the delivered token in its
+environment as `GH_TOKEN`. Git itself does not read `GH_TOKEN`, so on an ordinary SSH host a private repository clone
+signs in with that token only if the host's own Git is already set up to use `gh` (as the R-865TB wording you approved
+at planning says); otherwise it still needs the host's own Git credentials. The stack rewrote R-TJCEE to match:
+
+- summary: "The clone uses the constructed HTTPS GitHub URL with the target user's ordinary Git credentials; a
+  Farhelm-managed GitHub token reaches it only as `GH_TOKEN` (R-865TB), on environment recipe hosts through the gh
+  helper R-2DMB9 configures."
+- detail: "The URL is built from the validated pair; Farhelm adds no credentials to the URL or Git's configuration, and
+  a Farhelm-managed GitHub token reaches the clone only as `GH_TOKEN` (R-865TB). On an environment recipe host that
+  token reaches Git through the gh credential helper R-2DMB9 configures, which holds no credential itself."
+
+The spec review rates this a change of meaning ("manages no credentials" becomes "adds none to the URL or Git's
+configuration", and "only as `GH_TOKEN`" is a new promise), which no approval names.
+
+Options:
+
+- (a) Approve the wording as written. It describes what the code does and what R-865TB and R-2DMB9 already promise. It
+  promises that the token is present for the clone as `GH_TOKEN`, not that every clone on an SSH host uses it. The cost:
+  "only as `GH_TOKEN`" becomes a promise later changes must keep.
+- (b) Revert R-TJCEE to its old text. The rule then stays untrue, as it was before this plan, and now also for SSH
+  hosts; the spec review would record it as a known defect.
+
+Recommendation: (a).
+
+### 2. A failed removal at Take over of the local host is not shown (R-QXX9C)
+
+R-QXX9C, the rule your last answer added, says that taking over this machine's own local host removes the credential
+files another Farhelm delivered there, and that "the removal is best effort". When that removal fails (the local
+supervisor does not answer in time, or the file cannot be removed), the helm logs it and nothing else: no warning
+appears, and nothing retries it, because this helm never delivers credentials to its local host and so never touches the
+local host's credential files again. The other installation's token then keeps reaching sessions on this machine, which
+is what the rule exists to prevent. Nothing in this Farhelm clears it later: the file stays until someone deletes it by
+hand, and a user who is never warned has no reason to.
+
+Elsewhere, "best effort" for credential removal (R-42X20) means a failure is reported and the host catches up at its
+next connection. The product spec allows a silent best-effort exception only where a rule says so with its reason. The
+last answer approved the rule's wording ending "the removal is best effort" and said "Keep the code as built", but it
+did not say whether a failure may go unreported, and no rule states that it is silent. The spec reviews split on whether
+that needs you: one round said it does, the latest said R-QXX9C's "best effort" already covers it. I include it so that
+one answer settles it; writing the silence down is a product rule wording only you can approve.
+
+Options:
+
+- (a) Accept it as built and say so: add to R-QXX9C's detail "A removal that fails or does not finish is logged on the
+  helm and leaves the file in place; nothing shows it, since the local host has no credentials of its own for a warning
+  to describe." No code change. A follow-up can add a warning later.
+- (b) Show it: a failed removal raises the **Credentials not delivered** warning on the local host, in its details, its
+  rail avatar and the attention list. That changes the attention list rule (R-JPHQX, which covers only hosts Farhelm
+  delivers credentials to) and the code, and means another round of building and review.
+
+Recommendation: (a), with (b) as a follow-up. The failure needs this machine's own supervisor to fail a file removal
+during Take over, which I have no sign happens in practice, and (a) at least writes the gap down where readers of the
+rule look.
+
+### What happens after the answer
+
+The next executor applies the approved wording (and, for 2(b), builds the warning), cites your answer in the spec's
+change log, runs the spec review again, and delivers.
