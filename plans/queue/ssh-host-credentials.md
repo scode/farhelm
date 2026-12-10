@@ -590,3 +590,83 @@ needs the maintainer (`.agents/spec-compliance-review.md`, "Rules that need the 
 **Ordinary SSH hosts can now use your named credentials.** In any SSH host's settings, you can assign a saved GitHub
 token or Claude Code and Codex API endpoint from Settings → Credentials, and replacing a token pushes the update to
 connected hosts automatically.
+
+## Blocked
+
+Blocked on 2026-12-10 (claim fecfa1).
+
+### Can a removed credential come back after a reconnect and stay, with nothing reported?
+
+Before this plan, saved credentials from Settings → Credentials (GitHub tokens and API endpoint tokens) reached only
+environments, the sandboxes and containers built from recipes. On an ordinary SSH host the user had to set up a token or
+an endpoint by hand. This plan lets an ordinary SSH host use them too. Host settings gains a Credentials section with
+**Save credentials**. The helm sends the choices to the host's supervisor over the connection it already has, and the
+supervisor writes them into two private files on the host, which agents read when they start:
+
+- one file holds the Claude Code and Codex API endpoint choices;
+- the other holds the GitHub token.
+
+Both PRs are built and pushed: #5226 (delivery) and #5234 (Host settings and Settings → Credentials). The final spec
+review found one product question that only you can answer.
+
+### The gap
+
+Suppose the helm sends a credential change, and the connection to the host stalls before the supervisor reads it. The
+helm decides the connection is dead and drops it, but the request it already sent can still be waiting, unread, on the
+supervisor's end of that old connection, where the supervisor can read it later. Meanwhile the helm reconnects, and the
+user saves a newer choice for the same file, typically removing a token they had just selected. In rare cases the
+supervisor applies the newer request first and reads the stale one afterwards. Then the stale one wins:
+
+- the earlier choice is back in the file, and new sessions on that host use it;
+- Host settings shows the newer choice as saved and delivered, with no warning;
+- later connects change nothing, because the helm's record says the file is current.
+
+It stays that way until that file next changes. A user who removed a token so that the host would stop holding it would
+not find out. Within a single connection the supervisor already applies requests in order; only this case, across an old
+and a new connection, is open.
+
+How narrow it is: the stale request must stay unread on the old connection for as long as it takes the helm to
+reconnect, for the user to save again, and for the newer request to be applied. I found no fixed time limit on that. It
+takes a stalled network path, or a stalled supervisor, holding the old request while the new connection is set up and
+served. A connection that fails cleanly cannot cause it.
+
+When the plan was made, you approved the product rule for credential removal (R-42X20, "Removal is best effort"). It
+says: "a push that fails is reported, and the host reconciles at its next connection". In this gap neither happens.
+During execution I recorded the gap as accepted in the supervisor's own spec (rule R-4FXJF). The spec review ruled that
+a rule in a module's own spec cannot accept a departure from a product rule, so this needs your decision.
+
+### Options
+
+1. **Accept the gap and say so in the product rule.** Add to R-42X20's detail: "Accepted gap: if a connection drops
+   while the supervisor still holds an unread delivery from it, and the host reconnects and is sent a newer change to
+   the same file, the older delivery can in rare cases be applied after the newer one; the older content then stays,
+   with nothing reported, until that file next changes (R-4FXJF)." A follow-up TODO entry would track closing it. The
+   plan lands after this edit and its review.
+2. **Close it now with an order the helm assigns.** Each delivery request would carry a number the helm assigns per host
+   and file, increasing over time. The supervisor would refuse a request older than the last one it applied. A refusal
+   would tell the helm the supervisor's latest number, so that when a different helm takes the host over, its count
+   (which may start lower) can jump ahead of the previous helm's. This plan's own protocol version bump is not released
+   yet, so no extra bump is needed. It does change the helm–supervisor protocol and the delivery design on both sides,
+   and it means another full round of building and review before the plan can land.
+3. **Heal it at the next connect.** The helm would send both files on every connect to an ordinary SSH host, instead of
+   skipping files its record says are current. That does not close the race, but a stale file would last only until the
+   next reconnect, which matches R-42X20's "reconciles at its next connection". It would still report nothing in the
+   meantime, and a host that stays connected for days keeps the stale file for days. Cost: two small file writes on
+   every SSH connect, made before the host counts as connected, and a change to a delivery design that has been through
+   many review rounds. It would still need an accepted-gap note in R-42X20 for the missing report, narrower than option
+   1's.
+
+A fourth idea, having the supervisor discard unread requests from an old connection once a newer one arrives, needs the
+supervisor to know which connection is current. Around a reconnect the helm can briefly deliver over two connections at
+once, and a version of this I considered during execution put requests in the wrong order in one of those cases. Doing
+it safely is the same design work as option 2.
+
+### Recommendation
+
+Option 1, with a follow-up to close the gap. It takes a stalled connection holding an unread credential request, a
+reconnect, and a newer save, in that order. The effect is real: a token the user removed, or a choice they replaced,
+stays on the host and is used by new sessions there while Host settings says it is gone, until that credential changes
+again. But it needs that whole sequence to line up, and I have seen nothing suggesting it happens in practice. Closing
+it properly (option 2) is protocol and design work the plan never planned or reviewed, and it fits better as a follow-up
+designed on its own than as a late addition to a stack that has been through many review rounds. Option 3 costs every
+SSH connect something, for a partial fix.
