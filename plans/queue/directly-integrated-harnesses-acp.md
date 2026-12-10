@@ -1354,3 +1354,64 @@ option (c) is a new CLI spelling outside this plan. Option (a) keeps every saved
 CLI spelling in a rare case, which the spec then states where a reader of the custom agent rules looks. For the second,
 the behavior is what approval 18 intended, and without the pointer a reader of R-S0XCJ's summary alone would send focus
 to a shell tab. It follows the same pattern as the text size pointers approved for R-7V91N and R-WQ1JJ.
+
+## Blocked
+
+Blocked on 2026-12-10 (claim a7525f).
+
+### Approve wording: a prompt, answer or cancel in an Antigravity (ACP) session clears its blocked mark
+
+The Antigravity (ACP) stack is built, rebased on main as of 2026-12-10, and pushed as drafts (agent host #5245, protocol
+and helm #5246, supervisor runtime #5247, desktop view #5248, docs #5249). The wording the landing monitor approved on
+your behalf on 2026-12-10 is applied: custom agents saved under an ID that later became a built-in agent type keep
+working, and keyboard focus returns to the agent's own surface, not a shell tab. Everything else the whole-stack
+spec-compliance review found is fixed, except one product-rule wording that no approval covers. The plan's Decisions say
+any other change to a root product rule blocks, so it waits for you.
+
+#### What happens
+
+When an agent tells Farhelm it is blocked, its row in the session list gets a blocked mark. Product rule R-KAMR0 (the
+session status row part) says when that mark clears. Its summary reads: "The blocked mark clears when the user switches
+to the session or acts in its terminal, or when the session stops, restarts, ends, is replaced, deleted or unlisted
+(details in detail)." Its detail spells out acting in the terminal as typing, pasting, clicking or dragging in it.
+
+An Antigravity (ACP) session has no terminal of its own. The product part for these agents says the session's main
+surface "is the direct-agent surface, not a terminal" (R-GB343). As built, the mark on such a session also clears when
+the user sends the agent a prompt, answers its permission question or cancels its turn. Changing the agent's mode or a
+setting such as its model does not clear it. Neither does clicking in the transcript or typing a prompt that has not
+been sent yet: the mark clears only when the agent receives something. You approved exactly that behavior at planning,
+on 2026-12-08, together with the same inputs counting as attention for waiting and blocked alerts (for alerts, a key,
+click or scroll inside a waiting surface counts too). For alerts, the approval also put the wording into the product
+rule (R-8XZ82 now says "For a directly integrated agent, sending a prompt, answering a permission question or cancelling
+the turn counts as typing into its terminal"). For the blocked mark, the plan recorded it only in the helm's own module
+rule (R-X79PX), and R-KAMR0 was never brought in line. A reader of R-KAMR0 alone would conclude that in these sessions
+of everything the user types or clicks, only input in a shell tab clears the mark.
+
+#### Options
+
+- (a) Approve one sentence in R-KAMR0's detail, following the pattern of R-8XZ82: "For a directly integrated agent,
+  sending a prompt, answering a permission question or cancelling the turn counts as typing into its terminal; changing
+  its mode or a setting such as its model does not." Also change its summary to: "The blocked mark clears when the user
+  switches to the session or acts in its terminal (a directly integrated agent's prompt, answer or cancel included), or
+  when the session stops, restarts, ends, is replaced, deleted or unlisted (details in detail)." This is a wording
+  change only: nothing users see changes, and the code stays as built and approved.
+- (b) Approve the detail sentence only, leaving R-KAMR0's summary line unchanged. Nothing users see changes either. The
+  summary's "(details in detail)" already points there, but a reader who stops at the summary still reads "acts in its
+  terminal" as the whole story for these sessions.
+- (c) Keep R-KAMR0 as written and change the app: in an Antigravity (ACP) session, the mark clears only by switching to
+  the session or by its other end conditions. A user who answers the agent in a session that is already open then keeps
+  seeing the blocked mark until they click the session's row again or switch to it from elsewhere. The alerts rule would
+  still count that answer as attention, so the blocked alert is held back while the mark stays: the two rules would
+  disagree about the same act. The cost only matters when the user is already in the session, since switching to a
+  session clears its mark anyway: one extra click, plus a blocked mark that sits next to an answer they already gave.
+  This reverses part of the 2026-12-08 approval.
+
+**Recommendation: (a).** It writes down the behavior you approved, where a reader of the blocked mark's rules looks for
+it. It also follows the pattern of the alerts rule and of the summary pointers approved on your behalf on 2026-12-10 for
+the text-size rules (R-7V91N, R-WQ1JJ) and the focus rule (R-S0XCJ).
+
+#### What happens after the answer
+
+The next executor applies the approved wording (spec text and a history entry citing your answer; no code change for (a)
+or (b)). It then re-runs the spec-compliance review on the stack and delivers. For (c), it also changes the helm's
+clearing rule and its tests. A draft of the delivery report is in the plan's record.
