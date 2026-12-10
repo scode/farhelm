@@ -236,13 +236,20 @@ pub(crate) use farhelm_proto::yolo::effective_program_index;
 /// typing for one integration without changing the others.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PromptDelivery {
-    /// One bracketed paste followed by this key, correct at idle and while busy.
+    /// One bracketed paste followed by this key, sent the same way at idle and
+    /// while busy; what the agent then does with a busy prompt is on
+    /// `prompt_delivery`.
     Typed { submit: &'static [u8] },
 }
 
-/// The experimentally verified submit route, including busy-turn queueing
-/// (R-D8ZF7). Codex Enter steers the current turn; Tab queues it and also
-/// submits at idle. Claude Enter submits at idle and queues while working.
+/// The submit key per kind, the same at idle and while busy (R-D8ZF7). Codex's
+/// Enter steers the current turn, so Codex gets Tab, which queues behind a
+/// running turn and also submits at idle. Claude gets Enter, which submits at
+/// idle. While Claude is working, Claude Code 2.1.341 shows the prompt as
+/// queued but hands it to the model inside the running turn at its next step
+/// rather than after the turn, so it can replace that turn's reply; whether to
+/// accept that is open (TODO.md, **Decide how a follow-up prompt reaches a
+/// working Claude.**). The live `prompt_delivery` drift category checks both.
 /// Unsupported kinds must stay explicit so adding a kind requires deciding
 /// its delivery contract.
 #[warn(clippy::wildcard_enum_match_arm)]

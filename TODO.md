@@ -182,6 +182,19 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   (three seconds). If the first refresh fails before the delete reply arrives, Trash may show the read failure without
   showing the accepted removal.
 
+- **Decide how a follow-up prompt reaches a working Claude.** The dormant feature that lets one agent send a follow-up
+  prompt into another running session (switched off at the helm) types the prompt as a bracketed paste and then Enter on
+  Claude. The `prompt_delivery` drift case `drift_claude` found that Claude Code 2.1.341 shows such a prompt as "Queued"
+  while a turn runs, but as soon as the turn's running tool step finishes it hands the prompt to the model inside that
+  same turn, before the turn's own reply. The model then answered only the new prompt, and the reply the running turn
+  was about to give never appeared (drift runs 8c1c23ad-7f3b-4399-bb72-0e3f053ecac4,
+  18233749-9f17-4b9a-8ad7-2b3bb2606fdd, 732ad3cd-91d5-4f61-876e-8e1673775b89 and 6e121565-cdf0-45a2-8fe3-a648ff3205e1).
+  Codex, which Farhelm submits to with Tab, waits for the running turn to end. Settle this before the feature is
+  switched on: either find a Claude submit route that waits for the turn to end, which changes R-D8ZF7, or accept
+  Claude's behavior and document it, which changes the case's busy check. Until then that case is expected to fail its
+  busy check (`docs/harness-drift-tests.md`, the known-failure paragraph after the `prompt_delivery` category's
+  description).
+
 ## Near term
 
 - **Support directly integrated harnesses (e.g., via ACP).** Support directly integrated harnesses, such as through ACP.
@@ -300,11 +313,6 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   is left that does not belong to "phase 3". Recorded by the maintainer on 2026-11-18 from the plan's review.
 
 ### Drift test feature coverage
-
-- **Drift tests: running-agent prompt delivery via bracketed paste.** Verify live Claude and Codex TUIs enable terminal
-  bracketed paste mode, and that Farhelm's bracketed-paste plus Enter (Claude) or Tab (Codex) submits cleanly at idle,
-  preserves multiline prompts without premature submission, and queues cleanly while busy. Plan:
-  `plans/queue/drift-bracketed-paste-delivery.md`.
 
 - **Drift tests: environment and recipe credential delivery.** Using isolated Claude (`CLAUDE_CONFIG_DIR`) and Codex
   (`CODEX_HOME`) directories and a local loopback stub HTTP endpoint (zero API cost), verify real Claude and Codex CLIs
