@@ -1037,87 +1037,119 @@ Protocol alongside the existing terminal mode, with a local terminal-styled inte
 exact Waiting status. This is experimental and labeled as such in the launcher and session view; raw terminal mode
 remains unchanged.
 
-## Blocked
+## Decisions
 
-Blocked on 2026-12-10 (claim 5d0dc6).
+### 2026-12-10: answer to a blocked question
 
-### Restart's "why unavailable" wording is false for Antigravity (ACP) when its agent cannot continue a conversation
+The question, as the executor put it:
 
-The work is built and pushed as draft PRs (agent host #5245, protocol and helm #5246, supervisor runtime #5247, desktop
-view #5248, docs #5249). Every review gate passed except this one point, which needs a product-rule decision. No earlier
-decision of yours covers it.
+> Blocked on 2026-12-10 (claim 5d0dc6).
+>
+> ### Restart's "why unavailable" wording is false for Antigravity (ACP) when its agent cannot continue a conversation
+>
+> The work is built and pushed as draft PRs (agent host #5245, protocol and helm #5246, supervisor runtime #5247,
+> desktop view #5248, docs #5249). Every review gate passed except this one point, which needs a product-rule decision.
+> No earlier decision of yours covers it.
+>
+> This plan adds Antigravity (ACP): Antigravity driven by Farhelm itself over the Agent Client Protocol, with a session
+> view Farhelm draws, instead of through Antigravity's terminal UI. The plan and its rules call such an agent "directly
+> integrated"; Antigravity (ACP) is the only one. When the agent advertises resume or load (the Agent Client Protocol's
+> capabilities for continuing an earlier conversation), Farhelm captures the session's conversation as soon as the
+> session starts, and Restart resumes it over the protocol. When the agent advertises neither, nothing is captured.
+> Whether real Antigravity (its `agy` command) advertises either is not verified: no test in this plan ran a live agent,
+> and nothing is known either way.
+>
+> #### What happens today
+>
+> The plan gave the executor latitude over what Restart does when the agent cannot continue a conversation. The executor
+> decided that Restart never quietly opens a new conversation in its place, and wrote that down as a rule the plan adds
+> to the supervisor's specs (R-A6JEC):
+>
+> - A Restart that the agent cannot continue fails, and the session keeps the conversation it had. The failed Restart's
+>   error names that conversation's ID, and the session list keeps showing the error.
+> - While the session's current agent is known to be unable to continue any conversation (it advertises neither resume
+>   nor load), plain Restart is greyed out, and the supervisor refuses it up front, naming the kept conversation.
+> - The way back is Restart with… in the Restart menu, naming that ID, with a launch whose agent can continue it.
+>
+> #### The rule it contradicts
+>
+> `CONTRACT/session-view.md`, R-1DHJ0, current text: "For conversation-reporting agents, the reason names the agent and
+> when Restart normally becomes available, or says the conversation was never captured, and invites feedback." Its
+> detail says a running session's explanation gives the agent's timing, and an ended session's says the conversation was
+> never captured. R-C34JG adds: "The supervisor's refusal of such a Restart and the agent instructions state the same
+> timing, without the feedback invitation."
+>
+> Antigravity (ACP) counts as a conversation-reporting agent (one whose conversation ID Farhelm records so Restart can
+> resume it), so the desktop app shows the wording the rule requires. Running: "...for Antigravity (ACP) sessions,
+> Restart becomes available as soon as it starts; until then, Restart with… in the Restart menu can restart this session
+> on a conversation you name by ID, with a launch whose agent can continue it (a failed Restart's error names the ID),
+> and ...". Ended: "Farhelm never captured this Antigravity (ACP) session's conversation, so Restart can't resume it;
+> Restart with… ...". The `farhelm` CLI's restart offer, which agents read, says the same.
+>
+> That wording is false in two cases:
+>
+> - A session that captured a conversation in an earlier run, whose current agent cannot continue any (the agent was
+>   updated to a build without resume or load, or a Restart with… chose a launch whose agent lacks them). The running
+>   message is wrong because Restart will not become available, and the ended message is wrong because a conversation
+>   was captured. The supervisor's refusal names the kept conversation rather than a timing, which also departs from
+>   R-C34JG. This case is rare.
+> - If real `agy` advertises neither resume nor load, no Antigravity (ACP) session ever captures a conversation, and
+>   every running session says Restart "becomes available as soon as it starts", which never happens. In that case the
+>   false message is the normal one, not a rare one.
+>
+> The executor added the pointer to Restart with… so the user still finds the way back, and left R-1DHJ0 alone because
+> changing a product rule is not its call. All four spec-compliance reviewers of the whole stack found that the built
+> behavior contradicts R-1DHJ0 and R-C34JG in these cases, and that settling it is a product-rule decision for you.
+>
+> #### Options
+>
+> - **(a) Accept it as a known gap.** Deliver as built, with a Plan follow-ups entry to reword the message once real
+>   `agy`'s support for resume or load is known. No more work now. The first half of the reason is false in the cases
+>   above, and the pointer after it is right. If real `agy` turns out to advertise neither, this ships a wrong message
+>   for every Antigravity (ACP) session.
+> - **(b) Reword the two rules for directly integrated agents, and make the app and the CLI say it.** Proposed R-1DHJ0
+>   summary: "For conversation-reporting agents, the reason names the agent and when Restart normally becomes available,
+>   or says the conversation was never captured, and invites feedback; a directly integrated agent's reason instead says
+>   Farhelm has no conversation it can resume for the session and points to Restart with… in the Restart menu." Proposed
+>   R-C34JG summary: "The supervisor's refusal of such a Restart and the agent instructions state the same timing,
+>   without the feedback invitation; a directly integrated agent's refusal names the conversation the session kept
+>   instead (R-A6JEC)." The executor would then change the desktop app's reason and the CLI's restart offer text for
+>   these agents, with tests, inside this plan (a few hours), with no protocol change. Without a protocol change the app
+>   cannot tell these cases from a session that has not captured its conversation yet, so one message serves all of
+>   them. That costs little: a session whose agent can continue conversations captures its conversation as soon as it
+>   starts, so the timing the message drops is almost never the useful part.
+> - **(c) Add a separate restart-offer reason to the protocol** for "this run's agent can continue no conversation",
+>   carrying the kept conversation's ID when there is one, so the app and the CLI can say exactly that. The most precise
+>   wording, and it keeps the timing message for sessions that simply have not captured yet. But it is a protocol
+>   change, a new state that agents reading the CLI must handle, and new product wording, for an experimental agent.
+>
+> Recommendation: (b). It makes every sentence the user and agents see true in all of these cases, with no protocol
+> change, at the cost of a few hours inside this plan.
 
-This plan adds Antigravity (ACP): Antigravity driven by Farhelm itself over the Agent Client Protocol, with a session
-view Farhelm draws, instead of through Antigravity's terminal UI. The plan and its rules call such an agent "directly
-integrated"; Antigravity (ACP) is the only one. When the agent advertises resume or load (the Agent Client Protocol's
-capabilities for continuing an earlier conversation), Farhelm captures the session's conversation as soon as the session
-starts, and Restart resumes it over the protocol. When the agent advertises neither, nothing is captured. Whether real
-Antigravity (its `agy` command) advertises either is not verified: no test in this plan ran a live agent, and nothing is
-known either way.
+The maintainer's answer:
 
-#### What happens today
+The landing monitor answered this block on the maintainer's behalf, under `plans/.agents/landing.md`, "Answering
+blocks". If the maintainer later decides differently, that is a follow-up, not a reason to stop this plan.
 
-The plan gave the executor latitude over what Restart does when the agent cannot continue a conversation. The executor
-decided that Restart never quietly opens a new conversation in its place, and wrote that down as a rule the plan adds to
-the supervisor's specs (R-A6JEC):
+Take option (b), with one change: the directly integrated agent's reason keeps the feedback invitation.
 
-- A Restart that the agent cannot continue fails, and the session keeps the conversation it had. The failed Restart's
-  error names that conversation's ID, and the session list keeps showing the error.
-- While the session's current agent is known to be unable to continue any conversation (it advertises neither resume nor
-  load), plain Restart is greyed out, and the supervisor refuses it up front, naming the kept conversation.
-- The way back is Restart with… in the Restart menu, naming that ID, with a launch whose agent can continue it.
+- Reword R-1DHJ0 in `CONTRACT/session-view.md` to this summary: "For conversation-reporting agents, the reason names the
+  agent and when Restart normally becomes available, or says the conversation was never captured, and invites feedback;
+  a directly integrated agent's reason instead says Farhelm has no conversation it can resume for the session, points to
+  Restart with… in the Restart menu, and invites feedback." Bring its detail text in line with that.
+- Reword R-C34JG to this summary, as proposed: "The supervisor's refusal of such a Restart and the agent instructions
+  state the same timing, without the feedback invitation; a directly integrated agent's refusal names the conversation
+  the session kept instead (R-A6JEC)."
+- This answer is the approval for those two rule changes, and only for that wording; record it in the plan's
+  `## Decisions`. Any further change to a root product rule still blocks.
+- Change the desktop app's reason and the `farhelm` CLI's restart offer for directly integrated agents to match, with
+  tests. No protocol change. Run the spec-compliance review on the stack again before delivery.
+- The feedback invitation stays because the rule asks for it whenever Restart is unexpectedly unavailable, and an
+  experimental agent whose resume support nobody has checked is where feedback helps most.
+- If the executor can find out whether the installed `agy` advertises resume or load without spending a model turn (the
+  protocol's start-up handshake, say), it should say what it found in the report. This is not required.
 
-#### The rule it contradicts
-
-`CONTRACT/session-view.md`, R-1DHJ0, current text: "For conversation-reporting agents, the reason names the agent and
-when Restart normally becomes available, or says the conversation was never captured, and invites feedback." Its detail
-says a running session's explanation gives the agent's timing, and an ended session's says the conversation was never
-captured. R-C34JG adds: "The supervisor's refusal of such a Restart and the agent instructions state the same timing,
-without the feedback invitation."
-
-Antigravity (ACP) counts as a conversation-reporting agent (one whose conversation ID Farhelm records so Restart can
-resume it), so the desktop app shows the wording the rule requires. Running: "...for Antigravity (ACP) sessions, Restart
-becomes available as soon as it starts; until then, Restart with… in the Restart menu can restart this session on a
-conversation you name by ID, with a launch whose agent can continue it (a failed Restart's error names the ID), and
-...". Ended: "Farhelm never captured this Antigravity (ACP) session's conversation, so Restart can't resume it; Restart
-with… ...". The `farhelm` CLI's restart offer, which agents read, says the same.
-
-That wording is false in two cases:
-
-- A session that captured a conversation in an earlier run, whose current agent cannot continue any (the agent was
-  updated to a build without resume or load, or a Restart with… chose a launch whose agent lacks them). The running
-  message is wrong because Restart will not become available, and the ended message is wrong because a conversation was
-  captured. The supervisor's refusal names the kept conversation rather than a timing, which also departs from R-C34JG.
-  This case is rare.
-- If real `agy` advertises neither resume nor load, no Antigravity (ACP) session ever captures a conversation, and every
-  running session says Restart "becomes available as soon as it starts", which never happens. In that case the false
-  message is the normal one, not a rare one.
-
-The executor added the pointer to Restart with… so the user still finds the way back, and left R-1DHJ0 alone because
-changing a product rule is not its call. All four spec-compliance reviewers of the whole stack found that the built
-behavior contradicts R-1DHJ0 and R-C34JG in these cases, and that settling it is a product-rule decision for you.
-
-#### Options
-
-- **(a) Accept it as a known gap.** Deliver as built, with a Plan follow-ups entry to reword the message once real
-  `agy`'s support for resume or load is known. No more work now. The first half of the reason is false in the cases
-  above, and the pointer after it is right. If real `agy` turns out to advertise neither, this ships a wrong message for
-  every Antigravity (ACP) session.
-- **(b) Reword the two rules for directly integrated agents, and make the app and the CLI say it.** Proposed R-1DHJ0
-  summary: "For conversation-reporting agents, the reason names the agent and when Restart normally becomes available,
-  or says the conversation was never captured, and invites feedback; a directly integrated agent's reason instead says
-  Farhelm has no conversation it can resume for the session and points to Restart with… in the Restart menu." Proposed
-  R-C34JG summary: "The supervisor's refusal of such a Restart and the agent instructions state the same timing, without
-  the feedback invitation; a directly integrated agent's refusal names the conversation the session kept instead
-  (R-A6JEC)." The executor would then change the desktop app's reason and the CLI's restart offer text for these agents,
-  with tests, inside this plan (a few hours), with no protocol change. Without a protocol change the app cannot tell
-  these cases from a session that has not captured its conversation yet, so one message serves all of them. That costs
-  little: a session whose agent can continue conversations captures its conversation as soon as it starts, so the timing
-  the message drops is almost never the useful part.
-- **(c) Add a separate restart-offer reason to the protocol** for "this run's agent can continue no conversation",
-  carrying the kept conversation's ID when there is one, so the app and the CLI can say exactly that. The most precise
-  wording, and it keeps the timing message for sessions that simply have not captured yet. But it is a protocol change,
-  a new state that agents reading the CLI must handle, and new product wording, for an experimental agent.
-
-Recommendation: (b). It makes every sentence the user and agents see true in all of these cases, with no protocol
-change, at the cost of a few hours inside this plan.
+Why (b): (a) would ship a message that is false for every Antigravity (ACP) session if `agy` turns out to advertise
+neither resume nor load. (c) adds a protocol state that agents reading the CLI must handle, all for one experimental
+agent. With (b), every sentence the app and the CLI show is true in all these cases, for a few hours of work inside this
+plan.
