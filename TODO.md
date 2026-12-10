@@ -125,6 +125,32 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   alternative was to keep the current layout and defer checkout recovery, leaving sessions on an affected cache able to
   fail at checkout. Plan: `plans/queue/repo-cache-lock-redesign.md`.
 
+- **Revisit keeping custom agents saved under a word that later became a built-in agent type.** On 2026-12-10 the
+  landing monitor answered `directly-integrated-harnesses-acp`'s third block on your behalf. Adding Antigravity (ACP)
+  reserves the agent-type word `antigravity-acp`, and a user may already have a custom agent saved under that ID. The
+  monitor approved an exception in R-8TTK1, with pointers in R-4R0NA, R-WF3TF and R-ZZXEG: such a saved agent keeps
+  loading, launching from the app and being editable, but `--agent antigravity-acp` then names the built-in type, and
+  the agents listing shows both. The alternatives were refusing such saved IDs wherever they are read, which would stop
+  the supervisor loading any of that user's sessions, or adding a CLI spelling that reaches the custom agent (such as
+  `custom:<ID>`), a new CLI surface outside the plan. Plan: `plans/queue/directly-integrated-harnesses-acp.md`.
+
+- **Revisit where focus goes home in an Antigravity (ACP) session.** On 2026-12-10 the landing monitor answered
+  `directly-integrated-harnesses-acp`'s third block on your behalf. An Antigravity (ACP) session has no main terminal,
+  so when nothing holds focus it goes to the agent's transcript and prompt editor instead. The monitor approved that
+  sentence in R-S0XCJ's detail and a pointer to it in R-S0XCJ's summary, which the other focus rules that say "the
+  terminal" follow. The alternatives were the detail sentence alone, leaving the summary incomplete for these sessions,
+  or rejecting it, which would send focus to a shell tab when one is open. Plan:
+  `plans/queue/directly-integrated-harnesses-acp.md`.
+
+- **Revisit the product rule for Take over removing credential files on the local host.** On 2026-12-10 the landing
+  monitor answered `ssh-host-credentials`' landing block on your behalf. The plan delivers saved credentials to ordinary
+  SSH hosts, and its Take over of the local host removes the GitHub token and API endpoint files another Farhelm
+  installation delivered to this machine, so its tokens stop reaching this helm's local sessions unseen. Only a module
+  rule said so. The monitor approved a new product rule next to R-42X20 stating it, with a pointer from R-T95MM and a
+  docs sentence, and also approved a detail sentence in R-42X20 saying a host Farhelm no longer reaches keeps the
+  delivered files until a helm connects again. The alternative was dropping the local-host removal, so those files would
+  keep reaching local sessions with nothing in this helm showing them. Plan: `plans/queue/ssh-host-credentials.md`.
+
 ## Immediate
 
 - **Replace Grok support with the unified Grok Build CLI.** Build support for the new Grok Build CLI (2.x, announced
