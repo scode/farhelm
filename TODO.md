@@ -219,17 +219,18 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
 - **Drift tests: subagent and nested-agent report rejection.** Wire Claude's standalone shelled-out `claude -p` test
   into the drift runner and add live coverage for both native subagents and shelled-out nested agents across all six
   foreground-ownership harnesses (Claude, Codex, Muse, OMP, Grok, Antigravity), proving child invocations cannot replace
-  or corrupt the foreground session's conversation ID.
+  or corrupt the foreground session's conversation ID. Plan: `plans/queue/drift-subagent-report-rejection.md`.
 
 - **Drift tests: terminal screen status and dialog detection.** Verify live anchored `Running` and `Idle` readings on
   Claude, Codex, and Muse (catching silent fallback to generic change-counting when vendor TUI layout drifts), live
   workspace-trust prompt detection on an untrusted directory for Claude, Codex, Muse, and Antigravity, and live
   in-conversation `Waiting` approval/question dialogs and `Unknown` overlays (such as model pickers) on Claude and
-  Codex.
+  Codex. Plan: `plans/queue/drift-status-dialog-detection.md`.
 
 - **Drift tests: running-agent prompt delivery via bracketed paste.** Verify live Claude and Codex TUIs enable terminal
   bracketed paste mode, and that Farhelm's bracketed-paste plus Enter (Claude) or Tab (Codex) submits cleanly at idle,
-  preserves multiline prompts without premature submission, and queues cleanly while busy.
+  preserves multiline prompts without premature submission, and queues cleanly while busy. Plan:
+  `plans/queue/drift-bracketed-paste-delivery.md`.
 
 - **Drift tests: environment and recipe credential delivery.** Using isolated Claude (`CLAUDE_CONFIG_DIR`) and Codex
   (`CODEX_HOME`) directories and a local loopback stub HTTP endpoint (zero API cost), verify real Claude and Codex CLIs
