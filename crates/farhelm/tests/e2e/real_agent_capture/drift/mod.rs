@@ -766,10 +766,16 @@ async fn pace() {
 
 // ---- Between turns: rest, the live command line and Codex's shell mode -------------------------------------------
 //
-// Several categories drive a session past its first turn: the base case stops it for Restart, and the rotation
-// category types a slash command into it. Each needs to know that the vendor is between turns, and some need the
-// session's live command line or Codex's model-free shell mode. These helpers are shared so the categories agree on
-// what "at rest" means.
+// Several categories drive a session past its first turn: the base case stops it for Restart, the rotation category
+// types a slash command into it, and the subagent-rejection category sends it two more turns that start children of
+// its own. Each needs to know that the vendor is between turns, and some need the session's live command line or
+// Codex's model-free shell mode. These helpers are shared so the categories agree on what "at rest" means.
+
+/// The running-turn hint Claude Code 2.1.332, Codex 0.172.0 and Muse Code 1.4.25 show beside their work indicator,
+/// lowercased: the `busy` markers for [`wait_until_settled`] where Farhelm's status reads at rest before the vendor
+/// will take input. Muse 1.4.25 kept "Double checking (… esc to interrupt)" after its reply and its `Stop` on
+/// 2026-11-27 and refused a command typed then, after the session's status had already read at rest.
+const INTERRUPTIBLE: &[&str] = &["esc to interrupt"];
 
 /// Whether the agent will take the next input: Farhelm's own status detection reads it at rest (idle, or waiting on
 /// its user) and the vendor shows none of `busy`, its running-turn markers. Either alone has let a command in too
@@ -818,7 +824,9 @@ async fn wait_until_settled(
 
 /// The owned CLI process's whole command line, program first: for a native binary, the CLI and its arguments; for an
 /// npm install, the interpreter and script come first. Callers pass words from it back to a vendor (the base case's
-/// negative control), so an argument that is not UTF-8 is refused (R-039HR) rather than replaced. The read is revalidated against the host's pinned child (`read_child_proc`).
+/// negative control, and the reporter asset the subagent-rejection category hands OMP's nested child), so an argument
+/// that is not UTF-8 is refused (R-039HR) rather than replaced. The read is revalidated against the host's pinned
+/// child (`read_child_proc`).
 fn child_argv(term: &Terminal<'_>) -> anyhow::Result<Vec<String>> {
     let bytes = read_child_proc(term, "cmdline")?;
     split_cmdline(&bytes)
@@ -1005,9 +1013,10 @@ async fn wait_for_reply(terminal: &mut Terminal<'_>, reply: &str, turned: bool) 
 }
 
 /// A short no-tools prompt and the one-word reply it asks for. The answer is split in the prompt ("FH" and a random
-/// nonce, joined only in the reply) so a wrapped prompt echo can never read as the answer, and the prompt is short:
-/// `Terminal::type_text` waits for the whole prompt on one screen line, and OpenCode's composer wraps well before the
-/// terminal's width.
+/// nonce, joined only in the reply) so a prompt echo can never read as the answer: a wrapped echo on screen, or the
+/// echo a headless child of the subagent-rejection category writes into its own output (`codex exec` repeats the
+/// prompt on stderr). The prompt is short: `Terminal::type_text` waits for the whole prompt on one screen line, and
+/// OpenCode's composer wraps well before the terminal's width.
 fn split_nonce_prompt() -> (String, String) {
     let random = uuid::Uuid::new_v4().simple().to_string();
     let nonce = &random[..8];
@@ -1695,11 +1704,23 @@ mod permission_modes;
 mod persistent_hooks;
 mod reasoning_effort;
 mod screen_status;
+mod subagent_rejection;
 mod workspace_trust;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A prompt echo must never pass for the reply: on screen when the echo wraps, and in a headless child's output
+    /// where `codex exec` repeats its prompt (the subagent-rejection category). Specified: the reply
+    /// `split_nonce_prompt` asks for never occurs in its prompt.
+    #[farhelm_testtrace::test]
+    fn a_split_nonce_prompt_never_contains_its_reply() {
+        for _ in 0..32 {
+            let (prompt, reply) = split_nonce_prompt();
+            assert!(!prompt.contains(&reply), "{prompt:?} contains {reply:?}");
+        }
+    }
 
     /// Both Cursor checks need a known chat ID before the seed turn. Only a UUID from the allocator is usable.
     #[farhelm_testtrace::test]
