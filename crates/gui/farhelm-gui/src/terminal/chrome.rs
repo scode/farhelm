@@ -1,0 +1,433 @@
+//! What a session's main surface says about its stream, whichever surface it is: the pieces an attached terminal
+//! ([`super::attached`]) and a directly integrated agent's view ([`crate::direct_agent`]) share.
+//!
+//! Both surfaces own one stream from the helm client, which is one state machine over two codecs, so both meet the
+//! same outages and must tell the user about them the same way. Rather than a second copy of the terminal's notices,
+//! the stream-agnostic parts live here, and the terminal's module docs ("The reconnect card", "The phase line",
+//! "Protocol faults") stay the one explanation of how they behave:
+//!
+//! - **The red status band** ([`status_line`], [`status_banner`]): why the stream is stopped, with Reconnect where it
+//!   waits for the user.
+//! - **The reconnect card** ([`reconnect_card`], [`reconnect_line`]): the calm card over the kept screen while the
+//!   stream comes back by itself (R-48MNQ), with its phase line (R-X2Z4P) and Reconnect now.
+//! - **The hold** ([`Hold`], [`NoticeHold`]): how much of those notices the owner holds back while its own Restart or
+//!   Delete explains what is happening.
+//! - **The fault ladder** ([`fault_restart`], [`FAULTS_FORGOTTEN_AFTER`]): the six rungs a surface waits before
+//!   reopening a stream it closed over a protocol fault, and the red band past them (R-MGAHC, R-QN2WF).
+//! - **The host frame and the inert veil** ([`host_frame`], [`frame_color`], [`inert_scrim`]): the host-colored band
+//!   around the surface (R-K76XK), the color it takes, and the dimming scrim a status card stands over.
+//!
+//! Each piece is a free function or a plain type, not a shared owner: the two surfaces keep their own state (a
+//! terminal has views to stage and a size to fit, a transcript has neither), and only what they draw and decide from
+//! it is shared. The element ids stay the terminal's, so tests and the test bridge find a card or a band by one
+//! selector on either surface.
+//!
+//! The words stay the terminal's too. Reconnect now's and the status line's Reconnect's hover help and the probing
+//! phase lines say "this terminal", because they are the old app's terminal copy word for word, and a directly
+//! integrated agent's surface shows them unchanged. That is a known exception, not an oversight: wording them for any
+//! surface would change the terminal's copy, which this sharing was not meant to do.
+
+use std::time::Duration;
+
+use farhelm_helm_client::terminal::{ReconnectPhase, ReconnectStatus, StreamState, TerminalLadder};
+use farhelm_proto::DetachCode;
+use farhelm_proto::host_appearance::HostColor;
+use farhelm_proto::ui_channel::{HostView, PREFERENCES_KEY, Preferences, SessionRow};
+use gpui::{
+    AnyElement, App, Div, ExternalPaths, InteractiveElement, IntoElement, ParentElement,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window, div,
+    prelude::FluentBuilder as _, px,
+};
+
+use crate::components::{
+    Banner, Button, HoverHelp, Role, Tier, scroll_from_controls, status_card, status_heading,
+};
+use crate::focus;
+use crate::host_text::{HostSentence, HostText};
+use crate::theme;
+
+// ---- Words and ids -------------------------------------------------------------------------------------------------
+
+/// The reconnect card's heading, the old `paintReconnect`'s words, which R-48MNQ quotes.
+pub(crate) const RECONNECTING_TEXT: &str = "Session unavailable — reconnecting";
+
+/// The reconnect card's explanation, the old card's line word for word.
+pub(crate) const RECONNECT_EXPLANATION: &str =
+    "This view reattaches by itself when the connection is back.";
+
+/// The phase line's text size and the space between it and the explanation above it: `.session-unavailable-detail`'s
+/// `font-size: 11.5px` and `margin-top: 7px`.
+const RECONNECT_LINE_TEXT: f32 = 11.5;
+const RECONNECT_LINE_GAP: f32 = 7.;
+
+/// The phase line's selector (the old `.terminal-reconnect-status`), for tests and the bridge.
+pub(crate) const RECONNECT_LINE_ID: &str = "terminal-reconnect-status";
+
+/// Reconnect now's hover help, the old button's tooltip word for word.
+const RECONNECT_NOW_HELP: &str = "Reconnect now: try to reattach this terminal right away";
+
+/// Reconnect now's id, which tests and the test bridge find it by.
+pub(crate) const RECONNECT_NOW_ID: &str = "terminal-reconnect-now";
+
+/// The reconnect card's selector, and its scrim's, for tests and the bridge.
+pub(crate) const RECONNECT_CARD_ID: &str = "terminal-reconnect-card";
+pub(crate) const RECONNECT_SCRIM_ID: &str = "terminal-reconnect-scrim";
+
+/// The red status band's selector, for tests that must tell it from the reconnect card.
+pub(crate) const STATUS_BANNER_ID: &str = "terminal-status-banner";
+
+/// `.session-unavailable-card`'s `max-width: 42rem`.
+const RECONNECT_CARD_MAX_WIDTH: f32 = 672.;
+
+/// The reconnect overlay's `padding: 20px`, between the pane's edge and the card.
+const RECONNECT_SCRIM_PADDING: f32 = 20.;
+
+/// The status line's Reconnect's id, which tests find it by.
+pub(crate) const STATUS_RECONNECT_ID: &str = "terminal-status-reconnect";
+
+/// The status line's Reconnect's hover help. The old app's button in this place was Take control, offered only after
+/// another client took the session over, and its help promised to detach that client. One UI holds the helm at a time,
+/// so the button only attaches this view again (decided by the migration's orchestrator on 2026-11-15), and it takes
+/// the word of the old app's other reattach button, the reconnect card's Reconnect now.
+const STATUS_RECONNECT_HELP: &str = "Reconnect: attach this terminal again";
+
+/// The frame's selector, for tests and the bridge.
+pub(crate) const HOST_FRAME_ID: &str = "terminal-host-frame";
+
+/// The frame's width (`box-shadow: inset 0 0 0 4px`), inside the pane's padding.
+const HOST_FRAME_WIDTH: f32 = 4.;
+
+/// The inert surface's veil's element id, and the bridge's selector for it.
+pub(crate) const INERT_SCRIM_ID: &str = "terminal-inert-scrim";
+
+// ---- The hold ------------------------------------------------------------------------------------------------------
+
+/// How much of a surface's own notices its owner holds back now (`AttachedTerminal::hold_notices`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Hold {
+    /// Nothing: every notice shows as the stream and the program are.
+    #[default]
+    Nothing,
+    /// The reconnect card alone, while the owner's own request drops and reattaches the stream as a matter of course
+    /// (a Restart of the session, whose relaunch moves the viewer with a detach that reconnects). The status line and
+    /// the exit line still show.
+    ReconnectCard,
+    /// Every notice: the status line, the exit line and the reconnect card, for something that both kills the program
+    /// and detaches the viewer (a Delete of the session).
+    Everything,
+}
+
+/// Says, each time the surface draws, how much of its own notices is held back now (see
+/// `AttachedTerminal::hold_notices`). Asked rather than told, so the answer comes from wherever the caller keeps it
+/// and the surface keeps no copy that could go stale.
+pub type NoticeHold = Box<dyn Fn(&App) -> Hold>;
+
+// ---- The status band -----------------------------------------------------------------------------------------------
+
+/// What the status line says, and whether it offers Reconnect. `reason` is the helm's or supervisor's own
+/// explanation of a detach, which is host-supplied text and is drawn escaped after `words`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StatusLine {
+    pub words: SharedString,
+    pub reason: Option<HostText>,
+    pub offers_reconnect: bool,
+}
+
+/// What the red band says for a stream in `stream`, if anything: `None` while live, catching up, or coming back from
+/// a drop by itself (the reconnect card says that). `fault` is the surface's stream error once protocol faults ran
+/// past the restarts' bound, which wins over the stream's own state, since no stream is left then. `attached` says
+/// the stream ever announced an attachment, which decides whether a closed tab explains itself.
+///
+/// The caller handles retirement: a retired surface says nothing.
+pub(crate) fn status_line(
+    stream: &StreamState,
+    fault: Option<&SharedString>,
+    attached: bool,
+) -> Option<StatusLine> {
+    let line = |words: String, reason, offers_reconnect| {
+        Some(StatusLine {
+            words: words.into(),
+            reason,
+            offers_reconnect,
+        })
+    };
+    // Faults past the restarts' bound: nothing restarts by itself any more, so the band offers the user's Reconnect.
+    if let Some(fault) = fault {
+        return line(fault.to_string(), None, true);
+    }
+    match stream {
+        // A drop the stream recovers from by itself is the reconnect card's, never the red band's (R-48MNQ:
+        // "recoverable drops show no red detach banner").
+        StreamState::Attaching | StreamState::Attached(_) | StreamState::Reconnecting(_) => None,
+        // The helm client stops a stalled viewer and a refused attach until the user asks again, and nothing else
+        // can ask it to (R-QT6HH: a viewer detached for stalling "keeps its reason", and comes back "because
+        // someone asks"), so every stopping detach and every refusal offers Reconnect. A closed tab is gone, so
+        // there is nothing to reconnect to. A tab that was attached and then closed or reaped says nothing: the
+        // session view drops it at the next pushed tab list, moments later, and R-X6VMT has a tab whose shell exits
+        // disappear "automatically and silently". A tab the helm never attached (one the supervisor cannot find)
+        // still explains itself, or its pane would stay blank. Only a tab's stream is ever detached as closed.
+        StreamState::Detached {
+            code: Some(DetachCode::TabClosed),
+            ..
+        } if attached => None,
+        StreamState::Detached { code, reason, .. } => line(
+            "Detached: ".into(),
+            Some(HostText::from_host(reason.as_str())),
+            *code != Some(DetachCode::TabClosed),
+        ),
+        // The old app's words for a socket it could not open. The helm's status goes to the log, not the screen.
+        StreamState::Refused { .. } => line("Connection error".into(), None, true),
+        StreamState::Closed => line("Connection closed".into(), None, false),
+    }
+}
+
+/// The status line drawn: the old terminal's red `.banner` (the shared [`Banner`]), with Reconnect in
+/// `.banner-reclaim`'s place when `line` offers it and `reachable` (an inert surface's veil hides it, and Tab could
+/// still reach a button under it). `reconnect` is the user's Reconnect.
+pub(crate) fn status_banner(
+    line: StatusLine,
+    reachable: bool,
+    reconnect: impl Fn(&mut App) + 'static,
+) -> Banner {
+    let mut sentence = HostSentence::new("terminal-status").text(line.words);
+    if let Some(reason) = &line.reason {
+        sentence = sentence.host(reason);
+    }
+    Banner::new(sentence).when(line.offers_reconnect && reachable, |banner| {
+        banner.action(
+            Button::new(
+                STATUS_RECONNECT_ID,
+                "Reconnect",
+                HoverHelp::tooltip(STATUS_RECONNECT_HELP),
+                Role::Button,
+            )
+            .on_click(move |_, _, cx| reconnect(cx)),
+        )
+    })
+}
+
+// ---- The reconnect card --------------------------------------------------------------------------------------------
+
+/// The reconnect card's phase line for `status`, in the old card's templates word for word (see "The phase line" in
+/// the attached terminal's module docs): an attempt in flight or a wait for one, while retrying or while probing.
+/// Only the retrying lines carry the attempt, and only the waits carry the seconds.
+pub(crate) fn reconnect_line(status: ReconnectStatus) -> String {
+    let ReconnectStatus {
+        attempt: n,
+        of,
+        phase,
+        next_attempt_in,
+    } = status;
+    match (phase, next_attempt_in.map(rounded_seconds)) {
+        (ReconnectPhase::Retrying, None) => format!("Reconnecting (attempt {n} of {of})…"),
+        (ReconnectPhase::Retrying, Some(seconds)) => {
+            format!("Reconnecting in {seconds}s (attempt {n} of {of})…")
+        }
+        (ReconnectPhase::Probing, None) => {
+            "Checking whether this terminal is reachable again…".to_owned()
+        }
+        (ReconnectPhase::Probing, Some(seconds)) => format!(
+            "Retrying every {seconds}s; this terminal reattaches on its own once the connection is back"
+        ),
+    }
+}
+
+/// `wait` in whole seconds, rounded to the nearest with a half second rounding up: the old card's
+/// `Math.round(delayMs / 1000)`, so the ladder's first rung reads "1s" rather than "0s".
+fn rounded_seconds(wait: Duration) -> u128 {
+    (wait.as_millis() + 500) / 1000
+}
+
+/// The reconnect card over its scrim, its spinner at `step` (see "The reconnect card" in the attached terminal's
+/// module docs): the old `.terminal-connecting.terminal-reconnecting` overlay and its `.session-unavailable-card`,
+/// with the heading, the explanation, the phase line for `status` and Reconnect now, which calls `reconnect_now`.
+/// `scroll` is the card's own scroll position, which the owner keeps across frames and makes anew per outage.
+///
+/// The card takes the pointer, so it hides the surface's own drop target under it; `dropped` is the surface's drop
+/// handler, so a file dropped on the card is refused (the surface is reconnecting) rather than lost.
+///
+/// The button is the component layer's neutral tier in its compact geometry, the closest to the old
+/// `.terminal-reconnect-now` (12 pixels of text, `padding: 1px 8px`); it keeps the component's own text size and its
+/// 2-pixel padding.
+pub(crate) fn reconnect_card(
+    step: u8,
+    status: ReconnectStatus,
+    scroll: &ScrollHandle,
+    reconnect_now: impl Fn(&mut App) + 'static,
+    dropped: impl Fn(&ExternalPaths, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let palette = theme::palette(cx);
+    let button = Button::new(
+        RECONNECT_NOW_ID,
+        "Reconnect now",
+        HoverHelp::tooltip(RECONNECT_NOW_HELP),
+        Role::Button,
+    )
+    .tier(Tier::Neutral)
+    .compact()
+    .on_click(move |_, _, cx| reconnect_now(cx));
+    let card = status_card(cx)
+        .id("terminal-reconnect-card")
+        .debug_selector(|| RECONNECT_CARD_ID.into())
+        // `max-width: min(42rem, 100%)`: the cap, and the scrim's row shrinks the card to a narrower pane, wrapping
+        // its words. A fitting card is centered, and a pane too short for it scrolls the card rather than cutting
+        // off its button; the scroll region lets Tab onto the button bring it into view.
+        .max_w(px(RECONNECT_CARD_MAX_WIDTH))
+        .max_h_full()
+        .overflow_y_scroll()
+        // The card takes the pointer: a press on its words must not reach the screen behind it. The scrim around
+        // it does not (see the module docs).
+        .occlude()
+        .on_drop(dropped)
+        .child(status_heading(step, RECONNECTING_TEXT, cx))
+        .child(
+            div()
+                .mt(px(9.))
+                .text_size(px(12.))
+                .text_color(theme::color(palette.fg_1))
+                .child(RECONNECT_EXPLANATION),
+        )
+        .child(
+            div()
+                .debug_selector(|| RECONNECT_LINE_ID.into())
+                .mt(px(RECONNECT_LINE_GAP))
+                .text_size(px(RECONNECT_LINE_TEXT))
+                .text_color(theme::color(palette.fg_2))
+                .child(reconnect_line(status)),
+        )
+        .child(div().mt(px(10.)).flex().child(button));
+    // Tab onto Reconnect now scrolls the button into view, which in a short pane scrolls the heading and the
+    // explanation above it out of view. Page Up, Page Down, Home and End from the button scroll the card, so the
+    // keyboard can bring them back as the wheel can (R-W4PPP).
+    let card = scroll_from_controls(card, scroll);
+    // No listener, no focus tracking and no occlusion, so GPUI gives the scrim no hitbox, as the Delete scrim has
+    // none: a press beside the card reaches the surface.
+    div()
+        .id("terminal-reconnect-scrim")
+        .debug_selector(|| RECONNECT_SCRIM_ID.into())
+        .role(Role::Status)
+        .aria_label(RECONNECTING_TEXT)
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .p(px(RECONNECT_SCRIM_PADDING))
+        .bg(theme::color(palette.scrim))
+        .child(focus::scroll_region(card, scroll))
+        .into_any_element()
+}
+
+// ---- The fault ladder ----------------------------------------------------------------------------------------------
+
+/// How long after a restart's replay goes live, with no fault since, its fault count starts over (see "Protocol
+/// faults" in the attached terminal's module docs). Not as soon as the replay completes: a peer that faults on live
+/// output right after every replay would then loop on the first rung, a full replay every half second, forever. As
+/// long as the ladder's longest active retry, so a peer that faults again within that time keeps climbing the rungs
+/// rather than starting over at the first; the length is a judgment, not a measurement.
+pub(crate) const FAULTS_FORGOTTEN_AFTER: Duration = Duration::from_secs(15);
+
+/// Where the `faults`-th protocol fault in a row (counted from 1) leaves the surface: the recovery report for the
+/// restart it waits for, on the stream ladder's active rungs, or `None` past the last of them, when the red band
+/// takes over (R-MGAHC). There is no probing phase as for a lost network: a peer that breaks the format on every
+/// replay does not get better with time.
+pub(crate) fn fault_restart(faults: u32) -> Option<ReconnectStatus> {
+    let rungs = TerminalLadder::default().retries;
+    let of = u32::try_from(rungs.len()).unwrap_or(u32::MAX);
+    let wait = usize::try_from(faults.checked_sub(1)?)
+        .ok()
+        .and_then(|index| rungs.get(index).copied())?;
+    Some(ReconnectStatus {
+        attempt: faults,
+        of,
+        phase: ReconnectPhase::Retrying,
+        next_attempt_in: Some(wait),
+    })
+}
+
+// ---- The frame and the veil ----------------------------------------------------------------------------------------
+
+/// The thin frame around a session's main surface in its host's identity color: a 4-pixel band inside the pane's
+/// padding, as the old app drew it (an inset shadow over the terminal's padding, so the content neither moves nor
+/// shrinks, R-K76XK). It takes no pointer: it draws no hitbox.
+pub(crate) fn host_frame(color: HostColor, cx: &App) -> AnyElement {
+    div()
+        .debug_selector(|| HOST_FRAME_ID.into())
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .border(px(HOST_FRAME_WIDTH))
+        .border_color(theme::color(crate::hosts::identity::tint(
+            color,
+            theme::palette(cx),
+        )))
+        .into_any_element()
+}
+
+/// The color the thin frame around session `session`'s main surface takes (R-64VZZ: "when on, every session's thin
+/// terminal frame takes its host icon's color"): its host's identity color while the shared preference (R-VBCAF) is on,
+/// the default color drawing in the ordinary foreground; `None` while the preference is off or unset (it starts off),
+/// or the session or its host is not listed. Only the frame changes: the surface's background, palette and size stay
+/// as they are. Read from the pushed state, so an owner asks again whenever the store changes.
+pub(crate) fn frame_color(session: &str, cx: &App) -> Option<HostColor> {
+    let store = crate::session::current_store(cx)?;
+    let collections = store.read(cx).collections();
+    let on = collections
+        .get::<Preferences>(PREFERENCES_KEY)
+        .and_then(|preferences| preferences.color_terminal_frames)
+        == Some(true);
+    if !on {
+        return None;
+    }
+    let row = collections.get::<SessionRow>(session)?;
+    collections
+        .get::<HostView>(&HostView::key(row.host))
+        .map(|host| host.color)
+}
+
+/// The veil over an inert surface: the old terminal scrim (`--scrim`) across the whole pane, status line included,
+/// taking every press, hover and wheel turn, so the surface under it is seen and not touched.
+pub(crate) fn inert_scrim(cx: &App) -> Div {
+    div()
+        .debug_selector(|| INERT_SCRIM_ID.into())
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .bg(theme::color(theme::palette(cx).scrim))
+        .occlude()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The fault ladder is shared by the terminal and the direct-agent view, so its numbers are pinned here once:
+    /// faults 1 to 6 wait the stream ladder's six active rungs in order, numbered "of 6", and the seventh has no
+    /// restart (the red band, R-MGAHC). A zero count is no fault at all.
+    #[test]
+    fn faults_wait_the_six_rungs_and_the_seventh_stops() {
+        let waits: Vec<_> = (1..=6)
+            .map(|fault| fault_restart(fault).and_then(|status| status.next_attempt_in))
+            .collect();
+        let expected: Vec<_> = TerminalLadder::default()
+            .retries
+            .into_iter()
+            .map(Some)
+            .collect();
+        assert_eq!(waits, expected);
+        assert_eq!(
+            fault_restart(3).map(|status| (status.attempt, status.of)),
+            Some((3, 6))
+        );
+        assert_eq!(fault_restart(7), None);
+        assert_eq!(fault_restart(0), None);
+    }
+}

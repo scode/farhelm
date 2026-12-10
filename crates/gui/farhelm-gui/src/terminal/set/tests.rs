@@ -4691,3 +4691,396 @@ fn the_tab_shortcuts_leave_an_inert_strip_alone(cx: &mut TestAppContext) {
         "Cmd+W over an inert strip deletes: {asked:?}"
     );
 }
+
+// ---- A direct agent's main surface ---------------------------------------------------------------------------------
+
+/// Every direct-agent stream the connection handed out, in order, with the attach each was for.
+type OpenedAgents = Rc<
+    RefCell<
+        Vec<(
+            farhelm_helm_client::fake::terminal::FakeDirectAgent,
+            farhelm_helm_client::terminal::DirectAgentAttach,
+        )>,
+    >,
+>;
+
+/// [`snapshot`] with session a listed as an Antigravity (ACP) session, a directly integrated agent's.
+fn direct_snapshot(tabs: &[&str]) -> Vec<CollectionState> {
+    let mut state = snapshot(tabs);
+    let row = &mut state[0].entries[0].value;
+    assert_eq!(
+        row["id"],
+        json!("a"),
+        "the premise: the first row is session a"
+    );
+    row["agent_kind"] = json!("antigravity-acp");
+    row["launch"]["selection"]["harness"] = json!("antigravity-acp");
+    state
+}
+
+/// The app connected with session a listed as an Antigravity (ACP) session with tabs `tabs`, its connection handing
+/// out fake terminals and fake direct-agent streams (recorded in the list returned), and the main view open.
+fn open_direct<'a>(cx: &'a mut TestAppContext, tabs: &[&str]) -> (Window<'a>, OpenedAgents) {
+    open_direct_with(cx, direct_snapshot(tabs), None)
+}
+
+/// [`open_direct`] connected with `state` instead, and uploading through `transfers` when given, for the tests that
+/// need session a listed some other way first or an upload left pending.
+fn open_direct_with(
+    cx: &mut TestAppContext,
+    state: Vec<CollectionState>,
+    transfers: Option<Transfers>,
+) -> (Window<'_>, OpenedAgents) {
+    let (mut helm, connection) = started(cx);
+    let terminals = serve_terminals(&connection, cx);
+    let agents: OpenedAgents = Rc::default();
+    let record = agents.clone();
+    cx.update(|cx| {
+        connection.update(cx, |connection, _| {
+            connection.serve_direct_agents(move |attach| {
+                let (agent, handle, events) =
+                    farhelm_helm_client::fake::terminal::FakeDirectAgent::open(&attach);
+                record.borrow_mut().push((agent, attach));
+                (handle, events)
+            });
+            if let Some(transfers) = transfers {
+                connection.serve_transfers(transfers);
+            }
+        })
+    });
+    helm.connect(state);
+    cx.run_until_parked();
+    let (main, cx) = test_support::open_view(cx, MainView::new);
+    let pane = cx.update(|_, cx| main.read(cx).session_pane().clone());
+    let window = Window {
+        cx,
+        helm,
+        main,
+        pane,
+        opened: terminals,
+    };
+    (window, agents)
+}
+
+/// R-GB343: a directly integrated agent's session shows the direct-agent surface where a terminal session shows its
+/// agent terminal, and its shell tabs stay ordinary terminals. The set decides from the agent's kind, and the surface
+/// and the tabs must share the view's lease, or the helm would treat the surface and the tabs as viewers taking each
+/// other over. Specified: with session a listed as an Antigravity (ACP) session with tab t1, the window opens one
+/// direct-agent stream for session a and one terminal stream, for t1 only, both under one lease; the set's main surface
+/// is the direct-agent view, which is drawn, and the strip still lists "Agent" and "Terminal 1". Its Agent tab carries
+/// the `exp` chip inside the button (R-X7A0R), which leaves the tab's label, and so the strip's labels, as they were.
+#[gpui::test]
+fn a_direct_agents_main_surface_is_its_transcript_and_its_tabs_stay_terminals(
+    cx: &mut TestAppContext,
+) {
+    let (mut window, agents) = open_direct(cx, &["t1"]);
+
+    assert_eq!(window.tabs_attached(), [Some("t1".to_owned())]);
+    {
+        let agents = agents.borrow();
+        assert_eq!(agents.len(), 1, "one direct-agent stream");
+        assert_eq!(agents[0].1.session, "a");
+        assert_eq!(
+            agents[0].1.lease,
+            window.opened.borrow()[0].1.lease,
+            "the surface and the tab share the view's lease"
+        );
+    }
+    let set = window.set();
+    assert!(
+        window
+            .cx
+            .update(|_, cx| set.read(cx).main().direct_agent().is_some()),
+        "the main surface is the direct-agent view"
+    );
+    assert!(drawn(window.cx, crate::direct_agent::view::VIEW_ID));
+    assert_eq!(window.strip_labels(), ["Agent", "Terminal 1"]);
+    assert!(
+        drawn(window.cx, super::AGENT_TAB_EXP_ID),
+        "the experimental agent's tab carries the exp chip"
+    );
+}
+
+/// R-VDCN9: GPUI's key events do not say whether an input method is composing, and the session shortcuts can reach the
+/// main view before the shown surface sees their keys. A directly integrated agent's prompt editor is the shown surface
+/// as much as a terminal is, so a Delete or Rename chord typed while its input method composes must not act: the keys
+/// belong to the composition.
+///
+/// Specified: with session a's direct-agent surface live, chosen and its editor focused and composing `日本`, the
+/// Rename, Delete and Keyboard shortcuts chords open nothing and send no Delete. Once the composition commits, the
+/// Keyboard shortcuts chord opens the overview and the Rename chord opens Rename; on a Mac, the Delete chord then asks
+/// its question. The Delete leg's after-commit control runs on a Mac only: Linux's Delete chord leaves a focused prompt
+/// editor alone whether or not it composes (R-QZBPF), so there it cannot tell the composition check from that rule.
+#[gpui::test]
+fn session_shortcuts_ignore_a_composing_direct_agent_editor(cx: &mut TestAppContext) {
+    let overview = if cfg!(target_os = "macos") {
+        "cmd-/"
+    } else {
+        "ctrl-shift-/"
+    };
+    let (mut window, agents) = open_direct(cx, &[]);
+    attach_direct(&mut window, &agents, 0);
+    let set = window.set();
+    let view = window.cx.update(|_, cx| {
+        set.read(cx)
+            .main()
+            .direct_agent()
+            .cloned()
+            .expect("the premise: the main surface is the direct-agent view")
+    });
+    choose_direct(&mut window, &view);
+    let editor = window.cx.update(|_, cx| {
+        view.read(cx)
+            .composer_state()
+            .expect("the premise: the direct-agent surface drew its editor")
+    });
+    window.cx.update(|window, cx| {
+        assert!(view.read(cx).is_live(), "the premise: the surface is live");
+        assert!(
+            editor.focus_handle(cx).is_focused(window),
+            "the premise: the editor has focus"
+        );
+        editor.compose_for_test(Some("日本"), window, cx);
+        assert!(editor.is_composing(window, cx), "the premise: composing");
+    });
+    window.helm.commands();
+    keys(window.cx, crate::actions::RENAME_SESSION_CHORD);
+    keys(window.cx, crate::actions::DELETE_SESSION_CHORD);
+    keys(window.cx, overview);
+    assert!(!test_support::any_open(window.cx), "nothing opened");
+    assert!(
+        window
+            .helm
+            .commands()
+            .iter()
+            .all(|cmd| cmd.method != farhelm_helm_client::Method::Delete),
+        "no Delete went out"
+    );
+    window.cx.update(|window, cx| {
+        assert!(
+            editor.is_composing(window, cx),
+            "the composition is still the user's"
+        );
+        editor.compose_for_test(None, window, cx);
+    });
+    keys(window.cx, overview);
+    assert!(
+        test_support::frame(window.cx)
+            .iter()
+            .any(|node| node.element_id.as_deref() == Some("keyboard-shortcuts")),
+        "the same chord opens the overview after composition"
+    );
+    keys(window.cx, "escape");
+    assert!(
+        !test_support::any_open(window.cx),
+        "the premise: Escape closed the overview"
+    );
+    choose_direct(&mut window, &view);
+    keys(window.cx, crate::actions::RENAME_SESSION_CHORD);
+    assert!(
+        test_support::any_open(window.cx),
+        "the Rename chord opens Rename after composition"
+    );
+    if cfg!(target_os = "macos") {
+        keys(window.cx, "escape");
+        assert!(
+            !test_support::any_open(window.cx),
+            "the premise: Escape closed Rename"
+        );
+        choose_direct(&mut window, &view);
+        keys(window.cx, crate::actions::DELETE_SESSION_CHORD);
+        assert!(
+            test_support::any_open(window.cx),
+            "the Delete chord asks its question after composition"
+        );
+    }
+}
+
+/// Direct-agent stream `index` attaches, catches up on an empty transcript with no turn running, and goes live.
+fn attach_direct(window: &mut Window<'_>, agents: &OpenedAgents, index: usize) {
+    {
+        let mut agents = agents.borrow_mut();
+        let agent = &mut agents[index].0;
+        agent.attach();
+        agent.output(farhelm_proto::direct_agent::DirectAgentOutput::Snapshot(
+            farhelm_proto::direct_agent::DirectAgentSnapshot {
+                meta: farhelm_proto::direct_agent::SessionMeta::default(),
+                plan: Vec::new(),
+                turn: None,
+                pending_permissions: Vec::new(),
+                queued_prompts: Vec::new(),
+                transcript: Vec::new(),
+                earlier_omitted: false,
+            },
+        ));
+        agent.replay_complete();
+    }
+    settle(window.cx);
+    test_support::redraw(window.cx);
+}
+
+/// The user chooses the direct-agent surface `view`: the focus coordinator focuses its handle, which hands focus to
+/// its editor, as a click on the session's Agent tab does.
+fn choose_direct(window: &mut Window<'_>, view: &Entity<crate::direct_agent::DirectAgentView>) {
+    let handle = window
+        .cx
+        .update(|_, cx| view.read(cx).focus_handle().clone());
+    window.cx.update(|window, cx| {
+        let chosen = Mark::take(cx);
+        crate::focus::choose_terminal(&handle, &chosen, window, cx);
+    });
+    settle(window.cx);
+}
+
+/// R-6YTCT, R-P79B4: upload notices an old view left go to what the pane ends up showing once a remembered tab's
+/// restore settles. In a direct agent's session that is a shell tab, and the direct-agent surface, which now has
+/// attachments of its own, must not take them while hidden: an interruption shown on a surface nobody sees is one the
+/// user never learns of.
+///
+/// Specified: with session a a direct agent's, its shell tab t1 chosen and an upload in flight there, a connection reset
+/// restores t1; while t1 attaches, neither t1 nor the direct-agent surface shows anything; once t1 is live, t1 shows the
+/// interrupted upload and the direct-agent surface still shows nothing.
+#[gpui::test]
+fn a_direct_agent_sessions_restored_tab_takes_the_carried_upload_notice(cx: &mut TestAppContext) {
+    let (mut transfers, handle) = FakeTransfers::new();
+    let (mut window, agents) = open_direct_with(cx, direct_snapshot(&["t1"]), Some(handle));
+    attach_direct(&mut window, &agents, 0);
+    let answer = pending_upload_in_first_tab(&mut window, &mut transfers);
+    window.helm.break_channel();
+    settle(window.cx);
+    assert!(answer.abandoned(), "the old tab's upload was interrupted");
+    let first = window.opened.borrow().len();
+    window.helm.connect(direct_snapshot(&["t1"]));
+    settle(window.cx);
+    let shell = window.reopened_stream(first, Some("t1"));
+    assert_eq!(window.chosen().as_deref(), Some("t1"));
+    assert_eq!(window.phase(shell), FakePhase::Attaching);
+    let surface_lines = |window: &mut Window<'_>| {
+        let set = window.set();
+        window.cx.update(|_, cx| {
+            set.read(cx)
+                .main()
+                .direct_agent()
+                .expect("the premise: the main surface is the direct-agent view")
+                .read(cx)
+                .attachment_lines(cx)
+        })
+    };
+    assert!(window.upload_lines(Some("t1")).is_empty());
+    assert!(surface_lines(&mut window).is_empty());
+    window.go_live(shell, "shell terminal");
+    let lines = window.upload_lines(Some("t1"));
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].contains("Attaching Cargo.toml was interrupted"),
+        "{lines:?}"
+    );
+    assert!(
+        surface_lines(&mut window).is_empty(),
+        "the hidden direct-agent surface took nothing"
+    );
+}
+
+/// R-GB343: the main surface follows the agent's kind, and the set can be made before its session's row says what
+/// that is (a session opened before its first row is listed starts on a terminal). When the row then names a directly
+/// integrated agent, the set must make the direct-agent surface and let the terminal's stream go, or the session
+/// would show a terminal its agent never writes to.
+///
+/// Specified: with session a first listed as a terminal agent's, its agent terminal's stream is open and no
+/// direct-agent stream is; a push of a's row naming Antigravity (ACP) makes the main surface the direct-agent view,
+/// opens one direct-agent stream for session a, and closes the agent terminal's stream. The push stands in for the row
+/// listed late: both reach the set through the same row update (`follow_tabs`).
+#[gpui::test]
+fn a_row_naming_a_direct_agent_after_the_set_was_made_rebuilds_its_main_surface(
+    cx: &mut TestAppContext,
+) {
+    let (mut window, agents) = open_direct_with(cx, snapshot(&[]), None);
+    let terminal = window.stream_of(None);
+    assert!(
+        agents.borrow().is_empty(),
+        "the premise: no direct-agent stream yet"
+    );
+    let mut direct = row("a", &[]);
+    direct.value["agent_kind"] = json!("antigravity-acp");
+    direct.value["launch"]["selection"]["harness"] = json!("antigravity-acp");
+    window.helm.push(CollectionChanges {
+        collection: Collection::Sessions,
+        meta: listing_meta(&["a", "b"], 2, false),
+        upsert: vec![direct],
+        remove: Vec::new(),
+    });
+    settle(window.cx);
+    let set = window.set();
+    assert!(
+        window
+            .cx
+            .update(|_, cx| set.read(cx).main().direct_agent().is_some()),
+        "the main surface is the direct-agent view"
+    );
+    assert_eq!(agents.borrow().len(), 1, "one direct-agent stream opened");
+    assert_eq!(agents.borrow()[0].1.session, "a");
+    assert_eq!(
+        window.phase(terminal),
+        FakePhase::Closed,
+        "the agent terminal's stream closed"
+    );
+}
+
+/// R-Q52B9, R-XJGTX (with R-WQ1JJ, R-1G35Z): a direct agent's surface counts as an open terminal for the text size
+/// shortcut, and its transcript and editor are drawn at the terminal text size. A direct agent's session may have no
+/// shell tab at all; the shortcut must still step the size there, the transcript must follow it, and the chord must not
+/// type into the prompt editor.
+///
+/// Specified: with session a a direct agent's, no shell tab, and its editor focused, the platform's Larger chord sends
+/// `terminal_text_size: 15`, the direct-agent surface draws at 15 points, and the editor stays empty.
+#[gpui::test]
+fn the_text_size_shortcut_steps_a_direct_agent_session_with_no_shell_tab(cx: &mut TestAppContext) {
+    let larger = if cfg!(target_os = "macos") {
+        "cmd-shift-="
+    } else {
+        "ctrl-shift-="
+    };
+    let (mut window, agents) = open_direct(cx, &[]);
+    attach_direct(&mut window, &agents, 0);
+    let set = window.set();
+    let view = window.cx.update(|_, cx| {
+        set.read(cx)
+            .main()
+            .direct_agent()
+            .cloned()
+            .expect("the premise: the main surface is the direct-agent view")
+    });
+    choose_direct(&mut window, &view);
+    assert!(
+        window
+            .cx
+            .update(|_, cx| crate::terminal::text_size::open_terminals(cx).is_empty()),
+        "the premise: no terminal is open"
+    );
+    window.helm.commands();
+    keys(window.cx, larger);
+    let writes: Vec<_> = window
+        .helm
+        .commands()
+        .into_iter()
+        .filter(|command| {
+            command.method == farhelm_helm_client::Method::Put && command.path == "/api/preferences"
+        })
+        .filter_map(|command| command.body)
+        .collect();
+    assert_eq!(writes, [json!({ "terminal_text_size": 15 })]);
+    test_support::redraw(window.cx);
+    assert_eq!(
+        window.cx.update(|_, cx| view.read(cx).text_size().points()),
+        15,
+        "the transcript follows the size"
+    );
+    assert_eq!(
+        window.cx.update(|_, cx| view
+            .read(cx)
+            .composer_state()
+            .map(|editor| editor.text(cx).to_string())),
+        Some(String::new()),
+        "the chord typed nothing into the editor"
+    );
+}

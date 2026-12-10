@@ -11,6 +11,11 @@
 //!   opened from another client appears; one closed or reaped anywhere goes, and its terminal and stream with it. A
 //!   reaped tab says nothing on its way out (its terminal's status line stays silent for a tab that was attached and
 //!   then closed).
+//! - **The main surface is the agent's kind's.** The main tab shows the session's agent terminal, or, for a directly
+//!   integrated agent (`AgentKind::stream_kind`), its direct-agent surface ([`MainSurface`], `crate::direct_agent`),
+//!   chosen from the pushed row and rebuilt if the row arrives after the set was made. The shell tabs are terminals
+//!   either way and take the main surface's tunnel list. Upload notices an old view left go to what the pane shows,
+//!   as for a terminal: the direct-agent surface has attachments of its own ([`MainSurface::attachments`]).
 //! - **Every terminal stays attached; choosing one only changes which is drawn.** The old app attached every tab at
 //!   once and rejected attach-on-choose, since each switch would pay a full replay. Only the chosen terminal is drawn
 //!   here; it hands its measured pane to the set, which fits the hidden ones to the same pane, so a hidden tab attaches,
@@ -108,6 +113,7 @@ use std::rc::Rc;
 
 use farhelm_helm_client::terminal::AttachmentLease;
 use farhelm_helm_client::{ApiPath, Method};
+use farhelm_proto::StreamKind;
 use farhelm_proto::ui_channel::SessionRow;
 use gpui::{
     AnyElement, AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, EntityId,
@@ -122,13 +128,14 @@ mod tests;
 
 use super::CellMetrics;
 use super::attached::{AttachedTerminal, Hold, InitialTabAttach, NoticeHold, TerminalTarget};
-use super::attachments::Carried;
-use super::tunnels::Tunnels;
+use super::attachments::{Attachments, Carried};
+use super::tunnels::{TunnelPill, Tunnels};
 use crate::assets::Icon;
 use crate::components::{
     Button, HoverHelp, IconButton, MenuItem, TERMINAL_TAB_CLOSE_SIDE, TERMINAL_TAB_INSET,
     TOOLBAR_ICON_GAP, Tier,
 };
+use crate::direct_agent::{DirectAgentTarget, DirectAgentView};
 use crate::focus::{self, Mark};
 use crate::host_text;
 use crate::layers::{self, Anchor, LayerId, Popover, Subject};
@@ -151,6 +158,8 @@ pub(crate) const STRIP_TABS_ID: &str = "session-terminal-tabs-scroll";
 
 /// The agent terminal's tab's element id.
 pub(crate) const AGENT_TAB_ID: &str = "session-terminal-tab-agent";
+/// The `exp` chip inside the Agent tab of an experimental agent's session ([`agent_tab_face`]).
+pub(crate) const AGENT_TAB_EXP_ID: &str = "session-terminal-tab-agent-exp";
 
 /// The element id of the box around the agent terminal's tab, which records the tab's laid-out width for
 /// [`StripLayout::at`] (an element's bounds are known only to a scroll handle it tracks, and a [`Button`] tracks none).
@@ -715,10 +724,11 @@ fn ask_to_close(
     }
 }
 
-/// The main tab's label and hover help for session `key`, in the strip and in the all-tabs list alike. A shell
+/// The main tab's label and hover help for session `key`, in the strip and in the all-tabs list alike, and whether its
+/// agent is an experimental integration, whose tab carries the `exp` chip ([`agent_tab_face`], R-X7A0R). A shell
 /// session's main terminal runs the shell itself, and its row already says "No agent", so its tab names the shell rather
 /// than an agent that is not there. A row not listed yet keeps the agent wording.
-fn main_tab_words(key: &str, cx: &App) -> (&'static str, &'static str) {
+fn main_tab_words(key: &str, cx: &App) -> (&'static str, &'static str, bool) {
     let shell = session::current_store(cx).is_some_and(|store| {
         store
             .read(cx)
@@ -727,10 +737,36 @@ fn main_tab_words(key: &str, cx: &App) -> (&'static str, &'static str) {
             .is_some_and(|row| row.info.launch.is_shell())
     });
     if shell {
-        ("Shell", "Shell: show the session's shell")
+        ("Shell", "Shell: show the session's shell", false)
+    } else if crate::direct_agent::is_experimental(key, cx) {
+        (
+            "Agent",
+            "Agent: show the session's experimental, directly integrated agent",
+            true,
+        )
     } else {
-        ("Agent", "Agent: show the session's agent terminal")
+        ("Agent", "Agent: show the session's agent terminal", false)
     }
+}
+
+/// The Agent tab's face for an experimental agent: its label and a small dim `exp` inside the button, so the chip
+/// takes the tab's own height and press target rather than a row of its own (R-HD5JQ: no steady-state height lost) and
+/// widens the tab by one short word (R-57121's 650 px top row keeps its fit).
+fn agent_tab_face(label: String, ink: Hsla) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_row()
+        .items_baseline()
+        .gap(px(4.))
+        .child(label)
+        .child(
+            div()
+                .id(AGENT_TAB_EXP_ID)
+                .debug_selector(|| AGENT_TAB_EXP_ID.into())
+                .text_xs()
+                .text_color(ink.opacity(0.6))
+                .child("exp"),
+        )
 }
 
 /// Show the new shell and focus it only if the user waited for the reply and row update. Choosing it hides the
@@ -832,6 +868,123 @@ pub(crate) enum TabStep {
     Next,
 }
 
+/// What the session's main tab shows: its agent's terminal, or a directly integrated agent's surface (see "The main
+/// surface is the agent's kind's" in the module docs). Cheap to clone: both hold an entity.
+///
+/// The set and the session view ask the main surface only what both kinds answer (its focus, its stream's recovery,
+/// its tunnels, its attachments); what only a terminal has (a screen, a size) is asked of [`MainSurface::terminal`].
+#[derive(Clone)]
+pub enum MainSurface {
+    Terminal(Entity<AttachedTerminal>),
+    DirectAgent(Entity<DirectAgentView>),
+}
+
+impl MainSurface {
+    /// The surface's focus handle, for the focus coordinator ([`focus::choose_terminal`], [`focus::set_home`]).
+    pub fn focus_handle(&self, cx: &App) -> FocusHandle {
+        match self {
+            MainSurface::Terminal(terminal) => terminal.read(cx).focus_handle().clone(),
+            MainSurface::DirectAgent(view) => view.read(cx).focus_handle().clone(),
+        }
+    }
+
+    /// The agent terminal, when the main surface is one.
+    pub fn terminal(&self) -> Option<&Entity<AttachedTerminal>> {
+        match self {
+            MainSurface::Terminal(terminal) => Some(terminal),
+            MainSurface::DirectAgent(_) => None,
+        }
+    }
+
+    /// The direct-agent surface, when the main surface is one. The session shortcuts' composition check reads its
+    /// prompt editor through this (`SessionPane::surface_is_composing`, R-VDCN9).
+    pub fn direct_agent(&self) -> Option<&Entity<DirectAgentView>> {
+        match self {
+            MainSurface::Terminal(_) => None,
+            MainSurface::DirectAgent(view) => Some(view),
+        }
+    }
+
+    /// Which stream the surface shows, to tell whether a pushed row asks for the other kind.
+    fn kind(&self) -> StreamKind {
+        match self {
+            MainSurface::Terminal(_) => StreamKind::Grid,
+            MainSurface::DirectAgent(_) => StreamKind::DirectAgent,
+        }
+    }
+
+    /// Make the surface inert, or not ([`AttachedTerminal::set_inert`], [`DirectAgentView::set_inert`]).
+    fn set_inert(&self, inert: bool, cx: &mut App) {
+        match self {
+            MainSurface::Terminal(terminal) => {
+                terminal.update(cx, |terminal, cx| terminal.set_inert(inert, cx))
+            }
+            MainSurface::DirectAgent(view) => view.update(cx, |view, cx| view.set_inert(inert, cx)),
+        }
+    }
+
+    /// Skip what is left of the surface's reconnect wait, if it is coming back by itself.
+    fn reconnect_now(&self, cx: &mut App) {
+        match self {
+            MainSurface::Terminal(terminal) => {
+                terminal.update(cx, |terminal, cx| terminal.reconnect_now(cx))
+            }
+            MainSurface::DirectAgent(view) => view.update(cx, |view, cx| view.reconnect_now(cx)),
+        }
+    }
+
+    /// The surface's uploads and their strip: the agent terminal's, or the direct-agent surface's. Upload notices an
+    /// old view left go here while the main tab is shown ([`TerminalSet::take_carried`]).
+    fn attachments(&self, cx: &App) -> Entity<Attachments> {
+        match self {
+            MainSurface::Terminal(terminal) => terminal.read(cx).attachments().clone(),
+            MainSurface::DirectAgent(view) => view.read(cx).attachments().clone(),
+        }
+    }
+
+    /// The session's tunnel list, which the surface reads and the shell tabs share.
+    fn tunnels(&self, cx: &App) -> Entity<Tunnels> {
+        match self {
+            MainSurface::Terminal(terminal) => terminal.read(cx).tunnels().clone(),
+            MainSurface::DirectAgent(view) => view.read(cx).tunnels().clone(),
+        }
+    }
+
+    /// The pill for the session's open tunnels, for the session's top row; `None` while there are none.
+    pub(crate) fn tunnel_pill(&self, window: &mut Window, cx: &mut App) -> Option<TunnelPill> {
+        match self {
+            MainSurface::Terminal(terminal) => {
+                terminal.update(cx, |terminal, cx| terminal.tunnel_pill(window, cx))
+            }
+            MainSurface::DirectAgent(view) => {
+                view.update(cx, |view, cx| view.tunnel_pill(window, cx))
+            }
+        }
+    }
+
+    /// The surface as a child to draw.
+    fn element(&self) -> AnyElement {
+        match self {
+            MainSurface::Terminal(terminal) => terminal.clone().into_any_element(),
+            MainSurface::DirectAgent(view) => view.clone().into_any_element(),
+        }
+    }
+}
+
+/// Which surface session `key`'s main tab takes, from its pushed row; a terminal while the row is not listed yet
+/// (the set follows the row and rebuilds the surface if it says otherwise).
+fn main_kind(key: &str, cx: &App) -> StreamKind {
+    session::current_store(cx)
+        .and_then(|store| {
+            store
+                .read(cx)
+                .collections()
+                .get::<SessionRow>(key)
+                .map(|row| row.info.agent_kind.stream_kind())
+        })
+        .unwrap_or(StreamKind::Grid)
+}
+
 /// The open session's terminals. See the module docs.
 pub struct TerminalSet {
     /// The UI session the terminals were made under, whose opener each new one takes.
@@ -840,8 +993,8 @@ pub struct TerminalSet {
     key: String,
     /// The view's lease, shared by every terminal of the set.
     lease: AttachmentLease,
-    /// The agent terminal, always attached.
-    agent: Entity<AttachedTerminal>,
+    /// The main tab's surface, always attached: the agent terminal, or a directly integrated agent's surface.
+    main: MainSurface,
     /// The shell tabs, in the helm's order.
     tabs: Vec<Tab>,
     /// The chosen tab's id, `None` for the agent terminal. Only ever a listed tab's.
@@ -940,7 +1093,7 @@ impl TerminalSet {
         cx: &mut Context<Self>,
     ) -> Self {
         let lease = AttachmentLease::new();
-        let agent = Self::make(session, &key, None, &lease, metrics, &hold, false, None, cx);
+        let main = Self::make_main(session, &key, &lease, metrics, &hold, false, cx);
         let tabs_follow = session::observe_current(cx, |set: &mut Self, cx| set.follow_tabs(cx));
         let carried = cx.observe_global::<Carried>(|set, cx| set.take_carried(cx));
         let restore = cx
@@ -951,7 +1104,7 @@ impl TerminalSet {
             session: session.downgrade(),
             key,
             lease,
-            agent,
+            main,
             tabs: Vec::new(),
             chosen: None,
             confirmed_closed: HashSet::new(),
@@ -1037,16 +1190,69 @@ impl TerminalSet {
         })
     }
 
-    /// The agent terminal.
-    pub fn agent(&self) -> &Entity<AttachedTerminal> {
-        &self.agent
+    /// The main surface for session `key`, of the kind its pushed row asks for ([`main_kind`]): the agent terminal,
+    /// made as a tab's is ([`TerminalSet::make`]), or a direct-agent surface under the same lease and hold, which
+    /// tells the set the pane it measures as a terminal does.
+    fn make_main(
+        session: &Entity<UiSession>,
+        key: &str,
+        lease: &AttachmentLease,
+        metrics: CellMetrics,
+        hold: &SharedHold,
+        inert: bool,
+        cx: &mut Context<Self>,
+    ) -> MainSurface {
+        match main_kind(key, cx) {
+            StreamKind::Grid => MainSurface::Terminal(Self::make(
+                session, key, None, lease, metrics, hold, inert, None, cx,
+            )),
+            StreamKind::DirectAgent => {
+                let open = session.read(cx).direct_agent_opener();
+                let target = DirectAgentTarget {
+                    session: key.to_owned(),
+                    lease: lease.clone(),
+                };
+                let set = cx.weak_entity();
+                let hold = hold.clone();
+                MainSurface::DirectAgent(cx.new(|cx| {
+                    let mut view = DirectAgentView::new(session, target, metrics, open, cx);
+                    view.hold_notices(Box::new(move |cx| hold(cx)));
+                    let shown = cx.entity_id();
+                    view.on_measured(Rc::new(move |pane, scale, cx| {
+                        let _ = set.update(cx, |set, cx| set.measured(shown, pane, scale, cx));
+                    }));
+                    if inert {
+                        view.set_inert(true, cx);
+                    }
+                    view
+                }))
+            }
+        }
     }
 
-    /// The terminal drawn now: the chosen tab's, or the agent's; `None` while a tab past [`MAX_ATTACHED_TABS`] is
-    /// chosen or the chosen tab's font could not be measured.
+    /// The main tab's surface.
+    pub fn main(&self) -> &MainSurface {
+        &self.main
+    }
+
+    /// The agent terminal, for tests written against a terminal main surface; panics on a direct-agent one.
+    #[cfg(test)]
+    pub fn agent(&self) -> &Entity<AttachedTerminal> {
+        self.main
+            .terminal()
+            .expect("the session's main surface is a terminal")
+    }
+
+    /// Whether the main tab is the one drawn now (no shell tab chosen).
+    pub fn shows_main(&self) -> bool {
+        self.chosen.is_none()
+    }
+
+    /// The terminal drawn now: the chosen tab's, or the agent terminal; `None` while a tab past [`MAX_ATTACHED_TABS`]
+    /// is chosen, the chosen tab's font could not be measured, or the main tab is shown and is a direct-agent surface.
     pub fn shown(&self) -> Option<&Entity<AttachedTerminal>> {
         match &self.chosen {
-            None => Some(&self.agent),
+            None => self.main.terminal(),
             Some(id) => self
                 .tabs
                 .iter()
@@ -1055,15 +1261,37 @@ impl TerminalSet {
         }
     }
 
-    /// Where focus rests in this set: the shown terminal's handle, `None` while no terminal is shown.
+    /// Where focus rests in this set: the shown surface's handle, `None` while nothing is shown.
     pub fn home(&self, cx: &App) -> Option<FocusHandle> {
-        self.shown()
-            .map(|terminal| terminal.read(cx).focus_handle().clone())
+        match &self.chosen {
+            None => Some(self.main.focus_handle(cx)),
+            Some(_) => self
+                .shown()
+                .map(|terminal| terminal.read(cx).focus_handle().clone()),
+        }
     }
 
-    /// Every terminal of the set: the agent's first, then the attached tabs' in order.
+    /// Every terminal of the set: the agent terminal first, when the main surface is one, then the attached tabs' in
+    /// order. A direct-agent main surface is not among them.
     pub fn terminals(&self) -> impl Iterator<Item = &Entity<AttachedTerminal>> {
-        std::iter::once(&self.agent).chain(self.tabs.iter().filter_map(|tab| tab.terminal.as_ref()))
+        self.main
+            .terminal()
+            .into_iter()
+            .chain(self.tabs.iter().filter_map(|tab| tab.terminal.as_ref()))
+    }
+
+    /// Every surface of the set skips what is left of its reconnect wait: the session view's answer to the host
+    /// answering again (`session_pane`, "The unavailable card").
+    pub fn reconnect_now(&mut self, cx: &mut Context<Self>) {
+        self.main.reconnect_now(cx);
+        let tabs: Vec<_> = self
+            .tabs
+            .iter()
+            .filter_map(|tab| tab.terminal.clone())
+            .collect();
+        for terminal in tabs {
+            terminal.update(cx, |terminal, cx| terminal.reconnect_now(cx));
+        }
     }
 
     /// Tab `id`'s button's focus handle in the strip, for tests that move keyboard focus there.
@@ -1130,7 +1358,7 @@ impl TerminalSet {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.inert || self.shown().is_none() {
+        if self.inert || self.home(cx).is_none() {
             return;
         }
         let mut live = vec![None];
@@ -1200,8 +1428,13 @@ impl TerminalSet {
             return;
         }
         self.inert = inert;
-        let terminals: Vec<_> = self.terminals().cloned().collect();
-        for terminal in terminals {
+        self.main.set_inert(inert, cx);
+        let tabs: Vec<_> = self
+            .tabs
+            .iter()
+            .filter_map(|tab| tab.terminal.clone())
+            .collect();
+        for terminal in tabs {
             terminal.update(cx, |terminal, cx| terminal.set_inert(inert, cx));
         }
         cx.notify();
@@ -1222,6 +1455,7 @@ impl TerminalSet {
         let Some(listed) = listed else {
             return;
         };
+        self.follow_main_kind(cx);
         let waiting_for_row = self
             .restore
             .take_if(|restore| matches!(restore, Restore::WaitingForRow(_)));
@@ -1273,7 +1507,7 @@ impl TerminalSet {
                     metrics,
                     &self.hold,
                     self.inert,
-                    Some(self.agent.read(cx).tunnels().clone()),
+                    Some(self.main.tunnels(cx)),
                     cx,
                 );
                 let tab_id = tab.id.clone();
@@ -1346,18 +1580,45 @@ impl TerminalSet {
         cx.notify();
     }
 
-    /// Deliver old upload results once the remembered tab's attach settles. A tab past the attach limit has no
-    /// visible strip. The hidden Agent can still keep failures already shown, while interruptions wait for a
-    /// visible terminal or a departure.
+    /// Deliver old upload results once the remembered tab's attach settles, to what the pane shows: the chosen tab's
+    /// terminal, or the main surface (an agent terminal or a direct-agent surface alike) when no tab is chosen. A tab
+    /// past the attach limit has no visible strip, so the hidden main surface takes them then, but only as hidden: it
+    /// can keep failures already shown, while interruptions wait for a visible surface or a departure.
     fn take_carried(&mut self, cx: &mut Context<Self>) {
         if self.restore.is_some() {
             return;
         }
-        let shown = self.shown();
-        let attachments = shown.unwrap_or(&self.agent).read(cx).attachments().clone();
-        attachments.update(cx, |attachments, cx| {
-            attachments.take_carried(shown.is_some(), cx)
-        });
+        let (attachments, shown) = match (&self.chosen, self.shown()) {
+            (None, _) => (self.main.attachments(cx), true),
+            (Some(_), Some(terminal)) => (terminal.read(cx).attachments().clone(), true),
+            (Some(_), None) => (self.main.attachments(cx), false),
+        };
+        attachments.update(cx, |attachments, cx| attachments.take_carried(shown, cx));
+    }
+
+    /// Make the main surface again when the pushed row asks for the other kind than the one made: a set made before
+    /// its session's row was listed starts with a terminal ([`main_kind`]). An agent's kind is fixed at creation, so
+    /// this happens at most once per set. The old surface's stream closes as it is dropped.
+    fn follow_main_kind(&mut self, cx: &mut Context<Self>) {
+        if main_kind(&self.key, cx) == self.main.kind() {
+            return;
+        }
+        let (Some(session), Some(metrics)) = (
+            self.session.upgrade(),
+            CellMetrics::measure(super::text_size::current(cx), cx),
+        ) else {
+            return;
+        };
+        self.main = Self::make_main(
+            &session,
+            &self.key,
+            &self.lease,
+            metrics,
+            &self.hold,
+            self.inert,
+            cx,
+        );
+        cx.notify();
     }
 
     /// The shown terminal `shown` measured its pane, as it does after every frame it is drawn in: fit every other
@@ -1485,6 +1746,7 @@ impl TerminalSet {
         let palette = theme::palette(cx);
         // `revealed` is `None` for the Agent tab, which has no leading slot, and otherwise whether a shell tab's ×
         // shows over its slot now.
+        let (main_label, main_help, main_experimental) = main_tab_words(&key, cx);
         let tab = |id: String,
                    label: String,
                    help: String,
@@ -1509,6 +1771,12 @@ impl TerminalSet {
                 set.update(cx, |set, cx| set.choose(value, &mark, window, cx));
             });
             match revealed {
+                None if main_experimental => {
+                    let ink = theme::color(button.ink(palette));
+                    button
+                        .content(agent_tab_face(label, ink))
+                        .into_any_element()
+                }
                 None => button.into_any_element(),
                 Some(revealed) => {
                     let ink = theme::color(button.ink(palette));
@@ -1518,7 +1786,6 @@ impl TerminalSet {
                 }
             }
         };
-        let (main_label, main_help) = main_tab_words(&key, cx);
         // The box records the main tab's width wherever it sits, for the next frame's layout ([`StripLayout::at`]).
         let main_tab = div()
             .id(AGENT_SLOT_ID)
@@ -2452,9 +2719,10 @@ impl Render for TerminalSet {
                 )
             })
             .collect();
-        let shown = match self.shown() {
-            Some(terminal) => div().flex_1().min_h_0().child(terminal.clone()),
-            None => div().flex_1().min_h_0().child(
+        let shown = match (self.chosen.is_none(), self.shown()) {
+            (true, _) => div().flex_1().min_h_0().child(self.main.element()),
+            (false, Some(terminal)) => div().flex_1().min_h_0().child(terminal.clone()),
+            (false, None) => div().flex_1().min_h_0().child(
                 div()
                     .id(NOT_ATTACHED_ID)
                     .debug_selector(|| NOT_ATTACHED_ID.into())
@@ -2633,7 +2901,7 @@ impl Render for AllTabsMenu {
             let ids: Vec<String> = set.tabs.iter().map(|tab| tab.id.clone()).collect();
             (set.key.clone(), set.chosen.clone(), set.inert, ids)
         };
-        let (main_label, main_help) = main_tab_words(&key, cx);
+        let (main_label, main_help, _) = main_tab_words(&key, cx);
         let agent = {
             let menu = menu.clone();
             MenuItem::choice(

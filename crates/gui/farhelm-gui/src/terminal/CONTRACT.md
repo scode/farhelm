@@ -1,8 +1,8 @@
 +++
 summary = "A session terminal: the uncached renderer owning its grid model, the attached stream and its local fault restart, the tab strip, file and web link displays and clicks, file copy and download, attachments (uploads), tunnels, text size and frame color."
-depends = ["crates/farhelm-helm-client","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-grid-model","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-input-mapping"]
+depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/grid","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-grid-model","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/direct_agent","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/prompt","crates/gui/farhelm-gui/src/settings","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-input-mapping"]
 wire_depends = ["crates/farhelm-helm/src/sessions","crates/farhelm-helm/src/ui_channel"]
-implements = ["terminal-core","terminal-links","file-links","attachments","open-url-and-tunnels","session-view","keyboard-focus","desktop-chrome-and-ui","destructive-consent","sessions-delete","sessions-lifecycle","helm-connection","terminal-tabs"]
+implements = ["terminal-core","terminal-links","file-links","attachments","open-url-and-tunnels","session-view","keyboard-focus","desktop-chrome-and-ui","destructive-consent","sessions-delete","sessions-lifecycle","helm-connection","terminal-tabs","direct-agents"]
 
 [[owns]]
 path = "crates/gui/farhelm-gui/src/terminal.rs"
@@ -41,8 +41,8 @@ hovers and clicks) is in `INTERNALS.md`.
 
 **Rendering**
 
-- R-WZMRH: A session terminal is the one deliberate exception to store-fed, wrapper-cached views: it owns its grid
-  model, is never cached and notifies itself.
+- R-WZMRH: A session terminal, and a direct agent's surface in its place, are the deliberate exceptions to store-fed,
+  wrapper-cached views: each owns its stream's model, is never cached and notifies itself.
 
 **Streams and tabs**
 
@@ -87,8 +87,13 @@ The terminal view (`crates/gui/farhelm-gui/src/terminal.rs`) owns its grid model
 through the methods that change what it shows. Render-count tests pin that shown output redraws it and output it does
 not show does not. The store's rule that views keep no copy of shared state (R-H800G) names this exception.
 
+A directly integrated agent's session shows the direct-agent surface (`crates/gui/farhelm-gui/src/direct_agent.rs`) as
+the terminal set's main surface instead of a terminal (R-GB343). It is the same kind of exception: it owns the
+transcript its stream rebuilds, is never cached, and notifies itself as its stream delivers.
+
 Why: its grid is bulk data streamed for one attachment, not shared state, and its inputs (the whole grid) cannot go
-through the cache wrapper's comparison of computed inputs.
+through the cache wrapper's comparison of computed inputs. A direct agent's transcript is the same: one attachment's
+stream, rebuilt by every attach's snapshot.
 
 enforced_by: test:tests.rs::shown_output_redraws_and_hidden_output_does_not, review
 
@@ -115,8 +120,8 @@ enforced_by: test:attached/tests.rs::repeated_protocol_faults_back_off_and_end_i
 
 ### R-QN2WF: The fault count is forgotten after 15 s live
 
-A restart that stays live for 15 s (`FAULTS_FORGOTTEN_AFTER` in `attached.rs`) with no fault has its protocol-fault
-count forgotten.
+A restart that stays live for 15 s (`FAULTS_FORGOTTEN_AFTER` in `chrome.rs`) with no fault has its protocol-fault count
+forgotten.
 
 enforced_by: test:attached/tests.rs::the_fault_count_starts_over_only_once_a_restart_has_held
 
@@ -199,7 +204,7 @@ enforced_by: test:attached/tests.rs::the_frame_takes_the_hosts_color_while_the_p
 ### R-VRV5Q: The frame takes the host's identity color while the preference is on
 
 Beyond R-VBCAF: A session's terminal re-reads its frame color whenever the pushed state changes (`frame_color` in
-`attached.rs`). It uses its host's identity color while the shared preference to color frames is on, and draws no frame
+`chrome.rs`). It uses its host's identity color while the shared preference to color frames is on, and draws no frame
 while the preference is off or unset, or while the session or its host is not listed.
 
 enforced_by: test:attached/tests.rs::the_frame_takes_the_hosts_color_while_the_preference_is_on,
@@ -207,7 +212,7 @@ test:attached/tests.rs::a_terminal_opened_with_the_preference_on_is_framed
 
 ### R-K76XK: The frame never moves the grid
 
-Beyond R-8DYB5: The frame (`host_frame` in `attached.rs`) is a 4-pixel band inside the pane's padding in the host's tint
+Beyond R-8DYB5: The frame (`host_frame` in `chrome.rs`) is a 4-pixel band inside the pane's padding in the host's tint
 (the ordinary foreground for `default`, the matching `--host-icon-*` token otherwise), drawn under the grid's content,
 so the grid neither moves nor shrinks and the terminal's background and palette stay as they are.
 

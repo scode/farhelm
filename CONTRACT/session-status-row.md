@@ -25,7 +25,8 @@ part; each harness's own status reading is in its harness part.
 - R-VPZTC: The second line is hidden by the helm-wide compact preference, which defaults off and reaches other clients
   at the next preference seed.
 - R-SEM24: Abbreviated directory and command values are never the only place shown: the hover card has the directory,
-  the agent mark the full invocation.
+  the agent mark the full invocation (for a directly integrated agent, with the model, effort and mode its protocol
+  applies).
 - R-AVK7G: On a solid selected row, host, agent and permission marks use the inverse foreground but keep their shapes,
   hovers and accessible meanings.
 - R-HHT6W: The row menu puts Pin to top or Unpin right after the read toggle, then Move up and Move down for eligible
@@ -49,7 +50,8 @@ part; each harness's own status reading is in its harness part.
 - R-PE5YE: Permission-mark hover and screen-reader text name the launch mode, or say it is an unchecked launch-time
   assertion, or that the command was never classified.
 - R-X68AF: A guarded hover names the mode and its meaning, shows the stored command under Launched with, and lists what
-  can loosen it (list in detail).
+  can loosen it (list in detail); a directly integrated agent's permission hovers and details-bar command also name the
+  model, effort and mode its protocol applies.
 - R-DH80T: A custom-mode hover says the flags are the user's, unchecked by Farhelm and counted as YOLO, and shows the
   flags and the full stored command.
 - R-5TBDD: The launcher's permission choice has a separate ? button with the same help, opening the docs section on
@@ -230,10 +232,12 @@ test:crates/gui/farhelm-gui/src/session_list/compact_tests.rs::a_pushed_change_o
 ### R-SEM24: Abbreviations are never the only record
 
 The working directory and launch command are abbreviated only where shown: the directory appears in full in the row's
-hover summary card and the full invocation on its agent mark.
+hover summary card and the full invocation on its agent mark. For a directly integrated agent the full invocation
+includes the model, effort and mode its protocol applies (R-X68AF).
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/summary_tests.rs::a_running_sessions_card_names_its_agent_host_folder_and_times,
+test:crates/gui/farhelm-gui/src/session_list/row_marks_tests.rs::a_direct_agents_description_names_what_its_protocol_applies,
 review
 
 ### R-AVK7G: Marks on a selected row
@@ -322,10 +326,14 @@ test:crates/gui/farhelm-gui/src/session_list/row_marks_tests.rs::a_command_or_le
 
 Every guarded hover names the agent's mode and its meaning, shows the actual stored command under **Launched with**, and
 explains that allow rules, hooks, plugins, always-allow answers, sandbox settings and in-session switches can loosen it,
-and that agents may change behavior between versions.
+and that agents may change behavior between versions. A directly integrated agent's stored command is the bare protocol
+command (`agy acp`), so every permission hover of its launch, whatever the mode, and the session details bar's command
+field also name the model, effort and mode that Farhelm applies through the agent's protocol.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_list/row_marks_tests.rs::an_agent_launch_description_gives_the_mode_its_help_and_the_stored_command,
+test:crates/gui/farhelm-gui/src/session_list/row_marks_tests.rs::a_direct_agents_description_names_what_its_protocol_applies,
+test:crates/gui/farhelm-gui/src/session_pane/details_tests.rs::the_command_fields_help_names_what_a_direct_agents_protocol_applies,
 review
 
 ### R-DH80T: The custom-mode hover

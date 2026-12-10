@@ -153,9 +153,10 @@ enum Piece {
 /// host sentences). Ported word for word from the old `launch_badge` and `agent_badge`:
 ///
 /// - An agent launch: `<agent> — <the launcher's permission help for its stored permission>`, then
-///   `Custom permission flags: <flags>` when it has custom flags, then `Launched with: <the stored command>`. Guarded's
-///   help names the agent's mode and its flags, and every help ends with the caveat that the agent's own rules can
-///   loosen it.
+///   `Custom permission flags: <flags>` when it has custom flags, then `Launched with: <the stored command>`, then
+///   for a directly integrated agent the model, effort and mode its protocol applies (see [`Description::of`]).
+///   Guarded's help names the agent's mode and its flags, and every help ends with the caveat that the agent's own
+///   rules can loosen it.
 /// - A command launch: `<its declared agent, or Command> — <its assertion> — <the command>`; a legacy session:
 ///   `Command — Unclassified … — <the command>`.
 /// - With status-line evidence of YOLO, the observation comes first (a red shield's text must not open with the safer
@@ -216,6 +217,21 @@ impl Description {
                     ]);
                 }
                 paragraphs.push(vec![Piece::Words("Launched with: ".to_owned()), command]);
+                // A directly integrated agent's stored command is bare (`agy acp`): the launch's model, effort and
+                // mode reach it through its protocol, so the hover names them rather than let the command
+                // under-describe the launch (R-X68AF).
+                if let Some(protocol) = crate::permission::ProtocolSettings::of(launch) {
+                    let mut paragraph =
+                        vec![Piece::Words("Set through the agent's protocol: model ".to_owned())];
+                    paragraph.push(match protocol.model {
+                        Some(model) => Piece::Value(model),
+                        None => Piece::Words("default".to_owned()),
+                    });
+                    paragraph.push(Piece::Words(", effort ".to_owned()));
+                    paragraph.push(Piece::Value(protocol.effort));
+                    paragraph.push(Piece::Words(format!(", permissions {}", protocol.permission)));
+                    paragraphs.push(paragraph);
+                }
             }
             SessionLaunch::Command(command_launch) => {
                 let name = command_launch.agent.map_or("Command", harness::name);

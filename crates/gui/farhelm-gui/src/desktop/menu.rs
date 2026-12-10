@@ -13,11 +13,11 @@
 //! app's windows menu, as the old app did with that same submenu, so AppKit lists the open windows at its foot. Edit's
 //! Undo, Redo and Cut dispatch the text field's own editing actions, and its Copy, Paste and Select All the terminal's
 //! ([`EditCommand`]), which a focused text field also handles as its own; [`EditCommand`] says which items each focused
-//! element enables. Paste via File Upload, after Paste, is the terminal's alone (R-Q3Z6C), so it is a
-//! plain item rather than an [`EditCommand`]. The old debug-only Help menu held the web view's developer tools and
-//! Float on Top, which went with the web view; it is not ported. The one item the old menu lacked is Open-Source
-//! Notices, above Quit, which opens the notices window (`licenses`; the maintainer decided on 2026-11-13 that the
-//! notices live there).
+//! element enables. Paste via File Upload, after Paste, belongs to a terminal or a directly integrated agent's surface
+//! alone (R-Q3Z6C), so it is a plain item rather than an [`EditCommand`]. The old debug-only Help menu held the web
+//! view's developer tools and Float on Top, which went with the web view; it is not ported. The one item the old menu
+//! lacked is Open-Source Notices, above Quit, which opens the notices window (`licenses`; the maintainer decided on
+//! 2026-11-13 that the notices live there).
 //!
 //! Every item dispatches a declared action (R-VWZ6A, R-BKMZE): the window and app commands are Farhelm's
 //! (`actions.rs`), handled app-wide here because a menu command has no element of its own; their chords are bound by

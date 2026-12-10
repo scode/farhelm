@@ -572,11 +572,9 @@ impl SessionPane {
         let strip = set
             .as_ref()
             .map(|set| crate::terminal::set::TerminalSet::strip(set, window, cx));
-        let agent = set.map(|set| set.read(cx).agent().clone());
+        let main = set.map(|set| set.read(cx).main().clone());
         let pill_of = |window: &mut Window, cx: &mut Context<Self>| {
-            agent.as_ref().and_then(|terminal| {
-                terminal.update(cx, |terminal, cx| terminal.tunnel_pill(window, cx))
-            })
+            main.as_ref().and_then(|main| main.tunnel_pill(window, cx))
         };
         let pill = pill_of(window, cx).map(|pill| pill.element);
         let shows_pill = pill.is_some();

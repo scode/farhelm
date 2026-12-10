@@ -38,9 +38,9 @@ reason = "36 rule summaries come to 3.8 KB, over the 2.5 KB summary cap for a mo
 
 What feature code may rely on and must do about keyboard focus and keys. Two owners share this module. The focus
 coordinator (`crates/gui/farhelm-gui/src/focus.rs`) implements the product's keyboard focus rules in one place: the
-"user moved on" counter, home (the selected session's terminal), the dialog stack's trap and restore, and the record of
-who opened what. Actions and keymap (`crates/gui/farhelm-gui/src/actions.rs`) declare every action and key binding, and
-run the one keystroke interceptor.
+"user moved on" counter, home (the selected session's terminal, or a directly integrated agent's surface), the dialog
+stack's trap and restore, and the record of who opened what. Actions and keymap
+(`crates/gui/farhelm-gui/src/actions.rs`) declare every action and key binding, and run the one keystroke interceptor.
 
 ## Summary
 
@@ -82,7 +82,8 @@ run the one keystroke interceptor.
 - R-AMSNJ: A bare printable key is never bound in a text field.
 - R-17VXP: The shortcuts that ignore repeat list their actions in one place in the actions module.
 - R-R94TA: A repeat-ignoring action's handler takes every key that reaches it.
-- R-VDCN9: Session Delete and Rename check the shown terminal's marked text before acting.
+- R-VDCN9: Session Delete and Rename check the shown surface's marked text (a terminal's, or a directly integrated
+  agent's prompt editor's) before acting.
 - R-XQ00Q: Shortcuts matched by key position are rows of one physical-key table.
 - R-54985: A mode that takes every key without taking focus arms the one key capture slot.
 - R-ZTWH0: An armed capture slot gets every key-down first, held repeats included.
@@ -267,9 +268,9 @@ test:crates/gui/farhelm-gui/src/focus_tests.rs::the_invariant_catches_focus_on_a
 ### R-C6Q1P: Where focus rests
 
 Beyond R-S0XCJ (focus goes home when nothing holds it): when nothing else holds focus it rests on the home the product's
-keyboard focus rules name (the selected session's terminal, a stopped session's card, and Welcome's Start a session with
-no terminal on screen and an empty fleet, R-R9CNH), or on the unavailable card while it shows in the open session's
-terminal area, and on the window's root view only when none of those is on screen.
+keyboard focus rules name (the selected session's terminal or direct-agent surface, a stopped session's card, and
+Welcome's Start a session with no terminal on screen and an empty fleet, R-R9CNH), or on the unavailable card while it
+shows in the open session's terminal area, and on the window's root view only when none of those is on screen.
 
 Why: so a key press always reaches Farhelm's own key bindings rather than GPUI Kit's.
 
@@ -315,7 +316,9 @@ test:crates/gui/farhelm-gui/src/actions_tests.rs::the_keymap_takes_no_key_from_a
 
 ### R-AMSNJ: No bare printable keys in text fields
 
-Why: bound keys never reach the input method.
+Why: bound keys never reach the input method. A directly integrated agent's permission request answers to `y`, `a`, `n`
+and digits typed into its empty prompt editor (R-N40W8); those keys are the surface's own key listener's, which asks the
+editor whether an input method is composing first, never keymap bindings.
 
 enforced_by: review
 
@@ -337,10 +340,13 @@ test:crates/gui/farhelm-gui/src/actions_tests.rs::a_held_session_shortcut_in_a_t
 ### R-VDCN9: Delete and Rename refuse during composition
 
 Beyond R-SSWX3 (the session shortcuts ignore composition): GPUI's key events do not say whether an input method is
-composing, so the session Delete and Rename handlers ask the shown terminal whether it holds focus and has marked text,
-and do not act while it is composing.
+composing, so the session Delete and Rename handlers ask the shown surface whether it is composing, and do not act while
+it is: a terminal when it holds focus and has marked text, a directly integrated agent's surface when its prompt editor
+has marked text. The editor's marked text is read with the window and app taken mutably, which the handlers have.
 
-enforced_by: review
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::session_shortcuts_ignore_a_focused_terminal_composition,
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::session_shortcuts_ignore_a_composing_direct_agent_editor
 
 ### R-XQ00Q: One physical-key table
 
@@ -399,7 +405,8 @@ enforced_by: review
 ### R-TWPXK: The terminal drops commits while armed
 
 The terminal's input handler drops input-method commits (composition, CJK input source, dead key, multi-character
-Wayland commits) while the key capture slot is armed.
+Wayland commits) while the key capture slot is armed. A directly integrated agent's prompt editor is a text field, not
+the terminal: it shares the text fields' gap (R-52JBW) rather than dropping commits.
 
 enforced_by: review
 

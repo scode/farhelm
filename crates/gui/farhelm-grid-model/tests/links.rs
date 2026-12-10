@@ -8,8 +8,8 @@
 mod common;
 
 use farhelm_grid_model::{
-    GridModel, GridOutput, LinkKind, LinkWarning, Position, SelectionMode, WarningReason, colors,
-    style_flags, tunnel_port, web_target,
+    GridModel, GridOutput, LinkDisclosure, LinkKind, LinkWarning, Position, SelectionMode,
+    WarningReason, colors, style_flags, tunnel_port, web_target,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -1893,4 +1893,25 @@ fn a_default_color_change_that_hides_a_run_changes_the_link() {
 
     apply_message(&mut grid, state(None));
     assert_eq!(grid.link_at(at).unwrap(), original);
+}
+
+/// Why: a printed address's disclosure (R-2VP7A, the remote-localhost hint included) is also drawn from text alone,
+/// with no grid behind it, by a directly integrated agent's transcript, and it must read exactly as the same address
+/// printed in a terminal does, or the two surfaces would name a different host or destination for one link.
+///
+/// Spec: `LinkDisclosure::printed` of a printed loopback address equals the grid's disclosure of the same address
+/// printed on a row (host with its port, the parser's full destination, no warning); text the strict rule refuses has
+/// none.
+#[test]
+fn a_printed_address_off_the_grid_discloses_as_it_does_on_it() {
+    let text = "http://localhost:8080/a?b";
+    let grid = model(40, vec![ascii(text, false, None)], vec![]);
+    let link = grid.link_at(Position { line: 0, col: 0 }).unwrap();
+    assert_eq!(link.kind, LinkKind::Text, "the premise: a printed link");
+    let printed = LinkDisclosure::printed(text).unwrap();
+    assert_eq!(grid.link_disclosure(&link), Some(printed.clone()));
+    assert_eq!(printed.host, "localhost:8080");
+    assert_eq!(printed.target, text);
+    assert_eq!(printed.warning, None);
+    assert_eq!(LinkDisclosure::printed("javascript:alert(1)"), None);
 }

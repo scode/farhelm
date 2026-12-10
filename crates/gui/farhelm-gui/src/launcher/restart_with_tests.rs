@@ -1,17 +1,19 @@
 //! Tests of Restart with in the real main view over the helm client's fake: when it is offered and why not, what its
 //! main action says and sends, how its reply settles, alike with plain Restart's, and what each answer to the YOLO
 //! question sends; how it shows and compares a stored launch (escaped stored values, older or omitted permissions, the
-//! changed markers); and a held Enter in its model field.
+//! changed markers); a directly integrated agent's Restart with, which has no resume command to go by; and a held
+//! Enter in its model field.
 //!
 //! The fleet is the entry tests' (`entry_tests::window_with`): session `a` runs on host9, launched as the helm
 //! fixture's Codex launch (gpt-5, high effort, YOLO, and workspace trust on, which no restart may send back) with its
-//! conversation captured, so Restart with is offered. `a_stores` replaces a's stored launch where a test needs another.
+//! conversation captured, so Restart with is offered. `a_stores` replaces a's stored launch where a test needs another,
+//! and `a_runs_a_direct_agent` makes `a` an Antigravity (ACP) session with a chosen Restart offer.
 
 use farhelm_helm_client::fake::{FakeCommand, FakeHelm};
 use farhelm_proto::ui_channel::{
     Availability, Collection, CollectionChanges, CollectionState, KeyedEntry, SessionRow,
 };
-use farhelm_proto::{LaunchEffort, LaunchPermission, SessionInfo};
+use farhelm_proto::{LaunchEffort, LaunchHarness, LaunchPermission, SessionInfo};
 use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px};
 use serde_json::{Value, json};
 
@@ -20,7 +22,8 @@ use super::entry::{open_restart_with, restart_with_unavailable};
 use super::entry_tests::{window_on, window_with};
 use super::folder_default_tests::edit_draft;
 use super::view_tests::{
-    click_in_body, draft, empty_custom_catalog, fixture_hosts, launch_help, name_of, shown_refusal,
+    click_in_body, draft, empty_custom_catalog, fixture_hosts, has_node, launch_help, name_of,
+    shown_refusal,
 };
 use super::yolo_tests::refuse_for_yolo;
 use crate::layers;
@@ -197,7 +200,8 @@ fn row(edit: impl FnOnce(&mut Value)) -> SessionRow {
 /// edits (R-GAJC1: the entry "stays visible, greyed, with a tooltip saying why"; R-46TP5 adds the accessible
 /// description), so its reasons are pinned. Specified: a resumable agent launch has none; a command launch without a
 /// resume command, a legacy launch and a harness without conversation reporting name theirs; an agent launch with a
-/// stored resume command is offered even before its conversation is captured (the conversation field is then required).
+/// stored resume command, and a directly integrated agent's launch, which has none, are offered even before their
+/// conversation is captured (R-0B625: the conversation field is then required).
 #[test]
 fn restart_with_names_why_it_is_not_offered() {
     let reason = |row: &SessionRow| {
@@ -236,6 +240,15 @@ fn restart_with_names_why_it_is_not_offered() {
         })),
         None,
         "a stored resume command takes a named conversation"
+    );
+    assert_eq!(
+        reason(&row(|value| {
+            value["agent_kind"] = json!("antigravity-acp");
+            value["launch"] = direct_launch();
+            value["restart_offer"] = json!("not_captured");
+        })),
+        None,
+        "a directly integrated agent's protocol takes a named conversation, with no resume command"
     );
 }
 
@@ -1051,6 +1064,165 @@ fn a_command_restarts_yolo_question_speaks_of_the_assertion(cx: &mut TestAppCont
         retry["with_command"],
         first.body.expect("a body")["with_command"]
     );
+}
+
+// ---- Directly integrated agents ----------------------------------------------------------------------------------
+
+/// An Antigravity (ACP) agent launch as the helm stores one: Guarded, a model and an effort, a start command that
+/// speaks the protocol, and no resume command, because the agent resumes over its protocol (R-CWSC0).
+fn direct_launch() -> Value {
+    json!({
+        "kind": "agent",
+        "selection": {
+            "harness": "antigravity-acp", "model": "gemini-3-pro", "effort": "high", "permissions": "guarded",
+        },
+        "start": ["agy", "acp"],
+        "resume": null,
+    })
+}
+
+/// The helm lists `a` idle (so Restart with asks no consent) as a directly integrated agent's session of
+/// [`direct_launch`] whose Restart offer is `offer`, in the helm's wire form, keeping its recorded install.
+fn a_runs_a_direct_agent(helm: &mut FakeHelm, cx: &mut VisualTestContext, offer: &str) {
+    let a = session("a")
+        .host(9)
+        .status(json!({"state": "idle"}))
+        .agent_kind("antigravity-acp")
+        .launch(direct_launch());
+    let mut changes = change(listing_meta(&["a", "b", "c", "d"], 5, false), &[a], &[]);
+    changes.upsert[0].value["host_identity"] = json!("identity9");
+    changes.upsert[0].value["restart_offer"] = json!(offer);
+    helm.push(changes);
+    settle(cx);
+}
+
+/// What the required conversation field says for a directly integrated agent (R-0B625: the field "explains why"). It
+/// names no resume command, which such a launch does not have, and must be true in every state a `not_captured` offer
+/// covers for such an agent: nothing captured yet, a current run whose agent can continue no conversation, and a kept
+/// conversation that run cannot continue. So it claims neither that a conversation exists nor that none was captured.
+/// It asks for a launch whose agent can continue the conversation, since the supervisor refuses a Restart with the same
+/// launch while the current run can continue none, and the error of a start or Restart that could not continue a
+/// conversation names it.
+const DIRECT_REQUIRED_HELP: &str = concat!(
+    "Farhelm has no conversation it can resume for this session. ",
+    "Enter a conversation ID to restart on it here, with a launch whose agent can continue it; ",
+    "if a start or Restart could not continue a conversation, its error names the ID."
+);
+
+/// R-0B625's directly integrated half, through the window: with nothing the app can resume, Restart with of a directly
+/// integrated agent opens, and its conversation field is required and says why. This is the app's only way back to a
+/// conversation a failed Restart left unresumable: plain Restart is not offered then, and the session list's menu must
+/// not grey the entry for want of a resume command such a launch never has.
+///
+/// Specified: `a` is an Antigravity (ACP) session offered `not_captured`. The menu gives no reason against Restart
+/// with, which opens with the conversation row shown and [`DIRECT_REQUIRED_HELP`] under it. A press with the field
+/// empty sends nothing and says "Enter a conversation to restart". With `conv-7` typed, a press sends one restart
+/// naming `conv-7`, with the stored Antigravity (ACP) choices as `with`.
+#[gpui::test]
+fn a_direct_agents_restart_with_requires_a_conversation_while_none_can_be_resumed(
+    cx: &mut TestAppContext,
+) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    a_runs_a_direct_agent(&mut helm, cx, "not_captured");
+    assert_eq!(cx.update(|_, cx| restart_with_unavailable("a", cx)), None);
+    assert!(restart_with(cx, "a"));
+    assert_eq!(draft(cx).agent.harness, Some(LaunchHarness::AntigravityAcp));
+    assert!(draft(cx).requires_conversation());
+    assert!(test_support::drawn(cx, "launcher-conversation-row"));
+    assert_eq!(
+        name_of(cx, DIRECT_REQUIRED_HELP).as_deref(),
+        Some(DIRECT_REQUIRED_HELP)
+    );
+    restarts(&mut helm, cx);
+    test_support::click(cx, "launcher-launch");
+    assert!(
+        restarts(&mut helm, cx).is_empty(),
+        "an empty field sends nothing"
+    );
+    assert_eq!(
+        shown_refusal(cx).as_deref(),
+        Some("Restart error. Enter a conversation to restart")
+    );
+    click_in_body(cx, "launcher-conversation");
+    cx.simulate_input("conv-7");
+    settle(cx);
+    let body = pressed(&mut helm, cx).body.expect("a body");
+    assert_eq!(body["conversation"], json!("conv-7"), "{body}");
+    assert_eq!(
+        (
+            &body["with"]["harness"],
+            &body["with"]["model"],
+            &body["with"]["effort"],
+            &body["with"]["permissions"]
+        ),
+        (
+            &json!("antigravity-acp"),
+            &json!("gemini-3-pro"),
+            &json!("high"),
+            &json!("guarded")
+        )
+    );
+}
+
+/// The other half of R-0B625's rule for a directly integrated agent: once the session's offer is `resume`, the
+/// supervisor resumes the captured conversation, as for any other agent, so a conversation is not required and an edit
+/// alone restarts.
+///
+/// Specified: `a` is an Antigravity (ACP) session offered `resume`. Restart with opens with the conversation field
+/// optional and folded away under More options, and Medium effort then a press sends one restart with that effort and
+/// no conversation.
+#[gpui::test]
+fn a_direct_agents_restart_with_needs_no_conversation_once_it_can_resume(cx: &mut TestAppContext) {
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    a_runs_a_direct_agent(&mut helm, cx, "resume");
+    assert!(restart_with(cx, "a"));
+    assert!(!draft(cx).requires_conversation());
+    assert!(
+        !test_support::drawn(cx, "launcher-conversation-row"),
+        "an optional field stays folded under More options"
+    );
+    edit_effort(cx);
+    let body = pressed(&mut helm, cx).body.expect("a body");
+    assert!(body["conversation"].is_null(), "{body}");
+    assert_eq!(body["with"]["effort"], json!("medium"));
+}
+
+/// Restart with edits a directly integrated agent's launch with exactly the choices the launcher offers that agent
+/// (R-V600X: "the launcher's ordinary controls"), so a restart can never send a launch the launcher would refuse; in
+/// particular no Custom permission, since the supervisor owns the protocol mode a Custom flag set could contradict.
+///
+/// Specified: Restart with of an Antigravity (ACP) session draws a permission button for each mode
+/// `LaunchHarness::offers_permission` allows it and none other (Guarded and YOLO, not Custom), the model field and the
+/// effort row, and More options opens onto the wrapper prefix.
+#[gpui::test]
+fn a_direct_agents_restart_with_offers_the_launchers_own_choices(cx: &mut TestAppContext) {
+    use crate::permission::words::permission_display;
+
+    let (mut helm, cx) = window_with(cx, Some("a"));
+    a_runs_a_direct_agent(&mut helm, cx, "resume");
+    assert!(restart_with(cx, "a"));
+    for permission in LaunchPermission::ALL {
+        let id = format!(
+            "launcher-permissions-{}",
+            permission_display(Some(permission))
+        );
+        assert_eq!(
+            has_node(cx, &id),
+            LaunchHarness::AntigravityAcp.offers_permission(permission),
+            "{id}"
+        );
+    }
+    assert!(has_node(cx, "launcher-permissions-Guarded"));
+    assert!(has_node(cx, "launcher-permissions-YOLO"));
+    assert!(!has_node(cx, "launcher-permissions-Custom"));
+    assert!(has_node(cx, "launcher-model"));
+    assert!(has_node(cx, "launcher-effort-row"));
+    assert!(
+        !test_support::drawn(cx, "launcher-wrapper-row"),
+        "the premise: folded"
+    );
+    click_in_body(cx, "launcher-more-options");
+    assert!(test_support::drawn(cx, "launcher-wrapper-row"));
 }
 
 // ---- The catalog -------------------------------------------------------------------------------------------------

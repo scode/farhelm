@@ -100,7 +100,8 @@ never on what is current when the answer arrives.
 
 Every question the GUI asks the user goes through the prompt; there is no other way to ask. GPUI's native prompt
 (`Window::prompt`, `AsyncWindowContext::prompt`) is banned in the GUI crates, and the prompt is the only type that
-renders a question's answer buttons.
+renders a question's answer buttons. A directly integrated agent's permission request is the agent's question, relayed
+in its surface's ask bar (R-N40W8), not one the GUI asks; its option buttons answer the agent, not a prompt.
 
 enforced_by: lint:crates/gui/clippy.toml::gpui::Window::prompt, check:scripts/check-gui-lints.py, review
 

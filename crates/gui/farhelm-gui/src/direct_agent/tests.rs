@@ -1,0 +1,2764 @@
+//! The direct-agent surface against the helm client's fake direct-agent stream: escaping of everything a host or
+//! agent wrote (R-07RYQ, R-TVR0D), the ask bar answering with the option it showed (R-N40W8), the local prompt queue
+//! and its keys (R-ATSYP), the `sending…` slot that never resends (R-PXT0D), sticky folds (R-P2FZ3), the ended state
+//! (R-0HQSX), and the catch-up's shape, whose breach restarts the stream as a terminal's protocol fault does. Part B's
+//! keys and extras follow: the ask's answer keys and their guard, the post-dialog Escape guard, the prompt history and
+//! kept draft, attachment chips, markdown and row selection with its copy. Then the transcript's clickable web
+//! addresses and file paths, which go through the terminal's own link rules and file links.
+//!
+//! The fake plays the helm (`farhelm_helm_client::fake::terminal::FakeDirectAgent`): until the supervisor runs direct
+//! agents nothing else can. The view is drawn in a fixed pane inside a window from the shared harness
+//! (`test_support`), so its editor is a real text input with real focus, its buttons are pressed by position, and the
+//! focus and layer invariants are checked after every step.
+
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::Duration;
+
+use farhelm_helm_client::UploadSource;
+use farhelm_helm_client::fake::FakeHelm;
+use farhelm_helm_client::fake::terminal::{FakeDirectAgent, FakeDirectAgentRequest};
+use farhelm_helm_client::fake::transfers::{FakeTransfer, FakeTransfers};
+use farhelm_helm_client::terminal::AttachmentLease;
+use farhelm_proto::direct_agent::{
+    ActiveTurn, DirectAgentInput, DirectAgentOutput, DirectAgentSnapshot, PermissionOption,
+    PermissionOptionKind, PermissionOutcome, PermissionRequest, SessionMeta, StopReason, ToolBody,
+    ToolKind, ToolOutcome,
+};
+use farhelm_proto::ui_channel::CollectionState;
+use gpui::{
+    AppContext as _, Context, Entity, ExternalPaths, FileDropEvent, IntoElement, Modifiers,
+    MouseButton, ParentElement, Render, Styled, TestAppContext, VisualTestContext, Window, div, px,
+};
+
+use super::view::{
+    ASK_BAR_ID, ASK_DETAILS_ID, ASK_GUARD, COMPOSER_ID, ENDED_ID, EXP_ID, NOTE_ID, UNSENT_TEXT,
+    VIEW_ID, elapsed,
+};
+use super::{DirectAgentTarget, DirectAgentView, OpenDirectAgent};
+use crate::session::Connection;
+use crate::terminal::{CellMetrics, text_size};
+use crate::test_support::{self, advance, click, keys, settle};
+use crate::{focus, root};
+
+// ---- Helpers -------------------------------------------------------------------------------------------------------
+
+/// The pane the view is drawn in, in logical pixels: roomy enough that no row this file draws wraps.
+const PANE: (f32, f32) = (900., 560.);
+
+/// The id of the button the window draws after the view, a tab stop beyond the surface's own.
+const AFTER_ID: &str = "direct-agent-test-after";
+
+/// The window's root: the view in a pane of [`PANE`]'s width and `height`, wired through [`root`] as the app's root
+/// views are, and a button after it. The button is the window's next tab stop after the surface, as the session pane's
+/// bottom bar is in the app, so Tab leaving the surface is told apart from Tab wrapping round within it.
+struct Pane {
+    view: Entity<DirectAgentView>,
+    root: root::Attachment,
+    after: gpui::FocusHandle,
+    /// The pane's height, [`PANE`]'s unless a test resizes it ([`Harness::resize`]).
+    height: gpui::Pixels,
+    /// Whether the view is drawn. Hidden, it is still alive and receiving its stream, as when a shell tab or another
+    /// session is in front of it in the app ([`Harness::show`]).
+    shown: bool,
+}
+
+impl Render for Pane {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let pane = div().w(px(PANE.0)).h(self.height);
+        let content = div()
+            .size_full()
+            .child(if self.shown {
+                pane.child(self.view.clone())
+            } else {
+                pane
+            })
+            .child(test_support::button(AFTER_ID, &self.after));
+        root::wrap(content, &self.root, window, cx)
+    }
+}
+
+/// Where the view's opener leaves the fake stream it opened last, and how many it opened.
+#[derive(Clone, Default)]
+struct Opened {
+    fake: Rc<RefCell<Option<FakeDirectAgent>>>,
+    count: Rc<Cell<usize>>,
+}
+
+/// An opener that hands out a fake stream for each attach and keeps the newest in `slot`.
+fn opener(slot: Opened) -> OpenDirectAgent {
+    Box::new(move |attach| {
+        let (fake, handle, events) = FakeDirectAgent::open(&attach);
+        *slot.fake.borrow_mut() = Some(fake);
+        slot.count.set(slot.count.get() + 1);
+        (handle, events)
+    })
+}
+
+/// Session `s1` as the helm lists a directly integrated, experimental agent's session: the pinned session fixture with
+/// its agent kind and launch harness set to Antigravity (ACP).
+fn direct_sessions() -> CollectionState {
+    let mut sessions = test_support::sessions(&["s1"]);
+    let row = &mut sessions.entries[0].value;
+    row["agent_kind"] = serde_json::json!("antigravity-acp");
+    row["launch"]["selection"]["harness"] = serde_json::json!("antigravity-acp");
+    sessions
+}
+
+/// The view in its window, the helm behind its UI session, and the fake stream it opened. The connection is held only
+/// so the UI session the view was made for stays current for the whole test; the helm also answers the reads a test
+/// drives (the session's tunnels).
+struct Harness<'a> {
+    cx: &'a mut VisualTestContext,
+    helm: FakeHelm,
+    _connection: Entity<Connection>,
+    view: Entity<DirectAgentView>,
+    /// The window's root, which [`Harness::remount`] hands a new view.
+    pane: Entity<Pane>,
+    /// The UI session the view was made for, which a remounted view is made for too.
+    session: Entity<crate::session::UiSession>,
+    opened: Opened,
+    /// The test's side of the UI session's transfers, which hold each upload's answer (and each file check's) until
+    /// the test gives it.
+    transfers: FakeTransfers,
+}
+
+/// A bootstrapped app connected to the fake helm, listing session `s1` as a direct agent's, with a view of it drawn
+/// in a window. The view has opened its stream (it opens at once), which is still attaching.
+fn harness(cx: &mut TestAppContext) -> Harness<'_> {
+    let (mut helm, connection) = test_support::started(cx);
+    let (transfers, served) = FakeTransfers::new();
+    cx.update(|cx| connection.update(cx, |connection, _| connection.serve_transfers(served)));
+    helm.connect(vec![direct_sessions()]);
+    cx.run_until_parked();
+    let session = test_support::current(&connection, cx).expect("the snapshot opened a session");
+    let opened = Opened::default();
+    let slot = opened.clone();
+    let made_for = session.clone();
+    let (pane, cx) = test_support::open_view(cx, move |window, cx| {
+        let metrics = CellMetrics::measure(text_size::current(cx), cx).unwrap();
+        let target = DirectAgentTarget {
+            session: "s1".into(),
+            lease: AttachmentLease::new(),
+        };
+        let view = cx.new(|cx| DirectAgentView::new(&session, target, metrics, opener(slot), cx));
+        Pane {
+            view,
+            root: root::attach(window, cx),
+            after: cx.focus_handle().tab_stop(true),
+            height: px(PANE.1),
+            shown: true,
+        }
+    });
+    let view = cx.update(|_, cx| pane.read(cx).view.clone());
+    Harness {
+        cx,
+        helm,
+        _connection: connection,
+        view,
+        pane,
+        session: made_for,
+        opened,
+        transfers,
+    }
+}
+
+/// A snapshot holding `transcript`, with `turn` running and `asks` waiting.
+fn snapshot(
+    transcript: Vec<DirectAgentOutput>,
+    turn: Option<ActiveTurn>,
+    asks: Vec<PermissionRequest>,
+) -> DirectAgentOutput {
+    DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+        meta: SessionMeta::default(),
+        plan: Vec::new(),
+        turn,
+        pending_permissions: asks,
+        queued_prompts: Vec::new(),
+        transcript,
+        earlier_omitted: false,
+    })
+}
+
+/// Turn 1, started at the epoch.
+fn turn_one() -> Option<ActiveTurn> {
+    Some(ActiveTurn {
+        turn: 1,
+        started_at_ms: 0,
+    })
+}
+
+impl Harness<'_> {
+    /// The newest fake stream; panics if the view opened none.
+    fn fake(&self) -> std::cell::RefMut<'_, FakeDirectAgent> {
+        std::cell::RefMut::map(self.opened.fake.borrow_mut(), |fake| {
+            fake.as_mut().expect("the view opened no stream")
+        })
+    }
+
+    /// The attach opens, its catch-up is `snapshot`, and it goes live.
+    fn attach(&mut self, snapshot: DirectAgentOutput) {
+        self.fake().attach();
+        self.fake().output(snapshot);
+        self.fake().replay_complete();
+        // A frame, so what the catch-up changed in the editor (a prompt put back) is applied before the test reads it.
+        test_support::redraw(self.cx);
+    }
+
+    /// One live event from the supervisor.
+    fn send(&mut self, output: DirectAgentOutput) {
+        self.fake().output(output);
+        settle(self.cx);
+    }
+
+    /// The input the view sent since the last call, with whether it reached the attachment it was stamped for.
+    fn sent(&mut self) -> Vec<(DirectAgentInput, bool)> {
+        self.fake()
+            .received()
+            .into_iter()
+            .filter_map(|request| match request {
+                FakeDirectAgentRequest::Input { input, delivered } => Some((input, delivered)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Read the view's state now, through the window's context so the read sees what the last step left.
+    fn read<R>(&mut self, read: impl FnOnce(&DirectAgentView, &gpui::App) -> R) -> R {
+        let view = self.view.clone();
+        self.cx.update(|_, cx| read(view.read(cx), cx))
+    }
+
+    /// The user chooses the session: the coordinator focuses the view's handle, which hands focus to the editor.
+    fn choose(&mut self) {
+        let handle = self.read(|view, _| view.focus_handle().clone());
+        self.cx.update(|window, cx| {
+            let chosen = focus::Mark::take(cx);
+            focus::choose_terminal(&handle, &chosen, window, cx);
+        });
+        settle(self.cx);
+    }
+
+    /// Type `text` into the focused editor and press Enter.
+    fn submit(&mut self, text: &str) {
+        self.cx.simulate_input(text);
+        settle(self.cx);
+        keys(self.cx, "enter");
+    }
+
+    /// Every string the frame painted, and every accessible name it gave, in draw order.
+    fn painted(&mut self) -> (Vec<String>, Vec<String>) {
+        let nodes = test_support::frame(self.cx);
+        let texts = nodes
+            .iter()
+            .flat_map(|node| node.texts.iter().map(|text| text.text.to_string()))
+            .collect();
+        let labels = nodes
+            .iter()
+            .filter_map(|node| node.label.as_ref().map(ToString::to_string))
+            .collect();
+        (texts, labels)
+    }
+
+    /// The transcript's rows as the view lays them out now.
+    fn rows(&mut self) -> Vec<super::transcript::Row> {
+        self.read(|view, _| view.transcript().rows())
+    }
+
+    /// Click the head of the drawer on transcript row `row`, found by its element id in a fresh frame. The drawer's
+    /// selector is made from the row, so it is no `&'static str` the shared `click` could take.
+    fn click_drawer(&mut self, row: usize) {
+        let id = format!("{}-{row}", super::view::DRAWER_ID);
+        let at = test_support::frame(self.cx)
+            .into_iter()
+            .find(|node| node.element_id.as_deref() == Some(id.as_str()))
+            .unwrap_or_else(|| panic!("{id} was not drawn"))
+            .bounds
+            .center();
+        self.cx.simulate_click(at, Modifiers::none());
+        settle(self.cx);
+    }
+
+    /// Whether a fresh frame draws an element with id `id`, for a component (the editor) that records no debug
+    /// bounds of its own.
+    fn has_element(&mut self, id: &str) -> bool {
+        test_support::frame(self.cx)
+            .iter()
+            .any(|node| node.element_id.as_deref() == Some(id))
+    }
+}
+
+/// A prompt the user sent.
+fn send_prompt(text: &str) -> (DirectAgentInput, bool) {
+    (
+        DirectAgentInput::SendPrompt {
+            text: text.into(),
+            attachments: Vec::new(),
+        },
+        true,
+    )
+}
+
+/// The start of turn 1, as the supervisor relays it right after the prompt that began it.
+fn turn_one_started() -> DirectAgentOutput {
+    DirectAgentOutput::TurnStarted {
+        turn: 1,
+        started_at_ms: 0,
+    }
+}
+
+/// The prompt `text` as the supervisor relays it once sent to the agent.
+fn user_prompt(text: &str) -> DirectAgentOutput {
+    DirectAgentOutput::UserPrompt {
+        text: text.into(),
+        attachments: Vec::new(),
+    }
+}
+
+/// `snapshot` with `held` as the prompts the supervisor holds for the agent, oldest first.
+fn holding(snapshot: DirectAgentOutput, held: &[&str]) -> DirectAgentOutput {
+    let DirectAgentOutput::Snapshot(mut snapshot) = snapshot else {
+        panic!("holding() takes a snapshot");
+    };
+    snapshot.queued_prompts = held
+        .iter()
+        .map(|text| farhelm_proto::direct_agent::QueuedPrompt {
+            text: (*text).into(),
+            attachments: Vec::new(),
+        })
+        .collect();
+    DirectAgentOutput::Snapshot(snapshot)
+}
+
+/// The end of turn 1.
+fn turn_one_done() -> DirectAgentOutput {
+    DirectAgentOutput::TurnFinished {
+        turn: 1,
+        stop_reason: StopReason::EndTurn,
+        finished_at_ms: 1,
+    }
+}
+
+// ---- Escaping ------------------------------------------------------------------------------------------------------
+
+/// Why: everything in the transcript was written by the agent or relayed by a host, so a right-to-left override in a
+/// reply or a diff could make a dangerous command read as a harmless one (R-07RYQ, R-TVR0D); and the escaping must not
+/// turn a reply's own line breaks into escapes either.
+///
+/// Spec: a prompt, a reply and an open edit's title and diff lines that carry U+202E are painted and named with the
+/// visible `<U+202E>` spelling and never with the character itself; a reply's two lines are two rows.
+#[gpui::test]
+fn prompts_prose_and_diffs_are_drawn_escaped(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![
+            DirectAgentOutput::UserPrompt {
+                text: "check \u{202e}gnp.exe".into(),
+                attachments: Vec::new(),
+            },
+            DirectAgentOutput::AssistantTextDelta {
+                text: "line one\nline \u{202e}two".into(),
+            },
+            DirectAgentOutput::ToolCallStarted {
+                id: "e1".into(),
+                kind: ToolKind::Edit,
+                title: "src/\u{202e}a.rs".into(),
+                locations: Vec::new(),
+                body: vec![ToolBody::Diff {
+                    path: "src/a.rs".into(),
+                    old_text: Some("keep\n".into()),
+                    new_text: "keep\nrm -rf \u{202e}/\n".into(),
+                }],
+            },
+        ],
+        None,
+        Vec::new(),
+    ));
+    let (texts, labels) = h.painted();
+    for (what, strings) in [("painted", &texts), ("named", &labels)] {
+        assert!(
+            strings.iter().all(|text| !text.contains('\u{202e}')),
+            "no {what} string holds the override itself: {strings:?}"
+        );
+    }
+    for needle in [
+        "check <U+202E>gnp.exe",
+        "line <U+202E>two",
+        "edit src/<U+202E>a.rs",
+        "+ rm -rf <U+202E>/",
+    ] {
+        assert!(
+            labels.iter().any(|label| label == needle),
+            "a row is named {needle:?}: {labels:?}"
+        );
+    }
+    assert!(
+        labels.iter().any(|label| label == "line one"),
+        "the reply's first line is a row of its own: {labels:?}"
+    );
+}
+
+/// Why: the ask bar is where the user grants the agent a command, so its title and its choices must show hidden
+/// characters (R-07RYQ), and the answer must name the option the bar showed, by its ID (R-N40W8), never a position the
+/// agent may have reordered. Once resolved, the request leaves exactly one record line.
+///
+/// Spec: a waiting request's title and option labels are named escaped; pressing the second option before
+/// [`ASK_GUARD`] has passed sends nothing, and pressing it after sends `RespondPermission` with the request's ID and
+/// that option's ID; the supervisor's resolution takes the bar away and leaves an `asked: … → <label>` row.
+#[gpui::test]
+fn the_ask_bar_shows_escaped_choices_and_answers_with_the_option_it_showed(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    let ask = PermissionRequest {
+        request_id: "r1".into(),
+        tool_call: None,
+        title: "rm \u{202e}x".into(),
+        options: vec![
+            PermissionOption {
+                id: "o-allow".into(),
+                label: "Allow \u{202e}once".into(),
+                kind: PermissionOptionKind::AllowOnce,
+            },
+            PermissionOption {
+                id: "o-reject".into(),
+                label: "Reject".into(),
+                kind: PermissionOptionKind::RejectOnce,
+            },
+        ],
+    };
+    h.attach(snapshot(Vec::new(), turn_one(), vec![ask]));
+    let (_, labels) = h.painted();
+    assert!(
+        labels.iter().any(|label| label == "rm <U+202E>x"),
+        "{labels:?}"
+    );
+    assert!(
+        labels.iter().any(|label| label == "Allow <U+202E>once"),
+        "{labels:?}"
+    );
+    assert!(
+        labels.iter().all(|label| !label.contains('\u{202e}')),
+        "{labels:?}"
+    );
+    click(h.cx, "direct-agent-ask-option-1");
+    assert!(
+        h.sent().is_empty(),
+        "a click inside the guard answers nothing, as a key there does"
+    );
+    advance(h.cx, ASK_GUARD);
+    click(h.cx, "direct-agent-ask-option-1");
+    assert_eq!(
+        h.sent(),
+        [(
+            DirectAgentInput::RespondPermission {
+                request_id: "r1".into(),
+                option_id: "o-reject".into(),
+            },
+            true
+        )]
+    );
+    h.send(DirectAgentOutput::PermissionResolved {
+        request_id: "r1".into(),
+        outcome: PermissionOutcome::Selected {
+            option_id: "o-reject".into(),
+        },
+    });
+    test_support::redraw(h.cx);
+    assert!(
+        !test_support::drawn(h.cx, ASK_BAR_ID),
+        "the bar goes once resolved"
+    );
+    let (_, labels) = h.painted();
+    assert_eq!(
+        labels
+            .iter()
+            .filter(|label| label.starts_with("asked: "))
+            .collect::<Vec<_>>(),
+        ["asked: rm <U+202E>x → Reject"]
+    );
+}
+
+// ---- The prompt queue ----------------------------------------------------------------------------------------------
+
+/// Why: a prompt typed while the agent works must not interrupt it or be lost; it waits locally and goes out when the
+/// turn ends (R-ATSYP), and its `sending…` slot clears only when the supervisor says it delivered that prompt.
+///
+/// Spec: during a turn, a submitted prompt is queued and nothing is sent; the turn's end sends it, stamped for the live
+/// attachment, and it shows as sending; the supervisor's `UserPrompt` with the same text clears the slot. Choosing the
+/// session puts focus in the editor.
+#[gpui::test]
+fn a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.choose();
+    let editor = h.read(|view, cx| view.composer_focus(cx)).unwrap();
+    assert!(
+        h.cx.update(|window, _| editor.is_focused(window)),
+        "choosing the session focuses its editor"
+    );
+    h.submit("next step");
+    assert_eq!(h.read(|view, _| view.queued()), ["next step"]);
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
+    assert!(h.sent().is_empty(), "nothing goes out while the turn runs");
+    h.send(turn_one_done());
+    assert_eq!(h.sent(), [send_prompt("next step")]);
+    assert_eq!(
+        h.read(|view, _| view.sending().map(str::to_owned)),
+        Some("next step".into())
+    );
+    assert!(h.read(|view, _| view.queued().is_empty()));
+    h.send(DirectAgentOutput::UserPrompt {
+        text: "next step".into(),
+        attachments: Vec::new(),
+    });
+    assert_eq!(h.read(|view, _| view.sending().map(str::to_owned)), None);
+}
+
+/// Why: Escape in an empty editor is the user taking something back; the most recent thing they asked for is the last
+/// queued prompt, and only with none left does Escape stop the agent's turn (R-ATSYP).
+///
+/// Spec: with two prompts queued during a turn, Escape drops the second, then the first, and the third Escape sends
+/// `CancelTurn`.
+#[gpui::test]
+fn escape_drops_the_last_queued_prompt_before_it_cancels_the_turn(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.choose();
+    h.submit("first");
+    h.submit("second");
+    assert_eq!(h.read(|view, _| view.queued()), ["first", "second"]);
+    keys(h.cx, "escape");
+    assert_eq!(h.read(|view, _| view.queued()), ["first"]);
+    assert!(h.sent().is_empty());
+    keys(h.cx, "escape");
+    assert!(h.read(|view, _| view.queued().is_empty()));
+    keys(h.cx, "escape");
+    assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+}
+
+/// Why: R-DBDAA. Escape takes back only what is still this view's: a prompt the supervisor already holds is drawn as
+/// queued, but it has left the view, and dropping its row would claim a take-back that never happened. With no local
+/// prompt queued, Escape is the user stopping the turn.
+///
+/// Spec: with turn 1 running and the snapshot holding `held one` at the supervisor, Escape in the empty editor sends
+/// `CancelTurn`, and `held one  queued at the agent` is still drawn.
+#[gpui::test]
+fn escape_with_only_held_prompts_cancels_the_turn_and_leaves_them(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(holding(
+        snapshot(Vec::new(), turn_one(), Vec::new()),
+        &["held one"],
+    ));
+    h.choose();
+    keys(h.cx, "escape");
+    assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+    let (_, labels) = h.painted();
+    assert!(
+        labels
+            .iter()
+            .any(|label| label == &format!("held one{}", super::view::HELD_SUFFIX)),
+        "{labels:?}"
+    );
+}
+
+/// Why: Ctrl+C is the terminal's interrupt, and in the editor it keeps that meaning without costing the user a draft by
+/// accident: a draft goes first, and only an empty editor's Ctrl+C reaches the agent.
+///
+/// Spec: with a draft typed during a turn, Ctrl+C empties the editor and sends nothing; a second Ctrl+C sends
+/// `CancelTurn`.
+#[gpui::test]
+fn ctrl_c_clears_a_draft_and_then_cancels_the_turn(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.choose();
+    h.cx.simulate_input("half a thought");
+    settle(h.cx);
+    keys(h.cx, "ctrl-c");
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
+    assert!(h.sent().is_empty());
+    keys(h.cx, "ctrl-c");
+    assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+}
+
+/// Why: R-PXT0D: input is never resent. A prompt on its way when the connection drops may or may not have reached the
+/// agent; sending it again could run it twice, and dropping it silently loses the user's words. The view puts it back
+/// in the editor and says so instead, and sends nothing on its own.
+///
+/// Spec: after a prompt is sent and the stream reconnects, a reattach whose snapshot lacks the prompt leaves it in the
+/// empty editor with the note, kept as the UI session's draft, and no second `SendPrompt` goes out; when the snapshot
+/// holds it, the slot clears and the editor stays empty.
+#[gpui::test]
+fn a_prompt_cut_off_by_a_reconnect_returns_to_the_editor_and_is_not_resent(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.submit("deploy it");
+    assert_eq!(h.sent(), [send_prompt("deploy it")]);
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("deploy it".into()));
+    assert_eq!(
+        h.cx.update(|_, cx| crate::drafts::prompt("s1", cx))
+            .map(|draft| draft.text),
+        Some("deploy it".into()),
+        "the put-back prompt is kept as the draft, so a remount still has it"
+    );
+    assert_eq!(h.read(|view, _| view.sending().map(str::to_owned)), None);
+    let (_, labels) = h.painted();
+    assert!(
+        labels.iter().any(|label| label == UNSENT_TEXT),
+        "{labels:?}"
+    );
+    assert!(h.sent().is_empty(), "nothing is resent");
+
+    // Sent again by the user, and this time the reattach's record holds it.
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt("deploy it")]);
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(snapshot(
+        vec![DirectAgentOutput::UserPrompt {
+            text: "deploy it".into(),
+            attachments: Vec::new(),
+        }],
+        None,
+        Vec::new(),
+    ));
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
+    assert_eq!(h.read(|view, _| view.sending().map(str::to_owned)), None);
+    assert!(!h.has_element(NOTE_ID));
+    assert!(h.sent().is_empty());
+}
+
+/// Why: a reattach's catch-up is a snapshot and then live events, with nothing replayed after it, so the snapshot is
+/// the only word on a prompt cut off in flight (R-PXT0D). One the agent did get while the view was away must not come
+/// back to the editor as though lost: sending it again would run it twice.
+///
+/// Spec: a prompt sent while idle, then a reattach whose snapshot ends with its `UserPrompt` and has its turn running,
+/// leaves the editor empty, no `sending…` slot, no note, and sends nothing, then or when that turn ends.
+#[gpui::test]
+fn a_prompt_delivered_while_away_is_not_put_back(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.submit("deploy it");
+    assert_eq!(h.sent(), [send_prompt("deploy it")]);
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(snapshot(
+        vec![user_prompt("deploy it"), turn_one_started()],
+        turn_one(),
+        Vec::new(),
+    ));
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
+    assert_eq!(h.read(|view, _| view.sending().map(str::to_owned)), None);
+    assert!(!h.has_element(NOTE_ID), "no unsent note");
+    h.send(turn_one_done());
+    assert!(h.sent().is_empty(), "nothing is resent");
+}
+
+/// Why: a prompt that reaches the supervisor while the agent is busy is held there, and the snapshot lists it among its
+/// queued prompts; it was delivered as far as this view can know, so putting it back in the editor would invite the
+/// user to send it twice. It must read as waiting, at the agent rather than in this view's queue.
+///
+/// Spec: a prompt sent while idle, then a reattach whose snapshot has another viewer's turn running and holds the
+/// prompt, clears the `sending…` slot, leaves the editor empty with no note, and draws the prompt as `deploy it  queued
+/// at the agent`; a prompt typed now waits locally, and goes out only after the held prompt's turn ends.
+#[gpui::test]
+fn a_prompt_the_supervisor_holds_shows_as_queued_at_the_agent(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.submit("deploy it");
+    assert_eq!(h.sent(), [send_prompt("deploy it")]);
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(holding(
+        snapshot(
+            vec![user_prompt("theirs"), turn_one_started()],
+            turn_one(),
+            Vec::new(),
+        ),
+        &["deploy it"],
+    ));
+    assert_eq!(h.read(|view, _| view.sending().map(str::to_owned)), None);
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
+    assert!(!h.has_element(NOTE_ID), "no unsent note");
+    let (_, labels) = h.painted();
+    assert!(
+        labels
+            .iter()
+            .any(|label| label == &format!("deploy it{}", super::view::HELD_SUFFIX)),
+        "{labels:?}"
+    );
+    h.submit("then this");
+    h.send(turn_one_done());
+    assert!(
+        h.sent().is_empty(),
+        "the held prompt goes first, so nothing of this view's goes yet"
+    );
+    h.send(user_prompt("deploy it"));
+    h.send(DirectAgentOutput::TurnStarted {
+        turn: 2,
+        started_at_ms: 0,
+    });
+    h.send(DirectAgentOutput::TurnFinished {
+        turn: 2,
+        stop_reason: StopReason::EndTurn,
+        finished_at_ms: 1,
+    });
+    assert_eq!(h.sent(), [send_prompt("then this")]);
+}
+
+/// Why: R-ATSYP sends queued prompts one turn at a time. The supervisor relays a prompt's `UserPrompt` and then its
+/// `TurnStarted`, and the two can reach the view in different deliveries; between them no turn runs, and a gate that
+/// read only the turn would send the next prompt into that gap, to arrive during the turn it was meant to follow.
+///
+/// Spec: with `a` sent and `b` queued, `a`'s `UserPrompt` alone sends nothing; its `TurnStarted`, in a later delivery,
+/// sends nothing; the turn's end sends `b`.
+#[gpui::test]
+fn a_queue_of_two_waits_for_each_turn_even_when_its_start_comes_late(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.submit("a");
+    h.submit("b");
+    assert_eq!(h.sent(), [send_prompt("a")]);
+    assert_eq!(h.read(|view, _| view.queued()), ["b"]);
+    h.send(user_prompt("a"));
+    assert!(h.sent().is_empty(), "nothing goes before the turn starts");
+    h.send(turn_one_started());
+    assert!(h.sent().is_empty(), "nothing goes while it runs");
+    h.send(turn_one_done());
+    assert_eq!(h.sent(), [send_prompt("b")]);
+}
+
+/// Why: R-A70GF settles a prompt cut off by a reattach against the next snapshot, once the attachment is live. A
+/// catch-up's snapshot and its end can reach the view in different deliveries; if the agent has exited, the queue is
+/// dropped and the first unsent prompt named, and doing that before the snapshot settled the prompt would name one the
+/// snapshot shows delivered as never sent.
+///
+/// Spec: a prompt sent while idle, then a reattach whose snapshot ends with its `UserPrompt` and the agent's exit,
+/// delivered alone, and the end of the catch-up in a later delivery, leaves no unsent note, no `sending…` slot and an
+/// empty editor.
+#[gpui::test]
+fn a_delivered_prompt_is_not_named_unsent_when_the_catch_up_ends_late(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.submit("deploy it");
+    assert_eq!(h.sent(), [send_prompt("deploy it")]);
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.fake().attach();
+    h.fake().output(snapshot(
+        vec![
+            user_prompt("deploy it"),
+            DirectAgentOutput::Exited {
+                code: Some(0),
+                signal: None,
+            },
+        ],
+        None,
+        Vec::new(),
+    ));
+    settle(h.cx);
+    assert!(
+        !h.read(|view, _| view.is_live()),
+        "the premise: the catch-up has not ended"
+    );
+    h.fake().replay_complete();
+    settle(h.cx);
+    test_support::redraw(h.cx);
+    assert!(!h.has_element(NOTE_ID), "no unsent note");
+    assert_eq!(h.read(|view, _| view.sending().map(str::to_owned)), None);
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
+}
+
+/// Why: once the agent has exited nothing can reach it, so prompts left in the local queue would wait forever while
+/// looking as though they will go. They go, and the user is told which of their prompts never reached the agent.
+///
+/// Spec: with `first` and `second` queued during a turn, `Exited` empties the queue, sends nothing, and the note names
+/// `first`, the first unsent prompt.
+#[gpui::test]
+fn the_agent_ending_drops_the_queue_and_names_the_first_unsent_prompt(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.choose();
+    h.submit("first");
+    h.submit("second");
+    assert_eq!(h.read(|view, _| view.queued()), ["first", "second"]);
+    h.send(DirectAgentOutput::Exited {
+        code: Some(0),
+        signal: None,
+    });
+    assert!(h.read(|view, _| view.queued().is_empty()));
+    assert!(h.sent().is_empty());
+    let (_, labels) = h.painted();
+    assert!(
+        labels
+            .iter()
+            .any(|label| label == &format!("{}first", super::view::ENDED_UNSENT_TEXT)),
+        "{labels:?}"
+    );
+    // The other tests' "no unsent note" checks look for the note's element; this is where that check is seen to find
+    // a note that is drawn, so a renamed id cannot leave them passing while they test nothing.
+    assert!(
+        h.has_element(NOTE_ID),
+        "the note is found by its element id"
+    );
+}
+
+/// Why: the editor's keys are the module's rule that Enter sends and Shift+Enter breaks the line, as the hint under
+/// the editor says; a multi-line prompt must be typeable without sending half of it.
+///
+/// Spec: `one`, Shift+Enter, `two` leaves `one\ntwo` in the editor and sends nothing; Enter then sends exactly that.
+#[gpui::test]
+fn enter_sends_and_shift_enter_breaks_the_line(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.cx.simulate_input("one");
+    keys(h.cx, "shift-enter");
+    h.cx.simulate_input("two");
+    settle(h.cx);
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("one\ntwo".into()));
+    assert!(h.sent().is_empty());
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [send_prompt("one\ntwo")]);
+}
+
+// ---- Folding, the end, the catch-up --------------------------------------------------------------------------------
+
+/// Why: the defaults open and fold drawers as calls run and finish; a fold the user chose must not be undone by the
+/// call finishing (R-P2FZ3, "a fold the user changes stays as they left it").
+///
+/// Spec: a running edit's drawer is open; a press on its head folds it to one row; the call finishing, whose default
+/// for an edit is open, leaves it folded.
+#[gpui::test]
+fn a_drawer_the_user_folded_stays_folded_when_its_call_finishes(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![DirectAgentOutput::ToolCallStarted {
+            id: "e1".into(),
+            kind: ToolKind::Edit,
+            title: "src/a.rs".into(),
+            locations: Vec::new(),
+            body: vec![ToolBody::Text {
+                text: "one\ntwo\nthree".into(),
+            }],
+        }],
+        None,
+        Vec::new(),
+    ));
+    let open = h.rows();
+    assert_eq!(
+        open.len(),
+        4,
+        "the running edit is open: its head and three lines"
+    );
+    let head = open
+        .iter()
+        .position(|row| row.drawer.is_some())
+        .expect("the edit heads a drawer");
+    h.click_drawer(head);
+    assert_eq!(h.rows().len(), 1, "folded to its head");
+    h.send(DirectAgentOutput::ToolCallFinished {
+        id: "e1".into(),
+        outcome: ToolOutcome::Completed,
+        body: None,
+    });
+    assert_eq!(h.rows().len(), 1, "still folded after it finished");
+}
+
+/// Why: an agent that exits leaves its transcript to read (R-0HQSX); the surface should say so calmly and stop offering
+/// an editor whose prompts nothing could take.
+///
+/// Spec: after `Exited`, the ended line is drawn, the editor is not, the header reads `ended`, and the experimental
+/// session's `· exp` mark stays on the status line.
+#[gpui::test]
+fn an_agent_that_exited_leaves_its_transcript_and_a_calm_ended_line(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![DirectAgentOutput::AssistantTextDelta {
+            text: "done".into(),
+        }],
+        None,
+        Vec::new(),
+    ));
+    assert!(h.has_element(COMPOSER_ID), "the premise: an editor");
+    h.send(DirectAgentOutput::Exited {
+        code: Some(0),
+        signal: None,
+    });
+    assert!(test_support::drawn(h.cx, ENDED_ID));
+    assert!(!h.has_element(COMPOSER_ID));
+    assert!(
+        test_support::drawn(h.cx, EXP_ID),
+        "the experimental mark stays"
+    );
+    let (texts, _) = h.painted();
+    assert!(texts.iter().any(|text| text == "ended"), "{texts:?}");
+}
+
+/// Why: every attach's catch-up starts with the snapshot that rebuilds the transcript; an event before it would be
+/// applied to a stale transcript, so it breaks the format, and the view must recover as a terminal does from a
+/// protocol fault (the shared restart ladder) rather than show a wrong transcript.
+///
+/// Spec: an event before the snapshot closes the stream and shows the reconnect card; after the first rung's wait the
+/// view opens a second stream.
+#[gpui::test]
+fn an_event_before_the_snapshot_restarts_the_stream(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.fake().attach();
+    h.send(DirectAgentOutput::AssistantTextDelta {
+        text: "too early".into(),
+    });
+    assert!(
+        h.fake().received().contains(&FakeDirectAgentRequest::Close),
+        "the faulted stream is closed"
+    );
+    assert!(h.read(|view, _| view.reconnecting()));
+    assert_eq!(h.opened.count.get(), 1);
+    let first_rung = crate::terminal::chrome::fault_restart(1)
+        .and_then(|status| status.next_attempt_in)
+        .expect("the first fault has a rung to wait on");
+    advance(h.cx, first_rung);
+    assert_eq!(h.opened.count.get(), 2, "the restart opened a new stream");
+}
+
+/// Why: the turn header's elapsed time is the user's sense of how long the agent has been at it; it must read as a
+/// clock, not a raw count, and survive a host clock that runs ahead of this one.
+///
+/// Spec: `m:ss` under an hour, `h:mm:ss` from an hour, and `0:00` for a start in the future.
+#[test]
+fn elapsed_time_reads_as_a_clock() {
+    use std::time::{Duration, UNIX_EPOCH};
+    let at = |seconds| UNIX_EPOCH + Duration::from_secs(seconds);
+    assert_eq!(elapsed(0, at(42)), "0:42");
+    assert_eq!(elapsed(0, at(61 * 60 + 5)), "1:01:05");
+    assert_eq!(elapsed(10_000, at(1)), "0:00");
+}
+
+// ---- Answering by key ----------------------------------------------------------------------------------------------
+
+/// A request with the three answers the keys name, in the agent's order, optionally about tool call `tool_call`.
+fn three_way_ask(request_id: &str, tool_call: Option<&str>) -> PermissionRequest {
+    let option = |id: &str, label: &str, kind| PermissionOption {
+        id: id.into(),
+        label: label.into(),
+        kind,
+    };
+    PermissionRequest {
+        request_id: request_id.into(),
+        tool_call: tool_call.map(Into::into),
+        title: "Run make".into(),
+        options: vec![
+            option("o-once", "Allow once", PermissionOptionKind::AllowOnce),
+            option(
+                "o-always",
+                "Allow always",
+                PermissionOptionKind::AllowAlways,
+            ),
+            option("o-no", "Reject", PermissionOptionKind::RejectOnce),
+        ],
+    }
+}
+
+/// The answer the view sent for request `request_id`.
+fn answered(request_id: &str, option_id: &str) -> (DirectAgentInput, bool) {
+    (
+        DirectAgentInput::RespondPermission {
+            request_id: request_id.into(),
+            option_id: option_id.into(),
+        },
+        true,
+    )
+}
+
+/// The supervisor resolves request `request_id` with `option_id`.
+fn resolved(request_id: &str, option_id: &str) -> DirectAgentOutput {
+    DirectAgentOutput::PermissionResolved {
+        request_id: request_id.into(),
+        outcome: PermissionOutcome::Selected {
+            option_id: option_id.into(),
+        },
+    }
+}
+
+/// Why: a request can appear in the middle of the user's typing. A letter already on its way as the bar appeared must
+/// not approve something nobody read, and a draft being typed must never be read as answers; the plan's 400 ms guard
+/// and the empty-editor rule are what stand between a typed `y` and an approved command (R-N40W8).
+///
+/// Spec: within [`ASK_GUARD`] of the request appearing, `y` types into the editor and answers nothing; past the guard,
+/// with that draft in the editor, `n` types too and answers nothing; Alt+2 answers with the second option's ID as drawn
+/// and leaves the draft as it was.
+#[gpui::test]
+fn ask_keys_wait_out_the_guard_and_a_draft_takes_only_alt_digits(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        Vec::new(),
+        turn_one(),
+        vec![three_way_ask("r1", None)],
+    ));
+    h.choose();
+    keys(h.cx, "y");
+    assert!(
+        h.sent().is_empty(),
+        "a key inside the guard answers nothing"
+    );
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("y".into()));
+    advance(h.cx, ASK_GUARD);
+    keys(h.cx, "n");
+    assert!(
+        h.sent().is_empty(),
+        "a plain key past a draft answers nothing"
+    );
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("yn".into()));
+    keys(h.cx, "alt-2");
+    assert_eq!(h.sent(), [answered("r1", "o-always")]);
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("yn".into()));
+}
+
+/// Why: with nothing typed, the plan's single keys are the fast path through a stream of requests, and each must
+/// answer with the option it names, by the ID the bar drew, not a position (R-N40W8).
+///
+/// Spec: past the guard with an empty editor, `n` answers with the reject option; for the next request, Down then Enter
+/// answers with the second option; neither key types into the editor.
+#[gpui::test]
+fn an_empty_editors_single_keys_and_arrows_answer_with_the_drawn_option(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        Vec::new(),
+        turn_one(),
+        vec![three_way_ask("r1", None)],
+    ));
+    h.choose();
+    advance(h.cx, ASK_GUARD);
+    keys(h.cx, "n");
+    assert_eq!(h.sent(), [answered("r1", "o-no")]);
+    h.send(resolved("r1", "o-no"));
+    h.send(DirectAgentOutput::PermissionRequested(three_way_ask(
+        "r2", None,
+    )));
+    test_support::redraw(h.cx);
+    advance(h.cx, ASK_GUARD);
+    keys(h.cx, "down");
+    keys(h.cx, "enter");
+    assert_eq!(h.sent(), [answered("r2", "o-always")]);
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
+}
+
+/// Why: the bar is where the user decides whether a command or an edit runs, so it must show all of it; a drawer's
+/// twelve-line cap there would hide the part of a diff that matters.
+///
+/// Spec: a request about an edit call whose diff adds 20 lines shows every one of them in the bar's details box, the
+/// 20th included, where the transcript's drawer stops at its cap.
+#[gpui::test]
+fn the_ask_bar_shows_the_whole_call_it_asks_about(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let new_text: String = (1..=20).map(|line| format!("line {line}\n")).collect();
+    let call = DirectAgentOutput::ToolCallStarted {
+        id: "t1".into(),
+        kind: ToolKind::Edit,
+        title: "Edit notes.md".into(),
+        locations: Vec::new(),
+        body: vec![ToolBody::Diff {
+            path: "notes.md".into(),
+            old_text: None,
+            new_text,
+        }],
+    };
+    h.attach(snapshot(
+        vec![call],
+        turn_one(),
+        vec![three_way_ask("r1", Some("t1"))],
+    ));
+    assert!(test_support::drawn(h.cx, ASK_DETAILS_ID));
+    let (texts, _) = h.painted();
+    assert!(
+        texts.iter().any(|text| text.contains("line 20")),
+        "{texts:?}"
+    );
+}
+
+// ---- Escape after a dialog -----------------------------------------------------------------------------------------
+
+/// Why: R-REG31: the Escape that closes a dialog over the session repeats while held, and its repeat must not reach
+/// the editor behind, where an empty editor's Escape cancels the agent's running turn. The focus module's guard is
+/// what prevents that; this pins it for the direct-agent surface, which relies on it rather than a guard of its own.
+///
+/// Spec: with a turn running and the editor empty, Escape closes a dialog opened over the session; a second Escape
+/// within the guard's 500 ms sends nothing; one after it sends `CancelTurn`.
+#[gpui::test]
+fn an_escape_right_after_a_dialog_closed_does_not_cancel_the_turn(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), turn_one(), Vec::new()));
+    h.choose();
+    let only = test_support::handle(h.cx);
+    test_support::open_dialog(h.cx, vec![("only", only.clone())], &only);
+    keys(h.cx, "escape");
+    let editor = h.read(|view, cx| view.composer_focus(cx)).unwrap();
+    assert!(
+        h.cx.update(|window, _| editor.is_focused(window)),
+        "the premise: the dialog closed and focus went back to the editor"
+    );
+    keys(h.cx, "escape");
+    advance(h.cx, Duration::from_millis(500));
+    keys(h.cx, "escape");
+    assert!(
+        h.sent().is_empty(),
+        "no Escape inside the guard reached the turn"
+    );
+    advance(h.cx, Duration::from_millis(1));
+    keys(h.cx, "escape");
+    assert_eq!(h.sent(), [(DirectAgentInput::CancelTurn, true)]);
+}
+
+// ---- History and the kept draft ------------------------------------------------------------------------------------
+
+/// Why: a prompt history saves retyping a prompt with a small change, and walking it must never lose what the user was
+/// writing: Down past the newest entry has to bring the draft back.
+///
+/// Spec: after `first` was sent and echoed, with `draft` typed, Up shows `first` and Down shows `draft` again. The
+/// draft is kept for the UI session while typed, and gone once a prompt is sent.
+#[gpui::test]
+fn up_and_down_walk_the_prompt_history_back_to_the_draft(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.submit("first");
+    h.send(DirectAgentOutput::UserPrompt {
+        text: "first".into(),
+        attachments: Vec::new(),
+    });
+    h.cx.simulate_input("draft");
+    settle(h.cx);
+    assert_eq!(
+        h.cx.update(|_, cx| crate::drafts::prompt("s1", cx))
+            .map(|draft| draft.text),
+        Some("draft".into()),
+        "the typed draft is kept for the UI session"
+    );
+    keys(h.cx, "up");
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("first".into()));
+    keys(h.cx, "down");
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("draft".into()));
+    keys(h.cx, "enter");
+    assert_eq!(
+        h.cx.update(|_, cx| crate::drafts::prompt("s1", cx)),
+        None,
+        "a sent prompt leaves no draft"
+    );
+}
+
+// ---- Attachments ---------------------------------------------------------------------------------------------------
+
+/// A real file of this checkout, so the attachments' directory check finds a regular file; the fake never reads it.
+fn real_file() -> PathBuf {
+    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))
+}
+
+impl Harness<'_> {
+    /// Drop `path` on the surface, as a file manager does, and answer its one upload with host path `landed`.
+    fn attach_file(&mut self, path: PathBuf, landed: &str) {
+        self.drop_file(&path);
+        let mut uploads = self.transfers.take();
+        let lines = self.read(|view, cx| view.attachment_lines(cx));
+        assert_eq!(
+            uploads.len(),
+            1,
+            "one upload went out; the strip says {lines:?}"
+        );
+        let FakeTransfer::Upload {
+            session,
+            source,
+            answer,
+            ..
+        } = uploads.remove(0)
+        else {
+            panic!("only an upload goes out on a drop");
+        };
+        assert_eq!((session.as_str(), source), ("s1", UploadSource::File(path)));
+        answer.answer(Ok(landed.into()));
+        settle(self.cx);
+    }
+
+    /// Drop `path` on the surface, as a file manager does, and leave whatever that started to the test.
+    fn drop_file(&mut self, path: &std::path::Path) {
+        let path = path.to_path_buf();
+        let position = test_support::center(self.cx, VIEW_ID);
+        // The pointer comes over the window before the drag does. GPUI judges hover by the last input's modality, set
+        // from the raw event before it turns a drop into mouse events, so a drop straight after a key press would find
+        // nothing hovered and land nowhere.
+        self.cx
+            .simulate_mouse_move(position, None, Modifiers::default());
+        self.cx.simulate_event(FileDropEvent::Entered {
+            position,
+            paths: ExternalPaths(vec![path.clone()].into()),
+        });
+        self.cx.simulate_event(FileDropEvent::Submit { position });
+        settle(self.cx);
+    }
+}
+
+/// Why: an attachment is how a file reaches the agent with no manual copying, so a dropped file must arrive with the
+/// next prompt exactly once, as a host path in `SendPrompt.attachments` rather than typed into the prompt, and a chip
+/// the user removes must not go out.
+///
+/// Spec: a file dropped on the live surface uploads to the session and becomes a chip named after it; the next prompt
+/// carries its host path and clears the chips. A second file's chip, removed with its button, leaves the next prompt
+/// with no attachments.
+#[gpui::test]
+fn a_dropped_file_rides_the_next_prompt_as_a_removable_chip(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.attach_file(real_file(), "/srv/up/Cargo.toml");
+    assert_eq!(h.read(|view, _| view.chips()), ["/srv/up/Cargo.toml"]);
+    let (_, labels) = h.painted();
+    assert!(
+        labels
+            .iter()
+            .any(|label| label == "Remove attachment Cargo.toml"),
+        "{labels:?}"
+    );
+    h.submit("look at this");
+    assert_eq!(
+        h.sent(),
+        [(
+            DirectAgentInput::SendPrompt {
+                text: "look at this".into(),
+                attachments: vec!["/srv/up/Cargo.toml".into()],
+            },
+            true
+        )]
+    );
+    assert!(h.read(|view, _| view.chips().is_empty()));
+    h.send(DirectAgentOutput::UserPrompt {
+        text: "look at this".into(),
+        attachments: vec!["/srv/up/Cargo.toml".into()],
+    });
+    // Its turn runs and ends, as the supervisor relays every prompt's, so the next prompt may go.
+    h.send(turn_one_started());
+    h.send(turn_one_done());
+    h.attach_file(real_file(), "/srv/up/Cargo-2.toml");
+    click(h.cx, "direct-agent-chip-0");
+    assert!(h.read(|view, _| view.chips().is_empty()));
+    h.submit("never mind");
+    assert_eq!(h.sent(), [send_prompt("never mind")]);
+}
+
+// ---- Markdown and selection ----------------------------------------------------------------------------------------
+
+/// Why: markdown styling must not become a way around the escaping: a span's markers go, but what is inside a span is
+/// still the agent's text and is drawn escaped like the rest (R-07RYQ, R-TVR0D).
+///
+/// Spec: a reply with a heading, a strong span and a code span holding U+202E draws neither the markers nor the raw
+/// character; the spans' text reads with the visible `<U+202E>` spelling.
+#[gpui::test]
+fn markdown_spans_are_drawn_without_markers_and_still_escaped(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![DirectAgentOutput::AssistantTextDelta {
+            text: "# Plan\n**bold \u{202e}x** and `rm \u{202e}y`\n".into(),
+        }],
+        None,
+        Vec::new(),
+    ));
+    let (_, labels) = h.painted();
+    assert!(labels.iter().any(|label| label == "Plan"), "{labels:?}");
+    assert!(
+        labels
+            .iter()
+            .any(|label| label == "bold <U+202E>x and rm <U+202E>y"),
+        "{labels:?}"
+    );
+    assert!(
+        labels
+            .iter()
+            .all(|label| !label.contains('\u{202e}') && !label.contains("**")),
+        "{labels:?}"
+    );
+}
+
+/// Why: R-D132T copies a selection as the drag ends, and a copy must hold what the user saw: a folded drawer's summary
+/// rather than its hidden body, markdown without its markers, and no gutter glyphs.
+///
+/// Spec: a drag from a folded read call's row to the reply's row below copies the call's header with its stat, then
+/// the reply's line without its `**` markers or its `●` mark, through the tracked clipboard write.
+#[gpui::test]
+fn a_drag_across_rows_copies_what_they_show(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let read = DirectAgentOutput::ToolCallStarted {
+        id: "t1".into(),
+        kind: ToolKind::Read,
+        title: "src/main.rs".into(),
+        locations: Vec::new(),
+        body: vec![ToolBody::Text {
+            text: "fn main() {}\n".into(),
+        }],
+    };
+    let done = DirectAgentOutput::ToolCallFinished {
+        id: "t1".into(),
+        outcome: ToolOutcome::Completed,
+        body: None,
+    };
+    let reply = DirectAgentOutput::AssistantTextDelta {
+        text: "It **works**".into(),
+    };
+    h.attach(snapshot(vec![read, done, reply], None, Vec::new()));
+    let rows = h.rows();
+    assert_eq!(
+        rows.len(),
+        2,
+        "the premise: the read is folded to one row: {rows:?}"
+    );
+    let writes = h.cx.update(|_, cx| crate::components::clipboard_writes(cx));
+    let from = test_support::center(h.cx, "direct-agent-select-0");
+    let to = test_support::center(h.cx, "direct-agent-select-1");
+    h.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    h.cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+    h.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    let stat = rows[0].stat.clone().unwrap_or_default();
+    let copied = h.cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(
+        copied.as_deref(),
+        Some(format!("read src/main.rs  {stat}\nIt works").as_str())
+    );
+    assert_ne!(
+        h.cx.update(|_, cx| crate::components::clipboard_writes(cx)),
+        writes,
+        "the copy went through the tracked write"
+    );
+}
+
+impl Harness<'_> {
+    /// The window bounds of the transcript row drawn with exactly `text`, in a fresh frame.
+    fn row_bounds(&mut self, text: &str) -> gpui::Bounds<gpui::Pixels> {
+        test_support::frame(self.cx)
+            .into_iter()
+            .find(|node| node.label.as_deref() == Some(text))
+            .unwrap_or_else(|| panic!("no row reads {text:?}"))
+            .bounds
+    }
+
+    /// Press the platform's copy key for transcript rows: Cmd+C on a Mac, which reaches the view as the editor's Copy,
+    /// and Ctrl+Shift+C elsewhere, which the view's key listener reads.
+    fn copy_key(&mut self) {
+        keys(
+            self.cx,
+            if cfg!(target_os = "macos") {
+                "cmd-c"
+            } else {
+                "ctrl-shift-c"
+            },
+        );
+    }
+}
+
+/// Why: R-9AFFA and R-NZ6AQ: a selection is a range of row indices, so when rows above it change (a drawer folds as its
+/// call finishes) the same indices name other rows, and a copy would hold text the user never selected. The selection
+/// must go instead.
+///
+/// Spec: with a running read call (open, its body shown) above a two-line reply, a drag across the reply's rows copies
+/// them, and the copy key copies them again; once the call finishes and folds, the copy key writes nothing.
+#[gpui::test]
+fn a_selection_goes_when_the_rows_above_it_change(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let read = DirectAgentOutput::ToolCallStarted {
+        id: "t1".into(),
+        kind: ToolKind::Read,
+        title: "src/main.rs".into(),
+        locations: Vec::new(),
+        body: vec![ToolBody::Text {
+            text: "fn main() {}\nfn two() {}\n".into(),
+        }],
+    };
+    let reply = DirectAgentOutput::AssistantTextDelta {
+        text: "one\ntwo".into(),
+    };
+    h.attach(snapshot(vec![read, reply], None, Vec::new()));
+    h.choose();
+    let rows = h.rows().len();
+    assert!(rows > 3, "the premise: the running read is open");
+    let count = |h: &mut Harness<'_>| h.cx.update(|_, cx| crate::components::clipboard_writes(cx));
+    let from = h.row_bounds("one").center();
+    let to = h.row_bounds("two").center();
+    let before = count(&mut h);
+    h.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    h.cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+    h.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    let dragged = count(&mut h);
+    assert_ne!(dragged, before, "the premise: the drag copied");
+    h.copy_key();
+    let copied = count(&mut h);
+    assert_ne!(
+        copied, dragged,
+        "the premise: the copy key copies the selection"
+    );
+    h.send(DirectAgentOutput::ToolCallFinished {
+        id: "t1".into(),
+        outcome: ToolOutcome::Completed,
+        body: None,
+    });
+    assert!(h.rows().len() < rows, "the premise: the read folded");
+    h.copy_key();
+    assert_eq!(
+        count(&mut h),
+        copied,
+        "the selection went with the rows above it"
+    );
+}
+
+// ---- Kept draft through a remount ----------------------------------------------------------------------------------
+
+impl Harness<'_> {
+    /// Replace the view with a new one for the same session, as the session view does when it mounts the session again
+    /// (another session was shown in between, say). The old view is dropped; the new one opens its own stream.
+    fn remount(&mut self) {
+        let (pane, session, slot) = (self.pane.clone(), self.session.clone(), self.opened.clone());
+        let view = self.cx.update(|_, cx| {
+            let metrics = CellMetrics::measure(text_size::current(cx), cx).unwrap();
+            let target = DirectAgentTarget {
+                session: "s1".into(),
+                lease: AttachmentLease::new(),
+            };
+            let view =
+                cx.new(|cx| DirectAgentView::new(&session, target, metrics, opener(slot), cx));
+            pane.update(cx, |pane, cx| {
+                pane.view = view.clone();
+                cx.notify();
+            });
+            view
+        });
+        self.view = view;
+        test_support::redraw(self.cx);
+    }
+}
+
+/// Why: a draft is the user's unsent words, and switching to another session and back makes the session view build the
+/// surface again; a draft that lived only in the old view's editor would be lost there. The draft is kept for the UI
+/// session, and the new view's editor must open on it.
+///
+/// Spec: with `half a thought` typed into the live view's editor, a new view for the same session, mounted in its
+/// place, opens with `half a thought` in its editor.
+#[gpui::test]
+fn a_remounted_view_opens_on_the_kept_draft(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    h.cx.simulate_input("half a thought");
+    settle(h.cx);
+    h.remount();
+    assert_eq!(
+        h.opened.count.get(),
+        2,
+        "the premise: the new view opened its own stream"
+    );
+    assert_eq!(
+        h.read(|view, cx| view.draft(cx)),
+        Some("half a thought".into())
+    );
+}
+
+// ---- Answer keys and an input method -------------------------------------------------------------------------------
+
+/// Why: an input method turns several keys into one character, and while it composes the keys are its, not the user's
+/// answer: Alt with a digit answers whatever the editor holds, so without the composition check a key meant for the
+/// input method could approve a command (R-N40W8's single-key answers act only with an empty editor and no marked
+/// text).
+///
+/// Spec: past the guard, with an input method composing `日` in the editor, Alt+2 answers nothing; once the composition
+/// commits, Alt+2 answers with the second option and the committed text stays in the editor.
+#[gpui::test]
+fn answer_keys_wait_while_an_input_method_composes(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        Vec::new(),
+        turn_one(),
+        vec![three_way_ask("r1", None)],
+    ));
+    h.choose();
+    advance(h.cx, ASK_GUARD);
+    let editor = h
+        .read(|view, _| view.composer_state())
+        .expect("the premise: the first draw made the editor");
+    h.cx.update(|window, cx| editor.compose_for_test(Some("日"), window, cx));
+    settle(h.cx);
+    assert!(
+        h.cx.update(|window, cx| editor.is_composing(window, cx)),
+        "the premise: the input method is composing"
+    );
+    keys(h.cx, "alt-2");
+    assert!(h.sent().is_empty(), "a composing editor answers nothing");
+    h.cx.update(|window, cx| editor.compose_for_test(None, window, cx));
+    settle(h.cx);
+    keys(h.cx, "alt-2");
+    assert_eq!(h.sent(), [answered("r1", "o-always")]);
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some("日".into()));
+}
+
+// ---- Links ---------------------------------------------------------------------------------------------------------
+
+/// A downloadable file as the host describes it: `path` resolved, 4.8 KB, openable.
+fn ready_file(path: &str) -> farhelm_helm_client::FileStat {
+    farhelm_helm_client::FileStat {
+        host: "build-box".into(),
+        can_open: Some(true),
+        info: farhelm_proto::DownloadFileInfo {
+            path: path.into(),
+            size: Some(4_800),
+            status: farhelm_proto::DownloadFileStatus::Ready,
+        },
+    }
+}
+
+/// The file disclosure's element id (`terminal::files`), which the transcript's file paths share with a terminal's.
+const FILE_DISCLOSURE: &str = "terminal-file-disclosure";
+
+impl Harness<'_> {
+    /// A point on link `link` (in its row's order) of transcript row `row`, as last drawn; panics if there is none.
+    fn link_point(&mut self, row: usize, link: usize) -> gpui::Point<gpui::Pixels> {
+        self.read(|view, _| view.links.link_point(row, link))
+            .unwrap_or_else(|| panic!("row {row} has no link {link}"))
+    }
+
+    /// Rest the pointer at `at` and draw what that changed, the file check's request included.
+    fn rest_on(&mut self, at: gpui::Point<gpui::Pixels>) {
+        self.cx.simulate_mouse_move(at, None, Modifiers::none());
+        settle(self.cx);
+        test_support::redraw(self.cx);
+    }
+
+    /// A plain primary click at `at`, and what it did.
+    fn click_at(&mut self, at: gpui::Point<gpui::Pixels>) {
+        self.cx
+            .simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        self.cx
+            .simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        settle(self.cx);
+        test_support::redraw(self.cx);
+    }
+
+    /// Whether the pointer is drawn as a pointing hand over row `row`'s link (the test platform does not report the
+    /// cursor it was asked for, so this asks what the row's render asks).
+    fn points_at(&mut self, row: usize) -> bool {
+        self.read(|view, cx| view.links.points_at(row, cx))
+    }
+
+    /// The one file check that went out since the last call, as its path and the answer the test gives it.
+    fn file_check(
+        &mut self,
+    ) -> (
+        String,
+        farhelm_helm_client::fake::transfers::FakeAnswer<farhelm_helm_client::FileStat>,
+    ) {
+        let mut checks: Vec<_> = self
+            .transfers
+            .take()
+            .into_iter()
+            .filter_map(|transfer| match transfer {
+                FakeTransfer::Stat {
+                    session,
+                    path,
+                    answer,
+                } => {
+                    assert_eq!(
+                        session, "s1",
+                        "a check asks about the transcript's own session"
+                    );
+                    Some((path, answer))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(checks.len(), 1, "one check went out");
+        checks.remove(0)
+    }
+}
+
+/// A reply naming a web address and a file path, as an agent writes them in prose.
+fn reply_with_links() -> DirectAgentOutput {
+    DirectAgentOutput::AssistantTextDelta {
+        text: "See https://example.com/docs and notes/plan.md for details".into(),
+    }
+}
+
+/// Why: R-Z6HX9 makes the transcript's web links clickable, and a printed address is what it opens (R-2VP7A), so the
+/// click is the whole gesture: no destination display stands between the user and the page, and the Terminal settings'
+/// link-click choice, which decides between Farhelm and a terminal program, has no program to defer to here.
+///
+/// Spec: a reply's printed `https://example.com/docs` shows the pointing hand under a resting pointer, and a click on
+/// it opens exactly that address through the platform opener; a drag that starts on it opens nothing.
+#[gpui::test]
+fn a_printed_web_address_opens_on_click(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![reply_with_links()], None, Vec::new()));
+    let on = h.link_point(0, 0);
+    h.rest_on(on);
+    assert!(
+        h.points_at(0),
+        "the hovered address shows the pointing hand"
+    );
+    assert!(
+        !test_support::drawn(h.cx, FILE_DISCLOSURE),
+        "a printed address has no display"
+    );
+    // Along the row, past the drag threshold, so the drag stays over the address's own row.
+    let along = on + gpui::point(px(40.), px(0.));
+    h.cx.simulate_mouse_down(on, MouseButton::Left, Modifiers::none());
+    h.cx.simulate_mouse_move(along, Some(MouseButton::Left), Modifiers::none());
+    h.cx.simulate_mouse_up(along, MouseButton::Left, Modifiers::none());
+    settle(h.cx);
+    assert_eq!(h.cx.opened_url(), None, "a drag opens nothing");
+    h.click_at(on);
+    assert_eq!(
+        h.cx.opened_url().as_deref(),
+        Some("https://example.com/docs")
+    );
+}
+
+/// Why: a printed path is only text an agent wrote; only the session's host can say what it names, and a click
+/// transfers whatever it names, so the user must see the resolved file before a click can act
+/// (`CONTRACT/file-links.md`, R-F53V8). The transcript must give a path exactly the terminal's disclosure, not a lesser
+/// one of its own.
+///
+/// Spec: resting on the reply's `notes/plan.md` asks the host about that path for session `s1` and shows nothing while
+/// the check is pending: no display, no pointing hand. Once the host answers with a downloadable file, the file
+/// display is drawn and the pointer is a pointing hand.
+#[gpui::test]
+fn a_hovered_path_shows_the_file_display_once_the_host_vouches_for_it(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![reply_with_links()], None, Vec::new()));
+    let on = h.link_point(0, 1);
+    h.rest_on(on);
+    let (path, answer) = h.file_check();
+    assert_eq!(path, "notes/plan.md");
+    assert!(
+        !test_support::drawn(h.cx, FILE_DISCLOSURE),
+        "silent while checking"
+    );
+    assert!(!h.points_at(0), "no pointing hand while checking");
+    answer.answer(Ok(ready_file("/work/notes/plan.md")));
+    settle(h.cx);
+    test_support::redraw(h.cx);
+    assert!(
+        test_support::drawn(h.cx, FILE_DISCLOSURE),
+        "the ready file is disclosed"
+    );
+    assert!(h.points_at(0));
+}
+
+/// Why: the click is where a file leaves the host, so it must go through the terminal's file links, whose judgement of
+/// the painted display and whose save path are the ones `CONTRACT/file-links.md` specifies; a second engine here would
+/// be a second set of rules to keep in step.
+///
+/// Spec: with the reply's `notes/plan.md` checked as a downloadable file and its display drawn, a plain click asks the
+/// host to save `/work/notes/plan.md` (the resolved path the display showed) for session `s1`, without opening it.
+#[gpui::test]
+fn a_click_on_a_checked_path_saves_the_disclosed_file(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![reply_with_links()], None, Vec::new()));
+    let on = h.link_point(0, 1);
+    h.rest_on(on);
+    let (_, answer) = h.file_check();
+    answer.answer(Ok(ready_file("/work/notes/plan.md")));
+    settle(h.cx);
+    test_support::redraw(h.cx);
+    assert!(
+        test_support::drawn(h.cx, FILE_DISCLOSURE),
+        "the premise: the display is drawn"
+    );
+    h.click_at(on);
+    let saves: Vec<_> = h
+        .transfers
+        .take()
+        .into_iter()
+        .filter_map(|transfer| match transfer {
+            FakeTransfer::Download {
+                session,
+                path,
+                open,
+                ..
+            } => Some((session, path, open)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        saves,
+        [("s1".to_owned(), "/work/notes/plan.md".to_owned(), false)]
+    );
+}
+
+/// Why: escaping is what keeps a hidden character from changing what text means (R-07RYQ), and a link that ran into
+/// or out of an escape would act on text the user cannot read as drawn: an address cut short at a `<U+202E>` reads as
+/// running on past it. Such text stays escaped and plain; only an address the host wrote with nothing hidden in or
+/// beside it is a link.
+///
+/// Spec: in a reply with `https://evil.example/` followed directly by U+202E and then `https://ok.example/`, the row is
+/// named with the visible `<U+202E>` spelling, it has exactly one link, and that link opens `https://ok.example/`.
+#[gpui::test]
+fn a_link_inside_escaped_text_stays_escaped_and_plain(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![DirectAgentOutput::AssistantTextDelta {
+            text: "bad https://evil.example/\u{202e}gro and good https://ok.example/".into(),
+        }],
+        None,
+        Vec::new(),
+    ));
+    let (_, labels) = h.painted();
+    assert!(
+        labels
+            .iter()
+            .any(|label| label
+                == "bad https://evil.example/<U+202E>gro and good https://ok.example/"),
+        "{labels:?}"
+    );
+    assert!(
+        h.read(|view, _| view.links.link_point(0, 1)).is_none(),
+        "the escaped address is not a link"
+    );
+    let on = h.link_point(0, 0);
+    h.rest_on(on);
+    h.click_at(on);
+    assert_eq!(h.cx.opened_url().as_deref(), Some("https://ok.example/"));
+}
+
+// ---- Following, trimming, paging and the keyboard's scroll stop ----------------------------------------------------
+
+/// A reply of `lines` numbered lines, long enough to overflow the pane. Its last line has no line break, so a further
+/// delta grows that row rather than starting one.
+fn long_reply(lines: usize) -> DirectAgentOutput {
+    DirectAgentOutput::AssistantTextDelta {
+        text: (1..=lines)
+            .map(|line| format!("line {line}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    }
+}
+
+impl Harness<'_> {
+    /// The transcript's scroll offset and extent, read after a fresh frame laid it out.
+    fn scroll(&mut self) -> (gpui::Pixels, gpui::Pixels) {
+        test_support::redraw(self.cx);
+        self.read(|view, _| (view.scroll_offset(), view.scroll_max()))
+    }
+}
+
+/// Why: a reply streams into its last row, which grows by wrapping without adding a row; the reader following the
+/// newest output must still see that row's end, or the reply would slide below the view while it is being written.
+///
+/// Spec: with a 100-line reply followed at the bottom, a delta that adds 4000 characters to its last line grows the
+/// scroll extent without adding a row, and the transcript is still at its bottom after the next frame.
+#[gpui::test]
+fn a_row_growing_at_the_bottom_stays_in_view(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![long_reply(100)], None, Vec::new()));
+    let (offset, max) = h.scroll();
+    assert!(max > px(0.), "the premise: the transcript overflows");
+    assert_eq!(offset, -max, "the premise: it follows the bottom");
+    let rows = h.rows().len();
+    h.send(DirectAgentOutput::AssistantTextDelta {
+        text: "word ".repeat(800),
+    });
+    assert_eq!(h.rows().len(), rows, "the premise: no row was added");
+    let (offset, grown) = h.scroll();
+    assert!(grown > max, "the premise: the last row grew by wrapping");
+    assert_eq!(offset, -grown, "still at the bottom");
+}
+
+/// Why: R-Q76YA: a reader who scrolled up to read is never pulled down by new output, and is told how much arrived
+/// instead; the pill takes them back. Shift+PageUp from the editor is how a keyboard user scrolls up while typing
+/// (R-W4PPP), as in a terminal's scrollback, and must not type into the editor.
+///
+/// Spec: with a 100-line reply at the bottom and the editor focused, Shift+PageUp scrolls the transcript up and types
+/// nothing; a notice of three lines then leaves the scroll offset where it was and shows `↓ 3 new lines`; pressing the
+/// pill brings the transcript to its bottom and the pill goes.
+#[gpui::test]
+fn a_reader_scrolled_up_stays_put_and_the_pill_counts_what_arrived(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![long_reply(100)], None, Vec::new()));
+    h.choose();
+    let (bottom, _) = h.scroll();
+    keys(h.cx, "shift-pageup");
+    let (up, _) = h.scroll();
+    assert!(
+        up > bottom,
+        "Shift+PageUp scrolled up: {up:?} from {bottom:?}"
+    );
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
+    h.send(DirectAgentOutput::Notice {
+        kind: farhelm_proto::direct_agent::NoticeKind::Info,
+        text: "one\ntwo\nthree".into(),
+    });
+    let (still, _) = h.scroll();
+    assert_eq!(
+        still, up,
+        "new output does not move a reader who scrolled up"
+    );
+    let (_, labels) = h.painted();
+    assert!(
+        labels.iter().any(|label| label == "↓ 3 new lines"),
+        "{labels:?}"
+    );
+    click(h.cx, super::view::NEW_LINES_ID);
+    let (offset, max) = h.scroll();
+    assert_eq!(offset, -max, "the pill went to the bottom");
+    assert!(!test_support::drawn(h.cx, super::view::NEW_LINES_ID));
+}
+
+/// Why: R-Q76YA: following is the user's to stop, however small their scroll. A reader nudging the transcript up by a
+/// pixel or two (a slow trackpad start) is leaving the bottom, and snapping them back while they were still within the
+/// rounding slack would make a gentle scroll impossible to begin.
+///
+/// Spec: with a 100-line reply followed at the bottom, a one-pixel wheel scroll up over the transcript stops following:
+/// a three-line notice then leaves the offset one pixel above where the bottom was and shows `↓ 3 new lines`.
+#[gpui::test]
+fn a_one_pixel_scroll_up_stops_following(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![long_reply(100)], None, Vec::new()));
+    let (bottom, max) = h.scroll();
+    assert_eq!(bottom, -max, "the premise: it follows the bottom");
+    let over = test_support::center(h.cx, super::view::TRANSCRIPT_ID);
+    h.cx.simulate_event(gpui::ScrollEvent {
+        position: over,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(1.))),
+        modifiers: Modifiers::none(),
+        ..Default::default()
+    });
+    settle(h.cx);
+    h.send(DirectAgentOutput::Notice {
+        kind: farhelm_proto::direct_agent::NoticeKind::Info,
+        text: "one\ntwo\nthree".into(),
+    });
+    let (offset, _) = h.scroll();
+    assert_eq!(offset, bottom + px(1.), "not pulled back down");
+    let (_, labels) = h.painted();
+    assert!(
+        labels.iter().any(|label| label == "↓ 3 new lines"),
+        "{labels:?}"
+    );
+}
+
+/// A thought of a little over 300 KiB that folds to the one row `thinking: t<n>`, so a few of them bring the model to
+/// its byte bound with few rows.
+fn heavy_thought(n: usize) -> DirectAgentOutput {
+    DirectAgentOutput::ThoughtDelta {
+        text: format!("t{n}\n{}", "x".repeat(300 * 1024)),
+    }
+}
+
+/// A ten-line reply whose lines read `a<n> line <k>`, so each row can be found by its text.
+fn tagged_reply(n: usize) -> DirectAgentOutput {
+    DirectAgentOutput::AssistantTextDelta {
+        text: (1..=10)
+            .map(|line| format!("a{n} line {line}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    }
+}
+
+/// Why: R-Q76YA and R-9AFFA: once a long session reaches the model's bound, a trim drops rows from the top. A reader
+/// who scrolled up must keep the text they are reading where it is, and the pill must count what arrived, not the
+/// change in total rows, which a trim can make zero or negative and so hide new output.
+///
+/// Spec: six heavy thoughts, each followed by a ten-line reply, sit just under the byte bound. Scrolled up a page, a
+/// seventh thought crosses it, and the oldest items are dropped with the "Earlier transcript not shown" marker; the row
+/// `a4 line 5` is still where it was, give or take a pixel, and the pill reads `↓ 1 new line`, the new thought's row.
+#[gpui::test]
+fn a_trim_keeps_a_scrolled_up_readers_rows_and_counts_only_new_ones(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let transcript = (0..6)
+        .flat_map(|n| [heavy_thought(n), tagged_reply(n)])
+        .collect::<Vec<_>>();
+    h.attach(snapshot(transcript, None, Vec::new()));
+    h.choose();
+    assert!(
+        !h.read(|view, _| view.transcript().earlier_omitted()),
+        "the premise: nothing trimmed yet"
+    );
+    keys(h.cx, "shift-pageup");
+    let (up, max) = h.scroll();
+    assert!(up > -max, "the premise: scrolled up");
+    let before = h.row_bounds("a4 line 5").top();
+    h.send(heavy_thought(6));
+    assert!(
+        h.read(|view, _| view.transcript().earlier_omitted()),
+        "the premise: the seventh thought trimmed the model"
+    );
+    assert_eq!(
+        h.read(|view, _| view.transcript().trimmed_rows()),
+        12,
+        "the premise: the first thought, its reply and the second thought went"
+    );
+    let after = h.row_bounds("a4 line 5").top();
+    assert!(
+        (after - before).abs() <= px(1.),
+        "the reader's row stayed put: {before:?} then {after:?}"
+    );
+    let (_, labels) = h.painted();
+    assert!(
+        labels.iter().any(|label| label == "↓ 1 new line"),
+        "{labels:?}"
+    );
+}
+
+/// A read call `id` whose body is five numbered lines, running: its drawer is open while it runs and folds by default
+/// once it finishes, so its finish takes five rows away. Its title holds no path, so a click on its head is a fold,
+/// never a link's.
+fn running_read(id: &str) -> DirectAgentOutput {
+    DirectAgentOutput::ToolCallStarted {
+        id: id.into(),
+        kind: ToolKind::Read,
+        title: "the plan".into(),
+        locations: Vec::new(),
+        body: vec![ToolBody::Text {
+            text: "1\n2\n3\n4\n5".into(),
+        }],
+    }
+}
+
+/// The read call `id` finishing as completed, its body unchanged.
+fn read_finished(id: &str) -> DirectAgentOutput {
+    DirectAgentOutput::ToolCallFinished {
+        id: id.into(),
+        outcome: ToolOutcome::Completed,
+        body: None,
+    }
+}
+
+/// A notice of three lines: three new rows.
+fn three_line_notice() -> DirectAgentOutput {
+    DirectAgentOutput::Notice {
+        kind: farhelm_proto::direct_agent::NoticeKind::Info,
+        text: "one\ntwo\nthree".into(),
+    }
+}
+
+/// A wheel turn of `dy` pixels at `over` (positive scrolls up).
+fn wheel_at(over: gpui::Point<gpui::Pixels>, dy: f32) -> gpui::ScrollEvent {
+    gpui::ScrollEvent {
+        position: over,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(dy))),
+        modifiers: Modifiers::none(),
+        ..Default::default()
+    }
+}
+
+impl Harness<'_> {
+    /// A wheel turn of `dy` pixels over the transcript (positive scrolls up), with its handlers run; the frame it
+    /// causes may already be drawn.
+    fn wheel(&mut self, dy: f32) {
+        let over = test_support::center(self.cx, super::view::TRANSCRIPT_ID);
+        self.cx.simulate_event(wheel_at(over, dy));
+    }
+
+    /// The new-lines pill's words, if a fresh frame draws it.
+    fn pill(&mut self) -> Option<String> {
+        let (_, labels) = self.painted();
+        labels.into_iter().find(|label| label.starts_with("↓ "))
+    }
+}
+
+/// Why: R-Q76YA: GPUI's wheel handler adds a wheel turn to the offset without clamping it, so an upward nudge over a
+/// transcript too short to scroll leaves a positive offset until the next layout clamps it, though nothing moved. Every
+/// new session starts that short. Read unclamped, the nudge looked like the user scrolling up, and the session's first
+/// long reply then stayed at the top behind a pill.
+///
+/// Spec: with a one-line transcript that does not scroll, a 3 px upward wheel turn and a 100-line reply landing in the
+/// same frame leave the transcript at its bottom with no pill. (In separate frames, the frame between them finds the
+/// clamped offset exactly at the bottom, which resumes following by itself; the same frame is where the clamp alone
+/// decides.)
+#[gpui::test]
+fn an_upward_wheel_over_a_short_transcript_keeps_following(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![long_reply(1)], None, Vec::new()));
+    let (offset, max) = h.scroll();
+    assert_eq!(
+        (offset, max),
+        (px(0.), px(0.)),
+        "the premise: nothing to scroll"
+    );
+    let over = test_support::center(h.cx, super::view::TRANSCRIPT_ID);
+    let view = h.view.clone();
+    let raw = h.cx.update(|window, cx| {
+        window.dispatch_event(gpui::PlatformInput::Scroll(wheel_at(over, 3.)), cx);
+        let raw = view.read(cx).scroll_offset();
+        view.update(cx, |view, cx| view.deliver_now(long_reply(100), cx));
+        raw
+    });
+    assert_eq!(
+        raw,
+        px(3.),
+        "the premise: the wheel left the offset unclamped"
+    );
+    settle(h.cx);
+    let (offset, max) = h.scroll();
+    assert!(max > px(0.), "the premise: the reply overflows the pane");
+    assert_eq!(offset, -max, "still following the bottom");
+    assert_eq!(h.pill(), None);
+}
+
+/// Why: R-Q76YA: the pill counts rows that arrived. A drawer the user opens above where they read adds rows that are
+/// not new; counted, the pill would announce a diff's lines as new output the moment it opened, and pressing it would
+/// jump away from what was just opened.
+///
+/// Spec: scrolled to the top of a finished read's folded drawer and a 100-line reply, opening the drawer adds its five
+/// body rows and draws no pill; a three-line notice after it reads `↓ 3 new lines`.
+#[gpui::test]
+fn opening_a_drawer_above_a_scrolled_up_reader_is_not_new_output(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![running_read("r1"), read_finished("r1"), long_reply(100)],
+        None,
+        Vec::new(),
+    ));
+    h.wheel(100_000.);
+    settle(h.cx);
+    let (top, _) = h.scroll();
+    assert_eq!(top, px(0.), "the premise: scrolled to the top");
+    let folded = h.rows().len();
+    h.click_drawer(0);
+    assert_eq!(h.rows().len(), folded + 5, "the premise: the drawer opened");
+    assert_eq!(h.pill(), None, "opening a drawer is no new output");
+    h.send(three_line_notice());
+    assert_eq!(h.pill().as_deref(), Some("↓ 3 new lines"));
+}
+
+/// Why: R-Q76YA: a running read's drawer is open and folds by default when the call finishes, taking its body's rows
+/// away while the reader is scrolled up. Counted as a change in total rows, that loss cancelled the output arriving
+/// after it, and the pill vanished while new rows sat below the reader.
+///
+/// Spec: with a 100-line reply and a running read of five body lines, scrolled up a page, the read finishing folds it
+/// to its head, and a three-line notice after that reads `↓ 3 new lines`.
+#[gpui::test]
+fn a_call_folding_as_it_finishes_leaves_the_pill_counting_what_arrives(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![long_reply(100), running_read("r1")],
+        None,
+        Vec::new(),
+    ));
+    h.choose();
+    keys(h.cx, "shift-pageup");
+    let (up, max) = h.scroll();
+    assert!(up > -max, "the premise: scrolled up");
+    let open = h.rows().len();
+    h.send(read_finished("r1"));
+    assert_eq!(h.rows().len(), open - 5, "the premise: the read folded");
+    h.send(three_line_notice());
+    assert_eq!(h.pill().as_deref(), Some("↓ 3 new lines"));
+}
+
+/// Why: R-Q76YA: a trim leaves the view's model at three quarters of its bound while the supervisor keeps up to the
+/// whole bound, so a reattach's snapshot brings back rows the trim dropped, which the trimmed count already holds.
+/// Counted again, a reader scrolled up across a dropped connection (a laptop waking, say) saw the pill jump by rows
+/// they had already seen. Across a rebuild the pill keeps its count.
+///
+/// Spec: the trim test's transcript, scrolled up a page; a seventh heavy thought trims the model and the pill reads
+/// `↓ 1 new line`. The stream drops, and the reattach's snapshot holds everything but the first thought (the
+/// supervisor's own cut), so it brings back the dropped reply and second thought; the reader is still scrolled up and
+/// the pill still reads `↓ 1 new line`.
+#[gpui::test]
+fn a_reattach_after_a_trim_keeps_the_pill_count(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let transcript = (0..6)
+        .flat_map(|n| [heavy_thought(n), tagged_reply(n)])
+        .collect::<Vec<_>>();
+    h.attach(snapshot(transcript, None, Vec::new()));
+    h.choose();
+    keys(h.cx, "shift-pageup");
+    h.send(heavy_thought(6));
+    assert_eq!(
+        h.read(|view, _| view.transcript().trimmed_rows()),
+        12,
+        "the premise: the trim dropped the first thought, its reply and the second thought"
+    );
+    assert_eq!(h.pill().as_deref(), Some("↓ 1 new line"), "the premise");
+    let rows = h.rows().len();
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    let mut kept = (0..6)
+        .flat_map(|n| [heavy_thought(n), tagged_reply(n)])
+        .skip(1)
+        .collect::<Vec<_>>();
+    kept.push(heavy_thought(6));
+    let DirectAgentOutput::Snapshot(mut cut) = snapshot(kept, None, Vec::new()) else {
+        unreachable!("snapshot() makes a snapshot");
+    };
+    cut.earlier_omitted = true;
+    h.attach(DirectAgentOutput::Snapshot(cut));
+    assert_eq!(
+        h.rows().len(),
+        rows + 11,
+        "the premise: the snapshot brought back the dropped reply and thought"
+    );
+    let (offset, max) = h.scroll();
+    assert!(offset > -max, "the premise: still scrolled up");
+    assert_eq!(h.pill().as_deref(), Some("↓ 1 new line"));
+}
+
+/// Why: R-Q76YA: a fold or a resize moves the offset within a frame, as GPUI clamps it to the shorter content, and that
+/// is not the user scrolling. Read as one, a call folding at the bottom as it finishes would stop a reader following
+/// the newest rows, and the next output would slide in below them. Two rules keep it so, and each covers for the other
+/// here: the offset is compared with where the last frame left it after the clamp, and a reader found exactly at the
+/// bottom follows again. Only with both gone does this test fail.
+///
+/// Spec: following the bottom of a 100-line reply and a running read of five body lines, the read finishing folds it,
+/// and a three-line notice after that still leaves the transcript at its bottom with no pill.
+#[gpui::test]
+fn a_fold_at_the_bottom_while_following_keeps_following(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![long_reply(100), running_read("r1")],
+        None,
+        Vec::new(),
+    ));
+    let (offset, max) = h.scroll();
+    assert_eq!(offset, -max, "the premise: it follows the bottom");
+    let open = h.rows().len();
+    h.send(read_finished("r1"));
+    assert_eq!(h.rows().len(), open - 5, "the premise: the read folded");
+    let (_, folded) = h.scroll();
+    assert!(
+        folded < max,
+        "the premise: the fold shortened the transcript"
+    );
+    h.send(three_line_notice());
+    let (offset, max) = h.scroll();
+    assert_eq!(offset, -max, "still following the bottom");
+    assert_eq!(h.pill(), None);
+}
+
+/// Why: R-Q76YA: a reader a few pixels above the bottom is clamped onto it when a fold below shortens the transcript.
+/// They then see the newest row, and if following stayed off the next output would slide in below them behind a pill
+/// for a scroll they never made. Exactly at the bottom, following resumes, as End or a scroll down there would ask.
+///
+/// Spec: with a 100-line reply and a running read of five body lines, a 3 px upward wheel turn stops following; the
+/// read finishing folds it and clamps the transcript to its bottom; a three-line notice after that is followed to the
+/// bottom with no pill.
+#[gpui::test]
+fn a_clamp_to_the_exact_bottom_resumes_following(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![long_reply(100), running_read("r1")],
+        None,
+        Vec::new(),
+    ));
+    let (bottom, _) = h.scroll();
+    h.wheel(3.);
+    settle(h.cx);
+    let (offset, _) = h.scroll();
+    assert_eq!(offset, bottom + px(3.), "the premise: scrolled up 3 px");
+    h.send(read_finished("r1"));
+    let (offset, max) = h.scroll();
+    assert_eq!(
+        offset, -max,
+        "the premise: the fold clamped it to the bottom"
+    );
+    h.send(three_line_notice());
+    let (offset, max) = h.scroll();
+    assert_eq!(offset, -max, "following again");
+    assert_eq!(h.pill(), None);
+}
+
+impl Harness<'_> {
+    /// Make the pane `height` tall and draw a frame at that size.
+    fn resize(&mut self, height: f32) {
+        let pane = self.pane.clone();
+        self.cx.update(|_, cx| {
+            pane.update(cx, |pane, cx| {
+                pane.height = px(height);
+                cx.notify();
+            });
+        });
+        settle(self.cx);
+    }
+
+    /// Draw the view, or stop drawing it while it stays alive (a shell tab in front of it), and settle.
+    fn show(&mut self, shown: bool) {
+        let pane = self.pane.clone();
+        self.cx.update(|_, cx| {
+            pane.update(cx, |pane, cx| {
+                pane.shown = shown;
+                cx.notify();
+            });
+        });
+        settle(self.cx);
+    }
+}
+
+/// Why: R-Q76YA names a resize among the clamps that put a reader onto the bottom. A pane made taller (a window
+/// enlarged, a bar above it closing) shortens how far the transcript can scroll and clamps a reader who was just above
+/// the bottom onto it; they then see the newest row, and if following stayed off, the next output would slide in below
+/// them behind a pill for a scroll they never made.
+///
+/// Spec: with a 100-line reply followed at the bottom, a 3 px upward wheel turn stops following; the pane growing 40 px
+/// taller clamps the transcript to its bottom; a three-line notice after that is followed to the bottom with no pill.
+#[gpui::test]
+fn a_resize_that_clamps_a_reader_onto_the_bottom_resumes_following(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![long_reply(100)], None, Vec::new()));
+    let (bottom, max) = h.scroll();
+    assert_eq!(bottom, -max, "the premise: it follows the bottom");
+    h.wheel(3.);
+    settle(h.cx);
+    let (offset, _) = h.scroll();
+    assert_eq!(offset, bottom + px(3.), "the premise: scrolled up 3 px");
+    h.resize(PANE.1 + 40.);
+    let (offset, shorter) = h.scroll();
+    assert!(shorter < max, "the premise: the taller pane scrolls less");
+    assert_eq!(
+        offset, -shorter,
+        "the premise: the resize clamped it to the bottom"
+    );
+    h.send(three_line_notice());
+    let (offset, max) = h.scroll();
+    assert_eq!(offset, -max, "following again");
+    assert_eq!(h.pill(), None);
+}
+
+/// Why: R-Q76YA: the rows counted as new must survive a reattach's snapshot, which rebuilds every row. A count rebased
+/// at the next draw instead took the count the last frame showed, so output delivered after that frame and before the
+/// snapshot (here, in the same delivery) was absorbed and the pill never named it.
+///
+/// Spec: scrolled up over a 100-line reply with no pill, a three-line notice, the link dropping, the reattach and its
+/// snapshot (the reply and the notice) all reach the view in one delivery, with no frame between them; the pill then
+/// reads `↓ 3 new lines`.
+#[gpui::test]
+fn output_just_before_a_reattachs_snapshot_is_still_counted(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![long_reply(100)], None, Vec::new()));
+    h.wheel(200.);
+    settle(h.cx);
+    let (up, max) = h.scroll();
+    assert!(up > -max, "the premise: scrolled up");
+    assert_eq!(h.pill(), None, "the premise: nothing new yet");
+    h.cx.update(|_, cx| crate::render_count::reset(cx));
+    // Queued before the view's pump runs again, so it takes all of them (fewer than a turn's bound) in one turn.
+    {
+        let mut fake = h.fake();
+        fake.output(three_line_notice());
+        fake.drop_proven_link();
+        fake.attach();
+        fake.output(snapshot(
+            vec![long_reply(100), three_line_notice()],
+            None,
+            Vec::new(),
+        ));
+        fake.replay_complete();
+    }
+    settle(h.cx);
+    // The last delivery always draws a frame, so a single frame means none came between the notice and the
+    // snapshot: with one between them, a rebase at the draw would also have counted the notice.
+    assert_eq!(
+        h.cx.update(|_, cx| crate::render_count::count("direct-agent", cx)),
+        1,
+        "the premise: no frame between the notice and the snapshot"
+    );
+    assert!(
+        h.read(|view, _| view.is_live()),
+        "the premise: the reattach went live"
+    );
+    let (offset, max) = h.scroll();
+    assert!(offset > -max, "the premise: still scrolled up");
+    assert_eq!(h.pill().as_deref(), Some("↓ 3 new lines"));
+}
+
+/// Why: R-Q76YA: the view goes on receiving its stream while it is not drawn, as when a shell tab or another session
+/// is in front of it. What arrived then is new to the reader when they come back, and a reattach in between (a link
+/// that dropped meanwhile) must not erase it: a count carried from the last frame drawn, long before, did.
+///
+/// Spec: scrolled up over a 100-line reply with no pill, the view stops being drawn; a three-line notice arrives
+/// without the view rendering; the link drops and the reattach's snapshot holds the reply and the notice; drawn again,
+/// the view shows `↓ 3 new lines`.
+#[gpui::test]
+fn output_while_the_view_is_not_drawn_is_counted_across_a_reattach(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![long_reply(100)], None, Vec::new()));
+    h.wheel(200.);
+    settle(h.cx);
+    let (up, max) = h.scroll();
+    assert!(up > -max, "the premise: scrolled up");
+    assert_eq!(h.pill(), None, "the premise: nothing new yet");
+    h.show(false);
+    h.cx.update(|_, cx| crate::render_count::reset(cx));
+    h.send(three_line_notice());
+    h.fake().drop_proven_link();
+    settle(h.cx);
+    h.attach(snapshot(
+        vec![long_reply(100), three_line_notice()],
+        None,
+        Vec::new(),
+    ));
+    assert_eq!(
+        h.cx.update(|_, cx| crate::render_count::count("direct-agent", cx)),
+        0,
+        "the premise: the view was not drawn while hidden"
+    );
+    assert!(
+        h.read(|view, _| view.is_live()),
+        "the premise: the reattach went live"
+    );
+    h.show(true);
+    let (offset, max) = h.scroll();
+    assert!(offset > -max, "the premise: still scrolled up");
+    assert_eq!(h.pill().as_deref(), Some("↓ 3 new lines"));
+}
+
+/// Why: R-Q76YA: an agent can reuse a tool call's ID, and every drawer with that ID takes the fold state the user
+/// chose for one. Opening them all adds rows that are not new; counted for only the first, the others' bodies read as
+/// new output the moment they opened.
+///
+/// Spec: scrolled to the top of two finished reads that share the ID `r1`, both folded, and a 100-line reply, opening
+/// the first drawer opens both (ten body rows) and draws no pill; a three-line notice after it reads `↓ 3 new lines`.
+#[gpui::test]
+fn opening_drawers_that_share_a_reused_id_is_not_new_output(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![
+            running_read("r1"),
+            read_finished("r1"),
+            running_read("r1"),
+            read_finished("r1"),
+            long_reply(100),
+        ],
+        None,
+        Vec::new(),
+    ));
+    h.wheel(100_000.);
+    settle(h.cx);
+    let (top, _) = h.scroll();
+    assert_eq!(top, px(0.), "the premise: scrolled to the top");
+    let folded = h.rows().len();
+    h.click_drawer(0);
+    assert_eq!(
+        h.rows().len(),
+        folded + 10,
+        "the premise: both drawers opened"
+    );
+    assert_eq!(h.pill(), None, "opening drawers is no new output");
+    h.send(three_line_notice());
+    assert_eq!(h.pill().as_deref(), Some("↓ 3 new lines"));
+}
+
+/// Why: R-A06TZ and R-KNSJK: a region whose content holds nothing focusable gets a named tab stop from the component
+/// layer's one scroll stop, so a keyboard user can reach the transcript and scroll it; its rows take no focus. R-7Q1B1
+/// puts that stop before the editor, as it is drawn, and keeps the view's own handle out of tab order: as a stop it
+/// took Shift+Tab from the editor and handed it straight back, so the transcript was unreachable backwards. The window
+/// draws a stop after the view, so Tab leaving the editor for the rest of the window is told apart from Tab wrapping
+/// round to the transcript.
+///
+/// Spec: with a 100-line reply at the bottom and the editor focused, Shift+Tab puts focus on the transcript's stop, a
+/// region named `Transcript`; Tab from there returns to the editor, and Tab from the editor goes on to the window's
+/// next stop. With the transcript's stop focused again, Home scrolls it to the top and End back to the bottom, and
+/// nothing is typed into the editor.
+#[gpui::test]
+fn tab_reaches_the_transcript_and_the_scroll_keys_scroll_it(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(vec![long_reply(100)], None, Vec::new()));
+    h.choose();
+    let editor = h.read(|view, cx| view.composer_focus(cx)).unwrap();
+    assert!(
+        test_support::focused(h.cx, &editor),
+        "the premise: the editor has focus"
+    );
+    keys(h.cx, "shift-tab");
+    assert_eq!(
+        test_support::focused_id(h.cx).as_deref(),
+        Some(super::view::TRANSCRIPT_STOP_ID),
+        "Shift+Tab from the editor reached the transcript"
+    );
+    keys(h.cx, "tab");
+    assert!(
+        test_support::focused(h.cx, &editor),
+        "Tab from the transcript returned to the editor"
+    );
+    keys(h.cx, "tab");
+    let after = h.cx.update(|_, cx| h.pane.read(cx).after.clone());
+    assert!(
+        test_support::focused(h.cx, &after),
+        "Tab from the editor left the surface for the window's next stop"
+    );
+    keys(h.cx, "shift-tab");
+    keys(h.cx, "shift-tab");
+    assert_eq!(
+        test_support::focused_id(h.cx).as_deref(),
+        Some(super::view::TRANSCRIPT_STOP_ID),
+        "the premise: the transcript's stop has focus again"
+    );
+    let stop = test_support::frame(h.cx)
+        .into_iter()
+        .find(|node| node.element_id.as_deref() == Some(super::view::TRANSCRIPT_STOP_ID))
+        .expect("the stop is drawn");
+    assert_eq!(
+        (stop.role, stop.label.as_deref()),
+        (
+            Some(gpui::Role::Region),
+            Some(super::view::TRANSCRIPT_STOP_LABEL)
+        )
+    );
+    keys(h.cx, "home");
+    assert_eq!(h.scroll().0, px(0.), "Home scrolled to the top");
+    keys(h.cx, "end");
+    let (offset, max) = h.scroll();
+    assert_eq!(offset, -max, "End scrolled to the bottom");
+    assert_eq!(h.read(|view, cx| view.draft(cx)), Some(String::new()));
+}
+
+/// Why: R-4J7VJ: every clickable control says what it does on hover, and a drawer's head folds and opens its drawer
+/// on a click.
+///
+/// Spec: resting the pointer on a finished read call's head shows the drawer's hover help once the hover delay passes.
+#[gpui::test]
+fn a_drawers_head_says_what_a_click_does(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(
+        vec![
+            DirectAgentOutput::ToolCallStarted {
+                id: "t1".into(),
+                kind: ToolKind::Read,
+                title: "src/main.rs".into(),
+                locations: Vec::new(),
+                body: Vec::new(),
+            },
+            DirectAgentOutput::ToolCallFinished {
+                id: "t1".into(),
+                outcome: ToolOutcome::Completed,
+                body: None,
+            },
+        ],
+        None,
+        Vec::new(),
+    ));
+    let at = test_support::center(h.cx, "direct-agent-drawer-0");
+    h.rest_on(at);
+    advance(h.cx, crate::layers::HOVER_DELAY);
+    assert_eq!(
+        h.cx.update(|window, cx| crate::layers::shown_tooltip(window, cx))
+            .map(|shown| shown.text.to_string())
+            .as_deref(),
+        Some(super::view::DRAWER_HELP)
+    );
+}
+
+// ---- Words that follow what applies --------------------------------------------------------------------------------
+
+/// Why: the ask bar's key line is how the user learns which keys answer; naming a key whose kind of option the request
+/// does not offer, or a digit past its options, promises an answer that does nothing.
+///
+/// Spec: a request offering Allow once and Reject once says `y allow · n reject · 1–2, or ↑↓ then Enter` with the
+/// editor empty, and the Alt chord for `1–2` with a draft typed.
+#[gpui::test]
+fn the_ask_bar_names_only_the_keys_that_answer(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let mut ask = three_way_ask("r1", None);
+    ask.options.remove(1);
+    h.attach(snapshot(Vec::new(), turn_one(), vec![ask]));
+    h.choose();
+    let (texts, _) = h.painted();
+    assert!(
+        texts
+            .iter()
+            .any(|text| text == "y allow · n reject · 1–2, or ↑↓ then Enter"),
+        "{texts:?}"
+    );
+    h.cx.simulate_input("x");
+    settle(h.cx);
+    let typed = if cfg!(target_os = "macos") {
+        "⌥1–2 answers while you type"
+    } else {
+        "Alt+1–2 answers while you type"
+    };
+    let (texts, _) = h.painted();
+    assert!(texts.iter().any(|text| text == typed), "{texts:?}");
+}
+
+/// Why: the status line's hint names Escape's cancel only while there is a turn to cancel; offered when idle it
+/// promises something Escape does not do.
+///
+/// Spec: with no turn running the hint reads `Enter sends · Shift+Enter new line`; with a turn running it adds `· Esc
+/// cancels the turn`.
+#[gpui::test]
+fn the_status_line_offers_escape_only_while_a_turn_runs(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    let (_, labels) = h.painted();
+    assert!(
+        labels
+            .iter()
+            .any(|label| label == "Enter sends · Shift+Enter new line"),
+        "{labels:?}"
+    );
+    h.send(turn_one_started());
+    let (_, labels) = h.painted();
+    assert!(
+        labels
+            .iter()
+            .any(|label| label == "Enter sends · Shift+Enter new line · Esc cancels the turn"),
+        "{labels:?}"
+    );
+}
+
+// ---- The attachment bound ------------------------------------------------------------------------------------------
+
+impl Harness<'_> {
+    /// Keep a draft of `text` with `count` chips for session `s1` and mount a view on it, which opens with them.
+    fn remount_with_chips(&mut self, text: &str, count: usize) {
+        let attachments = (0..count)
+            .map(|n| {
+                (
+                    crate::host_text::HostText::from_host(format!("f{n}.txt").as_str()),
+                    format!("/srv/up/f{n}.txt"),
+                )
+            })
+            .collect();
+        self.cx.update(|_, cx| {
+            crate::drafts::keep_prompt(
+                "s1",
+                crate::drafts::PromptDraft {
+                    text: text.into(),
+                    attachments,
+                },
+                cx,
+            )
+        });
+        self.remount();
+    }
+}
+
+/// Why: one prompt carries at most `DIRECT_AGENT_MAX_ATTACHMENTS` files, which the stream's codec enforces; a file
+/// past that must be refused when it is offered and say why by the count (R-0GZCQ), never as a prompt that is too
+/// long, which would send the user shortening text that was never the problem.
+///
+/// Spec: with 32 chips kept, a dropped file uploads nothing, makes no chip, and the note says at most 32 files can go
+/// with one prompt; with 33 kept (a draft from before the bound), Enter sends nothing and says the same.
+#[gpui::test]
+fn a_file_past_the_bound_is_refused_by_the_count(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.remount_with_chips("", 32);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    assert_eq!(h.read(|view, _| view.chips().len()), 32, "the premise");
+    h.drop_file(&real_file());
+    assert!(h.transfers.take().is_empty(), "nothing was uploaded");
+    assert_eq!(h.read(|view, _| view.chips().len()), 32);
+    let words = super::view::too_many_files_text();
+    let (_, labels) = h.painted();
+    assert!(labels.contains(&words), "{labels:?}");
+
+    h.remount_with_chips("look", 33);
+    h.attach(snapshot(Vec::new(), None, Vec::new()));
+    h.choose();
+    keys(h.cx, "enter");
+    assert!(h.sent().is_empty(), "nothing was sent");
+    let (_, labels) = h.painted();
+    assert!(labels.contains(&words), "{labels:?}");
+    assert!(
+        labels
+            .iter()
+            .all(|label| label != super::view::TOO_LONG_TEXT),
+        "{labels:?}"
+    );
+}
+
+// ---- A loopback address in a remote session ------------------------------------------------------------------------
+
+/// A reply printing a loopback address, as a dev server's output does.
+const LOOPBACK_URL: &str = "http://localhost:5173/app?x=1";
+
+/// The transcript's hover words for [`LOOPBACK_URL`] on the host the fake helm names (R-99F5K): the terminal's naming
+/// of host and port, then that a click opens it on this Mac. Not the terminal's "plain click" with its ⌘-click
+/// sentence: the transcript offers no tunnel, so every click opens the address.
+const LOOPBACK_HINT: &str =
+    "This is port 5173 on build-box, not on this Mac. A click opens it on this Mac.";
+
+impl Harness<'_> {
+    /// Decide the loopback hover as the Mac app does, whatever machine runs the test.
+    fn on_a_mac(&mut self) {
+        let view = self.view.clone();
+        self.cx.update(|_, cx| {
+            view.update(cx, |view, _| {
+                view.links
+                    .set_platform(farhelm_input_mapping::Platform::Mac)
+            })
+        });
+    }
+
+    /// Answer the one command the view has sent, which must be its tunnel read, as a helm whose session runs on the
+    /// host `build-box`, remote when `available`.
+    fn answer_tunnel_read(&mut self, available: bool) {
+        let commands = self.helm.commands();
+        assert_eq!(
+            commands
+                .iter()
+                .map(|command| (command.method, command.path.as_str()))
+                .collect::<Vec<_>>(),
+            [(farhelm_helm_client::Method::Get, "/api/sessions/s1/tunnels")],
+            "the premise: the view read its session's tunnels once"
+        );
+        self.helm.reply(
+            commands[0].id,
+            200,
+            Some(serde_json::json!({
+                "available": available,
+                "host_name": "build-box",
+                "consent": false,
+                "tunnels": [],
+            })),
+        );
+        settle(self.cx);
+        test_support::redraw(self.cx);
+    }
+
+    /// The loopback hover's accessible name, when the open destination display draws one.
+    fn hint(&mut self) -> Option<String> {
+        test_support::frame(self.cx)
+            .into_iter()
+            .find(|node| node.element_id.as_deref() == Some(crate::terminal::tunnels::HINT_ID))
+            .and_then(|node| node.label.map(|label| label.to_string()))
+    }
+}
+
+/// Why: R-99F5K. A directly integrated agent prints the same dev-server addresses a terminal does, and approval 17 has
+/// them open on click subject to hover disclosure: a remote session's `localhost` is not this Mac's, so the hover must
+/// say whose port it is, and that a click still opens it here, before the click does exactly that.
+///
+/// Spec: on a Mac, hovering the reply's loopback address reads the session's tunnels once; once the helm says the
+/// host is remote, the destination display shows the host and port and that a click opens it on this Mac, with no
+/// ⌘-click text; a plain click opens the address unchanged and asks the helm nothing.
+#[gpui::test]
+fn a_remote_loopback_address_names_its_host_and_a_plain_click_opens_it_here(
+    cx: &mut TestAppContext,
+) {
+    let mut h = harness(cx);
+    h.on_a_mac();
+    h.attach(snapshot(
+        vec![DirectAgentOutput::AssistantTextDelta {
+            text: format!("serving {LOOPBACK_URL}"),
+        }],
+        None,
+        Vec::new(),
+    ));
+    assert_eq!(h.helm.commands(), [], "nothing is read before a hover");
+    let on = h.link_point(0, 0);
+    h.rest_on(on);
+    h.answer_tunnel_read(true);
+    assert!(
+        test_support::drawn(h.cx, "terminal-link-disclosure"),
+        "a display, for a printed address"
+    );
+    assert_eq!(h.hint().as_deref(), Some(LOOPBACK_HINT));
+    h.click_at(on);
+    assert_eq!(h.cx.opened_url().as_deref(), Some(LOOPBACK_URL));
+    assert_eq!(h.helm.commands(), [], "a plain click asks the helm nothing");
+}
+
+/// Why: R-99F5K. Cmd-click is the terminal's tunnel gesture (R-EAST9), and the transcript offers no tunnel, so a user
+/// who reaches for it out of habit must get what the hover promised rather than a tunnel warning or a rewritten
+/// address. (A test of its own: the test platform keeps the last opened address for the whole app, so a plain click
+/// earlier would mask this one.)
+///
+/// Spec: on a Mac, once the hover's tunnel read says the host is remote and the display is drawn, a Cmd-click opens
+/// the address as printed, asks no tunnel warning and sends the helm nothing.
+#[gpui::test]
+fn a_cmd_click_on_a_remote_loopback_address_opens_it_as_printed(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.on_a_mac();
+    h.attach(snapshot(
+        vec![DirectAgentOutput::AssistantTextDelta {
+            text: format!("serving {LOOPBACK_URL}"),
+        }],
+        None,
+        Vec::new(),
+    ));
+    let on = h.link_point(0, 0);
+    h.rest_on(on);
+    h.answer_tunnel_read(true);
+    assert!(
+        test_support::drawn(h.cx, "terminal-link-disclosure"),
+        "the premise: the display is drawn"
+    );
+    let cmd = Modifiers {
+        platform: true,
+        ..Modifiers::none()
+    };
+    h.cx.simulate_mouse_down(on, MouseButton::Left, cmd);
+    h.cx.simulate_mouse_up(on, MouseButton::Left, cmd);
+    settle(h.cx);
+    assert_eq!(h.cx.opened_url().as_deref(), Some(LOOPBACK_URL));
+    assert!(
+        h.cx.debug_bounds("prompt").is_none(),
+        "no tunnel warning is asked"
+    );
+    assert_eq!(h.helm.commands(), [], "and the helm is asked nothing");
+}
+
+/// Why: R-99F5K, after R-RN9SB: a local session's loopback address is this Mac's own, so a plain click is already right
+/// and a hover saying otherwise would be wrong.
+///
+/// Spec: on a Mac, when the helm answers the hover's tunnel read with `available: false`, the address gets no display
+/// and no hover words, and a plain click opens it.
+#[gpui::test]
+fn a_local_sessions_loopback_address_gets_no_hover(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.on_a_mac();
+    h.attach(snapshot(
+        vec![DirectAgentOutput::AssistantTextDelta {
+            text: format!("serving {LOOPBACK_URL}"),
+        }],
+        None,
+        Vec::new(),
+    ));
+    let on = h.link_point(0, 0);
+    h.rest_on(on);
+    h.answer_tunnel_read(false);
+    assert!(!test_support::drawn(h.cx, "terminal-link-disclosure"));
+    assert_eq!(h.hint(), None);
+    h.click_at(on);
+    assert_eq!(h.cx.opened_url().as_deref(), Some(LOOPBACK_URL));
+}
+
+/// Why: R-99F5K: the hover is what tells the user that a remote session's `localhost` opens on this Mac rather than on
+/// the host the agent runs on, so, as in a terminal, a click on such an address counts only once that display could be
+/// read; a click while it was cut off by the window's edge would open a page the user was never told about.
+///
+/// Spec: on a Mac, once the hover's tunnel read says the host is remote and the display is drawn, a plain click while
+/// the display sits past the window's edge opens nothing and draws the refusal's explanation over the transcript.
+#[gpui::test]
+fn a_remote_loopback_click_is_refused_while_its_display_is_not_visible(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    h.on_a_mac();
+    h.attach(snapshot(
+        vec![DirectAgentOutput::AssistantTextDelta {
+            text: format!("serving {LOOPBACK_URL}"),
+        }],
+        None,
+        Vec::new(),
+    ));
+    let on = h.link_point(0, 0);
+    h.rest_on(on);
+    h.answer_tunnel_read(true);
+    assert_eq!(
+        h.hint().as_deref(),
+        Some(LOOPBACK_HINT),
+        "the premise: the display is drawn"
+    );
+    let view = h.view.clone();
+    h.cx.update(|_, cx| view.read(cx).links.push_display_off_screen());
+    h.click_at(on);
+    assert_eq!(h.cx.opened_url(), None, "the click opens nothing");
+    assert!(
+        test_support::drawn(h.cx, super::links::REFUSAL_ID),
+        "and says why"
+    );
+}

@@ -292,6 +292,15 @@ where a later entry describes one of those decisions at more length, it repeats 
   key, provided the UI signals that it does, settling the open question between P0560.2 (the key is generated only when
   the user asks for it in Settings) and I0633.2 (an add probe ensures the key exists); the Add dialog does not signal
   it, a gap the maintainer chose not to close proactively; source: maintainer decision 2026-12-08
+- 2026-12-08 (R-07RYQ, R-TVR0D): reconciling R-07RYQ with the direct-agent surface, the maintainer's 2026-10-10
+  confirmation that host text outside a terminal is escaped was applied to a directly integrated agent's surface in
+  full: its controls and its transcript (the agent's prose and diffs) are escaped, and only raw PTY terminal output
+  stays exempt, since the surface is Farhelm's own drawing of the agent's protocol rather than a program's display;
+  source: maintainer decision 2026-12-08, on the planning questions page of the `directly-integrated-harnesses-acp` plan
+- 2026-12-09 (R-07RYQ, R-Z6HX9): added to R-Z6HX9's detail, the direct-agent rule on copy, that a copy of a directly
+  integrated agent's surface holds the escaped text it drew, citing R-07RYQ, rather than to R-07RYQ's detail, whose
+  summary carries no copy promise; source: maintainer decision 2026-12-08, approval 19 ("WYSIWYG copy", "full R-07RYQ
+  escaping"), with approval 13, on the planning questions page of the `directly-integrated-harnesses-acp` plan
 
 ## Destructive consent
 
@@ -371,6 +380,25 @@ retired: R-976QA
 - 2026-12-08 (R-R9CNH): decided that with no terminal on screen and an empty fleet focus rests on Welcome's Start a
   session, settling the open question between P0385.1 and I0095.3; source: resolved on the maintainer's behalf
   2026-12-08, at their request, as a question needing no product judgment
+- 2026-12-08 (R-Y35VV, R-RSZ8T, R-QZBPF, R-NJ651, R-REG31): reconciling the key-ownership rules, which assumed every
+  session's main surface is a raw PTY terminal, with the direct-agent surface: the surface stands where the agent
+  terminal would as the session's home for global and session shortcuts and R-REG31's Escape guard, while its prompt
+  editor is a text field for Emacs keys, the Linux Delete chord and the sequence prefix; its permission request answers
+  to the surface's own key listener only, never to keymap bindings (the GUI's R-AMSNJ); source: maintainer decision
+  2026-12-08, on the planning questions page of the `directly-integrated-harnesses-acp` plan
+- 2026-12-09 (R-Y35VV, R-DKAHM): narrowed the direct-agent wording of R-Y35VV to what approval 18 says: a waiting item
+  takes none of the prompt editor's keys, while Tab moves focus from the editor as in any text field, so the editor does
+  not keep Tab; and named the prompt editor's input-method composition in R-DKAHM's IME case, which the tab chords
+  already respected; source: maintainer decision 2026-12-08, approval 18 on the planning questions page of the
+  `directly-integrated-harnesses-acp` plan
+- 2026-12-10 (R-Y35VV): said in R-Y35VV's summary that the surface's own ask bar keys are R-N40W8's, so the rule carries
+  what approval 18 made the surface; source: maintainer decision 2026-12-08, approval 18 on the planning questions page
+  of the `directly-integrated-harnesses-acp` plan
+- 2026-12-10 (R-S0XCJ): decided that in a directly integrated agent's session focus goes home to the agent's surface in
+  place of the terminal, said in R-S0XCJ's detail and pointed to from its summary, so that a reader of the summary alone
+  does not send focus to a shell tab; the other focus rules that say "the terminal" follow R-S0XCJ (R-ZQNZD) and need no
+  wording of their own; source: answered on the maintainer's behalf 2026-12-10 by the plans landing monitor, on a block
+  of the `directly-integrated-harnesses-acp` plan
 
 ## Input that arrives before the screen catches up
 
@@ -594,6 +622,18 @@ retired: R-ZP6WB
   restart comes back from its agent host's checkpoint and journal rather than from sampled screens, and that its switch
   to an unrestricted mode mid-session latches the same observed-YOLO shield a status-line reading does; source:
   maintainer decision 2026-12-08, on the planning questions page of the `directly-integrated-harnesses-acp` plan
+- 2026-12-08 (R-0BN45, R-RSRBF, R-KXZG3): the maintainer approved scoping the PTY dimension, replay and scrollback-floor
+  rules to PTY terminals and shell tabs, a directly integrated agent's surface replaying its bounded transcript on
+  reconnect instead; source: maintainer decision 2026-12-08, on the planning questions page of the
+  `directly-integrated-harnesses-acp` plan
+- 2026-12-08 (R-X68AF, R-SEM24): the maintainer approved naming, beside a directly integrated agent's bare stored
+  command (`agy acp`), the model, effort and mode Farhelm applies through the agent's protocol, in the details bar and
+  the row's permission hover; source: maintainer decision 2026-12-08, on the planning questions page of the
+  `directly-integrated-harnesses-acp` plan
+- 2026-12-09 (R-X68AF, R-SEM24): carried the protocol-applied model, effort and mode of a directly integrated agent into
+  both rules' summaries, and worded R-X68AF's detail for every permission hover of such a launch, since the hover names
+  them whatever the mode, not only when guarded; source: maintainer decision 2026-12-08, approval 15 on the planning
+  questions page of the `directly-integrated-harnesses-acp` plan
 - 2026-12-10 (R-KAMR0): said in R-KAMR0's detail that for a directly integrated agent a prompt, a permission answer or a
   cancel counts as typing into its terminal and a change of mode or setting does not, and pointed to it from the
   summary, so that the product rule carries the clearing the maintainer approved on 2026-12-08 together with R-8XZ82;
@@ -673,11 +713,12 @@ retired: R-M5WZD
   to the external channels, and a Restart keeps the old transcript above a separator when the protocol resumes, or
   replaces it with the agent's own replay when it loads; source: maintainer decision 2026-12-08, on the planning
   questions page of the `directly-integrated-harnesses-acp` plan
-- 2026-12-10 (R-C34JG): decided that a directly integrated agent's refusal of Restart states no timing and names the
-  conversation the session kept instead, since its "not captured" offer can stand for a run whose agent can continue no
-  conversation, where the timing never comes true; the agent instructions keep the timing; source: answered on the
-  maintainer's behalf 2026-12-10 by the plans landing monitor, on a block of the `directly-integrated-harnesses-acp`
-  plan
+- 2026-12-10 (R-C34JG, R-1DHJ0): decided that a directly integrated agent's refusal of Restart states no timing and
+  names the conversation the session kept instead, and that the app's reason says Farhelm has no conversation it can
+  resume for the session, points to Restart with… in the Restart menu and still invites feedback, since its "not
+  captured" offer can stand for a run whose agent can continue no conversation, where the timing never comes true; the
+  agent instructions keep the timing; source: answered on the maintainer's behalf 2026-12-10 by the plans landing
+  monitor, on a block of the `directly-integrated-harnesses-acp` plan
 
 ## Launch templates
 
@@ -755,6 +796,25 @@ retired: R-M5WZD
   agent host rather than a terminal host, under the same stance that the host and its socket are an implementation
   detail, not an interface, which until then named terminal hosts only; source: maintainer decision 2026-12-08, on the
   planning questions page of the `directly-integrated-harnesses-acp` plan
+- 2026-12-08 (R-G77EW, R-E29QB, R-869QJ, R-K1MAG): the maintainer approved scoping the real-TUI, no-composer and
+  Shift+Enter rules to raw PTY terminals and shell tabs, with an experimental directly integrated agent's main tab
+  showing Farhelm's direct-agent surface and its local prompt editor (where Shift+Enter breaks the line) beside ordinary
+  shell tabs; source: maintainer decision 2026-12-08, on the planning questions page of the
+  `directly-integrated-harnesses-acp` plan
+- 2026-12-08 (R-VSRPH, R-MMYJW): the maintainer approved scoping Settings' web link choice to PTY terminals, with a
+  directly integrated agent's transcript opening its web links on click always, subject to hover disclosure and mismatch
+  warnings; source: maintainer decision 2026-12-08, on the planning questions page of the
+  `directly-integrated-harnesses-acp` plan
+- 2026-12-09 (R-869QJ): dropped "and Enter sends" from R-869QJ's detail, which went past the approved Shift+Enter
+  scoping; that Enter sends from a directly integrated agent's prompt editor is the GUI direct-agent module's own rule;
+  source: maintainer decision 2026-12-08, approval 3 on the planning questions page of the
+  `directly-integrated-harnesses-acp` plan
+- 2026-12-10 (R-Q52B9, R-7V91N, R-WQ1JJ): added R-Q52B9, that a directly integrated agent's transcript and prompt editor
+  follow the terminal text size and that its surface counts as an open terminal for the text size shortcut, and pointed
+  R-7V91N and R-WQ1JJ at it, so neither reads as complete without the exception; before it, both rules spoke only of
+  terminals and the desktop app's module rule read "terminal text" to include the transcript; source: answered on the
+  maintainer's behalf 2026-12-10 by the plans landing monitor, on a block of the `directly-integrated-harnesses-acp`
+  plan
 
 ## Attachments, file links and downloads
 
@@ -780,6 +840,12 @@ retired: R-M5WZD
   Farhelm (a selection, a copy shortcut or button, a terminal program's clipboard write) cancels a pending file contents
   copy, whose status says it was skipped, while copies in other apps stay out of scope; the desktop app cancels one only
   for a later contents copy, a known gap for a code change; source: maintainer decision 2026-12-08
+- 2026-12-08 (R-PGWZB, R-E2PP7, R-DMFXM, R-MV5XQ, R-Q3Z6C, R-ZQQ17, R-FSQB0): the maintainer approved attachments in a
+  directly integrated agent's session going through the same upload pipeline, with each uploaded host path shown as a
+  removable chip on the next prompt (sent as the prompt's attachments) instead of typed at a cursor, pasted text going
+  to the prompt editor, Paste via file upload and its Edit menu item working while the surface has focus, and a visible
+  refusal while it is not connected; source: maintainer decision 2026-12-08, on the planning questions page of the
+  `directly-integrated-harnesses-acp` plan
 
 ## Notifications and alerts
 
@@ -904,12 +970,23 @@ retired: R-EPPK8
   saying the refusal names the launcher's Agent tab, also beyond the approved text, was dropped; no rule carries it,
   though the refusal text still names the tab; source: PR 2 of the `directly-integrated-harnesses-acp` plan, settled in
   its review
+- 2026-12-09 (R-Z6HX9): the hover disclosure of a web address in a directly integrated agent's transcript is, for a
+  remote session's loopback address in the Mac app, the terminal's hover naming host and port and saying a click opens
+  it on the Mac, while a click opens the address as printed; the GUI direct-agent module's rule R-99F5K states it, and
+  R-Z6HX9 carries no loopback text, only approval 17's "subject to hover disclosure" with a pointer to R-99F5K (added
+  2026-12-10 so that a reader of R-Z6HX9 sees the exception); source: maintainer decision 2026-12-08, approval 17
+  (direct-agent web links open on click subject to hover disclosure), on the planning questions page of the
+  `directly-integrated-harnesses-acp` plan
 - 2026-12-09 (R-RCF9H, R-VRQS8): the maintainer approved refined wording for both rules. R-RCF9H now says agent vendor
   OAuth credentials, so that read alone it cannot be taken to forbid GitHub OAuth tokens (`gh auth token`), and cites
   the two tests that pin it beside review. R-VRQS8 now says that a failed helm credential lookup defers clearing the old
   Claude subscription token until the next successful connection (R-JGYNP), speaks of a Codex auth.json already on the
   host, and cites the lookup-failure test. The environments-credentials intro's restatement of R-RCF9H was reconciled
   per R-4DGJ9; source: maintainer decision 2026-12-09, planning of oauth-credential-spec-wording
+- 2026-12-10 (R-P2FZ3, R-N40W8, R-ATSYP, R-F20D9): the drawer defaults, the answered request's record line and the
+  queued prompt's display, which review had added to those rules beyond the approved part, moved into the desktop app's
+  direct-agent module rule R-F20D9, leaving the three as approved; source: PR 4 of the
+  `directly-integrated-harnesses-acp` plan, settled in its review
 - 2026-12-10 (R-QXX9C, R-T95MM, R-42X20): the new R-QXX9C states as a product rule that taking over this machine's local
   host removes the credential files another Farhelm delivered there (best effort), which until then only the credentials
   module's R-VFXDK said; R-T95MM's Take over text points to it. Rejected: dropping the removal, which would let another

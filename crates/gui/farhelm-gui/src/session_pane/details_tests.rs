@@ -691,6 +691,42 @@ fn the_copy_fields_show_name_help_and_copy_their_values(cx: &mut TestAppContext)
     );
 }
 
+/// R-X68AF: a directly integrated agent's stored command is the bare protocol command (`agy acp`), which leaves out the
+/// model, effort and mode Farhelm applies through the agent's protocol; the command field's help must name them, or the
+/// one place that shows the launch in full would under-describe it. A terminal agent's help names nothing more, as
+/// [`the_copy_fields_show_name_help_and_copy_their_values`] pins.
+///
+/// Specified, for an `antigravity-acp` session launched Guarded with model `gemini-3-pro` and effort `high`, stored as
+/// `agy acp`: the command paints `agy acp`, and its help is `agy acp — click to copy. Set through the agent's protocol,
+/// not this command: model gemini-3-pro, effort High, permissions Guarded`.
+#[gpui::test]
+fn the_command_fields_help_names_what_a_direct_agents_protocol_applies(cx: &mut TestAppContext) {
+    let launch = json!({
+        "kind": "agent",
+        "selection": {
+            "harness": "antigravity-acp",
+            "permissions": "guarded",
+            "model": "gemini-3-pro",
+            "effort": "high",
+        },
+        "start": ["agy", "acp", "{farhelm_args}"],
+        "resume": null,
+    });
+    let row = active("a", 120)
+        .agent_kind("antigravity-acp")
+        .launch(launch)
+        .invocation("agy acp");
+    let (_fake, cx) = open_main(cx, snapshot(&[row], Vec::new()));
+    assert_eq!(painted_within(&frame(cx), COMMAND_ID), ["agy acp"]);
+    assert_eq!(
+        hover(cx, COMMAND_ID).as_deref(),
+        Some(
+            "agy acp — click to copy. Set through the agent's protocol, not this command: model gemini-3-pro, \
+             effort High, permissions Guarded"
+        )
+    );
+}
+
 /// The old bar's hidden-characters case: the field shows a command's hidden characters escaped and copies them raw,
 /// and since a command pasted into a shell runs the clipboard's version, a warning opens upward from the bar, inside
 /// the window, for as long as the click's confirmation shows. Specified: before the click the command paints

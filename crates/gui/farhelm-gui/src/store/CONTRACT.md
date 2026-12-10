@@ -1,6 +1,6 @@
 +++
 summary = "Client state and the helm connection: the UI session (one reset path on any channel break, what survives it, the displaced window's Take back state), the store (one copy of what the helm pushed; caching only through the cache wrapper), and operation stores and drafts for work that finishes later."
-depends = ["crates/farhelm-helm-client","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/layers"]
+depends = ["crates/farhelm-helm-client","crates/farhelm-proto/src/gui_api","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/direct_agent","crates/gui/farhelm-gui/src/layers"]
 wire_depends = ["crates/farhelm-helm/src/ui_channel"]
 implements = ["helm-connection","desktop-chrome-and-ui","settings-and-preferences","sessions-lifecycle","destructive-consent","keyboard-focus","terminal-core","launcher-flow","session-list"]
 
@@ -251,8 +251,10 @@ test:crates/gui/farhelm-gui/src/store_tests.rs::a_snapshot_fills_the_store_and_a
 
 ### R-H800G: No private copies of shared state
 
-The exceptions: a session terminal's grid (R-WZMRH), and the values a view shows ahead of the store until its write's
-reply: the sidebar width (R-Z9VG6) and the terminal text size (R-KG94Z).
+The exceptions: a session terminal's grid (R-WZMRH), a directly integrated agent's transcript, which its surface builds
+from its own stream as a terminal builds its grid (R-CZFGC), and the values a view shows ahead of the store until its
+write's reply: the sidebar width (R-Z9VG6) and the terminal text size (R-KG94Z). A direct agent's prompt draft is the
+user's, never pushed, so keeping it (`drafts::PromptDrafts`) copies nothing of the store's.
 
 enforced_by: review
 

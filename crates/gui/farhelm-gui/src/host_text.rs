@@ -50,16 +50,24 @@
 //! compact line shows only its ends. An abbreviated identity is drawn short and named in full, since R-3PVQA's From
 //! line wants the shortened ID's accessible name to carry the complete one; hover help that shows the full ID is still
 //! the view's to add, through [`HostText::identity`].
+//!
+//! A sentence can carry links: stretches of a host part that a surface makes clickable (a directly integrated agent's
+//! web addresses and file paths). Only an unescaped stretch qualifies ([`HostText::plain_stretches`]), so a link never
+//! hides an escape and what a click acts on is exactly the text drawn. The sentence draws a link plain until its
+//! owner asks for the hovered one's underline, and reports which link lies under a point through a [`TextProbe`]; what
+//! a link does is the owner's business.
 
+use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, Div, ElementId, HighlightStyle, InteractiveElement as _, IntoElement, ParentElement,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled, StyledText,
-    UnderlineStyle, Window, div, px,
+    Pixels, Point, RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled,
+    StyledText, TextLayout, UnderlineStyle, Window, canvas, div, px,
 };
 
 use crate::assets;
@@ -158,6 +166,57 @@ impl HostText {
     /// The escaped spelling that names the value, for accessible names and `Debug` only.
     fn accessible(&self) -> SharedString {
         self.accessible.clone()
+    }
+
+    /// The stretches of this value that `find` picks out of its drawn spelling and that the escaping left exactly as the
+    /// host wrote them, each with its text: the web addresses and file paths a directly integrated agent's transcript
+    /// makes clickable ([`HostSentence::link`]).
+    ///
+    /// `find` reads the presentation, so a stretch is exactly what the user sees, and only an unescaped stretch counts:
+    /// its text is then the host's own bytes, so what a click acts on is what is drawn (R-2VP7A: "what is shown is what
+    /// opens"). A stretch that touches an escape on either side is dropped too. A link drawn up against a `<U+202E>`
+    /// would end mid-word where the agent's text visibly runs on into a hidden character, and an underline that stops
+    /// there invites reading the escape as part of the link; such text stays escaped and plain. Autolink brackets
+    /// (`<https://…>`) are the host's own `<` and `>`, not escapes, and do not count as touching one.
+    ///
+    /// A value drawn in any spelling but the shared escaping has none: an identity's spelling escapes more (its spaces,
+    /// say), so where it differs, its presentation is not the host's text even where it looks it. The returned text is
+    /// for acting on (a URL to open, a path to check), never for drawing; drawing stays with this module's elements.
+    pub(crate) fn plain_stretches(
+        &self,
+        find: impl FnOnce(&str) -> Vec<Range<usize>>,
+    ) -> Vec<(Range<usize>, String)> {
+        let presentation = self.presentation.as_ref();
+        let mut spelled = String::with_capacity(presentation.len());
+        let mut escaped = Vec::with_capacity(presentation.len());
+        for unit in farhelm_proto::text::escaped_units(&self.raw) {
+            let is_escape = matches!(unit, std::borrow::Cow::Owned(_));
+            escaped.extend(std::iter::repeat_n(is_escape, unit.len()));
+            spelled.push_str(&unit);
+        }
+        if spelled != presentation {
+            return Vec::new();
+        }
+        let touches_escape = |range: &Range<usize>| {
+            escaped[range.clone()].iter().any(|&byte| byte)
+                || range
+                    .start
+                    .checked_sub(1)
+                    .is_some_and(|before| escaped[before])
+                || escaped.get(range.end).is_some_and(|&after| after)
+        };
+        find(presentation)
+            .into_iter()
+            .filter(|range| {
+                range.start < range.end
+                    && presentation.get(range.clone()).is_some()
+                    && !touches_escape(range)
+            })
+            .map(|range| {
+                let text = presentation[range.clone()].to_owned();
+                (range, text)
+            })
+            .collect()
     }
 }
 
@@ -312,6 +371,35 @@ enum Part {
     Host(HostText),
     /// A host's value in the monospace face: a [`Part::Host`] in every respect but the face it is drawn in.
     Mono(HostText),
+    /// A host's value with an emphasis: a [`Part::Host`] in every respect but its weight or color.
+    Emphasized(HostText, Emphasis),
+}
+
+/// How an emphasized host part ([`HostSentence::emphasized`]) differs from the sentence's own text: only its drawn
+/// weight or color, never its escaping, isolation or name. For formatting the host itself asked for (a directly
+/// integrated agent's markdown: `**bold**`, `` `code` ``), applied to its already escaped presentation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Emphasis {
+    /// Bold.
+    Strong,
+    /// Drawn in this color.
+    Tinted(crate::theme::Token),
+}
+
+impl Emphasis {
+    /// The highlight this emphasis lays over the sentence's own style.
+    fn highlight(self) -> HighlightStyle {
+        match self {
+            Emphasis::Strong => HighlightStyle {
+                font_weight: Some(gpui::FontWeight::BOLD),
+                ..Default::default()
+            },
+            Emphasis::Tinted(token) => HighlightStyle {
+                color: Some(crate::theme::color(token)),
+                ..Default::default()
+            },
+        }
+    }
 }
 
 /// A line that mixes the app's own words with host-supplied text ("Delete «api-refactor» on «build-box»?"), drawn as
@@ -338,6 +426,19 @@ pub struct HostSentence {
     underlined_query: Option<(String, bool)>,
     live_value: bool,
     named_by_parent: bool,
+    /// The sentence's links, boxed: most sentences have none, and a sentence is often carried in a `Result`'s error.
+    links: Option<Box<SentenceLinks>>,
+}
+
+/// A [`HostSentence`]'s links ([`HostSentence::link`]) and how they are drawn and probed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct SentenceLinks {
+    /// In the order added: each the index of its host part and a byte range of that part's presentation.
+    ranges: Vec<(usize, Range<usize>)>,
+    /// Which of `ranges` is drawn underlined, the owner's hovered one.
+    underlined: Option<usize>,
+    /// Where the drawn sentence reports which link lies under a point, for the owner's pointer handling.
+    probe: Option<TextProbe>,
 }
 
 impl HostSentence {
@@ -349,6 +450,7 @@ impl HostSentence {
             underlined_query: None,
             live_value: false,
             named_by_parent: false,
+            links: None,
         }
     }
 
@@ -403,6 +505,71 @@ impl HostSentence {
         self
     }
 
+    /// The sentence as it reads on screen, for a copy of what the user selected: the app's words as they are and each
+    /// host value in its escaped presentation, without the isolates that only steer drawing. So a copy holds exactly
+    /// what was drawn, and a hidden character a host wrote reaches the clipboard as its visible escape, never as itself
+    /// (the escaping is R-07RYQ's; that a copy holds what was drawn is R-Z6HX9's).
+    pub(crate) fn shown_text(&self) -> String {
+        let mut text = String::new();
+        for part in &self.parts {
+            match part {
+                Part::App(words) => text.push_str(words),
+                Part::Host(value) | Part::Mono(value) | Part::Emphasized(value, _) => {
+                    text.push_str(&value.presentation())
+                }
+            }
+        }
+        text
+    }
+
+    /// Append a host's value drawn with `emphasis` (bold, or a color), in the sentence's own face. Only the drawn
+    /// weight or color differs from [`host`](Self::host): the part is escaped, isolated and named exactly as any host
+    /// part, so formatting a host asked for can never carry a hidden character past the escaping.
+    pub(crate) fn emphasized(mut self, text: &HostText, emphasis: Emphasis) -> Self {
+        self.parts.push(Part::Emphasized(text.clone(), emphasis));
+        self
+    }
+
+    /// Make the byte range `range` of the last host part's presentation a link, numbered by the order links are added.
+    /// The range comes from [`HostText::plain_stretches`] on that same value, which is what keeps a link off an
+    /// escape; nothing else about the part changes (its escaping, isolate, face and name stay a host part's). A
+    /// sentence whose last part is the app's own words, or a range that is not on that presentation's character
+    /// boundaries, gets no link: a link is only ever host text, drawn as the host wrote it.
+    pub(crate) fn link(mut self, range: Range<usize>) -> Self {
+        let Some(index) = self.parts.len().checked_sub(1) else {
+            return self;
+        };
+        let fits = match &self.parts[index] {
+            Part::App(_) => false,
+            Part::Host(value) | Part::Mono(value) | Part::Emphasized(value, _) => {
+                range.start < range.end && value.presentation.get(range.clone()).is_some()
+            }
+        };
+        if fits {
+            self.links
+                .get_or_insert_default()
+                .ranges
+                .push((index, range));
+        }
+        self
+    }
+
+    /// Draw link `index` (in [`link`](Self::link) order) underlined, as a surface does for the link under the pointer
+    /// once it would act on a click. `None`, or an index past the last link, underlines nothing.
+    pub(crate) fn underline_link(mut self, index: Option<usize>) -> Self {
+        if index.is_some() || self.links.is_some() {
+            self.links.get_or_insert_default().underlined = index;
+        }
+        self
+    }
+
+    /// Report the drawn text's layout through `probe`, so its owner can ask which link lies under the pointer
+    /// ([`TextProbe::link_at`]) from the next event on.
+    pub(crate) fn probe(mut self, probe: TextProbe) -> Self {
+        self.links.get_or_insert_default().probe = Some(probe);
+        self
+    }
+
     /// Mark matches in drawn text. Launcher values use the search's ASCII fold by default, with Unicode
     /// lowercase for template names. Escaping and accessible names stay with the sentence.
     pub(crate) fn underline_matches(self, query: &str) -> Self {
@@ -436,15 +603,24 @@ impl HostSentence {
         for part in &self.parts {
             match part {
                 Part::App(words) => name.push_str(words),
-                Part::Host(text) | Part::Mono(text) => name.push_str(&text.accessible()),
+                Part::Host(text) | Part::Mono(text) | Part::Emphasized(text, _) => {
+                    name.push_str(&text.accessible())
+                }
             }
         }
         name.into()
     }
 
-    /// The string the sentence draws, and the byte ranges in it set in the monospace face: the app's words as they
-    /// are, and every host value as its escaped presentation inside [`LRI`] … [`PDI`]. Drawing only, never a name or a
-    /// value.
+    /// [`drawn_with_links`](Self::drawn_with_links) without the links, for the tests of how a sentence is drawn.
+    #[cfg(test)]
+    fn drawn(&self) -> (SharedString, Vec<Range<usize>>, EmphasizedRanges) {
+        let (text, mono, emphasized, _) = self.drawn_with_links();
+        (text, mono, emphasized)
+    }
+
+    /// The string the sentence draws, the byte ranges in it set in the monospace face, the ranges drawn with an
+    /// [`Emphasis`], and each link's range, in link order: the app's words as they are, and every host value as its
+    /// escaped presentation inside [`LRI`] … [`PDI`]. Drawing only, never a name or a value.
     ///
     /// The isolate opens before any spaces the app's words end with, so those spaces sit inside it, still spaces in
     /// the same place. GPUI keeps a line break only where a glyph starts, and on macOS an isolate opened right after
@@ -453,32 +629,124 @@ impl HostSentence {
     ///
     /// Every host part, whatever its face, goes through this one arm, so the isolate cannot be kept on one kind of
     /// host part and dropped from the other. A monospace range covers the value and its closing isolate, not the spaces
-    /// before it, which keep the sentence's face.
-    fn drawn(&self) -> (SharedString, Vec<Range<usize>>) {
+    /// before it, which keep the sentence's face. A link's range moves with its part's start and nothing else, since the
+    /// presentation is drawn unchanged.
+    fn drawn_with_links(
+        &self,
+    ) -> (
+        SharedString,
+        Vec<Range<usize>>,
+        EmphasizedRanges,
+        Vec<Range<usize>>,
+    ) {
         let mut text = String::new();
         let mut mono = Vec::new();
-        for part in &self.parts {
+        let mut emphasized = Vec::new();
+        let mut starts = vec![0; self.parts.len()];
+        for (index, part) in self.parts.iter().enumerate() {
             let value = match part {
                 Part::App(words) => {
                     text.push_str(words);
                     continue;
                 }
-                Part::Host(value) | Part::Mono(value) => value,
+                Part::Host(value) | Part::Mono(value) | Part::Emphasized(value, _) => value,
             };
             text.insert(text.trim_end_matches(' ').len(), LRI);
             let start = text.len();
+            starts[index] = start;
             text.push_str(&value.presentation());
             text.push(PDI);
-            if matches!(part, Part::Mono(_)) {
-                mono.push(start..text.len());
+            match part {
+                Part::Mono(_) => mono.push(start..text.len()),
+                Part::Emphasized(_, emphasis) => emphasized.push((start..text.len(), *emphasis)),
+                Part::App(_) | Part::Host(_) => {}
             }
         }
-        (text.into(), mono)
+        let links = self
+            .links
+            .iter()
+            .flat_map(|links| &links.ranges)
+            .map(|(part, range)| starts[*part] + range.start..starts[*part] + range.end)
+            .collect();
+        (text.into(), mono, emphasized, links)
     }
 }
 
+/// Where a drawn [`HostSentence`] reports its text's layout, so its owner can tell which of the sentence's links lies
+/// under a point: the owner makes one, hands it to the sentence with [`HostSentence::probe`] as it renders, and asks
+/// it from its pointer handlers.
+///
+/// The probe holds the layout of the latest render, and answers only once that layout has been painted: GPUI's text
+/// layout panics when asked for a position before it was measured and placed, and a render the frame did not go on to
+/// paint (an element dropped before layout) must answer "no link" rather than bring the app down. Clones share one
+/// slot; equality is that sharing, which is all a sentence's equality can say of a probe.
+#[derive(Clone, Default)]
+pub(crate) struct TextProbe(Rc<RefCell<Option<Probed>>>);
+
+/// One render's layout and its links' byte ranges in the drawn string ([`HostSentence::drawn_with_links`]), with
+/// whether that render was painted.
+struct Probed {
+    layout: TextLayout,
+    links: Vec<Range<usize>>,
+    painted: Rc<Cell<bool>>,
+}
+
+impl TextProbe {
+    /// The link (in [`HostSentence::link`] order) whose drawn glyphs lie under `position`, in window coordinates;
+    /// `None` between links, past the end of a line, or before the sentence has been painted. A glyph counts by its
+    /// whole advance, so the pointer may rest anywhere on a link's characters.
+    pub(crate) fn link_at(&self, position: Point<Pixels>) -> Option<usize> {
+        let probed = self.0.borrow();
+        let probed = probed.as_ref().filter(|probed| probed.painted.get())?;
+        let index = probed.layout.index_for_position(position).ok()?;
+        probed
+            .links
+            .iter()
+            .position(|range| range.start <= index && index < range.end)
+    }
+
+    /// A point on link `index`'s first glyph, a little inside it and halfway down its line, for tests to point at.
+    #[cfg(test)]
+    pub(crate) fn link_point(&self, index: usize) -> Option<Point<Pixels>> {
+        let probed = self.0.borrow();
+        let probed = probed.as_ref().filter(|probed| probed.painted.get())?;
+        let range = probed.links.get(index)?;
+        let start = probed.layout.position_for_index(range.start)?;
+        Some(start + gpui::point(px(2.), probed.layout.line_height() / 2.))
+    }
+
+    /// Take this render's layout and link ranges, unpainted until `painted` is set.
+    fn fill(&self, layout: TextLayout, links: Vec<Range<usize>>, painted: Rc<Cell<bool>>) {
+        *self.0.borrow_mut() = Some(Probed {
+            layout,
+            links,
+            painted,
+        });
+    }
+}
+
+/// A probe is a shared slot, not a value: two sentences are equal on their probes only when they report to the same
+/// slot. Its contents change at every paint, so comparing them would make a sentence unequal to itself across frames.
+impl PartialEq for TextProbe {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for TextProbe {}
+
+impl fmt::Debug for TextProbe {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("TextProbe")
+    }
+}
+
+/// The byte ranges of a sentence's drawn string that carry an [`Emphasis`], each with its emphasis
+/// ([`HostSentence::drawn_with_links`]). Ranges cover a host value and its closing isolate, like the monospace ranges.
+type EmphasizedRanges = Vec<(Range<usize>, Emphasis)>;
+
 /// LEFT-TO-RIGHT ISOLATE, which opens a host part, with the spaces before it, in a sentence's drawn string
-/// ([`HostSentence::drawn`]). It and [`PDI`] are default-ignorable, so the shaper draws them as nothing.
+/// ([`HostSentence::drawn_with_links`]). It and [`PDI`] are default-ignorable, so the shaper draws them as nothing.
 const LRI: char = '\u{2066}';
 /// POP DIRECTIONAL ISOLATE, which closes the isolate [`LRI`] opened. A host value cannot hold one of its own, since
 /// the shared table escapes it.
@@ -587,21 +855,95 @@ fn sentence_runs(
         .collect()
 }
 
+/// Lay each overlay's highlight over `runs`, splitting runs at the overlays' edges. The runs cover the monospace ranges
+/// and the underlined matches ([`sentence_runs`]); the overlays are the emphasized parts ([`Emphasis::highlight`]) and
+/// an underlined link, which lies inside one part and so may lie inside an emphasized one too. An overlay only adds a
+/// weight, a color or an underline to whatever it overlaps, and every overlay over a piece applies, in order.
+fn with_overlays(
+    runs: Vec<(Range<usize>, HighlightStyle)>,
+    overlays: &[(Range<usize>, HighlightStyle)],
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    if overlays.is_empty() {
+        return runs;
+    }
+    let mut edges: Vec<usize> = runs
+        .iter()
+        .map(|(range, _)| range)
+        .chain(overlays.iter().map(|(range, _)| range))
+        .flat_map(|range| [range.start, range.end])
+        .collect();
+    edges.sort_unstable();
+    edges.dedup();
+    let within = |piece: &Range<usize>, range: &Range<usize>| {
+        range.start <= piece.start && piece.end <= range.end
+    };
+    edges
+        .windows(2)
+        .filter_map(|edge| {
+            let piece = edge[0]..edge[1];
+            let base = runs
+                .iter()
+                .find(|(range, _)| within(&piece, range))
+                .map(|(_, style)| *style);
+            let style = overlays
+                .iter()
+                .filter(|(range, _)| within(&piece, range))
+                .fold(base, |style, (_, overlay)| {
+                    Some(style.map_or(*overlay, |style| style.highlight(*overlay)))
+                })?;
+            Some((piece, style))
+        })
+        .collect()
+}
+
 impl RenderOnce for HostSentence {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let name = (!self.named_by_parent).then(|| self.accessible_name());
-        let (text, mono) = self.drawn();
+        let (text, mono, emphasized, links) = self.drawn_with_links();
         // GPUI applies a font family override only to runs that lie wholly inside its range, and a text with no
         // highlights is one run, so every monospace range is also handed in as a highlight that changes nothing, which
         // splits the runs at its edges. Both resolve against the inherited style at layout, so size and color still
         // come from the surrounding text.
         let runs = sentence_runs(&text, &mono, self.underlined_query.as_ref());
+        let mut overlays: Vec<(Range<usize>, HighlightStyle)> = emphasized
+            .iter()
+            .map(|(range, emphasis)| (range.clone(), emphasis.highlight()))
+            .collect();
+        overlays.extend(
+            self.links
+                .as_ref()
+                .and_then(|sentence_links| sentence_links.underlined)
+                .and_then(|index| links.get(index))
+                .map(|range| {
+                    let underline = UnderlineStyle {
+                        thickness: px(1.),
+                        ..Default::default()
+                    };
+                    (
+                        range.clone(),
+                        HighlightStyle {
+                            underline: Some(underline),
+                            ..Default::default()
+                        },
+                    )
+                }),
+        );
+        let runs = with_overlays(runs, &overlays);
         let text = StyledText::new(text)
             .with_highlights(runs)
             .with_font_family_overrides(
                 mono.into_iter()
                     .map(|range| (range, SharedString::from(assets::TERMINAL_FONT))),
             );
+        // The probe's painted flag is set by a canvas drawn after the text, so by then the text has been measured and
+        // placed and its layout can be asked about positions ([`TextProbe`] says why that matters).
+        let painted = self.links.and_then(|links| links.probe).map(|probe| {
+            let painted = Rc::new(Cell::new(false));
+            probe.fill(text.layout().clone(), links, painted.clone());
+            canvas(|_, _, _| (), move |_, (), _, _| painted.set(true))
+                .absolute()
+                .size_0()
+        });
         // GPUI puts an element in the accessibility tree (and the bridge's record) only when it declares a role; a
         // div's label alone is dropped. `Label` is the role GPUI gives its own id-bearing text.
         div()
@@ -618,6 +960,7 @@ impl RenderOnce for HostSentence {
             // that tells two look-alike titles apart.
             .min_w_0()
             .child(text)
+            .children(painted)
     }
 }
 
@@ -700,12 +1043,69 @@ impl RenderOnce for Line {
 pub(crate) mod tests {
     use super::*;
 
+    /// Why: a link is text a click acts on, so it must be text the user can read as drawn. A stretch that holds or
+    /// touches an escape would act on a hidden character's neighbours as if they ran on, and an identity's spelling is
+    /// not the host's bytes at all (R-07RYQ).
+    ///
+    /// Spec: from a host value, every stretch `find` returns that is clear of escapes comes back with its text; one
+    /// containing an escape, one ending right before one and one starting right after one do not; a literal `<U+` the
+    /// host typed counts as an escape at its `<`; plain `<` and `>` (an autolink's brackets) do not; and an identity
+    /// whose spelling differs from the shared escaping (one with a space) offers nothing.
+    #[test]
+    fn plain_stretches_are_unescaped_host_text_clear_of_every_escape() {
+        let find_words = |text: &str| {
+            let mut words = Vec::new();
+            let mut start = None;
+            for (index, ch) in text.char_indices().chain([(text.len(), ' ')]) {
+                match (
+                    ch.is_alphanumeric() || ch == '.' || ch == ':' || ch == '/',
+                    start,
+                ) {
+                    (true, None) => start = Some(index),
+                    (false, Some(from)) => {
+                        words.push(from..index);
+                        start = None;
+                    }
+                    _ => {}
+                }
+            }
+            words
+        };
+        let texts = |value: &HostText| {
+            value
+                .plain_stretches(find_words)
+                .into_iter()
+                .map(|(range, text)| {
+                    assert_eq!(&value.presentation()[range], text);
+                    text
+                })
+                .collect::<Vec<_>>()
+        };
+        let value = HostText::from_host("a.md b\u{202e}c d\u{202e} \u{202e}e f.rs");
+        assert_eq!(
+            value.presentation(),
+            "a.md b<U+202E>c d<U+202E> <U+202E>e f.rs"
+        );
+        assert_eq!(texts(&value), ["a.md", "f.rs"]);
+        assert_eq!(
+            texts(&HostText::from_host("x <U+ y")),
+            ["x", "y"],
+            "a typed `<U+` has its `<` escaped, so the `U` after it touches an escape"
+        );
+        assert_eq!(
+            texts(&HostText::from_host("<https://example.com/>")),
+            ["https://example.com/"],
+            "an autolink's brackets are the host's own"
+        );
+        assert!(texts(&HostText::identity("a.md b.md")).is_empty());
+    }
+
     /// Path matching treats a capital sigma literally. Template matching accepts whole-name lowercase,
     /// which folds that same sigma differently at the end of a word.
     #[test]
     fn underlining_follows_the_search_values_case_policy() {
         let matches = |sentence: HostSentence| {
-            let (text, mono) = sentence.drawn();
+            let (text, mono, _) = sentence.drawn();
             sentence_runs(&text, &mono, sentence.underlined_query.as_ref())
                 .into_iter()
                 .filter(|(_, style)| style.underline.is_some())
@@ -1291,10 +1691,10 @@ pub(crate) mod tests {
     /// The break-before-a-value check: [`mid_sentence_host`] wrapped just wider than the words before its value
     /// breaks right before the value, so the first line is exactly those words. GPUI keeps a break opportunity only
     /// where a glyph starts, and on macOS an isolate opened right after the space lost this break and wrapped "on"
-    /// onto the value's line ([`HostSentence::drawn`] says how the break is kept).
+    /// onto the value's line ([`HostSentence::drawn_with_links`] says how the break is kept).
     fn check_break_before_value(cx: &mut gpui::HeadlessAppContext, window: gpui::AnyWindowHandle) {
         const BEFORE: &str = "Farhelm stops its actions on ";
-        let (text, _) = mid_sentence_host("flow").drawn();
+        let (text, _, _) = mid_sentence_host("flow").drawn();
         let width = shape(cx, window, BEFORE).width + gpui::px(2.);
         let breaks = wrap_breaks(cx, window, &text, width);
         // The isolate opens before the space, so the first line may end with it; it draws as nothing.
@@ -1316,7 +1716,7 @@ pub(crate) mod tests {
         window: gpui::AnyWindowHandle,
         text_system: &dyn gpui::PlatformTextSystem,
     ) {
-        let (text, _) = mid_sentence_host("flow").drawn();
+        let (text, _, _) = mid_sentence_host("flow").drawn();
         let drawn = shape(cx, window, &text);
         let words = shape(cx, window, &painted_words(&text));
         assert!(
@@ -1421,7 +1821,7 @@ pub(crate) mod tests {
                 drawn_left_of(cx, window, &plain, second, first),
                 "premise: the shaper reorders {plain:?}"
             );
-            let (drawn, _) = sentence.drawn();
+            let (drawn, _, _) = sentence.drawn();
             assert!(
                 drawn_left_of(cx, window, &drawn, first, second),
                 "{first:?} is drawn left of {second:?} in {drawn:?}"

@@ -601,6 +601,19 @@ fn preferences(collections: &farhelm_helm_client::Collections) -> Option<&Prefer
 const NO_AGENT_SETTINGS: &str = "There are no settings to configure for this agent.";
 const NO_AGENT_SETTINGS_ID: &str = "settings-agent-empty";
 
+/// What an experimental integration's own Agents page says (R-X7A0R: "their own Settings → Agents page"): that it is
+/// experimental, what that means for the session, and why it needs none of the hook or workspace-trust setup the
+/// terminal agents' pages offer. Farhelm drives it through its protocol, so there is no terminal program to trust a
+/// folder in or to install a hook for.
+const EXPERIMENTAL_AGENT: &str = "Experimental. Farhelm runs this agent through its protocol and draws its sessions \
+     itself, as a terminal-styled transcript with a prompt editor, instead of showing the agent's own terminal. It \
+     needs no hook or workspace-trust setup: Farhelm reads the agent's status and approval requests from the protocol \
+     directly. The integration may still change.";
+/// The element id of the [`EXPERIMENTAL_AGENT`] note, which settings search jumps to.
+const EXPERIMENTAL_AGENT_ID: &str = "settings-agent-experimental";
+/// The name settings search lists the [`EXPERIMENTAL_AGENT`] note under; the note itself draws no heading.
+const EXPERIMENTAL_AGENT_LABEL: &str = "Experimental integration";
+
 /// A section of the dialog.
 ///
 /// Ordinary pages have an explicit order. Agent pages are derived from the launch harnesses so an agent appears even
@@ -1714,7 +1727,18 @@ impl SettingsDialog {
                         .into_any_element(),
                     );
                 }
-                if panels.is_empty() {
+                // An experimental integration's page says so first, and why it asks for no setup (R-X7A0R, R-AP3N5):
+                // the marking comes from `LaunchHarness::is_experimental`, never from naming the harness. Whether the
+                // page has settings of its own is decided before that note goes in, since the note is not one.
+                let empty = panels.is_empty();
+                if harness.is_experimental() {
+                    panels.insert(
+                        0,
+                        card::help(EXPERIMENTAL_AGENT_ID, EXPERIMENTAL_AGENT, cx)
+                            .into_any_element(),
+                    );
+                }
+                if empty {
                     panels.push(
                         card::help(NO_AGENT_SETTINGS_ID, NO_AGENT_SETTINGS, cx).into_any_element(),
                     );

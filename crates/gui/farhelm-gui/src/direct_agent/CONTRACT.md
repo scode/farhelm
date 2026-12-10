@@ -1,0 +1,160 @@
++++
+summary = "A directly integrated agent's surface: the transcript view a session's terminal set shows in place of its main terminal, its own direct-agent stream, the prompt editor and local queue, the ask bar, and the escaping of everything the agent wrote."
+depends = ["crates/farhelm-helm-client","crates/farhelm-proto","crates/farhelm-proto/src/direct_agent","crates/farhelm-proto/src/gui_api","crates/farhelm-proto/src/launch","crates/gui/farhelm-grid-model","crates/gui/farhelm-gui/src/components","crates/gui/farhelm-gui/src/focus","crates/gui/farhelm-gui/src/layers","crates/gui/farhelm-gui/src/store","crates/gui/farhelm-gui/src/terminal","crates/gui/farhelm-input-mapping"]
+wire_depends = ["crates/farhelm-helm/src/sessions"]
+implements = ["direct-agents","security","session-view","attachments","keyboard-focus","desktop-chrome-and-ui","file-links","terminal-links","open-url-and-tunnels","helm-connection","notifications-alerts","terminal-core","templates-quick-launch"]
+
+[[owns]]
+path = "crates/gui/farhelm-gui/src/direct_agent.rs"
+tag = "permanent"
+reason = "module file beside its directory"
++++
+
+# Direct-agent surface: contract
+
+What the terminal set and the session pane may rely on from a directly integrated agent's surface, and what it promises
+about the stream behind it. The product promises (what the surface shows, the ask bar, the queue) are the direct-agents
+part's; how the surface keeps them is in `INTERNALS.md`.
+
+## Summary
+
+- R-CZFGC: The surface opens its own direct-agent stream at creation through the opener the set hands it, and the set
+  treats it as it treats an attached terminal: home focus, held notices, the inert veil, Reconnect now, pane measurement
+  and the session's tunnels.
+- R-A70GF: No prompt is ever resent: one cut off by a reattach is settled against the next snapshot and, when the
+  snapshot neither shows it sent nor holds it in the supervisor's queue, handed back to the user in the editor (accepted
+  gap in detail).
+- R-48NJ4: Each attachment's catch-up starts with its one snapshot; a breach is a protocol fault the surface restarts on
+  the terminal's fault ladder, ending on a red "Agent stream error" band.
+- R-67S0N: Every string the agent or host supplied reaches the screen and the accessibility tree only through the
+  host-text element, prose and diffs included.
+- R-MVNCQ: The experimental notice and `· exp` come only from the session's launch harness being experimental, never
+  from a harness's name.
+- R-P8XKC: In the prompt editor Enter sends the prompt and Shift+Enter breaks the line.
+- R-F20D9: Running and failed tool calls show open, finished read, search, fetch and think calls fold to their header
+  and stats, other finished calls stay open, an agent's thought starts folded to a dim preview, and an open drawer shows
+  at most 12 lines; an answered permission request leaves one record line; a prompt queued during a turn shows as queued
+  until it is sent.
+- R-XJGTX: The transcript and the prompt editor draw at the shared terminal text size and step with it, and while the
+  surface is open the text size shortcut works, with or without a shell tab (R-Q52B9).
+- R-99F5K: In the Mac app, a loopback address in a remote session's transcript shows a hover naming its host and port
+  and saying a click opens it on this Mac; a click, Cmd-click included, opens the address as printed, once that hover
+  has been visible.
+
+## Rules
+
+### R-CZFGC: The set's main surface for a direct agent
+
+Beyond R-GB343 (a directly integrated session's main surface is this surface, never a terminal): the terminal set makes
+`DirectAgentView` from the session's agent kind's stream kind, and drives it through `MainSurface` in
+`crates/gui/farhelm-gui/src/terminal/set.rs` exactly as it drives a main terminal: the view's focus handle is the
+session's home for the focus coordinator, it holds back its own notices as the session view asks (`hold_notices`), draws
+dimmed and sends nothing while inert, skips a reconnect wait on Reconnect now, reports its pane's size after each frame
+so hidden shell tabs fit, and shares the session's tunnels with the tabs. The view opens its stream at once and closes
+it when the session retires; nothing else opens a stream for it.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::a_direct_agents_main_surface_is_its_transcript_and_its_tabs_stay_terminals,
+test:tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends, review
+
+### R-A70GF: A prompt is never resent
+
+Beyond R-PXT0D (input is never resent): a prompt is sent once, stamped for the attachment that was live, and shows as
+`sending…` until the supervisor relays it back as a `UserPrompt`. When that attachment ends first, the prompt's fate is
+unknown, and only the next attachment's snapshot can settle it: if the snapshot's last prompt is that text, it was
+delivered; if the snapshot lists it among the prompts the supervisor holds for the agent's next turn, it was delivered
+and shows as queued at the agent until its `UserPrompt` comes; otherwise the surface puts it back in an empty editor
+with a note, or names it in the note when the editor holds a draft, and the user decides whether to send it again. A
+prompt still waiting when the agent ends is dropped, and the note names the first one that never went; a prompt cut off
+by a reattach is first settled against the snapshot, so one the snapshot shows delivered is never named.
+
+Accepted gap: a prompt the supervisor refuses comes back only as a warning that does not name it, so it shows `sending…`
+and the local queue behind it waits until the next reattach's snapshot settles it; it is never resent (R-PXT0D).
+
+Accepted gap: a lost prompt whose text equals the last prompt the agent did get reads as delivered.
+
+enforced_by: test:tests.rs::a_prompt_cut_off_by_a_reconnect_returns_to_the_editor_and_is_not_resent,
+test:tests.rs::a_prompt_delivered_while_away_is_not_put_back,
+test:tests.rs::a_prompt_the_supervisor_holds_shows_as_queued_at_the_agent,
+test:tests.rs::the_agent_ending_drops_the_queue_and_names_the_first_unsent_prompt,
+test:tests.rs::a_delivered_prompt_is_not_named_unsent_when_the_catch_up_ends_late,
+test:crates/farhelm-helm-client/src/terminal/tests/direct_agent.rs::a_prompt_reaches_only_the_attachment_it_was_stamped_for
+
+### R-48NJ4: The catch-up's shape is enforced
+
+Beyond R-6A50T (an attach's catch-up is one snapshot, then events): an event before the attachment's snapshot, a second
+snapshot, or the end-of-replay marker before the snapshot would build the transcript on a stale base, so the surface
+treats each as a protocol fault, as a terminal treats a message its grid model refuses (R-13JEK): it closes the stream
+and restarts it on R-MGAHC's six rungs, forgets the count after R-QN2WF's 15 s live, and stops on the red "Agent stream
+error" band with Reconnect at the seventh fault in a row. A quiet catch-up ended by the stream's idle bound before its
+snapshot is not a fault: the attachment goes live when the snapshot comes.
+
+enforced_by: test:tests.rs::an_event_before_the_snapshot_restarts_the_stream, review
+
+### R-67S0N: Agent text goes through host text
+
+Beyond R-TVR0D and R-07RYQ: transcript rows, the ask bar's title and option labels, mode names, the queued, `sending…`
+and queued-at-the-agent rows and the unsent-prompt notes are drawn as host sentences, so the agent's text is escaped and
+direction-isolated and the app's own words around it stay plain. Agent text is split at its line breaks, and its tabs
+expanded, before it becomes a row, so a reply's paragraphs stay paragraphs and only characters that are not layout show
+as escapes.
+
+enforced_by: test:tests.rs::prompts_prose_and_diffs_are_drawn_escaped,
+test:tests.rs::the_ask_bar_shows_escaped_choices_and_answers_with_the_option_it_showed
+
+### R-MVNCQ: Experimental marks come from the launch harness
+
+Beyond R-X7A0R: whether the surface shows the experimental notice and `· exp` is read from the session's pushed row
+through `LaunchHarness::is_experimental`, the one place an integration is marked experimental. No code here names a
+harness.
+
+enforced_by: test:tests.rs::an_agent_that_exited_leaves_its_transcript_and_a_calm_ended_line, review
+
+### R-P8XKC: Enter sends, Shift+Enter breaks the line
+
+The prompt editor is a text field, not a terminal: R-869QJ's ESC CR applies to the session's shell tabs, and here
+Shift+Enter inserts a line break while Enter sends the editor's text as one prompt (or queues it, while a turn runs).
+The hint under the editor says so.
+
+enforced_by: test:tests.rs::enter_sends_and_shift_enter_breaks_the_line
+
+### R-XJGTX: The surface follows the terminal text size
+
+This is the desktop app's side of R-Q52B9: the transcript and the prompt editor draw at the shared terminal text size
+(R-0VDWM) and step with it (R-1G35Z), and in a direct agent's session with no shell tab the text size shortcut still
+steps the size, the chord never reaching the prompt editor.
+
+enforced_by:
+test:crates/gui/farhelm-gui/src/terminal/set/tests.rs::the_text_size_shortcut_steps_a_direct_agent_session_with_no_shell_tab
+
+### R-99F5K: A remote loopback address's hover
+
+The maintainer's approval 17 (planning questions page of the `directly-integrated-harnesses-acp` plan) has the
+transcript's web addresses open their target on click (R-Z6HX9), subject to hover disclosure. For a loopback address
+(R-RN9SB's set) the disclosure is the terminal's tunnel hint (R-2VP7A, R-EAST9's hover) without its tunnel sentence: in
+the Mac app, the hover reads the session's tunnels and, once the helm says the session's host is remote, shows a
+destination display naming the host and port and saying a click opens the address on this Mac (where a terminal's says
+"a plain click", since there Cmd-click tunnels). A click opens the address as printed, and only once that display was
+visible to read; a click while it was not is refused with the terminal's explanation. A Cmd-click is no tunnel gesture
+here and opens the address the same way. A local session's loopback address gets no such hover, as R-RN9SB gives it no
+offer, and neither does any address outside the Mac app.
+
+enforced_by: test:tests.rs::a_remote_loopback_address_names_its_host_and_a_plain_click_opens_it_here,
+test:tests.rs::a_cmd_click_on_a_remote_loopback_address_opens_it_as_printed,
+test:tests.rs::a_remote_loopback_click_is_refused_while_its_display_is_not_visible,
+test:tests.rs::a_local_sessions_loopback_address_gets_no_hover
+
+### R-F20D9: What the transcript shows by default
+
+These are the surface's own choices within the product part's collapsible rows (R-P2FZ3), ask bar (R-N40W8) and local
+prompt queue (R-ATSYP). A running call, or one that failed, is what the user may need to act on, so its drawer is open;
+a finished read, search, fetch or think call folds to its header and stats, since its content is the agent's working
+material; any other finished call (an edit, a command) stays open. An agent's thought starts folded, from its first
+chunk, to a dim first-line preview with its line count, until the user opens it. An open drawer shows at most 12 lines
+of its body, then a dim count of the rest. A fold the user changes keeps that state (R-W4Y0S). Once the user answers a
+permission request, the ask bar goes and the transcript keeps one line recording the answer. A prompt typed while a turn
+runs shows as queued, apart from the prompts already sent, until it goes.
+
+enforced_by: test:transcript.rs::an_answered_ask_leaves_one_record_line,
+test:transcript.rs::an_open_drawer_is_capped_and_says_what_it_hides,
+test:tests.rs::a_prompt_typed_during_a_turn_waits_and_goes_when_the_turn_ends, review

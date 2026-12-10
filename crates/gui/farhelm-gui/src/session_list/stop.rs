@@ -13,6 +13,7 @@
 //!   (`refuse_if_tabs_open` when the row listed none) and an agent that is alive again after the row showed it ended
 //!   (`refuse_if_agent_running`), both frozen from the row the question, or the skipped click, was drawn from
 //!   (R-9BG71). A question that named tabs authorizes closing every tab, one opened since included (accepted there).
+//!   What "showed it ended" means is [`shows_agent_ended`], which every consent drawn from a row shares.
 //! - **A pending Stop is an expected wait, beside the title.** The row shows the spinner and "Stopping…" before its
 //!   title, which stays, unlike Delete's, since the session stays too.
 //! - **What the reply says stays on the row.** A refusal shows as "Stop: <the helm's words>", and a success whose reply
@@ -29,7 +30,7 @@
 
 use farhelm_helm_client::{ApiPath, Method, PathError};
 use farhelm_proto::ui_channel::SessionRow;
-use farhelm_proto::{SessionStopOutcome, SessionStopRequest};
+use farhelm_proto::{SessionStopOutcome, SessionStopRequest, StreamKind};
 use gpui::{App, Context, SharedString, Window};
 use serde_json::{Value, json};
 
@@ -65,7 +66,35 @@ pub(crate) const PROGRESS_LABEL: &str = "Stopping…";
 pub(crate) fn guard(row: &SessionRow) -> SessionStopRequest {
     SessionStopRequest {
         refuse_if_tabs_open: row.info.tabs.is_empty(),
-        refuse_if_agent_running: row.info.status.has_ended(),
+        refuse_if_agent_running: shows_agent_ended(row),
+    }
+}
+
+/// Whether `row` shows its agent ended, as every consent drawn from a row reads it: Stop's agent guard and wording,
+/// whether Delete and Replace ask and the guard they send, and what an environment's Stop names. It is the listing's
+/// own `SessionInfo::agent_known_ended`, which the helm's agent Delete and uninstall check share: an Error row's
+/// program never ran, except for a directly integrated agent, whose program can start and its protocol session still
+/// fail; its process then stays, idle, until the user acts (R-NDD3T, the supervisor's R-N0Z5E). That row does not show
+/// its agent ended, so a Delete or Replace asks (unless confirmations are skipped) and says it may still be running,
+/// and a Stop sends no guard the supervisor would refuse for the very agent the row showed (R-9BG71, R-5939G).
+///
+/// The cost is R-9BG71's race for such a row: with no agent guard, a Stop (or a Delete or Replace with confirmations
+/// skipped) also ends an agent the command line or another agent restarted after the row was drawn, since a request
+/// can say only "refuse if anything runs", not which run the row showed. It also over-warns once that agent has
+/// exited, which the row cannot tell, as an unknown status does.
+pub(crate) fn shows_agent_ended(row: &SessionRow) -> bool {
+    row.info.agent_known_ended()
+}
+
+/// Whether an Error on `row` can leave its agent's process running: true for a directly integrated agent, whose Error
+/// can be a failed protocol session rather than a program that never started. The consent wording of Delete, Replace
+/// and Restart picks its Error sentence by it, so each says "failed" only where "never started" could be false.
+/// Decided by stream kind, the one answer to whether an agent is directly integrated (the `agent_kind` map in
+/// `farhelm-supervisor`, R-48XTJ), so no harness is named here.
+pub(crate) fn may_run_after_error(row: &SessionRow) -> bool {
+    match row.info.agent_kind.stream_kind() {
+        StreamKind::Grid => false,
+        StreamKind::DirectAgent => true,
     }
 }
 
@@ -89,7 +118,7 @@ pub(crate) fn program_word(row: &SessionRow) -> &'static str {
 /// tabless wordings are never asked from a row (a row without tabs does not ask), but a later surface whose tab count
 /// moves while it asks can reach them.
 pub(crate) fn consequence(row: &SessionRow) -> String {
-    let ended = row.info.status.has_ended();
+    let ended = shows_agent_ended(row);
     let program = program_word(row);
     match (row.info.tabs.len(), ended) {
         (0, false) => format!("Stop the {program}?"),
@@ -124,7 +153,7 @@ pub(crate) fn question(
 ) -> Question<Frozen> {
     let title = HostText::from_host(row.info.title.as_str());
     let program = program_word(row);
-    let running_program = (!row.info.status.has_ended()).then_some(program);
+    let running_program = (!shows_agent_ended(row)).then_some(program);
     // Each answer and the environment note use the program state the question was drawn from.
     let (confirm_help, cancel_help) = if running_program.is_none() {
         (

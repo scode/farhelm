@@ -134,6 +134,13 @@ in the templates INTERNALS.
   declare: no shell (R-8TXJ4) and no directly integrated agent (R-YHNGN); None, Custom and registered custom agents stay
   (R-XR5J9).
 
+**Restart with**
+
+- R-AVXBQ: Restart with offers a directly integrated agent's launch, which has no resume command, by the launch's stream
+  kind, and words its required conversation field by stream kind so it holds in every capture state the app cannot tell
+  apart: no claim of a resume command or of a capture either way, a call for a launch whose agent can continue the
+  conversation, and a pointer to the error of a start or Restart that could not continue a conversation for the ID.
+
 **Host picker**
 
 - R-FXEER: The host picker is a button with a list on the layer manager's non-focusing popover, so focus and every key
@@ -503,6 +510,33 @@ refusals use.
 Why: a create declaring any other type is refused, so offering one would only lead to a refusal after Launch.
 
 enforced_by: test:view_tests.rs::the_commands_agent_type_offers_only_declarable_types
+
+### R-AVXBQ: Restart with for a directly integrated agent
+
+This is how the launcher delivers R-0B625's directly integrated half. The editor's baseline (`RestartBaseline::of`) and
+the menu's greyed reason (`entry::restart_with_reason`) both ask `SessionLaunch::has_resume`, which answers for a
+directly integrated agent by `AgentKind::stream_kind`. They ask the same question so the menu never offers an entry that
+opens nothing, and neither names a harness (R-48XTJ).
+
+The conversation field is required while the session's offer is not `resume`, the only thing the app knows about the
+capture. For a terminal agent that means nothing resumable is captured. For a directly integrated agent it can mean,
+among other states the app cannot tell apart, that nothing is captured yet (the agent never answered its first session
+request), that the current run's agent can continue no conversation and so captures none, or that the session keeps a
+conversation an earlier run captured which its current run cannot continue, whose ID the failed Restart's error names
+(the supervisor's `direct_agent` R-A6JEC). While the current run can continue no conversation, the supervisor refuses a
+Restart with the same launch, named or not (R-A6JEC; `service/core` R-8J5JV). So the field's explanation is chosen by
+stream kind in `view/more_options.rs`. The directly integrated one is worded to be true in every state: Farhelm has no
+conversation it can resume, the conversation entered needs a launch whose agent can continue it, and the error of a
+start or Restart that could not continue a conversation names the ID to enter.
+
+What the editor offers such a launch is the launcher's ordinary per-harness answer (R-V600X), so a Restart with cannot
+send a choice the launcher would refuse; Antigravity (ACP) has no Custom permission.
+
+enforced_by: test:restart_with_tests.rs::a_direct_agents_restart_with_requires_a_conversation_while_none_can_be_resumed,
+test:restart_with_tests.rs::a_direct_agents_restart_with_needs_no_conversation_once_it_can_resume,
+test:restart_with_tests.rs::a_direct_agents_restart_with_offers_the_launchers_own_choices,
+test:restart_with_tests.rs::restart_with_names_why_it_is_not_offered,
+test:draft_tests.rs::restart_with_is_offered_for_a_directly_integrated_launch
 
 ### R-FXEER: The host picker keeps focus
 

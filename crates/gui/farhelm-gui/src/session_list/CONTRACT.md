@@ -136,7 +136,9 @@ parts it implements; this file holds the boundary facts and the gaps a caller or
 **Row operations**
 
 - R-5939G: Row, header and bulk Stop derive both guards from the same displayed snapshot, independently: showing no tabs
-  sets the tab guard, showing an ended agent sets the agent guard, whether the question was answered or skipped.
+  sets the tab guard, showing an ended agent sets the agent guard, whether the question was answered or skipped; a
+  directly integrated agent's Error does not show an ended agent, so Stop gives up R-9BG71's restarted-agent refusal for
+  it (accepted gap in detail).
 - R-M29V6: Plain Replace asks the shared YOLO question; its guarded answer sends the existing Replace-with request with
   the original host incarnation, the Delete guard and a Guarded permission selection.
 - R-GR8HA: The guarded Replace answer reads the source's title and directory from the current listing when answered: a
@@ -380,7 +382,15 @@ test:crates/gui/farhelm-gui/src/trash/cue/tests.rs::reduced_motion_or_a_hidden_b
 
 Refines R-7KJS4.
 
+A directly integrated agent's Error can be a failed protocol session whose agent still runs, idle (R-NDD3T, the
+supervisor's R-N0Z5E), so its row does not show an ended agent and Stop sends no agent guard; a terminal agent's Error,
+a program that never ran, still does.
+
+Accepted gap: R-9BG71's race for such a row. A Stop from it also ends an agent the command line or another agent
+restarted after the row was drawn, since the request can name only whether anything runs, not which run the row showed.
+
 enforced_by: test:lifecycle_tests.rs::stop_asks_only_about_tabs_and_carries_what_its_row_showed,
+test:delete.rs::a_direct_agents_error_row_does_not_promise_that_nothing_runs,
 test:bulk_tests.rs::marked_stop_sends_the_drawn_no_tabs_guard,
 test:lifecycle_tests.rs::skipped_confirmations_stop_and_replace_on_the_click_with_their_rows_guards, review
 

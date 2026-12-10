@@ -323,7 +323,7 @@ impl Row {
                 } else {
                     "Harness"
                 };
-                sentence.text(format!("{label}: {}", harness_label(*harness)))
+                sentence.text(format!("{label}: {}", super::words::choice_label(*harness)))
             }
             Row::CustomAgent { id, label } => sentence
                 .host(label)

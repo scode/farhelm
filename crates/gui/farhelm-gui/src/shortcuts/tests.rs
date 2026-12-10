@@ -488,14 +488,14 @@ fn check_chord(platform: Platform, chord: Chord, runs: Runs, what: &str, cx: &gp
 /// tables are rules other features are judged by), so nothing but this test stops the two drifting apart: a chord
 /// changed in the keymap would keep being advertised here, teaching a key that does nothing. Specified, on both
 /// platforms, with ⚡ marked and all ten number keys assigned so every row is drawn: every chord the table shows runs
-/// the action its row names. A shortcut matched by position agrees with its physical-key row (key and exact
-/// modifiers). Any other shortcut is bound to its action by this platform's installed keymap in Farhelm's context, and,
-/// for the other platform, its chord is that action's app-shortcut row in the terminal key table (New, the Mac's alone,
-/// and Close terminal tab, Linux's alone, through their binding functions; Close terminal tab's Mac chord is Delete
-/// session's Cmd+W). Paste via file upload, which only a focused terminal answers, is checked against the
-/// terminal's own row of the terminal key table on both platforms, and this platform's keymap must run it with a
-/// terminal focused. Quick launch is checked as bound to its action alone and inside a sequence.
-/// The menu hints on this platform must spell the same chords as the dialog rows.
+/// the action its row names. A shortcut matched by position agrees with its physical-key row (key and exact modifiers).
+/// Any other shortcut is bound to its action by this platform's installed keymap in Farhelm's context, and, for the
+/// other platform, its chord is that action's app-shortcut row in the terminal key table (New, the Mac's alone, and
+/// Close terminal tab, Linux's alone, through their binding functions; Close terminal tab's Mac chord is Delete
+/// session's Cmd+W). Paste via file upload, which only a focused terminal or directly integrated agent's surface
+/// answers, is checked against the terminal's own row of the terminal key table on both platforms, and this platform's
+/// keymap must run it with a terminal focused. Quick launch is checked as bound to its action alone and inside a
+/// sequence. The menu hints on this platform must spell the same chords as the dialog rows.
 #[gpui::test]
 fn every_chord_the_table_shows_runs_the_action_its_row_names(cx: &mut TestAppContext) {
     test_support::install(cx);

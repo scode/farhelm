@@ -1,7 +1,9 @@
 //! A stand-in terminal stream for GUI tests: the helm's side of one attached terminal, driven by the test.
 //!
-//! The GUI is written against [`TerminalHandle`] and [`TerminalEvents`]; a [`FakeTerminal`] hands out the same pair,
-//! so the GUI's terminal code runs unchanged with no socket, runtime or timer. The test plays the helm: it opens the
+//! The GUI is written against `TerminalHandle` and `TerminalEvents`; a [`FakeTerminal`] hands out the same pair,
+//! so the GUI's terminal code runs unchanged with no socket, runtime or timer. A [`FakeDirectAgent`] does the same
+//! for a directly integrated agent's view: one generic fake ([`FakeStream`]), as the real stream is one state machine
+//! over two codecs, with direct-agent messages in place of grid ones and no size. The test plays the helm: it opens the
 //! attachment's socket, sends grid output and the end of the replay, detaches it with any code, drops the link,
 //! refuses the attach, and reads back what the GUI sent (input, resizes, take-control and reconnect-now requests,
 //! close). Nothing happens unless the test does it, which keeps the fake safe under GPUI's deterministic test executor:
@@ -27,31 +29,34 @@
 //! stream's behavior to test, and a bound here would stall a GUI test until the test next called the fake.
 
 use farhelm_proto::DetachCode;
+use farhelm_proto::direct_agent::{DirectAgentInput, DirectAgentOutput};
 use farhelm_proto::grid::{GridInput, GridOutput};
 use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::{TryRecvError, TrySendError};
 
 use crate::reconnect::Ladder;
 use crate::terminal::{
-    Attachment, ReconnectStatus, Request, StreamState, TerminalAttach, TerminalEvent,
-    TerminalEvents, TerminalHandle, TerminalLadder, detach_stops, retried_refusal, stream_channels,
+    Attachment, DirectAgentAttach, ReconnectStatus, Request, StreamEvent, StreamEvents,
+    StreamHandle, StreamState, TerminalAttach, TerminalLadder, detach_stops, retried_refusal,
+    stream_channels,
 };
 
 /// The fake feed's capacity: far more events than any test sends, so sending never waits on the GUI. Tokio allocates
 /// a bounded channel's storage as it fills, so the number costs nothing up front.
 const FEED_CAPACITY: usize = 1 << 20;
 
-/// Something the GUI sent through its [`TerminalHandle`], as the fake received it.
+/// Something the GUI sent through its [`StreamHandle`], as the fake received it; `I` is the stream's input message.
 #[derive(Debug, Clone, PartialEq)]
-pub enum FakeTerminalRequest {
+pub enum FakeStreamRequest<I> {
     /// Input, and whether the stream was attached to carry it, to the attachment it was stamped for. Undelivered input
     /// is what the real stream drops. A group sent as one request is recorded as one entry per part, in order, all
     /// delivered or none.
-    Input { input: GridInput, delivered: bool },
-    /// A new size for the terminal. Recording it does not mean the helm got it yet. The real stream sends a resize on
-    /// the socket at once only while one is open (`Open` or `Attached`). While an attach is connecting, it sends the
-    /// size as the socket's first message once that socket opens ([`FakeAttach::resize_on_open`]). At any other time
-    /// (waiting for the user, between reconnect attempts) it only stores the size for the next attach's query.
+    Input { input: I, delivered: bool },
+    /// A new size for the terminal (a grid stream only). Recording it does not mean the helm got it yet. The real
+    /// stream sends a resize on the socket at once only while one is open (`Open` or `Attached`). While an attach is
+    /// connecting, it sends the size as the socket's first message once that socket opens
+    /// ([`FakeAttach::resize_on_open`]). At any other time (waiting for the user, between reconnect attempts) it only
+    /// stores the size for the next attach's query.
     Resize { cols: u16, rows: u16 },
     /// A take-control request (the GUI's Reconnect on the terminal's status line). It attaches again only from
     /// `Detached` or `Refused`; anywhere else the real stream ignores it.
@@ -63,13 +68,18 @@ pub enum FakeTerminalRequest {
     Close,
 }
 
+/// What a fake terminal's GUI sent.
+pub type FakeTerminalRequest = FakeStreamRequest<GridInput>;
+/// What a fake direct-agent stream's GUI sent.
+pub type FakeDirectAgentRequest = FakeStreamRequest<DirectAgentInput>;
+
 /// What one attach asked the helm for: the size, as the real stream would have put it in the attach request, and the
 /// resize it sends first on the socket, if any. There is no route to report: every attach is the ordinary one.
 ///
 /// The size is the one the stream held when the attempt started, because the real stream builds the request then: on
-/// entering `Attaching` (at open or take-control), when a reconnect's wait ended ([`FakeTerminal::end_wait`], a
+/// entering `Attaching` (at open or take-control), when a reconnect's wait ended ([`FakeStream::end_wait`], a
 /// "Reconnect now", or [`FakeTerminal::attach`] ending it), or when a proven link dropped
-/// ([`FakeTerminal::drop_proven_link`]), whose attempt starts at once. A resize after that, while the attempt
+/// ([`FakeStream::drop_proven_link`]), whose attempt starts at once. A resize after that, while the attempt
 /// connects, comes as `resize_on_open`; resizes during a wait apply to the attempt that follows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FakeAttach {
@@ -102,14 +112,15 @@ pub enum FakePhase {
     Closed,
 }
 
-/// The test's side of one fake terminal stream: it plays the helm and reads back what the GUI sent.
+/// The test's side of one fake stream: it plays the helm and reads back what the GUI sent. `I` and `O` are the
+/// stream's input and output messages; [`FakeTerminal`] and [`FakeDirectAgent`] name the two streams.
 ///
 /// Every method first acts on what the GUI has sent so far, in order, so a take-control or close the GUI sent counts
 /// before the test's next step. Methods that model a helm event panic when the stream is in a state where the helm
 /// could not produce it (output before any socket opens, say): that is a broken test, not GUI behavior to test.
-pub struct FakeTerminal {
-    requests: mpsc::UnboundedReceiver<Request>,
-    events: mpsc::Sender<TerminalEvent>,
+pub struct FakeStream<I, O> {
+    requests: mpsc::UnboundedReceiver<Request<I>>,
+    events: mpsc::Sender<StreamEvent<O>>,
     phase: FakePhase,
     /// A marked refusal only makes sense for a stream whose attach actually targets a shell tab.
     shell_tab: bool,
@@ -119,23 +130,39 @@ pub struct FakeTerminal {
     /// The wait the GUI was last shown, while it runs: `Some` from a break or failed attempt until the attempt starts.
     waiting: Option<ReconnectStatus>,
     /// The size held when the current attempt started (entering `Attaching`, a reconnect's wait ending, or a proven
-    /// link's drop, whose attempt starts at once), which its attach asks for.
+    /// link's drop, whose attempt starts at once), which its attach asks for. A direct-agent stream has no size and
+    /// keeps (0, 0) here, which nothing reads: its handle cannot resize and its attach reports no size.
     attempt_size: (u16, u16),
     /// The latest size the GUI asked for.
     size: (u16, u16),
     /// How many attachments have gone live: the live one's stamp, 0 before the first.
     attachments: u64,
     /// Whether the live attachment's replay has ended, by either end. The real stream ends the catch-up on an idle
-    /// bound only for an attachment still catching up, so [`FakeTerminal::replay_idle`] needs this false.
+    /// bound only for an attachment still catching up, so [`FakeStream::replay_idle`] needs this false.
     replay_ended: bool,
-    received: Vec<FakeTerminalRequest>,
+    received: Vec<FakeStreamRequest<I>>,
 }
 
-impl FakeTerminal {
+/// A fake terminal (an agent's terminal or a shell tab): grid messages each way.
+pub type FakeTerminal = FakeStream<GridInput, GridOutput>;
+/// A fake directly integrated agent's stream: direct-agent messages each way, and no size.
+pub type FakeDirectAgent = FakeStream<DirectAgentInput, DirectAgentOutput>;
+
+impl FakeStream<GridInput, GridOutput> {
     /// A stream for `attach` that has just started attaching, with the handle and feed the GUI under test should get.
     /// Its reconnects are numbered on the app's default ladder.
-    pub fn open(attach: &TerminalAttach) -> (FakeTerminal, TerminalHandle, TerminalEvents) {
-        FakeTerminal::open_on(attach, TerminalLadder::default())
+    pub fn open(
+        attach: &TerminalAttach,
+    ) -> (
+        FakeTerminal,
+        StreamHandle<GridInput>,
+        StreamEvents<GridOutput>,
+    ) {
+        FakeStream::open_on(
+            (attach.cols, attach.rows),
+            attach.tab.is_some(),
+            TerminalLadder::default(),
+        )
     }
 
     /// [`FakeTerminal::open`] on another ladder, for the parity test, whose real stream climbs a short one.
@@ -143,22 +170,62 @@ impl FakeTerminal {
     pub(crate) fn open_with_ladder(
         attach: &TerminalAttach,
         ladder: TerminalLadder,
-    ) -> (FakeTerminal, TerminalHandle, TerminalEvents) {
-        FakeTerminal::open_on(attach, ladder)
+    ) -> (
+        FakeTerminal,
+        StreamHandle<GridInput>,
+        StreamEvents<GridOutput>,
+    ) {
+        FakeStream::open_on((attach.cols, attach.rows), attach.tab.is_some(), ladder)
     }
 
-    /// The one constructor behind both: the stream starts `Attaching`, with its reconnects numbered on `ladder`.
+    /// The attach's socket opens. The GUI sees nothing yet: `Attached` comes with the first [`FakeStream::output`]
+    /// or [`FakeStream::replay_complete`], as a real attachment goes live with its replay. Returns what this attach
+    /// asked for. During a reconnect wait the wait ends first, so the GUI sees the attempt start. Panics unless the
+    /// stream is attaching or reconnecting.
+    pub fn attach(&mut self) -> FakeAttach {
+        self.open_socket();
+        let (cols, rows) = self.attempt_size;
+        FakeAttach {
+            cols,
+            rows,
+            resize_on_open: (self.size != (cols, rows)).then_some(self.size),
+        }
+    }
+}
+
+impl FakeStream<DirectAgentInput, DirectAgentOutput> {
+    /// A direct-agent stream for `attach` that has just started attaching, with the handle and feed the GUI under
+    /// test should get. Its reconnects are numbered on the app's default ladder.
+    pub fn open(
+        _attach: &DirectAgentAttach,
+    ) -> (
+        FakeDirectAgent,
+        StreamHandle<DirectAgentInput>,
+        StreamEvents<DirectAgentOutput>,
+    ) {
+        FakeStream::open_on((0, 0), false, TerminalLadder::default())
+    }
+
+    /// The attach's socket opens; as [`FakeTerminal::attach`], with no size to report.
+    pub fn attach(&mut self) {
+        self.open_socket();
+    }
+}
+
+impl<I, O> FakeStream<I, O> {
+    /// The one constructor behind every `open`: the stream starts `Attaching`, with its reconnects numbered on
+    /// `ladder`.
     fn open_on(
-        attach: &TerminalAttach,
+        size: (u16, u16),
+        shell_tab: bool,
         ladder: TerminalLadder,
-    ) -> (FakeTerminal, TerminalHandle, TerminalEvents) {
+    ) -> (FakeStream<I, O>, StreamHandle<I>, StreamEvents<O>) {
         let (handle, feed, requests, events) = stream_channels(FEED_CAPACITY);
-        let size = (attach.cols, attach.rows);
-        let mut fake = FakeTerminal {
+        let mut fake = FakeStream {
             requests,
             events,
             phase: FakePhase::Attaching,
-            shell_tab: attach.tab.is_some(),
+            shell_tab,
             ladder: Ladder::new(ladder),
             waiting: None,
             attempt_size: size,
@@ -167,37 +234,27 @@ impl FakeTerminal {
             replay_ended: false,
             received: Vec::new(),
         };
-        fake.emit(TerminalEvent::State(StreamState::Attaching));
+        fake.emit(StreamEvent::State(StreamState::Attaching));
         (fake, handle, feed)
     }
 
-    /// The attach's socket opens. The GUI sees nothing yet: `Attached` comes with the first [`FakeTerminal::output`]
-    /// or [`FakeTerminal::replay_complete`], as a real attachment goes live with its replay. Returns what this attach
-    /// asked for. During a reconnect wait the wait ends first, so the GUI sees the attempt start. Panics unless the
-    /// stream is attaching or reconnecting.
-    pub fn attach(&mut self) -> FakeAttach {
+    /// Both `attach`es: open the socket, ending a running wait first.
+    fn open_socket(&mut self) {
         self.settle();
         assert!(
             matches!(self.phase, FakePhase::Attaching | FakePhase::Reconnecting),
-            "the fake terminal attaches only while attaching or reconnecting, not {:?}",
+            "the fake stream attaches only while attaching or reconnecting, not {:?}",
             self.phase
         );
         self.start_attempt();
-        let (cols, rows) = self.attempt_size;
-        let request = FakeAttach {
-            cols,
-            rows,
-            resize_on_open: (self.size != (cols, rows)).then_some(self.size),
-        };
         self.phase = FakePhase::Open;
-        request
     }
 
-    /// One grid output message from the supervisor (replay or live). Panics unless a socket is open.
-    pub fn output(&mut self, output: GridOutput) {
+    /// One output message from the supervisor (replay or live). Panics unless a socket is open.
+    pub fn output(&mut self, output: O) {
         self.require_socket();
         self.go_live();
-        self.emit(TerminalEvent::Output(output));
+        self.emit(StreamEvent::Output(output));
     }
 
     /// The end of the attachment's replay; what follows is live. Panics unless a socket is open.
@@ -205,10 +262,10 @@ impl FakeTerminal {
         self.require_socket();
         self.go_live();
         self.replay_ended = true;
-        self.emit(TerminalEvent::ReplayComplete);
+        self.emit(StreamEvent::ReplayComplete);
     }
 
-    /// The real stream's own end of a replay that went quiet before its marker (`TerminalEvent::ReplayIdle`, the
+    /// The real stream's own end of a replay that went quiet before its marker (`StreamEvent::ReplayIdle`, the
     /// catch-up's idle bound); what follows is live. The fake keeps no clock, so the test says when the bound ran out.
     /// Panics unless the attachment is live (some output arrived: an attach that sent nothing fails instead, as
     /// [`FakeTerminal::drop_link`] plays it) and its replay has not ended yet.
@@ -221,7 +278,7 @@ impl FakeTerminal {
             self.replay_ended
         );
         self.replay_ended = true;
-        self.emit(TerminalEvent::ReplayIdle);
+        self.emit(StreamEvent::ReplayIdle);
     }
 
     /// The helm detached this viewer. `tab_closed` and `stalled` stop the stream in `Detached` until the GUI takes
@@ -255,7 +312,7 @@ impl FakeTerminal {
     /// Enter the state that waits for Take control and retain the initial-tab marker for the GUI.
     fn finish_detach(&mut self, code: Option<DetachCode>, reason: &str, tab_unavailable: bool) {
         self.phase = FakePhase::Detached;
-        self.emit(TerminalEvent::State(StreamState::Detached {
+        self.emit(StreamEvent::State(StreamState::Detached {
             code,
             reason: reason.to_owned(),
             tab_unavailable,
@@ -297,7 +354,7 @@ impl FakeTerminal {
         self.phase = FakePhase::Reconnecting;
         self.attempt_size = self.size;
         let status = self.ladder.schedule(true);
-        self.emit(TerminalEvent::State(StreamState::Reconnecting(status)));
+        self.emit(StreamEvent::State(StreamState::Reconnecting(status)));
     }
 
     /// An undecodable grid message. The real stream treats it as a lost link that never earns an immediate
@@ -324,7 +381,7 @@ impl FakeTerminal {
             return;
         }
         self.phase = FakePhase::Refused;
-        self.emit(TerminalEvent::State(StreamState::Refused { status }));
+        self.emit(StreamEvent::State(StreamState::Refused { status }));
     }
 
     /// The reconnect wait the GUI was shown runs out: the GUI sees its attempt start (`Reconnecting` with no wait),
@@ -340,7 +397,7 @@ impl FakeTerminal {
     }
 
     /// Everything the GUI sent since the last call, in order.
-    pub fn received(&mut self) -> Vec<FakeTerminalRequest> {
+    pub fn received(&mut self) -> Vec<FakeStreamRequest<I>> {
         self.settle();
         std::mem::take(&mut self.received)
     }
@@ -370,7 +427,7 @@ impl FakeTerminal {
         }
     }
 
-    fn act(&mut self, request: Request) {
+    fn act(&mut self, request: Request<I>) {
         let received = match request {
             Request::Input { attachment, group } => {
                 let delivered =
@@ -378,30 +435,30 @@ impl FakeTerminal {
                 self.received.extend(
                     group
                         .into_iter()
-                        .map(|input| FakeTerminalRequest::Input { input, delivered }),
+                        .map(|input| FakeStreamRequest::Input { input, delivered }),
                 );
                 return;
             }
             Request::Resize { cols, rows } => {
                 self.size = (cols, rows);
-                FakeTerminalRequest::Resize { cols, rows }
+                FakeStreamRequest::Resize { cols, rows }
             }
             Request::TakeControl => {
                 if matches!(self.phase, FakePhase::Detached | FakePhase::Refused) {
                     self.phase = FakePhase::Attaching;
                     self.attempt_size = self.size;
                     self.ladder.reset();
-                    self.emit(TerminalEvent::State(StreamState::Attaching));
+                    self.emit(StreamEvent::State(StreamState::Attaching));
                 }
-                FakeTerminalRequest::TakeControl
+                FakeStreamRequest::TakeControl
             }
             Request::ReconnectNow => {
                 self.start_attempt();
-                FakeTerminalRequest::ReconnectNow
+                FakeStreamRequest::ReconnectNow
             }
             Request::Close => {
                 self.close();
-                FakeTerminalRequest::Close
+                FakeStreamRequest::Close
             }
         };
         self.received.push(received);
@@ -411,7 +468,7 @@ impl FakeTerminal {
         if self.phase != FakePhase::Closed {
             self.phase = FakePhase::Closed;
             self.waiting = None;
-            self.emit(TerminalEvent::State(StreamState::Closed));
+            self.emit(StreamEvent::State(StreamState::Closed));
         }
     }
 
@@ -421,7 +478,7 @@ impl FakeTerminal {
             self.phase = FakePhase::Attached;
             self.attachments += 1;
             self.replay_ended = false;
-            self.emit(TerminalEvent::State(StreamState::Attached(Attachment(
+            self.emit(StreamEvent::State(StreamState::Attached(Attachment(
                 self.attachments,
             ))));
         }
@@ -438,7 +495,7 @@ impl FakeTerminal {
         self.phase = FakePhase::Reconnecting;
         let status = self.ladder.schedule(false);
         self.waiting = Some(status);
-        self.emit(TerminalEvent::State(StreamState::Reconnecting(status)));
+        self.emit(StreamEvent::State(StreamState::Reconnecting(status)));
     }
 
     /// End the running wait, if any, as the real stream does just before it dials: the GUI sees the attempt start,
@@ -450,7 +507,7 @@ impl FakeTerminal {
                 next_attempt_in: None,
                 ..status
             };
-            self.emit(TerminalEvent::State(StreamState::Reconnecting(in_flight)));
+            self.emit(StreamEvent::State(StreamState::Reconnecting(in_flight)));
         }
     }
 
@@ -464,7 +521,7 @@ impl FakeTerminal {
         );
     }
 
-    fn emit(&mut self, event: TerminalEvent) {
+    fn emit(&mut self, event: StreamEvent<O>) {
         match self.events.try_send(event) {
             Ok(()) => {}
             // The GUI dropped its feed: the real stream ends, and nothing will read this.
@@ -481,7 +538,7 @@ impl FakeTerminal {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::terminal::{AttachmentLease, ReconnectPhase};
+    use crate::terminal::{AttachmentLease, ReconnectPhase, TerminalEvent};
     use ReconnectPhase::{Probing, Retrying};
 
     fn attach() -> TerminalAttach {
@@ -987,6 +1044,76 @@ mod tests {
         fake.attach();
         fake.replay_complete();
         drop(events);
+        assert_eq!(fake.phase(), FakePhase::Closed);
+    }
+
+    /// GUI tests of the direct surface trust [`FakeDirectAgent`] in place of a real direct-agent stream, and it shares
+    /// all of [`FakeTerminal`]'s state keeping, so this pins only what the codec changes: it carries direct-agent
+    /// messages each way, keeps the same states and stamps, and has no size to report.
+    ///
+    /// Spec: a direct-agent fake attaches, goes live on its snapshot, delivers a prompt stamped for the live attachment
+    /// and records one stamped for an earlier attachment as undelivered, and closes on close.
+    #[test]
+    fn the_direct_agent_fake_carries_its_codec_on_the_same_states() {
+        use crate::terminal::{DirectAgentAttach, DirectAgentEvent};
+        use farhelm_proto::direct_agent::DirectAgentSnapshot;
+        let attach = DirectAgentAttach {
+            session: "s1".into(),
+            lease: AttachmentLease::new(),
+        };
+        let (mut fake, handle, mut events) = FakeDirectAgent::open(&attach);
+        let snapshot = DirectAgentOutput::Snapshot(DirectAgentSnapshot {
+            meta: Default::default(),
+            plan: Vec::new(),
+            turn: None,
+            pending_permissions: Vec::new(),
+            queued_prompts: Vec::new(),
+            transcript: Vec::new(),
+            earlier_omitted: false,
+        });
+        let prompt = |text: &str| DirectAgentInput::SendPrompt {
+            text: text.into(),
+            attachments: Vec::new(),
+        };
+        let agent_state = |event: Option<DirectAgentEvent>| match event {
+            Some(DirectAgentEvent::State(state)) => state,
+            other => panic!("expected a state event, got {other:?}"),
+        };
+
+        assert_eq!(agent_state(events.try_recv()), StreamState::Attaching);
+        fake.attach();
+        fake.output(snapshot.clone());
+        fake.replay_complete();
+        assert_eq!(
+            agent_state(events.try_recv()),
+            StreamState::Attached(Attachment(1))
+        );
+        assert_eq!(
+            events.try_recv(),
+            Some(DirectAgentEvent::Output(snapshot.clone()))
+        );
+        assert_eq!(events.try_recv(), Some(DirectAgentEvent::ReplayComplete));
+
+        fake.drop_link();
+        fake.attach();
+        fake.output(snapshot);
+        handle.input(Attachment(1), vec![prompt("stale")]);
+        handle.input(Attachment(2), vec![prompt("live")]);
+        assert_eq!(
+            fake.received(),
+            [
+                FakeDirectAgentRequest::Input {
+                    input: prompt("stale"),
+                    delivered: false,
+                },
+                FakeDirectAgentRequest::Input {
+                    input: prompt("live"),
+                    delivered: true,
+                },
+            ]
+        );
+
+        handle.close();
         assert_eq!(fake.phase(), FakePhase::Closed);
     }
 }

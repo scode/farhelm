@@ -252,8 +252,9 @@ fn sections(platform: Platform, bindings: &Bindings) -> Vec<Section> {
             key,
         })
     };
-    // Paste via file upload is the one row a focused terminal alone answers (R-8SP9C lists it in the dialog although
-    // the dialog's other rows are app-wide). Its Linux chord is Ctrl+Alt+V, since Ctrl+Shift+V is Linux's Paste.
+    // Paste via file upload is the one row only a focused terminal or directly integrated agent's surface answers
+    // (R-8SP9C lists it in the dialog although the dialog's other rows are app-wide). Its Linux chord is Ctrl+Alt+V,
+    // since Ctrl+Shift+V is Linux's Paste.
     let paste_via_file_upload = Keys::Chord(Chord {
         modifiers: ChordModifiers {
             command: mac,

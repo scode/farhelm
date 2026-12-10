@@ -64,7 +64,7 @@ impl EventEmitter<StatusShown> for FileLinks {}
 
 /// What an admitted click on a file link asks for, by the modifiers held at its release.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::terminal) enum ClickAction {
+pub(crate) enum ClickAction {
     /// A plain click, or any chord that is neither of the others: save into Downloads.
     Download,
     /// The platform's opening modifier without Shift: save, and open the save where the hover offered it.
@@ -79,7 +79,7 @@ impl ClickAction {
     /// Shift, which now asks for a copy. Copying takes exactly Shift and the opening modifier, so that a chord nobody
     /// meant as a copy (Shift-Option-Cmd, say) never reads a file into the clipboard; such a chord downloads, as an
     /// unmodified click does, which is the gesture a click on a file has always been.
-    pub(in crate::terminal) fn of(modifiers: Modifiers, platform: Platform) -> ClickAction {
+    pub(crate) fn of(modifiers: Modifiers, platform: Platform) -> ClickAction {
         let (opening, other) = match platform {
             Platform::Mac => (modifiers.platform, modifiers.control),
             Platform::Linux => (modifiers.control, modifiers.platform),

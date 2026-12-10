@@ -21,21 +21,22 @@
 //!   allows, and it must stay as narrow as the sidebar width's: only the size this
 //!   client stepped, only until the reply to its latest write.
 //! - **The terminals** each follow [`current`] ([`crate::terminal::attached::AttachedTerminal`]'s store observer and
-//!   this module's global), re-measure their cell when it changes, and refit, which resizes the program.
+//!   this module's global), re-measure their cell when it changes, and refit, which resizes the program. A directly
+//!   integrated agent's surface (`direct_agent::DirectAgentView`) draws its transcript and editor at the same size and
+//!   follows it the same way, so it steps with the terminals.
 //! - **The shortcut** reaches [`step`] through the main view's window-wide handlers, whatever holds focus, and never
 //!   reaches a program: the physical-key table binds it app-wide (`actions::PHYSICAL_KEYS`). It does nothing while no
-//!   terminal is open.
+//!   surface drawn at this size is open: no terminal and no direct-agent surface ([`enroll`]).
 
 use farhelm_helm_client::{ApiPath, Method};
 use farhelm_proto::ui_channel::{PREFERENCES_KEY, Preferences, TERMINAL_TEXT_SIZE_RANGE};
 use gpui::{
-    AnyElement, App, BorrowAppContext as _, EntityId, Global, InteractiveElement as _,
-    IntoElement as _, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, WeakEntity, div, px,
+    AnyElement, AnyWeakEntity, App, BorrowAppContext as _, EntityId, Global,
+    InteractiveElement as _, IntoElement as _, ParentElement as _, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, div, px,
 };
 
 use super::TextSize;
-use super::attached::AttachedTerminal;
 use crate::assets::Icon;
 use crate::components::{
     BUTTON_JOIN_GAP, Button, Condensed, HoverHelp, IconButton, JoinSide, TOOLBAR_TEXT, Tier,
@@ -69,11 +70,12 @@ pub(crate) struct State {
 
 impl Global for State {}
 
-/// Every terminal made so far, which the shortcut needs at least one live of ([`any_terminal_open`]); dropped ones are
-/// pruned as the next enrolls. A global of its own, apart from [`State`], so a terminal opening does not wake every
-/// terminal's size observer: the terminals step by observing [`State`], never through this list.
+/// Every surface drawn at the terminal text size made so far (terminals and direct-agent surfaces), which the shortcut
+/// needs at least one live of ([`any_terminal_open`]); dropped ones are pruned as the next enrolls. A global of its own,
+/// apart from [`State`], so a surface opening does not wake every terminal's size observer: the surfaces step by
+/// observing [`State`], never through this list.
 #[derive(Default)]
-struct Terminals(Vec<WeakEntity<AttachedTerminal>>);
+struct Terminals(Vec<AnyWeakEntity>);
 
 impl Global for Terminals {}
 
@@ -108,24 +110,33 @@ pub(crate) fn current(cx: &App) -> TextSize {
     held.or(stored).map_or(TextSize::DEFAULT, TextSize::new)
 }
 
-/// Count `terminal` among the open terminals the shortcut steps, as it is made. A terminal that is dropped falls out on
-/// its own.
-pub(crate) fn enroll(terminal: WeakEntity<AttachedTerminal>, cx: &mut App) {
-    let terminals = &mut cx.default_global::<Terminals>().0;
-    terminals.retain(|terminal| terminal.upgrade().is_some());
-    terminals.push(terminal);
+/// Count `surface` among the open surfaces the shortcut steps, as it is made: an attached terminal, or a directly
+/// integrated agent's surface, whose transcript and editor are drawn at the terminal text size and which counts as an
+/// open terminal for the shortcut (R-Q52B9), since a direct-agent session may have no terminal at all. One that is
+/// dropped falls out on its own.
+pub(crate) fn enroll(surface: impl Into<AnyWeakEntity>, cx: &mut App) {
+    let surfaces = &mut cx.default_global::<Terminals>().0;
+    surfaces.retain(|surface| surface.upgrade().is_some());
+    surfaces.push(surface.into());
 }
 
 /// The open terminals, oldest first, for tests that read what each is drawn at.
 #[cfg(test)]
-pub(crate) fn open_terminals(cx: &App) -> Vec<gpui::Entity<AttachedTerminal>> {
+pub(crate) fn open_terminals(cx: &App) -> Vec<gpui::Entity<super::attached::AttachedTerminal>> {
+    use super::attached::AttachedTerminal;
     cx.try_global::<Terminals>()
-        .map(|terminals| terminals.0.iter().filter_map(WeakEntity::upgrade).collect())
+        .map(|terminals| {
+            terminals
+                .0
+                .iter()
+                .filter_map(|surface| surface.upgrade()?.downcast::<AttachedTerminal>().ok())
+                .collect()
+        })
         .unwrap_or_default()
 }
 
-/// Whether any terminal is open, which the shortcut needs to do anything (R-WQ1JJ: "While a terminal is open, the text
-/// size shortcut works wherever focus is").
+/// Whether any surface drawn at the terminal text size is open (a terminal, or a direct-agent surface: [`enroll`]),
+/// which the shortcut needs to do anything (R-WQ1JJ; a direct-agent surface counts as an open terminal, R-Q52B9).
 pub(crate) fn any_terminal_open(cx: &App) -> bool {
     cx.try_global::<Terminals>().is_some_and(|terminals| {
         terminals

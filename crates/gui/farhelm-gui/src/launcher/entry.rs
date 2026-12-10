@@ -368,9 +368,10 @@ fn unsupported_resume_reason(harness: LaunchHarness) -> String {
 }
 
 /// The old app's `restart_with_reason` (`session_view.rs` at the reference commit): a legacy launch is never changed
-/// (Replace with is the way), an agent launch can be edited when its conversation can be resumed or it has a stored
-/// resume command to take a named one, and a command launch when it declared an agent type and a resume command and its
-/// conversation can be resumed. A retired container session supports Delete only.
+/// (Replace with is the way), an agent launch can be edited when its conversation can be resumed or it can take a
+/// named one (a stored resume command, or a directly integrated agent's protocol: R-0B625), and a command launch when
+/// it declared an agent type and a resume command and its conversation can be resumed. A retired container session
+/// supports Delete only.
 pub(super) fn restart_with_reason(row: &SessionRow) -> Option<HostSentence> {
     let info = &row.info;
     let offer = info.restart_offer;
@@ -383,10 +384,12 @@ pub(super) fn restart_with_reason(row: &SessionRow) -> Option<HostSentence> {
         ));
     }
     let reason = match &info.launch {
-        SessionLaunch::Agent {
-            selection, resume, ..
-        } => {
-            if offer == RestartOffer::Resume || resume.is_some() {
+        SessionLaunch::Agent { selection, .. } => {
+            // A launch that can resume at all takes a named conversation when nothing it can resume is captured: a
+            // stored resume command, or a directly integrated agent's protocol (`SessionLaunch::has_resume`, which
+            // answers the second by stream kind, never by harness). The same test as `RestartBaseline::of`, so the
+            // menu never offers an entry that opens nothing.
+            if offer == RestartOffer::Resume || info.launch.has_resume() {
                 return None;
             }
             // Reporting support and a stored resume command are separate facts: an older agent launch can gain

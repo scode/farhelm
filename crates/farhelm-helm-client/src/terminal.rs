@@ -1,6 +1,22 @@
 //! Terminal streams: one WebSocket per attached terminal (a session's agent terminal or one of its tabs), carrying
 //! grid messages both ways. The caller renders; this module only moves messages and keeps the stream attached.
 //!
+//! ## Two codecs, one state machine
+//!
+//! A directly integrated agent's session (experimental, `CONTRACT/direct-agents.md`) has no terminal as its main
+//! surface: its attachment carries the direct-agent stream ([`farhelm_proto::direct_agent`]) instead of the grid, over
+//! the same route with `?stream=direct_agent` (R-4DZA6). Everything this module promises about attaching, the lease,
+//! stamps, the ladder, detach codes, refusals, the bounded feed and the catch-up's idle bound holds for that stream
+//! word for word, so it is the same state machine run over a second codec rather than a copy of it: [`StreamEvent`],
+//! [`StreamHandle`] and [`StreamEvents`] are generic over the messages each way, and the codec (the private `Codec`
+//! trait, with the two markers `Grid` and `DirectAgent`) only decodes output, encodes input, bounds the frame and
+//! says which stream the attach asks for. [`TerminalEvent`], [`TerminalHandle`] and [`TerminalEvents`] are the grid's
+//! names for them, unchanged for every caller; [`DirectAgentEvent`], [`DirectAgentHandle`] and [`DirectAgentEvents`]
+//! are the direct agent's. The two differ in only one capability: a direct-agent stream has no size, so its handle
+//! has no `resize` and its attach asks for none (the helm defaults one the supervisor ignores). In what follows,
+//! "grid message" reads "direct-agent message" for that stream; its replay starts with a
+//! [`farhelm_proto::direct_agent::DirectAgentOutput::Snapshot`] instead of a screen.
+//!
 //! Each stream reconnects on its own, independently of the UI channel and of other streams. The rules come from how
 //! the helm and supervisor decide who holds a terminal (R-CQ5K5, R-A2QJ0):
 //!
@@ -82,9 +98,12 @@
 
 use std::collections::VecDeque;
 
-use farhelm_proto::DetachCode;
-use farhelm_proto::grid::{GRID_MAX_MESSAGE, GridInput, GridOutput};
+use farhelm_proto::direct_agent::{
+    DIRECT_AGENT_MAX_OUTPUT_MESSAGE, DirectAgentError, DirectAgentInput, DirectAgentOutput,
+};
+use farhelm_proto::grid::{GRID_MAX_MESSAGE, GridError, GridInput, GridOutput};
 use farhelm_proto::terminal_socket::{TerminalClientMessage, TerminalServerMessage};
+use farhelm_proto::{DetachCode, StreamKind};
 use futures_util::future::BoxFuture;
 use futures_util::{SinkExt, StreamExt};
 use tokio::sync::mpsc;
@@ -136,6 +155,48 @@ pub struct TerminalAttach {
     pub rows: u16,
 }
 
+/// Which directly integrated agent's main surface to attach. There is no tab (a session's tabs are shell terminals,
+/// attached with [`TerminalAttach`]) and no size: the transcript is laid out by the viewer, not the agent.
+#[derive(Debug, Clone)]
+pub struct DirectAgentAttach {
+    /// The session's served id, as the sessions collection keys it.
+    pub session: String,
+    /// The session view's lease, shared with its shell tabs' streams (see [`AttachmentLease`]).
+    pub lease: AttachmentLease,
+}
+
+/// What one attach asks the helm for, whichever stream it is: the codec-free part of [`TerminalAttach`] or
+/// [`DirectAgentAttach`]. `size` is `None` for a stream that has none, and then no resize ever changes it.
+#[derive(Debug, Clone)]
+struct Target {
+    session: String,
+    tab: Option<String>,
+    lease: AttachmentLease,
+    size: Option<(u16, u16)>,
+}
+
+impl From<TerminalAttach> for Target {
+    fn from(attach: TerminalAttach) -> Target {
+        Target {
+            session: attach.session,
+            tab: attach.tab,
+            lease: attach.lease,
+            size: Some((attach.cols, attach.rows)),
+        }
+    }
+}
+
+impl From<DirectAgentAttach> for Target {
+    fn from(attach: DirectAgentAttach) -> Target {
+        Target {
+            session: attach.session,
+            tab: None,
+            lease: attach.lease,
+            size: None,
+        }
+    }
+}
+
 /// One attachment of a stream, as its [`StreamState::Attached`] announced it: the stamp input carries so that it
 /// reaches only the attachment it was typed for. Stamps count up from 1 per stream, in the order the attachments
 /// began, so one stream never hands out the same stamp twice. A stamp means nothing to another stream.
@@ -145,8 +206,8 @@ pub struct Attachment(pub(crate) u64);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamState {
     Attaching,
-    /// A new attachment began; reset the grid model, a full replay follows. Input for it is stamped with this
-    /// [`Attachment`].
+    /// A new attachment began; reset the grid model (or the direct agent's transcript), a full replay follows. Input
+    /// for it is stamped with this [`Attachment`].
     Attached(Attachment),
     /// The stream dropped and is coming back by itself: shown when each wait begins and again when its attempt starts,
     /// so the status is always the current one. The outage ends at the next `Attached`, or when the stream stops.
@@ -168,26 +229,34 @@ pub enum StreamState {
     Closed,
 }
 
+/// One event of a stream's feed, `O` being its output message ([`GridOutput`] or [`DirectAgentOutput`]).
 #[derive(Debug, Clone, PartialEq)]
-pub enum TerminalEvent {
+pub enum StreamEvent<O> {
     State(StreamState),
-    Output(GridOutput),
+    Output(O),
     /// The attachment's replay is done; what follows is live. At most once per attachment, and never after
-    /// [`TerminalEvent::ReplayIdle`].
+    /// [`StreamEvent::ReplayIdle`].
     ReplayComplete,
     /// The attachment's replay went quiet before its end, past the catch-up's idle bound (see the module docs): the
     /// catch-up is over on what arrived, which may be less than a whole screen, and what follows is live. Not the
     /// supervisor's word that the replay is complete, so a caller must not hold it to that marker's checks. At most
-    /// once per attachment, and never after [`TerminalEvent::ReplayComplete`].
+    /// once per attachment, and never after [`StreamEvent::ReplayComplete`].
     ReplayIdle,
 }
 
-pub(crate) enum Request {
+/// A terminal's grid stream event.
+pub type TerminalEvent = StreamEvent<GridOutput>;
+/// A directly integrated agent's stream event.
+pub type DirectAgentEvent = StreamEvent<DirectAgentOutput>;
+
+/// What a caller asks of its stream, `I` being its input message.
+pub(crate) enum Request<I> {
     /// A group of inputs typed for one attachment, admitted or dropped as a whole.
     Input {
         attachment: Attachment,
-        group: Vec<GridInput>,
+        group: Vec<I>,
     },
+    /// Only a grid stream's handle sends this ([`TerminalHandle::resize`]).
     Resize {
         cols: u16,
         rows: u16,
@@ -197,13 +266,26 @@ pub(crate) enum Request {
     Close,
 }
 
-/// The caller's side of one stream. Cheap to clone.
-#[derive(Clone)]
-pub struct TerminalHandle {
-    requests: mpsc::UnboundedSender<Request>,
+/// The caller's side of one stream, `I` being its input message. Cheap to clone.
+pub struct StreamHandle<I> {
+    requests: mpsc::UnboundedSender<Request<I>>,
 }
 
-impl TerminalHandle {
+/// A terminal's grid stream handle.
+pub type TerminalHandle = StreamHandle<GridInput>;
+/// A directly integrated agent's stream handle. It has no `resize`: the stream has no size.
+pub type DirectAgentHandle = StreamHandle<DirectAgentInput>;
+
+// Written out rather than derived: a derive would ask `I: Clone`, and a handle is cloned without cloning any input.
+impl<I> Clone for StreamHandle<I> {
+    fn clone(&self) -> StreamHandle<I> {
+        StreamHandle {
+            requests: self.requests.clone(),
+        }
+    }
+}
+
+impl<I> StreamHandle<I> {
     /// Send `group`, typed for `attachment`, as one request: its parts go out in order, one message each, and only
     /// while that attachment is the stream's live one. Otherwise the whole group is dropped, not replayed later:
     /// keystrokes typed into a dead terminal must not land in whatever it reconnects to. So is a group with a part
@@ -211,17 +293,10 @@ impl TerminalHandle {
     ///
     /// NOTE: Admission is all or nothing; delivery is not. A socket that fails partway through a group's writes
     /// loses the rest of it, as it would lose any write, and nothing of it is resent on the next attachment.
-    pub fn input(&self, attachment: Attachment, group: Vec<GridInput>) {
+    pub fn input(&self, attachment: Attachment, group: Vec<I>) {
         if !group.is_empty() {
             let _ = self.requests.send(Request::Input { attachment, group });
         }
-    }
-
-    /// Fit the terminal to a new size; also the size every later attach asks for. Sent at once while a socket is
-    /// open; while an attach is still connecting, sent as the first message once its socket opens (its query already
-    /// asked for the old size); at any other time kept for the next attach's query.
-    pub fn resize(&self, cols: u16, rows: u16) {
-        let _ = self.requests.send(Request::Resize { cols, rows });
     }
 
     /// Attach again, taking control from whoever holds the terminal. Only meaningful when detached or refused.
@@ -240,19 +315,85 @@ impl TerminalHandle {
     }
 }
 
-/// The stream's ordered event feed. Bounded: a caller that stops reading stops the stream reading its socket, and
-/// dropping this ends the stream.
-pub struct TerminalEvents {
-    events: mpsc::Receiver<TerminalEvent>,
+impl StreamHandle<GridInput> {
+    /// Fit the terminal to a new size; also the size every later attach asks for. Sent at once while a socket is
+    /// open; while an attach is still connecting, sent as the first message once its socket opens (its query already
+    /// asked for the old size); at any other time kept for the next attach's query.
+    pub fn resize(&self, cols: u16, rows: u16) {
+        let _ = self.requests.send(Request::Resize { cols, rows });
+    }
 }
 
-impl TerminalEvents {
-    pub async fn recv(&mut self) -> Option<TerminalEvent> {
+/// The stream's ordered event feed. Bounded: a caller that stops reading stops the stream reading its socket, and
+/// dropping this ends the stream.
+pub struct StreamEvents<O> {
+    events: mpsc::Receiver<StreamEvent<O>>,
+}
+
+/// A terminal's grid stream feed.
+pub type TerminalEvents = StreamEvents<GridOutput>;
+/// A directly integrated agent's stream feed.
+pub type DirectAgentEvents = StreamEvents<DirectAgentOutput>;
+
+impl<O> StreamEvents<O> {
+    pub async fn recv(&mut self) -> Option<StreamEvent<O>> {
         self.events.recv().await
     }
 
-    pub fn try_recv(&mut self) -> Option<TerminalEvent> {
+    pub fn try_recv(&mut self) -> Option<StreamEvent<O>> {
         self.events.try_recv().ok()
+    }
+}
+
+/// What a stream's codec decides: the only part of a stream that depends on which messages it carries. The state
+/// machine ([`Stream`]) is written once against this, so a rule about attaching, reconnecting or the feed cannot
+/// hold for one stream and not the other.
+///
+/// Private to the crate on purpose: callers name streams by their aliases, and a third codec is a protocol change
+/// (`StreamKind` gaining a variant), not something a caller plugs in.
+pub(crate) trait Codec: 'static {
+    type Output: Send + 'static;
+    type Input: Send + 'static;
+    type Error: std::fmt::Display + Send;
+    /// Which stream the attach asks the helm for.
+    const STREAM: StreamKind;
+    /// The largest output message this stream's socket accepts.
+    const MAX_OUTPUT: usize;
+    fn decode(bytes: &[u8]) -> Result<Self::Output, Self::Error>;
+    fn encode(input: &Self::Input) -> Result<Vec<u8>, Self::Error>;
+}
+
+/// The grid stream's codec: a terminal (an agent's terminal or a shell tab).
+pub(crate) enum Grid {}
+
+impl Codec for Grid {
+    type Output = GridOutput;
+    type Input = GridInput;
+    type Error = GridError;
+    const STREAM: StreamKind = StreamKind::Grid;
+    const MAX_OUTPUT: usize = GRID_MAX_MESSAGE;
+    fn decode(bytes: &[u8]) -> Result<GridOutput, GridError> {
+        GridOutput::decode(bytes)
+    }
+    fn encode(input: &GridInput) -> Result<Vec<u8>, GridError> {
+        input.encode()
+    }
+}
+
+/// The direct-agent stream's codec: a directly integrated agent's main surface.
+pub(crate) enum DirectAgent {}
+
+impl Codec for DirectAgent {
+    type Output = DirectAgentOutput;
+    type Input = DirectAgentInput;
+    type Error = DirectAgentError;
+    const STREAM: StreamKind = StreamKind::DirectAgent;
+    const MAX_OUTPUT: usize = DIRECT_AGENT_MAX_OUTPUT_MESSAGE;
+    fn decode(bytes: &[u8]) -> Result<DirectAgentOutput, DirectAgentError> {
+        DirectAgentOutput::decode(bytes)
+    }
+    fn encode(input: &DirectAgentInput) -> Result<Vec<u8>, DirectAgentError> {
+        input.encode()
     }
 }
 
@@ -264,14 +405,31 @@ pub fn open_terminal(
     attach: TerminalAttach,
     config: ChannelConfig,
 ) -> (TerminalHandle, TerminalEvents) {
+    let dial = helm_dial::<Grid>(endpoint, &config);
+    spawn_stream(attach, config, dial)
+}
+
+/// Attach one directly integrated agent's main surface on the current tokio runtime. Panics outside one.
+///
+/// The same rules as [`open_terminal`]: at most one live stream per session per [`AttachmentLease`].
+pub fn open_direct_agent(
+    endpoint: HelmEndpoint,
+    attach: DirectAgentAttach,
+    config: ChannelConfig,
+) -> (DirectAgentHandle, DirectAgentEvents) {
+    let dial = helm_dial::<DirectAgent>(endpoint, &config);
+    spawn_direct_agent_stream(attach, config, dial)
+}
+
+/// The real [`Dial`]: a socket to the helm, bounded at `C`'s largest output message.
+fn helm_dial<C: Codec>(endpoint: HelmEndpoint, config: &ChannelConfig) -> Dial {
     let watchdog = config.watchdog;
-    let dial: Dial = Box::new(move |path| {
+    Box::new(move |path| {
         let endpoint = endpoint.clone();
         Box::pin(
-            async move { open_socket(&endpoint, path.as_str(), GRID_MAX_MESSAGE, watchdog).await },
+            async move { open_socket(&endpoint, path.as_str(), C::MAX_OUTPUT, watchdog).await },
         )
-    });
-    spawn_stream(attach, config, dial)
+    })
 }
 
 /// How a stream opens one attach's socket at a path [`attach_path`] built. The real one is [`open_socket`] against
@@ -280,17 +438,35 @@ pub fn open_terminal(
 pub(crate) type Dial =
     Box<dyn Fn(ApiPath) -> BoxFuture<'static, Result<Socket, ConnectError>> + Send + Sync>;
 
-/// Start a stream that opens its sockets through `dial`. Panics outside a tokio runtime.
+/// Start a grid stream that opens its sockets through `dial`. Panics outside a tokio runtime.
 pub(crate) fn spawn_stream(
     attach: TerminalAttach,
     config: ChannelConfig,
     dial: Dial,
 ) -> (TerminalHandle, TerminalEvents) {
+    spawn::<Grid>(attach.into(), config, dial)
+}
+
+/// Start a direct-agent stream that opens its sockets through `dial`. Panics outside a tokio runtime.
+pub(crate) fn spawn_direct_agent_stream(
+    attach: DirectAgentAttach,
+    config: ChannelConfig,
+    dial: Dial,
+) -> (DirectAgentHandle, DirectAgentEvents) {
+    spawn::<DirectAgent>(attach.into(), config, dial)
+}
+
+/// The one place a stream task starts, whichever codec it runs.
+fn spawn<C: Codec>(
+    target: Target,
+    config: ChannelConfig,
+    dial: Dial,
+) -> (StreamHandle<C::Input>, StreamEvents<C::Output>) {
     let (handle, events, requests, events_tx) = stream_channels(EVENT_QUEUE);
-    let stream = Stream {
+    let stream = Stream::<C> {
         dial,
         ladder: Ladder::new(config.terminal_ladder.clone()),
-        attach,
+        target,
         config,
         requests,
         events: events_tx,
@@ -306,48 +482,71 @@ pub(crate) fn spawn_stream(
 /// For a caller that must hand out a stream where none may be opened, such as the GUI after a reset retired the UI
 /// session a terminal view was made for: the view then sees the same final state as for a stream it closed itself.
 pub fn closed_terminal() -> (TerminalHandle, TerminalEvents) {
+    closed_stream()
+}
+
+/// [`closed_terminal`] for a directly integrated agent's view.
+pub fn closed_direct_agent() -> (DirectAgentHandle, DirectAgentEvents) {
+    closed_stream()
+}
+
+fn closed_stream<I, O>() -> (StreamHandle<I>, StreamEvents<O>) {
     let (handle, events, _requests, events_tx) = stream_channels(1);
     // The feed has room for exactly this one event, and its receiver is `events`, which is still here.
-    let _ = events_tx.try_send(TerminalEvent::State(StreamState::Closed));
+    let _ = events_tx.try_send(StreamEvent::State(StreamState::Closed));
     (handle, events)
 }
+
+/// Both ends of one stream's channels, as [`stream_channels`] returns them: the caller's handle and feed, then the
+/// request receiver and event sender that serve them.
+pub(crate) type StreamChannels<I, O> = (
+    StreamHandle<I>,
+    StreamEvents<O>,
+    mpsc::UnboundedReceiver<Request<I>>,
+    mpsc::Sender<StreamEvent<O>>,
+);
 
 /// Both ends of one stream's channels: the caller's handle and feed, and the request receiver and event sender that
 /// serve them, with the feed bounded at `capacity`.
 ///
-/// The one place a [`TerminalHandle`] and [`TerminalEvents`] are built, so their fields stay private to this module
-/// while the fake terminal (`crate::fake::terminal`) hands the GUI the same types the real stream does.
-pub(crate) fn stream_channels(
-    capacity: usize,
-) -> (
-    TerminalHandle,
-    TerminalEvents,
-    mpsc::UnboundedReceiver<Request>,
-    mpsc::Sender<TerminalEvent>,
-) {
+/// The one place a [`StreamHandle`] and [`StreamEvents`] are built, so their fields stay private to this module
+/// while the fake streams (`crate::fake::terminal`) hand the GUI the same types the real stream does.
+pub(crate) fn stream_channels<I, O>(capacity: usize) -> StreamChannels<I, O> {
     let (requests_tx, requests) = mpsc::unbounded_channel();
     let (events_tx, events) = mpsc::channel(capacity);
     (
-        TerminalHandle {
+        StreamHandle {
             requests: requests_tx,
         },
-        TerminalEvents { events },
+        StreamEvents { events },
         requests,
         events_tx,
     )
 }
 
-/// The path for one attach: the helm's one terminal route, with the size, lease and tab in the query.
-pub(crate) fn attach_path(attach: &TerminalAttach) -> Result<ApiPath, crate::PathError> {
-    let segments = ["sessions", attach.session.as_str(), "term"];
-    let (cols, rows) = (attach.cols.to_string(), attach.rows.to_string());
-    let mut query = vec![
-        ("cols", cols.as_str()),
-        ("rows", rows.as_str()),
-        ("lease", attach.lease.0.as_str()),
-    ];
-    if let Some(tab) = &attach.tab {
+/// The path for one attach: the helm's one terminal route, with the size, lease and tab in the query, and for any
+/// stream but the grid the stream it reads.
+///
+/// The grid's path names no stream: an absent `stream` means the grid (R-4DZA6), and leaving it out keeps the grid's
+/// attach exactly what it was before a second stream existed. A stream with no size asks for none; the helm fills in
+/// its default, which a direct-agent attachment never uses.
+fn attach_path(target: &Target, stream: StreamKind) -> Result<ApiPath, crate::PathError> {
+    let segments = ["sessions", target.session.as_str(), "term"];
+    let size = target
+        .size
+        .map(|(cols, rows)| (cols.to_string(), rows.to_string()));
+    let mut query = Vec::new();
+    if let Some((cols, rows)) = &size {
+        query.push(("cols", cols.as_str()));
+        query.push(("rows", rows.as_str()));
+    }
+    query.push(("lease", target.lease.0.as_str()));
+    if let Some(tab) = &target.tab {
         query.push(("tab", tab.as_str()));
+    }
+    match stream {
+        StreamKind::Grid => {}
+        StreamKind::DirectAgent => query.push(("stream", stream.word())),
     }
     ApiPath::api(&segments)?.with_query(&query)
 }
@@ -401,24 +600,22 @@ pub(crate) fn retried_refusal(status: u16) -> bool {
     (500..=599).contains(&status)
 }
 
-struct Stream {
+/// One stream's task: the state machine every rule in the module docs describes, for codec `C`.
+struct Stream<C: Codec> {
     dial: Dial,
     /// Where this stream is on its reconnect ladder in the current outage.
     ladder: Ladder,
-    attach: TerminalAttach,
+    target: Target,
     config: ChannelConfig,
-    requests: mpsc::UnboundedReceiver<Request>,
-    events: mpsc::Sender<TerminalEvent>,
+    requests: mpsc::UnboundedReceiver<Request<C::Input>>,
+    events: mpsc::Sender<StreamEvent<C::Output>>,
     /// How many attachments have begun: the newest one's stamp, 0 before the first.
     attachments: u64,
 }
 
-impl Stream {
+impl<C: Codec> Stream<C> {
     async fn run(mut self) {
-        if !self
-            .emit(TerminalEvent::State(StreamState::Attaching))
-            .await
-        {
+        if !self.emit(StreamEvent::State(StreamState::Attaching)).await {
             return;
         }
         loop {
@@ -427,12 +624,10 @@ impl Stream {
                 Some(Ok(socket)) => self.serve(socket).await,
                 Some(Err(ConnectError::Refused { status })) if !retried_refusal(status) => {
                     if !self
-                        .emit(TerminalEvent::State(StreamState::Refused { status }))
+                        .emit(StreamEvent::State(StreamState::Refused { status }))
                         .await
                         || !self.wait_for_take_control().await
-                        || !self
-                            .emit(TerminalEvent::State(StreamState::Attaching))
-                            .await
+                        || !self.emit(StreamEvent::State(StreamState::Attaching)).await
                     {
                         // Closed while waiting for the user: leave through the final `Closed` like every other close.
                         // (When the caller dropped its feed instead, that last emit just fails.)
@@ -462,7 +657,7 @@ impl Stream {
                     let status = self.ladder.schedule(skip_wait);
                     if let Some(wait) = status.next_attempt_in {
                         if !self
-                            .emit(TerminalEvent::State(StreamState::Reconnecting(status)))
+                            .emit(StreamEvent::State(StreamState::Reconnecting(status)))
                             .await
                         {
                             return;
@@ -476,7 +671,7 @@ impl Stream {
                         ..status
                     };
                     if !self
-                        .emit(TerminalEvent::State(StreamState::Reconnecting(in_flight)))
+                        .emit(StreamEvent::State(StreamState::Reconnecting(in_flight)))
                         .await
                     {
                         return;
@@ -488,16 +683,14 @@ impl Stream {
                     tab_unavailable,
                 } => {
                     if !self
-                        .emit(TerminalEvent::State(StreamState::Detached {
+                        .emit(StreamEvent::State(StreamState::Detached {
                             code,
                             reason,
                             tab_unavailable,
                         }))
                         .await
                         || !self.wait_for_take_control().await
-                        || !self
-                            .emit(TerminalEvent::State(StreamState::Attaching))
-                            .await
+                        || !self.emit(StreamEvent::State(StreamState::Attaching)).await
                     {
                         // As for a refusal: a close while detached still reports `Closed`.
                         break;
@@ -506,14 +699,14 @@ impl Stream {
                 }
             }
         }
-        self.emit(TerminalEvent::State(StreamState::Closed)).await;
+        self.emit(StreamEvent::State(StreamState::Closed)).await;
     }
 
     /// Open the socket, serving requests meanwhile. `None` when the stream was closed. A socket comes back already
     /// told the latest size, if a resize during the connect changed it from the one the query asked for.
     async fn connect(&mut self) -> Option<Result<Socket, ConnectError>> {
-        let asked = (self.attach.cols, self.attach.rows);
-        let path = match attach_path(&self.attach) {
+        let asked = self.target.size;
+        let path = match attach_path(&self.target, C::STREAM) {
             Ok(path) => path,
             // An empty or dot session id has no route; the helm would answer 404, so say that.
             Err(_) => return Some(Err(ConnectError::Refused { status: 404 })),
@@ -529,7 +722,7 @@ impl Stream {
                 request = self.requests.recv() => match request {
                     None | Some(Request::Close) => return None,
                     // The query in flight already asked for the old size, so this one is sent once the socket opens.
-                    Some(Request::Resize { cols, rows }) => (self.attach.cols, self.attach.rows) = (cols, rows),
+                    Some(Request::Resize { cols, rows }) => self.target.size = Some((cols, rows)),
                     Some(Request::Input { .. } | Request::TakeControl | Request::ReconnectNow) => {}
                 },
             }
@@ -549,15 +742,16 @@ impl Stream {
     /// end before the replay starts. That is inferred from the supervisor's code, not measured. Sending the resize only
     /// once the attachment is live instead would trade that wait for a reflow, and the history sent again, after the
     /// replay.
+    ///
+    /// A stream with no size (the direct agent's) never gets here with a difference: nothing resizes it.
     async fn send_overtaken_size(
         &self,
         mut socket: Socket,
-        asked: (u16, u16),
+        asked: Option<(u16, u16)>,
     ) -> Result<Socket, ConnectError> {
-        let (cols, rows) = (self.attach.cols, self.attach.rows);
-        if (cols, rows) == asked {
+        let Some((cols, rows)) = self.target.size.filter(|size| Some(*size) != asked) else {
             return Ok(socket);
-        }
+        };
         let resize = control_frame(&TerminalClientMessage::Resize { cols, rows });
         match timeout(self.config.watchdog, socket.send(resize)).await {
             Ok(Ok(())) => Ok(socket),
@@ -580,7 +774,7 @@ impl Stream {
         let mut next_ping = Instant::now() + self.config.ping_interval;
         // Events read from the socket and not yet accepted by the caller's bounded queue. While this is non-empty the
         // socket is not read, so a slow caller slows the stream instead of growing this.
-        let mut pending: VecDeque<TerminalEvent> = VecDeque::new();
+        let mut pending: VecDeque<StreamEvent<C::Output>> = VecDeque::new();
         // When the catch-up's idle bound runs out ("The catch-up's idle bound" in the module docs); `None` once this
         // attachment's replay has ended, by the supervisor's marker or by the bound itself.
         let replay_idle = self.config.replay_idle;
@@ -627,13 +821,13 @@ impl Stream {
                 },
                 _ = self.events.closed(), if !waiting_on_caller => break Ended::Closed,
                 frame = stream.next(), if !waiting_on_caller => match frame {
-                    Some(Ok(Message::Binary(bytes))) => match GridOutput::decode(&bytes) {
+                    Some(Ok(Message::Binary(bytes))) => match C::decode(&bytes) {
                         Ok(output) => {
                             Self::mark_attached(&mut attached, &mut pending, &mut self.attachments);
-                            pending.push_back(TerminalEvent::Output(output));
+                            pending.push_back(StreamEvent::Output(output));
                         }
                         Err(error) => {
-                            tracing::warn!(%error, "the terminal stream carried an undecodable grid message");
+                            tracing::warn!(%error, "the terminal stream carried an undecodable message");
                             // A protocol fault, not a lost link: it would likely recur, so it never skips the wait.
                             break Ended::Dropped { attached, skip_wait: false };
                         }
@@ -646,7 +840,7 @@ impl Stream {
                         // After the bound has ended the catch-up, the supervisor's marker is late and says nothing new.
                         Ok(TerminalServerMessage::ReplayComplete) => if catch_up.take().is_some() {
                             Self::mark_attached(&mut attached, &mut pending, &mut self.attachments);
-                            pending.push_back(TerminalEvent::ReplayComplete);
+                            pending.push_back(StreamEvent::ReplayComplete);
                         },
                         Ok(TerminalServerMessage::Detached { reason, code, tab_unavailable })
                             if detach_stops(code, tab_unavailable) =>
@@ -672,7 +866,7 @@ impl Stream {
                             if !attached || attachment != Attachment(self.attachments) {
                                 continue;
                             }
-                            match group.iter().map(GridInput::encode).collect::<Result<Vec<_>, _>>() {
+                            match group.iter().map(C::encode).collect::<Result<Vec<_>, _>>() {
                                 Ok(frames) => frames.into_iter().map(Message::binary).collect(),
                                 Err(error) => {
                                     tracing::warn!(%error, "dropping a terminal input group that does not encode");
@@ -681,7 +875,7 @@ impl Stream {
                             }
                         }
                         Some(Request::Resize { cols, rows }) => {
-                            (self.attach.cols, self.attach.rows) = (cols, rows);
+                            self.target.size = Some((cols, rows));
                             vec![control_frame(&TerminalClientMessage::Resize { cols, rows })]
                         }
                     };
@@ -710,7 +904,7 @@ impl Stream {
                         break Ended::Dropped { attached, skip_wait: false };
                     }
                     tracing::info!("a terminal replay went quiet before its end; ending its catch-up");
-                    pending.push_back(TerminalEvent::ReplayIdle);
+                    pending.push_back(StreamEvent::ReplayIdle);
                 }
                 _ = sleep_until(next_ping), if !waiting_on_caller => {
                     next_ping = Instant::now() + self.config.ping_interval;
@@ -741,13 +935,13 @@ impl Stream {
     /// Takes the stream's fields rather than `self` because it runs inside the select that borrows the event sender.
     fn mark_attached(
         attached: &mut bool,
-        pending: &mut VecDeque<TerminalEvent>,
+        pending: &mut VecDeque<StreamEvent<C::Output>>,
         attachments: &mut u64,
     ) {
         if !*attached {
             *attached = true;
             *attachments += 1;
-            pending.push_back(TerminalEvent::State(StreamState::Attached(Attachment(
+            pending.push_back(StreamEvent::State(StreamState::Attached(Attachment(
                 *attachments,
             ))));
         }
@@ -771,7 +965,7 @@ impl Stream {
                     None | Some(Request::Close) => return false,
                     Some(Request::TakeControl) if until.is_none() => return true,
                     Some(Request::ReconnectNow) if until.is_some() => return true,
-                    Some(Request::Resize { cols, rows }) => (self.attach.cols, self.attach.rows) = (cols, rows),
+                    Some(Request::Resize { cols, rows }) => self.target.size = Some((cols, rows)),
                     Some(Request::Input { .. } | Request::TakeControl | Request::ReconnectNow) => {}
                 },
                 _ = timeout => return true,
@@ -785,7 +979,7 @@ impl Stream {
     }
 
     /// Hand one event to the caller, waiting for room in the queue. False when the caller dropped its feed.
-    async fn emit(&self, event: TerminalEvent) -> bool {
+    async fn emit(&self, event: StreamEvent<C::Output>) -> bool {
         self.events.send(event).await.is_ok()
     }
 }

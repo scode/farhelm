@@ -244,8 +244,8 @@ use farhelm_grid_model::{
     tunnel_port, web_target,
 };
 use farhelm_helm_client::terminal::{
-    Attachment, AttachmentLease, ReconnectPhase, ReconnectStatus, StreamState, TerminalAttach,
-    TerminalEvent, TerminalEvents, TerminalHandle, TerminalLadder,
+    Attachment, AttachmentLease, ReconnectStatus, StreamState, TerminalAttach, TerminalEvent,
+    TerminalEvents, TerminalHandle,
 };
 use farhelm_input_mapping::pointer::{
     Geometry, MouseDeduper, WheelAccumulator, WheelUnit, mode_reports, wheel_goes_to_program,
@@ -258,9 +258,9 @@ use farhelm_input_mapping::{
 use farhelm_proto::DetachCode;
 use farhelm_proto::grid::{GridInput, MouseEventKind, MouseMode, TerminalState};
 use farhelm_proto::host_appearance::HostColor;
-use farhelm_proto::ui_channel::{HostView, PREFERENCES_KEY, Preferences, SessionRow};
+use farhelm_proto::ui_channel::{PREFERENCES_KEY, Preferences, SessionRow};
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Bounds, ClipboardItem, Context, DispatchPhase, Div,
+    AnyElement, AnyView, App, AppContext as _, Bounds, ClipboardItem, Context, DispatchPhase,
     ElementInputHandler, Entity, EntityInputHandler, ExternalPaths, FocusHandle, HoverListenerMode,
     InteractiveElement, IntoElement, KeyDownEvent, Modifiers, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, NativeKeyIdentity, ParentElement, Pixels, Point, Render,
@@ -271,21 +271,25 @@ use gpui::{
 
 use super::attachments::{self, Attachments, Offered, Paste, Uploaded};
 use super::disclosure::{self, Hidden};
-use super::files::{ClickAction, FileDisclosureView, FileLinks, StatusShown};
+use super::files::{ClickAction, FileDisclosureView, FileLinks, LinkRange, StatusShown};
 use super::tunnels::{self, TunnelPill, Tunnels};
 use super::{CellMetrics, CursorPhase, SelectionModifier, TerminalView, style};
 use crate::actions::{self, KeyOwner};
 use crate::assets::TERMINAL_FONT;
 use crate::components::{
-    self, Banner, Button, HoverHelp, Role, SCROLLBAR_WIDTH, Scrollbar, ScrollbarEvent, Spinner,
-    Tier, scroll_from_controls, status_card, status_heading,
+    self, Banner, HoverHelp, Role, SCROLLBAR_WIDTH, Scrollbar, ScrollbarEvent, Spinner,
 };
 use crate::focus::{self, Mark, OnPress};
-use crate::host_text::{HostSentence, HostText};
+use crate::host_text::HostSentence;
+// What the tests' `use super::*` still finds here, though the code that used them moved to `super::chrome`.
+#[cfg(test)]
+use crate::host_text::HostText;
 use crate::layers::{self, Anchor, LayerId, Popover};
 use crate::render_count;
 use crate::session::{self, UiSession};
 use crate::{theme, ticker};
+#[cfg(test)]
+use farhelm_helm_client::terminal::{ReconnectPhase, TerminalLadder};
 
 /// The most stream events one GUI turn takes before it yields. The prototype's bound (eight messages, at most 2 MiB);
 /// the byte half is gone because the helm client hands over decoded messages, but each one came from a frame of at
@@ -314,48 +318,17 @@ pub(crate) const CONNECTING_TEXT: &str = "Connecting — catching up on this ter
 const PLACEHOLDER_TEXT: f32 = 14.;
 const PLACEHOLDER_PADDING: f32 = 28.;
 
-/// The reconnect card's heading, the old `paintReconnect`'s words, which R-48MNQ quotes.
-pub(crate) const RECONNECTING_TEXT: &str = "Session unavailable — reconnecting";
-
-/// The reconnect card's explanation, the old card's line word for word.
-pub(crate) const RECONNECT_EXPLANATION: &str =
-    "This view reattaches by itself when the connection is back.";
-
-/// The phase line's text size and the space between it and the explanation above it: `.session-unavailable-detail`'s
-/// `font-size: 11.5px` and `margin-top: 7px`.
-const RECONNECT_LINE_TEXT: f32 = 11.5;
-const RECONNECT_LINE_GAP: f32 = 7.;
-
-/// The phase line's selector (the old `.terminal-reconnect-status`), for tests and the bridge.
-pub(crate) const RECONNECT_LINE_ID: &str = "terminal-reconnect-status";
-
-/// Reconnect now's hover help, the old button's tooltip word for word.
-const RECONNECT_NOW_HELP: &str = "Reconnect now: try to reattach this terminal right away";
-
-/// Reconnect now's id, which tests and the test bridge find it by.
-pub(crate) const RECONNECT_NOW_ID: &str = "terminal-reconnect-now";
-
-/// The reconnect card's selector, and its scrim's, for tests and the bridge.
-pub(crate) const RECONNECT_CARD_ID: &str = "terminal-reconnect-card";
-pub(crate) const RECONNECT_SCRIM_ID: &str = "terminal-reconnect-scrim";
-
-/// The red status band's selector, for tests that must tell it from the reconnect card.
-pub(crate) const STATUS_BANNER_ID: &str = "terminal-status-banner";
-
-/// `.session-unavailable-card`'s `max-width: 42rem`.
-const RECONNECT_CARD_MAX_WIDTH: f32 = 672.;
-
-/// The reconnect overlay's `padding: 20px`, between the pane's edge and the card.
-const RECONNECT_SCRIM_PADDING: f32 = 20.;
-
-/// The status line's Reconnect's id, which tests find it by.
-pub(crate) const STATUS_RECONNECT_ID: &str = "terminal-status-reconnect";
-
-/// The status line's Reconnect's hover help. The old app's button in this place was Take control, offered only after
-/// another client took the session over, and its help promised to detach that client. One UI holds the helm at a time,
-/// so the button only attaches this view again (decided by the migration's orchestrator on 2026-11-15), and it takes
-/// the word of the old app's other reattach button, the reconnect card's Reconnect now.
-const STATUS_RECONNECT_HELP: &str = "Reconnect: attach this terminal again";
+// The stream notices every main surface shares (the red band, the reconnect card, the hold, the fault ladder, the host
+// frame and the inert veil) live in `super::chrome`; their names stay importable from here, where they began.
+pub(crate) use super::chrome::{FAULTS_FORGOTTEN_AFTER, STATUS_BANNER_ID};
+pub use super::chrome::{Hold, NoticeHold, StatusLine};
+// The ids and words the terminal's tests (and the session view's) find its notices by.
+use super::chrome::{self, host_frame, inert_scrim};
+#[cfg(test)]
+pub(crate) use super::chrome::{
+    HOST_FRAME_ID, INERT_SCRIM_ID, RECONNECT_CARD_ID, RECONNECT_EXPLANATION, RECONNECT_LINE_ID,
+    RECONNECT_NOW_ID, RECONNECTING_TEXT, STATUS_RECONNECT_ID, reconnect_line,
+};
 
 /// Which terminal an owner attaches: the session's agent terminal or one of its tabs, under the session view's lease.
 #[derive(Clone, Debug)]
@@ -368,13 +341,6 @@ pub struct TerminalTarget {
     pub lease: AttachmentLease,
 }
 
-/// How long after a restart's replay goes live, with no fault since, its fault count starts over (see "Protocol
-/// faults" in the module docs). Not as soon as the replay completes: a peer that faults on live output right after
-/// every replay would then loop on the first rung, a full replay every half second, forever. As long as the ladder's
-/// longest active retry, so a peer that faults again within that time keeps climbing the rungs rather than starting
-/// over at the first; the length is a judgment, not a measurement.
-pub(crate) const FAULTS_FORGOTTEN_AFTER: Duration = Duration::from_secs(15);
-
 /// Opens a stream once the owner knows its size. The app passes its UI session's [`UiSession::terminal_opener`],
 /// which opens nothing once the session is retired; tests pass one that hands out a fake terminal's handle and feed.
 ///
@@ -384,15 +350,6 @@ pub(crate) const FAULTS_FORGOTTEN_AFTER: Duration = Duration::from_secs(15);
 /// holds two live streams under one lease.
 pub type OpenStream = Box<dyn FnMut(TerminalAttach) -> (TerminalHandle, TerminalEvents)>;
 
-/// What the status line says, and whether it offers Reconnect. `reason` is the helm's or supervisor's own
-/// explanation of a detach, which is host-supplied text and is drawn escaped after `words`.
-#[derive(Clone, Debug, PartialEq)]
-pub struct StatusLine {
-    pub words: SharedString,
-    pub reason: Option<HostText>,
-    pub offers_reconnect: bool,
-}
-
 /// What a remembered shell tab's first attach proved. Restore waits through a transient reconnect and falls back
 /// only on a definitive tab refusal before an attachment starts.
 pub(super) enum InitialTabAttach {
@@ -400,26 +357,6 @@ pub(super) enum InitialTabAttach {
     Refused,
     Settled,
 }
-
-/// How much of a terminal's own notices its owner holds back now ([`AttachedTerminal::hold_notices`]).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Hold {
-    /// Nothing: every notice shows as the stream and the program are.
-    #[default]
-    Nothing,
-    /// The reconnect card alone, while the owner's own request drops and reattaches the stream as a matter of course
-    /// (a Restart of the session, whose relaunch moves the viewer with a detach that reconnects). The status line and
-    /// the exit line still show.
-    ReconnectCard,
-    /// Every notice: the status line, the exit line and the reconnect card, for something that both kills the program
-    /// and detaches the viewer (a Delete of the session).
-    Everything,
-}
-
-/// Says, each time the terminal draws, how much of its own notices is held back now (see
-/// [`AttachedTerminal::hold_notices`]). Asked rather than told, so the answer comes from wherever the caller keeps it
-/// and this owner keeps no copy that could go stale.
-pub type NoticeHold = Box<dyn Fn(&App) -> Hold>;
 
 /// Told the pane's size each time the terminal is drawn and measures it (see [`AttachedTerminal::on_measured`]): the
 /// session view's terminal set hands it on to the terminals it is not drawing.
@@ -867,48 +804,13 @@ impl AttachedTerminal {
     }
 
     /// What the status line says now, if anything. `None` while live, while catching up, while the stream comes back
-    /// from a drop by itself (the reconnect card says that: [`AttachedTerminal::reconnecting`]), and once retired.
+    /// from a drop by itself (the reconnect card says that: [`AttachedTerminal::reconnecting`]), and once retired. The
+    /// words are the shared band's ([`chrome::status_line`]), the same for every main surface.
     pub fn status_line(&self) -> Option<StatusLine> {
-        let line = |words: String, reason, offers_reconnect| {
-            Some(StatusLine {
-                words: words.into(),
-                reason,
-                offers_reconnect,
-            })
-        };
         if self.retired {
             return None;
         }
-        // Faults past the restarts' bound: nothing restarts by itself any more, so the band offers the user's Reconnect.
-        if let Some(fault) = &self.fault {
-            return line(fault.to_string(), None, true);
-        }
-        match &self.stream {
-            // A drop the stream recovers from by itself is the reconnect card's, never the red band's (R-48MNQ:
-            // "recoverable drops show no red detach banner").
-            StreamState::Attaching | StreamState::Attached(_) | StreamState::Reconnecting(_) => {
-                None
-            }
-            // The helm client stops a stalled viewer and a refused attach until the user asks again, and nothing else
-            // can ask it to (R-QT6HH: a viewer detached for stalling "keeps its reason", and comes back "because
-            // someone asks"), so every stopping detach and every refusal offers Reconnect. A closed tab is gone, so
-            // there is nothing to reconnect to. A tab that was attached and then closed or reaped says nothing: the
-            // session view drops it at the next pushed tab list, moments later, and R-X6VMT has a tab whose shell exits
-            // disappear "automatically and silently". A tab the helm never attached (one the supervisor cannot find)
-            // still explains itself, or its pane would stay blank.
-            StreamState::Detached {
-                code: Some(DetachCode::TabClosed),
-                ..
-            } if self.attachment.is_some() => None,
-            StreamState::Detached { code, reason, .. } => line(
-                "Detached: ".into(),
-                Some(HostText::from_host(reason.as_str())),
-                *code != Some(DetachCode::TabClosed),
-            ),
-            // The old app's words for a socket it could not open. The helm's status goes to the log, not the screen.
-            StreamState::Refused { .. } => line("Connection error".into(), None, true),
-            StreamState::Closed => line("Connection closed".into(), None, false),
-        }
+        chrome::status_line(&self.stream, self.fault.as_ref(), self.attachment.is_some())
     }
 
     /// Hold back this terminal's own notices, the status line, the exit line and the reconnect card, as far as `hold`
@@ -1382,28 +1284,18 @@ impl AttachedTerminal {
         // A count that a restart's hold was about to forget stands again: this fault is part of the same recovery.
         self.forget_faults = None;
         self.faults = self.faults.saturating_add(1);
-        let rungs = TerminalLadder::default().retries;
-        let of = u32::try_from(rungs.len()).unwrap_or(u32::MAX);
-        let rung = usize::try_from(self.faults - 1)
-            .ok()
-            .and_then(|index| rungs.get(index).copied());
+        let restart = chrome::fault_restart(self.faults);
         tracing::warn!(
             %error,
             fault = self.faults,
-            of,
-            restarting = rung.is_some(),
+            restarting = restart.is_some(),
             "a terminal stream broke the grid format; closing it"
         );
-        match rung {
-            Some(wait) => {
-                let status = ReconnectStatus {
-                    attempt: self.faults,
-                    of,
-                    phase: ReconnectPhase::Retrying,
-                    next_attempt_in: Some(wait),
-                };
+        match restart {
+            Some(status) => {
                 self.recovering(status, failed, cx);
                 let owner = cx.weak_entity();
+                let wait = status.next_attempt_in.unwrap_or_default();
                 self.restart = Some(ticker::after(wait, cx, move |cx| {
                     let _ = owner.update(cx, |owner, cx| owner.restart_stream(cx));
                 }));
@@ -1948,36 +1840,6 @@ fn fit(metrics: CellMetrics, width: f32, height: f32, scale: f32) -> Option<(u16
     ))
 }
 
-/// The reconnect card's phase line for `status`, in the old card's templates word for word (see "The phase line" in
-/// the module docs): an attempt in flight or a wait for one, while retrying or while probing. Only the retrying lines
-/// carry the attempt, and only the waits carry the seconds.
-fn reconnect_line(status: ReconnectStatus) -> String {
-    let ReconnectStatus {
-        attempt: n,
-        of,
-        phase,
-        next_attempt_in,
-    } = status;
-    match (phase, next_attempt_in.map(rounded_seconds)) {
-        (ReconnectPhase::Retrying, None) => format!("Reconnecting (attempt {n} of {of})…"),
-        (ReconnectPhase::Retrying, Some(seconds)) => {
-            format!("Reconnecting in {seconds}s (attempt {n} of {of})…")
-        }
-        (ReconnectPhase::Probing, None) => {
-            "Checking whether this terminal is reachable again…".to_owned()
-        }
-        (ReconnectPhase::Probing, Some(seconds)) => format!(
-            "Retrying every {seconds}s; this terminal reattaches on its own once the connection is back"
-        ),
-    }
-}
-
-/// `wait` in whole seconds, rounded to the nearest with a half second rounding up: the old card's
-/// `Math.round(delayMs / 1000)`, so the ladder's first rung reads "1s" rather than "0s".
-fn rounded_seconds(wait: Duration) -> u128 {
-    (wait.as_millis() + 500) / 1000
-}
-
 /// The exit line's words, the old app's `exitText`.
 pub(crate) fn exit_text(exit: ExitState) -> String {
     match exit {
@@ -2081,112 +1943,39 @@ fn lift_rows(rows: u16, cell_height: f32, room: f32, exit: bool, band: bool) -> 
 }
 
 impl AttachedTerminal {
-    /// The status line: the old terminal's red `.banner` (the shared [`Banner`]), with Reconnect in `.banner-reclaim`'s
-    /// place. It sits above the grid in the pane's flow, as the old banner did, but the fit measures the whole pane,
-    /// so showing or hiding it never resizes the program. The screen is lifted by whole rows (see [`lift_rows`]).
+    /// The status line: the shared red band ([`chrome::status_banner`]). It sits above the grid in the pane's flow, as
+    /// the old banner did, but the fit measures the whole pane, so showing or hiding it never resizes the program. The
+    /// screen is lifted by whole rows (see [`lift_rows`]).
     fn banner(&self, line: StatusLine, cx: &mut Context<Self>) -> Banner {
-        let mut sentence = HostSentence::new("terminal-status").text(line.words);
-        if let Some(reason) = &line.reason {
-            sentence = sentence.host(reason);
-        }
         let owner = cx.weak_entity();
         // Reconnect is not offered under an inert terminal's veil, where Tab could still reach it.
-        Banner::new(sentence).when(line.offers_reconnect && !self.inert, |banner| {
-            banner.action(
-                Button::new(
-                    STATUS_RECONNECT_ID,
-                    "Reconnect",
-                    HoverHelp::tooltip(STATUS_RECONNECT_HELP),
-                    Role::Button,
-                )
-                .on_click(move |_, _, cx| {
-                    let _ = owner.update(cx, |owner, cx| owner.reconnect(cx));
-                }),
-            )
+        chrome::status_banner(line, !self.inert, move |cx| {
+            let _ = owner.update(cx, |owner, cx| owner.reconnect(cx));
         })
     }
 
-    /// The reconnect card over its scrim, its spinner at `step` (see "The reconnect card" in the module docs): the old
-    /// `.terminal-connecting.terminal-reconnecting` overlay and its `.session-unavailable-card`, with the heading, the
-    /// explanation, the phase line for `status` (the old `.terminal-reconnect-status`) and Reconnect now.
-    ///
-    /// The button is the component layer's neutral tier in its compact geometry, the closest to the old
-    /// `.terminal-reconnect-now` (12 pixels of text, `padding: 1px 8px`); it keeps the component's own text size and
-    /// its 2-pixel padding.
+    /// The reconnect card over its scrim, its spinner at `step` (see "The reconnect card" in the module docs), drawn by
+    /// [`chrome::reconnect_card`] with this terminal's Reconnect now and drop handler.
     fn reconnect_card(
         &self,
         step: u8,
         status: ReconnectStatus,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let palette = theme::palette(cx);
         let owner = cx.weak_entity();
-        let button = Button::new(
-            RECONNECT_NOW_ID,
-            "Reconnect now",
-            HoverHelp::tooltip(RECONNECT_NOW_HELP),
-            Role::Button,
+        let dropped = cx.weak_entity();
+        chrome::reconnect_card(
+            step,
+            status,
+            &self.card_scroll,
+            move |cx| {
+                let _ = owner.update(cx, |owner, cx| owner.reconnect_now(cx));
+            },
+            move |paths, window, cx| {
+                let _ = dropped.update(cx, |owner, cx| owner.dropped(paths, window, cx));
+            },
+            cx,
         )
-        .tier(Tier::Neutral)
-        .compact()
-        .on_click(move |_, _, cx| {
-            let _ = owner.update(cx, |owner, cx| owner.reconnect_now(cx));
-        });
-        let card = status_card(cx)
-            .id("terminal-reconnect-card")
-            .debug_selector(|| RECONNECT_CARD_ID.into())
-            // `max-width: min(42rem, 100%)`: the cap, and the scrim's row shrinks the card to a narrower pane, wrapping
-            // its words. A fitting card is centered, and a pane too short for it scrolls the card rather than cutting
-            // off its button; the scroll region lets Tab onto the button bring it into view.
-            .max_w(px(RECONNECT_CARD_MAX_WIDTH))
-            .max_h_full()
-            .overflow_y_scroll()
-            // The card takes the pointer: a press on its words must not reach the screen behind it. The scrim around
-            // it does not (see the module docs).
-            .occlude()
-            // The drop hook: occluding, the card hides the pane's own drop target under it, so a file dropped on the
-            // card would be lost without a target of its own. The terminal is reconnecting, so the drop is refused.
-            .on_drop(cx.listener(Self::dropped))
-            .child(status_heading(step, RECONNECTING_TEXT, cx))
-            .child(
-                div()
-                    .mt(px(9.))
-                    .text_size(px(12.))
-                    .text_color(theme::color(palette.fg_1))
-                    .child(RECONNECT_EXPLANATION),
-            )
-            .child(
-                div()
-                    .debug_selector(|| RECONNECT_LINE_ID.into())
-                    .mt(px(RECONNECT_LINE_GAP))
-                    .text_size(px(RECONNECT_LINE_TEXT))
-                    .text_color(theme::color(palette.fg_2))
-                    .child(reconnect_line(status)),
-            )
-            .child(div().mt(px(10.)).flex().child(button));
-        // Tab onto Reconnect now scrolls the button into view, which in a short pane scrolls the heading and the
-        // explanation above it out of view. Page Up, Page Down, Home and End from the button scroll the card, so the
-        // keyboard can bring them back as the wheel can (R-W4PPP).
-        let card = scroll_from_controls(card, &self.card_scroll);
-        // No listener, no focus tracking and no occlusion, so GPUI gives the scrim no hitbox, as the Delete scrim has
-        // none: a press beside the card reaches the terminal.
-        div()
-            .id("terminal-reconnect-scrim")
-            .debug_selector(|| RECONNECT_SCRIM_ID.into())
-            .role(Role::Status)
-            .aria_label(RECONNECTING_TEXT)
-            .absolute()
-            .top_0()
-            .left_0()
-            .right_0()
-            .bottom_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .p(px(RECONNECT_SCRIM_PADDING))
-            .bg(theme::color(palette.scrim))
-            .child(focus::scroll_region(card, &self.card_scroll))
-            .into_any_element()
     }
 
     /// The shown screen, lifted to fit its room, with its exit line below its last row.
@@ -2595,54 +2384,11 @@ impl Render for AttachedTerminal {
     }
 }
 
-/// The thin frame around a session's terminal in its host's identity color ([`AttachedTerminal::frame_color`]): a
-/// 4-pixel band inside the pane's padding, as the old app drew it (an inset shadow over the terminal's padding, so the
-/// grid neither moves nor shrinks). It takes no pointer: it draws no hitbox.
-fn host_frame(color: HostColor, cx: &App) -> AnyElement {
-    div()
-        .debug_selector(|| HOST_FRAME_ID.into())
-        .absolute()
-        .top_0()
-        .left_0()
-        .right_0()
-        .bottom_0()
-        .border(px(HOST_FRAME_WIDTH))
-        .border_color(theme::color(crate::hosts::identity::tint(
-            color,
-            theme::palette(cx),
-        )))
-        .into_any_element()
-}
-
-/// The frame's selector, for tests and the bridge.
-pub(crate) const HOST_FRAME_ID: &str = "terminal-host-frame";
-
-/// The frame's width (`box-shadow: inset 0 0 0 4px`), inside the pane's padding.
-const HOST_FRAME_WIDTH: f32 = 4.;
-
-/// The veil over an inert terminal ([`AttachedTerminal::set_inert`]): the old terminal scrim (`--scrim`) across the
-/// whole pane, status line included, taking every press, hover and wheel turn, so the terminal under it is seen and not
-/// touched.
-fn inert_scrim(cx: &App) -> Div {
-    div()
-        .debug_selector(|| INERT_SCRIM_ID.into())
-        .absolute()
-        .top_0()
-        .left_0()
-        .right_0()
-        .bottom_0()
-        .bg(theme::color(theme::palette(cx).scrim))
-        .occlude()
-}
-
-/// The inert terminal's veil's element id, and the bridge's selector for it.
-pub(crate) const INERT_SCRIM_ID: &str = "terminal-inert-scrim";
-
 // ---- Links -----------------------------------------------------------------------------------------------------------
 
 /// How far, in pixels, a press on a link may wander before its release and still count as a click (the old app's
 /// `CLICK_JITTER_PX`); R-Y6G4A: small pointer jitter still counts as a click, a drag never opens.
-const CLICK_JITTER: f32 = 4.;
+pub(crate) const CLICK_JITTER: f32 = 4.;
 
 /// Who a click on a web link belongs to, from the Terminal settings' link choice (the shared preference
 /// `terminal_link_click`; unset means intercept).
@@ -2877,8 +2623,9 @@ impl AttachedTerminal {
                 };
                 let released = disclosure::visibility(&shown.drawn, window);
                 let modifiers = event.modifiers;
+                let link = LinkRange::Grid(press.link.clone());
                 self.files.update(cx, |files, cx| {
-                    files.clicked(&press.link, press.visibility, released, modifiers, cx)
+                    files.clicked(&link, press.visibility, released, modifiers, cx)
                 })
             };
             if let Some(refusal) = refusal {
@@ -2982,7 +2729,9 @@ impl AttachedTerminal {
     /// when the new link's cells and path would match the looser identity used at click release.
     fn file_hover_ready(&self, link: &TerminalLink, cx: &App) -> bool {
         let files = self.files.read(cx);
-        !self.refusal_waits_for_hover && files.tracking() == Some(link) && files.ready_for(link)
+        !self.refusal_waits_for_hover
+            && files.tracking().and_then(LinkRange::grid) == Some(link)
+            && files.ready_for(&LinkRange::Grid(link.clone()))
     }
 
     /// Follow the hovered path after the frame. Pending and unsuccessful checks are tracked without a popover.
@@ -2992,8 +2741,9 @@ impl AttachedTerminal {
             .as_ref()
             .and_then(|view| view.read(cx).hovered_link())
             .filter(|link| link.kind == LinkKind::Path && !self.refusal_waits_for_hover);
-        if self.files.read(cx).tracking() != wanted {
-            let (files, platform, wanted) = (self.files.clone(), self.platform, wanted.cloned());
+        if self.files.read(cx).tracking().and_then(LinkRange::grid) != wanted {
+            let (files, platform) = (self.files.clone(), self.platform);
+            let wanted = wanted.cloned().map(LinkRange::Grid);
             cx.defer(move |cx| files.update(cx, |files, cx| files.follow(wanted, platform, cx)));
         }
     }
@@ -3006,17 +2756,7 @@ impl AttachedTerminal {
             .as_ref()
             .and_then(|view| view.read(cx).hovered_link())
             .is_some_and(|link| tunnel_port(&link.uri).is_some());
-        if self.platform != Platform::Mac {
-            return;
-        }
-        let tunnels = self.tunnels.clone();
-        if loopback && tunnels.read(cx).unrequested() {
-            cx.defer(move |cx| tunnels.update(cx, |tunnels, cx| tunnels.request(cx)));
-        } else if !loopback && tunnels.read(cx).retry_wanted() {
-            // A failed read is tried again the next time a loopback link is hovered, not while this one still is,
-            // which would send it again every frame.
-            cx.defer(move |cx| tunnels.update(cx, |tunnels, _| tunnels.rearm()));
-        }
+        tunnels::follow_loopback_hover(&self.tunnels, loopback, self.platform, cx);
     }
 
     /// What the terminal takes from the pushed state, on every change of it: the tunnel reads that are due
@@ -3032,25 +2772,9 @@ impl AttachedTerminal {
         }
     }
 
-    /// The color the thin frame around this session's terminal takes (R-64VZZ: "when on, every session's thin terminal
-    /// frame takes its host icon's color"): its host's identity color while the shared preference (R-VBCAF) is on, the
-    /// default color drawing in the ordinary foreground; `None` while the preference is off or unset (it starts off),
-    /// or the session or its host is not listed. Only the frame changes: the terminal's background, palette and size
-    /// stay as they are.
+    /// The color the thin frame around this session's terminal takes ([`chrome::frame_color`]).
     fn frame_color(&self, cx: &App) -> Option<HostColor> {
-        let store = session::current_store(cx)?;
-        let collections = store.read(cx).collections();
-        let on = collections
-            .get::<Preferences>(PREFERENCES_KEY)
-            .and_then(|preferences| preferences.color_terminal_frames)
-            == Some(true);
-        if !on {
-            return None;
-        }
-        let row = collections.get::<SessionRow>(&self.target.session)?;
-        collections
-            .get::<HostView>(&HostView::key(row.host))
-            .map(|host| host.color)
+        chrome::frame_color(&self.target.session, cx)
     }
 
     /// Draw at the current text size ([`super::text_size::current`]) when it changed: re-measure the cell, hand the new
@@ -3367,7 +3091,11 @@ impl AttachedTerminal {
         let view = self.committed.clone()?;
         let anchor = self.disclosure_anchor.clone()?;
         let content: AnyView = if shown.link.file_path().is_some() {
-            let stat = self.files.read(cx).ready_stat(&shown.link)?.clone();
+            let stat = self
+                .files
+                .read(cx)
+                .ready_stat(&LinkRange::Grid(shown.link.clone()))?
+                .clone();
             let drawn = shown.drawn.clone();
             cx.new(|_| FileDisclosureView {
                 stat,
@@ -4626,6 +4354,12 @@ impl EntityInputHandler for TerminalInputHandler {
     ) -> Option<usize> {
         None
     }
+}
+
+/// Go to the back of the executor's queue once: what a stream's delivery loop awaits between batches, so a flood of
+/// events never takes a whole turn of the main thread. The direct-agent view's loop uses it too.
+pub(crate) async fn yield_now() {
+    YieldNow(false).await
 }
 
 /// A future that is pending once, waking itself, so the task awaiting it goes to the back of its executor's queue.

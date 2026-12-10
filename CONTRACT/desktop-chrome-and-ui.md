@@ -94,7 +94,7 @@ keyboard-focus part; the session list's own rows and filters are in the session-
 **Text-field keys**
 
 - R-RSZ8T: On macOS and Linux, text fields support Emacs-style Ctrl keys (F/B, N/P, A/E, D/H, K; list in detail); a
-  focused terminal sends them to its program.
+  focused terminal sends them to its program, and a directly integrated agent's prompt editor is a text field.
 - R-SM9VF: Linux text fields have no Select All shortcut, because Ctrl+A moves to the start of the line (accepted).
 
 **The quick switcher**
@@ -417,7 +417,7 @@ review
 ### R-QZBPF: The Linux Delete chord and other owners
 
 In those editors Ctrl+Shift+Backspace keeps its editing meaning. While a modal is shown, the Delete shortcut does not
-act.
+act. A directly integrated agent's prompt editor is one of those editors.
 
 enforced_by: test:crates/gui/farhelm-gui/src/actions_tests.rs::the_linux_delete_chord_leaves_a_text_field_alone,
 test:crates/gui/farhelm-gui/src/actions_tests.rs::the_linux_delete_chord_leaves_the_field_that_keeps_line_breaks_alone,
@@ -448,7 +448,8 @@ review
 
 Text fields use Ctrl+F and Ctrl+B to move forward and back by a character, Ctrl+N and Ctrl+P to move down and up, Ctrl+A
 and Ctrl+E to move to the start and end of the line, Ctrl+D and Ctrl+H to delete forward and back, and Ctrl+K to delete
-to the end of the line. Where arrow keys move through suggestions, Ctrl+N and Ctrl+P do the same.
+to the end of the line. Where arrow keys move through suggestions, Ctrl+N and Ctrl+P do the same. A directly integrated
+agent's prompt editor is a text field, not a terminal, so it edits with these keys too.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/components/tests/text_input.rs::control_keys_edit_text_in_fields_and_text_areas,

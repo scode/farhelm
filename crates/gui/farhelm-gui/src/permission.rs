@@ -21,7 +21,46 @@ use farhelm_proto::SessionLaunch;
 
 use crate::assets::Icon;
 use crate::harness;
+use crate::host_text::HostText;
 use crate::theme::{Palette, Token};
+
+/// A directly integrated agent's launch choices that its command line does not carry (R-X68AF, R-SEM24): Farhelm
+/// applies the model, the effort and the permission mode through the agent's protocol once it starts (Antigravity
+/// (ACP) runs as a bare `agy acp`), so the recorded command alone would under-describe the launch. The session
+/// details bar's command field names them in its hover help, which costs the bar no width, and the row's
+/// permission hover names them after its stored command. It lives here because both surfaces read it, as both read
+/// the shield.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ProtocolSettings {
+    /// The model as the launch chose it, host text (a custom model is whatever the user typed); `None` for the agent's
+    /// default.
+    pub(crate) model: Option<HostText>,
+    /// The effort's name, the launcher's own words (a custom effort is the user's, drawn as host text).
+    pub(crate) effort: HostText,
+    /// The permission mode's name, the launcher's own words.
+    pub(crate) permission: &'static str,
+}
+
+impl ProtocolSettings {
+    /// The protocol-applied choices of `launch`, or `None` when its agent is not directly integrated
+    /// (`AgentKind::stream_kind`, the one answer to whether a session's main surface is a stream of the agent's
+    /// protocol) or the session was not an agent launch. The details bar's command field and the row's permission
+    /// hover both name them (R-X68AF).
+    pub(crate) fn of(launch: &SessionLaunch) -> Option<Self> {
+        let SessionLaunch::Agent { selection, .. } = launch else {
+            return None;
+        };
+        if selection.harness.agent_kind().stream_kind() != farhelm_proto::StreamKind::DirectAgent {
+            return None;
+        }
+        let stored = selection.harness.stored_permission(selection.permissions);
+        Some(ProtocolSettings {
+            model: selection.model.as_deref().map(HostText::from_host),
+            effort: HostText::from_host(words::launch_effort_label(selection.effort.as_ref())),
+            permission: words::permission_display(stored),
+        })
+    }
+}
 
 /// Drawings shared by launch modes with the same permission classification.
 /// Each surface can explain the specific mode in its description.

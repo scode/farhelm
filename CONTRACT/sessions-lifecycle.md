@@ -355,14 +355,19 @@ registration, or its loss of resumption, explains why Restart is unavailable and
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::unread_custom_registration_keeps_the_required_restart_conversation_visible,
-test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::disabling_custom_resumption_updates_restart_with
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::disabling_custom_resumption_updates_restart_with,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::a_direct_agents_restart_with_requires_a_conversation_while_none_can_be_resumed,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::a_direct_agents_restart_with_needs_no_conversation_once_it_can_resume,
+test:crates/gui/farhelm-gui/src/launcher/draft_tests.rs::restart_with_is_offered_for_a_directly_integrated_launch
 
 ### R-V600X: Restart with's action and ordinary rules
 
 The launcher's ordinary controls, templates, validation and Enter rules apply in restart mode.
 
 enforced_by:
-test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_stops_a_working_agent_with_consent, review
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::restart_with_stops_a_working_agent_with_consent,
+test:crates/gui/farhelm-gui/src/launcher/restart_with_tests.rs::a_direct_agents_restart_with_offers_the_launchers_own_choices,
+review
 
 ### R-6S5D7: When Restart with asks before stopping
 

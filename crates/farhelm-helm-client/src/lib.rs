@@ -14,7 +14,8 @@
 //! - [`collections`] applies that feed to keyed collections with one generic code path.
 //! - [`terminal`] attaches terminal streams (the agent terminal and tabs) and reconnects them, on a reconnect ladder of
 //!   their own whose every wait and attempt the terminal's outage card is told about
-//!   ([`terminal::ReconnectStatus`]).
+//!   ([`terminal::ReconnectStatus`]). The same state machine carries a directly integrated agent's main surface
+//!   (experimental) over the direct-agent codec instead of the grid.
 //! - `reconnect` holds the two reconnect policies: the UI channel's doubling backoff and the terminal ladder.
 //! - [`transfers`] is the plain-HTTP side: a file path's hover check, saving a file into Downloads, reading a small
 //!   file's contents for the clipboard, and attachment uploads. The transfers stay off the UI channel so a large one
@@ -22,9 +23,9 @@
 //!   its module docs).
 //! - [`ApiPath`] (from `farhelm-proto`, where the helm decodes it too) is the only constructor of a command path.
 //! - `fake` stands in for the helm in GUI tests, in process and without a runtime: the UI channel, terminal streams
-//!   through `fake::terminal::FakeTerminal`, and file transfers through `fake::transfers::FakeTransfers`. It exists
-//!   only in this crate's own tests and with the `test-support` feature, which the GUI turns on for its tests alone,
-//!   so the app never compiles it.
+//!   through `fake::terminal::FakeTerminal` (and direct-agent streams through `FakeDirectAgent` there), and file
+//!   transfers through `fake::transfers::FakeTransfers`. It exists only in this crate's own tests and with the
+//!   `test-support` feature, which the GUI turns on for its tests alone, so the app never compiles it.
 
 pub mod channel;
 pub mod collections;
@@ -117,6 +118,16 @@ impl HelmConnection {
     ) -> (terminal::TerminalHandle, terminal::TerminalEvents) {
         let _guard = self.handle.enter();
         terminal::open_terminal(self.endpoint.clone(), attach, config)
+    }
+
+    /// Attach one directly integrated agent's main surface. See [`terminal::open_direct_agent`].
+    pub fn direct_agent(
+        &self,
+        attach: terminal::DirectAgentAttach,
+        config: ChannelConfig,
+    ) -> (terminal::DirectAgentHandle, terminal::DirectAgentEvents) {
+        let _guard = self.handle.enter();
+        terminal::open_direct_agent(self.endpoint.clone(), attach, config)
     }
 }
 

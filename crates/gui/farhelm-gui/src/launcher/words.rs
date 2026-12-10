@@ -65,6 +65,28 @@ pub(super) const fn agent_note(harness: LaunchHarness) -> Option<&'static str> {
     }
 }
 
+/// What an experimental integration's harness chip and search row say after its name (R-X7A0R: "the launcher"
+/// marks it). Only the drawn words change: the chip keeps its plain label as its identity, so focus, tests and the
+/// docs' captures that find it by `launcher-harness-<label>` are unaffected.
+pub(crate) const EXPERIMENTAL_SUFFIX: &str = " · experimental";
+
+/// The note under an experimental integration's choices once it is chosen (R-X7A0R's selection notice), drawn where
+/// [`agent_note`] draws Cursor's. It is decided by `LaunchHarness::is_experimental`, the one place an integration is
+/// marked experimental, never by naming the harness.
+pub(super) const EXPERIMENTAL_NOTE: &str = "Experimental: Farhelm runs this agent through its protocol and draws \
+     the session itself instead of showing the agent's own terminal. It may still change.";
+
+/// A harness's name as its chip and search row draw it: [`harness_label`](super::draft::harness_label), with
+/// [`EXPERIMENTAL_SUFFIX`] for an experimental integration.
+pub(crate) fn choice_label(harness: LaunchHarness) -> String {
+    let label = super::draft::harness_label(harness);
+    if harness.is_experimental() {
+        format!("{label}{EXPERIMENTAL_SUFFIX}")
+    } else {
+        label.to_owned()
+    }
+}
+
 /// The order the launcher lists agent types in its searches and its model list (the old `HARNESS_SEARCH_ORDER`).
 /// It differs from [`HARNESS_PICKER_ORDER`] only in where Grok sits; both orders predate the GPUI app and are kept.
 pub(super) const HARNESS_SEARCH_ORDER: [LaunchHarness; 13] = [

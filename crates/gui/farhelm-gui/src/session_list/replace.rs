@@ -99,6 +99,10 @@ fn replaced_program(row: &SessionRow) -> &'static str {
             "interrupted by a host reboot or a Farhelm update, which ended the agent, but replacing still discards the \
              conversation"
         }
+        SessionStatus::Error { .. } if super::stop::may_run_after_error(row) => {
+            "the agent failed and may still be running — replacing kills it and discards any conversation the \
+             session could resume"
+        }
         SessionStatus::Error { .. } => {
             "the agent never started, but replacing still discards any conversation the session could resume"
         }

@@ -22,6 +22,10 @@
 //! Offsets here are byte offsets into the recognition text, each byte mapped to the cell that owns it. The old code
 //! counted UTF-16 units; its 8192-character bounds are kept in UTF-16 units, so the same output reaches the same
 //! limit.
+//!
+//! Text with no cells gets the same rules through [`text_links`]: one line of a directly integrated agent's transcript,
+//! read for its web addresses and paths exactly as a terminal row is, so a path is offered (or not) the same on either
+//! surface. It has no hyperlinks and no cut rows, so only the web-address-first ordering and the path tokens apply.
 
 use crate::{
     GridModel, LinkKind, Position, Selection, SelectionMode, TerminalLink, constant_regex,
@@ -140,6 +144,37 @@ fn path_tokens(text: &str) -> Vec<(usize, usize)> {
             found.push((start, start + path.len()));
         }
     }
+    found
+}
+
+/// The web addresses and file paths in one line of plain text that has no terminal cells (a directly integrated agent's
+/// transcript row), as byte ranges with their kind, in text order: [`LinkKind::Text`] for a printed web address,
+/// [`LinkKind::Path`] for a printed path. Never [`LinkKind::Osc`]: plain text has no program hyperlinks.
+///
+/// The recognizers are the terminal's own, so a line reads the same here as printed in a terminal: web addresses come
+/// first and own their bytes (a path overlapping one is dropped, as [`GridModel::path_link_at`] lets a printed address
+/// own its cells), and paths follow the same conservative rules. A line over [`MAX_TEXT_UNITS`] UTF-16 units has no
+/// path links at all, as a terminal's over-long logical line has none.
+///
+/// This is recognition only, as everywhere in this crate: a web range still passes [`crate::web_target`] before a click
+/// opens it, and a path still needs the session's host to say what it names (R-F53V8).
+pub fn text_links(text: &str) -> Vec<(LinkKind, std::ops::Range<usize>)> {
+    let web = crate::links::text_web_ranges(text);
+    let paths = if text.encode_utf16().count() > MAX_TEXT_UNITS {
+        Vec::new()
+    } else {
+        path_tokens(text)
+    };
+    let mut found: Vec<(LinkKind, std::ops::Range<usize>)> = paths
+        .into_iter()
+        .filter(|&(start, end)| {
+            !web.iter()
+                .any(|range| start < range.end && range.start < end)
+        })
+        .map(|(start, end)| (LinkKind::Path, start..end))
+        .chain(web.iter().cloned().map(|range| (LinkKind::Text, range)))
+        .collect();
+    found.sort_by_key(|(_, range)| range.start);
     found
 }
 

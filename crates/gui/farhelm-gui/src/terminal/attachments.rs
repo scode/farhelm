@@ -359,6 +359,18 @@ impl Uploaded {
     pub(crate) fn typed(&self) -> String {
         shell_safe_path(&self.path) + PATH_SEPARATOR
     }
+
+    /// The name the upload was shown under, for an owner that shows the upload rather than typing it (a direct agent's
+    /// attachment chip).
+    pub(crate) fn name(&self) -> &HostText {
+        &self.name
+    }
+
+    /// The attachment's host path, as the helm reported it, unquoted: for an owner that hands the path on as data (a
+    /// direct agent's prompt carries it in `SendPrompt.attachments`) rather than typing it at a shell.
+    pub(crate) fn path(&self) -> &str {
+        &self.path
+    }
 }
 
 /// Upload results left by a retired terminal, keyed by the same session key as the window selection.

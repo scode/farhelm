@@ -19,16 +19,16 @@
 //!   action for the same reason. A fourth, [`move_within_control`], needs none and is the component layer's alone: it
 //!   carries focus inside the control whose arrow key is being handled (a radio group, for one).
 //! - **Home.** When nothing holds focus and no layer that holds focus is open, focus goes home, which R-S0XCJ and the
-//!   rules after it define: the selected session's terminal, Welcome's Start a session in the main pane when there are
-//!   no sessions (R-R9CNH; no home while it is disabled), a stopped session's card when the selected session has
-//!   stopped. The views that own those set it: [`set_home`] in general, and
-//!   [`choose_terminal`] when the user chooses a session (its terminal becomes home and takes focus). Only when none of
-//!   them is on screen does focus rest on the window's root view, which is not a tab stop, so a key press still starts
-//!   inside Farhelm's key context. "On screen" is literal: a home the frame on screen does not draw counts as none
-//!   ([`drawn_home`]), since focus on an undrawn handle takes no keys at all, and after every frame a window resting on
-//!   its root goes home once that frame draws it ([`settle_home`]). When the focused shell tab closes, the terminal
-//!   set chooses the nearest earlier surviving tab or the main terminal. The session pane makes that terminal home,
-//!   so the ordinary home move transfers focus.
+//!   rules after it define: the selected session's terminal (a directly integrated agent's surface in its session),
+//!   Welcome's Start a session in the main pane when there are no sessions (R-R9CNH; no home while it is disabled), a
+//!   stopped session's card when the selected session has stopped. The views that own those set it: [`set_home`] in
+//!   general, and [`choose_terminal`] when the user chooses a session (its terminal becomes home and takes focus). Only
+//!   when none of them is on screen does focus rest on the window's root view, which is not a tab stop, so a key press
+//!   still starts inside Farhelm's key context. "On screen" is literal: a home the frame on screen does not draw counts
+//!   as none ([`drawn_home`]), since focus on an undrawn handle takes no keys at all, and after every frame a window
+//!   resting on its root goes home once that frame draws it ([`settle_home`]). When the focused shell tab closes, the
+//!   terminal set chooses the nearest earlier surviving tab or the main terminal. The session pane makes that terminal
+//!   home, so the ordinary home move transfers focus.
 //! - **The dialog stack's trap and restore**, together with the layer manager, which records who opened each layer and
 //!   what was focused at the time. Tab and Shift+Tab stay inside the topmost layer; closing a layer returns focus to
 //!   where it was before it opened (R-DK175), or home or a control its opener named instead ([`ReturnTo`]; the button

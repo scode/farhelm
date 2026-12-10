@@ -42,9 +42,20 @@
 //! lock, which a second editor would follow or move here. Partial saves are not built:
 //! they are used only where the API already supports them or where R-P63VN's "a GUI write does not undo an agent's or
 //! the command line's change" needs them, and the first editor with such a route adds them here.
+//!
+//! ## Prompt drafts
+//!
+//! A directly integrated agent's prompt editor is not over a pushed value: nothing the helm pushes is ever its text.
+//! What it shares with the drafts above is the lifetime rule. What the user typed, and the attachments they added to
+//! it, outlive the editor's view for as long as the UI session does ([`PromptDrafts`]), so a view the session pane
+//! makes again (a session reopened, a surface rebuilt) opens on the draft where the user left it. A reset drops them
+//! with the UI session (R-PFA82), because the store remembers which UI session its drafts belong to and forgets them
+//! all when another one asks.
+
+use std::collections::HashMap;
 
 use farhelm_helm_client::PathError;
-use gpui::{AnyWindowHandle, App, Context, Subscription, Window};
+use gpui::{AnyWindowHandle, App, Context, EntityId, Global, Subscription, Window};
 
 use crate::components::{TextInputEvent, TextInputState};
 use crate::host_text::HostText;
@@ -357,6 +368,57 @@ impl DraftInput {
             let _ = window.update(cx, |_, window, cx| input.set_text(value, window, cx));
         });
     }
+}
+
+// ---- Prompt drafts --------------------------------------------------------------------------------------------------
+
+/// A prompt the user was writing to a directly integrated agent: its text and the attachments already uploaded for it,
+/// each as the name its chip shows and the host path the prompt will carry.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct PromptDraft {
+    pub(crate) text: String,
+    pub(crate) attachments: Vec<(HostText, String)>,
+}
+
+impl PromptDraft {
+    /// Nothing typed and nothing attached: a draft not worth keeping.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.text.is_empty() && self.attachments.is_empty()
+    }
+}
+
+/// The prompt drafts of the current UI session, by the session key of the agent they are for (the module docs' "Prompt
+/// drafts"). `ui` is the UI session that wrote them; a read or write from any other finds nothing and, writing, starts
+/// over, so no draft crosses a reset.
+#[derive(Default)]
+pub(crate) struct PromptDrafts {
+    ui: Option<EntityId>,
+    drafts: HashMap<String, PromptDraft>,
+}
+
+impl Global for PromptDrafts {}
+
+/// Keep `draft` as session `session`'s prompt draft for the current UI session, or forget it when it is empty.
+pub(crate) fn keep_prompt(session: &str, draft: PromptDraft, cx: &mut App) {
+    let ui = session::current_ui_session(cx);
+    let drafts = cx.default_global::<PromptDrafts>();
+    if drafts.ui != ui {
+        drafts.ui = ui;
+        drafts.drafts.clear();
+    }
+    if draft.is_empty() {
+        drafts.drafts.remove(session);
+    } else {
+        drafts.drafts.insert(session.to_owned(), draft);
+    }
+}
+
+/// Session `session`'s kept prompt draft, if the current UI session kept one.
+pub(crate) fn prompt(session: &str, cx: &App) -> Option<PromptDraft> {
+    let drafts = cx.try_global::<PromptDrafts>()?;
+    (drafts.ui == session::current_ui_session(cx))
+        .then(|| drafts.drafts.get(session).cloned())
+        .flatten()
 }
 
 #[cfg(test)]

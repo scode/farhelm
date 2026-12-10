@@ -1,0 +1,28 @@
+//! A directly integrated agent's main surface: the terminal-styled transcript, its ask bar and its prompt editor that
+//! a session shows in place of the agent's terminal when its agent speaks a protocol rather than drawing a screen
+//! (`farhelm_proto::AgentKind::stream_kind`). Experimental.
+//!
+//! The session's terminal set ([`crate::terminal::set`]) decides which surface its main tab gets and holds either an
+//! attached terminal or a [`DirectAgentView`] there; the session's shell tabs stay ordinary terminals beside it. The
+//! surface's spec is `CONTRACT/direct-agents.md`; this module's own contract and internals are in its `CONTRACT.md`
+//! and `INTERNALS.md`.
+//!
+//! Two parts:
+//!
+//! - **The transcript model** (`transcript`): a pure model of what the stream's events add up to, and the flat rows
+//!   it lays them out as. No GPUI, so its folding, layout and escaping boundaries are tested without a window.
+//! - **The view** ([`DirectAgentView`], `view`): the stream's owner and the surface itself. It shares the terminal's
+//!   stream client (one state machine over two codecs) and the terminal's stream notices
+//!   ([`crate::terminal::chrome`]), so an outage reads the same on either surface.
+//! - **The transcript's links** (`links`): its clickable web addresses and file paths, recognized by the terminal's own
+//!   rules and acted on through the terminal's file links, so a printed path behaves as it does in a terminal.
+
+mod links;
+mod transcript;
+pub(crate) mod view;
+
+pub(crate) use view::is_experimental;
+pub use view::{DirectAgentTarget, DirectAgentView, OpenDirectAgent};
+
+#[cfg(test)]
+mod tests;

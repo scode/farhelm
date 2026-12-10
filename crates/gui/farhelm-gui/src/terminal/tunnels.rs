@@ -176,6 +176,29 @@ pub(crate) fn opened_elsewhere(session: &str, cx: &mut App) {
     cx.set_global(OpenedElsewhere(session.to_owned()));
 }
 
+/// Keep the session's tunnel read in step with the pointer, for a surface whose loopback links' hover depends on it (a
+/// terminal's tunnel hint, a direct agent's transcript's host-and-port hover): the first time the pointer rests on a
+/// loopback link (`loopback`) on a Mac, ask for the tunnels, which is when the hover first depends on them
+/// ([`Tunnels::request`]); once it rests on none, re-arm a read that failed, so the next such hover tries again
+/// ([`Tunnels::rearm`]) rather than every frame of this one. Either goes out after this frame, since the caller is
+/// drawing. Off a Mac nothing is read: neither hover is drawn there.
+pub(crate) fn follow_loopback_hover(
+    tunnels: &Entity<Tunnels>,
+    loopback: bool,
+    platform: Platform,
+    cx: &mut App,
+) {
+    if platform != Platform::Mac {
+        return;
+    }
+    let tunnels = tunnels.clone();
+    if loopback && tunnels.read(cx).unrequested() {
+        cx.defer(move |cx| tunnels.update(cx, |tunnels, cx| tunnels.request(cx)));
+    } else if !loopback && tunnels.read(cx).retry_wanted() {
+        cx.defer(move |cx| tunnels.update(cx, |tunnels, _| tunnels.rearm()));
+    }
+}
+
 impl Tunnels {
     /// The tunnel state to reuse when selecting this session again during a close batch.
     pub(crate) fn while_closing(key: &str, cx: &App) -> Option<Entity<Self>> {
@@ -329,7 +352,37 @@ impl Tunnels {
         platform: Platform,
         program_owns_clicks: bool,
     ) -> Option<HostSentence> {
-        if platform != Platform::Mac || program_owns_clicks {
+        if program_owns_clicks {
+            return None;
+        }
+        self.remote_port_hint(
+            uri,
+            platform,
+            ", not on this Mac. ⌘-click to open it through a tunnel. A plain click opens it on this Mac.",
+        )
+    }
+
+    /// The hover for a link to `uri` on a surface that offers no tunnel, a directly integrated agent's transcript,
+    /// whose wording R-99F5K (in the GUI `direct_agent` module's contract) sets: the same check and the same naming of
+    /// port and host as [`Tunnels::hint`], so the two hovers cannot disagree about whose port a link is.
+    pub(crate) fn port_hint(&self, uri: &str, platform: Platform) -> Option<HostSentence> {
+        self.remote_port_hint(
+            uri,
+            platform,
+            ", not on this Mac. A click opens it on this Mac.",
+        )
+    }
+
+    /// The sentence naming a loopback link's port and the session's remote host, then `rest`: only on a Mac, for a
+    /// session the helm said is remote, for a link [`tunnel_port`] takes as the host's own loopback. The one place both
+    /// hovers decide whether they apply, so they cannot disagree about which links are someone else's port.
+    fn remote_port_hint(
+        &self,
+        uri: &str,
+        platform: Platform,
+        rest: &'static str,
+    ) -> Option<HostSentence> {
+        if platform != Platform::Mac {
             return None;
         }
         let snapshot = self
@@ -341,7 +394,7 @@ impl Tunnels {
             HostSentence::new(HINT_ID)
                 .text(format!("This is port {port} on "))
                 .host(&HostText::from_host(snapshot.host_name.as_str()))
-                .text(", not on this Mac. ⌘-click to open it through a tunnel. A plain click opens it on this Mac."),
+                .text(rest),
         )
     }
 

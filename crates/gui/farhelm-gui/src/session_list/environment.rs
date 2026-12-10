@@ -400,7 +400,10 @@ pub(crate) struct Asked {
 
 /// Keep row-menu and confirmation wording aligned with the row state that supplies Stop's guards.
 pub(super) fn stop_target(row: &SessionRow) -> StopTarget {
-    match (row.info.status.has_ended(), row.info.tabs.is_empty()) {
+    match (
+        super::stop::shows_agent_ended(row),
+        row.info.tabs.is_empty(),
+    ) {
         (false, _) => StopTarget::Program(super::stop::program_word(row)),
         (true, false) => StopTarget::Tabs,
         (true, true) => StopTarget::EndedWithoutTabs,

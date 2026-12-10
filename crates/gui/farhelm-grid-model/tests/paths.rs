@@ -796,3 +796,34 @@ fn a_cut_refused_for_a_hyperlink_still_makes_its_rows_a_chain() {
         assert_eq!(paths_by_line(&model, 3), expected, "tagged={tagged}");
     }
 }
+
+/// A directly integrated agent's transcript has no terminal cells, yet its web addresses and file paths must read
+/// exactly as the same line printed in a terminal would (R-NGDBY): the surface reuses this crate's recognizers rather
+/// than a second set of rules, so a drift between the two would make a path clickable in one place and not the other.
+/// Specified: `text_links` over a reply line offers the web address first as `Text` and the paths as `Path`, in text
+/// order, with a diagnostic location and sentence punctuation left out; a version number, a scheme-bearing token and
+/// a plain word are not offered; the path inside the address is the address's, not a second link; a line past the
+/// 8192-unit bound offers no paths.
+#[test]
+fn a_line_of_plain_text_offers_web_addresses_and_paths_in_order() {
+    let line = "See https://example.com/docs/a.md and src/main.rs:12:4, then ./run.sh. v1.2.3 javascript:x.y word";
+    let found: Vec<(LinkKind, &str)> = farhelm_grid_model::text_links(line)
+        .into_iter()
+        .map(|(kind, range)| (kind, &line[range]))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            (LinkKind::Text, "https://example.com/docs/a.md"),
+            (LinkKind::Path, "src/main.rs"),
+            (LinkKind::Path, "./run.sh"),
+        ]
+    );
+    // The control for the bound: the same path on a short line is offered, so the empty result below is the bound's.
+    assert_eq!(farhelm_grid_model::text_links("a /tmp/x.txt").len(), 1);
+    let long = format!("{} /tmp/x.txt", "a".repeat(8192));
+    assert!(
+        farhelm_grid_model::text_links(&long).is_empty(),
+        "an over-long line offers no paths"
+    );
+}

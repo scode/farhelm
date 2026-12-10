@@ -16,6 +16,7 @@ use tokio_tungstenite::tungstenite::handshake::server::{
 use tokio_tungstenite::tungstenite::http::StatusCode;
 
 mod catch_up;
+mod direct_agent;
 mod ladder;
 mod parity;
 

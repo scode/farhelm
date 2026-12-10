@@ -82,9 +82,9 @@ pins and drags under the display hold, the attention list, and the quick switche
 The session list follows the store through `session::observe_current` and keeps the rest of its per-session state in
 `PerSession`. The session pane follows the connection, keyed on the session through `PerSession`, and follows the store
 for the open session's recovery card (Interrupted or `terminal_missing`) and its host's reachability. These decide
-whether the pane mounts terminals, including the separate shell tabs, and whether they are inert under the unavailable
-card. The rule binds the session pane (`crates/gui/farhelm-gui/src/session_pane.rs`) as much as the list; the pane's
-INTERNALS points here.
+whether the pane mounts terminals, including the separate shell tabs and a directly integrated agent's surface in the
+agent terminal's place, and whether they are inert under the unavailable card. The rule binds the session pane
+(`crates/gui/farhelm-gui/src/session_pane.rs`) as much as the list; the pane's INTERNALS points here.
 
 enforced_by:
 test:crates/gui/farhelm-gui/src/session_tests.rs::per_session_state_reads_back_only_under_the_ui_session_it_was_written_in,
