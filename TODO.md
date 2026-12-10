@@ -81,6 +81,15 @@ product fix out of "Deflake" rather than changing user-visible behavior as a tes
   (new per-agent matching and more live runs), loosening the check for both agents, or changing how Farhelm delivers
   prompts to a busy Claude inside this plan. Plan: `plans/queue/drift-bracketed-paste-delivery.md`.
 
+- **Revisit the text size rule for Antigravity (ACP) sessions.** On 2026-12-10 the landing monitor answered
+  `directly-integrated-harnesses-acp`'s second block on your behalf. The plan makes an Antigravity (ACP) session's
+  transcript and prompt editor follow the terminal text size, and lets the text size shortcut work there with no shell
+  tab open, but R-7V91N and R-WQ1JJ say only terminal text changes and only an open terminal counts. The monitor
+  approved a new rule in the directly integrated agents' product part saying their transcript and editor draw at the
+  terminal text size and count as an open terminal for the shortcut, plus a pointer to it in the summary lines of
+  R-7V91N and R-WQ1JJ. The alternatives were rewording the two text size rules themselves, or keeping them as written
+  and leaving the transcript at a fixed size. Plan: `plans/queue/directly-integrated-harnesses-acp.md`.
+
 - **Revisit pinning New terminal at the right end of the session's tab area.** On 2026-11-27 the landing monitor,
   landing `terminal-tab-hover-close` (#5096), blocked it because pressing `+` (New terminal) twice without moving the
   pointer pressed the new tab's close button the second time (the new tab's left slot lands where `+` was), and answered
